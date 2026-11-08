@@ -56,6 +56,8 @@ Keep the layout-to-edit handoff with the selected take: layout and camera revisi
 
 ## Keyframe layouts from the staging map
 
+Draw the blockout with `scripts/layout.py`. It writes the top-down map, the projected first frame for each shot, a people mask and, for a camera path, start, middle and end previews. Read [blockout.md](blockout.md) for the scene file, the three proxy tiers, the camera preview check and the four prompt layers.
+
 Words place a person reliably only when one person stands in a simple spot. With two or more people, depth, or an unusual camera, the model invents its own layout for each shot. Two shots from the same camera then disagree. An Edit of one room photograph keeps that photograph's camera and room depth. So "plates" edited from one photograph do not give new viewpoints, and people placed against them land in the wrong depth.
 
 Give every keyframe its geometry from the staging map:
@@ -94,7 +96,11 @@ A region mark projected from a fitted camera places people only when the plate's
 
 ### Two stages: layout to photograph, then cast
 
+On Qwen-Image-2.1-Turbo, a Generate that used the layout as its only reference at strength 0.2 kept the flat blockout: grey walls, untextured boxes and flat figures. An Edit of the same layout at `resolution: match` produced the photograph and held the geometry. Use Edit for stage 1 on Turbo. Write "A photograph, not a 3D render", and name each material and light source.
+
 An Edit treats the layout as one reference among many and invents its own room. What held the geometry in a later twenty-shot test:
+
+A stage-1 Edit can re-frame the layout's camera. Compare the frame's horizon, counter and door geometry with the layout before you accept it. A frame from another camera is a reject, not a new plan. Keep the anchor from the same camera and derive later frames from it.
 
 1. **Stage 1, Generate from the layout.** Give the layout as the only reference, with a strength around 0.2. The camera height, walls, doors and figure places come from the drawing. Describe each figure by its clothes, not as "the man from Image N". At 0.3 the people kept the layout's clay look; 0.2 kept the places and gave photographed skin and cloth.
 2. **Stage 2, Edit in the cast.** Give the cast references first and the stage 1 frame last, so the frame keeps its framing. Ask to keep the camera, room, places, poses and props, and to take "only faces, hair and clothes from the references, never their poses or expressions". Without that line, a reference's pose and smile came back in the frame.
@@ -112,6 +118,10 @@ What the layout must get right, because stage 1 copies it:
 Strength is quantized by the step count. On the tested 8-step image backend, the layout kept `max(1, int(8 × strength))` steps, so 0.3 and 0.35 gave identical images and everything from 0.05 to 0.24 kept one step. Read the backend's mechanism before you sweep a strength. A close or overhead shot where one proxy fills the frame fails stage 1: the clay shape stays, or turns into furniture or a doorway. Make such a shot from text with the room named, or crop it from a wider approved frame of the same person.
 
 Fix identity one person per Edit. Mark only that person's face plus about 10%, and give the references in this order: the master, the frame, the mark. A head-and-hair mark on a close-up leaked the mark colour into the wall. The master's expression comes with its face, so restore the shot's expression with a second Edit. On a 0.2 base, most frames kept their expression and needed no second Edit. After each marked Edit, count the new mark-coloured pixels, and look at small patches yourself. Then compare the result side by side with its source. Select it only when nothing else changed.
+
+On Turbo, an unmarked cast Edit with only the master and the frame re-framed to the master: the output was the actor's portrait on a plain grey background, with the room gone. A marked Edit held the frame. Give three references, `[master, frame, mask]`, set `mask: true`, and name "the orange area of Image 3". The mask is the picture's size, black outside and one flat colour inside. Cover the head and hair, not the whole body. Keep the shot's expression in the prompt, because the master's forward gaze comes with its face.
+
+The mask and the second reference need a smaller output on a 64 GiB machine. Use 768x448 for the marked edit. See [the memory gate](limits.md#the-servers-memory-gate) for the measured sizes.
 
 Count people with upper-body detection. Full-body detection counted one of three seated people.
 
@@ -132,6 +142,8 @@ A mark that touches another person's limb changes that limb too. A hand mark tha
 For a back view, write "seen from directly behind, his face not visible". A softer wording came back in profile.
 
 Image models draw Chinese text wrongly. Ask for a blank card, then set the type on the CPU. Find the card as the largest connected dark area; the darkest pixels alone also take the chopsticks and a sleeve. Draw the flat card at the photographed card's aspect, or the warp squashes the type. Draw it at twice the photographed size, because a large shrink in the warp breaks thin strokes. Paint the type only where the card is dark, so a finger stays in front of it.
+
+A video started from a keyframe with composited type can keep that type. In the 2026-11-09 test, a name, a street, a parcel number and a barcode on a white label stayed readable through a 4.5 s turn at 768x448. Render the clip from the composited keyframe, then run `edit_check.py --text --expect-text SHOT`. It reports any other text as a failure, and it accepts the intended text on that shot.
 
 A text insert the audience must read is the reader's point of view: turn the frame so the text is upright for the character, rather than keep the wide camera's orientation.
 

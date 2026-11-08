@@ -297,8 +297,16 @@ def shot_digests(p, path):
         frame = storyboard_frame(version)
         if not frame:
             raise ValueError(f"{s['id']} has no storyboard frame")
+        card = copy.deepcopy(s.get("staging"))
+        if card and card.get("layout"):
+            try:
+                card["layout_sha256"] = file_sha256(root, card["layout"])
+            except OSError as error:
+                raise ValueError(f"{s['id']}: staging.layout cannot be read: {card['layout']}") from error
+        shot = {k: s.get(k) for k in ("id", "start", "duration", "purpose", "dialogue", "selected")}
+        shot["staging"] = card
         record = {
-            "shot": {k: s.get(k) for k in ("id", "start", "duration", "purpose", "dialogue", "selected", "staging")},
+            "shot": shot,
             "inputs": version.get("inputs", []),
             "frame_sha256": file_sha256(root, frame),
             "staging": staging,

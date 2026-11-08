@@ -65,6 +65,12 @@ Sweep seeds one at a time. Render one seed, run the drawn-text check on it, and 
 
 Record planned reference strategy, motion entry and handle budget in `production_plan`. Record actual guides and editorial ranges on immutable take versions. The review page exposes these under “References & motion”; preserve one shared page layout across projects.
 
+## Keep the usable interval, not the whole clip
+
+Two 5 s takes at 768x448 on 2026-11-09 showed time-based drift, not seed-based drift. In a two-shot, the woman's face held for about 2.8 s and then changed to a different person. In a wide with "fixed camera on a tripod", the frame drifted left and in after about 2.5 s. Both clauses that named the lock were in the prompt.
+
+Trim each take at the first drift, then check that the action still completes. The test cut used 2.8 s and 2.5 s from those takes, and the cut passed `edit_check.py`. A new seed is not a repair for drift that starts at a fixed time. If the action needs the full five seconds, change the framing so the face is small or the camera move is intended.
+
 ## Review the moving joins
 
 Inspect the real retained ending of one shot and beginning of the next in the assembled edit. Start with roughly the last and first second, extending the interval to include the action. Check architecture and open paths, actor position and facing, movement direction and speed, camera position and framing, and what the viewer follows. Review every cut, including long shots. A push toward a door followed by a wider restart from nearly the same angle can jump backwards even when both source clips look plausible alone.

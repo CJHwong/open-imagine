@@ -1,6 +1,6 @@
 ---
 name: studio-video
-description: Create video with Open Imagine's Video, Image and Voice APIs. Make one clip, a short scene in one location, a music video from performance cutaways, or a storyboard and animatic, and run a full production when the work needs it. Invoke the studio-image skill for every still frame and video keyframe. Use for clips, scenes, shorts, storyboards, animatics and music videos; also 短片, 分鏡, 故事板, 動畫, 音樂錄影帶.
+description: Create video with Open Imagine's Video, Image and Voice APIs. Make one clip, a short scene in one location, a music video from performance cutaways, or a storyboard and animatic, and run a full production when the work needs it. When a shot's camera travels a named path or the frame must hide and reveal a hand, propose a blockout before the shot design. Invoke the studio-image skill for every still frame and video keyframe. Use for clips, scenes, shorts, storyboards, animatics and music videos; also 短片, 分鏡, 故事板, 動畫, 音樂錄影帶.
 ---
 
 # Studio Video
@@ -13,7 +13,7 @@ Requires a reachable Studio server, Python 3, and `ffmpeg`/`ffprobe` for the che
 
 Decide the route before you create anything.
 
-- **One clip.** A single shot of a few seconds. Read [quick-clip.md](references/quick-clip.md). Do not build a project or a board.
+- **One clip.** A single shot of a few seconds. Read [quick-clip.md](references/quick-clip.md). Do not build a project or a board. When the camera travels a named path, passes a person, or the frame must hide and reveal a hand, the clip still needs a blockout: propose it before the shot design. Read [quick-clip.md](references/quick-clip.md#a-clip-with-a-path) and [blockout.md](references/blockout.md). You draw it from the scene file, and the producer does no 3D work.
 - **A short scene.** Two to five shots in one location, with one continuous action. Build one approved set plate, derive every frame from it, and keep the production below.
 - **A music video.** Performance cutaways and inserts cut to a song. The viewer accepts a jump between places, so do not attempt continuous geography across the whole song.
 - **A storyboard or animatic.** Frames and timing are the deliverable. Use the image route and the board without rendering video.
@@ -26,7 +26,7 @@ Decide the route before you create anything.
 
 Earlier productions failed in the same way three times. The agent that made the work checked it, called it ready, and the producer then found staging or continuity failures. These rules exist because prose warnings did not stop that.
 
-1. **One staging map.** Before storyboard frames, save one top-down map of positions, reachable props and camera setups, plus a world-time timeline. Every shot cites a camera and a world time from it.
+1. **One staging map.** Before storyboard frames, save one top-down map of positions, reachable props and camera setups, plus a world-time timeline. Every shot cites a camera and a world time from it. Draw the map and each shot's projected layout with `scripts/layout.py`, as [blockout.md](references/blockout.md) shows.
 2. **Blind reviewers decide readiness.** The maker never grades its own work. Fresh subagents run the cast check, the blind board review and the sound check in [board-review.md](references/board-review.md), and their verdicts are recorded. A board reaches the producer only when `review.py ready` passes. A reviewer reads frames and cannot see the contradiction between two places, so the maker still inspects every image and every join.
 3. **Video waits for the producer's recorded approval.** In a production, run `review.py gate` before every video submission, tests and low-resolution demos included. If it exits non-zero, do not submit. A single clip has no board: [quick-clip.md](references/quick-clip.md) gives the rule that replaces it.
 
@@ -98,7 +98,7 @@ The lead agent personally inspects every new native image, including rejects, an
 6. Run the blind board review. Repair failures and review again until it passes.
 7. When `review.py ready` passes, present the board and the animatic to the producer, with the list of each line to play. Record the approval with `review.py approve`. A board that is not ready goes to the producer only as an explicit progress report that names its open failures. If the producer approves it after reading those failures, record the approval with `review.py approve --waive-review`. The waiver names the failed review and its fail count, and it covers only that review: a later review or a changed shot closes the gate again.
 
-Choose direct generation, Layout to Render, composites or draft-to-final finishing with [production-design.md](references/production-design.md). For fixed-camera precision or hesitant motion starts, read [motion-control.md](references/motion-control.md).
+Choose direct generation, Layout to Render, composites or draft-to-final finishing with [production-design.md](references/production-design.md). Build a blockout first when the camera travels a named path, a wall or a person hides an action, three or more people share the frame, or a contact must land at a time. Read [blockout.md](references/blockout.md) for the proxy tiers, the scene file and the prompt layers. For fixed-camera precision or hesitant motion starts, read [motion-control.md](references/motion-control.md).
 
 ## Prepare cast and sound
 
@@ -110,7 +110,7 @@ For visible singing, read [the singing proof procedure](references/motion-contro
 
 ## Generate and retain
 
-Read [studio-api.md](references/studio-api.md) and discover current modes, shapes, frame counts and reference formats. Batch independent jobs by loaded model, because switching is costly. A continuation starts from the selected take's actual out-frame, not a new still, and waits for that result.
+Read [studio-api.md](references/studio-api.md) and discover current modes, shapes, frame counts and reference formats. Batch independent jobs by loaded model, because switching is costly. Release model memory between jobs with `POST /api/v1/memory/release`; on a 64 GiB machine a resident image model leaves the next reference request without headroom. A continuation starts from the selected take's actual out-frame, not a new still, and waits for that result.
 
 Save exact requests before submission. Download partial and terminal media before server retention expires. Each take gets immutable media, request and provenance: backend, model, settings, seed, actual inputs and versions, audio, operation ID and enhanced prompt when available. Keep base64 out of the manifest and review page.
 
@@ -156,6 +156,8 @@ Give the producer playable files with descriptive names, and keep each final bes
 - **Beat**: one unit of change the audience can feel, with a setup and a payoff.
 - **Coverage**: the shots that make one action legible from chosen viewpoints.
 - **Staging map**: one top-down plan of positions, reachable props and camera setups.
+- **Blockout**: a flat-shaded 3D preview of the set, the proxies and the camera path.
+- **Proxy**: the flat-coloured figure or capsule that stands in for a character in the blockout.
 - **Layout card**: per-shot camera, lens class, world time, background, the one moving thing and the end state.
 - **Set plate**: one approved empty image of a location, from which every frame in that location is derived.
 - **Storyboard**: frames with shot IDs, durations, action, sound and intended prompts.

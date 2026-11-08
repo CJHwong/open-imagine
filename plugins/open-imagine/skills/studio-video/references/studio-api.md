@@ -53,3 +53,9 @@ Video frame counts can follow a grid such as `frames % 8 == 1`; conform the edit
 For LTX prompt writing, consult the [official guide](https://ltx.io/blog/ltx-2-5-prompt-guide) and the [LTX-2.5 agent prompt skill](https://github.com/benjiyaya/LTX-2.5-Agent-Prompt-Skill) when relevant. Single-shot I2V should emphasize motion after the supplied first frame, one dominant action, concrete physical cues, camera behavior, and sound. Exact UI lettering and captions belong in post when spelling matters. Do not copy upstream training/ComfyUI flags into the Studio request or assume features such as duration prediction, adapters, or upscalers are exposed locally.
 
 For endpoint/intermediate-frame references and motion-onset defects, read [motion-control.md](motion-control.md). A saved OpenAPI snapshot described `references[].frame_index` and `strength`; verify current backend semantics and accepted indices before execution. Multi-image identity references, timed keyframes and driving-video adapters serve different purposes. Do not infer one from another or assume a documented ComfyUI feature is exposed locally.
+
+## Request fields that differ between media
+
+A video reference is `{"name", "image", "frame_index", "strength"}`. `image` takes the PNG bytes as base64. An image reference takes `png_base64` instead. Do not swap the two: the video parser rejects `png_base64` with "Could not read that video reference image". `frame_index` is zero-based, and `strength` must be between 0.05 and 1.0.
+
+Between jobs, `POST /api/v1/memory/release`. The server refuses a media request when it has no safe memory estimate. [limits.md](limits.md#the-servers-memory-gate) lists the measured sizes for a 64 GiB machine.

@@ -215,6 +215,20 @@ class GateTest(unittest.TestCase):
         (self.root / "map.png").write_bytes(b"moved the pole")
         self.assertTrue(review.gate(approved, self.path, ["SH01"]))
 
+    def test_changed_layout_blocks_only_its_own_shot(self):
+        (self.root / "SH01-layout.png").write_bytes(b"layout one")
+        self.project["shots"][0]["staging"]["layout"] = "SH01-layout.png"
+        approved = self.reviewed_and_approved()
+        self.assertEqual(review.gate(approved, self.path, ["SH01", "SH02"]), [])
+        (self.root / "SH01-layout.png").write_bytes(b"layout two")
+        self.assertTrue(review.gate(approved, self.path, ["SH01"]))
+        self.assertEqual(review.gate(approved, self.path, ["SH02"]), [])
+
+    def test_a_missing_layout_file_is_named(self):
+        self.project["shots"][0]["staging"]["layout"] = "gone.png"
+        with self.assertRaisesRegex(ValueError, "staging.layout"):
+            review.shot_digests(self.project, self.path)
+
     def test_approval_refuses_a_failed_review_without_a_waiver(self):
         reviewed = review.record_verdict(self.project, self.path, FAILING_VERDICT)
         with self.assertRaises(ValueError):
