@@ -40,8 +40,8 @@ def delayed_stub():
         return original(self, job, progress, cancelled)
 
     StubVideoBackendGateway.run = render
-    config = load_config(Path("studio.toml"), backend="qwen21", visible=tuple(IMAGE_BACKEND_FACTORIES))
-    config = replace(config, visible_video_backends=("ltx25_mlx", "ltx23_mlx"))
+    config = load_config(Path("studio.toml"), backend="qwen_image_2_1", visible=tuple(IMAGE_BACKEND_FACTORIES))
+    config = replace(config, visible_video_backends=("ltx_2_5", "ltx_2_3"))
     studio = create_studio(config, stub=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -135,7 +135,7 @@ with delayed_stub() as url, sync_playwright() as p:
     # API initiated render must also drive the toggle in both tabs.
     payload = {
         "kind": "video",
-        "backend": "ltx25_mlx",
+        "backend": "ltx_2_5",
         "prompt": "A quiet room.",
         "width": 384,
         "height": 384,
@@ -162,7 +162,7 @@ with delayed_stub() as url, sync_playwright() as p:
     )
     page.route("**/api/v1/state", lambda route: route.abort())
     check("remote render completes while observer polling is paused", wait_done(page, op)["status"] == "succeeded")
-    switched = page.request.post(url + "/api/v1/videos/generate", data={**payload, "backend": "ltx23_mlx"})
+    switched = page.request.post(url + "/api/v1/videos/generate", data={**payload, "backend": "ltx_2_3"})
     check("remote client can switch to an unsupported model after completion", switched.status == 200)
     page.unroute("**/api/v1/state")
     page.wait_for_function(
@@ -170,7 +170,7 @@ with delayed_stub() as url, sync_playwright() as p:
     )
     check("observer never restores Fast mode onto an unsupported model", True)
     response = page.request.post(
-        url + "/api/v1/videos/generate", data={**payload, "backend": "ltx23_mlx", "fast_mode": True}
+        url + "/api/v1/videos/generate", data={**payload, "backend": "ltx_2_3", "fast_mode": True}
     )
     check("unsupported model rejects Fast mode", response.status == 400 and "Fast mode" in response.text())
     response = page.request.post(url + "/api/v1/videos/generate", data={**payload, "fast_mode": "true"})

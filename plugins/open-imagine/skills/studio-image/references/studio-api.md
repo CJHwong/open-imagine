@@ -52,7 +52,7 @@ An illustrative Generate payload (use only if discovery offers these values):
 ```json
 {
   "kind": "image",
-  "backend": "qwen21_turbo",
+  "backend": "qwen_image_2_1_turbo",
   "mode": "generate",
   "prompt": "Product photograph of one matte blue ceramic teapot on warm ivory paper. Three-quarter view, soft window light from the left, a grounded contact shadow. Teapot on the right, plain space on the left for copy. No lettering.",
   "size": "768x768",

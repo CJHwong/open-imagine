@@ -31,10 +31,10 @@ def test_failed_voice_runtime_loses_only_its_own_residency(stage):
     use_case, backend, _, _, _ = setup()
     retained = Mock()
     residency = InMemoryModelResidencyGateway(
-        {"auk": backend, "retained": retained},
+        {"auk_flash": backend, "retained": retained},
         policy="boundary",
         boundary_gib=50,
-        footprints={"auk": 10, "retained": 10},
+        footprints={"auk_flash": 10, "retained": 10},
     )
     residency.claim("retained")
     use_case._residency = residency
@@ -44,13 +44,13 @@ def test_failed_voice_runtime_loses_only_its_own_residency(stage):
         use_case.execute(job())
 
     assert residency.resident_ids() == ("retained",)
-    assert residency.resident_gib("auk") == 0
+    assert residency.resident_gib("auk_flash") == 0
     retained.release.assert_not_called()
     backend.release.assert_called_once()
     backend.load.side_effect = None
     backend.run.side_effect = lambda job, step, stop: SpeechResult(b"wav", 2, 16000, job.seed, 4)
     assert use_case.execute(job()).seed == 7
-    assert residency.resident_ids() == ("retained", "auk")
+    assert residency.resident_ids() == ("retained", "auk_flash")
 
 
 def test_single_voice_run_loads_model_and_clears_progress():
@@ -59,7 +59,7 @@ def test_single_voice_run_loads_model_and_clears_progress():
     assert result.seed == 7
     assert result.text == "Read this line."
     backend.load.assert_called_once()
-    residency.claim.assert_called_once_with("auk")
+    residency.claim.assert_called_once_with("auk_flash")
     assert not lock.locked()
     assert not progress.snapshot().running
 
@@ -189,10 +189,12 @@ def test_catalog_voice_run_activates_the_selected_model_and_refuses_stale_choice
     )
 
     use_case, backend, progress, lock, residency = setup()
-    catalog = InMemoryVoiceBackendCatalogGateway({"auk": backend, "auk_base": backend}, "auk_base", ("auk", "auk_base"))
+    catalog = InMemoryVoiceBackendCatalogGateway(
+        {"auk_flash": backend, "auk_base": backend}, "auk_base", ("auk_flash", "auk_base")
+    )
     use_case = RunVoiceUseCase(backend, progress, lock, residency, catalog)
     with pytest.raises(BackendChanged):
-        use_case.execute(job(), "auk")
+        use_case.execute(job(), "auk_flash")
     assert not lock.locked()
     use_case.execute(job(), "auk_base")
     residency.claim.assert_called_once_with("auk_base")

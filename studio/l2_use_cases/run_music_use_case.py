@@ -25,10 +25,10 @@ class RunMusicUseCase:
         self._residency = residency
         self._catalog = catalog
 
-    def execute(self, job: MusicJob, backend_id: str = "yue2") -> MusicResult:
+    def execute(self, job: MusicJob, backend_id: str = "yue_2") -> MusicResult:
         return self.execute_batch([job], lambda index, result: None, lambda index, total: None, backend_id)[0]
 
-    def execute_batch(self, jobs, completed, started, backend_id="yue2"):
+    def execute_batch(self, jobs, completed, started, backend_id="yue_2"):
         if not self._engine_lock.acquire(blocking=False):
             raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.")
         try:

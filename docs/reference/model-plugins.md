@@ -207,7 +207,7 @@ plugin = LtxCheckpointRegistration(backend_id="acme_pack", name="Acme pack", fam
 The host checks the record when the plugin loads. A text field that is not text, or a switch
 that is not `True` or `False`, stops the studio at start with the plugin's name.
 
-The host builds the model as it builds `ltx25_mlx` and `ltx23_mlx`. The model uses the same
+The host builds the model as it builds `ltx_2_5` and `ltx_2_3`. The model uses the same
 runner, prompt enhancement, Rewrite and LoRA tables. Its settings go in its own section, and the
 engine settings, such as `cli_path`, stay under `[mlx_video]`:
 
@@ -268,7 +268,7 @@ plugin = QwenCheckpointRegistration(
 The host checks the field types when the plugin loads, and the values when it builds the model.
 A wrong one stops the studio at start with the plugin's name.
 
-The host builds the model with the two engines that `qwen21` drives, and gives it the base
+The host builds the model with the two engines that `qwen_image_2_1` drives, and gives it the base
 model's config. Its settings go in its own section. The section takes `quantize`, the LoRA
 tables, and the two Rewrite models as the built-in Qwen sections do:
 
@@ -299,7 +299,7 @@ A checkpoint differs from the built-in Qwen models in these ways:
 | Folder name | The server log names the path. The page, the API and an engine error that quotes the folder name the checkpoint by its id. |
 | Platform | A visible checkpoint needs MLX, as the built-in models do. |
 
-With the base model's own folder and the `linear` schedule, a checkpoint draws what `qwen21`
+With the base model's own folder and the `linear` schedule, a checkpoint draws what `qwen_image_2_1`
 draws. The studio does not check `model_dir` at start, so `--all-backends` and the stub work
 without it.
 

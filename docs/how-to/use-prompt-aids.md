@@ -1,6 +1,6 @@
 # Prompts
 
-The templates and the Look were written and tested on Qwen-Image-2.1. FLUX.2 offers the part that passed its own test, in [The flux2 test](../../studio/l3_interface_adapters/gateways/image/flux2/PROMPT_EVALUATION.md#the-flux2-test).
+The templates and the Look were written and tested on Qwen-Image-2.1. FLUX.2 offers the part that passed its own test, in [The flux2 test](../../studio/l3_interface_adapters/gateways/image/mlx/flux_2_klein/PROMPT_EVALUATION.md#the-flux2-test).
 
 Qwen-Image-2.1 makes a good image from a short prompt. A longer prompt does not make it better. It gives you control over what you get. The templates below give that control with the least typing.
 

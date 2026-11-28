@@ -5,7 +5,7 @@ from typing import Any
 # A real one-pixel PNG tests transport only. It is not a useful visual reference.
 PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 VIDEO_SETTINGS = {
-    "backend": "ltx25_mlx",
+    "backend": "ltx_2_5",
     "width": 384,
     "height": 384,
     "num_frames": 121,
@@ -29,9 +29,9 @@ def image_examples(edit: bool = False) -> dict[str, Any]:
         return {
             "instruction_edit": {
                 "summary": "Change one supplied image",
-                "description": "Replace the transport-test PNG with base64 from your image. The request selects qwen21_turbo.",
+                "description": "Replace the transport-test PNG with base64 from your image. The request selects qwen_image_2_1_turbo.",
                 "value": {
-                    "backend": "qwen21_turbo",
+                    "backend": "qwen_image_2_1_turbo",
                     "prompt": "Change the wall to pale blue. Keep the subject, pose, and camera framing.",
                     "references": [PNG_BASE64],
                     "size": "match",
@@ -43,7 +43,7 @@ def image_examples(edit: bool = False) -> dict[str, Any]:
                 "summary": "Give each reference its own instruction",
                 "description": "Replace both PNG values. count is the total number of outputs, not outputs per reference.",
                 "value": {
-                    "backend": "qwen21_turbo",
+                    "backend": "qwen_image_2_1_turbo",
                     "prompt": "Keep the original composition.",
                     "references": [PNG_BASE64, PNG_BASE64],
                     "each_reference": True,
@@ -58,9 +58,9 @@ def image_examples(edit: bool = False) -> dict[str, Any]:
     return {
         "product_photo": {
             "summary": "A useful first image with the official Turbo model",
-            "description": "The request selects qwen21_turbo. Its official schedule uses exactly eight steps. Omit steps for another model's default.",
+            "description": "The request selects qwen_image_2_1_turbo. Its official schedule uses exactly eight steps. Omit steps for another model's default.",
             "value": {
-                "backend": "qwen21_turbo",
+                "backend": "qwen_image_2_1_turbo",
                 "prompt": "A blue ceramic teapot on a pale oak table, soft window light, clean product photograph.",
                 "size": "768x768",
                 "steps": 8,
@@ -71,7 +71,7 @@ def image_examples(edit: bool = False) -> dict[str, Any]:
             "summary": "Four variations of one image prompt",
             "description": "One server operation owns the whole batch. Seeds increment from seven.",
             "value": {
-                "backend": "qwen21_turbo",
+                "backend": "qwen_image_2_1_turbo",
                 "prompt": "A small red sailboat on calm water at sunrise, watercolor illustration.",
                 "size": "768x768",
                 "steps": 8,
@@ -89,7 +89,7 @@ def video_examples(edit: bool = False) -> dict[str, Any]:
                 "summary": "Render a layout animation using an art-directed first-frame image",
                 "description": "Replace both base64 placeholders. The clay/playblast clip supplies camera and object motion. Make the look image from its first frame, preserving geometry; describe the finished shot, not the clay source. Exactly one image is required with frame_index 0; Studio places it at virtual time -1 in both engine stages. Use 24 fps, 64-pixel dimensions and 8k+1 frames; 1920x1088 is the official known-good size. Install the Layout-To-Render LoRA first. Source audio is not preserved. See https://docs.ltx.io/open-source-model/vfx-post-production/layout-to-render .",
                 "value": {
-                    "backend": "ltx25_mlx",
+                    "backend": "ltx_2_5",
                     "adapter": "layout-to-render",
                     "adapter_strength": 1,
                     "prompt": "A weathered stone well in golden summer grass, rough stone and timber in warm sunlight.",
@@ -113,7 +113,7 @@ def video_examples(edit: bool = False) -> dict[str, Any]:
                 "summary": "Edit a clip using your own prompt, without a LoRA",
                 "description": "Replace clip.data with actual MP4 bytes. Choose a supported shape nearest the clip and snap its frame count to the model grid. Custom uses the base model's clip conditioning, with no effect weights to install.",
                 "value": {
-                    "backend": "ltx25_mlx",
+                    "backend": "ltx_2_5",
                     "adapter": "custom",
                     "prompt": "The same shot in warm evening light, with the same subjects and composition.",
                     "width": 384,
@@ -128,7 +128,7 @@ def video_examples(edit: bool = False) -> dict[str, Any]:
                 "summary": "Sharpen a soft clip with the Deblur effect",
                 "description": "Replace clip.data with the raw base64 bytes of your MP4. The literal DEBLUR trigger, output size, and frame count follow this effect's measured recipe.",
                 "value": {
-                    "backend": "ltx25_mlx",
+                    "backend": "ltx_2_5",
                     "prompt": "DEBLUR. The same shot, sharp and in focus, every edge crisp and the texture of each surface visible. One continuous shot.",
                     "adapter": "deblur",
                     "adapter_strength": 1,
@@ -144,7 +144,7 @@ def video_examples(edit: bool = False) -> dict[str, Any]:
                 "summary": "Relight a daylight clip",
                 "description": "Replace clip.data with actual MP4 bytes. Read the chosen adapter's prompt and dimensions from discovery; effects have different recipes.",
                 "value": {
-                    "backend": "ltx25_mlx",
+                    "backend": "ltx_2_5",
                     "prompt": "The same room at night, blue moonlight through the windows, identical composition and subjects.",
                     "adapter": "day-to-night",
                     "adapter_strength": 1,
@@ -246,7 +246,7 @@ def plan_examples(workspace: str) -> dict[str, Any]:
                 "description": "The figure reads the length of speech that the script produces. A mode that "
                 "takes a reference needs it here as well, because the plan makes the run's own checks.",
                 "value": {
-                    "backend": "drama3",
+                    "backend": "drama_3",
                     "mode": "generate",
                     "text": "The next train leaves from platform three.",
                 },
@@ -258,7 +258,7 @@ def plan_examples(workspace: str) -> dict[str, Any]:
                 "summary": "Estimate a song",
                 "description": "The figure grows with the lyrics; the engine chooses the song's length.",
                 "value": {
-                    "backend": "yue2",
+                    "backend": "yue_2",
                     "mode": "generate",
                     "style": "English piano pop at 100 BPM",
                     "lyrics": "[Verse]\nMorning light across the bay",
@@ -277,7 +277,7 @@ def plan_examples(workspace: str) -> dict[str, Any]:
                 "summary": "Check an effect without its clip",
                 "description": "An edit needs no clip here. The effect's own size and length are the ones it accepts.",
                 "value": {
-                    "backend": "ltx25_mlx",
+                    "backend": "ltx_2_5",
                     "mode": "edit",
                     "adapter": "day-to-night",
                     "width": 768,
@@ -292,7 +292,7 @@ def plan_examples(workspace: str) -> dict[str, Any]:
             "summary": "Check an edit by the sizes of its pictures",
             "description": "reference_sizes stands in for the pictures. The answer fills every default of the mode.",
             "value": {
-                "backend": "qwen21_turbo",
+                "backend": "qwen_image_2_1_turbo",
                 "mode": "edit",
                 "reference_sizes": [[1536, 1024]],
                 "resolution": "match",
@@ -304,7 +304,7 @@ def plan_examples(workspace: str) -> dict[str, Any]:
 
 def music_examples() -> dict[str, Any]:
     song = {
-        "backend": "yue2",
+        "backend": "yue_2",
         "mode": "generate",
         "style": "English piano pop with warm vocals and a gentle rhythm at 100 BPM",
         "lyrics": "[Verse]\nMorning light across the bay\nBrings another hopeful day",
@@ -353,7 +353,7 @@ def music_examples() -> dict[str, Any]:
         "transcribe": {
             "summary": "Transcribe reference audio into a score",
             "description": "Replace reference_audio with raw base64 audio bytes, at most 32 MiB. No style or lyrics are required. The result contains notation, not audio.",
-            "value": {"backend": "yue2", "mode": "transcribe", **reference, "seed": 7},
+            "value": {"backend": "yue_2", "mode": "transcribe", **reference, "seed": 7},
         },
         "cover": {
             "summary": "Create a new performance from reference audio",
@@ -390,7 +390,7 @@ def operation_examples() -> dict[str, Any]:
             "summary": "Two images with different prompts and shared settings",
             "value": {
                 "kind": "image",
-                "backend": "qwen21_turbo",
+                "backend": "qwen_image_2_1_turbo",
                 "size": "768x768",
                 "steps": 8,
                 "seed": 7,
@@ -417,7 +417,7 @@ def operation_examples() -> dict[str, Any]:
             "description": "Each item is one independent WAV. Ordered generation reuses weights and cached references; it is not parallel tensor batching. Use a shared reference and ref_text when a consistent cloned speaker is needed.",
             "value": {
                 "kind": "voice",
-                "backend": "drama3",
+                "backend": "drama_3",
                 "mode": "generate",
                 "seed": 7,
                 "items": [
@@ -438,7 +438,7 @@ def operation_examples() -> dict[str, Any]:
             "description": "Each template builds a voice description while text stays the spoken script. Fields not supplied use the template defaults. Designs can produce different speakers; clone one saved WAV when continuity matters.",
             "value": {
                 "kind": "voice",
-                "backend": "auk",
+                "backend": "auk_flash",
                 "mode": "design",
                 "seconds": 4,
                 "convert": "off",
@@ -462,7 +462,7 @@ def operation_examples() -> dict[str, Any]:
             "description": "Replace the WAV placeholder. A shared reference keeps the speaker consistent. Design once, then clone its saved WAV for later segments when continuity matters.",
             "value": {
                 "kind": "voice",
-                "backend": "auk",
+                "backend": "auk_flash",
                 "mode": "clone",
                 "seconds": 0,
                 "convert": "off",
@@ -493,7 +493,7 @@ def voice_examples() -> dict[str, Any]:
             "summary": "Drama-3: direct the performance inside the script",
             "description": "No voice description or duration is needed. The local eight-bit engine uses automatic duration and emits indeterminate progress until complete. First use downloads about 42 GB.",
             "value": {
-                "backend": "drama3",
+                "backend": "drama_3",
                 "mode": "generate",
                 "text": "[whispers] Keep your voice down. Someone is listening.",
                 "temperature": 0.7,
@@ -507,7 +507,7 @@ def voice_examples() -> dict[str, Any]:
             "summary": "Drama-3: clone a speaker with an exact reference transcript",
             "description": "Replace the WAV placeholder and ref_text with a real clean recording and its exact words. References are resampled to 44.1 kHz. Finished clips never become implicit references for later batch items.",
             "value": {
-                "backend": "drama3",
+                "backend": "drama_3",
                 "mode": "clone",
                 "text": "The next train leaves from platform three.",
                 "reference": reference,
@@ -519,7 +519,7 @@ def voice_examples() -> dict[str, Any]:
             "summary": "Design a narrator with editable voice attributes",
             "description": "The Narration template fills the voice description, not the spoken text. Multiple sentences in text form one continuous clip. Read the selected model capabilities for names, fields and defaults. Omitted fields use their declared defaults.",
             "value": {
-                "backend": "auk",
+                "backend": "auk_flash",
                 "mode": "design",
                 "template": "Narration",
                 "template_values": {
@@ -538,7 +538,7 @@ def voice_examples() -> dict[str, Any]:
             "summary": "Design a voice with a detailed description",
             "description": "Describe age, tone, pace, volume, and accent. Short descriptions can become spoken content. seconds zero selects duration from the text.",
             "value": {
-                "backend": "auk",
+                "backend": "auk_flash",
                 "mode": "design",
                 "text": "The next train leaves from platform three. Please keep your ticket ready.",
                 "voice": "A woman in her thirties reads a public announcement. Her voice sounds calm, clear, and warm. She speaks at a steady pace and medium volume, with a neutral American accent.",
@@ -564,7 +564,7 @@ def voice_examples() -> dict[str, Any]:
             "summary": "Read new text with a reference voice",
             "description": "Replace reference.wav_base64 with actual WAV bytes. The placeholder is not playable audio. Use one clear speaker recording.",
             "value": {
-                "backend": "auk",
+                "backend": "auk_flash",
                 "mode": "clone",
                 "text": "Please bring my blue bag to the front desk.",
                 "reference": reference,
@@ -577,7 +577,7 @@ def voice_examples() -> dict[str, Any]:
             "summary": "Speed up a recording and adjust its duration",
             "description": "Replace reference.wav_base64 with actual WAV bytes. The Speed template divides the decoded reference duration by 1.5. A positive seconds value overrides this rule.",
             "value": {
-                "backend": "auk",
+                "backend": "auk_flash",
                 "mode": "edit",
                 "template": "Speed",
                 "template_values": {"speed": "1.5"},
@@ -591,7 +591,7 @@ def voice_examples() -> dict[str, Any]:
             "summary": "Remove noise and room echo from a recording",
             "description": "Replace reference.wav_base64 with actual WAV bytes. This instruction follows the offered Enhance edit template.",
             "value": {
-                "backend": "auk",
+                "backend": "auk_flash",
                 "mode": "edit",
                 "text": "Preserve all speakers, remove noise and reverberation, and output clean speech of the same length.",
                 "reference": reference,

@@ -14,10 +14,10 @@ from studio.l3_interface_adapters.controllers.music_controller import music_job
 from studio.l3_interface_adapters.controllers.video_controller import plan_request as video_plan_request
 from studio.l3_interface_adapters.controllers.video_controller import video_job
 from studio.l3_interface_adapters.controllers.voice_controller import voice_job
-from studio.l3_interface_adapters.gateways.image.qwen21_turbo.capabilities import qwen21_turbo_capabilities
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.capabilities import qwen21_turbo_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 from studio.l3_interface_adapters.gateways.video.shared.capabilities import ltx25_mlx_capabilities
-from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import drama_capabilities
+from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
 
 
 def test_generate_routes_offer_named_payloads_instead_of_generated_defaults():
@@ -199,10 +199,8 @@ def test_voice_model_examples_name_flash_and_base_without_loading():
     paths = openapi_document()["paths"]
     examples = paths["/api/v1/voice/backend"]["post"]["requestBody"]["content"]["application/json"]["examples"]
     assert {item["value"]["backend"] for item in examples.values()} == {
-        "auk",
+        "auk_flash",
         "auk_base",
-        "auk_cuda",
-        "auk_flash_cuda",
     }
     examples = paths["/api/v1/voice/generate"]["post"]["requestBody"]["content"]["application/json"]["examples"]
     assert examples["clone_with_auk"]["value"]["backend"] == "auk_base"
@@ -234,7 +232,7 @@ def test_voice_prompt_references_are_discoverable_and_do_not_claim_upstream_api_
     document = openapi_document()
     guides = document["x-voice-prompt-guides"]
     assert len(guides) >= 20
-    assert {backend for guide in guides for backend in guide["models"]} == {"drama3", "auk", "auk_base"}
+    assert {backend for guide in guides for backend in guide["models"]} == {"drama_3", "auk_flash", "auk_base"}
     assert all(urlsplit(guide["url"]).scheme == "https" and guide["scope"] and guide["topics"] for guide in guides)
     assert {urlsplit(guide["url"]).hostname for guide in guides} <= {
         "docs.fish.audio",
@@ -256,7 +254,7 @@ def test_voice_prompt_references_are_discoverable_and_do_not_claim_upstream_api_
         assert "https://docs.fish.audio/features/text-to-speech/drama-3" in operation["description"]
         assert "https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md" in operation["description"]
     guides[0]["models"].clear()
-    assert openapi_document()["x-voice-prompt-guides"][0]["models"] == ["drama3"]
+    assert openapi_document()["x-voice-prompt-guides"][0]["models"] == ["drama_3"]
 
 
 def test_visual_prompt_guides_are_available_at_model_discovery_and_generation():
@@ -280,7 +278,7 @@ def test_visual_prompt_guides_are_available_at_model_discovery_and_generation():
 
 
 def test_drama_token_default_matches_capabilities_and_named_example():
-    from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import drama_capabilities
+    from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
 
     document = openapi_document()
     default = document["components"]["schemas"]["VoiceRequest"]["properties"]["max_tokens"]["default"]
@@ -315,10 +313,10 @@ def test_every_plan_example_passes_the_checks_of_the_model_it_names():
         return [example["value"] for example in node.values()]
 
     for body in examples("/api/v1/videos/plan"):
-        assert body["backend"] == "ltx25_mlx"
-        video_plan_request(body, "ltx25_mlx", ltx25_mlx_capabilities())
+        assert body["backend"] == "ltx_2_5"
+        video_plan_request(body, "ltx_2_5", ltx25_mlx_capabilities())
     for body in examples("/api/v1/images/plan"):
-        assert body["backend"] == "qwen21_turbo"
+        assert body["backend"] == "qwen_image_2_1_turbo"
         values = {key: value for key, value in body.items() if key != "mode"}
         request = image_plan_request(image_form(values, body["mode"]))
         options = qwen21_turbo_capabilities().mode(request.mode).parse_options(request.options)

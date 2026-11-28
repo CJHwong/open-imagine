@@ -106,12 +106,12 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
     print("PASS a model change reaches its own help", flush=True)
     catalog = page.request.get(URL + "/api/v1/studio").json()["video"]["backends"]
-    if any(model["id"] == "ltx23_mlx" for model in catalog):
+    if any(model["id"] == "ltx_2_3" for model in catalog):
         switch_workspace(page, "video")
         page.wait_for_function('document.querySelector("#media-video-mode").getAttribute("aria-pressed") === "true"')
         page.locator("#backend-toggle").click()
         page.get_by_role("menuitemradio", name="LTX-2.3", exact=True).click()
-        page.wait_for_function('STUDIO.video.backend.id === "ltx23_mlx"')
+        page.wait_for_function('STUDIO.video.backend.id === "ltx_2_3"')
         toggle.click()
         entries = sheet.locator("dt").all_inner_texts()
         assert "Generate or Edit" not in entries and "Fast mode" not in entries

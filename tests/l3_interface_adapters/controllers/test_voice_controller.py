@@ -170,7 +170,7 @@ def test_controller_rejects_nontext_or_unknown_models_without_loading():
         controller.run({"backend": 3})
     with pytest.raises(UnknownBackend):
         controller.model_capabilities("missing")
-    controller.switch({"backend": "auk"})
+    controller.switch({"backend": "auk_flash"})
     with pytest.raises(UnknownBackend):
         controller.switch({"backend": "missing"})
 
@@ -244,7 +244,7 @@ def test_backend_default_mode_and_required_reference_transcript():
     )
     clone = ModeSpec("clone", "Clone", (ParamSpec("ref_text", "text", "", required=True),), 1, 1)
     caps = Capabilities(
-        "drama3", "Drama-3", "", (generate, clone), 16, default_mode="generate", reference_sample_rate=44100
+        "drama_3", "Drama-3", "", (generate, clone), 16, default_mode="generate", reference_sample_rate=44100
     )
     assert parse({"text": "Hello"}, caps).mode == "generate"
     assert parse({"template": "Whisper"}, caps).text == "[whispers] A quiet evening."
@@ -265,7 +265,7 @@ def test_backend_default_mode_and_required_reference_transcript():
 
 def test_drama_reference_limit_is_checked_before_the_engine():
     from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
-    from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import drama_capabilities
+    from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
 
     with pytest.raises(InvalidJob, match="15 seconds or shorter"):
         parse(
@@ -319,7 +319,7 @@ def test_localized_voice_choices_validate_wire_values_then_render_their_local_wo
 
 def test_localized_delivery_preserves_engine_tag_and_uses_the_local_spoken_default():
     from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
-    from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import drama_capabilities
+    from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
 
     job = parse({"mode": "generate", "template": "Whisper", "template_locale": "zh-TW"}, drama_capabilities())
     assert job.text == "[whispers] 小聲一點，有人在聽。"  # noqa: RUF001
@@ -335,7 +335,7 @@ def test_a_voice_plan_makes_the_run_s_checks_and_runs_nothing():
 
     response = controller.plan({"mode": "design", "text": "Hello", "voice": "A warm voice", "seconds": 4})
 
-    assert (response.backend, response.mode) == ("auk", "design")
+    assert (response.backend, response.mode) == ("auk_flash", "design")
     assert response.effective_options["seconds"] == 4
     assert response.estimate.basis == "constants"
     run.execute.assert_not_called()

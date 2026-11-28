@@ -80,7 +80,7 @@ with sync_playwright() as playwright:
         seed:id, width:512, height:512, backend:'Test', at:now + id})));
       await seed('studio-video-gallery', 'clips', ids.map(id => ({id:'v-' + id, name:'Resource ' + id, mp4,
         duration:0.25, createdAt:now + id, metadata:{prompt:'Resource scene ' + id, width:128, height:128, modelName:'Test'}})));
-      await seed('studio-voice', 'state', [{script:'', backend:'drama3', mode:'generate', selectedId:'a-' + count,
+      await seed('studio-voice', 'state', [{script:'', backend:'drama_3', mode:'generate', selectedId:'a-' + count,
         segments:ids.map(id => ({id:'s-' + id, text:'Resource scene ' + id, inScript:false, selected:'a-' + id,
           takes:[{id:'a-' + id, blob:wav, createdAt:now + id, duration:0.2, model:'Test', mode:'generate', peaks:[0.2,0.4,0.3]}]}))}]);
     }""",

@@ -8,38 +8,38 @@ import pytest
 
 from studio.l3_interface_adapters.controllers.music_controller import MusicController
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
-from studio.l3_interface_adapters.gateways.image.flux2.capabilities import flux2_capabilities
-from studio.l3_interface_adapters.gateways.image.flux3.capabilities import flux3_capabilities
-from studio.l3_interface_adapters.gateways.image.krea2.capabilities import krea2_capabilities
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image.capabilities import minimax_h3_image_capabilities
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image_cuda.capabilities import (
+from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.capabilities import (
     minimax_h3_image_cuda_capabilities,
 )
-from studio.l3_interface_adapters.gateways.image.qwen21.capabilities import qwen21_capabilities
-from studio.l3_interface_adapters.gateways.image.qwen21_cuda.capabilities import qwen21_cuda_capabilities
-from studio.l3_interface_adapters.gateways.image.qwen21_turbo.capabilities import qwen21_turbo_capabilities
-from studio.l3_interface_adapters.gateways.image.viggle_turbo.capabilities import viggle_turbo_capabilities
+from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.capabilities import qwen21_cuda_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.flux_2_klein.capabilities import flux2_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.capabilities import flux3_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.krea_2.capabilities import krea2_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabilities import minimax_h3_image_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.capabilities import qwen21_turbo_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.capabilities import viggle_turbo_capabilities
 from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
-from studio.l3_interface_adapters.gateways.music.yue2_cuda.capabilities import yue2_cuda_capabilities
-from studio.l3_interface_adapters.gateways.video.ltx25_cuda.capabilities import ltx25_cuda_capabilities
-from studio.l3_interface_adapters.gateways.video.minimax_h3.capabilities import (
-    CAPABILITIES as minimax_capabilities,
-)
-from studio.l3_interface_adapters.gateways.video.minimax_h3.capabilities import (
-    FLASH_CAPABILITIES as minimax_h3_flash_capabilities,
-)
-from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.capabilities import (
+from studio.l3_interface_adapters.gateways.music.cuda.yue_2.capabilities import yue2_cuda_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.capabilities import ltx25_cuda_capabilities
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     flash_capabilities as minimax_h3_flash_cuda_capabilities,
 )
-from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.capabilities import minimax_h3_cuda_capabilities
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import minimax_h3_cuda_capabilities
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
+    CAPABILITIES as minimax_capabilities,
+)
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
+    FLASH_CAPABILITIES as minimax_h3_flash_capabilities,
+)
 from studio.l3_interface_adapters.gateways.video.shared.capabilities import (
     ltx23_mlx_capabilities,
     ltx25_mlx_capabilities,
 )
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities, auk_cuda_capabilities
-from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import drama_capabilities
-from studio.l3_interface_adapters.gateways.voice.drama3_cuda.capabilities import drama_cuda_capabilities
+from studio.l3_interface_adapters.gateways.voice.cuda.drama_3.capabilities import drama_cuda_capabilities
+from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
 
 I18N = Path(__file__).parents[4] / "studio/l4_frameworks_and_drivers/web/i18n"
 ENGINE_NAMES = {"mlx": "MLX", "cuda": "CUDA"}
@@ -85,33 +85,43 @@ def all_capabilities():
         minimax_h3_flash_cuda_capabilities(),
         drama_cuda_capabilities(),
         yue2_cuda_capabilities(),
-        yue2_cuda_capabilities("yue2_cuda_nvfp4", "YuE2 NVFP4", "nvfp4"),
+        yue2_cuda_capabilities("yue_2_nvfp4", "YuE2 NVFP4", "nvfp4"),
     )
 
 
 @pytest.mark.parametrize("capabilities", all_capabilities(), ids=lambda capabilities: capabilities.backend_id)
 def test_every_builtin_model_has_its_specialty_description(capabilities):
-    assert capabilities.description == DESCRIPTIONS[capabilities.backend_id]
+    expected = DESCRIPTIONS[capabilities.backend_id].format(engine=ENGINE_NAMES[capabilities.engine])
+    assert capabilities.description == expected
 
 
 @pytest.mark.parametrize("capabilities", [drama_capabilities(), auk_capabilities("base"), auk_capabilities("flash")])
 def test_voice_picker_records_keep_the_name_and_include_the_description(capabilities):
     controller = VoiceController(Mock(), capabilities)
+    expected = DESCRIPTIONS[capabilities.backend_id].format(engine=ENGINE_NAMES[capabilities.engine])
 
     assert controller.backends() == [
-        {"id": capabilities.backend_id, "name": capabilities.name, "description": DESCRIPTIONS[capabilities.backend_id]}
+        {
+            "id": capabilities.backend_id,
+            "name": capabilities.name,
+            "description": expected,
+            "engine": capabilities.engine,
+        }
     ]
-    assert controller.capabilities()["description"] == DESCRIPTIONS[capabilities.backend_id]
+    assert controller.capabilities()["description"] == expected
 
 
 def test_music_picker_record_keeps_the_name_and_includes_the_description():
     capabilities = yue2_capabilities()
     catalog = Mock()
-    catalog.visible_ids.return_value = ("yue2",)
+    catalog.visible_ids.return_value = ("yue_2",)
     catalog.get.return_value.capabilities.return_value = capabilities
     controller = MusicController(Mock(), catalog, Mock())
+    expected = DESCRIPTIONS["yue_2"].format(engine=ENGINE_NAMES[capabilities.engine])
 
-    assert controller.backends() == [{"id": "yue2", "name": "YuE2", "description": DESCRIPTIONS["yue2"]}]
+    assert controller.backends() == [
+        {"id": "yue_2", "name": "YuE2", "description": expected, "engine": capabilities.engine}
+    ]
 
 
 @pytest.mark.parametrize("language", ["en", "zh-TW"])
@@ -122,12 +132,14 @@ def test_every_builtin_model_has_a_description_that_names_its_engine(language):
     for provider in BUILTIN_PROVIDERS:
         text = table.get("label.backend." + provider.backend_id)
         assert text, f"{provider.backend_id} has no {language} description"
-        assert text.endswith(ENDINGS[language].format(ENGINE_NAMES[provider.engine])), provider.backend_id
+        rendered = text.format(engine=ENGINE_NAMES[provider.engine])
+        assert rendered.endswith(ENDINGS[language].format(ENGINE_NAMES[provider.engine])), provider.backend_id
 
 
 @pytest.mark.parametrize("language", ["en", "zh-TW"])
 def test_no_two_models_share_a_description(language):
-    texts = [translations(language)["label.backend." + provider.backend_id] for provider in BUILTIN_PROVIDERS]
+    table = translations(language)
+    texts = [table["label.backend." + backend_id] for backend_id in {p.backend_id for p in BUILTIN_PROVIDERS}]
 
     assert len(set(texts)) == len(texts)
 

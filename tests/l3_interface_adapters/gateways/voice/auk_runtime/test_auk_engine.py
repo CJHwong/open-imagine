@@ -65,7 +65,7 @@ def test_load_starts_the_child_and_release_stops_it():
     backend = gateway(child)
     backend.load()
     backend.release()
-    assert child.events == ["wait_ready", "stop"] and backend.capabilities().backend_id == "auk"
+    assert child.events == ["wait_ready", "stop"] and backend.capabilities().backend_id == "auk_flash"
 
 
 def test_a_clone_sends_the_clip_and_the_instruction():

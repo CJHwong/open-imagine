@@ -9,7 +9,7 @@ dependencies = [
     # The mflux 0.21.0 release, tag v.0.21.0. It carries the qwen21 text-to-image
     # port, the instruction-edit variant with the vision tower, the viggle_turbo
     # scheduler, and LoRA loading. The edit variant is why there is no diffusers
-    # child any more: see gateways/image/qwen21/PORTABILITY.md.
+    # child any more: see gateways/image/mlx/qwen_image_2_1/PORTABILITY.md.
     "mflux @ git+https://github.com/mflux-community/mflux@f63b4f0f00c8dba5de94f478c9e4be62dbc70ddc ; sys_platform == 'darwin'",
     "huggingface-hub",
     "pillow",
@@ -54,22 +54,22 @@ ignore = ["E501"]
 exclude = [
     "tests/e2e/verify_*.py",
     "studio/l3_interface_adapters/gateways/image/qwen_cuda_runtime/qwen21_cuda_child.py",
-    "studio/l3_interface_adapters/gateways/image/minimax_h3_image_cuda/minimax_h3_image_cuda_child.py",
-    "studio/l3_interface_adapters/gateways/video/ltx25_cuda/ltx25_cuda_child.py",
-    "studio/l3_interface_adapters/gateways/video/minimax_h3_cuda/minimax_h3_cuda_child.py",
+    "studio/l3_interface_adapters/gateways/image/cuda/minimax_h3_image/minimax_h3_image_cuda_child.py",
+    "studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/ltx25_cuda_child.py",
+    "studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/minimax_h3_cuda_child.py",
     "studio/l3_interface_adapters/gateways/voice/auk_runtime/auk_child.py",
     "studio/l3_interface_adapters/gateways/voice/auk_runtime/auk_cuda_child.py",
-    "studio/l3_interface_adapters/gateways/music/yue2/yue2_mlx_child.py",
-    "studio/l3_interface_adapters/gateways/music/yue2_cuda/yue2_cuda_child.py",
-    "studio/l3_interface_adapters/gateways/voice/drama3/drama3_child.py",
-    "studio/l3_interface_adapters/gateways/voice/drama3_cuda/drama3_cuda_child.py",
-    "studio/l3_interface_adapters/gateways/image/flux3/flux3_child.py",
-    "studio/l3_interface_adapters/gateways/image/minimax_h3_image/minimax_h3_image_child.py",
-    "studio/l3_interface_adapters/gateways/image/minimax_h3_image/h3_image_pe_child.py",
+    "studio/l3_interface_adapters/gateways/music/mlx/yue_2/yue2_mlx_child.py",
+    "studio/l3_interface_adapters/gateways/music/cuda/yue_2/yue2_cuda_child.py",
+    "studio/l3_interface_adapters/gateways/voice/mlx/drama_3/drama3_child.py",
+    "studio/l3_interface_adapters/gateways/voice/cuda/drama_3/drama3_cuda_child.py",
+    "studio/l3_interface_adapters/gateways/image/mlx/flux_3_klein/flux3_child.py",
+    "studio/l3_interface_adapters/gateways/image/mlx/minimax_h3_image/minimax_h3_image_child.py",
+    "studio/l3_interface_adapters/gateways/image/mlx/minimax_h3_image/h3_image_pe_child.py",
     # The video engine wrapper imports the engine, which lives in the environment it builds.
     "studio/l3_interface_adapters/gateways/video/ltx_runtime/ltx_engine.py",
     # The Flash changes and the Flash converter run on the H3 engine's Python and import the engine.
-    "studio/l3_interface_adapters/gateways/video/minimax_h3/flash.py",
+    "studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/flash.py",
     "scripts/convert_h3_flash.py",
     "scripts/convert_h3_image_pe.py",
 ]

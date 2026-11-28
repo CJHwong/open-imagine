@@ -2,7 +2,7 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled, StudioError
 from studio.l1_entities.lora import Lora, LoraUse
-from studio.l3_interface_adapters.gateways.image.qwen21.capabilities import qwen21_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
 from studio.l3_interface_adapters.gateways.video.shared.capabilities import ltx25_mlx_capabilities
 

@@ -17,7 +17,7 @@ from tests.support.memory_estimates import json_list_reference as json_list_refe
 def test_admission_allows_qwen_when_quantization_is_not_calibrated():
     admission = admission_for(lambda: (64 * GIB, 64 * GIB), qwen_turbo_quantize=8, enabled=False)
 
-    assert admission({"kind": "image", "backend": "qwen21_turbo", "size": "1024x1024"}) is None
+    assert admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"}) is None
 
 
 def test_qwen_generation_blocks_when_free_memory_cannot_hold_the_peak_and_reserve():
@@ -27,7 +27,7 @@ def test_qwen_generation_blocks_when_free_memory_cannot_hold_the_peak_and_reserv
         admission(
             {
                 "kind": "image",
-                "backend": "qwen21_turbo",
+                "backend": "qwen_image_2_1_turbo",
                 "mode": "generate",
                 "size": "1024x1024",
             }
@@ -38,7 +38,7 @@ def test_memory_rejection_explains_the_shortfall_and_how_to_retry():
     admission = admission_for(lambda: (64 * GIB, 59 * GIB))
 
     with pytest.raises(InsufficientMemory) as rejected:
-        admission({"kind": "image", "backend": "qwen21_turbo", "size": "1024x1024"})
+        admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"})
 
     message = str(rejected.value)
     assert "Not enough memory to start" in message
@@ -53,12 +53,12 @@ def test_memory_rejection_explains_the_shortfall_and_how_to_retry():
 def test_admission_accepts_a_request_that_fits_with_the_reserve():
     admission = admission_for(lambda: (64 * GIB, 50 * GIB))
 
-    assert admission({"kind": "image", "backend": "qwen21_turbo", "size": "512x512"}) is None
+    assert admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "512x512"}) is None
 
 
 def test_queue_admission_defers_the_memory_comparison_until_execution():
     admission = admission_for(lambda: (64 * GIB, GIB))
-    payload = {"kind": "image", "backend": "qwen21_turbo", "size": "1024x1024"}
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"}
 
     assert admission.require(payload) is None
     with pytest.raises(InsufficientMemory):
@@ -76,7 +76,7 @@ def test_admission_allows_a_request_without_a_measured_model_estimate():
 def test_admission_charges_qwen_edits_for_their_measured_peak(resolution, count):
     payload = {
         "kind": "image",
-        "backend": "qwen21_turbo",
+        "backend": "qwen_image_2_1_turbo",
         "mode": "edit",
         "resolution": resolution,
         "references": [{"png_base64": encoded_png(512, 512)}] * count,
@@ -89,8 +89,8 @@ def test_admission_charges_qwen_edits_for_their_measured_peak(resolution, count)
 
 
 def test_a_loaded_model_is_subtracted_from_the_peak_of_the_run_that_uses_it():
-    payload = {"kind": "image", "backend": "qwen21_turbo", "mode": "generate", "size": "1024x1024"}
-    loaded = {"qwen21_turbo": 28.0}
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "1024x1024"}
+    loaded = {"qwen_image_2_1_turbo": 28.0}
 
     cold = admission_for(lambda: (64 * GIB, 59 * GIB))
     warm = admission_for(lambda: (64 * GIB, 33 * GIB), resident_gib=loaded.get)
@@ -101,9 +101,9 @@ def test_a_loaded_model_is_subtracted_from_the_peak_of_the_run_that_uses_it():
 
 
 def test_a_loaded_model_of_another_backend_is_charged_in_full():
-    payload = {"kind": "image", "backend": "qwen21_turbo", "mode": "generate", "size": "1024x1024"}
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "1024x1024"}
     admission = admission_for(
-        lambda: (64 * GIB, 33 * GIB), resident_gib=lambda backend_id: 40.0 if backend_id == "krea2" else 0.0
+        lambda: (64 * GIB, 33 * GIB), resident_gib=lambda backend_id: 40.0 if backend_id == "krea_2" else 0.0
     )
 
     with pytest.raises(InsufficientMemory, match=r"about 52\.0 GiB"):
@@ -114,12 +114,12 @@ def test_a_peak_below_the_loaded_model_still_reserves_the_system_memory():
     admission = admission_for(lambda: (64 * GIB, 7 * GIB), resident_gib=lambda backend_id: 99.0)
 
     with pytest.raises(InsufficientMemory, match=r"about 0\.0 GiB"):
-        admission({"kind": "image", "backend": "qwen21_turbo", "mode": "generate", "size": "512x512"})
+        admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"})
 
 
 def test_a_drama_second_run_charges_only_what_the_loaded_weights_do_not_hold():
-    payload = {"kind": "voice", "backend": "drama3", "mode": "generate", "text": "Hello there."}
-    admission = admission_for(lambda: (64 * GIB, 17 * GIB), resident_gib={"drama3": 39.1}.get)
+    payload = {"kind": "voice", "backend": "drama_3", "mode": "generate", "text": "Hello there."}
+    admission = admission_for(lambda: (64 * GIB, 17 * GIB), resident_gib={"drama_3": 39.1}.get)
 
     assert admission(payload) is None
 
@@ -128,9 +128,9 @@ def test_krea2_needs_its_peak_and_the_reserve_free():
     fits = admission_for(lambda: (64 * GIB, 55 * GIB))
     short = admission_for(lambda: (64 * GIB, 54 * GIB))
 
-    assert fits({"kind": "image", "backend": "krea2", "size": "1024x1024"}) is None
+    assert fits({"kind": "image", "backend": "krea_2", "size": "1024x1024"}) is None
     with pytest.raises(InsufficientMemory, match=r"about 47\.0 GiB"):
-        short({"kind": "image", "backend": "krea2", "size": "1024x1024"})
+        short({"kind": "image", "backend": "krea_2", "size": "1024x1024"})
 
 
 def test_app_policy_blocks_unmeasured_requests_until_disabled():
@@ -142,15 +142,15 @@ def test_app_policy_blocks_unmeasured_requests_until_disabled():
 
     settings = InMemoryStudioSettingsGateway(True)
     admission = ResourceAdmission(lambda: (64 * GIB, GIB), build_memory_estimates(Config("", (), "", (), {})), settings)
-    payload = {"kind": "video", "backend": "ltx25_mlx", "references": ["unmeasured"]}
+    payload = {"kind": "video", "backend": "ltx_2_5", "references": ["unmeasured"]}
     with pytest.raises(ResourceEstimateUnavailable, match="Settings > Generation"):
         admission(payload)
     settings.set_require_memory_estimate(False)
     admission(payload)
-    admission({"kind": "image", "backend": "qwen21_turbo", "size": "1024x1024"})
+    admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"})
     settings.set_require_memory_estimate(True)
     with pytest.raises(InsufficientMemory):
-        admission({"kind": "image", "backend": "qwen21_turbo", "size": "1024x1024"})
+        admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"})
 
 
 @pytest.mark.parametrize("method", ("check", "require"))
@@ -184,7 +184,7 @@ def test_app_policy_requires_every_batch_item_to_be_measured():
     )
     measured = {"mode": "generate", "size": "512x512"}
     unmeasured = {"mode": "edit", "references": [{"png_base64": encoded_png(512, 512)}], "loras": [{"id": "x"}]}
-    batch = {"kind": "image", "backend": "qwen21_turbo", "items": [measured, unmeasured]}
+    batch = {"kind": "image", "backend": "qwen_image_2_1_turbo", "items": [measured, unmeasured]}
     with pytest.raises(ResourceEstimateUnavailable):
         admission(batch)
     admission({**batch, "items": [measured, measured]})

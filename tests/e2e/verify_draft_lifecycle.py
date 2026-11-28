@@ -102,18 +102,18 @@ with sync_playwright() as tool:
     assert page.input_value("#prompt") == "Keep this cancelled request"
     print("PASS Reload during generation restores inputs and locks; cancellation keeps the draft", flush=True)
 
-    response = context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen21_turbo"})
+    response = context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1_turbo"})
     assert response.ok, response.text()
-    page.wait_for_function("STUDIO.backend.id === 'qwen21_turbo' && !drafts.loading()")
+    page.wait_for_function("STUDIO.backend.id === 'qwen_image_2_1_turbo' && !drafts.loading()")
     page.fill("#prompt", "Turbo draft")
     flush(page)
-    response = context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen21"})
+    response = context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1"})
     assert response.ok, response.text()
-    page.wait_for_function("STUDIO.backend.id === 'qwen21' && !drafts.loading()")
+    page.wait_for_function("STUDIO.backend.id === 'qwen_image_2_1' && !drafts.loading()")
     assert page.input_value("#prompt") == "Keep this cancelled request"
-    response = context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen21_turbo"})
+    response = context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1_turbo"})
     assert response.ok, response.text()
-    page.wait_for_function("STUDIO.backend.id === 'qwen21_turbo' && !drafts.loading()")
+    page.wait_for_function("STUDIO.backend.id === 'qwen_image_2_1_turbo' && !drafts.loading()")
     assert page.input_value("#prompt") == "Turbo draft"
     print("PASS Model switches retain separate browser drafts", flush=True)
 

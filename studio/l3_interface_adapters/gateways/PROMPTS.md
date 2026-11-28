@@ -6,12 +6,12 @@ and model-specific prompting guidance.
 Prompt wording belongs to its model or shared runtime family. This index links the
 measurements; a shared catalog does not imply that every model passed its tests.
 
-- [Qwen-Image-2.1: prompting, Looks, templates and marked regions](image/qwen21/PROMPT_EVALUATION.md)
-- [Official Qwen Turbo](image/qwen21_turbo/PROMPT_EVALUATION.md)
-- [Viggle Turbo](image/viggle_turbo/PROMPT_EVALUATION.md)
-- [FLUX.2](image/flux2/PROMPT_EVALUATION.md)
-- [MiniMax H3-Image](image/minimax_h3_image/PROMPT_EVALUATION.md)
-- [LTX-2.5: shot templates, Looks, effects and sound](video/ltx25/PROMPT_EVALUATION.md)
+- [Qwen-Image-2.1: prompting, Looks, templates and marked regions](image/mlx/qwen_image_2_1/PROMPT_EVALUATION.md)
+- [Official Qwen Turbo](image/mlx/qwen_image_2_1_turbo/PROMPT_EVALUATION.md)
+- [Viggle Turbo](image/mlx/viggle_turbo/PROMPT_EVALUATION.md)
+- [FLUX.2](image/mlx/flux_2_klein/PROMPT_EVALUATION.md)
+- [MiniMax H3-Image](image/mlx/minimax_h3_image/PROMPT_EVALUATION.md)
+- [LTX-2.5: shot templates, Looks, effects and sound](video/mlx/ltx_2_5/PROMPT_EVALUATION.md)
 
 New model evaluations belong beside their integration in `PROMPT_EVALUATION.md`.
 Generic selection helpers in `prompt_aids.py` contain no model wording.

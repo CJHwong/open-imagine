@@ -613,6 +613,7 @@ def openapi_document() -> dict[str, Any]:
                         "id": {"type": "string"},
                         "name": {"type": "string"},
                         "description": {"type": "string"},
+                        "engine": {"type": "string"},
                     },
                 },
             }
@@ -853,19 +854,11 @@ def operation_paths() -> dict[str, Any]:
                                     "examples": {
                                         "auk_flash": {
                                             "summary": "Select AuK Flash without loading it",
-                                            "value": {"backend": "auk"},
+                                            "value": {"backend": "auk_flash"},
                                         },
-                                        "auk": {
+                                        "auk_base": {
                                             "summary": "Select AuK without loading it",
                                             "value": {"backend": "auk_base"},
-                                        },
-                                        "auk_flash_cuda": {
-                                            "summary": "Select AuK Flash on CUDA without loading it",
-                                            "value": {"backend": "auk_flash_cuda"},
-                                        },
-                                        "auk_cuda": {
-                                            "summary": "Select AuK on CUDA without loading it",
-                                            "value": {"backend": "auk_cuda"},
                                         },
                                     }
                                 }
@@ -1097,8 +1090,8 @@ def voice_schemas() -> dict[str, Any]:
             "anyOf": [{"required": ["text"]}, {"required": ["template"]}],
             "properties": {
                 "backend": {
-                    "enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda", "drama3"],
-                    "description": "AuK Flash (auk on MLX, auk_flash_cuda on CUDA) is the shipped default. Drama-3 (drama3) remains available, and base AuK (auk_base on MLX, auk_cuda on CUDA) is optional. Omitted backend uses the server's current Voice selection; send an explicit ID for reproducible behavior. Read that model's capabilities before choosing a mode or parameters. Installed Voice plugins can add other backend IDs through the same API.",
+                    "enum": ["auk_flash", "auk_base", "drama_3"],
+                    "description": "AuK Flash (auk_flash) is the shipped default. Drama-3 (drama_3) remains available, and base AuK (auk_base) is optional. Omitted backend uses the server's current Voice selection; send an explicit ID for reproducible behavior. Read that model's capabilities before choosing a mode or parameters. Installed Voice plugins can add other backend IDs through the same API.",
                 },
                 "template": {
                     "type": "string",
@@ -1173,7 +1166,7 @@ def voice_schemas() -> dict[str, Any]:
                             {
                                 "not": {"required": ["mode"]},
                                 "required": ["backend"],
-                                "properties": {"backend": {"enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda"]}},
+                                "properties": {"backend": {"enum": ["auk_flash", "auk_base"]}},
                             },
                         ]
                     },
@@ -1188,7 +1181,7 @@ def voice_schemas() -> dict[str, Any]:
                     "then": {"required": ["reference"]},
                 },
                 {
-                    "if": {"required": ["backend"], "properties": {"backend": {"const": "drama3"}}},
+                    "if": {"required": ["backend"], "properties": {"backend": {"const": "drama_3"}}},
                     "then": {
                         "properties": {
                             "mode": {"enum": ["generate", "clone"]},
@@ -1202,14 +1195,14 @@ def voice_schemas() -> dict[str, Any]:
                 {
                     "if": {
                         "required": ["backend", "mode"],
-                        "properties": {"backend": {"const": "drama3"}, "mode": {"const": "clone"}},
+                        "properties": {"backend": {"const": "drama_3"}, "mode": {"const": "clone"}},
                     },
                     "then": {"required": ["ref_text"], "properties": {"ref_text": {"type": "string", "minLength": 1}}},
                 },
                 {
                     "if": {
                         "required": ["backend"],
-                        "properties": {"backend": {"enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda"]}},
+                        "properties": {"backend": {"enum": ["auk_flash", "auk_base"]}},
                     },
                     "then": {
                         "properties": {
@@ -1226,9 +1219,7 @@ def voice_schemas() -> dict[str, Any]:
                             {
                                 "not": {"required": ["mode"]},
                                 "required": ["backend"],
-                                "properties": {
-                                    "backend": {"enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda", "drama3"]}
-                                },
+                                "properties": {"backend": {"enum": ["auk_flash", "auk_base", "drama_3"]}},
                             },
                         ]
                     },
@@ -1999,6 +1990,7 @@ def music_schemas() -> dict[str, Any]:
                 "max_score_characters": {"type": "integer"},
                 "max_batch": {"type": "integer", "description": "Most songs one BatchRequest may ask for"},
                 "description": {"type": "string"},
+                "engine": {"type": "string", "description": "The engine this build runs on: mlx or cuda."},
                 "loading_note": {"type": "string", "description": "What to install before the first generation"},
                 "load_seconds": {
                     "type": ["number", "null"],

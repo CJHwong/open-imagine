@@ -15,15 +15,15 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import ESTIMATE
+from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import ESTIMATE
 from studio.l4_frameworks_and_drivers.config import load_config
 from studio.l4_frameworks_and_drivers.main import IMAGE_BACKEND_FACTORIES, create_studio
 
 
 @contextmanager
 def stub():
-    config = load_config(Path("studio.toml"), backend="qwen21", visible=tuple(IMAGE_BACKEND_FACTORIES))
-    config = replace(config, visible_voice_backends=("drama3",))
+    config = load_config(Path("studio.toml"), backend="qwen_image_2_1", visible=tuple(IMAGE_BACKEND_FACTORIES))
+    config = replace(config, visible_voice_backends=("drama_3",))
     studio = create_studio(config, stub=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

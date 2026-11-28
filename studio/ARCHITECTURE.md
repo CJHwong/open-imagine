@@ -15,7 +15,7 @@ Each layer imports only the layers inside it. `.importlinter` enforces this, and
 
 The entities and use cases import no engine: no mlx, mflux, PIL, http or subprocess. The backend adapters do not import each other; what two of them share sits next to them in `gateways/`.
 
-Each provider names the engine it needs: `"mlx"`, `"cuda"`, or `""` when a plugin owns its runtime. Layer 4 compares that with what the host can run, from the probe in `engines.py`, and offers only the backends whose engine is present. A studio left with no Image backend is refused by name. No adapter branches on the platform. An engine that only one host has is therefore a configuration decision, not a fork in the tree: the Mac offers the MLX backends, the Spark offers the CUDA ones, and both serve the same page and API. `gateways/image/qwen21/PORTABILITY.md` records the measured differences between the two machines. A checkpoint's sampling schedule is not an engine choice. The model's L3 provider names the schedule, and the gateway registers it with mflux when a run starts, because the stub builds every backend on machines with no mflux. The official Turbo checkpoint's sigma table lives beside the backends in `gateways/image/shared/qwen21_turbo_schedule.py`, because a backend may not import another backend.
+Each provider names the engine it needs: `"mlx"`, `"cuda"`, or `""` when a plugin owns its runtime. Layer 4 compares that with what the host can run, from the probe in `engines.py`, and offers only the backends whose engine is present. A studio left with no Image backend is refused by name. No adapter branches on the platform. An engine that only one host has is therefore a configuration decision, not a fork in the tree: the Mac offers the MLX backends, the Spark offers the CUDA ones, and both serve the same page and API. `gateways/image/mlx/qwen_image_2_1/PORTABILITY.md` records the measured differences between the two machines. A checkpoint's sampling schedule is not an engine choice. The model's L3 provider names the schedule, and the gateway registers it with mflux when a run starts, because the stub builds every backend on machines with no mflux. The official Turbo checkpoint's sigma table lives beside the backends in `gateways/image/shared/qwen21_turbo_schedule.py`, because a backend may not import another backend.
 
 Image, Video, Voice, and Music have separate backend catalogs and selections. Voice offers Drama-3 by default, AuK, and AuK Flash. They share one model-memory slot and one non-queueing lock. The server starts without loading weights. A model loads only when its run starts. Selecting another model releases the current one but does not load the new one. Leaving a workspace releases its model. The LTX pipelines run in a child process, which releases its weights when it exits. The MLX q8 packs run the same way through their port. A prompt rewrite takes the same lock and releases its weights when it ends.
 
@@ -79,10 +79,16 @@ Every generation model has one concrete gateway in its own media/model package:
 
 ```text
 gateways/
-  image/{qwen21,qwen21_turbo,viggle_turbo,flux2,flux3,krea2,minimax_h3_image,qwen_checkpoint}/
-  video/{ltx25,ltx23,minimax_h3,ltx_checkpoint}/
-  voice/{drama3,auk,auk_flash}/
-  music/yue2/
+  image/mlx/{qwen_image_2_1,qwen_image_2_1_turbo,viggle_turbo,flux_2_klein,flux_3_klein,krea_2,minimax_h3_image}/
+  image/cuda/{qwen_image_2_1_turbo,minimax_h3_image}/
+  image/qwen_checkpoint/
+  video/mlx/{ltx_2_3,ltx_2_5,minimax_h3}/
+  video/cuda/{ltx_2_5,minimax_h3}/
+  video/ltx_checkpoint/
+  voice/mlx/{auk_base,auk_flash,drama_3}/
+  voice/cuda/{auk_base,auk_flash,drama_3}/
+  music/mlx/yue_2/
+  music/cuda/yue_2/
 ```
 
 Each package implements its media boundary. AuK and AuK Flash have separate gateways;
@@ -155,7 +161,7 @@ weights layout and compatible `pack_dir` setting retain the word pack. A run che
 
 An image plugin can export a `QwenCheckpoint` record in the same way, to run a Qwen-Image-2.1
 checkpoint on the studio's own mflux engine. The composition root builds the two engines that
-`qwen21` drives, with the base model's config, the record's schedule and the plugin's LoRA
+`qwen_image_2_1` drives, with the base model's config, the record's schedule and the plugin's LoRA
 tables, behind the gateway `image/qwen_checkpoint`. The two ComfyUI schedules that a record can
 name live in `image/shared/qwen_schedules.py`, beside the other Qwen schedules.
 
@@ -256,11 +262,14 @@ H3-Image on CUDA and YuE2 on CUDA build a quantized pack on the first start and 
 
 ## Add a backend
 
-1. Add a self-contained package under `gateways/<workspace>/<model>/` with its gateway,
-   capabilities, `construction.py` provider, settings rules and measured memory estimate.
-   Reuse an explicitly named family runtime where appropriate. Keep construction lazy.
+1. Add a self-contained package under `gateways/<workspace>/<platform>/<full_model_name>/`
+   with its gateway, capabilities, `construction.py` provider, settings rules and measured
+   memory estimate. The provider id is the full model name and is the same on MLX and CUDA;
+   the host picks its build. Reuse an explicitly named family runtime where appropriate.
+   Keep construction lazy.
 2. Add the provider to `BUILTIN_PROVIDERS`; backend selection, rewriters and calibrated
-   memory registration derive from this one list. Do not add a separate model-ID switch.
+   memory registration derive from this one list. `host_providers()` keeps the builds this
+   host can run and drops the other engine's builds. Do not add a separate model-ID switch.
 3. Inject host services through the inward settings/process contracts. Keep filesystem
    configuration reads, metadata I/O and process drivers in L4.
 4. Put model wording in its own or an explicit family prompt catalog. Generic helpers
@@ -362,7 +371,7 @@ The UI clips overlong Drama-3 reference picks to the first fifteen seconds at th
 
 An LTX Generate request enables the engine's separate Gemma-3 prompt-enhancement pass unless it sends `enhance: false`; the page always sends true. Text generation uses the native CLI flag; image-conditioned generation uses a Studio child to forward `args.images[0].path` into Gemma’s vision tower through `mlx-vlm`. Audio-conditioned generation calls the same enhancement helper before the a2v pipeline, because the pinned audio parser lacks that flag. This pass finishes and frees its model before video loading. Video Rewrite now uses the same native Gemma 3 strategies through `video/gemma3/Gemma3PromptRewriterGateway`, injected separately from the Image rewriter. A bounded, session-local Gemma adapter cache remembers 128 exact enhanced outputs and the first reference PNG digest (or no reference). A subsequent single or batched Generate with the same prompt and first reference image skips duplicate enhancement; changed text or conditioning triggers enhancement again. Edit adapter prompts are unchanged. Studio’s image-aware driver retains the engine’s native I2V instructions and sampling settings, but uses `mlx-vlm` to read the first attached reference. Later keyframes remain generator inputs. Eligible Generate batches run enhancement in one separate child before the video child. Auto keeps per-item execution for the measured enhanced two-item 1920×1088, 17-frame, 24-fps text regression; the guard does not extend to another item count, duration or conditioning mode. It groups prompts by checkpoint and text/image strategy, holds only one enhancement model at a time, and frees each group before loading the next. It preserves each item’s seed and native enhancement strategy, writes effective prompts and resolved random seeds back to a temporary manifest, then exits. Video encoding therefore sees enhanced prompts, without a second enhancement pass, and the enhancer process cannot hold accelerator allocations while video loads. The existing geometry/memory planner selects video reuse; otherwise the video child renders sequentially with cleanup between clips. Mixed Edit batches retain per-item execution. The whole enhancement phase has one hour to finish; validated render-start events reset the per-clip timeout. Cancellation stops the currently owned child and keeps clips already published.
 
-On CUDA, LTX-2.5's enhancer is the checkpoint's own Gemma 4 E2B, a component of the video pipeline, so it stays resident in the video child. `video/ltx25_cuda/Ltx25CudaRewriter` sends Rewrite to that child as one more request, and the backend and the rewriter share the child through the studio's `ModelServices`. The rewriter names that backend through `PromptRewriterGateway.resident_in`, so the rewrite use case claims the video model instead of freeing every model, and frees it as a failed run would when the rewrite fails or is cancelled. A rewriter that runs as a model of its own returns None and keeps the old order. The backend remembers the 128 latest prompts the enhancer wrote, with the first keyframe's digest, and sends `enhance: false` for one of them, as the Gemma 3 cache does on MLX.
+On CUDA, LTX-2.5's enhancer is the checkpoint's own Gemma 4 E2B, a component of the video pipeline, so it stays resident in the video child. `video/cuda/ltx_2_5/Ltx25CudaRewriter` sends Rewrite to that child as one more request, and the backend and the rewriter share the child through the studio's `ModelServices`. The rewriter names that backend through `PromptRewriterGateway.resident_in`, so the rewrite use case claims the video model instead of freeing every model, and frees it as a failed run would when the rewrite fails or is cancelled. A rewriter that runs as a model of its own returns None and keeps the old order. The backend remembers the 128 latest prompts the enhancer wrote, with the first keyframe's digest, and sends `enhance: false` for one of them, as the Gemma 3 cache does on MLX.
 
 Inactive workspace controls are disabled fieldsets. Hidden Voice or Video numeric constraints therefore cannot prevent native Image form submission. Voice validates supported numeric limits in its own Generate reason before submitting; Drama-3 remains at a 2048 default and a supported range of 64–2048.
 

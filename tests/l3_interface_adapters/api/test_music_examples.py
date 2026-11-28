@@ -8,7 +8,7 @@ import pytest
 from studio.l2_use_cases.prepare_batch_use_case import PrepareBatchUseCase
 from studio.l3_interface_adapters.api.openapi_examples import music_examples, operation_examples
 from studio.l3_interface_adapters.controllers.music_controller import music_job
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 
 EXAMPLES = ("generate", "instrumental", "plan", "render_score", "transcribe", "cover")
 
@@ -54,7 +54,7 @@ def test_music_batch_example_normalizes_defaults_and_keeps_distinct_seeds():
     jobs = [music_job(with_reference_bytes(item), yue2_capabilities()) for item in items]
     assert len(jobs) == 2
     assert [job.seed for job in jobs] == [7, 8]
-    assert all(item["kind"] == "music" and item["backend"] == "yue2" for item in items)
+    assert all(item["kind"] == "music" and item["backend"] == "yue_2" for item in items)
     assert all(job.mode == "generate" and job.style == request["style"] for job in jobs)
     assert all(job.lyrics == request["lyrics"] for job in jobs)
 

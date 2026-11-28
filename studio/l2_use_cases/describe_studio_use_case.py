@@ -10,10 +10,12 @@ from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBa
 @dataclass(frozen=True)
 class StudioView:
     active: Capabilities
-    backends: tuple[tuple[str, str, str], ...]  # (id, name, description) of each backend the page may offer
+    # (id, name, description, engine) of each backend the page may offer. The engine lets
+    # the page name the build this host runs in the one description all builds share.
+    backends: tuple[tuple[str, str, str, str], ...]
     rewrite_modes: tuple[str, ...] = ()  # the modes a prompt rewriter serves, empty when there is none
     active_video: VideoCapabilities | None = None
-    video_backends: tuple[tuple[str, str, str], ...] = ()
+    video_backends: tuple[tuple[str, str, str, str], ...] = ()
     video_rewrite_modes: tuple[str, ...] = ()
 
 
@@ -58,11 +60,11 @@ class DescribeStudioUseCase:
             video_rewrite_modes=self._video_rewriter.modes() if self._video_rewriter else (),
         )
 
-    def _offered(self, backend_id: str) -> tuple[str, str, str]:
+    def _offered(self, backend_id: str) -> tuple[str, str, str, str]:
         capabilities = self._catalog.get(backend_id).capabilities()
-        return backend_id, capabilities.name, capabilities.description
+        return backend_id, capabilities.name, capabilities.description, capabilities.engine
 
     @staticmethod
-    def _offered_video(catalog: VideoBackendCatalogGateway, backend_id: str) -> tuple[str, str, str]:
+    def _offered_video(catalog: VideoBackendCatalogGateway, backend_id: str) -> tuple[str, str, str, str]:
         capabilities = catalog.get(backend_id).capabilities()
-        return backend_id, capabilities.name, capabilities.description
+        return backend_id, capabilities.name, capabilities.description, capabilities.engine

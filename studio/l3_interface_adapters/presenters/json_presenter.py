@@ -101,14 +101,20 @@ def studio_document(view: StudioView) -> dict[str, Any]:
     modes, Looks and templates a model offers before it sends one."""
     image = {
         "active": view.active.backend_id,
-        "backends": [{"id": one, "name": name, "description": text} for one, name, text in view.backends],
+        "backends": [
+            {"id": one, "name": name, "description": text, "engine": engine}
+            for one, name, text, engine in view.backends
+        ],
         "capabilities": asdict(view.active),
     }
     video = None
     if view.active_video is not None:
         video = {
             "active": view.active_video.backend_id,
-            "backends": [{"id": one, "name": name, "description": text} for one, name, text in view.video_backends],
+            "backends": [
+                {"id": one, "name": name, "description": text, "engine": engine}
+                for one, name, text, engine in view.video_backends
+            ],
             "capabilities": asdict(view.active_video),
             "rewrite_modes": list(view.video_rewrite_modes),
         }

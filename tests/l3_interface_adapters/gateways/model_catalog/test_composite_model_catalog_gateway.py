@@ -7,7 +7,7 @@ from studio.l2_use_cases.model_services import ModelServices
 from studio.l3_interface_adapters.gateways.model_catalog.composite_model_catalog_gateway import (
     CompositeModelCatalogGateway,
 )
-from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
+from studio.l3_interface_adapters.gateways.model_catalog.registry import host_providers
 from studio.l3_interface_adapters.gateways.model_catalog.rewriter_cache_status import rewriter_cache_line
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configuration import enhancer
 from studio.l4_frameworks_and_drivers.config import Config
@@ -17,9 +17,11 @@ from tests.support.plugins import entry, fake_plugins, install
 def test_catalog_lists_builtins_and_installed_without_loading_their_declarations(monkeypatch):
     declaration = entry("image", "example_image", fake_plugins()["image"])
     installed = install(monkeypatch, [declaration])
-    catalog = CompositeModelCatalogGateway(BUILTIN_PROVIDERS, installed, Mock())
+    catalog = CompositeModelCatalogGateway(host_providers(), installed, Mock())
     assert catalog.ids("image")[-1] == "example_image"
-    assert catalog.ids("music") == ("yue2", "yue2_cuda", "yue2_cuda_nvfp4")
+    assert catalog.ids("music") == tuple(
+        provider.backend_id for provider in host_providers() if provider.kind == "music"
+    )
     declaration.load.assert_not_called()
     provider = catalog.provider("image", "example_image")
     assert isinstance(provider, ModelProvider) and provider.engine == ""
@@ -52,8 +54,14 @@ def test_both_ltx_providers_recognize_their_own_rewriter_output():
     shared_enhancer = Mock(return_value="rewritten shot")
     shared_enhancer.is_enhanced.side_effect = lambda prompt, references: prompt == "rewritten shot"
     services = ModelServices(Mock(), {"ltx_prompt_enhancer": shared_enhancer})
-    catalog = CompositeModelCatalogGateway(BUILTIN_PROVIDERS, None, services.run_process)
-    for name in ("ltx23_mlx", "ltx25_mlx"):
+    catalog = CompositeModelCatalogGateway(host_providers(), None, services.run_process)
+    ltx_ids = [
+        provider.backend_id
+        for provider in host_providers()
+        if provider.kind == "video" and provider.backend_id.startswith("ltx_")
+    ]
+    assert ltx_ids
+    for name in ltx_ids:
         provider = catalog.provider("video", name)
         backend = provider.create(config, execute_process=services.run_process, services=services)
         rewriter = provider.rewriter(config, name, services=services)
@@ -73,6 +81,6 @@ def test_h3_lora_configuration_does_not_inherit_ltx_engine_rules():
             "minimax_h3": {"loras": [{"id": "sample", "label": "Sample", "path": "/synthetic.safetensors"}]},
         },
     )
-    catalog = CompositeModelCatalogGateway(BUILTIN_PROVIDERS, None, Mock())
+    catalog = CompositeModelCatalogGateway(host_providers(), None, Mock())
     backend = catalog.provider("video", "minimax_h3").create(config, execute_process=Mock())
     assert tuple(lora.id for lora in backend.capabilities().loras) == ("sample",)

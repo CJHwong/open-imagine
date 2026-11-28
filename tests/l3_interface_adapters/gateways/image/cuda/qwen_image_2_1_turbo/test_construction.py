@@ -1,0 +1,90 @@
+import pytest
+
+from studio.l1_entities.model_configuration_error import ModelConfigurationError
+from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo import construction
+from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.construction import (
+    DEFAULT_MODEL,
+    PROVIDER,
+    qwen21_cuda_backend,
+)
+
+
+class Config:
+    def __init__(self, section):
+        self._section = section
+
+    def backend(self, backend_id):
+        return self._section
+
+    def required(self, backend_id, key):
+        return self._section[key]
+
+
+def test_the_provider_names_the_cuda_engine():
+    assert PROVIDER.engine == "cuda"
+    assert PROVIDER.backend_id == "qwen_image_2_1_turbo"
+
+
+def test_the_entry_runs_bf16(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+
+    gateway = qwen21_cuda_backend(Config({}))
+
+    assert gateway._child._command[:5] == ["/bin/uv", "run", "--python", "3.12", "--script"]
+    assert gateway._child._command[-4:] == ["--model", DEFAULT_MODEL, "--quantize", "bf16"]
+    assert gateway.capabilities().badge == "bf16"
+    assert gateway.capabilities().name == "Qwen-Image-2.1-Turbo"
+    assert PROVIDER.resident_gib == 34.0
+
+
+def test_the_section_can_name_another_checkpoint_and_bf16(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+
+    gateway = qwen21_cuda_backend(Config({"model": "me/my-pack", "quantize": "bf16"}))
+
+    assert gateway._child._command[-4:] == ["--model", "me/my-pack", "--quantize", "bf16"]
+    assert gateway.capabilities().badge == "bf16"
+
+
+def test_an_unknown_quantize_is_refused_by_name(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+
+    with pytest.raises(ModelConfigurationError, match=r"quantize is 'int8'"):
+        qwen21_cuda_backend(Config({"quantize": "int8"}))
+
+
+def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
+    monkeypatch.setattr(construction.shutil, "which", lambda name: None)
+    monkeypatch.delenv("UV", raising=False)
+
+    with pytest.raises(ModelConfigurationError, match="needs uv on PATH"):
+        qwen21_cuda_backend(Config({}))
+
+
+def test_the_launcher_prefers_the_parents_uv(monkeypatch):
+    monkeypatch.setenv("UV", "/from/parent/uv")
+
+    assert construction.uv_launcher() == "/from/parent/uv"
+
+
+def test_a_studio_without_uv_env_falls_back_to_path(monkeypatch):
+    monkeypatch.delenv("UV", raising=False)
+    monkeypatch.setattr(construction.shutil, "which", lambda name: "/usr/bin/uv")
+    assert construction.uv_launcher() == "/usr/bin/uv"
+
+
+def test_the_provider_declares_the_memory_estimator_for_its_shipped_build():
+    factory = PROVIDER.estimator
+    assert factory is not None
+    estimator = factory(Config({"quantize": "bf16"}))
+
+    assert estimator({"mode": "generate", "size": "512x512"}) == 44.9
+    assert factory(Config({"quantize": "nvfp4"}))({"mode": "generate", "size": "512x512"}) is None
+
+
+def test_the_storage_names_the_pipeline_files_a_partial_cache_can_lose():
+    asset = construction.storage_assets_for("qwen_image_2_1_turbo")(Config({}))[0]
+
+    assert "transformer/*.safetensors" in asset.required
+    assert "text_encoder/*.safetensors" in asset.required
+    assert "vae/*.safetensors" in asset.required

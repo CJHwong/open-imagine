@@ -33,9 +33,9 @@ def check_case(browser, base, locale, failures):
     expected = "Test preview" if locale == "en" else "測試預覽"
     if any(value != expected for value in labels.values()):
         failures.append({"case": locale + "/music-test-badge", "labels": labels})
-    context.request.post(base + "/api/v1/voice/backend", form={"backend": "drama3"})
+    context.request.post(base + "/api/v1/voice/backend", form={"backend": "drama_3"})
     page.goto(base + "/?workspace=voice&lang=" + locale)
-    page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama3'")
+    page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     page.locator("#voice-templates-toggle").click()
     page.get_by_role("menuitem", name="Whisper" if locale == "en" else "耳語", exact=True).click()
     field = page.locator(".voice-template-field")

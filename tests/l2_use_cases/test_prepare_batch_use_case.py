@@ -9,14 +9,14 @@ normalize_batch = PrepareBatchUseCase().execute
 def test_batch_inherits_defaults_and_preserves_varied_settings():
     payload = {
         "kind": "video",
-        "backend": "ltx25_mlx",
+        "backend": "ltx_2_5",
         "seed": 7,
         "width": 384,
         "items": [{"prompt": "cat"}, {"prompt": "dog", "seed": 8, "width": 512}],
     }
     assert normalize_batch(payload) == [
-        {"kind": "video", "backend": "ltx25_mlx", "seed": 7, "width": 384, "prompt": "cat"},
-        {"kind": "video", "backend": "ltx25_mlx", "seed": 8, "width": 512, "prompt": "dog"},
+        {"kind": "video", "backend": "ltx_2_5", "seed": 7, "width": 384, "prompt": "cat"},
+        {"kind": "video", "backend": "ltx_2_5", "seed": 8, "width": 512, "prompt": "dog"},
     ]
     assert payload["items"][0] == {"prompt": "cat"}
 

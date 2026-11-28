@@ -1,6 +1,6 @@
 """LTX-family shot templates and Looks, evaluated on LTX-2.5.
 
-See video/ltx25/PROMPT_EVALUATION.md for measured verdicts.
+See video/mlx/ltx_2_5/PROMPT_EVALUATION.md for measured verdicts.
 """
 
 from studio.l1_entities.capabilities import LookRow, Template

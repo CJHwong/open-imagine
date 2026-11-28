@@ -93,7 +93,7 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1280, "height": 850})
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
-    switch(page, "minimax_h3_cuda", 9)
+    switch(page, "minimax_h3", 9)
     add = page.locator("#video-add-pictures")
     check("H3 on CUDA offers a Picture button", add.is_visible() and add.get_attribute("aria-disabled") == "false")
 
@@ -147,7 +147,7 @@ with sync_playwright() as playwright:
     plan = api(
         "/api/v1/videos/plan",
         {
-            "backend": "minimax_h3_cuda",
+            "backend": "minimax_h3",
             "width": 512,
             "height": 288,
             "num_frames": 124,
@@ -157,7 +157,7 @@ with sync_playwright() as playwright:
     )
     text = api(
         "/api/v1/videos/plan",
-        {"backend": "minimax_h3_cuda", "width": 512, "height": 288, "num_frames": 124, "frame_rate": 24},
+        {"backend": "minimax_h3", "width": 512, "height": 288, "num_frames": 124, "frame_rate": 24},
     )
     check(
         "a plan with two pictures costs more than text",
@@ -246,7 +246,7 @@ with sync_playwright() as playwright:
               studio.renderImageReferences();
             }"""
         )
-        api("/api/v1/videos/backend", {"backend": "minimax_h3_cuda"})
+        api("/api/v1/videos/backend", {"backend": "minimax_h3"})
         fresh.wait_for_function(
             "() => document.getElementById('video-studio').keyframesAtEnds"
             " && document.getElementById('video-studio').imageReferences.length === 2",
@@ -256,7 +256,7 @@ with sync_playwright() as playwright:
         check("a switch to H3 on CUDA keeps one keyframe on each end", ends == [0, 123], str(ends))
         fresh.close()
 
-    switch(page, "minimax_h3_cuda", 9)
+    switch(page, "minimax_h3", 9)
     page.evaluate(
         """() => {
           const studio = document.getElementById('video-studio');
@@ -273,7 +273,7 @@ with sync_playwright() as playwright:
         str(state(page)),
     )
 
-    switch(page, "minimax_h3_flash_cuda", 9)
+    switch(page, "minimax_h3_flash", 9)
     check("H3 Flash on CUDA offers the Picture button", add.is_visible())
     check("H3 Flash on CUDA offers no Fast mode", page.locator("#video-fast-field").is_hidden())
     page.locator("#video-picture-upload").set_input_files([picture("cube.png", "green")])
@@ -283,7 +283,7 @@ with sync_playwright() as playwright:
     if switch(page, "minimax_h3_flash", 0):
         check("H3 Flash offers no Picture button", add.is_hidden())
 
-    if switch(page, "ltx25_mlx", 0):
+    if switch(page, "ltx_2_5", 0):
         check("LTX offers no Picture button", add.is_hidden())
         heading = page.locator("#video-reference-tray strong").first.inner_text()
         check("LTX keeps the name Image references", heading == "Image references", heading)

@@ -14,16 +14,20 @@ from studio.l3_interface_adapters.gateways.model_catalog.registry import build_m
 from studio.l4_frameworks_and_drivers.config import Config
 
 
+def _qwen_settings(qwen_turbo_quantize):
+    return {} if qwen_turbo_quantize is None else {"quantize": qwen_turbo_quantize}
+
+
 def estimate_peak_gib(payload, total_memory_gib, *, qwen_turbo_quantize=None):
-    return build_memory_estimates(Config("", (), "", (), {"qwen21_turbo": {"quantize": qwen_turbo_quantize}})).estimate(
-        payload, total_memory_gib
-    )
+    return build_memory_estimates(
+        Config("", (), "", (), {"qwen_image_2_1_turbo": _qwen_settings(qwen_turbo_quantize)})
+    ).estimate(payload, total_memory_gib)
 
 
 def admission_for(headroom, qwen_turbo_quantize=None, resident_gib=None, *, enabled=True):
     return ResourceAdmission(
         headroom,
-        build_memory_estimates(Config("", (), "", (), {"qwen21_turbo": {"quantize": qwen_turbo_quantize}})),
+        build_memory_estimates(Config("", (), "", (), {"qwen_image_2_1_turbo": _qwen_settings(qwen_turbo_quantize)})),
         InMemoryStudioSettingsGateway(enabled),
         resident_gib,
     )

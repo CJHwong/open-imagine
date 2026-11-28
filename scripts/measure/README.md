@@ -80,7 +80,7 @@ On the machine that owns the engines, build the assets once:
 ```sh
 uv run studio --config studio.cuda.toml --port 8899   # the CUDA machine
 uv run python scripts/measure/build_assets.py --base http://127.0.0.1:8899 \
-    --image-backend qwen21_turbo_cuda --voice-backend drama3_cuda --work /tmp/parity
+    --image-backend qwen_image_2_1_turbo --voice-backend drama_3 --work /tmp/parity
 uv run python scripts/measure/parity_matrix.py --work /tmp/parity
 uv run python scripts/measure/run_matrix.py --machine cuda --base http://127.0.0.1:8899 --work /tmp/parity
 ```

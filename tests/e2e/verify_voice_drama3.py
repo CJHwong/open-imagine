@@ -28,7 +28,7 @@ with sync_playwright() as tool:
     page.locator('label[for="voice-mode-edit"]').click()
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="Drama-3", exact=True).filter(has_text="Runs on MLX.").click()
-    page.wait_for_function("document.getElementById('voice-studio').capabilities?.backend_id === 'drama3'")
+    page.wait_for_function("document.getElementById('voice-studio').capabilities?.backend_id === 'drama_3'")
     check("unsupported Edit reconciles to Generate", page.locator("#voice-mode-generate").is_checked())
     check("Drama exposes Generate and Clone", page.locator('input[name="voice-mode"]').count() == 2)
     check("Drama hides voice description", page.locator("#voice-description").count() == 0)
@@ -74,7 +74,7 @@ with sync_playwright() as tool:
     page.locator("#voice-reference-text").fill(script)
     page.evaluate("document.getElementById('voice-studio').saved")
     page.reload()
-    page.wait_for_function("document.getElementById('voice-studio').capabilities?.backend_id === 'drama3'")
+    page.wait_for_function("document.getElementById('voice-studio').capabilities?.backend_id === 'drama_3'")
     check("refresh keeps the Clone transcript", page.locator("#voice-reference-text").input_value() == script)
     with page.expect_request(
         lambda request: request.method == "POST" and request.url.endswith("/voice/operations")
@@ -131,7 +131,7 @@ with sync_playwright() as tool:
         document["default_mode"] == "generate" and document["reference_sample_rate"] == 44100,
     )
     accepted = context.request.post(
-        URL + "/api/v1/operations", data={"kind": "voice", "backend": "drama3", "text": "Default synthesis."}
+        URL + "/api/v1/operations", data={"kind": "voice", "backend": "drama_3", "text": "Default synthesis."}
     ).json()
     check("API omitted mode selects Generate", accepted["mode"] == "generate")
     deadline = time.monotonic() + 30
@@ -157,7 +157,7 @@ with sync_playwright() as tool:
     page.locator("#voice-seconds").fill("8")
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="Drama-3", exact=True).filter(has_text="Runs on MLX.").click()
-    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama3'")
+    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
     check(
         "hidden AuK duration cannot label Drama output",
         "Automatic duration" in page.locator("details.voice-advanced summary").inner_text(),
@@ -172,7 +172,7 @@ with sync_playwright() as tool:
     for route in list(pending):
         route.continue_()
     page.unroute("**/api/v1/state")
-    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama3'")
+    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
     check(
         "early draft restoration keeps model-specific settings",
         page.evaluate("voiceStudio.engineOptions.temperature") == 1.1,
@@ -219,7 +219,7 @@ with sync_playwright() as tool:
     check("AuK accepts its longer supported reference", not page.locator("#voice-generate").is_disabled())
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="Drama-3", exact=True).filter(has_text="Runs on MLX.").click()
-    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama3'")
+    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
     page.wait_for_function("!voiceStudio.referencePending && voiceStudio.reference.duration === 15")
     check(
         "switching models automatically trims to the reference limit",

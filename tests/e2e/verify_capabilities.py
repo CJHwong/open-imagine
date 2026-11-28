@@ -22,11 +22,8 @@ from studio.l1_entities.capabilities import Capabilities, ModeSpec, ParamSpec
 from studio.l1_entities.image_estimate import estimate_image
 from studio.l1_entities.image_job import ImageResult
 from studio.l2_use_cases.boundaries.image_backend_gateway import ImageBackendGateway
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image.capabilities import minimax_h3_image_capabilities
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image_cuda.capabilities import (
-    minimax_h3_image_cuda_capabilities,
-)
-from studio.l3_interface_adapters.gateways.image.qwen21.capabilities import qwen21_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabilities import minimax_h3_image_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.prompt_aids import EDIT_TEMPLATES
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l4_frameworks_and_drivers.main import assemble_studio
@@ -122,16 +119,14 @@ def main():
     # rewrite toggle, so each gets the absent one. `build_rewriters` gives every
     # visible backend an entry, and so does this.
     h3_image = StubBackendGateway(minimax_h3_image_capabilities())
-    h3_cuda = StubBackendGateway(minimax_h3_image_cuda_capabilities())
     backends = {
-        "qwen21": qwen,
+        "qwen_image_2_1": qwen,
         "tiny": tiny,
         "plain": plain,
         "minimax_h3_image": h3_image,
-        "minimax_h3_image_cuda": h3_cuda,
     }
     rewriters = {backend_id: NoPromptRewriterGateway() for backend_id in backends}
-    studio = assemble_studio(backends, rewriters, "qwen21", tuple(backends))
+    studio = assemble_studio(backends, rewriters, "qwen_image_2_1", tuple(backends))
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/"
@@ -519,16 +514,25 @@ def main():
             seconds(page.inner_text("#go-sub")) == 10,
             page.inner_text("#go-sub"),
         )
+        # One host runs one build of a model, so a second H3-Image entry no longer exists.
+        # Switch away and back to prove the form resets on a model change.
         page.click("#backend-toggle")
-        page.get_by_role("menuitemradio", name="MiniMax H3-Image", exact=True).filter(has_text="Runs on CUDA.").click()
-        page.wait_for_function("STUDIO.backend.id === 'minimax_h3_image_cuda'")
+        page.get_by_role("menuitemradio", name="Qwen-Image-2.1", exact=True).click()
+        page.wait_for_function("STUDIO.backend.id === 'qwen_image_2_1'")
+        page.click("#backend-toggle")
+        page.get_by_role("menuitemradio", name="MiniMax H3-Image", exact=True).filter(has_text="Runs on MLX.").click()
+        page.wait_for_function("STUDIO.backend.id === 'minimax_h3_image'")
         page.click("label[for=mode-edit]")
         page.locator('size-chips button[data-ratio="match"]').click()
+        while page.locator("#thumbs button.remove").count():
+            page.locator("#thumbs button.remove").first.click()
         expect(page.locator("#size-caption")).to_have_text("Add the first reference to match its dimensions")
         page.set_input_files("#reference", files)
         page.wait_for_function("() => references.length === 2 && references.every(ref => ref.width > 0)")
         expect(page.locator("#size-caption")).to_have_text(f"1600 {TIMES} 900")
-        check("CUDA Match captions the first reference dimensions", True, page.inner_text("#size-caption"))
+        check(
+            "Match captions the first reference dimensions after a model switch", True, page.inner_text("#size-caption")
+        )
         page.click("label[for=mode-generate]")
         offered = page.locator("#size option").evaluate_all(options)
         check(

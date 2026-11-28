@@ -31,12 +31,12 @@ The rendered view loads a pinned Swagger UI asset from a CDN.
 | Read one operation | `GET /api/v1/operations/{id}` |
 | Read its output | `GET /api/v1/operations/{id}/result` |
 | Cancel that operation | `POST /api/v1/operations/{id}/cancel` |
-| Select an image model | `POST /api/v1/images/backend` with `{"backend":"qwen21_turbo"}` |
+| Select an image model | `POST /api/v1/images/backend` with `{"backend":"qwen_image_2_1_turbo"}` |
 | Read Music controls | `GET /api/v1/music/capabilities` |
 | Read another Music model without selecting it | `GET /api/v1/music/backends/{id}` |
-| Select a Music model | `POST /api/v1/music/backend` with `{"backend":"yue2"}` |
+| Select a Music model | `POST /api/v1/music/backend` with `{"backend":"yue_2"}` |
 | Read Music score and metadata | `GET /api/v1/operations/{id}/metadata` |
-| Select a video model | `POST /api/v1/videos/backend` with `{"backend":"ltx25_mlx"}` |
+| Select a video model | `POST /api/v1/videos/backend` with `{"backend":"ltx_2_5"}` |
 | Release model memory | `POST /api/v1/memory/release` |
 | Read rewrite progress | `GET /api/v1/rewrite/state` |
 | Check an image request and estimate its time | `POST /api/v1/images/plan` |
@@ -51,7 +51,7 @@ A video stub returns JSON metadata instead of an encoded file.
 ```sh
 curl -sS http://localhost:8765/api/v1/operations \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"video","backend":"ltx25_mlx","prompt":"A red sailboat crosses calm water. Fixed camera.","width":384,"height":384,"num_frames":121,"frame_rate":24,"seed":7,"enhance":true}'
+  -d '{"kind":"video","backend":"ltx_2_5","prompt":"A red sailboat crosses calm water. Fixed camera.","width":384,"height":384,"num_frames":121,"frame_rate":24,"seed":7,"enhance":true}'
 ```
 
 The response uses status `202` and names the operation with `id`.
@@ -163,7 +163,7 @@ It does not keep your work from a person who can read the memory, disk or proces
 
 The optional built-in MiniMax H3 backend on MLX (`minimax_h3`) transfers prompts, keyframes, pictures, audio tracks and MP4 results through memory pipes.
 It writes no plaintext prompt, metrics or media files and uses no persistent prompt cache.
-MiniMax H3 on CUDA (`minimax_h3_cuda`) and HyperFlow H3 Flash on CUDA (`minimax_h3_flash_cuda`) keep the prompt, the stills, the pictures and the track in memory, and write the finished MP4 to a scratch file while they encode it.
+MiniMax H3 on CUDA (`minimax_h3`) and HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) keep the prompt, the stills, the pictures and the track in memory, and write the finished MP4 to a scratch file while they encode it.
 Its results follow the same private ownership and encrypted retention rules as other Video results.
 
 ## Prompt aids and reference inputs
@@ -251,7 +251,7 @@ This request uses the measured camera template:
 ```json
 {
   "kind": "video",
-  "backend": "ltx25_mlx",
+  "backend": "ltx_2_5",
   "template": "Slow push-in",
   "template_values": {
     "Subject": "A blue ceramic teapot",
@@ -298,7 +298,7 @@ from pathlib import Path
 reference = base64.b64encode(Path("speaker.wav").read_bytes()).decode("ascii")
 request = {
     "kind": "voice",
-    "backend": "auk",
+    "backend": "auk_flash",
     "mode": "clone",
     "text": "Please bring my blue bag to the front desk.",
     "reference": {"name": "speaker.wav", "wav_base64": reference},
@@ -330,7 +330,7 @@ prompt rewriter.
 `GET /api/v1/models` lists each offered model and loads nothing:
 
 ```json
-{"models": [{"id": "qwen21_turbo_cuda", "workspace": "image", "name": "Qwen-Image-2.1-Turbo",
+{"models": [{"id": "qwen_image_2_1_turbo", "workspace": "image", "name": "Qwen-Image-2.1-Turbo",
   "state": "missing", "bytes": 0, "missing": ["Weights"]}]}
 ```
 
@@ -352,7 +352,7 @@ finds its pack unusable fails with `409` and asks for a prepare, and the model r
 Start a prepare as an operation:
 
 ```json
-{"kind": "prepare", "workspace": "image", "backend": "qwen21_turbo_cuda"}
+{"kind": "prepare", "workspace": "image", "backend": "qwen_image_2_1_turbo"}
 ```
 
 Without `workspace`, the prepare takes the workspace that offers the model. It waits in the
@@ -378,7 +378,7 @@ Describe a designed voice in detail:
 ```json
 {
   "kind": "voice",
-  "backend": "auk",
+  "backend": "auk_flash",
   "mode": "design",
   "text": "The next train leaves from platform three. Please keep your ticket ready.",
   "voice": "A woman in her thirties reads a public announcement. Her voice sounds calm, clear, and warm. She speaks at a steady pace and medium volume, with a neutral American accent.",
@@ -402,7 +402,7 @@ Multiple sentences in one `text` form one continuous clip. Explicit `items` prod
 
 ```json
 {
-  "backend": "auk",
+  "backend": "auk_flash",
   "mode": "design",
   "template": "Narration",
   "template_values": {
@@ -424,7 +424,7 @@ Shared settings apply to each item. Each item can override its template and attr
 ```json
 {
   "kind": "voice",
-  "backend": "auk",
+  "backend": "auk_flash",
   "mode": "design",
   "seconds": 4,
   "convert": "off",
@@ -453,7 +453,7 @@ An explicit positive `seconds` value overrides that rule.
 
 ```json
 {
-  "backend": "auk",
+  "backend": "auk_flash",
   "mode": "edit",
   "template": "Speed",
   "template_values": {"speed": "1.5"},
@@ -512,7 +512,7 @@ Replace the placeholder with actual WAV bytes:
 ```json
 {
   "kind": "voice",
-  "backend": "auk",
+  "backend": "auk_flash",
   "mode": "clone",
   "reference": {
     "name": "narrator.wav",
@@ -570,12 +570,12 @@ It answers while another run holds the GPU.
 ```sh
 curl -sS http://localhost:8765/api/v1/images/plan \
   -H 'Content-Type: application/json' \
-  -d '{"backend":"qwen21_turbo","mode":"edit","reference_sizes":[[1536,1024]],"count":2}'
+  -d '{"backend":"qwen_image_2_1_turbo","mode":"edit","reference_sizes":[[1536,1024]],"count":2}'
 ```
 
 ```json
 {
-  "backend": "qwen21_turbo",
+  "backend": "qwen_image_2_1_turbo",
   "mode": "edit",
   "count": 2,
   "effective_options": {"resolution": "match", "steps": 8, "cfg": 1.0, "negative": ""},
@@ -675,7 +675,7 @@ A voice or music plan finds its model as the run does, so it also answers for a 
 
 ```json
 {
-  "backend": "drama3_cuda",
+  "backend": "drama_3",
   "mode": "generate",
   "count": 1,
   "effective_options": {"temperature": 0.7, "top_p": 0.7, "top_k": 30, "max_tokens": 2048},
@@ -722,9 +722,9 @@ Invalid requests return status `400` with the existing JSON error shape.
 
 ## Select a Voice model
 
-The shipped Mac config opens Voice on `auk` (AuK Flash on MLX); the shipped NVIDIA config
-opens on `auk_flash_cuda` (AuK Flash on CUDA). Drama-3 (`drama3`) stays available. Base AuK
-(`auk_base` on MLX, `auk_cuda` on CUDA) is optional. Flash uses 4 steps. AuK uses 32 steps
+The shipped Mac config opens Voice on `auk_flash` (AuK Flash on MLX); the shipped NVIDIA config
+opens on `auk_flash` (AuK Flash on CUDA). Drama-3 (`drama_3`) stays available. Base AuK
+(`auk_base` on MLX, `auk_base` on CUDA) is optional. Flash uses 4 steps. AuK uses 32 steps
 and the upstream guidance setting. The AuK variants share their modes and templates.
 Drama-3 declares Generate and Clone; all of them support ordered batches.
 
@@ -743,13 +743,13 @@ One batch uses one model. A request cannot switch models between its items.
 A model switch returns `409` while an operation is active.
 The first AuK run downloads about 1.75 GB beyond the shared Flash files, if those files are cached.
 
-AuK Flash on CUDA (`auk_flash_cuda`) takes the same modes, fields and templates on an NVIDIA
+AuK Flash on CUDA (`auk_flash`) takes the same modes, fields and templates on an NVIDIA
 GPU. Its first run downloads about 18 GB: `tencent/AuK-Flash` and the `Qwen/Qwen2.5-Omni-3B`
 encoder at pinned revisions. It returns 24 kHz mono, takes four steps with guidance off, holds
 about 21.5 GiB of device memory, and a 4 s run moves the machine by about 30.3 GiB. Choose it
 by name; AuK Flash is the shipped default.
 
-AuK on CUDA (`auk_cuda`) runs the base release on the same stack. It returns 24 kHz mono,
+AuK on CUDA (`auk_base`) runs the base release on the same stack. It returns 24 kHz mono,
 takes 32 steps with guidance 2, holds 29.4 GiB of machine memory, and a warm 4 s request took
 28.5 s for Design, 12.0 s for Clone and 11.6 s for Edit. Its first run downloads about 18 GB
 on a fresh machine, or about 6.3 GB when the shared encoder is cached.
@@ -757,12 +757,12 @@ on a fresh machine, or about 6.3 GB when the shared encoder is cached.
 
 ## Drama-3 speech
 
-Read `GET /api/v1/voice/backends/drama3` without loading the model. Its default mode is `generate`; AuK defaults to `design`. Omitting backend uses the active Voice model. Send an explicit backend for a reproducible request.
+Read `GET /api/v1/voice/backends/drama_3` without loading the model. Its default mode is `generate`; AuK defaults to `design`. Omitting backend uses the active Voice model. Send an explicit backend for a reproducible request.
 
 ```json
 {
   "kind": "voice",
-  "backend": "drama3",
+  "backend": "drama_3",
   "mode": "generate",
   "text": "[whispers] Keep your voice down. Someone is listening.",
   "temperature": 0.7,
@@ -787,7 +787,7 @@ Drama-3 uses the pinned eight-bit MLX checkpoint. The UI automatically keeps the
 
 LTX Generate applies the pipeline's Gemma-3 prompt enhancer before video encoding by default, for both LTX-2.3 and LTX-2.5 and for audio-conditioned generation. LTX-2.5 still uses its Gemma-4 tower for text encoding. Send `"enhance": false` to skip this pass, for a prompt that must reach the engine word for word. The page always enhances, and Edit never does. The Video Rewrite endpoint/button uses the same native Gemma-3 enhancer, independently of the selected Image model. With references, it reads the first attached image through Gemma’s vision tower using LTX’s native I2V instructions. Later references remain video keyframes and are not passed to the enhancer. Audio is used by the video generator, not read by the enhancer. The server remembers up to 128 exact Rewrite outputs and the first reference image’s SHA-256 identity (or text-only conditioning) for its lifetime. Generate with unchanged output and the same first reference image skips duplicate enhancement; changed text (including appended Looks) or a different first reference image enhances again. This applies equally to UI, direct API calls and explicit batches. Restarting the server clears this cache. Edit adapters retain their supplied prompt unchanged. Eligible Generate batches group enhancement by checkpoint and text/image strategy, loading each group once and freeing it before the next; they release the enhancement process before rendering. Item and render order stay unchanged. Auto retains per-item generation for measured regressions, including the enhanced LTX-2.5 two-item 1920×1088, 17-frame, 24-fps text case. Eligible LTX-2.5 text batches reuse the video pipeline within its measured geometry/memory limits. Other Generate batches render clips sequentially after shared enhancement. Mixed Edit batches retain per-item execution. One operation reserves the engine throughout both phases; enhancement is preparation, not a completed result.
 
-On the CUDA host, LTX-2.5 (`ltx25_cuda`) enhances with the checkpoint's own Gemma 4 E2B instead, inside the resident video process. Video Rewrite asks the same process, so a rewrite claims the LTX-2.5 model rather than freeing it, and the first rewrite loads that model when it is not loaded yet. It reads the first reference with the I2V instructions, as above. The server remembers the 128 latest Rewrite outputs as SHA-256 digests of the text and the first reference image, never the text itself, and a Generate of one of them skips the pass.
+On the CUDA host, LTX-2.5 (`ltx_2_5`) enhances with the checkpoint's own Gemma 4 E2B instead, inside the resident video process. Video Rewrite asks the same process, so a rewrite claims the LTX-2.5 model rather than freeing it, and the first rewrite loads that model when it is not loaded yet. It reads the first reference with the I2V instructions, as above. The server remembers the 128 latest Rewrite outputs as SHA-256 digests of the text and the first reference image, never the text itself, and a Generate of one of them skips the pass.
 
 Each endpoint description now explains when to choose it, required discovery, how to use its output, and recovery choices. Start with `/api/v1/studio`, inspect a candidate's capabilities without switching models, then submit an operation and poll its status URL. Named template and adapter recipes are preferred when they match the task.
 
@@ -795,7 +795,7 @@ Each endpoint description now explains when to choose it, required discovery, ho
 
 Choose backend explicitly, then use only its discovered modes and parameters.
 
-| Contract | Drama-3 (drama3) | AuK (auk_base, auk_cuda) / AuK Flash (auk, auk_flash_cuda) |
+| Contract | Drama-3 (drama_3) | AuK (auk_base) / AuK Flash (auk_flash) |
 |---|---|---|
 | Modes / default | generate, clone / generate | design, clone, edit / design |
 | No-reference speech | text with optional inline direction | text plus voice or a Design template |
@@ -845,18 +845,18 @@ Studio discovery. Links were checked 2026-10-22; current upstream pages may evol
 
 | Model | Reference | Scope and use |
 |---|---|---|
-| drama3 | [Drama-3 direction guide](https://docs.fish.audio/features/text-to-speech/drama-3) | primary: Delivery, sounds, pauses, word-scoped tags, language changes and phonemes. |
-| drama3 | [Drama-3 model examples](https://huggingface.co/fishaudio/drama-3#example-usage) | upstream examples: Point cues and continuation editing; Studio does not expose continuation history. |
-| drama3 | [English pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/english) | upstream syntax: CMU Arpabet notation; test the desired pronunciation on the pinned MLX model. |
-| drama3 | [Chinese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/chinese) | upstream syntax: Tone-number pinyin; local unconditioned Chinese has measured completion limitations. |
-| drama3 | [Japanese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/japanese) | upstream syntax: Romaji and pitch notation; not independently certified by Studio. |
-| drama3 | [Recording a clone reference](https://docs.fish.audio/developer-guide/best-practices/voice-cloning) | shared recording advice: Recording quality; its hosted recording lengths do not override Studio's 15-second limit. |
-| drama3 | [Emotion vocabulary](https://docs.fish.audio/developer-guide/core-features/emotions) | S2 background: Additional cue ideas. This page describes S2 and legacy S1; prefer the Drama-3 guide for syntax. |
-| drama3 | [Fine control background](https://docs.fish.audio/developer-guide/core-features/fine-grained-control) | mixed-version background: Pronunciation and older control forms; avoid copying legacy parenthesis syntax into Drama scripts. |
-| drama3 | [Fish documentation index](https://docs.fish.audio/llms.txt) | publisher index: Discover current canonical documentation; hosted API fields are not Studio fields. |
-| drama3 | [Open-weight inference](https://speech.fish.audio/inference/#drama-3) | upstream runtime: Reference/transcript examples for the official runtime; Studio uses a separate MLX adapter. |
-| drama3 | [Drama-3 serving cookbook](https://sgl-project.github.io/sglang-omni/cookbook/fishaudio_drama3.html) | model-card-linked integration: More request examples; reference limits, streaming and performance are specific to that runtime. |
-| drama3 | [Drama-3 vLLM recipe](https://recipes.vllm.ai/fishaudio/drama-3) | model-card-linked integration: Alternative serving examples, not parameters accepted by this Studio. |
+| drama_3 | [Drama-3 direction guide](https://docs.fish.audio/features/text-to-speech/drama-3) | primary: Delivery, sounds, pauses, word-scoped tags, language changes and phonemes. |
+| drama_3 | [Drama-3 model examples](https://huggingface.co/fishaudio/drama-3#example-usage) | upstream examples: Point cues and continuation editing; Studio does not expose continuation history. |
+| drama_3 | [English pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/english) | upstream syntax: CMU Arpabet notation; test the desired pronunciation on the pinned MLX model. |
+| drama_3 | [Chinese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/chinese) | upstream syntax: Tone-number pinyin; local unconditioned Chinese has measured completion limitations. |
+| drama_3 | [Japanese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/japanese) | upstream syntax: Romaji and pitch notation; not independently certified by Studio. |
+| drama_3 | [Recording a clone reference](https://docs.fish.audio/developer-guide/best-practices/voice-cloning) | shared recording advice: Recording quality; its hosted recording lengths do not override Studio's 15-second limit. |
+| drama_3 | [Emotion vocabulary](https://docs.fish.audio/developer-guide/core-features/emotions) | S2 background: Additional cue ideas. This page describes S2 and legacy S1; prefer the Drama-3 guide for syntax. |
+| drama_3 | [Fine control background](https://docs.fish.audio/developer-guide/core-features/fine-grained-control) | mixed-version background: Pronunciation and older control forms; avoid copying legacy parenthesis syntax into Drama scripts. |
+| drama_3 | [Fish documentation index](https://docs.fish.audio/llms.txt) | publisher index: Discover current canonical documentation; hosted API fields are not Studio fields. |
+| drama_3 | [Open-weight inference](https://speech.fish.audio/inference/#drama-3) | upstream runtime: Reference/transcript examples for the official runtime; Studio uses a separate MLX adapter. |
+| drama_3 | [Drama-3 serving cookbook](https://sgl-project.github.io/sglang-omni/cookbook/fishaudio_drama3.html) | model-card-linked integration: More request examples; reference limits, streaming and performance are specific to that runtime. |
+| drama_3 | [Drama-3 vLLM recipe](https://recipes.vllm.ai/fishaudio/drama-3) | model-card-linked integration: Alternative serving examples, not parameters accepted by this Studio. |
 | auk, auk_base | [AuK instruction cookbook](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md) | primary: Bilingual instructions across generation, editing, restoration and separation. |
 | auk, auk_base | [AuK cloning and voice design](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#1-speech-generation) | task instructions: Map the target script to text and the designed speaker to voice; Studio builds the model instruction. |
 | auk, auk_base | [AuK word and lyric edits](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#2-content-editing) | task instructions: Edit instructions; upstream lyric recipes have input requirements and are not all locally validated. |
@@ -944,18 +944,18 @@ takes Fast mode only at 73 frames. A backend like this sends `fast_mode_note` in
 its Fast mode does. The page shows that sentence in place of its own. An empty `fast_mode_note`
 means the LTX-2.5 path.
 
-MiniMax H3 on CUDA (`minimax_h3_cuda`) runs 20 steps in Fast mode instead of the release's 50,
+MiniMax H3 on CUDA (`minimax_h3`) runs 20 steps in Fast mode instead of the release's 50,
 at any size. It takes a still only at `frame_index` 0 or the last frame. With an `audio` track
 it needs one or two stills, which it reads as pictures of what to show wherever they sit. The
 track steers the sound the model generates, as a voice or a sound to follow; the clip is not
 timed to it and does not carry it. A track with no still fails with an error that asks for one.
-HyperFlow H3 Flash on CUDA (`minimax_h3_flash_cuda`) takes the same inputs in six steps and has no
+HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) takes the same inputs in six steps and has no
 Fast mode: it refuses `fast_mode: true`.
 
 ```json
 {
   "kind": "video",
-  "backend": "ltx25_mlx",
+  "backend": "ltx_2_5",
   "prompt": "A blue ceramic teapot on an oak table. Steam rises. Soft daylight, quiet room tone.",
   "width": 384,
   "height": 384,
@@ -1050,7 +1050,7 @@ The rendered docs contain a complete example with explicit base64 placeholders.
 ## Music jobs
 
 Music uses `kind: "music"` in the shared operations API. Read `/api/v1/studio` for available models.
-Read `/api/v1/music/capabilities` for the selected model or `/api/v1/music/backends/yue2` without changing selection.
+Read `/api/v1/music/capabilities` for the selected model or `/api/v1/music/backends/yue_2` without changing selection.
 Install the [Music runtime and weights](docs/how-to/music.md#install-weights) before a real run.
 
 | Mode | Required inputs | Result |
@@ -1152,7 +1152,7 @@ def read_json(path, payload=None):
 
 
 def build_payload(choice, filename=None):
-    common = {"kind": "music", "backend": "yue2", "cot": "full", "steps": 32, "cfg_scale": 1, "seed": 42}
+    common = {"kind": "music", "backend": "yue_2", "cot": "full", "steps": 32, "cfg_scale": 1, "seed": 42}
     vocal = {**common, "mode": "generate", "style": STYLE, "lyrics": LYRICS, "instrumental": False}
     instrumental = {
         **vocal,
@@ -1210,7 +1210,7 @@ def download(result_url, folder):
 def main():
     choice = sys.argv[1] if len(sys.argv) > 1 else "vocal"
     payload = build_payload(choice, sys.argv[2] if len(sys.argv) > 2 else None)
-    capabilities = read_json("/api/v1/music/backends/yue2")
+    capabilities = read_json("/api/v1/music/backends/yue_2")
     print("Music modes:", capabilities["modes"])
     operation = read_json("/api/v1/operations", payload)
     folder = Path("music-api-output") / operation["id"]
@@ -1377,7 +1377,7 @@ ID or a local basename. Stub servers return `available: false` without reading r
 `POST /api/v1/model-storage/plan` accepts model IDs and an optional runtime choice:
 
 ```json
-{"models": ["qwen21_turbo"], "include_runtime": false}
+{"models": ["qwen_image_2_1_turbo"], "include_runtime": false}
 ```
 
 The response has `remove`, `retain`, reclaimable `bytes` and `revision`. Retained assets

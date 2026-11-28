@@ -18,7 +18,9 @@ from studio.l4_frameworks_and_drivers.main import VOICE_BACKEND_FACTORIES
 @pytest.mark.skipif(os.environ.get("STUDIO_LIVE_AUK") != "1", reason="requires an exclusive AuK GPU slot")
 @pytest.mark.parametrize("variant", ["flash", "base"])
 def test_auk_live_design_clone_edit_and_cancel(tmp_path, variant):
-    backend = VOICE_BACKEND_FACTORIES["auk" if variant == "flash" else "auk_base"](load_config(Path("studio.toml")))
+    backend = VOICE_BACKEND_FACTORIES["auk_flash" if variant == "flash" else "auk_base"](
+        load_config(Path("studio.toml"))
+    )
     options = {
         "seconds": 4,
         "convert": "off",

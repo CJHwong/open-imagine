@@ -391,7 +391,7 @@ def _capabilities(
 
 def ltx25_mlx_capabilities() -> VideoCapabilities:
     return _capabilities(
-        "ltx25_mlx",
+        "ltx_2_5",
         "LTX-2.5",
         "ltx25",
         edit=True,
@@ -402,7 +402,7 @@ def ltx25_mlx_capabilities() -> VideoCapabilities:
 
 def ltx23_mlx_capabilities() -> VideoCapabilities:
     return _capabilities(
-        "ltx23_mlx",
+        "ltx_2_3",
         "LTX-2.3",
         "ltx23",
         description="The previous LTX: one continuous shot with sound, guided by keyframes or audio. Runs on MLX.",

@@ -68,8 +68,8 @@ Keep each supported model under its current media package, for example:
 
 ```text
 l3_interface_adapters/gateways/
-  image/qwen21_turbo/
-    qwen21_turbo_model_provider_gateway.py
+  image/mlx/qwen_image_2_1_turbo/
+    qwen_image_2_1_turbo_model_provider_gateway.py
     official_qwen_turbo_backend_gateway.py
     capabilities.py
     configuration.py

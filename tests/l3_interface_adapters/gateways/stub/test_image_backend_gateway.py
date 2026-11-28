@@ -2,11 +2,11 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled
 from studio.l1_entities.image_job import ImageJob
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image.capabilities import minimax_h3_image_capabilities
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image_cuda.capabilities import (
+from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.capabilities import (
     minimax_h3_image_cuda_capabilities,
 )
-from studio.l3_interface_adapters.gateways.image.qwen21.capabilities import qwen21_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabilities import minimax_h3_image_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.png_images import to_pil
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
 from tests.support.images import png

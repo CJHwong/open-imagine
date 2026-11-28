@@ -227,7 +227,7 @@ class VoiceStudio extends LitElement {
     return this.needsReference && this.reference?.duration > limit ? t('voice.reason.referenceTooLong', {seconds: limit}) : '';
   }
   get referenceClipSeconds() {
-    return this.capabilities.backend_id === 'drama3' ? this.capabilities.max_seconds || 15 : Infinity;
+    return this.capabilities.backend_id === 'drama_3' ? this.capabilities.max_seconds || 15 : Infinity;
   }
 
   trimReferenceIfNeeded() {

@@ -20,7 +20,7 @@ def test_stub_returns_playable_wav_and_all_progress_steps(monkeypatch, seconds, 
     progress = Mock()
     result = backend.run(SpeechJob("design", "Hello.", 7, {"seconds": seconds}), progress, lambda: False)
     backend.release()
-    assert backend.capabilities().backend_id == "auk"
+    assert backend.capabilities().backend_id == "auk_flash"
     assert result.seconds == expected
     assert result.seed == 7 and result.steps == 4
     assert [call.args for call in progress.call_args_list] == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]

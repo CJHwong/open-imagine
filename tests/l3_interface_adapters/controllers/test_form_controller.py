@@ -60,7 +60,7 @@ def controller(uses):
 
 
 def test_the_page_is_the_view_the_use_case_returns(controller, uses):
-    view = StudioView(active=fake_capabilities(), backends=(("fake", "Fake", ""), ("other", "Other", "")))
+    view = StudioView(active=fake_capabilities(), backends=(("fake", "Fake", "", "mlx"), ("other", "Other", "", "mlx")))
     uses["describe"].execute.return_value = view
     assert controller.page() is view
 
@@ -136,7 +136,7 @@ def test_a_rewrite_cancel_stops_the_rewrite_in_flight(controller, uses):
     assert uses["cancel_rewrite"].execute.call_count == 1
 
 
-@pytest.mark.parametrize("form, backend", [({"backend": "flux2"}, "flux2"), ({}, "")])
+@pytest.mark.parametrize("form, backend", [({"backend": "flux_2_klein"}, "flux_2_klein"), ({}, "")])
 def test_a_switch_names_the_backend_from_the_form(controller, uses, form, backend):
     # A blank name reaches the use case, which refuses it as an unknown backend.
     controller.switch(form)
@@ -172,7 +172,7 @@ def test_a_chain_request_carries_its_position_and_token():
 
 
 def test_the_form_carries_the_backend():
-    assert run_request({"prompt": "p", "backend": "flux2"}).backend == "flux2"
+    assert run_request({"prompt": "p", "backend": "flux_2_klein"}).backend == "flux_2_klein"
 
 
 def test_a_bad_count_is_a_form_error():

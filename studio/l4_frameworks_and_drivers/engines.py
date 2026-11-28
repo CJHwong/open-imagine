@@ -3,7 +3,7 @@
 A backend names its engine. This module answers what the host has, so the choice is
 made once, at composition, and no adapter branches on the platform. The two engines
 are MLX (mflux, mlx-vlm, the LTX MLX port) and CUDA (an NVIDIA driver with a CUDA
-child environment). See `gateways/image/qwen21/PORTABILITY.md` for the measured
+child environment). See `gateways/image/mlx/qwen_image_2_1/PORTABILITY.md` for the measured
 differences between the machines.
 """
 
@@ -78,5 +78,5 @@ def require_engines(required: set[str]) -> None:
     raise EngineUnavailable(
         f"this machine has no {names} GPU, so the backends that need it cannot run. "
         "Run the studio with --stub to work on the page, or offer only the backends this host can run. "
-        "See studio/l3_interface_adapters/gateways/image/qwen21/PORTABILITY.md."
+        "See studio/l3_interface_adapters/gateways/image/mlx/qwen_image_2_1/PORTABILITY.md."
     )

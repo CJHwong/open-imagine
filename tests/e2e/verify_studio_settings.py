@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
 
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
-from studio.l3_interface_adapters.gateways.image.qwen21.capabilities import qwen21_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
 from studio.l4_frameworks_and_drivers.json_studio_settings_gateway import JsonStudioSettingsGateway
@@ -28,10 +28,10 @@ class OversizedEstimate(MemoryEstimateGateway):
 def serve(path, storage=None, estimates=None):
     settings = JsonStudioSettingsGateway(path, True)
     studio = assemble_studio(
-        {"qwen21": StubBackendGateway(qwen21_capabilities("CPU"))},
-        {"qwen21": NoPromptRewriterGateway()},
-        "qwen21",
-        ("qwen21",),
+        {"qwen_image_2_1": StubBackendGateway(qwen21_capabilities("CPU"))},
+        {"qwen_image_2_1": NoPromptRewriterGateway()},
+        "qwen_image_2_1",
+        ("qwen_image_2_1",),
         settings=settings,
         model_storage=storage,
         memory_estimates=estimates,
@@ -51,7 +51,7 @@ def verify_known_estimate(context, path):
         open_settings(page, "generation")
         toggle = page.locator("#require-memory-estimate-toggle")
         expect(toggle).to_have_attribute("aria-checked", "true")
-        payload = {"kind": "image", "backend": "qwen21", "prompt": "a pear", "steps": 1, "seed": 7}
+        payload = {"kind": "image", "backend": "qwen_image_2_1", "prompt": "a pear", "steps": 1, "seed": 7}
         denied = context.request.post(url + "/api/v1/images/generate", data=payload)
         assert denied.status == 503 and "Not enough memory" in denied.json()["error"], denied.text()
         toggle.click()
@@ -94,7 +94,7 @@ def main():
             toggle = page.locator("#require-memory-estimate-toggle")
             expect(toggle).to_be_enabled()
             expect(toggle).to_have_attribute("aria-checked", "true")
-            payload = {"kind": "image", "backend": "qwen21", "prompt": "a pear", "steps": 1, "seed": 7}
+            payload = {"kind": "image", "backend": "qwen_image_2_1", "prompt": "a pear", "steps": 1, "seed": 7}
             denied = context.request.post(url + "/api/v1/operations", data=payload)
             assert denied.status == 503 and "Settings > Generation" in denied.json()["error"]
             print("PASS strict default blocks an unmeasured operation with actionable guidance")

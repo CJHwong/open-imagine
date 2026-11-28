@@ -1263,7 +1263,7 @@ def voice_served():
         "fake",
         ("fake",),
         voice_backends={
-            "auk": StubVoiceBackendGateway(auk_capabilities("flash")),
+            "auk_flash": StubVoiceBackendGateway(auk_capabilities("flash")),
             "auk_base": StubVoiceBackendGateway(auk_capabilities("base")),
         },
     )
@@ -1303,7 +1303,7 @@ def test_the_voice_plan_route_answers_the_figure_without_a_run_and_refuses_a_pri
 
     assert status == 200
     plan = json.loads(answer)
-    assert (plan["backend"], plan["mode"], plan["count"]) == ("auk", "design", 1)
+    assert (plan["backend"], plan["mode"], plan["count"]) == ("auk_flash", "design", 1)
     assert plan["estimate"]["audio_seconds"] == 4.0
     assert json.loads(call(voice_served, "/api/v1/state")[2])["operations"] == []
     assert post_json(voice_served, "/api/v1/voice/plan", {**body, "text": ""})[0] == 400
@@ -1553,7 +1553,7 @@ def test_voice_models_switch_through_native_and_public_routes(voice_served):
 
     _, _, body = call(voice_served, "/api/v1/studio")
     voice = json.loads(body)["voice"]
-    assert voice["active"] == "auk"
+    assert voice["active"] == "auk_flash"
     assert [one["name"] for one in voice["backends"]] == ["AuK Flash", "AuK"]
     status, _, body = call(voice_served, "/api/v1/voice/backends/auk_base")
     assert status == 200 and json.loads(body)["backend_id"] == "auk_base"
@@ -1565,7 +1565,7 @@ def test_voice_models_switch_through_native_and_public_routes(voice_served):
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/v1/voice/generate",
         data=json.dumps(
-            {"mode": "design", "backend": "auk", "text": "Switch back through a run.", "voice": "A warm voice."}
+            {"mode": "design", "backend": "auk_flash", "text": "Switch back through a run.", "voice": "A warm voice."}
         ).encode(),
         headers={"Content-Type": "application/json"},
     )
@@ -1573,7 +1573,7 @@ def test_voice_models_switch_through_native_and_public_routes(voice_served):
         assert response.headers["Content-Type"] == "audio/wav"
     _, _, body = call(voice_served, "/api/v1/state")
     state = json.loads(body)
-    assert state["studio"]["voice"]["active"] == "auk"
+    assert state["studio"]["voice"]["active"] == "auk_flash"
     assert state["operations"][0]["model"] == "AuK Flash"
     status, _, _ = call(
         voice_served, "/voice/backend", b"backend=auk_base", **{"Content-Type": "application/x-www-form-urlencoded"}
@@ -1596,7 +1596,7 @@ def test_voice_batch_records_base_backend_and_refuses_a_switch_during_work(voice
     assert status == 202
     operation = json.loads(body)
     assert operation["model"] == "AuK" and operation["backend"] == "auk_base"
-    assert post_json(voice_served, "/api/v1/voice/backend", {"backend": "auk"})[0] == 409
+    assert post_json(voice_served, "/api/v1/voice/backend", {"backend": "auk_flash"})[0] == 409
     for _ in range(200):
         _, _, body = call(voice_served, operation["status_url"])
         state = json.loads(body)
@@ -1606,7 +1606,7 @@ def test_voice_batch_records_base_backend_and_refuses_a_switch_during_work(voice
     assert state["status"] == "succeeded", state
     _, _, body = call(voice_served, state["result_url"])
     assert all(item["settings"]["backend"] == "auk_base" for item in json.loads(body)["items"])
-    assert post_json(voice_served, "/api/v1/voice/backend", {"backend": "auk"})[0] == 204
+    assert post_json(voice_served, "/api/v1/voice/backend", {"backend": "auk_flash"})[0] == 204
 
 
 @pytest.mark.parametrize("backend", [[], {}, True, False, None, ""])
@@ -1625,7 +1625,7 @@ def test_voice_routes_reject_invalid_model_types(voice_served, backend):
     assert status == 400 and "model id" in json.loads(body)["error"]
 
 
-@pytest.mark.parametrize("backend", ["auk", "auk_base"])
+@pytest.mark.parametrize("backend", ["auk_flash", "auk_base"])
 def test_design_templates_discovery_single_and_batch_routes(voice_served, backend):
     import time
 

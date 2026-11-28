@@ -21,7 +21,7 @@ It runs as a uv script with its own pinned environment, so it needs no separate 
 Fetch the weights and the pinned instrumental helpers:
 
 ```sh
-uv run --script studio/l3_interface_adapters/gateways/music/yue2/yue2_mlx_child.py \
+uv run --script studio/l3_interface_adapters/gateways/music/mlx/yue_2/yue2_mlx_child.py \
   --download \
   --model-dir "$HOME/Library/Caches/models/yue2-mlx" \
   --vae-dir "$HOME/Library/Caches/models/yue2-mlx-vae"
@@ -38,7 +38,7 @@ The instrumental helpers come from a directory of the upstream YuE repository, n
 package index. The download checks each file against the pinned revision and writes the
 package, its license and its sources into `transcription_cache_dir`.
 
-`[yue2]` in `studio.toml` takes `model_dir`, `vae_dir` and `transcription_cache_dir`. The
+`[yue_2]` in `studio.toml` takes `model_dir`, `vae_dir` and `transcription_cache_dir`. The
 studio starts the worker with the same uv that runs it. An old `python_path` or
 `engine = "torch"` setting is rejected. Startup and stub mode load no weights; generation
 uses local checkpoints only and never downloads them. Cancellation stops the owned worker.
@@ -127,13 +127,13 @@ Audio transcription and covers need FFmpeg and separately cached SheetSage2 and 
 checkpoints. Fetch them once with the worker's own download flag:
 
 ```sh
-uv run --script studio/l3_interface_adapters/gateways/music/yue2/yue2_mlx_child.py \
+uv run --script studio/l3_interface_adapters/gateways/music/mlx/yue_2/yue2_mlx_child.py \
   --download-transcription \
   --model-dir "$HOME/Library/Caches/models/yue2-mlx" \
   --vae-dir "$HOME/Library/Caches/models/yue2-mlx-vae"
 ```
 
-The command writes both checkpoints to `[yue2].transcription_cache_dir` (default
+The command writes both checkpoints to `[yue_2].transcription_cache_dir` (default
 `~/Library/Caches/models/yue2-transcription`). Their absence does not prevent ordinary
 song or score creation.
 
@@ -152,12 +152,12 @@ Read the [Music API examples](../../API.md#music-jobs) for an executable standar
 It covers vocals, instrumentals, planning, supplied scores, references, serial batches, polling, cancellation, and downloads.
 API instrumentals require `"instrumental": true`; blank lyrics alone fail validation. The browser sets this flag automatically.
 
-Inspect `/api/v1/music/capabilities` or `/api/v1/music/backends/yue2`, then submit:
+Inspect `/api/v1/music/capabilities` or `/api/v1/music/backends/yue_2`, then submit:
 
 ```json
 {
   "kind": "music",
-  "backend": "yue2",
+  "backend": "yue_2",
   "style": "English, warm piano pop, expressive vocals, bass, light drums, 88 BPM",
   "lyrics": "[Verse]\nMorning settles on the street\nEvery window keeps a beat\n\n[Chorus]\nCarry light along the road\nLet the quiet story grow",
   "cot": "full",

@@ -53,7 +53,7 @@ def catalog():
 def test_the_view_carries_the_active_backend_and_the_visible_ones():
     view = DescribeStudioUseCase(catalog(), Rewriter(("generate", "edit"))).execute()
     assert view.active.backend_id == "first" and view.active.name == "First"
-    assert view.backends == (("first", "First", ""), ("second", "Second", ""))
+    assert view.backends == (("first", "First", "", "mlx"), ("second", "Second", "", "mlx"))
     assert view.rewrite_modes == ("generate", "edit")
 
 
@@ -63,13 +63,13 @@ def test_a_models_description_travels_with_its_name():
     described = FakeBackendGateway("one", "One", description="Six steps, no guidance.")
     catalog = InMemoryBackendCatalogGateway({"one": described}, default_id="one", visible_ids=("one",))
     assert DescribeStudioUseCase(catalog, Rewriter(())).execute().backends == (
-        ("one", "One", "Six steps, no guidance."),
+        ("one", "One", "Six steps, no guidance.", "mlx"),
     )
 
 
 def test_a_backend_the_page_cannot_offer_is_left_off_the_list():
     view = DescribeStudioUseCase(catalog(), Rewriter(("generate",))).execute()
-    assert [backend_id for backend_id, _, _ in view.backends] == ["first", "second"]
+    assert [backend_id for backend_id, *_ in view.backends] == ["first", "second"]
 
 
 def test_a_backend_with_no_rewriter_offers_no_rewrite_modes():
@@ -91,8 +91,8 @@ def test_the_video_model_list_is_separate_from_the_image_model_list():
     assert view.active_video is not None
     assert view.active_video.backend_id == "second-video"
     assert view.video_backends == (
-        ("first-video", "First video", "A fake video model."),
-        ("second-video", "Second video", "A fake video model."),
+        ("first-video", "First video", "A fake video model.", "mlx"),
+        ("second-video", "Second video", "A fake video model.", "mlx"),
     )
 
 

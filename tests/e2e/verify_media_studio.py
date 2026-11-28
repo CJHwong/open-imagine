@@ -262,7 +262,7 @@ with sync_playwright() as playwright:
         and video_models == []
         and page.locator("#backend-toggle").is_disabled()
         and not page.locator("#backend-toggle .icon").is_visible()
-        and [model["id"] for model in video_catalog] == ["ltx25_mlx"],
+        and [model["id"] for model in video_catalog] == ["ltx_2_5"],
         str({"default": video_default, "models": video_models}),
     )
     narrow_video_head = page.evaluate(
@@ -1985,7 +1985,7 @@ with sync_playwright() as playwright:
           document.getElementById('video-studio').addGeneratedClip(
             new Blob([new Uint8Array(videoBytes)], {type: 'video/webm'}),
             {
-              backend: 'ltx25_mlx', modelName: 'LTX-2.5',
+              backend: 'ltx_2_5', modelName: 'LTX-2.5',
               prompt: 'An amber kite crosses a blue sky',
               width: 96, height: 64, numFrames: 12, frameRate: 12,
               duration: 1, seed: 7, elapsedSeconds: 83.2,

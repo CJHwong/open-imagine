@@ -269,7 +269,7 @@ with sync_playwright() as tool:
         URL + "/api/v1/operations",
         data={
             "kind": "voice",
-            "backend": "auk",
+            "backend": "auk_flash",
             "mode": "design",
             "text": "This recording comes from the API.",
             "voice": original_voice,
@@ -293,7 +293,7 @@ with sync_playwright() as tool:
         URL + "/api/v1/operations",
         data={
             "kind": "voice",
-            "backend": "auk",
+            "backend": "auk_flash",
             "mode": "design",
             "text": "A newer imported recording selects its own preview.",
             "voice": original_voice,

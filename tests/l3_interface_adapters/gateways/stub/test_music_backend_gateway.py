@@ -6,7 +6,7 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled
 from studio.l1_entities.music_job import MusicJob
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 from studio.l3_interface_adapters.gateways.stub.music_backend_gateway import StubMusicBackendGateway
 
 

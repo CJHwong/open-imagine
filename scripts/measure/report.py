@@ -19,10 +19,10 @@ from pathlib import Path
 from run_matrix import fingerprint, rows, saved
 
 GROUPS = (
-    ("Image", ("qwen21_turbo", "minimax_h3_image")),
+    ("Image", ("qwen_image_2_1_turbo", "minimax_h3_image")),
     ("Video", ("ltx25",)),
-    ("Voice", ("drama3",)),
-    ("Music", ("yue2",)),
+    ("Voice", ("drama_3",)),
+    ("Music", ("yue_2",)),
 )
 MACHINES = ("cuda", "mlx")
 # Two machines produced the reference page. The runner is generic, so a column can be

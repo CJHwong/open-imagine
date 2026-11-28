@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from studio.l1_entities.image_job import ImageJob
-from studio.l3_interface_adapters.gateways.image.qwen21.qwen21_backend_gateway import Qwen21BackendGateway
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.qwen21_backend_gateway import Qwen21BackendGateway
 from studio.l3_interface_adapters.gateways.image.qwen_checkpoint.capabilities import qwen_checkpoint_capabilities
 from studio.l3_interface_adapters.gateways.image.qwen_checkpoint.qwen_checkpoint_backend_gateway import (
     QwenCheckpointBackendGateway,

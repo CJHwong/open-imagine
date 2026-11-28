@@ -115,5 +115,5 @@ def test_the_model_a_rewriter_runs_inside_passes_through_the_gate():
     """Without it the rewrite use case reads None and frees every model, the video child the
     LTX-2.5 enhancer runs in included: a rewrite after a clip then reloaded 80 GB."""
     inner = Mock()
-    inner.resident_in.return_value = "ltx25_cuda"
-    assert ReadyPromptRewriter(inner, Mock(), lambda: "ltx25_cuda").resident_in() == "ltx25_cuda"
+    inner.resident_in.return_value = "ltx_2_5"
+    assert ReadyPromptRewriter(inner, Mock(), lambda: "ltx_2_5").resident_in() == "ltx_2_5"

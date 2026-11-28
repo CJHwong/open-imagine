@@ -66,7 +66,7 @@ with sync_playwright() as playwright:
     choose_mode(page, "edit")
     check("Edit on the same model shows the field", field.is_visible())
 
-    for runtime, backend in (("MLX", "qwen21_turbo"), ("CUDA", "qwen21_turbo_cuda")):
+    for runtime, backend in (("MLX", "qwen_image_2_1_turbo"), ("CUDA", "qwen_image_2_1_turbo")):
         choose_model(page, "Qwen-Image-2.1-Turbo", runtime, backend)
         choose_mode(page, "generate")
         check(f"Turbo on {runtime} offers a starting picture in Generate", field.is_visible())
