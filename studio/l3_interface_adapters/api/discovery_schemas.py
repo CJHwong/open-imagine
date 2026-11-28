@@ -185,6 +185,7 @@ def discovery_schemas() -> dict[str, Any]:
                 "name": string,
                 "badge": string,
                 "description": string,
+                "engine": string,
                 "max_batch": integer,
                 "modes": {"type": "array", "items": {"$ref": "#/components/schemas/ImageMode"}},
                 "private_operations": {
@@ -268,6 +269,7 @@ def discovery_schemas() -> dict[str, Any]:
                 "name": string,
                 "badge": string,
                 "description": string,
+                "engine": string,
                 "shapes": {
                     "type": "array",
                     "items": {"type": "object", "properties": {"ratio": string, "width": integer, "height": integer}},
@@ -354,6 +356,7 @@ def discovery_schemas() -> dict[str, Any]:
                 "name": string,
                 "badge": string,
                 "description": string,
+                "engine": string,
                 "max_batch": integer,
                 "modes": {"type": "array", "items": {"$ref": "#/components/schemas/VoiceMode"}},
                 "default_mode": {

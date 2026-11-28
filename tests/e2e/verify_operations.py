@@ -222,10 +222,10 @@ with sync_playwright() as tool:
     check("Use prompt explicitly applies the rewrite result", "A longer version" in tabs[1].input_value("#prompt"))
 
     tabs[1].fill("#prompt", "Keep this model-switch draft")
-    switched = request.post(URL + "/api/v1/images/backend", data={"backend": "qwen21"})
+    switched = request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1"})
     check("the API selects an image model", switched.status in (200, 204))
     for tab in tabs:
-        tab.wait_for_function("document.querySelector('[name=backend]').value === 'qwen21'")
+        tab.wait_for_function("document.querySelector('[name=backend]').value === 'qwen_image_2_1'")
     check(
         "model selection reaches every tab without losing drafts",
         tabs[1].input_value("#prompt") == "Keep this model-switch draft",

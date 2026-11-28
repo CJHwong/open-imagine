@@ -36,7 +36,12 @@ class MusicController:
 
     def _backend_record(self, backend_id):
         capabilities = self.model_capabilities(backend_id)
-        return {"id": backend_id, "name": capabilities.name, "description": capabilities.description}
+        return {
+            "id": backend_id,
+            "name": capabilities.name,
+            "description": capabilities.description,
+            "engine": capabilities.engine,
+        }
 
     def model_capabilities(self, backend_id=""):
         if not isinstance(backend_id, str):

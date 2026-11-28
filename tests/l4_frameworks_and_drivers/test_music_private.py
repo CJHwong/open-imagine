@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.music_backend_gateway import StubMusicBackendGateway
 from studio.l4_frameworks_and_drivers.main import assemble_studio
@@ -29,7 +29,7 @@ def music_server(directory):
         {"fake": NoPromptRewriterGateway()},
         "fake",
         ("fake",),
-        music_backends={"yue2": StubMusicBackendGateway(yue2_capabilities())},
+        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities())},
         private_results_dir=directory,
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
@@ -151,7 +151,7 @@ def test_the_music_plan_route_answers_the_figure_without_a_run(tmp_path):
         status, plan = request("/api/v1/music/plan", PAYLOAD, key=None)
 
         assert status == 200
-        assert (plan["backend"], plan["mode"], plan["count"]) == ("yue2", "generate", 1)
+        assert (plan["backend"], plan["mode"], plan["count"]) == ("yue_2", "generate", 1)
         assert plan["estimate"]["basis"] == "constants"
         assert plan["estimate"]["resident"] is False
         assert "lyrics" not in plan["effective_options"]

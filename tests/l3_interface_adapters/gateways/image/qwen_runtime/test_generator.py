@@ -430,7 +430,7 @@ def test_prompt_cache_materializes_both_arrays_before_memory_saver_frees_the_enc
     encoder = Mock()
     encoder.encode_prompt.return_value = ("embedding", "mask")
     evaluate = Mock()
-    model = SimpleNamespace(prompt_cache={}, tokenizers={"qwen21": "tokenizer"}, text_encoder="encoder")
+    model = SimpleNamespace(prompt_cache={}, tokenizers={"qwen_image_2_1": "tokenizer"}, text_encoder="encoder")
     with heavy_modules(
         {
             "mflux.models.qwen21.model.qwen21_text_encoder.qwen21_prompt_encoder": {"Qwen21PromptEncoder": encoder},

@@ -21,7 +21,7 @@ uv run hf download Danrisi/filmstills_qwen2.1 filmstills_qwen21.safetensors \
 Add this table to a copy of your `studio.toml`, then start Studio with `--config`:
 
 ```toml
-[[qwen21_turbo.loras]]
+[[qwen_image_2_1_turbo.loras]]
 id = "film_stills"
 label = "Film stills"
 path = "~/Library/Caches/models/qwen-filmstills-lora/filmstills_qwen21.safetensors"
@@ -38,7 +38,7 @@ zero; move it to select the adapter. API requests select it explicitly:
 ```json
 {
   "kind": "image",
-  "backend": "qwen21_turbo",
+  "backend": "qwen_image_2_1_turbo",
   "mode": "generate",
   "prompt": "film still, a blue bicycle outside a corner cafe at dusk",
   "size": "512x512",

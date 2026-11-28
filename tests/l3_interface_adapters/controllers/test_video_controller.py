@@ -917,9 +917,9 @@ def test_a_plan_checks_the_frame_of_a_look_image_as_a_run_does():
     value = plan_payload(mode="edit", adapter="layout-to-render", width=768, height=448, num_frames=49)
     look = {"name": "look.png", "image": png_data(), "frame_index": 0, "strength": 1.0}
 
-    assert plan_request({**value, "references": [look]}, "ltx25_mlx", capabilities).references == 1
+    assert plan_request({**value, "references": [look]}, "ltx_2_5", capabilities).references == 1
     with pytest.raises(InvalidJob, match="look image must use frame_index 0"):
-        plan_request({**value, "references": [{**look, "frame_index": 5}]}, "ltx25_mlx", capabilities)
+        plan_request({**value, "references": [{**look, "frame_index": 5}]}, "ltx_2_5", capabilities)
 
 
 def test_video_reference_pixel_limit_precedes_conversion(monkeypatch):

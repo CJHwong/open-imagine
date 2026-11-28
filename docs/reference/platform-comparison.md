@@ -20,20 +20,20 @@ FLUX.3, H3-Image MLX, and LTX MLX use per-call processes. Base Qwen can rebuild 
 
 | Model | Mac backend and build | Spark backend and build |
 |---|---|---|
-| Qwen-Image-2.1 Turbo | `qwen21_turbo`, bf16 | `qwen21_turbo_cuda`, bf16 |
-| Qwen-Image-2.1 | `qwen21`, bf16 | none |
-| MiniMax H3-Image | `minimax_h3_image`, int8 | `minimax_h3_image_cuda`, fp8 weights and activations |
-| LTX-2.5 | `ltx25_mlx`, q8 | `ltx25_cuda`, bf16 |
-| LTX-2.3 | `ltx23_mlx`, q8 | none |
-| MiniMax H3 | `minimax_h3`, q8 | `minimax_h3_cuda`, NVFP4 weights and activations |
-| HyperFlow H3 Flash | `minimax_h3_flash`, q8 | `minimax_h3_flash_cuda`, NVFP4 weights and activations, low-rank layers in bf16 |
-| Drama-3 | `drama3`, 8-bit | `drama3_cuda`, FP8 W8A8 |
-| YuE2 | `yue2`, Q8 lyrics stages and BF16 decoder | `yue2_cuda`, bf16; `yue2_cuda_nvfp4`, NVFP4 lyrics stages; both keep the BF16 decoder |
-| Auk | `auk`, `auk_base` | `auk_flash_cuda`, `auk_cuda` |
+| Qwen-Image-2.1 Turbo | `qwen_image_2_1_turbo`, bf16 | `qwen_image_2_1_turbo`, bf16 |
+| Qwen-Image-2.1 | `qwen_image_2_1`, bf16 | none |
+| MiniMax H3-Image | `minimax_h3_image`, int8 | `minimax_h3_image`, fp8 weights and activations |
+| LTX-2.5 | `ltx_2_5`, q8 | `ltx_2_5`, bf16 |
+| LTX-2.3 | `ltx_2_3`, q8 | none |
+| MiniMax H3 | `minimax_h3`, q8 | `minimax_h3`, NVFP4 weights and activations |
+| HyperFlow H3 Flash | `minimax_h3_flash`, q8 | `minimax_h3_flash`, NVFP4 weights and activations, low-rank layers in bf16 |
+| Drama-3 | `drama_3`, 8-bit | `drama_3`, FP8 W8A8 |
+| YuE2 | `yue_2`, Q8 lyrics stages and BF16 decoder | `yue_2`, bf16; `yue_2_nvfp4`, NVFP4 lyrics stages; both keep the BF16 decoder |
+| Auk | `auk_flash`, `auk_base` | `auk_flash`, `auk_base` |
 | FLUX.2 klein, FLUX.3 klein, Krea 2, Viggle Turbo | MLX backends | none |
 
-YuE2 has two measured builds and two entries in the picker, one per build: `yue2_cuda` and
-`yue2_cuda_nvfp4`. The shipped default is named in `studio.cuda.toml` and is the build whose
+YuE2 has two measured builds and two entries in the picker, one per build: `yue_2` and
+`yue_2_nvfp4`. The shipped default is named in `studio.cuda.toml` and is the build whose
 quality the model was chosen for.
 
 Qwen-Image-2.1 Turbo had a third entry for a day. Its NVFP4 pack was measured on 2026-11-15
@@ -163,18 +163,18 @@ table.
 
 | Backend | Constants | Measured against |
 |---|---|---|
-| `qwen21_turbo_cuda` generate | 1.466 s per step, 0.91, 0 s fixed | 3.3, 6.9, 11.7, 19.2 s against 3.0, 7.0, 12.0, 19.1 s |
-| `qwen21_turbo_cuda` edit | 1.944 s per step, 1.0, 0.21 s fixed, 0.171 per extra reference | 4.1 s at 512 out and 28.3 s at 1344 out, against 4.1 and 28.2 s; 6.2 s at four references, against 6.4 s |
-| `minimax_h3_image_cuda` generate | 0 s per step, 57.3 s fixed | one canvas for every size this form offers |
-| `minimax_h3_image_cuda` edit | 0 s per step, 70.5 s fixed | one reference at 4 MP |
-| `ltx25_cuda` generate | 0.530 of the shared fit, 14.2 s fixed | 50, 80, 120 s against 48.3, 76.3, 121.5 s |
-| `drama3_cuda` generate | 1.383 per second of audio, 0.28 s fixed, 0.077 s of audio per character | 5.2, 8.8, 48.1 s against 5.0, 9.0, 48.1 s |
-| `drama3_cuda` clone | 1.383 per second of audio, 1.64 s fixed, 0.104 s of audio per character | 9.1 s |
-| `yue2_cuda_nvfp4` | 52.4 s plus 0.175 s per lyric character, 73.2 s for an instrumental, and one figure per stage | 58.2, 100.0, 124.6, 136.9 s against 67.2, 89.2, 98.2, 164.5 s |
-| `yue2_cuda` | 108.8 s plus 0.272 s per lyric character, 140.1 s for an instrumental, and one figure per stage | 117.8, 182.7, 221.1, 254.2 s against 117.2, 137.3, 318.8, 202.6 s |
+| `qwen_image_2_1_turbo` generate | 1.466 s per step, 0.91, 0 s fixed | 3.3, 6.9, 11.7, 19.2 s against 3.0, 7.0, 12.0, 19.1 s |
+| `qwen_image_2_1_turbo` edit | 1.944 s per step, 1.0, 0.21 s fixed, 0.171 per extra reference | 4.1 s at 512 out and 28.3 s at 1344 out, against 4.1 and 28.2 s; 6.2 s at four references, against 6.4 s |
+| `minimax_h3_image` generate | 0 s per step, 57.3 s fixed | one canvas for every size this form offers |
+| `minimax_h3_image` edit | 0 s per step, 70.5 s fixed | one reference at 4 MP |
+| `ltx_2_5` generate | 0.530 of the shared fit, 14.2 s fixed | 50, 80, 120 s against 48.3, 76.3, 121.5 s |
+| `drama_3` generate | 1.383 per second of audio, 0.28 s fixed, 0.077 s of audio per character | 5.2, 8.8, 48.1 s against 5.0, 9.0, 48.1 s |
+| `drama_3` clone | 1.383 per second of audio, 1.64 s fixed, 0.104 s of audio per character | 9.1 s |
+| `yue_2_nvfp4` | 52.4 s plus 0.175 s per lyric character, 73.2 s for an instrumental, and one figure per stage | 58.2, 100.0, 124.6, 136.9 s against 67.2, 89.2, 98.2, 164.5 s |
+| `yue_2` | 108.8 s plus 0.272 s per lyric character, 140.1 s for an instrumental, and one figure per stage | 117.8, 182.7, 221.1, 254.2 s against 117.2, 137.3, 318.8, 202.6 s |
 
 During that campaign, every CUDA row above was new. The image, voice and music backends declared no estimate at
-all before this pass, and `ltx25_cuda` inherited the MLX record, which reads 270 s for the
+all before this pass, and `ltx_2_5` inherited the MLX record, which reads 270 s for the
 768x768 clip that this machine runs in 76.3 s.
 
 ## What each mode offers
@@ -184,19 +184,19 @@ The CUDA records are read from a running studio's `/api/v1/studio` and its
 
 | Backend | Mode | References | Region marking | Looks | Templates | Batch | Estimate |
 |---|---|---|---|---|---|---|---|
-| `qwen21_turbo` | generate | 0 to 1, with strength | no | 8 | 7 | 4 | yes |
-| `qwen21_turbo_cuda` | generate | 0 | no | 8 | 7 | 4 | yes |
-| `qwen21_turbo` | edit | 1 to 10 | yes | 6 | 8 | 4 | yes |
-| `qwen21_turbo_cuda` | edit | 1 to 10 | no | 0 | 0 | 4 | yes |
+| `qwen_image_2_1_turbo` | generate | 0 to 1, with strength | no | 8 | 7 | 4 | yes |
+| `qwen_image_2_1_turbo` | generate | 0 | no | 8 | 7 | 4 | yes |
+| `qwen_image_2_1_turbo` | edit | 1 to 10 | yes | 6 | 8 | 4 | yes |
+| `qwen_image_2_1_turbo` | edit | 1 to 10 | no | 0 | 0 | 4 | yes |
 | `minimax_h3_image` | generate | 0 | no | 8 | 7 | 4 | yes |
-| `minimax_h3_image_cuda` | generate | 0 | no | 0 | 0 | 1 | yes |
+| `minimax_h3_image` | generate | 0 | no | 0 | 0 | 1 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 6 | 5 | 4 | yes |
-| `minimax_h3_image_cuda` | edit | 1 to 4 | no | 0 | 0 | 1 | yes |
-| `yue2` | all four | n/a | n/a | n/a | n/a | 16 | yes |
-| `yue2_cuda` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
-| `yue2_cuda_nvfp4` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
+| `minimax_h3_image` | edit | 1 to 4 | no | 0 | 0 | 1 | yes |
+| `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes |
+| `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
+| `yue_2_nvfp4` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
 
-During the campaign, `ltx25_cuda` inherited unsupported MLX controls.
+During the campaign, `ltx_2_5` inherited unsupported MLX controls.
 The current backend advertises Generate only. It refuses Edit, source audio, Fast mode, and LoRAs.
 It forwards the generated-audio flag and retains the pipeline's soundtrack in the MP4.
 CPU checks confirm encoding with and without audio. Full CUDA inference needs another measurement.
@@ -246,7 +246,7 @@ columns with every case that is missing.
 
 ```sh
 uv run python scripts/measure/build_assets.py --base http://127.0.0.1:8899 \
-    --image-backend qwen21_turbo_cuda --voice-backend drama3_cuda --work /tmp/parity
+    --image-backend qwen_image_2_1_turbo --voice-backend drama_3 --work /tmp/parity
 uv run python scripts/measure/parity_matrix.py --work /tmp/parity
 uv run python scripts/measure/run_matrix.py --machine cuda --base http://127.0.0.1:8899 --work /tmp/parity
 uv run python scripts/measure/report.py --work /tmp/parity

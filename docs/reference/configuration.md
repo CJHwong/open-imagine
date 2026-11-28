@@ -41,13 +41,13 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[connect].dumbpipe_path` | Blank runs the precompiled `openimagine-pipe` build for this platform in `studio/l4_frameworks_and_drivers/bin`. Set a path to use another build. |
 | `[connect].identity_path` | `~/.config/open-imagine/dumbpipe-identity`. The stable dumbpipe identity, created with mode 0600. | The listener writes a line per phone connection event to `pipe.log` in the same folder: accepted, the path it moved to (Wi-Fi or relay), closed and why. No line carries a ticket, a key or a request. Past 1 MB the log moves to `pipe.log.1` when the listener starts. On the phone the same lines go to `adb logcat -s openimagine_pipe`.
 | Image backend `quantize` | Weight quantization; 0 is the default. |
-| `[qwen21_cuda].model`, `quantize` | The NVIDIA backends, `qwen21_cuda` and `qwen21_turbo_cuda`. `model` is a Hub repo id or a local folder; `quantize` is `bf16`, which the NVIDIA config file sets, or `nvfp4`, which quantizes the transformer as it loads. They need an NVIDIA driver and `uv`, and they run in a child process with its own pinned packages. `nvfp4` saves 9% of the time and 4.7 GiB, and leaves a faint grain that `bf16` does not; the two builds measure 11.0 s and 12.0 s warm at 1024 and 8 steps. Generate and Edit run the same checkpoint: the diffusers pipeline conditions on reference images itself, through its Qwen3-VL text encoder and the vae, so an edit needs no second checkpoint and pays no second load. Generate can start from one picture, as on the MLX backends: the strength skips the head of the eight-step schedule, and the picture, VAE-encoded and noised to the first kept step, takes the place of the noise. |
-| `[minimax_h3_image_cuda].model`, `quantize`, `pack_dir` | MiniMax H3-Image on the NVIDIA backend. `quantize` is `fp8` (default), `nvfp4`, or `bf16`. The text encoder always loads in FP8, because the full checkpoint is 135 GB. `fp8` holds the encoder and the transformer in fp8 and multiplies in fp8, one scale per row: a 1024 image takes 6.6 s, against 21.2 s for `nvfp4`. `nvfp4` leaves visible grain on this model: at one prompt and seed it measured 3.94 speckle against 2.04 for `fp8`. Generate and Edit run the same checkpoint: the pipeline's image-conditioned blocks read the references, so an edit needs no second load. Edit offers only sizes of about 4 MP, because an edit at 1024 came out posterized. `pack_dir` holds the quantized weights, built on the first run of each quantizer: 66 GiB on disk for `fp8`. A pack from an earlier recipe is rebuilt. A pack built by another torch, torchao or diffusers is rebuilt rather than trusted. |
-| `[yue2_cuda].model`, `quantize`, `pack_dir` | YuE2 on the NVIDIA backend. `quantize` is `nvfp4` (default), `fp8` or `bf16`. `nvfp4` puts the weights and the activations in fp4, which needs the `mslk` Triton kernels, so the child environment moves torch to 2.15 over the engine's own 2.10 pin. `fp8` is the engine's own FP8 arithmetic for the lyric stages, and `bf16` is unquantized. `pack_dir` holds the packed fp4 weights: the first `nvfp4` run builds them there, and a later start loads them instead of quantizing again. A pack built by another torch, torchao or mslk is rebuilt rather than trusted. |
-| `[drama3_cuda].checkpoint` | Drama-3 on the NVIDIA backend. The checkpoint is the official FP8 release; the engine has no quantized loader, so this backend takes no `quantize`. |
+| `[qwen_image_2_1_turbo].model`, `quantize` | Qwen-Image-2.1-Turbo on the NVIDIA backend. `model` is a Hub repo id or a local folder; `quantize` is `bf16`, which the NVIDIA config file sets, or `nvfp4`, which quantizes the transformer as it loads. It needs an NVIDIA driver and `uv`, and it runs in a child process with its own pinned packages. `nvfp4` saves 9% of the time and 4.7 GiB, and leaves a faint grain that `bf16` does not; the two builds measure 11.0 s and 12.0 s warm at 1024 and 8 steps. Generate and Edit run the same checkpoint: the diffusers pipeline conditions on reference images itself, through its Qwen3-VL text encoder and the vae, so an edit needs no second checkpoint and pays no second load. Generate can start from one picture, as on the MLX backends: the strength skips the head of the eight-step schedule, and the picture, VAE-encoded and noised to the first kept step, takes the place of the noise. |
+| `[minimax_h3_image].model`, `quantize`, `pack_dir` | MiniMax H3-Image on the NVIDIA backend. `quantize` is `fp8` (default), `nvfp4`, or `bf16`. The text encoder always loads in FP8, because the full checkpoint is 135 GB. `fp8` holds the encoder and the transformer in fp8 and multiplies in fp8, one scale per row: a 1024 image takes 6.6 s, against 21.2 s for `nvfp4`. `nvfp4` leaves visible grain on this model: at one prompt and seed it measured 3.94 speckle against 2.04 for `fp8`. Generate and Edit run the same checkpoint: the pipeline's image-conditioned blocks read the references, so an edit needs no second load. Edit offers only sizes of about 4 MP, because an edit at 1024 came out posterized. `pack_dir` holds the quantized weights, built on the first run of each quantizer: 66 GiB on disk for `fp8`. A pack from an earlier recipe is rebuilt. A pack built by another torch, torchao or diffusers is rebuilt rather than trusted. |
+| `[yue_2].model`, `quantize`, `pack_dir` | YuE2 on the NVIDIA backend. `quantize` is `nvfp4` (default), `fp8` or `bf16`. `nvfp4` puts the weights and the activations in fp4, which needs the `mslk` Triton kernels, so the child environment moves torch to 2.15 over the engine's own 2.10 pin. `fp8` is the engine's own FP8 arithmetic for the lyric stages, and `bf16` is unquantized. `pack_dir` holds the packed fp4 weights: the first `nvfp4` run builds them there, and a later start loads them instead of quantizing again. A pack built by another torch, torchao or mslk is rebuilt rather than trusted. |
+| `[drama_3].checkpoint` | Drama-3 on the NVIDIA backend. The checkpoint is the official FP8 release; the engine has no quantized loader, so this backend takes no `quantize`. |
 | Backend engine | Every model names the engine it needs, MLX or CUDA. The studio offers only the models whose engine the host has, so one configuration file is safe to copy between the Mac and the NVIDIA machine. |
 | Image backend `model_dir` / `lora_path` | Local weights or adapter path, where supported. |
-| Image backend `rewrite_generate_model`, `rewrite_edit_model`, `rewrite_quantize` | Prompt rewriter for each mode, and its load-time quantization. 0, the default, keeps full precision; 2, 3, 4, 5, 6 and 8 are the widths MLX offers, and any other value stops the studio at start. The shipped `studio.toml` sets 8. On CUDA the widths are 0 and 8: 8 holds the language model in fp8 and runs it as fp8 matrix multiplies. `qwen21_turbo_cuda` reads it for both cards, and the H3-Image entries read it for the enhancer named by `rewrite_model`. |
+| Image backend `rewrite_generate_model`, `rewrite_edit_model`, `rewrite_quantize` | Prompt rewriter for each mode, and its load-time quantization. 0, the default, keeps full precision; 2, 3, 4, 5, 6 and 8 are the widths MLX offers, and any other value stops the studio at start. The shipped `studio.toml` sets 8. On CUDA the widths are 0 and 8: 8 holds the language model in fp8 and runs it as fp8 matrix multiplies. `qwen_image_2_1_turbo` reads it for both cards, and the H3-Image entries read it for the enhancer named by `rewrite_model`. |
 | `[minimax_h3_image].rewrite_model_dir`, `rewrite_prompt_dir` | The model's own 27B prompt enhancer, as a converted MLX pack, and its prompt templates, which default to `<pack>/prompt`. Without the pack the page offers no Rewrite toggle. The setup recipe is in [Set up models](../how-to/set-up-models.md#optional-the-models-own-prompt-enhancer). |
 | Image backend `rewrite_generate_local`, `rewrite_edit_local` | A converted rewriter checkpoint on disk, such as a 4-bit MLX directory. When the directory exists it is used instead of the repo id, and its own quantization is kept. When it does not, the repo id above is downloaded and quantized at load, so a fresh machine needs no conversion. |
 | `[mlx_video].cli_path`, `ffmpeg_path` | Optional Video engine executable, and the media tool. Empty `cli_path` runs the wrapper the studio ships with `uv run --script`. The prompt enhancer ignores `cli_path` and runs its own `uv` script. |
@@ -58,7 +58,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | LTX pack plugin `pack_dir` | The folder of the pack's weights. See [LTX packs](model-plugins.md#ltx-packs). |
 | Qwen checkpoint plugin `model_dir` | The folder of the checkpoint's weights. See [Qwen checkpoints](model-plugins.md#qwen-checkpoints). |
 | `[auk].child_script` | AuK child implementation. |
-| `[drama3].child_script`, `python_path` | Drama-3 child and optional prebuilt environment. |
+| `[drama_3].child_script`, `python_path` | Drama-3 child and optional prebuilt environment. |
 
 A workspace shows its model selector only when more than one model is offered.
 Selecting a model does not load it. Paths relative to the configuration file resolve from that file.
@@ -75,20 +75,20 @@ each file under the model's section. These models take them:
 
 | Section | Engine | Modes |
 |---|---|---|
-| `qwen21`, `qwen21_turbo`, `viggle_turbo` | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
-| `ltx25_mlx` | ltx-2-mlx | Generate and Edit, but not with an audio track |
-| `ltx23_mlx` | ltx-2-mlx | Generate, but not with an audio track |
-| An LTX pack plugin | ltx-2-mlx | As its family, `ltx25_mlx` or `ltx23_mlx` |
+| `qwen_image_2_1`, `qwen_image_2_1_turbo`, `viggle_turbo` | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
+| `ltx_2_5` | ltx-2-mlx | Generate and Edit, but not with an audio track |
+| `ltx_2_3` | ltx-2-mlx | Generate, but not with an audio track |
+| An LTX pack plugin | ltx-2-mlx | As its family, `ltx_2_5` or `ltx_2_3` |
 | A Qwen checkpoint plugin | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
-| `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate, but not with an audio track. The memory gate takes one LoRA per clip |
+| `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate, but not with an audio track. The memory gate takes one LoRA per clip |
 
-`flux2`, `krea2` and `minimax_h3_image` take no LoRAs, and a table under any of them stops the studio at start.
+`flux_2_klein`, `krea_2` and `minimax_h3_image` take no LoRAs, and a table under any of them stops the studio at start.
 
 ```toml
-[qwen21_turbo]
+[qwen_image_2_1_turbo]
 max_loras = 2
 
-[[qwen21_turbo.loras]]
+[[qwen_image_2_1_turbo.loras]]
 id = "warm_film"
 label = "Warm film"
 path = "loras/warm-film.safetensors"
@@ -111,7 +111,7 @@ modes = ["generate"]
 | `modes` | All | Image only: the mode ids the LoRA applies to. A video table refuses it. |
 | `max_loras` | 1 | On the section: how many LoRAs one run takes. |
 
-Put the tables of an LTX model under its own section, such as `[ltx25_mlx]`. A table under
+Put the tables of an LTX model under its own section, such as `[ltx_2_5]`. A table under
 `[mlx_video]` stops the studio at start.
 
 The studio does not check the files at start, so the stub runs without them. A run refuses
@@ -143,9 +143,9 @@ The page is read at startup; restart the stub after page changes and between sui
 
 ## Music
 
-`default_music_backend = "yue2"` and `visible_music_backends = ["yue2"]` select the
+`default_music_backend = "yue_2"` and `visible_music_backends = ["yue_2"]` select the
 independent Music catalog. YuE2 uses native Apple Silicon MLX Q8 exclusively.
-`[yue2]` takes `model_dir`, a separate `vae_dir`, and `transcription_cache_dir` for the
+`[yue_2]` takes `model_dir`, a separate `vae_dir`, and `transcription_cache_dir` for the
 pinned transcription weights and the instrumental helpers. The worker always runs as a
 uv script with its own pinned environment, so `python_path` is rejected. `engine` may be
 omitted or set to `mlx-q8`; legacy engine values are rejected. The default runtime environment and weight setup are in

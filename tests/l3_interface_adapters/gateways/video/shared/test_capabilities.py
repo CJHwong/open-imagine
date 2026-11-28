@@ -12,7 +12,7 @@ def test_the_2_5_pack_offers_generate_and_the_seven_effects():
     """The q8 port runs the 2.5 effects on its single-stage path, so Edit is offered there."""
     capabilities = ltx25_mlx_capabilities()
 
-    assert capabilities.backend_id == "ltx25_mlx"
+    assert capabilities.backend_id == "ltx_2_5"
     assert capabilities.name == "LTX-2.5"
     assert capabilities.precision == "int8"
     assert capabilities.fast_mode is True
@@ -66,7 +66,7 @@ def test_every_effect_renders_inside_the_model_s_bounds():
 def test_the_2_3_pack_offers_generate_only():
     capabilities = ltx23_mlx_capabilities()
 
-    assert capabilities.backend_id == "ltx23_mlx"
+    assert capabilities.backend_id == "ltx_2_3"
     assert capabilities.name == "LTX-2.3"
     assert capabilities.fast_mode is False
     assert [mode.id for mode in capabilities.modes] == ["generate"]

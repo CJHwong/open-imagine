@@ -506,7 +506,7 @@ def test_the_report_says_when_the_machines_differ():
 def test_a_row_from_another_campaign_is_not_counted_as_coverage(tmp_path, monkeypatch, capsys):
     """The table says `other campaign` and the coverage count has to agree with it, or a
     stale success reads as a finished case."""
-    case = {"id": "qwen21_turbo/generate/one", "kind": "image", "machines": {"mlx": {}, "cuda": {}}}
+    case = {"id": "qwen_image_2_1_turbo/generate/one", "kind": "image", "machines": {"mlx": {}, "cuda": {}}}
     (tmp_path / "matrix.jsonl").write_text(json.dumps(case) + "\n")
     manifest = {"git": "abc", "assets": {}}
     for machine in ("mlx", "cuda"):
@@ -755,7 +755,7 @@ def test_a_repeat_trial_keeps_both_artifacts(work, monkeypatch):
 
 def report_work(tmp_path, row_overrides=None, warm=None):
     """A work directory the report can read: one image case, one campaign, two machines."""
-    case = {"id": "qwen21_turbo/generate/one", "kind": "image", "machines": {"mlx": {}, "cuda": {}}}
+    case = {"id": "qwen_image_2_1_turbo/generate/one", "kind": "image", "machines": {"mlx": {}, "cuda": {}}}
     (tmp_path / "matrix.jsonl").write_text(json.dumps(case) + "\n")
     manifest = {"git": "abc", "assets": {}}
     for machine in ("mlx", "cuda"):

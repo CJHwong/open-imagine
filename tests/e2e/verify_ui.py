@@ -3054,7 +3054,7 @@ with sync_playwright() as playwright:
     release_page.route(
         "**/api/v1/studio",
         lambda route: route.fulfill(
-            json={**route.fetch().json(), "memory": {"policy": "immediate", "resident": ["qwen21"]}}
+            json={**route.fetch().json(), "memory": {"policy": "immediate", "resident": ["qwen_image_2_1"]}}
         ),
     )
     release_page.goto(URL)

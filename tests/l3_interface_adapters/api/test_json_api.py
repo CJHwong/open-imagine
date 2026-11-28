@@ -46,7 +46,7 @@ class FakeController(FormController):
         self._state = state
         self._runner = run
         self._rewrite = rewrite or RewriteResponse(prompt="longer words", size="1024x1024", elapsed=1.25)
-        self._view = view or StudioView(active=fake_capabilities(), backends=(("fake", "Fake", ""),))
+        self._view = view or StudioView(active=fake_capabilities(), backends=(("fake", "Fake", "", "mlx"),))
         self.cancelled = 0
         self.rewrites_cancelled = 0
         self.watches = []
@@ -197,14 +197,14 @@ def test_progress_is_the_page_fields_as_data():
 def test_the_studio_document_names_models_and_capabilities():
     view = StudioView(
         active=fake_capabilities(),
-        backends=(("fake", "Fake", ""),),
+        backends=(("fake", "Fake", "", "mlx"),),
         rewrite_modes=("generate",),
         active_video=None,
     )
     document = api_for(FakeController(view=view)).studio()
 
     assert document["image"]["active"] == "fake"
-    assert document["image"]["backends"] == [{"id": "fake", "name": "Fake", "description": ""}]
+    assert document["image"]["backends"] == [{"id": "fake", "name": "Fake", "description": "", "engine": "mlx"}]
     assert [mode["id"] for mode in document["image"]["capabilities"]["modes"]] == ["generate", "edit"]
     assert document["video"] is None
     assert document["rewrite_modes"] == ["generate"]
@@ -227,14 +227,14 @@ def test_workspaces_names_the_optional_workspaces_the_studio_offers():
 def test_the_studio_document_carries_the_video_model_when_there_is_one():
     view = StudioView(
         active=fake_capabilities(),
-        backends=(("fake", "Fake", ""),),
+        backends=(("fake", "Fake", "", "mlx"),),
         active_video=fake_video_capabilities(),
-        video_backends=(("video-fake", "Video fake", ""),),
+        video_backends=(("video-fake", "Video fake", "", "mlx"),),
     )
     video = api_for(FakeController(view=view)).studio()["video"]
 
     assert video["active"] == "video-fake"
-    assert video["backends"] == [{"id": "video-fake", "name": "Video fake", "description": ""}]
+    assert video["backends"] == [{"id": "video-fake", "name": "Video fake", "description": "", "engine": "mlx"}]
     assert video["capabilities"]["backend_id"] == "video-fake"
     assert "capabilities" in video
 
@@ -714,7 +714,7 @@ class FakeVoice(VoiceController):
         self.payloads = []
 
     def capabilities(self):
-        return {"backend_id": "auk", "name": "AuK Flash"}
+        return {"backend_id": "auk_flash", "name": "AuK Flash"}
 
     def run(self, payload):
         from studio.l1_entities.voice_job import SpeechResult
@@ -733,7 +733,7 @@ class SwitchingVoice(FakeVoice):
 
     def __init__(self):
         super().__init__()
-        self.active = "auk"
+        self.active = "auk_flash"
         self.switched = []
 
     def active_id(self):
@@ -746,7 +746,7 @@ class SwitchingVoice(FakeVoice):
 def test_voice_operation_discovery_and_retained_audio():
     voice = FakeVoice()
     api = api_for(FakeController(), voice=voice)
-    assert api.studio()["voice"]["active"] == "auk"
+    assert api.studio()["voice"]["active"] == "auk_flash"
     assert api.voice_capabilities()["name"] == "AuK Flash"
     operation = api.reserve({"kind": "voice", "text": "Hello", "voice": "warm"})
     assert operation["workspace"] == "voice" and operation["mode"] == "design"
@@ -902,7 +902,7 @@ def test_resource_admission_checks_video_and_voice_with_their_controllers(monkey
     voice_operation = voice_api.reserve({"kind": "voice", "text": "Hello", "voice": "A warm voice"})
 
     assert video_forms[0]["mode"] == "generate"
-    assert voice_operation["backend"] == "auk"
+    assert voice_operation["backend"] == "auk_flash"
 
 
 def test_resource_admission_runs_after_busy_check_and_skips_rewrites(monkeypatch):
@@ -931,7 +931,7 @@ def test_resource_request_validation_rejects_bad_items_and_handles_other_modes()
     api._validate_resource_requests(
         "voice",
         {
-            "backend": "auk",
+            "backend": "auk_flash",
             "mode": "design",
             "items": [{"text": "Hello", "voice": "A warm voice", "seed": 7}],
         },
@@ -1085,12 +1085,12 @@ def test_native_image_progress_label_does_not_change_other_operations(kind, sour
 def test_omitted_voice_mode_uses_the_active_backend_default():
     from unittest.mock import Mock
 
-    from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import drama_capabilities
+    from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
 
     voice = VoiceController(Mock(), drama_capabilities())
     api = api_for(FakeController(), voice=voice)
     operation = api.reserve({"kind": "voice", "text": "Hello"})
-    assert operation["mode"] == "generate" and operation["backend"] == "drama3"
+    assert operation["mode"] == "generate" and operation["backend"] == "drama_3"
 
 
 class PlanningController(FakeController):
@@ -1237,13 +1237,13 @@ def test_voice_and_music_plans_answer_the_run_s_settings_and_time_without_a_run(
 
     from studio.l3_interface_adapters.controllers.music_controller import MusicController
     from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
-    from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
+    from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
     from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
 
     run, catalog = Mock(), Mock()
-    catalog.active_id.return_value = "yue2"
+    catalog.active_id.return_value = "yue_2"
     catalog.get.return_value.capabilities.return_value = replace(yue2_capabilities(), load_seconds=60.0)
-    held = {"policy": "immediate", "boundary_gib": None, "resident": ["auk"]}
+    held = {"policy": "immediate", "boundary_gib": None, "resident": ["auk_flash"]}
     api = api_for(
         FakeController(),
         voice=VoiceController(run, auk_capabilities("flash")),
@@ -1254,7 +1254,7 @@ def test_voice_and_music_plans_answer_the_run_s_settings_and_time_without_a_run(
     voice = api.voice_plan({"mode": "design", "text": "Hello", "voice": "A warm voice", "seconds": 4, "seed": 9})
     music = api.music_plan({"style": "piano pop", "lyrics": "[Verse]\nA quiet road"})
 
-    assert (voice["backend"], voice["mode"], voice["count"]) == ("auk", "design", 1)
+    assert (voice["backend"], voice["mode"], voice["count"]) == ("auk_flash", "design", 1)
     assert "seed" not in voice["effective_options"]
     assert (voice["estimate"]["resident"], voice["estimate"]["audio_seconds"]) == (True, 4.0)
     assert voice["estimate"]["with_load_seconds"] == voice["estimate"]["total_seconds"]
@@ -1389,7 +1389,7 @@ def test_a_model_whose_engine_reads_plaintext_files_refuses_a_private_image_run(
 
     files = replace(fake_capabilities(), private_operations=False)
     api = api_for(
-        FakeController(run=lambda _: response(), view=StudioView(active=files, backends=(("fake", "Fake", ""),)))
+        FakeController(run=lambda _: response(), view=StudioView(active=files, backends=(("fake", "Fake", "", "mlx"),)))
     )
 
     with pytest.raises(InvalidJob, match="Fake does not take private operations"):
@@ -1782,7 +1782,7 @@ def test_a_queued_image_run_keeps_the_model_it_reserved():
     still goes to the model the studio chose when it accepted the request."""
     controller = FakeController(
         run=_pear_run,
-        view=StudioView(active=fake_capabilities("a", "A"), backends=(("a", "A", ""), ("b", "B", ""))),
+        view=StudioView(active=fake_capabilities("a", "A"), backends=(("a", "A", "", "mlx"), ("b", "B", "", "mlx"))),
     )
     api = api_for(controller, max_queue=1)
     first = api.reserve({"kind": "image", "prompt": "pear"}, queued=True)
@@ -1805,7 +1805,7 @@ def test_a_queued_voice_run_keeps_the_model_it_reserved():
     api = api_for(FakeController(), voice=voice, max_queue=1)
     first = api.reserve({"kind": "voice", "text": "Hello", "voice": "warm"}, queued=True)
     queued = api.reserve({"kind": "voice", "text": "Hello", "voice": "warm"}, queued=True)
-    assert queued["backend"] == "auk"
+    assert queued["backend"] == "auk_flash"
 
     voice.active = "other"
     thread = threading.Thread(
@@ -1815,9 +1815,9 @@ def test_a_queued_voice_run_keeps_the_model_it_reserved():
     api.complete(first["id"], lambda: {"seconds": 1.2})
     thread.join(2)
 
-    assert voice.switched == ["auk"]
-    assert voice.payloads[-1]["backend"] == "auk"
-    assert api.operation(queued["id"])["backend"] == "auk"
+    assert voice.switched == ["auk_flash"]
+    assert voice.payloads[-1]["backend"] == "auk_flash"
+    assert api.operation(queued["id"])["backend"] == "auk_flash"
 
 
 def test_a_queued_batch_is_admitted_with_its_items_when_its_turn_comes():

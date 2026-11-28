@@ -12,18 +12,18 @@ import pytest
 from studio.l1_entities.capabilities import Choice, Estimate, ModeSpec, ParamSpec
 from studio.l1_entities.estimate_stages import Stage
 from studio.l1_entities.image_estimate import EXCLUDES, estimate_image
-from studio.l3_interface_adapters.gateways.image.flux2.capabilities import flux2_capabilities
-from studio.l3_interface_adapters.gateways.image.flux3.capabilities import flux3_capabilities
-from studio.l3_interface_adapters.gateways.image.krea2.capabilities import krea2_capabilities
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image.capabilities import minimax_h3_image_capabilities
-from studio.l3_interface_adapters.gateways.image.minimax_h3_image_cuda.capabilities import (
+from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.capabilities import (
     minimax_h3_image_cuda_capabilities,
 )
-from studio.l3_interface_adapters.gateways.image.qwen21.capabilities import qwen21_capabilities
-from studio.l3_interface_adapters.gateways.image.qwen21_cuda.capabilities import qwen21_cuda_capabilities
-from studio.l3_interface_adapters.gateways.image.qwen21_turbo.capabilities import qwen21_turbo_capabilities
+from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.capabilities import qwen21_cuda_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.flux_2_klein.capabilities import flux2_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.capabilities import flux3_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.krea_2.capabilities import krea2_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabilities import minimax_h3_image_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.capabilities import qwen21_turbo_capabilities
+from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.capabilities import viggle_turbo_capabilities
 from studio.l3_interface_adapters.gateways.image.qwen_checkpoint.capabilities import qwen_checkpoint_capabilities
-from studio.l3_interface_adapters.gateways.image.viggle_turbo.capabilities import viggle_turbo_capabilities
 
 QWEN21 = qwen21_capabilities("bf16")
 GENERATE = QWEN21.mode("generate")

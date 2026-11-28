@@ -72,7 +72,7 @@ BRUSH = re.compile(r"^Brush width")
 # process also loads 18.84 GB of weights. Two minutes is about four times the
 # measured answer and leaves room for that load. A wait sized for the stub is a
 # wait that fails on the engine this check exists for.
-# See the module docstring and MAX_TOKENS in gateways/image/qwen21/rewriter.py.
+# See the module docstring and MAX_TOKENS in gateways/image/qwen_runtime/rewriter.py.
 REWRITE_TIMEOUT = 120000
 # The rewrite button's two states, read from the label it shows. A rewrite is long
 # enough to be worth stopping, so where it can be stopped is what these name.

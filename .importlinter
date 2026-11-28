@@ -63,29 +63,29 @@ forbidden_modules =
 name = Each backend adapter stands alone; shared helpers sit next to them
 type = independence
 modules =
-    studio.l3_interface_adapters.gateways.image.qwen21
-    studio.l3_interface_adapters.gateways.image.qwen21_turbo
-    studio.l3_interface_adapters.gateways.image.qwen21_cuda
-    studio.l3_interface_adapters.gateways.image.flux2
-    studio.l3_interface_adapters.gateways.image.flux3
-    studio.l3_interface_adapters.gateways.image.krea2
-    studio.l3_interface_adapters.gateways.image.minimax_h3_image
-    studio.l3_interface_adapters.gateways.image.minimax_h3_image_cuda
-    studio.l3_interface_adapters.gateways.image.viggle_turbo
+    studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1
+    studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo
+    studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo
+    studio.l3_interface_adapters.gateways.image.mlx.flux_2_klein
+    studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein
+    studio.l3_interface_adapters.gateways.image.mlx.krea_2
+    studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image
+    studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image
+    studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo
     studio.l3_interface_adapters.gateways.image.qwen_checkpoint
-    studio.l3_interface_adapters.gateways.video.ltx25
-    studio.l3_interface_adapters.gateways.video.ltx25_cuda
-    studio.l3_interface_adapters.gateways.video.minimax_h3
-    studio.l3_interface_adapters.gateways.video.minimax_h3_cuda
-    studio.l3_interface_adapters.gateways.video.ltx23
+    studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5
+    studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5
+    studio.l3_interface_adapters.gateways.video.mlx.minimax_h3
+    studio.l3_interface_adapters.gateways.video.cuda.minimax_h3
+    studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3
     studio.l3_interface_adapters.gateways.video.ltx_checkpoint
-    studio.l3_interface_adapters.gateways.voice.auk
-    studio.l3_interface_adapters.gateways.voice.auk_flash
-    studio.l3_interface_adapters.gateways.voice.auk_flash_cuda
-    studio.l3_interface_adapters.gateways.voice.drama3
-    studio.l3_interface_adapters.gateways.voice.drama3_cuda
-    studio.l3_interface_adapters.gateways.music.yue2
-    studio.l3_interface_adapters.gateways.music.yue2_cuda
+    studio.l3_interface_adapters.gateways.voice.mlx.auk_base
+    studio.l3_interface_adapters.gateways.voice.mlx.auk_flash
+    studio.l3_interface_adapters.gateways.voice.cuda.auk_flash
+    studio.l3_interface_adapters.gateways.voice.mlx.drama_3
+    studio.l3_interface_adapters.gateways.voice.cuda.drama_3
+    studio.l3_interface_adapters.gateways.music.mlx.yue_2
+    studio.l3_interface_adapters.gateways.music.cuda.yue_2
 
 [importlinter:contract:api-isolation]
 name = JSON adapters depend on ports rather than concrete storage or engines
@@ -170,20 +170,20 @@ type = forbidden
 source_modules =
     studio.l3_interface_adapters.gateways.stub
 forbidden_modules =
-    studio.l3_interface_adapters.gateways.image.qwen21
-    studio.l3_interface_adapters.gateways.image.qwen21_turbo
-    studio.l3_interface_adapters.gateways.image.qwen21_cuda
-    studio.l3_interface_adapters.gateways.image.viggle_turbo
-    studio.l3_interface_adapters.gateways.image.flux2
-    studio.l3_interface_adapters.gateways.image.flux3
-    studio.l3_interface_adapters.gateways.image.krea2
-    studio.l3_interface_adapters.gateways.image.minimax_h3_image
-    studio.l3_interface_adapters.gateways.image.minimax_h3_image_cuda
-    studio.l3_interface_adapters.gateways.video.ltx23
-    studio.l3_interface_adapters.gateways.video.ltx25
-    studio.l3_interface_adapters.gateways.video.ltx25_cuda
-    studio.l3_interface_adapters.gateways.video.minimax_h3_cuda
-    studio.l3_interface_adapters.gateways.video.minimax_h3
+    studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1
+    studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo
+    studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo
+    studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo
+    studio.l3_interface_adapters.gateways.image.mlx.flux_2_klein
+    studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein
+    studio.l3_interface_adapters.gateways.image.mlx.krea_2
+    studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image
+    studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image
+    studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3
+    studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5
+    studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5
+    studio.l3_interface_adapters.gateways.video.cuda.minimax_h3
+    studio.l3_interface_adapters.gateways.video.mlx.minimax_h3
     studio.l3_interface_adapters.gateways.voice
     studio.l3_interface_adapters.gateways.music
     studio.l3_interface_adapters.gateways.model_catalog

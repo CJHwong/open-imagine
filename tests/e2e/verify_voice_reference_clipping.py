@@ -25,7 +25,7 @@ with sync_playwright() as tool:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(URL + "/?workspace=voice")
-    page.wait_for_function("typeof voiceStudio !== 'undefined' && voiceStudio?.capabilities.backend_id === 'drama3'")
+    page.wait_for_function("typeof voiceStudio !== 'undefined' && voiceStudio?.capabilities.backend_id === 'drama_3'")
     check("Voice defaults to Drama-3 Generate", page.locator("#voice-mode-generate").is_checked())
     preservation = page.evaluate("""async () => {
       const {waveBytes, normalizeReference} = await import('/page/lib/voice-audio.js');
@@ -143,8 +143,8 @@ with sync_playwright() as tool:
     check("unlock trims and clears the old transcript", page.evaluate("!voiceStudio.reference.transcript"))
     # Force a model switch between decode and commit in each direction.
     for initial, initial_id, target, target_id, expected in [
-        ("AuK", "auk_base", "Drama-3", "drama3", 15),
-        ("Drama-3", "drama3", "AuK", "auk_base", 20),
+        ("AuK", "auk_base", "Drama-3", "drama_3", 15),
+        ("Drama-3", "drama_3", "AuK", "auk_base", 20),
     ]:
         if page.evaluate("voiceStudio.capabilities.backend_id") != initial_id:
             choose(page, initial, initial_id)

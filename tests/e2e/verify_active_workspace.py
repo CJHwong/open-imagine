@@ -38,7 +38,7 @@ with sync_playwright() as tool:
         tab.fill("#prompt", "Keep this image draft")
         tab.locator("#size").select_option("768x512", force=True)
         # The default image backend pins steps to its schedule
-        # (gateways/image/qwen21_turbo/capabilities.py:84), so the draft keeps the field's
+        # (gateways/image/mlx/qwen_image_2_1_turbo/capabilities.py:84), so the draft keeps the field's
         # own maximum. Asking for 17 is clamped before the draft is saved.
         tab.locator("#steps").evaluate(
             "input => { input.value = input.max || '8'; input.dispatchEvent(new Event('input', {bubbles: true})); }"

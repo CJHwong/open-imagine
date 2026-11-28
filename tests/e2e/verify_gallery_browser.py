@@ -75,7 +75,7 @@ with sync_playwright() as playwright:
       if (component.isConnected) throw new Error('Gallery component cannot detach normally');
     }""")
     page.locator("#advanced summary").click()
-    # The default image backend pins steps to its schedule (qwen21_turbo), so the field's own
+    # The default image backend pins steps to its schedule (qwen_image_2_1_turbo), so the field's own
     # maximum is the only accepted value under the all-backends stub.
     page.locator("#steps").evaluate(
         "input => { input.value = input.max || '4'; input.dispatchEvent(new Event('input', {bubbles: true})); }"
@@ -113,7 +113,7 @@ with sync_playwright() as playwright:
         const mode = i % 2 ? 'generate' : 'edit', model = i % 3 ? 'Model A' : 'Model B';
         const entry = admit({id: i, number: i, src: thumb, seed: i, at: now + i * 1000,
           width: 128, height: 128, steps: 8, elapsed: 1, position: i <= 4 ? i : '1 image', mode,
-          prompt, backend: model, backendId: 'qwen21',
+          prompt, backend: model, backendId: 'qwen_image_2_1',
           operationId: i <= 4 ? 'native-image-batch' : operation, sources: []});
         await kept.keep(entry);
         const clip = {id: 'video-operation-' + operation, name: 'Clip ' + i, kind: 'generated',
@@ -124,7 +124,7 @@ with sync_playwright() as playwright:
         videoStudio.addClip(clip); await videoStudio.persistVideo(clip);
         await voiceStudio.addAudio(audioBlob, {id: operation, text: prompt, model,
           finished_at: (now + i * 1000) / 1000, seed: i,
-          settings: {backend: 'drama3', mode: i % 2 ? 'generate' : 'clone', voice: 'Warm and clear'}});
+          settings: {backend: 'drama_3', mode: i % 2 ? 'generate' : 'clone', voice: 'Warm and clear'}});
       }
       showNewest(); await voiceStudio.saved;
     }""",

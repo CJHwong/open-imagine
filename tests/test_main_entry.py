@@ -21,7 +21,12 @@ import studio.__main__ as entry
 from studio.l4_frameworks_and_drivers import engines
 from studio.l4_frameworks_and_drivers.config import load_config
 
-SETTINGS = 'default_backend = "qwen21"\nvisible_backends = ["qwen21"]\n[qwen21]\nquantize = 0\n'
+# One model that both engines offer, so the entry tests say the same thing on the Mac and
+# the CUDA host. The MLX build reads model_dir; the CUDA build ignores it.
+SETTINGS = (
+    'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["qwen_image_2_1_turbo"]\n'
+    '[qwen_image_2_1_turbo]\nmodel_dir = "/weights"\n'
+)
 
 # The same, with the two rewriters named. A settings file written before they
 # existed has no such keys and must still boot.
@@ -324,7 +329,7 @@ def test_the_startup_line_names_the_rewriters_before_the_click(tmp_path, monkeyp
 
 def test_a_backend_with_no_rewriter_prints_no_line(tmp_path):
     """A backend that offers no rewriter has no wait to warn about."""
-    path = settings_file(tmp_path, 'default_backend = "flux2"\nvisible_backends = ["qwen21"]\n')
+    path = settings_file(tmp_path, 'default_backend = "flux_2_klein"\nvisible_backends = ["qwen_image_2_1"]\n')
     assert entry.rewriter_cache_line(load_config(path)) == ""
 
 
@@ -352,6 +357,7 @@ def test_a_machine_with_no_engine_exits_before_the_port_is_bound(tmp_path, monke
     the port and never makes the user wait for a load that cannot happen."""
     server_class = Mock()
     monkeypatch.setattr(engines, "mlx_available", lambda: False)
+    monkeypatch.setattr(engines, "cuda_available", lambda: False)
     monkeypatch.setattr(entry, "StudioHTTPServer", server_class)
     argv(monkeypatch, "--config", str(settings_file(tmp_path)))
 
@@ -359,7 +365,9 @@ def test_a_machine_with_no_engine_exits_before_the_port_is_bound(tmp_path, monke
         entry.main()
 
     message = exit_message(exits)
-    assert message.startswith("Cannot run here: this machine has no MLX GPU")
+    # The name of the engine depends on the host, so the test does not name one.
+    assert message.startswith("Cannot run here: this machine has no ")
+    assert "GPU, so the backends that need it cannot run" in message
     assert "PORTABILITY.md" in message  # the message names the remedy
     server_class.assert_not_called()
 
@@ -470,7 +478,7 @@ def test_the_all_backends_flag_offers_every_model_the_studio_can_build(tmp_path,
         entry.main()
 
     assert seen["visible"] == tuple(entry.IMAGE_BACKEND_FACTORIES)
-    assert "flux2" in seen["visible"]
+    assert "qwen_image_2_1_turbo" in seen["visible"]
     assert seen["visible_video"] == tuple(entry.VIDEO_BACKEND_FACTORIES)
     assert seen["visible_voice"] == tuple(entry.VOICE_BACKEND_FACTORIES)
 
@@ -508,7 +516,7 @@ def test_the_all_backends_flag_includes_installed_plugins(tmp_path, monkeypatch)
         entry.main()
 
     assert seen["visible"] == (*entry.IMAGE_BACKEND_FACTORIES, "external_image")
-    assert "flux2" in seen["visible"]
+    assert "qwen_image_2_1_turbo" in seen["visible"]
     assert seen["visible_video"] == (*entry.VIDEO_BACKEND_FACTORIES, "external_video")
     assert seen["visible_voice"] == (*entry.VOICE_BACKEND_FACTORIES, "external_voice")
 
@@ -549,8 +557,12 @@ def test_a_named_list_of_backends_is_what_the_page_offers(tmp_path):
     the file when it is not handed one."""
     path = settings_file(tmp_path)
 
-    assert load_config(path).visible_backends == ("qwen21",)
-    assert load_config(path, visible=("flux2", "qwen21")).visible_backends == ("flux2", "qwen21")
+    assert load_config(path).visible_backends == ("qwen_image_2_1_turbo",)
+    assert load_config(path, visible=("flux_2_klein", "qwen_image_2_1")).visible_backends == (
+        "qwen_image_2_1_turbo",
+        "flux_2_klein",
+        "qwen_image_2_1",
+    )
 
 
 def test_startup_reports_private_storage_ownership_errors(tmp_path, monkeypatch):

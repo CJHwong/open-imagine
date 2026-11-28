@@ -773,9 +773,9 @@ def main():
           const studio = document.querySelector('music-studio');
           const now = Date.now();
           studio.songs.push({id: 'take-1', seed: 12, blob: new Blob([new Uint8Array(2048)], {type: 'audio/wav'}),
-            stub: false, seconds: 8, model: 'yue2', settings: {style: 'warm analog synth', mode: 'generate'},
+            stub: false, seconds: 8, model: 'yue_2', settings: {style: 'warm analog synth', mode: 'generate'},
             score: '', createdAt: now});
-          studio.songs.push({id: 'score-1', seed: 13, blob: new Blob([]), stub: false, seconds: 0, model: 'yue2',
+          studio.songs.push({id: 'score-1', seed: 13, blob: new Blob([]), stub: false, seconds: 0, model: 'yue_2',
             settings: {style: 'warm analog synth', mode: 'plan'},
             score: 'X:1\\nT:S\\nM:4/4\\nL:1/4\\nK:C\\nC D E F|', createdAt: now + 1});
           studio.renderSongs();

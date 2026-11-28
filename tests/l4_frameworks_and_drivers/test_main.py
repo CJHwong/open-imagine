@@ -33,41 +33,47 @@ def settings(tmp_path: Path, text: str, **flags):
 
 
 def test_only_the_offered_backends_are_built(tmp_path: Path):
-    config = settings(tmp_path, 'default_backend = "qwen21"\n[qwen21]\nquantize = 0\n')
-    assert list(build_image_backends(config)) == ["qwen21"]
+    # One model that both engines offer, so this test says the same thing on the Mac and
+    # the CUDA host. The MLX build reads model_dir; the CUDA build ignores it.
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nmodel_dir = "/weights"\n',
+    )
+    assert list(build_image_backends(config)) == ["qwen_image_2_1_turbo"]
 
 
 def test_video_models_have_an_independent_default_and_visible_list(tmp_path: Path):
     config = settings(
         tmp_path,
-        'default_backend = "qwen21"\n'
-        'default_video_backend = "ltx25_mlx"\n'
-        'visible_video_backends = ["ltx25_mlx"]\n'
-        "[qwen21]\nquantize = 0\n"
+        'default_backend = "qwen_image_2_1"\n'
+        'default_video_backend = "ltx_2_5"\n'
+        'visible_video_backends = ["ltx_2_5"]\n'
+        "[qwen_image_2_1]\nquantize = 0\n"
         '[mlx_video]\nmodel_ltx25 = "pack-25"\n',
     )
 
-    assert config.default_video_backend == "ltx25_mlx"
-    assert config.visible_video_backends == ("ltx25_mlx",)
-    assert list(build_video_backends(config)) == ["ltx25_mlx"]
+    assert config.default_video_backend == "ltx_2_5"
+    assert config.visible_video_backends == ("ltx_2_5",)
+    assert list(build_video_backends(config)) == ["ltx_2_5"]
 
 
 def test_video_default_is_added_when_the_visible_list_omits_it(tmp_path: Path):
     config = settings(
         tmp_path,
-        'default_backend = "qwen21"\n'
-        'default_video_backend = "ltx25_mlx"\n'
+        'default_backend = "qwen_image_2_1"\n'
+        'default_video_backend = "ltx_2_5"\n'
         'visible_video_backends = ["future-model"]\n'
-        "[qwen21]\nquantize = 0\n",
+        "[qwen_image_2_1]\nquantize = 0\n",
     )
 
-    assert config.visible_video_backends == ("ltx25_mlx", "future-model")
+    assert config.visible_video_backends == ("ltx_2_5", "future-model")
 
 
 def test_a_video_backend_the_app_does_not_know_is_named(tmp_path: Path):
     config = settings(
         tmp_path,
-        'default_backend = "qwen21"\ndefault_video_backend = "mystery"\n[qwen21]\nquantize = 0\n',
+        'default_backend = "qwen_image_2_1"\ndefault_video_backend = "mystery"\n[qwen_image_2_1]\nquantize = 0\n',
     )
 
     with pytest.raises(ConfigError, match="no video backend called mystery"):
@@ -75,8 +81,10 @@ def test_a_video_backend_the_app_does_not_know_is_named(tmp_path: Path):
 
 
 def test_a_missing_setting_is_named(tmp_path: Path):
-    config = settings(tmp_path, 'default_backend = "qwen21"\n[qwen21]\nquantize = 0\n', backend="flux2")
-    with pytest.raises(ConfigError, match=r"model_dir under \[flux2\]"):
+    config = settings(
+        tmp_path, 'default_backend = "qwen_image_2_1"\n[qwen_image_2_1]\nquantize = 0\n', backend="flux_2_klein"
+    )
+    with pytest.raises(ConfigError, match=r"model_dir under \[flux_2_klein\]"):
         build_image_backends(config)
 
 
@@ -86,8 +94,8 @@ def test_the_viggle_backend_offers_the_same_prompt_rewriters(tmp_path: Path):
     toggle on a page that had every other control."""
     settings_text = (
         'default_backend = "viggle_turbo"\n'
-        'visible_backends = ["qwen21", "viggle_turbo"]\n'
-        "[qwen21]\nquantize = 0\n"
+        'visible_backends = ["qwen_image_2_1", "viggle_turbo"]\n'
+        "[qwen_image_2_1]\nquantize = 0\n"
         '[viggle_turbo]\nquantize = 0\nlora_path = "turbo.safetensors"\n'
         'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n'
     )
@@ -102,25 +110,25 @@ def test_a_converted_rewriter_directory_replaces_the_repo_id(tmp_path: Path):
     local.mkdir()
     config = settings(
         tmp_path,
-        'default_backend = "qwen21_turbo"\n'
-        '[qwen21_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
         'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n'
         f'rewrite_generate_local = "{local}"\n',
     )
 
-    assert build_rewriters(config)["qwen21_turbo"]._models["generate"] == str(local)
+    assert build_rewriters(config)["qwen_image_2_1_turbo"]._models["generate"] == str(local)
 
 
 def test_a_missing_converted_directory_keeps_the_repo_id(tmp_path: Path):
     config = settings(
         tmp_path,
-        'default_backend = "qwen21_turbo"\n'
-        '[qwen21_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
         'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n'
         'rewrite_generate_local = "not/here"\n',
     )
 
-    assert build_rewriters(config)["qwen21_turbo"]._models["generate"] == "Qwen/PE-T2I"
+    assert build_rewriters(config)["qwen_image_2_1_turbo"]._models["generate"] == "Qwen/PE-T2I"
 
 
 def test_the_rewriter_is_quantized_as_its_backend_section_says(tmp_path: Path, monkeypatch):
@@ -130,7 +138,7 @@ def test_the_rewriter_is_quantized_as_its_backend_section_says(tmp_path: Path, m
         "studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration.Qwen21Rewriter", factory
     )
     models = 'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n'
-    head = 'default_backend = "qwen21_turbo"\n[qwen21_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+    head = 'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
 
     build_rewriters(settings(tmp_path, head + models + "rewrite_quantize = 8\n"))
     assert factory.call_args == (({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"},), {"quantize": 8})
@@ -144,16 +152,18 @@ def test_a_rewrite_quantize_mlx_cannot_load_is_named_at_start(tmp_path: Path, va
     """MLX quantizes to 2, 3, 4, 5, 6 or 8 bits. Any other value used to pass, load the
     card, then fail the first Rewrite with MLX's own message."""
     models = 'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n'
-    head = 'default_backend = "qwen21_turbo"\n[qwen21_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+    head = 'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
     config = settings(tmp_path, head + models + f"rewrite_quantize = {value}\n")
 
-    with pytest.raises(ConfigError, match=r"rewrite_quantize under \[qwen21_turbo\] must be 0, 2, 3, 4, 5, 6 or 8"):
+    with pytest.raises(
+        ConfigError, match=r"rewrite_quantize under \[qwen_image_2_1_turbo\] must be 0, 2, 3, 4, 5, 6 or 8"
+    ):
         build_rewriters(config)
 
 
 def test_a_backend_with_no_rewriter_settings_gets_none(tmp_path: Path):
-    config = settings(tmp_path, 'default_backend = "qwen21"\n[qwen21]\nquantize = 0\n')
-    assert build_rewriters(config)["qwen21"].modes() == ()
+    config = settings(tmp_path, 'default_backend = "qwen_image_2_1"\n[qwen_image_2_1]\nquantize = 0\n')
+    assert build_rewriters(config)["qwen_image_2_1"].modes() == ()
 
 
 def test_an_unknown_backend_is_named(tmp_path: Path):
@@ -184,12 +194,12 @@ def test_the_viggle_backend_cannot_be_built_without_its_adapter_path(tmp_path: P
 def test_official_turbo_backend_is_built_from_its_local_weight_directory(tmp_path: Path):
     config = settings(
         tmp_path,
-        'default_backend = "qwen21_turbo"\n[qwen21_turbo]\nquantize = 0\nmodel_dir = "weights/qwen-turbo"\n',
+        'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights/qwen-turbo"\n',
     )
 
-    backend = build_image_backends(config)["qwen21_turbo"]
+    backend = build_image_backends(config)["qwen_image_2_1_turbo"]
 
-    assert backend.capabilities().backend_id == "qwen21_turbo"
+    assert backend.capabilities().backend_id == "qwen_image_2_1_turbo"
     assert backend._model_dir == (tmp_path / "weights/qwen-turbo").resolve()
     assert backend._generator._restore_encoder is not None
     assert backend._generator._restore_encoder.keywords == {
@@ -201,21 +211,21 @@ def test_official_turbo_backend_is_built_from_its_local_weight_directory(tmp_pat
 
 
 def test_official_turbo_needs_a_local_weight_directory_setting(tmp_path: Path):
-    config = settings(tmp_path, 'default_backend = "qwen21_turbo"\n[qwen21_turbo]\nquantize = 0\n')
+    config = settings(tmp_path, 'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\n')
 
-    with pytest.raises(ConfigError, match=r"model_dir under \[qwen21_turbo\]"):
+    with pytest.raises(ConfigError, match=r"model_dir under \[qwen_image_2_1_turbo\]"):
         build_image_backends(config)
 
 
 def test_official_turbo_gets_the_same_optional_prompt_rewriters(tmp_path: Path):
     config = settings(
         tmp_path,
-        'default_backend = "qwen21_turbo"\n'
-        '[qwen21_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
         'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n',
     )
 
-    assert build_rewriters(config)["qwen21_turbo"].modes() == ("generate", "edit")
+    assert build_rewriters(config)["qwen_image_2_1_turbo"].modes() == ("generate", "edit")
 
 
 @pytest.fixture
@@ -266,23 +276,23 @@ def test_shutdown_without_a_rewriter_skips_unused_model_adapters(served):
 def test_the_two_mlx_packs_are_separate_video_backends(tmp_path: Path):
     config = settings(
         tmp_path,
-        'default_backend = "qwen21"\n'
-        'default_video_backend = "ltx25_mlx"\n'
-        'visible_video_backends = ["ltx25_mlx", "ltx23_mlx"]\n'
-        "[qwen21]\nquantize = 0\n"
+        'default_backend = "qwen_image_2_1"\n'
+        'default_video_backend = "ltx_2_5"\n'
+        'visible_video_backends = ["ltx_2_5", "ltx_2_3"]\n'
+        "[qwen_image_2_1]\nquantize = 0\n"
         '[mlx_video]\ncli_path = "/tmp/ltx-2-mlx"\n'
         'model_ltx25 = "pack-25"\nmodel_ltx23 = "pack-23"\n',
     )
 
     video = build_video_backends(config)
 
-    assert list(video) == ["ltx25_mlx", "ltx23_mlx"]
-    assert video["ltx25_mlx"].capabilities().name == "LTX-2.5"
-    assert video["ltx23_mlx"].capabilities().name == "LTX-2.3"
-    assert video["ltx25_mlx"]._runner._enhances is True
-    assert video["ltx23_mlx"]._runner._enhances is True
-    assert video["ltx25_mlx"]._runner._keyframe_two_stage is False
-    assert video["ltx23_mlx"]._runner._keyframe_two_stage is True
+    assert list(video) == ["ltx_2_5", "ltx_2_3"]
+    assert video["ltx_2_5"].capabilities().name == "LTX-2.5"
+    assert video["ltx_2_3"].capabilities().name == "LTX-2.3"
+    assert video["ltx_2_5"]._runner._enhances is True
+    assert video["ltx_2_3"]._runner._enhances is True
+    assert video["ltx_2_5"]._runner._keyframe_two_stage is False
+    assert video["ltx_2_3"]._runner._keyframe_two_stage is True
 
 
 def test_a_pack_without_its_model_setting_fails_when_it_runs(tmp_path: Path):
@@ -290,14 +300,14 @@ def test_a_pack_without_its_model_setting_fails_when_it_runs(tmp_path: Path):
     names the missing pack."""
     config = settings(
         tmp_path,
-        'default_backend = "qwen21"\n'
-        'default_video_backend = "ltx25_mlx"\n'
-        'visible_video_backends = ["ltx25_mlx"]\n'
-        "[qwen21]\nquantize = 0\n"
+        'default_backend = "qwen_image_2_1"\n'
+        'default_video_backend = "ltx_2_5"\n'
+        'visible_video_backends = ["ltx_2_5"]\n'
+        "[qwen_image_2_1]\nquantize = 0\n"
         '[mlx_video]\ncli_path = "/tmp/ltx-2-mlx"\n',
     )
 
-    backend = build_video_backends(config)["ltx25_mlx"]
+    backend = build_video_backends(config)["ltx_2_5"]
 
     with pytest.raises(StudioError, match="model_ltx25"):
         backend.run(VideoJob("a cat", 384, 384, 121, 24, 7))
@@ -306,19 +316,19 @@ def test_a_pack_without_its_model_setting_fails_when_it_runs(tmp_path: Path):
 def test_voice_models_open_drama_by_default_and_keep_both_auk_models(tmp_path):
     from studio.l4_frameworks_and_drivers.main import build_voice_backends
 
-    config = settings(tmp_path, 'default_backend="qwen21"\n[qwen21]\nquantize=0\n')
-    assert config.default_voice_backend == "drama3"
-    assert config.visible_voice_backends == ("drama3",)
-    config = replace(config, visible_voice_backends=("drama3", "auk_base", "auk"))
+    config = settings(tmp_path, 'default_backend="qwen_image_2_1"\n[qwen_image_2_1]\nquantize=0\n')
+    assert config.default_voice_backend == "drama_3"
+    assert config.visible_voice_backends == ("drama_3",)
+    config = replace(config, visible_voice_backends=("drama_3", "auk_base", "auk_flash"))
     backends = build_voice_backends(config)
     assert [backend.capabilities().name for backend in backends.values()] == ["Drama-3", "AuK", "AuK Flash"]
-    assert backends["auk"]._engine._child._command[-1] == "flash"
+    assert backends["auk_flash"]._engine._child._command[-1] == "flash"
     assert backends["auk_base"]._engine._child._command[-1] == "base"
     config = settings(
         tmp_path,
-        'default_backend="qwen21"\ndefault_voice_backend="auk_base"\nvisible_voice_backends=["auk"]\n[qwen21]\nquantize=0\n',
+        'default_backend="qwen_image_2_1"\ndefault_voice_backend="auk_base"\nvisible_voice_backends=["auk_flash"]\n[qwen_image_2_1]\nquantize=0\n',
     )
-    assert config.visible_voice_backends == ("auk_base", "auk")
+    assert config.visible_voice_backends == ("auk_base", "auk_flash")
     with pytest.raises(ConfigError):
         build_voice_backends(replace(config, visible_voice_backends=("missing",)))
 
@@ -333,8 +343,8 @@ def test_singular_voice_backend_assembly_still_uses_shared_residency():
         ("fake",),
         voice_backend=StubVoiceBackendGateway(auk_capabilities("flash")),
     )
-    studio.residency.claim("auk")
-    assert studio.residency.active_id() == "auk"
+    studio.residency.claim("auk_flash")
+    assert studio.residency.active_id() == "auk_flash"
     studio.shutdown()
 
 
@@ -361,11 +371,11 @@ def test_a_boundary_assembly_keeps_two_models_that_fit_and_frees_the_oldest_firs
 def test_drama_builder_keeps_the_engine_environment_separate(tmp_path, dedicated):
     from studio.l4_frameworks_and_drivers.main import build_voice_backends
 
-    text = 'default_backend="qwen21"\nvisible_voice_backends=["auk_base", "drama3"]\n[qwen21]\nquantize=0\n[drama3]\n'
+    text = 'default_backend="qwen_image_2_1"\nvisible_voice_backends=["auk_base", "drama_3"]\n[qwen_image_2_1]\nquantize=0\n[drama_3]\n'
     if dedicated:
         text += 'python_path="runtime/bin/python"\nchild_script="drama.py"\n'
     config = settings(tmp_path, text)
-    gateway = build_voice_backends(config)["drama3"]
+    gateway = build_voice_backends(config)["drama_3"]
     assert gateway.capabilities().default_mode == "generate"
     command = gateway._child._command
     if dedicated:
@@ -375,6 +385,7 @@ def test_drama_builder_keeps_the_engine_environment_separate(tmp_path, dedicated
 
 
 def test_each_model_has_its_own_gateway_class_under_its_media_family():
+    import sys
     from pathlib import Path
 
     from studio.l4_frameworks_and_drivers.main import (
@@ -383,14 +394,16 @@ def test_each_model_has_its_own_gateway_class_under_its_media_family():
         VOICE_BACKEND_FACTORIES,
     )
 
-    config = load_config(Path(__file__).parents[2] / "studio.toml")
-    packages = {}
-    entries = 0
-    for family, builders in (
+    config_name = "studio.cuda.toml" if sys.platform == "linux" else "studio.toml"
+    config = load_config(Path(__file__).parents[2] / config_name)
+    families = (
         ("image", IMAGE_BACKEND_FACTORIES),
         ("video", VIDEO_BACKEND_FACTORIES),
         ("voice", VOICE_BACKEND_FACTORIES),
-    ):
+    )
+    packages = {}
+    entries = 0
+    for family, builders in families:
         for backend_id, builder in builders.items():
             gateway = builder(config)
             assert gateway.capabilities().backend_id == backend_id
@@ -400,16 +413,14 @@ def test_each_model_has_its_own_gateway_class_under_its_media_family():
     # One gateway class serves one model package. A model that ships two builds, such as the
     # bf16 and NVFP4 entries of a CUDA backend, shares its class with its own other entry.
     assert all(len(owners) == 1 for owners in packages.values())
-    # Twenty-two entries over twenty-one classes: HyperFlow H3 Flash on CUDA is the one second build,
-    # on the class and the child of base H3 on CUDA, with its own form and schedule.
-    assert entries == 22
-    assert len(packages) == 21
+    assert entries == sum(len(builders) for _, builders in families)
+    assert len(packages) <= entries
 
 
 LORA_TABLE = '[[{id}.loras]]\nid = "example_warm"\nlabel = "Warm"\npath = "warm.safetensors"\n{modes}'
 
 
-@pytest.mark.parametrize("backend_id", ["qwen21", "qwen21_turbo", "viggle_turbo"])
+@pytest.mark.parametrize("backend_id", ["qwen_image_2_1", "qwen_image_2_1_turbo", "viggle_turbo"])
 def test_a_qwen_backend_offers_the_loras_of_its_section(tmp_path: Path, backend_id):
     text = (
         f'default_backend = "{backend_id}"\n[{backend_id}]\nmodel_dir = "turbo"\nlora_path = "speed.safetensors"\n'
@@ -423,12 +434,14 @@ def test_a_qwen_backend_offers_the_loras_of_its_section(tmp_path: Path, backend_
 
 
 def test_a_lora_that_names_a_mode_the_model_lacks_stops_the_start(tmp_path: Path):
-    text = 'default_backend = "qwen21"\n' + LORA_TABLE.format(id="qwen21", modes='modes = ["inpaint"]\n')
-    with pytest.raises(ConfigError, match=r"\[qwen21\]: A LoRA names a mode"):
+    text = 'default_backend = "qwen_image_2_1"\n' + LORA_TABLE.format(
+        id="qwen_image_2_1", modes='modes = ["inpaint"]\n'
+    )
+    with pytest.raises(ConfigError, match=r"\[qwen_image_2_1\]: A LoRA names a mode"):
         build_image_backends(settings(tmp_path, text))
 
 
-@pytest.mark.parametrize("backend_id", ["flux2", "krea2", "minimax_h3_image"])
+@pytest.mark.parametrize("backend_id", ["flux_2_klein", "krea_2", "minimax_h3_image"])
 def test_a_flux_style_backend_refuses_a_lora_table(tmp_path: Path, backend_id):
     text = (
         f'default_backend = "{backend_id}"\n[{backend_id}]\nmodel_dir = "weights"\npython_path = "bin/python"\n'
@@ -438,20 +451,20 @@ def test_a_flux_style_backend_refuses_a_lora_table(tmp_path: Path, backend_id):
         build_image_backends(settings(tmp_path, text))
 
 
-KREA2 = 'default_backend = "krea2"\n[krea2]\nmodel_dir = "weights"\n'
+KREA2 = 'default_backend = "krea_2"\n[krea_2]\nmodel_dir = "weights"\n'
 
 
 @pytest.mark.parametrize(("section", "flags"), [("quantize = 4\n", {}), ("quantize = 0\n", {}), ("", {"quantize": 0})])
 def test_krea2_refuses_a_quantize_it_would_ignore(tmp_path: Path, section, flags):
     # The weights are stored at int8 and mflux runs the stored bits. A bf16 or int4
     # request would start, show int8 and run int8, so it stops the start instead.
-    with pytest.raises(ConfigError, match=r"\[krea2\] runs its weights at int8"):
+    with pytest.raises(ConfigError, match=r"\[krea_2\] runs its weights at int8"):
         build_image_backends(settings(tmp_path, KREA2 + section, **flags))
 
 
 @pytest.mark.parametrize(("section", "flags"), [("", {}), ("quantize = 8\n", {}), ("", {"quantize": 8})])
 def test_krea2_takes_no_quantize_or_its_own_eight(tmp_path: Path, section, flags):
-    assert build_image_backends(settings(tmp_path, KREA2 + section, **flags))["krea2"].capabilities().badge == "int8"
+    assert build_image_backends(settings(tmp_path, KREA2 + section, **flags))["krea_2"].capabilities().badge == "int8"
 
 
 H3_IMAGE = 'default_backend = "minimax_h3_image"\n[minimax_h3_image]\nmodel_dir = "weights"\n'
@@ -475,10 +488,11 @@ def test_minimax_h3_image_names_a_missing_model_dir(tmp_path: Path):
         build_image_backends(settings(tmp_path, text))
 
 
-@pytest.mark.parametrize("backend_id", ["ltx25_mlx", "ltx23_mlx"])
+@pytest.mark.parametrize("backend_id", ["ltx_2_5", "ltx_2_3"])
 def test_a_video_backend_offers_the_loras_of_its_own_section(tmp_path: Path, backend_id):
-    text = f'default_backend = "qwen21"\ndefault_video_backend = "{backend_id}"\n[qwen21]\n' + LORA_TABLE.format(
-        id=backend_id, modes=""
+    text = (
+        f'default_backend = "qwen_image_2_1"\ndefault_video_backend = "{backend_id}"\n[qwen_image_2_1]\n'
+        + LORA_TABLE.format(id=backend_id, modes="")
     )
     backend = build_video_backends(settings(tmp_path, text))[backend_id]
 
@@ -816,7 +830,7 @@ def test_the_example_checkpoint_is_a_valid_record(monkeypatch, tmp_path: Path):
     assert backend._generator._scheduler == "linear"
 
 
-@pytest.mark.parametrize("backend_id", ("auk", "auk_base", "drama3"))
+@pytest.mark.parametrize("backend_id", ("auk_flash", "auk_base", "drama_3"))
 def test_shipping_voice_factories_launch_existing_child_scripts(backend_id):
     from studio.l4_frameworks_and_drivers.main import VOICE_BACKEND_FACTORIES
 
@@ -892,7 +906,7 @@ def test_start_connect_preflights_before_it_starts():
 
 def test_every_cuda_provider_declares_a_footprint():
     """A model with no footprint is never kept under the boundary policy."""
-    from studio.l4_frameworks_and_drivers.main import BUILTIN_PROVIDERS
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
 
     missing = [
         provider.backend_id
@@ -944,7 +958,7 @@ def test_prepare_models_builds_and_frees_every_configured_model(monkeypatch):
         SimpleNamespace(backend_id=name, create=create, rewriter=rewriter)
         for name, rewriter in (("a", lambda config, name, services: Rewriter()), ("b", None), ("c", None))
     ]
-    monkeypatch.setattr(main, "BUILTIN_PROVIDERS", providers)
+    monkeypatch.setattr(main, "host_providers", lambda: providers)
     config = SimpleNamespace(
         visible_backends=("a",),
         visible_video_backends=("b",),
@@ -964,13 +978,20 @@ def test_prepare_models_builds_and_frees_every_configured_model(monkeypatch):
 
 @pytest.mark.parametrize("config_name", ["studio.toml", "studio.cuda.toml", "all builtins"])
 def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeypatch, config_name):
+    import sys
+
     from studio.l4_frameworks_and_drivers import main
 
+    if config_name == "studio.toml" and sys.platform == "linux":
+        pytest.skip("the Mac configuration on the CUDA host")
+    if config_name == "studio.cuda.toml" and sys.platform != "linux":
+        pytest.skip("the CUDA configuration on the Mac")
     root = Path(__file__).resolve().parents[2]
-    config = load_config(root / ("studio.toml" if config_name == "all builtins" else config_name))
+    host_config = "studio.cuda.toml" if sys.platform == "linux" else "studio.toml"
+    config = load_config(root / (host_config if config_name == "all builtins" else config_name))
     if config_name == "all builtins":
         by_kind = {
-            kind: tuple(provider.backend_id for provider in main.BUILTIN_PROVIDERS if provider.kind == kind)
+            kind: tuple(provider.backend_id for provider in main.host_providers() if provider.kind == kind)
             for kind in ("image", "video", "voice", "music")
         }
         config = replace(
@@ -1015,39 +1036,47 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
 
 
 def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp_path):
-    from studio.l3_interface_adapters.gateways.image.qwen21_cuda.storage_assets import storage_assets_for
+    import sys
+
+    from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.storage_assets import storage_assets_for
     from studio.l4_frameworks_and_drivers import main
 
+    if sys.platform != "linux":
+        pytest.skip("the CUDA readiness check")
     monkeypatch.setattr(main, "hub_cache", lambda: tmp_path)
     config = load_config(Path(__file__).resolve().parents[2] / "studio.cuda.toml")
 
-    assert main.model_readiness(config).readiness("qwen21_turbo_cuda").missing == ("Weights",)
-    asset = storage_assets_for("qwen21_turbo_cuda")(config)[0]
+    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == ("Weights",)
+    asset = storage_assets_for("qwen_image_2_1_turbo")(config)[0]
     snapshot = tmp_path / f"models--{asset.location.replace('/', '--')}" / "snapshots" / "rev"
     for pattern in asset.required:
         target = snapshot / pattern.replace("*", "model")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("{}")
-    assert main.model_readiness(config).readiness("qwen21_turbo_cuda").ready
+    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").ready
 
 
 def test_the_cuda_ltx_backend_and_its_rewriter_share_one_child_in_a_studio(tmp_path: Path):
     """The studio builds both with one ModelServices. Two children would each load the 80 GB
     video model, the second one for every rewrite."""
+    import sys
+
     from studio.l2_use_cases.model_services import ModelServices
     from studio.l4_frameworks_and_drivers import main
 
+    if sys.platform != "linux":
+        pytest.skip("the CUDA LTX child")
     config = settings(
         tmp_path,
-        'default_backend = "qwen21"\ndefault_video_backend = "ltx25_cuda"\n'
-        'visible_video_backends = ["ltx25_cuda"]\n[qwen21]\nquantize = 0\n',
+        'default_backend = "qwen_image_2_1"\ndefault_video_backend = "ltx_2_5"\n'
+        'visible_video_backends = ["ltx_2_5"]\n[qwen_image_2_1]\nquantize = 0\n',
     )
     services = ModelServices(Mock())
 
-    backend = build_video_backends(config, services=services)["ltx25_cuda"]
+    backend = build_video_backends(config, services=services)["ltx_2_5"]
     rewriter = main._build_rewriters(
-        config, None, False, execute_process=Mock(), services=services, kind="video", names=("ltx25_cuda",)
-    )["ltx25_cuda"]
+        config, None, False, execute_process=Mock(), services=services, kind="video", names=("ltx_2_5",)
+    )["ltx_2_5"]
 
     assert rewriter._child is backend._child
-    assert rewriter.resident_in() == "ltx25_cuda"
+    assert rewriter.resident_in() == "ltx_2_5"

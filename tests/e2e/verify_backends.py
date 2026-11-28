@@ -121,7 +121,7 @@ with sync_playwright() as playwright:
     # land on Turbo's row and then wait for a switch that never comes.
     with page.expect_navigation(wait_until="domcontentloaded"):
         page.get_by_role("menuitemradio", name="Qwen-Image-2.1", exact=True).click()
-    page.wait_for_function("STUDIO.backend.id === 'qwen21'", timeout=600000)
+    page.wait_for_function("STUDIO.backend.id === 'qwen_image_2_1'", timeout=600000)
     page.wait_for_function(
         "count => document.querySelectorAll('#strip .frame:not(.pending)').length === count", arg=held
     )

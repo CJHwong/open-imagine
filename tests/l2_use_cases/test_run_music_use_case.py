@@ -19,7 +19,7 @@ def setup(catalog=False):
     backend, residency = Mock(), Mock()
     backend.run.side_effect = lambda job, step, stop: MusicResult(b"wav", 1, 48000, job.seed)
     progress, lock = InMemoryProgressGateway(), threading.Lock()
-    models = InMemoryMusicBackendCatalogGateway({"yue2": backend}, "yue2", ("yue2",)) if catalog else None
+    models = InMemoryMusicBackendCatalogGateway({"yue_2": backend}, "yue_2", ("yue_2",)) if catalog else None
     return RunMusicUseCase(backend, progress, lock, residency, models), backend, progress, lock, residency
 
 
@@ -32,10 +32,10 @@ def test_failed_music_runtime_loses_only_its_own_residency(stage):
     usecase, backend, _, _, _ = setup()
     retained = Mock()
     residency = InMemoryModelResidencyGateway(
-        {"yue2": backend, "retained": retained},
+        {"yue_2": backend, "retained": retained},
         policy="boundary",
         boundary_gib=50,
-        footprints={"yue2": 10, "retained": 10},
+        footprints={"yue_2": 10, "retained": 10},
     )
     residency.claim("retained")
     usecase._residency = residency
@@ -45,18 +45,18 @@ def test_failed_music_runtime_loses_only_its_own_residency(stage):
         usecase.execute(job())
 
     assert residency.resident_ids() == ("retained",)
-    assert residency.resident_gib("yue2") == 0
+    assert residency.resident_gib("yue_2") == 0
     retained.release.assert_not_called()
     backend.release.assert_called_once()
     backend.load.side_effect = None
     backend.run.side_effect = lambda job, step, stop: MusicResult(b"wav", 1, 48000, job.seed)
     assert usecase.execute(job()).seed == 7
-    assert residency.resident_ids() == ("retained", "yue2")
+    assert residency.resident_ids() == ("retained", "yue_2")
 
 
 def test_failed_cleanup_removes_phantom_memory_and_keeps_its_runtime_for_retry():
     usecase, backend, _, _, _ = setup()
-    residency = InMemoryModelResidencyGateway({"yue2": backend}, footprints={"yue2": 10})
+    residency = InMemoryModelResidencyGateway({"yue_2": backend}, footprints={"yue_2": 10})
     usecase._residency = residency
     backend.load.side_effect = RuntimeError("load failed")
     backend.release.side_effect = [RuntimeError("cleanup failed"), None]
@@ -66,14 +66,14 @@ def test_failed_cleanup_removes_phantom_memory_and_keeps_its_runtime_for_retry()
 
     assert str(failed.value.__context__) == "load failed"
     assert residency.resident_ids() == ()
-    assert residency.resident_gib("yue2") == 0
+    assert residency.resident_gib("yue_2") == 0
     estimates = Mock()
     estimates.estimate.return_value = 10
     admission = ResourceAdmission(
         lambda: (64 * GIB, 15 * GIB), estimates, InMemoryStudioSettingsGateway(True), residency.resident_gib
     )
     with pytest.raises(InsufficientMemory):
-        admission({"kind": "music", "backend": "yue2"})
+        admission({"kind": "music", "backend": "yue_2"})
     residency.release_active()
     assert backend.release.call_count == 2
     assert residency.active_id() is None
@@ -83,7 +83,7 @@ def test_failed_cleanup_removes_phantom_memory_and_keeps_its_runtime_for_retry()
 def test_music_run_shares_model_slot_and_releases_lock(catalog):
     usecase, backend, progress, lock, residency = setup(catalog)
     assert usecase.execute(job()).seed == 7
-    residency.claim.assert_called_once_with("yue2")
+    residency.claim.assert_called_once_with("yue_2")
     backend.load.assert_called_once()
     assert not progress.snapshot().running and not lock.locked()
 

@@ -66,11 +66,11 @@ def test_the_page_carries_which_workspaces_the_studio_offers():
 
 def test_the_page_carries_the_capabilities():
     caps = fake_capabilities(name="Fake </script> engine")
-    body = presenter().page(StudioView(active=caps, backends=(("fake", "Fake", "What it is."),)))
+    body = presenter().page(StudioView(active=caps, backends=(("fake", "Fake", "What it is.", "mlx"),)))
     assert "<title>Fake &lt;/script&gt; engine</title>" in body
     assert "<input value=fake>" in body  # the form names the backend it was built for
     studio = studio_data(body)
-    assert studio["backend"]["max_batch"] == 4 and studio["backends"] == [["fake", "Fake", "What it is."]]
+    assert studio["backend"]["max_batch"] == 4 and studio["backends"] == [["fake", "Fake", "What it is.", "mlx"]]
     edit = studio["modes"][1]
     assert edit["id"] == "edit" and edit["min_references"] == 1 and edit["params"][0]["id"] == "steps"
     assert studio["rewrite_modes"] == []
@@ -94,15 +94,15 @@ def test_the_page_is_told_which_modes_a_rewriter_serves():
 def test_the_page_receives_video_capabilities_and_a_separate_model_list():
     view = StudioView(
         active=fake_capabilities(),
-        backends=(("fake", "Fake", "Image model"),),
+        backends=(("fake", "Fake", "Image model", "mlx"),),
         active_video=fake_video_capabilities("video-one", "Video One"),
-        video_backends=(("video-one", "Video One", "Video model"),),
+        video_backends=(("video-one", "Video One", "Video model", "mlx"),),
     )
 
     data = studio_data(presenter().page(view))
 
     assert data["video"]["backend"] == {"id": "video-one", "name": "Video One", "badge": "24 fps"}
-    assert data["video"]["backends"] == [["video-one", "Video One", "Video model"]]
+    assert data["video"]["backends"] == [["video-one", "Video One", "Video model", "mlx"]]
     assert data["video"]["capabilities"]["shapes"][0] == {"ratio": "16:9", "width": 960, "height": 544}
 
 

@@ -16,7 +16,7 @@ def test_supported_default_workflows_keep_their_declared_bounds():
     image = estimate_peak_gib(
         {
             "kind": "image",
-            "backend": "qwen21_turbo",
+            "backend": "qwen_image_2_1_turbo",
             "mode": "generate",
             "size": "512x512",
         },
@@ -25,7 +25,7 @@ def test_supported_default_workflows_keep_their_declared_bounds():
     video = estimate_peak_gib(
         {
             "kind": "video",
-            "backend": "ltx25_mlx",
+            "backend": "ltx_2_5",
             "mode": "generate",
             "width": 384,
             "height": 384,
@@ -42,7 +42,7 @@ def test_batch_estimate_uses_the_largest_item_and_output_reserve():
     result = estimate_peak_gib(
         {
             "kind": "image",
-            "backend": "qwen21_turbo",
+            "backend": "qwen_image_2_1_turbo",
             "items": [{"size": "512x512"}, {"size": "768x768"}],
         },
         64,
@@ -54,7 +54,7 @@ def test_batch_estimate_uses_the_largest_item_and_output_reserve():
 def test_disabled_policy_allows_a_batch_that_exceeds_known_memory_limits():
     payload = {
         "kind": "image",
-        "backend": "qwen21_turbo",
+        "backend": "qwen_image_2_1_turbo",
         "items": [
             {"mode": "edit", "resolution": "512", "references": [encoded_png(512, 512)], "loras": [{"id": "x"}]},
             {"mode": "generate", "size": "1024x1024"},
@@ -67,7 +67,7 @@ def test_disabled_policy_allows_a_batch_that_exceeds_known_memory_limits():
 
 @pytest.mark.parametrize("items", ([], ["bad"], [{"size": "not-a-size"}]))
 def test_batch_estimate_fails_closed_for_empty_or_unmeasured_items(items):
-    assert estimate_peak_gib({"kind": "image", "backend": "qwen21_turbo", "items": items}, 64) is None
+    assert estimate_peak_gib({"kind": "image", "backend": "qwen_image_2_1_turbo", "items": items}, 64) is None
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ def test_batch_estimate_fails_closed_for_empty_or_unmeasured_items(items):
         ("video", "other-video"),
         ("voice", "other-voice"),
         ("music", "other-music"),
-        ("other", "qwen21_turbo"),
+        ("other", "qwen_image_2_1_turbo"),
     ),
 )
 def test_unmeasured_backends_and_kinds_fail_closed(kind, backend):
@@ -87,11 +87,11 @@ def test_unmeasured_backends_and_kinds_fail_closed(kind, backend):
 @pytest.mark.parametrize(
     "payload",
     (
-        {"kind": "image", "backend": "qwen21_turbo", "size": "512x512"},
-        {"kind": "video", "backend": "ltx25_mlx", "width": 384, "height": 384, "num_frames": 25},
+        {"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "512x512"},
+        {"kind": "video", "backend": "ltx_2_5", "width": 384, "height": 384, "num_frames": 25},
         {"kind": "video", "backend": "minimax_h3", "width": 512, "height": 288, "num_frames": 73},
-        {"kind": "voice", "backend": "drama3", "text": "hello"},
-        {"kind": "music", "backend": "yue2", "style": "piano"},
+        {"kind": "voice", "backend": "drama_3", "text": "hello"},
+        {"kind": "music", "backend": "yue_2", "style": "piano"},
     ),
 )
 @pytest.mark.parametrize(
@@ -112,16 +112,16 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
     from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB
 
     monkeypatch.setattr(memory_catalog.sys, "platform", "linux")
-    image = {"kind": "image", "backend": "qwen21_turbo_cuda", "mode": "generate", "size": "512x512"}
+    image = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
     video = {
         "kind": "video",
-        "backend": "minimax_h3_cuda",
+        "backend": "minimax_h3",
         "mode": "generate",
         "width": 512,
         "height": 288,
         "num_frames": 124,
     }
-    voice = {"kind": "voice", "backend": "auk_cuda", "mode": "design", "seconds": 4}
+    voice = {"kind": "voice", "backend": "auk_base", "mode": "design", "seconds": 4}
 
     assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) == 44.9
     assert estimate_peak_gib(video, SPARK_TOTAL_MEMORY_GIB) == 71.8
@@ -130,6 +130,6 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
 
 
 def test_the_mac_catalog_does_not_answer_for_a_cuda_backend():
-    payload = {"kind": "image", "backend": "qwen21_turbo_cuda", "mode": "generate", "size": "512x512"}
+    payload = {"kind": "music", "backend": "yue_2_nvfp4", "mode": "generate"}
 
     assert estimate_peak_gib(payload, 64) is None

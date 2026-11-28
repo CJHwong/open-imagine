@@ -15,11 +15,11 @@ class Config:
     default_video_backend: str
     visible_video_backends: tuple[str, ...]
     sections: dict
-    default_voice_backend: str = "drama3"
-    visible_voice_backends: tuple[str, ...] = ("drama3", "auk_base", "auk")
+    default_voice_backend: str = "drama_3"
+    visible_voice_backends: tuple[str, ...] = ("drama_3", "auk_base", "auk_flash")
 
-    default_music_backend: str = "yue2"
-    visible_music_backends: tuple[str, ...] = ("yue2",)
+    default_music_backend: str = "yue_2"
+    visible_music_backends: tuple[str, ...] = ("yue_2",)
 
     require_memory_estimate: bool = False
     memory_policy: str = "immediate"
@@ -73,11 +73,11 @@ def load_config(
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     default = backend or raw["default_backend"]
     visible = _offered(visible, raw, "visible_backends", default)
-    default_video = raw.get("default_video_backend", "ltx25_mlx")
+    default_video = raw.get("default_video_backend", "ltx_2_5")
     visible_video = _offered(visible_video, raw, "visible_video_backends", default_video)
-    default_voice = raw.get("default_voice_backend", "drama3")
+    default_voice = raw.get("default_voice_backend", "drama_3")
     visible_voice = _offered(visible_voice, raw, "visible_voice_backends", default_voice)
-    default_music = raw.get("default_music_backend", "yue2")
+    default_music = raw.get("default_music_backend", "yue_2")
     visible_music = _offered(None, raw, "visible_music_backends", default_music)
     required = raw.get("require_memory_estimate", False)
     if not isinstance(required, bool):
@@ -172,7 +172,7 @@ def _offered(given, raw: dict, key: str, default: str) -> tuple[str, ...]:
         chosen = tuple(given)
     elif key in raw:
         value = raw[key]
-        # `visible_backends = "qwen21_turbo"` used to become a tuple of letters and fail
+        # `visible_backends = "qwen_image_2_1_turbo"` used to become a tuple of letters and fail
         # later as an unknown model. A list of model ids is the only shape this takes.
         if not isinstance(value, list) or not all(isinstance(one, str) and one.strip() for one in value):
             raise ConfigError(f"{key} in studio.toml must be an array of model ids")

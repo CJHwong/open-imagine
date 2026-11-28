@@ -2,7 +2,7 @@
 stub that offers two video models with different lengths and sizes:
 
 uv run studio --stub \
-    --config studio/l3_interface_adapters/gateways/video/minimax_h3/studio.toml --port <port>
+    --config studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/studio.toml --port <port>
 uv run --with playwright python tests/e2e/verify_video_model_switch.py <port>
 
 Another tab or an API caller can switch the video model. The open page learns of it from its

@@ -1,0 +1,133 @@
+"""Composition factory for music/cuda/yue_2: one entry per measured build.
+
+The picker is the backend list, so a build the studio can run is an entry. Both entries
+start the same child with a different `--quantize`, and each one carries its own badge, its
+own estimate and its own memory figure.
+"""
+
+import os
+import shutil
+from functools import partial
+from pathlib import Path
+
+from studio.l1_entities.model_asset import ModelAsset
+from studio.l1_entities.model_configuration_error import ModelConfigurationError
+from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
+from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.music.cuda.yue_2 import yue2_pack_spec
+from studio.l3_interface_adapters.gateways.music.cuda.yue_2.memory_estimate import estimate_peak_gib
+from studio.l3_interface_adapters.gateways.music.cuda.yue_2.storage_assets import storage_assets_for
+from studio.l3_interface_adapters.gateways.music.cuda.yue_2.yue2_cuda_backend_gateway import Yue2CudaBackendGateway
+from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
+
+DEFAULT_MODEL = "m-a-p/YuE2-3B"
+DEFAULT_PACK_DIR = "~/.cache/open-imagine/yue2-nvfp4"
+"""Where `quantize = "nvfp4"` keeps the packed weights it builds on first use."""
+
+# backend id -> (name in the picker, the build this entry runs, its resident memory in GiB).
+# bf16 is 12.8 GiB of machine memory while loaded and idle; nvfp4 is 6.0 because the pack
+# quarters the lyrics stages. Both measured on the DGX Spark, 2026-11-28.
+BUILDS = {
+    "yue_2": ("YuE2", "bf16", 12.8),
+    "yue_2_nvfp4": ("YuE2 NVFP4", "nvfp4", 6.0),
+}
+
+QUANTIZERS = {"bf16", "fp8", "nvfp4"}
+
+
+def uv_launcher() -> str:
+    """The uv that runs the studio, so the child's environment matches its version."""
+    found = os.environ.get("UV") or shutil.which("uv")
+    if not found:
+        raise ModelConfigurationError("YuE2 on CUDA needs uv on PATH.")
+    return found
+
+
+def backend_factory(backend_id: str):
+    """The factory for one entry. The entry names the build it runs, and the section keeps
+    its own settings, so two entries can keep two packs."""
+    name, default_quantize, _ = BUILDS[backend_id]
+
+    def build(config: ModelConfigurationGateway, **_):
+        settings = config.backend(backend_id)
+        model = str(settings.get("model", DEFAULT_MODEL))
+        quantize = str(settings.get("quantize", default_quantize))
+        if quantize not in QUANTIZERS:
+            raise ModelConfigurationError(
+                f"[{backend_id}].quantize is {quantize!r}; it must be one of {', '.join(sorted(QUANTIZERS))}."
+            )
+        script = Path(__file__).with_name("yue2_cuda_child.py")
+        pack_dir = str(settings.get("pack_dir", DEFAULT_PACK_DIR))
+        command = [
+            uv_launcher(),
+            "run",
+            "--python",
+            "3.12",
+            "--script",
+            str(script),
+            "--model",
+            model,
+            "--quantize",
+            quantize,
+            "--pack-dir",
+            str(Path(pack_dir).expanduser()),
+        ]
+        return Yue2CudaBackendGateway(StdioChild(command), backend_id=backend_id, name=name, badge=quantize)
+
+    return build
+
+
+def pack_assets_for(backend_id: str):
+    """The pack an nvfp4 run reads, where the child writes it, with the manifest the child
+    will check. bf16 and fp8 quantize in the engine and read no pack."""
+    _, default_quantize, _ = BUILDS[backend_id]
+
+    def assets(config: ModelConfigurationGateway) -> tuple[ModelAsset, ...]:
+        settings = config.backend(backend_id)
+        if str(settings.get("quantize", default_quantize)) != "nvfp4":
+            return ()
+        model = str(settings.get("model", DEFAULT_MODEL))
+
+        def expected():
+            return yue2_pack_spec.expected_manifest(model, yue2_pack_spec.source_revision(model))
+
+        folder = Path(str(settings.get("pack_dir", DEFAULT_PACK_DIR))).expanduser() / model.replace("/", "--")
+        return (ModelAsset("Pack", str(folder), "pack", expected=expected),)
+
+    return assets
+
+
+def memory_estimator(backend_id: str, default_quantize: str):
+    def estimator(config):
+        quantize = str(config.backend(backend_id).get("quantize", default_quantize))
+        return partial(estimate_peak_gib, quantize=quantize)
+
+    return estimator
+
+
+PROVIDER = ModelProvider(
+    "yue_2",
+    "music",
+    backend_factory("yue_2"),
+    estimator=memory_estimator("yue_2", "bf16"),
+    engine="cuda",
+    storage_assets=storage_assets_for("yue_2"),
+    ready_assets=pack_assets_for("yue_2"),
+    storage_name="YuE2",
+    resident_gib=BUILDS["yue_2"][2],
+)
+
+NVFP4_PROVIDER = ModelProvider(
+    "yue_2_nvfp4",
+    "music",
+    backend_factory("yue_2_nvfp4"),
+    estimator=memory_estimator("yue_2_nvfp4", "nvfp4"),
+    engine="cuda",
+    # The same checkpoint as the bf16 entry, which every load still reads for the layers the
+    # pack does not carry, plus the pack a prepare builds. On disk this build is the larger one.
+    storage_assets=storage_assets_for("yue_2_nvfp4"),
+    ready_assets=pack_assets_for("yue_2_nvfp4"),
+    storage_name="YuE2 NVFP4",
+    storage_roots=(os.path.expanduser(DEFAULT_PACK_DIR),),
+    resident_gib=BUILDS["yue_2_nvfp4"][2],
+)

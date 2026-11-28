@@ -159,6 +159,8 @@ class Capabilities:
     # cost that a first run may add.
     load_seconds: float | None = None
     may_add: tuple[Stage, ...] = ()
+    engine: str = "mlx"
+    """The engine this build runs on. The same model id can be offered on MLX and CUDA."""
 
     def mode(self, mode_id: str) -> ModeSpec:
         for mode in self.modes:

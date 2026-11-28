@@ -1,5 +1,5 @@
 from studio.l1_entities.music_capabilities import MusicEstimate
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 
 MEASURED = MusicEstimate(
     generate_base_seconds=159.4,

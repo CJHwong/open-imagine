@@ -46,7 +46,7 @@ with sync_playwright() as tool:
         request,
         {
             "kind": "image",
-            "backend": "qwen21",
+            "backend": "qwen_image_2_1",
             "steps": 1,
             "size": "512x512",
             "items": [{"prompt": "a red pear", "seed": 7}, {"prompt": "a blue cup", "seed": 8}],
@@ -66,7 +66,7 @@ with sync_playwright() as tool:
         request,
         {
             "kind": "video",
-            "backend": "ltx25_mlx",
+            "backend": "ltx_2_5",
             "width": 384,
             "height": 384,
             "num_frames": 9,
@@ -116,7 +116,7 @@ with sync_playwright() as tool:
         request,
         {
             "kind": "image",
-            "backend": "qwen21",
+            "backend": "qwen_image_2_1",
             "steps": 1,
             "size": "512x512",
             "items": [{"prompt": "a yellow lemon", "seed": 9}, {"prompt": ""}],

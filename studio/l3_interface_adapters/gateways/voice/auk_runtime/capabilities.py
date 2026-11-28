@@ -347,13 +347,13 @@ def auk_capabilities(variant: str) -> Capabilities:
             revision="abffd38adf7d9f0a94822e7c153e0c4ef70ef213",
             note="The first Voice run downloads pinned weights if missing. Later runs reuse the cache.",
         ),
-        backend_id="auk" if variant == "flash" else "auk_base",
+        backend_id="auk_flash" if variant == "flash" else "auk_base",
         name="AuK Flash" if variant == "flash" else "AuK",
         badge="int8",
         description=(
             "Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on MLX."
             if variant == "flash"
-            else "The base AuK with adjustable steps and guidance, for the best voice design, cloning and recording edits. Runs on MLX."
+            else "The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on MLX."
         ),
         max_batch=16,
         modes=_modes(estimate),
@@ -385,13 +385,14 @@ def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
             revision="575b92f0895f75180bf2cbd35f2e176c5732b8ed",
             note="The first Voice run downloads about 18 GB: the release and its Qwen encoder at pinned revisions. Later runs reuse the cache.",
         ),
-        backend_id="auk_flash_cuda",
+        backend_id="auk_flash",
         name="AuK Flash",
         badge="bf16",
         description="Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on CUDA.",
         max_batch=16,
         modes=_modes(estimate),
         load_seconds=9.8,
+        engine="cuda",
     )
 
 
@@ -403,11 +404,12 @@ def _base_cuda_capabilities() -> Capabilities:
             revision="790742b71a4430120daf2b2099192abae449eb9f",
             note="The first Voice run downloads about 18 GB: the base release and its Qwen encoder at pinned revisions. Later runs reuse the cache.",
         ),
-        backend_id="auk_cuda",
+        backend_id="auk_base",
         name="AuK",
         badge="bf16",
         description="The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on CUDA.",
         max_batch=16,
         modes=_modes(Estimate(rtf=2.5, overhead=2.0), design_estimate=Estimate(rtf=6.5, overhead=2.0)),
         load_seconds=12.7,
+        engine="cuda",
     )

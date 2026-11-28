@@ -6,7 +6,7 @@ import pytest
 
 from studio.l1_entities.errors import InvalidJob
 from studio.l3_interface_adapters.controllers.music_controller import MusicController, music_job
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 
 CAPS = yue2_capabilities()
 PAYLOAD = {"style": "piano pop", "lyrics": "[Verse]\nA quiet road", "seed": 7}
@@ -84,12 +84,14 @@ def test_bad_sampling_never_reaches_model(sampling):
 
 def test_controller_catalog_and_batch_validation():
     run, catalog, switch = Mock(), Mock(), Mock()
-    catalog.active_id.return_value = "yue2"
-    catalog.visible_ids.return_value = ("yue2",)
+    catalog.active_id.return_value = "yue_2"
+    catalog.visible_ids.return_value = ("yue_2",)
     catalog.get.return_value.capabilities.return_value = CAPS
     controller = MusicController(run, catalog, switch)
-    assert controller.active_id() == "yue2"
-    assert controller.backends() == [{"id": "yue2", "name": "YuE2", "description": CAPS.description}]
+    assert controller.active_id() == "yue_2"
+    assert controller.backends() == [
+        {"id": "yue_2", "name": "YuE2", "description": CAPS.description, "engine": CAPS.engine}
+    ]
     assert controller.capabilities()["channels"] == 2
     assert controller.model_capabilities() == CAPS
     for backend in (None, 4):
@@ -98,10 +100,10 @@ def test_controller_catalog_and_batch_validation():
     for backend in (None, "", 4):
         with pytest.raises(InvalidJob):
             controller.run({**PAYLOAD, "backend": backend})
-    controller.switch({"backend": "yue2"})
-    switch.execute.assert_called_once_with("yue2")
+    controller.switch({"backend": "yue_2"})
+    switch.execute.assert_called_once_with("yue_2")
     controller.run(PAYLOAD)
-    assert run.execute.call_args.args == (music_job(PAYLOAD, CAPS), "yue2")
+    assert run.execute.call_args.args == (music_job(PAYLOAD, CAPS), "yue_2")
     controller.run_batch([PAYLOAD, {**PAYLOAD, "seed": 8}], Mock(), Mock(), Mock())
     assert [job.seed for job in run.execute_batch.call_args.args[0]] == [7, 8]
     catalog.get.return_value.capabilities.return_value = replace(CAPS, max_batch=1)
@@ -178,13 +180,13 @@ def test_whitespace_only_score_is_absent():
 
 def test_a_music_plan_makes_the_run_s_checks_and_runs_nothing():
     run, catalog = Mock(), Mock()
-    catalog.active_id.return_value = "yue2"
+    catalog.active_id.return_value = "yue_2"
     catalog.get.return_value.capabilities.return_value = CAPS
     controller = MusicController(run, catalog, Mock())
 
     response = controller.plan(PAYLOAD)
 
-    assert (response.backend, response.mode, response.count) == ("yue2", "generate", 1)
+    assert (response.backend, response.mode, response.count) == ("yue_2", "generate", 1)
     assert response.estimate.total_seconds is not None
     run.execute.assert_not_called()
     with pytest.raises(InvalidJob, match="steps must be"):

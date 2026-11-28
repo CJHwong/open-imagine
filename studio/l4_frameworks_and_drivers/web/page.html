@@ -689,7 +689,9 @@
         if (typeof adapter.hint === 'string') adapter.hint = label('adapter', adapter.id + '.hint', adapter.hint);
       });
       if (typeof capabilities.description === 'string' && typeof backend === 'string') {
-        capabilities.description = label('backend', backend, capabilities.description);
+        const engineNames = {mlx: 'MLX', cuda: 'CUDA'};
+        const engine = engineNames[capabilities.engine] || '';
+        capabilities.description = label('backend', backend, capabilities.description).replace('{engine}', engine);
       }
       if (capabilities.fast_mode_note && typeof capabilities.fast_mode_note === 'string' && typeof backend === 'string') {
         capabilities.fast_mode_note = label('fastmode', backend, capabilities.fast_mode_note);
@@ -703,9 +705,10 @@
       }
     }
     function translateBackends(list) {
+      const engines = {mlx: 'MLX', cuda: 'CUDA'};
       (list || []).forEach(function (entry) {
         if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[2] === 'string') {
-          entry[2] = label('backend', entry[0], entry[2]);
+          entry[2] = label('backend', entry[0], entry[2]).replace('{engine}', engines[entry[3]] || '');
         }
       });
     }
@@ -3180,7 +3183,7 @@
         if (music) {
           if (!STUDIO.music || STUDIO.music.backend.id !== music.active) changed = true;
           STUDIO.music = {backend: {id: music.active, name: music.capabilities.name, badge: music.capabilities.badge},
-            backends: music.backends.map(one => [one.id, one.name, one.description || '']), capabilities: music.capabilities};
+            backends: music.backends.map(one => [one.id, one.name, one.description || '', one.engine]), capabilities: music.capabilities};
           document.getElementById('media-music-mode').hidden = false;
           document.querySelector('#workspace-menu [data-workspace="music"]').hidden = false;
           document.querySelector('#workspace-menu [data-workspace="music"]').disabled = false;
@@ -3193,7 +3196,7 @@
         if (voice) {
           if (!STUDIO.voice || STUDIO.voice.backend.id !== voice.active) changed = true;
           STUDIO.voice = {backend: {id: voice.active, name: voice.capabilities.name, badge: voice.capabilities.badge},
-            backends: voice.backends.map(function (one) { return [one.id, one.name, one.description || '']; }),
+            backends: voice.backends.map(function (one) { return [one.id, one.name, one.description || '', one.engine]; }),
             capabilities: voice.capabilities};
           document.getElementById('media-voice-mode').hidden = false;
           document.querySelector('#workspace-menu [data-workspace="voice"]').hidden = false;
@@ -3212,7 +3215,7 @@
           STUDIO.backend = {id: image.active, name: capabilities.name,
             badge: capabilities.badge, max_batch: capabilities.max_batch};
           STUDIO.modes = capabilities.modes;
-          STUDIO.backends = image.backends.map(function (one) { return [one.id, one.name, one.description]; });
+          STUDIO.backends = image.backends.map(function (one) { return [one.id, one.name, one.description, one.engine]; });
           translateServerLabels(STUDIO);
           Object.keys(MODES).forEach(function (key) { delete MODES[key]; });
           capabilities.modes.forEach(function (mode) { MODES[mode.id] = mode; });
@@ -3227,7 +3230,7 @@
           changed = true;
           if (drafts) drafts.pause('video');
           STUDIO.video = {backend: {id: video.active, name: video.capabilities.name, badge: video.capabilities.badge},
-            backends: video.backends.map(function (one) { return [one.id, one.name, one.description]; }),
+            backends: video.backends.map(function (one) { return [one.id, one.name, one.description, one.engine]; }),
             capabilities: video.capabilities, rewrite_modes: video.rewrite_modes || []};
           translateServerLabels(STUDIO);
           // Another tab or an API caller switched the model, so this page draws the new

@@ -7,7 +7,7 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import
 
 def test_flash_and_base_are_two_backends():
     flash, base = auk_capabilities("flash"), auk_capabilities("base")
-    assert (flash.backend_id, flash.name, base.backend_id, base.name) == ("auk", "AuK Flash", "auk_base", "AuK")
+    assert (flash.backend_id, flash.name, base.backend_id, base.name) == ("auk_flash", "AuK Flash", "auk_base", "AuK")
     fast, slow = flash.mode("clone").estimate, base.mode("clone").estimate
     assert fast is not None and slow is not None and fast.rtf < slow.rtf
 

@@ -26,10 +26,10 @@ class RunVoiceUseCase:
         self._residency = residency
         self._catalog = catalog
 
-    def execute(self, job: SpeechJob, backend_id: str = "auk") -> SpeechResult:
+    def execute(self, job: SpeechJob, backend_id: str = "auk_flash") -> SpeechResult:
         return self.execute_batch([job], lambda index, result: None, lambda index, total: None, backend_id)[0]
 
-    def execute_batch(self, jobs, completed, started, backend_id="auk"):
+    def execute_batch(self, jobs, completed, started, backend_id="auk_flash"):
         if not self._engine_lock.acquire(blocking=False):
             raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.")
         try:

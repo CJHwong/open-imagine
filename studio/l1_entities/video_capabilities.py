@@ -254,6 +254,8 @@ class VideoCapabilities:
     unmeasured. A figure whose fixed part holds the loads needs none."""
     may_add: tuple[Stage, ...] = ()
     """A cost that a first run may add and no figure holds, such as compiling a new shape."""
+    engine: str = "mlx"
+    """The engine this build runs on. The same model id can be offered on MLX and CUDA."""
 
     def __post_init__(self) -> None:
         check_offer(self.loras, self.max_loras, f"video model {self.backend_id!r}")

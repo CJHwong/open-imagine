@@ -73,8 +73,8 @@ def cases() -> list[dict]:
                 "id": case_id,
                 "kind": "image",
                 "machines": {
-                    "cuda": {"backend": "qwen21_turbo_cuda" if "qwen" in case_id else "minimax_h3_image_cuda", **spark},
-                    "mlx": {"backend": "qwen21_turbo" if "qwen" in case_id else "minimax_h3_image", **office},
+                    "cuda": {"backend": "qwen_image_2_1_turbo" if "qwen" in case_id else "minimax_h3_image", **spark},
+                    "mlx": {"backend": "qwen_image_2_1_turbo" if "qwen" in case_id else "minimax_h3_image", **office},
                 },
             }
         )
@@ -84,7 +84,7 @@ def cases() -> list[dict]:
             {
                 "id": case_id,
                 "kind": "video",
-                "machines": {"cuda": {"backend": "ltx25_cuda", **body}, "mlx": {"backend": "ltx25_mlx", **body}},
+                "machines": {"cuda": {"backend": "ltx_2_5", **body}, "mlx": {"backend": "ltx_2_5", **body}},
             }
         )
 
@@ -93,7 +93,7 @@ def cases() -> list[dict]:
             {
                 "id": case_id,
                 "kind": "voice",
-                "machines": {"cuda": {"backend": "drama3_cuda", **body}, "mlx": {"backend": "drama3", **body}},
+                "machines": {"cuda": {"backend": "drama_3", **body}, "mlx": {"backend": "drama_3", **body}},
             }
         )
 
@@ -102,17 +102,17 @@ def cases() -> list[dict]:
             {
                 "id": case_id,
                 "kind": "music",
-                "machines": {"cuda": {"backend": "yue2_cuda", **body}, "mlx": {"backend": "yue2", **body}},
+                "machines": {"cuda": {"backend": "yue_2", **body}, "mlx": {"backend": "yue_2", **body}},
             }
         )
 
     for size in ("512x512", "768x768", "1024x1024", "1328x1328"):
         body = {"mode": "generate", "prompt": PICTURE, "size": size, "steps": 8, "guidance": 1.0, "seed": 7}
-        image(f"qwen21_turbo/generate/text/{size.split('x')[0]}", body, body)
+        image(f"qwen_image_2_1_turbo/generate/text/{size.split('x')[0]}", body, body)
 
     for out in ("512", "768", "1024", "1344"):
         image(
-            f"qwen21_turbo/edit/one-ref/out{out}",
+            f"qwen_image_2_1_turbo/edit/one-ref/out{out}",
             {
                 "mode": "edit",
                 "prompt": EDIT,
@@ -135,7 +135,7 @@ def cases() -> list[dict]:
 
     for count in (2, 4, 8, 10):
         image(
-            f"qwen21_turbo/edit/{count}-refs/out1024",
+            f"qwen_image_2_1_turbo/edit/{count}-refs/out1024",
             {
                 "mode": "edit",
                 "prompt": MANY,
@@ -158,7 +158,7 @@ def cases() -> list[dict]:
 
     for name in ("512", "1600x900", "2048", "4032x3024"):
         image(
-            f"qwen21_turbo/edit/one-ref/in{name}",
+            f"qwen_image_2_1_turbo/edit/one-ref/in{name}",
             {
                 "mode": "edit",
                 "prompt": EDIT,
@@ -343,7 +343,7 @@ def cases() -> list[dict]:
 
 
 WARMUP = (
-    "qwen21_turbo/generate/text/512",
+    "qwen_image_2_1_turbo/generate/text/512",
     "minimax_h3_image/generate/1024",
     "ltx25/generate/text/768x768x97",
     "drama3/generate/sentence50",

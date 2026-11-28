@@ -33,7 +33,7 @@ def test_layout_to_render_live(scene, width, height, frames):
 
     payload = {
         "kind": "video",
-        "backend": "ltx25_mlx",
+        "backend": "ltx_2_5",
         "mode": "edit",
         "adapter": "layout-to-render",
         "prompt": "An autumn forest beside a grassy pond, warm sunlight, vibrant yellow and orange leaves."

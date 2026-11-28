@@ -123,7 +123,7 @@ Spark is faster on all twelve video rows it ran. A 768 square clip is 78.3 s aga
 and a 1920 by 1088 clip is 413.9 s against 550.1 s. The Spark also holds its figure as keyframes
 are added, 85.5 s at one and 88.5 s at eight, where the Mac grows from 112.8 s to 172.3 s.
 
-The Fast mode row reads `rejected` on Spark because `ltx25_cuda` declares no Fast mode, and the
+The Fast mode row reads `rejected` on Spark because `ltx_2_5` declares no Fast mode, and the
 gateway refuses the request with that reason. The Mac ran 121 frames in 108.8 s; the same 121
 frames without Fast mode took 139.0 s.
 
@@ -161,7 +161,7 @@ The LTX-2.3 previews had dark last frames. Krea reference outputs showed haze. F
 Qwen uses BF16; FLUX.3 uses q8; H3-Image uses int8; Krea uses packed 8-bit weights.
 FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 LoRA weights and a BF16/F32 base.
 
-#### FLUX.3 Klein (`flux3`)
+#### FLUX.3 Klein (`flux_3_klein`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -171,7 +171,7 @@ FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 L
 | edit, one reference, output 1024, 16 steps | 23.04 | 62.03 | 104.9 | Decoded | 1 |
 | edit, two references, output 1024, 16 steps | 40.32 | 67.03 | 204.7 | Decoded | 1 |
 
-#### Qwen-Image-2.1 (`qwen21`)
+#### Qwen-Image-2.1 (`qwen_image_2_1`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -194,7 +194,7 @@ FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 L
 | generate, size 512 × 512, reported steps 40 | 26.24 | 44.01 | 33.5 | Decoded | 1 |
 | generate, size 768 × 768, reported steps 40 | 24.96 | 47.01 | 79.8 | Decoded | 1 |
 
-#### Qwen-Image-2.1 Turbo (`qwen21_turbo`)
+#### Qwen-Image-2.1 Turbo (`qwen_image_2_1_turbo`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -217,7 +217,7 @@ FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 L
 | generate, size 512 × 512, reported steps 8 | 26.03 | 31.01 | 5.2 | Decoded | 1 |
 | generate, size 768 × 768, reported steps 8 | 33.49 | 40.01 | 12.2 | Decoded | 1 |
 
-#### Krea 2 Turbo (`krea2`)
+#### Krea 2 Turbo (`krea_2`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -230,7 +230,7 @@ FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 L
 | generate, one reference, input 1600 × 900, output 1360 × 768, 8 steps | 31.36 | 50.01 | 56.482 | Succeeded (decoded; haze) | 3 |
 | generate, one reference, input 4032 × 3024, output 1184 × 880, 8 steps | 30.72 | 50.01 | 56.587 | Succeeded (decoded; haze) | 3 |
 
-#### FLUX.2 Klein (`flux2`)
+#### FLUX.2 Klein (`flux_2_klein`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -273,7 +273,7 @@ The native-size study uses seed 7 and six steps. The 1024-square generate and ed
 LTX-2.5 and H3 use q8 packs. The LTX-2.3 pack uses 8-bit transformer blocks.
 The LTX-2.5 audio-conditioned request uses 33 native steps. Text-only requests use 11.
 
-#### LTX-2.5 (`ltx25_mlx`)
+#### LTX-2.5 (`ltx_2_5`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -308,7 +308,7 @@ on the same day read 33.1 GiB with two pictures, against 33.0 GiB for text.
 | generate, two pictures | 103.5 | Decoded |
 | generate, a first frame and one picture | 99.3 | Decoded |
 
-#### LTX-2.3 (`ltx23_mlx`)
+#### LTX-2.3 (`ltx_2_3`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -319,7 +319,7 @@ on the same day read 33.1 GiB with two pictures, against 33.0 GiB for text.
 
 Drama uses an 8-bit pack. The seed 11 request unexpectedly reached `max_tokens`. A repeat with the same input and seed failed at the same limit after 65.46 seconds. The original row retains its memory measurements. The longer requests marked as expected limits also reached that limit.
 
-#### Drama-3 (`drama3`)
+#### Drama-3 (`drama_3`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -335,7 +335,7 @@ Drama uses an 8-bit pack. The seed 11 request unexpectedly reached `max_tokens`.
 
 YuE2 uses a Q8 generator, BF16 acoustic weights, and an FP32 decoder. The 10-second Cover and transcription requests use replacement speech fixtures. The 10-second transcription is a cache hit; the 15-second transcription is a cache miss.
 
-#### YuE2 (`yue2`)
+#### YuE2 (`yue_2`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -351,10 +351,10 @@ YuE2 uses a Q8 generator, BF16 acoustic weights, and an FP32 decoder. The 10-sec
 
 | Request | Time (s) | Audio | Result | Source |
 | --- | --- | --- | --- | --- |
-| `drama3`: generate, Traditional Chinese | 4.0 | 5.1 s at 44100 Hz | Decoded | 3 |
-| `drama3`: generate, Simplified Chinese | 4.0 | 4.4 s at 44100 Hz | Decoded | 3 |
-| `drama3`: generate, Traditional Chinese | 67.5 | none | Failed (expected limit) | 3 |
-| `yue2`: generate, Mandarin lyric | 42.4 | 42.2 s at 48000 Hz | Decoded | 3 |
+| `drama_3`: generate, Traditional Chinese | 4.0 | 5.1 s at 44100 Hz | Decoded | 3 |
+| `drama_3`: generate, Simplified Chinese | 4.0 | 4.4 s at 44100 Hz | Decoded | 3 |
+| `drama_3`: generate, Traditional Chinese | 67.5 | none | Failed (expected limit) | 3 |
+| `yue_2`: generate, Mandarin lyric | 42.4 | 42.2 s at 48000 Hz | Decoded | 3 |
 
 ## DGX Spark
 
@@ -366,7 +366,7 @@ The current CUDA LTX backend rejects Fast mode. The CUDA YuE2 backend rejects ly
 
 ### Image
 
-#### Qwen-Image-2.1 Turbo CUDA (`qwen21_turbo_cuda`)
+#### Qwen-Image-2.1 Turbo CUDA (`qwen_image_2_1_turbo`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -380,7 +380,7 @@ The free drops in this table came from one studio's case order, so a later case 
 retained pool from an earlier one. The fresh-studio peaks that admission uses are under
 [Memory estimates for admission](#memory-estimates-for-admission).
 
-#### MiniMax H3-Image CUDA (`minimax_h3_image_cuda`)
+#### MiniMax H3-Image CUDA (`minimax_h3_image`)
 
 The native-size study uses seed 7, six steps, and a resident child. The 1024-square generate and edit rows are medians of three runs; other rows use one request.
 Peak RSS is the largest sampled process-tree resident memory. It can omit GPU allocations.
@@ -410,13 +410,13 @@ These rows use the Qwen NVFP4 configuration or the H3 NVFP4 backend. The process
 
 | Request | Free drop (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- |
-| `qwen21_turbo_cuda`: generate, NVFP4, 512 × 512, 8 steps, reported steps 8 (first run) | 34.86 | 31.1 | Decoded | 2 |
-| `qwen21_turbo_cuda`: generate, NVFP4, 512 × 512, 8 steps, reported steps 8 | 0.01 | 3.0 | Decoded | 2 |
-| `qwen21_turbo_cuda`: generate, NVFP4, 768 × 768, 8 steps, reported steps 8 | 2.94 | 6.0 | Decoded | 2 |
-| `qwen21_turbo_cuda`: generate, NVFP4, 1024 × 1024, 8 steps, reported steps 8 | 3.32 | 11.0 | Decoded | 2 |
-| `qwen21_turbo_cuda`: generate, NVFP4, 1328 × 1328, 8 steps, reported steps 8, decoded 1312 × 1312 | 5.69 | 18.0 | Decoded | 2 |
-| `qwen21_turbo_cuda`: edit, NVFP4, 512 out, 1 reference, reported steps 8 | 0.21 | 3.1 | Decoded | 2 |
-| `qwen21_turbo_cuda`: edit, NVFP4, 1344 out, 1 reference at 2048, reported steps 8 | 6.50 | 25.2 | Decoded | 2 |
+| `qwen_image_2_1_turbo`: generate, NVFP4, 512 × 512, 8 steps, reported steps 8 (first run) | 34.86 | 31.1 | Decoded | 2 |
+| `qwen_image_2_1_turbo`: generate, NVFP4, 512 × 512, 8 steps, reported steps 8 | 0.01 | 3.0 | Decoded | 2 |
+| `qwen_image_2_1_turbo`: generate, NVFP4, 768 × 768, 8 steps, reported steps 8 | 2.94 | 6.0 | Decoded | 2 |
+| `qwen_image_2_1_turbo`: generate, NVFP4, 1024 × 1024, 8 steps, reported steps 8 | 3.32 | 11.0 | Decoded | 2 |
+| `qwen_image_2_1_turbo`: generate, NVFP4, 1328 × 1328, 8 steps, reported steps 8, decoded 1312 × 1312 | 5.69 | 18.0 | Decoded | 2 |
+| `qwen_image_2_1_turbo`: edit, NVFP4, 512 out, 1 reference, reported steps 8 | 0.21 | 3.1 | Decoded | 2 |
+| `qwen_image_2_1_turbo`: edit, NVFP4, 1344 out, 1 reference at 2048, reported steps 8 | 6.50 | 25.2 | Decoded | 2 |
 
 #### Edit requests
 
@@ -459,7 +459,7 @@ press.
 
 ### Video
 
-#### LTX-2.5 CUDA (`ltx25_cuda`)
+#### LTX-2.5 CUDA (`ltx_2_5`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -475,7 +475,7 @@ The following LTX-2.5 requests use BF16, 97 frames, 24 fps, audio, and prompt en
 | 768×768 | Fresh child; includes model loading | 114.041 |
 | 1280×704 | Model resident; first request at this size | 121.371 |
 
-#### MiniMax H3 CUDA (`minimax_h3_cuda`)
+#### MiniMax H3 CUDA (`minimax_h3`)
 
 Measured on 2026-11-20 through the Studio operations API, from commit `3076ad7`: 512 × 288, 124
 frames, seed 7, one request at a time, in Fast mode (20 steps) except the cancelled run. An idle studio with the model loaded
@@ -509,10 +509,10 @@ the first clip and 47.7 GiB at its last step, one sample, not a sampled peak.
 | generate, two pictures, first clip of the child, load included | 527.9 | Decoded |
 | generate, one picture and a 5 s audio track, warm | 222.9 | Decoded |
 
-The [H3 CUDA notes](../../studio/l3_interface_adapters/gateways/video/minimax_h3_cuda/README.md)
+The [H3 CUDA notes](../../studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/README.md)
 hold the FP8 and NVFP4 comparison and the load measurements.
 
-#### HyperFlow H3 Flash CUDA (`minimax_h3_flash_cuda`)
+#### HyperFlow H3 Flash CUDA (`minimax_h3_flash`)
 
 Measured on 2026-11-24 through the Studio operations API, from commit `1fe5643`: six steps, seed
 7 unless the row says otherwise, one request at a time. An idle studio with the model loaded had
@@ -539,12 +539,12 @@ reports, read once a second.
 The text clips' sound measured 6.8 dB quieter than base H3 at seed 7 through the same path; the
 picture clips were level. The child lifts a text-only clip's sound by 6.8 dB to match base H3.
 
-A switch to `minimax_h3_cuda` released Flash before base H3 loaded, and a switch back released
+A switch to `minimax_h3` released Flash before base H3 loaded, and a switch back released
 base H3, under `[memory] policy = "boundary"` at 84%. The two did not stay loaded together.
 
 ### Voice
 
-#### Drama-3 CUDA (`drama3_cuda`)
+#### Drama-3 CUDA (`drama_3`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -563,7 +563,7 @@ base H3, under `[memory] policy = "boundary"` at 84%. The two did not stay loade
 
 ### Music
 
-#### YuE2 CUDA (`yue2_cuda`)
+#### YuE2 CUDA (`yue_2`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -584,11 +584,11 @@ The first and warm short requests use the same worker. The other cases use their
 
 | Request | Free drop (GiB) | Time (s) | Result | Source |
 | --- | --- | --- | --- | --- |
-| `yue2_cuda`: generate, bf16, 33 characters, 67.6 s of decoded audio at 48000 Hz (first run) | 17.87 | 207.4 | Decoded | 3 |
-| `yue2_cuda`: generate, bf16, 272 characters, 79.5 s of decoded audio at 48000 Hz | 5.64 | 147.3 | Decoded | 1 |
-| `yue2_cuda`: generate, bf16, 413 characters, 222.1 s of decoded audio at 48000 Hz | 7.82 | 333.9 | Decoded | 1 |
-| `yue2_cuda`: generate, bf16, 535 characters, 136.0 s of decoded audio at 48000 Hz | 6.13 | 198.4 | Decoded | 1 |
-| `yue2_cuda`: bf16, style and one lyric line | 1.72 | 17.0 | Succeeded (structured result) | 1 |
+| `yue_2`: generate, bf16, 33 characters, 67.6 s of decoded audio at 48000 Hz (first run) | 17.87 | 207.4 | Decoded | 3 |
+| `yue_2`: generate, bf16, 272 characters, 79.5 s of decoded audio at 48000 Hz | 5.64 | 147.3 | Decoded | 1 |
+| `yue_2`: generate, bf16, 413 characters, 222.1 s of decoded audio at 48000 Hz | 7.82 | 333.9 | Decoded | 1 |
+| `yue_2`: generate, bf16, 535 characters, 136.0 s of decoded audio at 48000 Hz | 6.13 | 198.4 | Decoded | 1 |
+| `yue_2`: bf16, style and one lyric line | 1.72 | 17.0 | Succeeded (structured result) | 1 |
 
 #### Transcription and Cover
 
@@ -650,7 +650,7 @@ own port with the revision checked before the run. Times run from submission to 
 status and include polling. A figure in the prose that came from driving the engine child
 directly says so.
 
-Image, MiniMax H3-Image fp8 (`minimax_h3_image_cuda`). The fp8 build now multiplies in fp8,
+Image, MiniMax H3-Image fp8 (`minimax_h3_image`). The fp8 build now multiplies in fp8,
 one scale per row, in the encoder and the transformer. The earlier build held
 weights in fp8 or NVFP4 and widened them on every pass. Six steps, seed 7.
 
@@ -677,7 +677,7 @@ writing it 43.0 s, and available memory stayed at 45.8 GiB or more. The 17 Novem
 fell to 20.3 GiB. Two changes keep it there: each bf16 linear is quantized as it lands, and
 the pack is written one tensor at a time. Without them the W8A8 build fell to 3.9 GiB.
 
-Video, LTX-2.5 BF16 (`ltx25_cuda`), with the transformer's repeated block compiled.
+Video, LTX-2.5 BF16 (`ltx_2_5`), with the transformer's repeated block compiled.
 No prompt enhancement unless the row says so.
 
 | Request | Eager (s) | Compiled (s) |
@@ -714,7 +714,7 @@ available, and a 5 s clip decodes in 4.4 s against 5.1 s. Tiled and whole frames
 45.3 dB, only where the tiles overlap. After every clip above, the engine held 78.2 GiB, its
 weights. The 384 and 512 rows ran before the tiled decode.
 
-Image, Qwen-Image-2.1 Turbo BF16 (`qwen21_turbo_cuda`), with the transformer compiled for
+Image, Qwen-Image-2.1 Turbo BF16 (`qwen_image_2_1_turbo`), with the transformer compiled for
 dynamic shapes. Warm runs:
 
 | Request | Eager (s) | Compiled (s) |
@@ -746,7 +746,7 @@ Prepare, every Spark model with no H3 pack on disk, through `studio --prepare`: 
 with available memory at 26 GiB or more. Qwen 44.6 s, H3 fp8 145.1 s, H3 NVFP4 291.4 s, LTX
 43.6 s, Drama 65.0 s, YuE2 14.5 s, YuE2 NVFP4 26.1 s.
 
-Music, YuE2 transcription (`yue2_cuda`). The child keeps the transcriber after its first use.
+Music, YuE2 transcription (`yue_2`). The child keeps the transcriber after its first use.
 A first transcription took 26.2 s with the child's own load; a cache miss after
 it took 1.55 s, against about 21 s before, timed in the child.
 
@@ -773,7 +773,7 @@ bytes in one pass reads the 17.9 GB at about 1.2 GB/s. All 401 packed weights ma
 numpy path byte for byte, read and decoded. Through the studio, with the enhancer's child
 probed, a generate press then took 103.6 s against 171.4 s, and an edit 103.6 s against 176.9 s.
 
-Prompt rewrite, Qwen cards (`qwen21_turbo_cuda`), fp8 with fp8 multiplies, the turn ended at
+Prompt rewrite, Qwen cards (`qwen_image_2_1_turbo`), fp8 with fp8 multiplies, the turn ended at
 `<|im_end|>`, and the answer opened with its JSON key. Ten presses took
 33.7 to 44.3 s each, the first with the card's load. An edit of a poster took 38.2 and 40.8 s,
 against 392.1 and 264.4 s before the answer opening.
@@ -853,14 +853,14 @@ These are component checks, not full request times. They use the final optimized
 
 The encoding tests use three runs per path. The H3 video figure excludes the frame array and FFmpeg memory.
 The pack rewrite checks all 3,722 stored tensors against the original. It is not a cold pack build.
-See the [LTX CUDA notes](../../studio/l3_interface_adapters/gateways/video/ltx25_cuda/README.md), [H3 video notes](../../studio/l3_interface_adapters/gateways/video/minimax_h3/README.md), and [H3 image notes](../../studio/l3_interface_adapters/gateways/image/minimax_h3_image_cuda/README.md) for the methods.
+See the [LTX CUDA notes](../../studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/README.md), [H3 video notes](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), and [H3 image notes](../../studio/l3_interface_adapters/gateways/image/cuda/minimax_h3_image/README.md) for the methods.
 
 ### H3-Image canvas and initial noise
 
 On Spark, six 1 MP requests per noise method had median request times of 41.20 s with PyTorch noise and 41.19 s with NumPy noise.
 Three 4 MP controls took 55.29 s median. The study used three prompts and seeds 7 and 731.
 NumPy noise changes the output. This small visual sample does not establish equal image quality.
-The gateway now uses the selected size, by user choice. See the [H3 image notes](../../studio/l3_interface_adapters/gateways/image/minimax_h3_image_cuda/README.md) for the test.
+The gateway now uses the selected size, by user choice. See the [H3 image notes](../../studio/l3_interface_adapters/gateways/image/cuda/minimax_h3_image/README.md) for the test.
 
 ### AuK Flash CUDA
 
@@ -963,7 +963,7 @@ The 17 November campaign ran all 46 case IDs that `parity_matrix.py` writes, on 
 | Check | Coverage and result |
 | --- | --- |
 | Mac and Spark comparison | 15 matched rows. Public inputs and seed match; precision and some output geometry differ. |
-| 17 November parity run | 46 cases on each machine. 45 succeeded on each. Spark refused Fast mode, which `ltx25_cuda` does not offer. The Mac reached `max_tokens` on the 800-word Drama request. The Mac reports no free-memory figure. |
+| 17 November parity run | 46 cases on each machine. 45 succeeded on each. Spark refused Fast mode, which `ltx_2_5` does not offer. The Mac reached `max_tokens` on the 800-word Drama request. The Mac reports no free-memory figure. |
 | macOS CPU suite | 3,601 tests passed with the 17 November changes. Statement and branch coverage reached 100%. |
 | macOS CPU suite, 16 November | 3,587 tests passed after the H3 and YuE2 fixes. Statement and branch coverage reached 100%. |
 | MLX product checks | Page: 181 checks passed. Batch: 12 passed. Backend switch: 19 passed. |

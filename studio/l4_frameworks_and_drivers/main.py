@@ -64,9 +64,9 @@ from studio.l3_interface_adapters.gateways.model_catalog.composite_model_catalog
 )
 from studio.l3_interface_adapters.gateways.model_catalog.plugin_factories import plugin_factories
 from studio.l3_interface_adapters.gateways.model_catalog.registry import (
-    BUILTIN_PROVIDERS,
     backend_factories,
     build_memory_estimates,
+    host_providers,
 )
 from studio.l3_interface_adapters.gateways.model_catalog.rewriters import build_rewriters as build_rewriters
 from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions import (
@@ -129,7 +129,7 @@ def _configured(config) -> set[str]:
 
 def model_readiness(config) -> FileModelReadinessGateway:
     """Each configured built-in model's files, read from disk on every question."""
-    return FileModelReadinessGateway(model_bundles(BUILTIN_PROVIDERS, config, _configured(config)), hub_cache())
+    return FileModelReadinessGateway(model_bundles(host_providers(), config, _configured(config)), hub_cache())
 
 
 def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, float]]:
@@ -147,7 +147,7 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
             provider.create(config, execute_process=services.run_process, services=services),
             provider.rewriter(config, provider.backend_id, services=services) if provider.rewriter else None,
         )
-        for provider in BUILTIN_PROVIDERS
+        for provider in host_providers()
         if provider.backend_id in configured
     ]
     return PrepareModelsUseCase(model_readiness(config)).execute(targets, on_start)
@@ -156,9 +156,7 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
 def resident_memory() -> dict[str, float]:
     """The idle footprint of each built-in model that declares one."""
     return {
-        provider.backend_id: provider.resident_gib
-        for provider in BUILTIN_PROVIDERS
-        if provider.resident_gib is not None
+        provider.backend_id: provider.resident_gib for provider in host_providers() if provider.resident_gib is not None
     }
 
 
@@ -236,20 +234,24 @@ def _offered_on_this_host(config: Config, catalog, stub: bool) -> Config:
         return config
     available = available_engines()
 
+    def selected(kind: str, name: str):
+        try:
+            return catalog.provider(kind, name)
+        except KeyError:
+            return None
+
     def keep(kind: str, names: tuple[str, ...]) -> tuple[str, ...]:
         chosen = []
         for name in names:
-            provider = catalog.provider(kind, name)
-            if provider is None or provider.engine in {"", *available}:
+            provider = selected(kind, name)
+            if provider is not None and provider.engine in {"", *available}:
                 chosen.append(name)
         return tuple(chosen)
 
     image = keep("image", config.visible_backends)
     if not image:
         required = {
-            provider.engine
-            for name in config.visible_backends
-            if (provider := catalog.provider("image", name)) is not None
+            provider.engine for name in config.visible_backends if (provider := selected("image", name)) is not None
         } - {""}
         require_engines(required)
         raise EngineUnavailable("no Image backend is offered, and the studio needs one.")
@@ -285,7 +287,7 @@ def create_studio(
     `allowed_origins` are the pages at another address that may post, such as a proxy."""
     plugins = plugins if plugins is not None else discover_plugins()
     services = ModelServices(SubprocessRunner().execute)
-    catalog = CompositeModelCatalogGateway(BUILTIN_PROVIDERS, plugins, services.run_process)
+    catalog = CompositeModelCatalogGateway(host_providers(), plugins, services.run_process)
     config = _offered_on_this_host(config, catalog, stub)
     backends = build_image_backends(config, plugins, stub)
     # Backend constructors and rewriters share only this instance's runtime resources.
@@ -346,13 +348,13 @@ def create_studio(
         model_storage=None
         if stub
         else ModelAssetStorageGateway(
-            storage_definitions(BUILTIN_PROVIDERS, plugins, config),
+            storage_definitions(host_providers(), plugins, config),
             [
                 Path.home() / "Library/Caches/models",
                 Path.home() / "Library/Caches/open-imagine/engines",
-                *(Path(root) for provider in BUILTIN_PROVIDERS for root in provider.storage_roots),
+                *(Path(root) for provider in host_providers() for root in provider.storage_roots),
             ],
-            protected_paths=(*protected_model_paths(BUILTIN_PROVIDERS, plugins, config), str(private_results_dir)),
+            protected_paths=(*protected_model_paths(host_providers(), plugins, config), str(private_results_dir)),
         ),
         settings=(
             JsonStudioSettingsGateway(config.settings_path, config.require_memory_estimate)
@@ -380,11 +382,11 @@ def assemble_studio(
     default_video_id: str | None = None,
     visible_video_ids: tuple[str, ...] = (),
     music_backends=None,
-    default_music_id="yue2",
+    default_music_id="yue_2",
     visible_music_ids=(),
     voice_backend=None,
     voice_backends=None,
-    default_voice_id="auk",
+    default_voice_id="auk_flash",
     visible_voice_ids=(),
     video_rewriter: PromptRewriterGateway | None = None,
     video_rewriters: dict | None = None,
@@ -423,7 +425,7 @@ def assemble_studio(
             visible_ids=offered_video_ids,
         )
     if voice_backend is not None:
-        voice_backends = {"auk": voice_backend}
+        voice_backends = {"auk_flash": voice_backend}
     voice_catalog = None
     if voice_backends:
         voice_catalog = InMemoryVoiceBackendCatalogGateway(

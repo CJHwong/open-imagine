@@ -12,8 +12,8 @@ from unittest.mock import Mock
 import pytest
 
 from studio.l1_entities.errors import StudioError
-from studio.l3_interface_adapters.gateways.music.yue2.capabilities import yue2_capabilities
-from studio.l3_interface_adapters.gateways.music.yue2.construction import music_yue2_backend
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.construction import music_yue2_backend
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.music_backend_gateway import StubMusicBackendGateway
 from studio.l4_frameworks_and_drivers.config import Config, ConfigError, load_config
@@ -31,7 +31,7 @@ def server(monkeypatch):
         {"fake": NoPromptRewriterGateway()},
         "fake",
         ("fake",),
-        music_backends={"yue2": StubMusicBackendGateway(yue2_capabilities())},
+        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities())},
     )
     http = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=http.serve_forever, daemon=True)
@@ -61,12 +61,12 @@ def server(monkeypatch):
 
 def test_stereo_song_and_metadata_roundtrip(server):
     status, _, discovery = server("/api/v1/studio")
-    assert status == 200 and discovery["music"]["active"] == "yue2"
+    assert status == 200 and discovery["music"]["active"] == "yue_2"
     assert server("/api/v1/music/capabilities")[2]["channels"] == 2
-    assert server("/api/v1/music/backends/yue2")[0] == 200
+    assert server("/api/v1/music/backends/yue_2")[0] == 200
     assert server("/api/v1/music/backends/missing")[0] == 404
-    assert server("/api/v1/music/backend", {"backend": "yue2"})[0] == 204
-    assert server("/music/backend", "backend=yue2", form=True)[0] == 200
+    assert server("/api/v1/music/backend", {"backend": "yue_2"})[0] == 204
+    assert server("/music/backend", "backend=yue_2", form=True)[0] == 200
     status, headers, raw = server("/api/v1/music/generate", PAYLOAD)
     assert status == 200 and headers["X-Studio-Stub"] == "true"
     with wave.open(io.BytesIO(raw)) as audio:
@@ -115,29 +115,42 @@ def test_bad_music_requests_fail_before_reserving(server):
     assert server(result["status_url"] + "/metadata")[0] == 400
 
 
+def test_the_stub_music_backend_wraps_the_host_build():
+    config = Config("qwen_image_2_1_turbo", ("qwen_image_2_1_turbo",), "v", (), {"yue_2": {}})
+    assert isinstance(build_music_backends(config, stub=True)["yue_2"], StubMusicBackendGateway)
+
+
+def test_an_unknown_music_backend_is_named():
+    config = Config("qwen_image_2_1_turbo", ("qwen_image_2_1_turbo",), "v", (), {})
+    with pytest.raises(ConfigError, match="no music backend called missing"):
+        build_music_backends(replace(config, visible_music_backends=("missing",)))
+
+
 def test_music_config_and_worker_environment(tmp_path):
-    config = Config("qwen21", ("qwen21",), "v", (), {})
+    config = Config("qwen_image_2_1", ("qwen_image_2_1",), "v", (), {})
     backend = music_yue2_backend(config)
     assert backend._child._command[1:3] == ["run", "--script"]
-    config = replace(config, sections={"yue2": {"model_dir": "/model", "vae_dir": "/vae"}})
-    gateway = build_music_backends(config)["yue2"]
+    config = replace(config, sections={"yue_2": {"model_dir": "/model", "vae_dir": "/vae"}})
+    gateway = build_music_backends(config)["yue_2"]
     assert gateway._child._command[1:3] == ["run", "--script"]
     assert gateway._child._command[-4:] == ["--model-dir", "/model", "--vae-dir", "/vae"]
-    assert isinstance(build_music_backends(config, stub=True)["yue2"], StubMusicBackendGateway)
+    assert isinstance(build_music_backends(config, stub=True)["yue_2"], StubMusicBackendGateway)
     with pytest.raises(ConfigError, match="python_path"):
-        music_yue2_backend(replace(config, sections={"yue2": {"python_path": "/venv/bin/python"}}))
+        music_yue2_backend(replace(config, sections={"yue_2": {"python_path": "/venv/bin/python"}}))
     with pytest.raises(ConfigError, match="mlx-q8"):
-        music_yue2_backend(replace(config, sections={"yue2": {"engine": "torch"}}))
+        music_yue2_backend(replace(config, sections={"yue_2": {"engine": "torch"}}))
     with pytest.raises(ConfigError, match="missing"):
         build_music_backends(replace(config, visible_music_backends=("missing",)))
     path = tmp_path / "studio.toml"
-    path.write_text('default_backend="qwen21"\ndefault_music_backend="custom"\nvisible_music_backends=["yue2"]\n')
+    path.write_text(
+        'default_backend="qwen_image_2_1"\ndefault_music_backend="custom"\nvisible_music_backends=["yue_2"]\n'
+    )
     settings = load_config(path)
-    assert settings.default_music_backend == "custom" and settings.visible_music_backends == ("custom", "yue2")
+    assert settings.default_music_backend == "custom" and settings.visible_music_backends == ("custom", "yue_2")
 
 
 def test_music_worker_uses_the_uv_that_runs_the_studio(monkeypatch):
-    from studio.l3_interface_adapters.gateways.music.yue2.construction import uv_launcher
+    from studio.l3_interface_adapters.gateways.music.mlx.yue_2.construction import uv_launcher
 
     monkeypatch.setenv("UV", "/opt/uv/bin/uv")
     assert uv_launcher() == "/opt/uv/bin/uv"
@@ -159,7 +172,7 @@ def test_music_id_cannot_be_replaced_by_an_installed_plugin(monkeypatch):
     from studio.l4_frameworks_and_drivers.main import discover_plugins
     from tests.support.plugins import entry, fake_plugins
 
-    plugin = entry("image", "yue2", fake_plugins()["image"])
+    plugin = entry("image", "yue_2", fake_plugins()["image"])
     monkeypatch.setattr(
         "studio.l4_frameworks_and_drivers.python_entry_points.metadata.entry_points",
         lambda group: [plugin] if group == plugin.group else [],
@@ -169,7 +182,9 @@ def test_music_id_cannot_be_replaced_by_an_installed_plugin(monkeypatch):
 
 
 def test_mlx_q8_config_selects_an_isolated_native_worker(tmp_path):
-    config = Config("qwen21", ("qwen21",), "v", (), {"yue2": {"engine": "mlx-q8", "model_dir": "/mlx"}})
+    config = Config(
+        "qwen_image_2_1", ("qwen_image_2_1",), "v", (), {"yue_2": {"engine": "mlx-q8", "model_dir": "/mlx"}}
+    )
     gateway = music_yue2_backend(config)
     command = gateway._child._command
     assert command[1:3] == ["run", "--script"]
@@ -177,24 +192,24 @@ def test_mlx_q8_config_selects_an_isolated_native_worker(tmp_path):
     assert command[-4:] == ["--model-dir", "/mlx", "--vae-dir", "/mlx-vae"]
     assert "--device" not in command
     assert gateway.capabilities().badge == "Q8 AR / BF16 audio"
-    stub = build_music_backends(config, stub=True)["yue2"]
+    stub = build_music_backends(config, stub=True)["yue_2"]
     assert stub.capabilities() == gateway.capabilities()
     path = tmp_path / "studio.toml"
-    path.write_text('default_backend="qwen21"\n[yue2]\nengine="mlx-q8"\nmodel_dir="weights"\n')
+    path.write_text('default_backend="qwen_image_2_1"\n[yue_2]\nengine="mlx-q8"\nmodel_dir="weights"\n')
     gateway = music_yue2_backend(load_config(path))
     assert gateway._child._command[1:3] == ["run", "--script"]
     assert gateway._model_dir == str(tmp_path / "weights")
     with pytest.raises(ConfigError, match="engine"):
-        music_yue2_backend(replace(config, sections={"yue2": {"engine": "q4"}}))
+        music_yue2_backend(replace(config, sections={"yue_2": {"engine": "q4"}}))
 
 
 def test_mlx_q8_default_has_no_pytorch_fallback_and_rejects_nested_vae():
-    config = Config("qwen21", ("qwen21",), "v", (), {})
+    config = Config("qwen_image_2_1", ("qwen_image_2_1",), "v", (), {})
     gateway = music_yue2_backend(config)
     assert gateway._child._command[3].endswith("yue2_mlx_child.py")
     assert gateway.capabilities().badge == "Q8 AR / BF16 audio"
     with pytest.raises(ConfigError, match="outside model_dir"):
-        music_yue2_backend(replace(config, sections={"yue2": {"model_dir": "/weights", "vae_dir": "/weights/vae"}}))
+        music_yue2_backend(replace(config, sections={"yue_2": {"model_dir": "/weights", "vae_dir": "/weights/vae"}}))
 
 
 @pytest.mark.parametrize("mode", ["plan", "transcribe"])

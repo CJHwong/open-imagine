@@ -20,7 +20,7 @@ with sync_playwright() as tool:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(URL + "/?workspace=voice")
-    page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'drama3'")
+    page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'drama_3'")
     check("Voice starts with Drama-3", page.locator("#backend-toggle .name").inner_text().strip() == "Drama-3")
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="AuK Flash", exact=True).click()
@@ -31,7 +31,7 @@ with sync_playwright() as tool:
     check(
         "the API describes AuK without a model switch",
         capabilities.status == 200
-        and page.evaluate("document.getElementById('voice-studio').capabilities.backend_id") == "auk",
+        and page.evaluate("document.getElementById('voice-studio').capabilities.backend_id") == "auk_flash",
     )
     page.locator("#voice-text").fill("This clip belongs to AuK Flash.")
     page.locator("#voice-generate").click()
@@ -62,7 +62,7 @@ with sync_playwright() as tool:
     check(
         "the new clip reports its actual model", "AuK Flash" not in page.locator("#voice-output-details").inner_text()
     )
-    response = context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk"})
+    response = context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_flash"})
     check("the API accepts a Voice model switch", response.status in [200, 204])
     page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'auk'")
     check("an API model switch reaches the shared picker", "AuK Flash" in page.locator("#backend-toggle").inner_text())
@@ -79,7 +79,7 @@ with sync_playwright() as tool:
     payload = request.value.post_data_json
     check(
         "Flash Design does not use a finished script as a reference",
-        payload["backend"] == "auk" and payload["mode"] == "design" and "reference" not in payload,
+        payload["backend"] == "auk_flash" and payload["mode"] == "design" and "reference" not in payload,
     )
     page.wait_for_function("document.getElementById('voice-studio').takesCount === 3")
     check("the browser reports no page errors", not errors)

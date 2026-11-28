@@ -143,9 +143,9 @@ with sync_playwright() as tool:
     page.evaluate("() => { navigator.mediaDevices.getUserMedia = window.originalMicrophone; }")
 
     # Drama-3 takes a transcript, so the sheet gives the words to read and fills it in.
-    context.request.post(URL + "/api/v1/voice/backend", data={"backend": "drama3"})
+    context.request.post(URL + "/api/v1/voice/backend", data={"backend": "drama_3"})
     page.wait_for_function(
-        "document.getElementById('voice-studio').capabilities.backend_id === 'drama3'", timeout=15000
+        "document.getElementById('voice-studio').capabilities.backend_id === 'drama_3'", timeout=15000
     )
     page.locator('label[for="voice-mode-clone"]').click()
     if page.get_by_role("button", name="Remove voice reference", exact=True).count():

@@ -1,17 +1,19 @@
 import sys
 import types
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from studio.l4_frameworks_and_drivers import engines
+from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
+from studio.l4_frameworks_and_drivers import engines, main
 from studio.l4_frameworks_and_drivers.config import load_config
 from studio.l4_frameworks_and_drivers.engines import EngineUnavailable, mlx_available, require_engines
 from studio.l4_frameworks_and_drivers.main import create_studio
 
 CONFIG = (
-    'default_backend = "qwen21"\nvisible_backends = ["qwen21"]\n[qwen21]\nquantize = 0\n'
+    'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\n[qwen_image_2_1]\nquantize = 0\n'
     '[mlx_video]\nmodel_ltx25 = "pack-25"\n'
 )
 
@@ -105,13 +107,14 @@ def test_available_engines_reports_both_probes(monkeypatch):
 
 def test_the_stub_still_builds_where_mlx_is_missing(no_mlx, config):
     """Page work stays possible on a machine that cannot run an engine at all."""
-    assert create_studio(config, stub=True).active_capabilities().backend_id == "qwen21"
+    assert create_studio(config, stub=True).active_capabilities().backend_id == "qwen_image_2_1"
 
 
 def test_a_boundary_stub_uses_the_calibrated_machine_size(tmp_path, no_mlx):
     path = tmp_path / "studio.toml"
     path.write_text(
-        'default_backend = "qwen21"\nvisible_backends = ["qwen21"]\n[qwen21]\nquantize = 0\n'
+        'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nmodel_dir = "/weights"\n'
         '[memory]\npolicy = "boundary"\n'
     )
 
@@ -124,15 +127,15 @@ def test_a_boundary_stub_uses_the_calibrated_machine_size(tmp_path, no_mlx):
 def test_the_turbo_and_video_stubs_build_without_weights_or_mlx(tmp_path, no_mlx):
     path = tmp_path / "studio.toml"
     path.write_text(
-        'default_backend = "qwen21_turbo"\n'
-        'visible_backends = ["qwen21_turbo"]\n'
-        '[qwen21_turbo]\nquantize = 0\nmodel_dir = "missing-qwen-weights"\n'
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        'visible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "missing-qwen-weights"\n'
         '[ltx25]\npython_path = "missing-python"\nmodel_dir = "missing-ltx-weights"\n'
     )
 
     studio = create_studio(load_config(path), stub=True)
 
-    assert studio.active_capabilities().backend_id == "qwen21_turbo"
+    assert studio.active_capabilities().backend_id == "qwen_image_2_1_turbo"
     assert studio.handler.__name__ == "StudioHandler"
 
 
@@ -147,13 +150,13 @@ def test_the_turbo_stub_builds_where_mlx_cannot_be_imported_at_all(tmp_path, mon
     monkeypatch.setitem(sys.modules, "mlx.core", None)
     path = tmp_path / "studio.toml"
     path.write_text(
-        'default_backend = "qwen21_turbo"\nvisible_backends = ["qwen21_turbo"]\n'
-        '[qwen21_turbo]\nquantize = 0\nmodel_dir = "missing-qwen-weights"\n'
+        'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "missing-qwen-weights"\n'
     )
 
     studio = create_studio(load_config(path), stub=True)
 
-    assert studio.active_capabilities().backend_id == "qwen21_turbo"
+    assert studio.active_capabilities().backend_id == "qwen_image_2_1_turbo"
 
 
 def test_the_real_studio_builds_where_mlx_runs(needs_mlx, config, tmp_path, monkeypatch):
@@ -205,7 +208,8 @@ def test_a_connect_settings_file_builds_the_dumbpipe_transport(tmp_path, no_mlx)
 
     path = tmp_path / "studio.toml"
     path.write_text(
-        'default_backend = "qwen21"\nvisible_backends = ["qwen21"]\n[qwen21]\nquantize = 0\n'
+        'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nmodel_dir = "/weights"\n'
         '[connect]\nenabled = true\nidentity_path = "identity"\n'
     )
 
@@ -213,6 +217,24 @@ def test_a_connect_settings_file_builds_the_dumbpipe_transport(tmp_path, no_mlx)
 
     assert isinstance(studio.connect, DumbpipeTransport)
     assert studio.connect.status().port == 9000
+    studio.shutdown()
+
+
+def test_a_named_dumbpipe_binary_reaches_the_transport(tmp_path, no_mlx):
+    """A path in the file is the binary the studio runs, not the bundled one."""
+    from studio.l4_frameworks_and_drivers.connect import DumbpipeTransport
+
+    path = tmp_path / "studio.toml"
+    path.write_text(
+        'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nmodel_dir = "/weights"\n'
+        '[connect]\nenabled = true\nidentity_path = "identity"\ndumbpipe_path = "/opt/dumbpipe"\n'
+    )
+
+    studio = create_studio(load_config(path), stub=True, port=9000)
+
+    assert isinstance(studio.connect, DumbpipeTransport)
+    assert studio.connect._binary == "/opt/dumbpipe"
     studio.shutdown()
 
 
@@ -230,17 +252,28 @@ def test_the_page_offers_only_the_models_this_host_can_run(monkeypatch, tmp_path
     """A CUDA host lists the CUDA model and drops the MLX one, without refusing to start."""
     monkeypatch.setattr(engines, "mlx_available", lambda: False)
     monkeypatch.setattr(engines, "cuda_available", lambda: True)
+    cuda = tuple(provider for provider in BUILTIN_PROVIDERS if provider.engine == "cuda")
+    monkeypatch.setattr(main, "host_providers", lambda: cuda)
+    monkeypatch.setattr(
+        main,
+        "IMAGE_BACKEND_FACTORIES",
+        {
+            provider.backend_id: partial(provider.create, execute_process=main.SubprocessRunner().execute)
+            for provider in cuda
+            if provider.kind == "image"
+        },
+    )
     path = tmp_path / "studio.toml"
     path.write_text(
-        'default_backend = "qwen21"\nvisible_backends = ["qwen21", "qwen21_turbo_cuda"]\n'
-        "[qwen21]\nquantize = 0\n"
-        '[qwen21_turbo_cuda]\nquantize = "nvfp4"\n'
+        'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1", "qwen_image_2_1_turbo"]\n'
+        "[qwen_image_2_1]\nquantize = 0\n"
+        '[qwen_image_2_1_turbo]\nquantize = "nvfp4"\nmodel_dir = "/weights"\n'
     )
 
     studio = create_studio(load_config(path), private_results_dir=tmp_path / "private")
     try:
-        assert studio.catalog.visible_ids() == ("qwen21_turbo_cuda",)
-        assert studio.catalog.active_id() == "qwen21_turbo_cuda"
+        assert studio.catalog.visible_ids() == ("qwen_image_2_1_turbo",)
+        assert studio.catalog.active_id() == "qwen_image_2_1_turbo"
     finally:
         studio.shutdown()
 
@@ -250,14 +283,14 @@ def test_the_stub_still_offers_every_model_on_a_host_with_no_engine(monkeypatch,
     monkeypatch.setattr(engines, "cuda_available", lambda: False)
     path = tmp_path / "studio.toml"
     path.write_text(
-        'default_backend = "qwen21"\nvisible_backends = ["qwen21", "qwen21_turbo_cuda"]\n'
-        "[qwen21]\nquantize = 0\n"
-        '[qwen21_turbo_cuda]\nquantize = "nvfp4"\n'
+        'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1", "qwen_image_2_1_turbo"]\n'
+        "[qwen_image_2_1]\nquantize = 0\n"
+        '[qwen_image_2_1_turbo]\nquantize = "nvfp4"\nmodel_dir = "/weights"\n'
     )
 
     studio = create_studio(load_config(path), stub=True)
 
-    assert studio.catalog.visible_ids() == ("qwen21", "qwen21_turbo_cuda")
+    assert studio.catalog.visible_ids() == ("qwen_image_2_1", "qwen_image_2_1_turbo")
     studio.shutdown()
 
 
@@ -266,7 +299,7 @@ def test_a_studio_with_no_image_backend_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(engines, "mlx_available", lambda: True)
     monkeypatch.setattr(engines, "cuda_available", lambda: False)
     path = tmp_path / "studio.toml"
-    path.write_text('default_backend = "qwen21"\nvisible_backends = []\n')
+    path.write_text('default_backend = "qwen_image_2_1"\nvisible_backends = []\n')
 
     with pytest.raises(EngineUnavailable, match="no Image backend is offered"):
         create_studio(load_config(path))

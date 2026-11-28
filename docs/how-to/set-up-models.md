@@ -6,7 +6,7 @@ For model capabilities and reference requirements, see [Models](../reference/mod
 
 ## Default Image: Qwen Image Turbo
 
-Press **Download** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen21_turbo].model_dir` (about 32.5 GB). A generation never downloads.
+Press **Download** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). A generation never downloads.
 Set that directory before starting if you want another disk or already have the checkpoint.
 
 ## Video: LTX-2.5
@@ -70,7 +70,7 @@ LTX-2.3 requires its own pack and is optional.
 
 ## Optional Video: MiniMax H3
 
-H3 ships with Studio. Follow its [pinned engine and weight setup](../../studio/l3_interface_adapters/gateways/video/minimax_h3/README.md#install-the-engine).
+H3 ships with Studio. Follow its [pinned engine and weight setup](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-engine).
 It clones the engine at its pinned commit and downloads the pre-quantized MLX pack
 [`pipenetwork/MiniMax-H3-MLX-8bit`](https://huggingface.co/pipenetwork/MiniMax-H3-MLX-8bit/tree/e55f97c8ebf340066de8d6b4554a2a6767fe54e9)
 at revision `e55f97c8ebf340066de8d6b4554a2a6767fe54e9` into `h3-dit-q8`. The pack is 35.3 GB
@@ -83,7 +83,7 @@ If you previously installed `open-imagine-minimax-h3`, remove that distribution 
 Studio's environment and remove its old `--with` option to avoid a duplicate model ID.
 
 H3 Flash is a second model on the same engine. It needs the base H3 setup and one more
-transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/minimax_h3/README.md#install-the-flash-pack),
+transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack),
 then add `minimax_h3_flash` to `visible_video_backends`, or use `--all-backends`.
 
 ## Default Voice: Drama-3
@@ -95,7 +95,7 @@ uv run --with huggingface-hub==2.2.0 hf download mlx-community/fish-audio-drama-
   --revision fedc7cc92bab5a180709cbaae6208d10b390bb97
 ```
 
-`[drama3].python_path` can select an environment with the script's exact dependencies; otherwise `uv` builds its pinned script environment. `[drama3].child_script` selects the child script.
+`[drama_3].python_path` can select an environment with the script's exact dependencies; otherwise `uv` builds its pinned script environment. `[drama_3].child_script` selects the child script.
 Start a Voice request after the download. The first launch can still prepare its separate dependency environment.
 Keep cold setup and warm generation time separate when assessing performance.
 
@@ -117,7 +117,7 @@ uv run --with huggingface-hub==0.35.3 hf download smcleod/AuK-MLX-8bit \
 ```
 
 `[auk].child_script` can select another copy of the pinned child script.
-Normal startup offers AuK Flash (`auk`, the default) and Drama-3 (`drama3`). With `--all-backends`, the Voice selector also offers base AuK (`auk_base`).
+Normal startup offers AuK Flash (`auk_flash`, the default) and Drama-3 (`drama_3`). With `--all-backends`, the Voice selector also offers base AuK (`auk_base`).
 Flash uses 4 steps. AuK uses the upstream 32-step schedule and guidance 2.
 Both offer the same clone, design, edit, and batch controls. A switch releases the previous model.
 The selected model loads on the next job. Selecting a model does not download its weights.
@@ -135,8 +135,8 @@ uv run --with huggingface-hub==0.35.3 hf download smcleod/AuK-MLX-8bit \
 ## Voice: AuK Flash and AuK on CUDA
 
 Both AuK releases also run on an NVIDIA GPU from Tencent's PyTorch engine.
-The shipped `studio.cuda.toml` lists `auk_flash_cuda` and `drama3_cuda` in
-`visible_voice_backends`; AuK Flash is the default. Base `auk_cuda` is optional and hidden.
+The shipped `studio.cuda.toml` lists `auk_flash` and `drama_3` in
+`visible_voice_backends`; AuK Flash is the default. Base `auk_base` is optional and hidden.
 
 The child pins the AuK package revision `6943a1e967409e8c73139a7a345f2a611cfb3dd6`, with
 torch 2.7.1 and transformers 4.57.6 in its PEP 723 header. `uv` builds that environment on
@@ -226,11 +226,11 @@ uv run hf download black-forest-labs/flux-3-image-klein \
 uv run studio --backend flux3
 ```
 
-Set `[flux3].model_dir` if you install elsewhere. The defaults are eight-bit weights and 16 steps. Write a full scene caption, including for edits.
+Set `[flux_3_klein].model_dir` if you install elsewhere. The defaults are eight-bit weights and 16 steps. Write a full scene caption, including for edits.
 
 ## Image: Krea 2 Turbo
 
-Krea 2 Turbo is optional. Add `krea2` to `visible_backends` in `studio.toml`, select it with
+Krea 2 Turbo is optional. Add `krea_2` to `visible_backends` in `studio.toml`, select it with
 `--backend krea2`, or use `--all-backends` to expose it alongside the other optional models.
 Krea 2 runs on the mflux the studio already pins, so it needs no runtime of its own.
 Download the eight-bit weights (about 22 GB):
@@ -242,7 +242,7 @@ uv run hf download mflux-community/krea-2-turbo-mflux-q8 \
 uv run studio --backend krea2
 ```
 
-Set `[krea2].model_dir` if you install elsewhere. The weights are stored at eight bits, so the
+Set `[krea_2].model_dir` if you install elsewhere. The weights are stored at eight bits, so the
 section takes no `quantize`. The model runs the 8 steps it was distilled for, without guidance.
 Add one reference to start from it; the strength sets how close the result stays.
 

@@ -99,5 +99,5 @@ def test_a_prepare_runs_on_the_gpu_thread():
 
 def test_the_model_a_rewriter_runs_inside_passes_through():
     rewriter = Mock()
-    rewriter.resident_in.return_value = "ltx25_cuda"
-    assert ThreadConfinedPromptRewriter(rewriter, GpuThread()).resident_in() == "ltx25_cuda"
+    rewriter.resident_in.return_value = "ltx_2_5"
+    assert ThreadConfinedPromptRewriter(rewriter, GpuThread()).resident_in() == "ltx_2_5"

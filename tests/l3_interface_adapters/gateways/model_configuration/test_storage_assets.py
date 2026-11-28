@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
 from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions import storage_definitions
 from studio.l3_interface_adapters.gateways.model_configuration.storage_assets import configured_asset, runtime_asset
-from studio.l3_interface_adapters.gateways.video.ltx23.storage_assets import storage_assets
+from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import storage_assets
 
 
 def config(sections):
@@ -34,14 +34,14 @@ def test_every_builtin_declares_storage_without_loading_an_engine():
             "model_ltx23": "org/checkpoint",
         }
         for name in (
-            "qwen21_turbo",
-            "flux2",
-            "flux3",
-            "krea2",
+            "qwen_image_2_1_turbo",
+            "flux_2_klein",
+            "flux_3_klein",
+            "krea_2",
             "minimax_h3_image",
             "viggle_turbo",
-            "yue2",
-            "drama3",
+            "yue_2",
+            "drama_3",
             "minimax_h3",
             "mlx_video",
         )
@@ -96,12 +96,12 @@ def test_a_pack_a_prepare_builds_is_listed_and_removable_with_its_model():
     }
     roots = {os.path.expanduser(root) for provider in BUILTIN_PROVIDERS for root in provider.storage_roots}
 
-    assert rows["yue2_cuda"][0] == "YuE2" and rows["yue2_cuda_nvfp4"][0] == "YuE2 NVFP4"
+    assert rows["yue_2"][0] == "YuE2" and rows["yue_2_nvfp4"][0] == "YuE2 NVFP4"
     # A row reads as the picker does.
-    assert rows["minimax_h3_image_cuda"][0] == "MiniMax H3-Image"
+    assert rows["minimax_h3_image"][0] == "MiniMax H3-Image"
     for model_id, folder in (
-        ("yue2_cuda_nvfp4", "~/.cache/open-imagine/yue2-nvfp4"),
-        ("minimax_h3_image_cuda", "~/.cache/open-imagine/h3-pack"),
+        ("yue_2_nvfp4", "~/.cache/open-imagine/yue2-nvfp4"),
+        ("minimax_h3_image", "~/.cache/open-imagine/h3-pack"),
     ):
         packs = [asset for asset in rows[model_id][1] if asset.kind == "pack"]
         assert [asset.location for asset in packs] == [
@@ -109,4 +109,4 @@ def test_a_pack_a_prepare_builds_is_listed_and_removable_with_its_model():
         ] and packs
         assert os.path.expanduser(folder) in roots
     # The bf16 entry reads no pack, so its row keeps only the shared download.
-    assert [asset.kind for asset in rows["yue2_cuda"][1]] == ["weights"]
+    assert [asset.kind for asset in rows["yue_2"][1]] == ["weights"]

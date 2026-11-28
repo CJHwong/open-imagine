@@ -226,7 +226,7 @@ def _cache_prompt(model, prompt: str) -> None:
     from mflux.models.qwen21.model.qwen21_text_encoder.qwen21_prompt_encoder import Qwen21PromptEncoder
 
     embeddings = Qwen21PromptEncoder.encode_prompt(
-        prompt, model.prompt_cache, model.tokenizers["qwen21"], model.text_encoder
+        prompt, model.prompt_cache, model.tokenizers["qwen_image_2_1"], model.text_encoder
     )
     mx.eval(*embeddings)
 

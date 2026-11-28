@@ -11,7 +11,7 @@ Choose a backend, mode, and supported size from that response. Submit this small
 ```sh
 curl -sS http://127.0.0.1:8765/api/v1/operations \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"image","backend":"qwen21_turbo","prompt":"A red pear on a wooden table, soft window light.","width":768,"height":768,"seed":7}'
+  -d '{"kind":"image","backend":"qwen_image_2_1_turbo","prompt":"A red pear on a wooden table, soft window light.","width":768,"height":768,"seed":7}'
 ```
 
 Poll the returned `status_url` until its status is `succeeded`, `failed`, or `cancelled`.

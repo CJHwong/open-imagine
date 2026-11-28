@@ -376,12 +376,12 @@ def test_video_rewrite_switches_between_plugin_and_builtin_without_cross_model_e
     from studio.l4_frameworks_and_drivers import main
 
     registry, _ = installed(monkeypatch)
-    config = replace(configuration(), visible_video_backends=("example_video", "ltx25_mlx"))
+    config = replace(configuration(), visible_video_backends=("example_video", "ltx_2_5"))
     studio = main.create_studio(config, stub=True, plugins=registry)
     try:
         assert studio.video_rewriter is not None and studio.video_catalog is not None
         assert studio.video_rewriter.modes() == ()
-        studio.video_catalog.set_active("ltx25_mlx")
+        studio.video_catalog.set_active("ltx_2_5")
         assert studio.video_rewriter.modes() == ("generate", "edit")
         studio.video_catalog.set_active("example_video")
         assert studio.video_rewriter.modes() == ()

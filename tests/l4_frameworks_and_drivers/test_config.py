@@ -6,7 +6,7 @@ import pytest
 
 from studio.l4_frameworks_and_drivers.config import ConfigError, load_config
 
-SETTINGS = 'default_backend = "qwen21"\nvisible_backends = ["qwen21"]\n[qwen21]\nquantize = 0\n'
+SETTINGS = 'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\n[qwen_image_2_1]\nquantize = 0\n'
 
 
 def write(tmp_path: Path, text: str) -> Path:
@@ -17,17 +17,17 @@ def write(tmp_path: Path, text: str) -> Path:
 
 def test_the_file_names_the_backend_the_page_opens_with(tmp_path: Path):
     config = load_config(write(tmp_path, SETTINGS))
-    assert config.default_backend == "qwen21" and config.visible_backends == ("qwen21",)
+    assert config.default_backend == "qwen_image_2_1" and config.visible_backends == ("qwen_image_2_1",)
 
 
 def test_the_shipping_config_opens_on_turbo_without_a_picker():
     """Optional Image models need an explicit visible list or command-line selection."""
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
-    assert config.default_backend == "qwen21_turbo"
-    assert config.visible_backends == ("qwen21_turbo",)
-    assert config.default_video_backend == "ltx25_mlx"
-    assert config.visible_video_backends == ("ltx25_mlx",)
+    assert config.default_backend == "qwen_image_2_1_turbo"
+    assert config.visible_backends == ("qwen_image_2_1_turbo",)
+    assert config.default_video_backend == "ltx_2_5"
+    assert config.visible_video_backends == ("ltx_2_5",)
 
 
 def test_the_shipping_config_loads_the_image_weights_at_full_precision():
@@ -36,32 +36,34 @@ def test_the_shipping_config_loads_the_image_weights_at_full_precision():
     constraint."""
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
-    for backend_id in ("qwen21", "qwen21_turbo", "viggle_turbo", "flux2"):
+    for backend_id in ("qwen_image_2_1", "qwen_image_2_1_turbo", "viggle_turbo", "flux_2_klein"):
         assert config.backend(backend_id)["quantize"] is None, backend_id
 
 
 def test_a_quantize_of_zero_means_the_full_precision_weights(tmp_path: Path):
     """studio.toml says 0 for bf16, and the engines take it as a quantize of none."""
-    assert load_config(write(tmp_path, SETTINGS)).backend("qwen21")["quantize"] is None
+    assert load_config(write(tmp_path, SETTINGS)).backend("qwen_image_2_1")["quantize"] is None
 
 
 def test_a_path_setting_resolves_against_the_settings_file(tmp_path: Path):
     """A path in studio.toml is relative to the file, not to the shell's directory,
     so the server starts the same from any working directory."""
-    config = load_config(write(tmp_path, 'default_backend = "flux2"\n[flux2]\nmodel_dir = "weights/klein"\n'))
-    assert config.backend("flux2")["model_dir"] == str(tmp_path / "weights/klein")
+    config = load_config(
+        write(tmp_path, 'default_backend = "flux_2_klein"\n[flux_2_klein]\nmodel_dir = "weights/klein"\n')
+    )
+    assert config.backend("flux_2_klein")["model_dir"] == str(tmp_path / "weights/klein")
 
 
 @pytest.mark.parametrize("key", ["model_dir", "lora_path", "cli_path"])
 def test_a_blank_path_setting_stays_blank(tmp_path: Path, key):
     """Resolved, a blank path names the folder of the settings file, which is always there."""
-    config = load_config(write(tmp_path, f'default_backend = "flux2"\n[flux2]\n{key} = " "\n'))
-    assert config.backend("flux2")[key] == " "
+    config = load_config(write(tmp_path, f'default_backend = "flux_2_klein"\n[flux_2_klein]\n{key} = " "\n'))
+    assert config.backend("flux_2_klein")[key] == " "
 
 
 def test_a_tilde_path_setting_expands_to_the_home_directory(tmp_path: Path):
-    config = load_config(write(tmp_path, 'default_backend = "flux2"\n[flux2]\nmodel_dir = "~/models"\n'))
-    assert config.backend("flux2")["model_dir"] == str(Path("~/models").expanduser())
+    config = load_config(write(tmp_path, 'default_backend = "flux_2_klein"\n[flux_2_klein]\nmodel_dir = "~/models"\n'))
+    assert config.backend("flux_2_klein")["model_dir"] == str(Path("~/models").expanduser())
 
 
 def test_python_path_keeps_a_virtual_environment_symlink(tmp_path: Path):
@@ -72,7 +74,9 @@ def test_python_path_keeps_a_virtual_environment_symlink(tmp_path: Path):
     python_link.parent.mkdir(parents=True)
     python_link.symlink_to(python_target)
 
-    config = load_config(write(tmp_path, 'default_backend = "qwen21"\n[mlx_video]\ncli_path = "venv/bin/python"\n'))
+    config = load_config(
+        write(tmp_path, 'default_backend = "qwen_image_2_1"\n[mlx_video]\ncli_path = "venv/bin/python"\n')
+    )
 
     assert config.backend("mlx_video")["cli_path"] == str(python_link)
 
@@ -80,54 +84,54 @@ def test_python_path_keeps_a_virtual_environment_symlink(tmp_path: Path):
 def test_a_flag_opens_the_page_on_a_backend_the_file_left_out(tmp_path: Path):
     """`--backend flux2` has to add flux2 to the offered list as well. Otherwise
     the page opens on a backend its own picker cannot name."""
-    config = load_config(write(tmp_path, SETTINGS), backend="flux2", quantize=8)
-    assert config.default_backend == "flux2" and config.visible_backends == ("flux2", "qwen21")
-    assert config.backend("flux2")["quantize"] == 8
+    config = load_config(write(tmp_path, SETTINGS), backend="flux_2_klein", quantize=8)
+    assert config.default_backend == "flux_2_klein" and config.visible_backends == ("flux_2_klein", "qwen_image_2_1")
+    assert config.backend("flux_2_klein")["quantize"] == 8
 
 
 def test_the_flag_quantize_lands_on_the_backend_the_page_opens_with(tmp_path: Path):
     config = load_config(write(tmp_path, SETTINGS), quantize=4)
-    assert config.default_backend == "qwen21" and config.backend("qwen21")["quantize"] == 4
+    assert config.default_backend == "qwen_image_2_1" and config.backend("qwen_image_2_1")["quantize"] == 4
 
 
 def test_a_file_with_no_visible_list_offers_its_default(tmp_path: Path):
-    config = load_config(write(tmp_path, 'default_backend = "flux2"\n'))
-    assert config.visible_backends == ("flux2",)
+    config = load_config(write(tmp_path, 'default_backend = "flux_2_klein"\n'))
+    assert config.visible_backends == ("flux_2_klein",)
 
 
 def test_a_setting_that_is_present_comes_back(tmp_path: Path):
     config = load_config(write(tmp_path, SETTINGS))
-    assert config.required("qwen21", "quantize") is None  # 0 in the file, read as no quantization
+    assert config.required("qwen_image_2_1", "quantize") is None  # 0 in the file, read as no quantization
 
 
 def test_a_missing_setting_is_named_with_its_section(tmp_path: Path):
     """The message has to name the section, because the same key sits under both
     backends and a reader has to know which one to edit."""
     config = load_config(write(tmp_path, SETTINGS))
-    with pytest.raises(ConfigError, match=r"no model_dir under \[flux2\]"):
-        config.required("flux2", "model_dir")
+    with pytest.raises(ConfigError, match=r"no model_dir under \[flux_2_klein\]"):
+        config.required("flux_2_klein", "model_dir")
 
 
 def test_a_backends_settings_are_a_copy(tmp_path: Path):
     """The composition root reads one section and edits it. A shared dict would
     hand that edit to every later reader of the same section."""
     config = load_config(write(tmp_path, SETTINGS))
-    config.backend("qwen21")["quantize"] = 4
-    assert config.backend("qwen21")["quantize"] is None
+    config.backend("qwen_image_2_1")["quantize"] = 4
+    assert config.backend("qwen_image_2_1")["quantize"] is None
 
 
 def test_the_shipping_config_opens_voice_on_auk_flash_with_a_picker():
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
-    assert config.default_voice_backend == "auk"
-    assert config.visible_voice_backends == ("drama3", "auk")
+    assert config.default_voice_backend == "auk_flash"
+    assert config.visible_voice_backends == ("drama_3", "auk_flash")
 
 
 def test_the_shipping_cuda_config_opens_voice_on_auk_flash_with_a_picker():
     config = load_config(Path(__file__).parents[2] / "studio.cuda.toml")
 
-    assert config.default_voice_backend == "auk_flash_cuda"
-    assert config.visible_voice_backends == ("drama3_cuda", "auk_flash_cuda")
+    assert config.default_voice_backend == "auk_flash"
+    assert config.visible_voice_backends == ("drama_3", "auk_flash")
 
 
 @pytest.mark.parametrize("family", ["video", "voice"])
@@ -135,7 +139,7 @@ def test_the_shipping_cuda_config_opens_voice_on_auk_flash_with_a_picker():
 def test_model_lists_accept_startup_overrides_and_include_the_default(tmp_path, family, offered):
     path = write(
         tmp_path,
-        f'default_backend = "qwen21"\ndefault_{family}_backend = "selected"\nvisible_{family}_backends = ["hidden"]\n',
+        f'default_backend = "qwen_image_2_1"\ndefault_{family}_backend = "selected"\nvisible_{family}_backends = ["hidden"]\n',
     )
     config = load_config(path, **{f"visible_{family}": offered})
     expected = offered if "selected" in offered else ("selected", *offered)
@@ -305,9 +309,9 @@ def test_an_empty_visible_list_offers_that_workspace_nothing(tmp_path):
     config = load_config(
         write(
             tmp_path,
-            'default_backend = "qwen21"\nvisible_backends = ["qwen21"]\n'
+            'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\n'
             "visible_video_backends = []\nvisible_voice_backends = []\nvisible_music_backends = []\n"
-            "[qwen21]\nquantize = 0\n",
+            "[qwen_image_2_1]\nquantize = 0\n",
         )
     )
 
@@ -320,24 +324,29 @@ def test_the_default_backend_joins_a_list_that_does_not_name_it(tmp_path):
     config = load_config(
         write(
             tmp_path,
-            'default_backend = "qwen21"\nvisible_backends = ["qwen21"]\nvisible_video_backends = ["ltx23_mlx"]\n',
+            'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\nvisible_video_backends = ["ltx_2_3"]\n',
         )
     )
 
-    assert config.visible_video_backends == ("ltx25_mlx", "ltx23_mlx")
+    assert config.visible_video_backends == ("ltx_2_5", "ltx_2_3")
 
 
 def test_a_repeated_backend_is_named_once(tmp_path):
-    config = load_config(write(tmp_path, 'default_backend = "qwen21"\nvisible_backends = ["qwen21", "qwen21"]\n'))
+    config = load_config(
+        write(tmp_path, 'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1", "qwen_image_2_1"]\n')
+    )
 
-    assert config.visible_backends == ("qwen21",)
+    assert config.visible_backends == ("qwen_image_2_1",)
 
 
 def test_a_flag_offers_exactly_what_it_names(tmp_path):
     path = write(tmp_path, SETTINGS)
 
     assert load_config(path, visible_video=()).visible_video_backends == ()
-    assert load_config(path, visible=("qwen21_turbo",)).visible_backends == ("qwen21", "qwen21_turbo")
+    assert load_config(path, visible=("qwen_image_2_1_turbo",)).visible_backends == (
+        "qwen_image_2_1",
+        "qwen_image_2_1_turbo",
+    )
 
 
 def test_the_queue_byte_budget_loads_from_the_file(tmp_path):
@@ -359,12 +368,12 @@ def test_a_queue_byte_budget_below_zero_or_not_a_whole_number_is_refused(tmp_pat
         load_config(write(tmp_path, SETTINGS + f"\n[queue]\nmax_megabytes = {value}\n"))
 
 
-@pytest.mark.parametrize("value", ['"qwen21_turbo"', '["qwen21", ""]', '["qwen21", 7]', "{}"])
+@pytest.mark.parametrize("value", ['"qwen_image_2_1_turbo"', '["qwen_image_2_1", ""]', '["qwen_image_2_1", 7]', "{}"])
 def test_a_visible_backend_list_that_is_not_a_list_of_model_ids_is_refused(tmp_path, value):
     """A scalar used to become a tuple of letters, and the studio then failed with an
     unknown model instead of naming the line."""
     with pytest.raises(ConfigError, match="array of model ids"):
-        load_config(write(tmp_path, f'default_backend = "qwen21"\nvisible_backends = {value}\n'))
+        load_config(write(tmp_path, f'default_backend = "qwen_image_2_1"\nvisible_backends = {value}\n'))
 
 
 def test_the_read_budget_defaults_to_128_megabytes_and_loads_from_the_file(tmp_path):

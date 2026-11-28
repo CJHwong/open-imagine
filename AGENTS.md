@@ -59,7 +59,7 @@ Run this flow when you add a backend. Also run it when you change one: its capab
 2. **Declare the capabilities** in `gateways/<id>/capabilities.py`.
    - Take the defaults for steps, guidance and size from this model's own recommended settings. Do not copy them from another backend.
    - An edit mode defaults its size to "match", so the output keeps the reference's size.
-   - Put every size on the 16-pixel grid. Keep its named ratio within 1%. Add the new `SIZES` to `test_every_size_keeps_its_named_ratio_on_the_16_pixel_grid` in `tests/l3_interface_adapters/gateways/image/qwen21/test_capabilities.py`.
+   - Put every size on the 16-pixel grid. Keep its named ratio within 1%. Add the new `SIZES` to `test_every_size_keeps_its_named_ratio_on_the_16_pixel_grid` in `tests/l3_interface_adapters/gateways/image/mlx/qwen_image_2_1/test_capabilities.py`.
    - Leave out Looks and templates until step 5 proves them on this model.
 3. **Measure the cost.** With the GPU free, measure the seconds per step for each mode at three sizes: about 0.25, 0.6 and 1 MP. For an edit, measure with 1 reference and with the maximum. Fit `step_cost`, `exponent` and `overhead` for the `Estimate`. Put the measured table in a comment next to it, with the machine and the quantization.
 4. **Spike before you build an engine feature**, such as real batching. Measure it on the real engine first, and build it only if it wins. Write the result in the README section "Why it looks like this", whether it wins or not. For example, a batched flux2 run was 2 to 8% slower per image, so a batch stays a chain of single runs.
@@ -67,7 +67,7 @@ Run this flow when you add a backend. Also run it when you change one: its capab
    - Use one seed, 768 x 768, 20 steps and the model's own guidance. Put each image next to the bare prompt.
    - Take two or three options per Look row, the ones most likely to behave differently on this model. Take each template with its first fill-in.
    - Make one contact sheet per row, and look at every image.
-   - Keep only the options that visibly work. Pick them with `pick_looks` in the backend's capabilities, and write the verdicts in that model's `gateways/<workspace>/<id>/PROMPT_EVALUATION.md` and link it from `gateways/PROMPTS.md`.
+   - Keep only the options that visibly work. Pick them with `pick_looks` in the backend's capabilities, and write the verdicts in that model's `gateways/<workspace>/<platform>/<model>/PROMPT_EVALUATION.md` and link it from `gateways/PROMPTS.md`.
    - Test an avoid part against a neutral negative at the same guidance, such as "low quality". Do not use a blank negative as the control: on qwen21, a blank negative turns true CFG off, so the two images differ in more than the avoid text. Keep an avoid part only if it wins on more than one seed, because it doubles the time of each image.
    - Before a full run, tell the user the image count and the time, and wait for approval.
 6. **Wire it in.** Follow "Add a backend" in ARCHITECTURE.md. Add the package to the `backends-independent` contract in `.importlinter`. Then prove that the contract can fail: add one import across adapters, see `lint-imports` fail, and remove the import.

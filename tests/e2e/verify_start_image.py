@@ -19,11 +19,10 @@ def check(name, passed, detail=""):
         failures.append(name)
 
 
-def choose_model(page, name, runtime, backend):
-    """A model offered on two engines has two entries of one name; the description says which."""
+def choose_model(page, name, backend):
+    """A host offers one build of a model, so its name is enough to pick it."""
     page.locator("#backend-toggle").click()
-    entry = page.get_by_role("menuitemradio", name=name, exact=True)
-    entry.filter(has_text=f"Runs on {runtime}.").click()
+    page.get_by_role("menuitemradio", name=name, exact=True).click()
     page.wait_for_function(f"STUDIO.backend.id === '{backend}'", timeout=15000)
 
 
@@ -51,7 +50,7 @@ with sync_playwright() as playwright:
     page.wait_for_function("typeof STUDIO === 'object'", timeout=15000)
     field = page.locator("#reference-field")
 
-    choose_model(page, "MiniMax H3-Image", "MLX", "minimax_h3_image")
+    choose_model(page, "MiniMax H3-Image", "minimax_h3_image")
     choose_mode(page, "generate")
     check("a Generate that takes no picture hides the field", field.is_hidden())
 
@@ -66,14 +65,13 @@ with sync_playwright() as playwright:
     choose_mode(page, "edit")
     check("Edit on the same model shows the field", field.is_visible())
 
-    for runtime, backend in (("MLX", "qwen21_turbo"), ("CUDA", "qwen21_turbo_cuda")):
-        choose_model(page, "Qwen-Image-2.1-Turbo", runtime, backend)
-        choose_mode(page, "generate")
-        check(f"Turbo on {runtime} offers a starting picture in Generate", field.is_visible())
-        if not page.evaluate("references.length"):
-            paste(page)
-        page.wait_for_function("references.length === 1", timeout=5000)
-        check(f"Turbo on {runtime} offers its strength once a picture is in", page.locator("#strength").is_visible())
+    choose_model(page, "Qwen-Image-2.1-Turbo", "qwen_image_2_1_turbo")
+    choose_mode(page, "generate")
+    check("Turbo offers a starting picture in Generate", field.is_visible())
+    if not page.evaluate("references.length"):
+        paste(page)
+    page.wait_for_function("references.length === 1", timeout=5000)
+    check("Turbo offers its strength once a picture is in", page.locator("#strength").is_visible())
     browser.close()
 
 print("FAILURES:", failures)

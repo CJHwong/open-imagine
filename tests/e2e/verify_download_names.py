@@ -94,7 +94,7 @@ with sync_playwright() as tool:
       await stopped;
       stream.getTracks().forEach(track => track.stop());
       await document.getElementById('video-studio').addGeneratedClip(new Blob(chunks, {type:'video/webm'}), {
-        prompt:'A blue kite above the sea.', backend:'ltx25_mlx', modelName:'LTX-2.5',
+        prompt:'A blue kite above the sea.', backend:'ltx_2_5', modelName:'LTX-2.5',
         width:96, height:64, numFrames:12, frameRate:12, duration:1, seed:7,
       });
     }"""

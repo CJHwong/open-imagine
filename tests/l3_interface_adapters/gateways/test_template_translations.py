@@ -13,7 +13,7 @@ from studio.l3_interface_adapters.gateways.template_translations import translat
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import VIDEO_TEMPLATES
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import DESIGN_TEMPLATES
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import EDIT_TEMPLATES as VOICE_EDIT
-from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import TEMPLATES as DELIVERY
+from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import TEMPLATES as DELIVERY
 
 
 @pytest.mark.parametrize(
