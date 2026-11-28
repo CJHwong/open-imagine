@@ -1,5 +1,6 @@
 """The single explicit list of supported built-in integrations."""
 
+import sys
 from functools import partial
 
 from studio.l3_interface_adapters.gateways.image.flux2.construction import PROVIDER as flux2_provider
@@ -38,6 +39,9 @@ from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.construction im
 )
 from studio.l3_interface_adapters.gateways.voice.auk.construction import PROVIDER as auk_provider
 from studio.l3_interface_adapters.gateways.voice.auk_flash.construction import PROVIDER as auk_flash_provider
+from studio.l3_interface_adapters.gateways.voice.auk_flash_cuda.construction import (
+    PROVIDER as auk_flash_cuda_provider,
+)
 from studio.l3_interface_adapters.gateways.voice.drama3.construction import PROVIDER as drama3_provider
 from studio.l3_interface_adapters.gateways.voice.drama3_cuda.construction import PROVIDER as drama3_cuda_provider
 
@@ -59,6 +63,7 @@ BUILTIN_PROVIDERS = (
     minimax_h3_cuda_provider,
     minimax_h3_flash_cuda_provider,
     auk_flash_provider,
+    auk_flash_cuda_provider,
     auk_provider,
     drama3_provider,
     drama3_cuda_provider,
@@ -76,14 +81,28 @@ def backend_factories(kind, execute_process):
     }
 
 
+SPARK_TOTAL_MEMORY_GIB = 127_598_480 * 1024 / 1024**3
+"""The DGX Spark's MemTotal, the host its CUDA estimates were measured on. A Linux host with
+another total keeps no calibrated estimate."""
+
+
+def _estimator_map(config, *, cuda: bool):
+    return {
+        (provider.kind, provider.backend_id): provider.estimator(config)
+        for provider in BUILTIN_PROVIDERS
+        if provider.estimator is not None and (provider.engine == "cuda") is cuda
+    }
+
+
 def build_memory_estimates(config):
-    return CatalogMemoryEstimateGateway(
-        {
-            (provider.kind, provider.backend_id): provider.estimator(config)
-            for provider in BUILTIN_PROVIDERS
-            if provider.estimator is not None
-        }
-    )
+    if sys.platform == "linux":
+        return CatalogMemoryEstimateGateway(
+            _estimator_map(config, cuda=True),
+            platform="linux",
+            total_memory_gib=SPARK_TOTAL_MEMORY_GIB,
+            tolerance_gib=0.5,
+        )
+    return CatalogMemoryEstimateGateway(_estimator_map(config, cuda=False))
 
 
 def provider_for(kind, name):

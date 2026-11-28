@@ -10,6 +10,7 @@ from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConf
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.ltx25_cuda.ltx25_cuda_backend_gateway import Ltx25CudaBackendGateway
+from studio.l3_interface_adapters.gateways.video.ltx25_cuda.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.ltx25_cuda.rewriter import Ltx25CudaRewriter, RewrittenPrompts
 from studio.l3_interface_adapters.gateways.video.ltx25_cuda.storage_assets import storage_assets
 
@@ -62,14 +63,20 @@ def build_rewriter(config: ModelConfigurationGateway, backend_id: str, *, servic
     return Ltx25CudaRewriter(shared.child, shared.rewritten)
 
 
+def memory_estimator(config):
+    return estimate_peak_gib
+
+
 PROVIDER = ModelProvider(
     "ltx25_cuda",
     "video",
     ltx25_cuda_backend,
+    estimator=memory_estimator,
     engine="cuda",
     rewriter=build_rewriter,
     storage_assets=storage_assets,
     storage_name="LTX-2.5",
-    # 80.3 GB of module weights, measured on the DGX Spark, 2026-11-15.
-    resident_gib=80.0,
+    # 78.6 GiB of machine memory while loaded and idle, measured on the DGX Spark,
+    # 2026-11-28. The module weights are 80.3 GB on disk.
+    resident_gib=78.6,
 )

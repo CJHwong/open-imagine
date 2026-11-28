@@ -194,3 +194,38 @@ def test_a_bundle_holds_the_declared_downloads_and_what_a_prepare_builds():
     bundles = model_bundles(providers, Config({}), {"a", "plugin"})
 
     assert bundles == {"a": (*weights, *pack), "plugin": ()}
+
+
+def test_a_snapshot_link_to_a_removed_blob_makes_the_model_missing(tmp_path):
+    cache = tmp_path / "hub"
+    hub_repo(cache, "me/model", 5)
+    (cache / "models--me--model" / "blobs" / "abc").unlink()
+    bundles = {"a": (ModelAsset("Weights", "me/model", source="hub"),)}
+
+    assert gateway(tmp_path, bundles).readiness("a") == ModelReadiness("a", MISSING, 0, ("Weights",))
+
+
+def test_a_snapshot_with_no_files_is_missing(tmp_path):
+    repository = tmp_path / "hub" / "models--me--model"
+    (repository / "blobs").mkdir(parents=True)
+    (repository / "snapshots" / "rev").mkdir(parents=True)
+    bundles = {"a": (ModelAsset("Weights", "me/model", source="hub"),)}
+
+    assert gateway(tmp_path, bundles).readiness("a").missing == ("Weights",)
+
+
+def test_a_required_pattern_and_a_pinned_revision_are_checked(tmp_path):
+    hub_repo(tmp_path / "hub", "me/model", 5)
+    snapshot = tmp_path / "hub" / "models--me--model" / "snapshots" / "rev"
+    (snapshot / "transformer").mkdir()
+    (snapshot / "transformer" / "model.safetensors").write_text("")
+    complete = ModelAsset("Weights", "me/model", source="hub", required=("transformer/*.safetensors",), revision="rev")
+    assert gateway(tmp_path, {"a": (complete,)}).readiness("a").ready
+
+    missing = ModelAsset("Weights", "me/model", source="hub", required=("encoder/*.safetensors",), revision="rev")
+    assert gateway(tmp_path, {"a": (missing,)}).readiness("a").missing == ("Weights",)
+
+    other_revision = ModelAsset(
+        "Weights", "me/model", source="hub", required=("transformer/*.safetensors",), revision="other"
+    )
+    assert gateway(tmp_path, {"a": (other_revision,)}).readiness("a").missing == ("Weights",)

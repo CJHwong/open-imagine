@@ -7,12 +7,18 @@
 # `uv` must be on the server's PATH. [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine)
 # covers the memory each model needs and the packs a prepare builds.
 
+# Image offers Qwen Turbo only. H3-Image stays optional; add minimax_h3_image_cuda to
+# visible_backends to offer it again.
 default_backend = "qwen21_turbo_cuda"
-visible_backends = ["qwen21_turbo_cuda", "minimax_h3_image_cuda"]
+visible_backends = ["qwen21_turbo_cuda"]
+# Video offers LTX-2.5 and H3 Flash. Base H3 stays optional, and its section stays because
+# Flash reads the encoder and the VAEs it names.
 default_video_backend = "ltx25_cuda"
-visible_video_backends = ["ltx25_cuda", "minimax_h3_cuda", "minimax_h3_flash_cuda"]
+visible_video_backends = ["ltx25_cuda", "minimax_h3_flash_cuda"]
 default_voice_backend = "drama3_cuda"
-visible_voice_backends = ["drama3_cuda"]
+# Drama-3 stays the default. AuK Flash offers four-step voice design, cloning and recording
+# edits; its first prepare downloads about 18 GB.
+visible_voice_backends = ["drama3_cuda", "auk_flash_cuda"]
 default_music_backend = "yue2_cuda"
 visible_music_backends = ["yue2_cuda", "yue2_cuda_nvfp4"]
 
@@ -62,6 +68,7 @@ quantize = "nvfp4"
 # an audio track through the reference workflow. The encoder and both transformers land in
 # NVFP4 from the bf16 release: 1.9 to 2.3 times as fast as FP8 per step, 56.3 GiB held against
 # 93.6 with both in FP8. The first start downloads 196 GiB.
+# Base H3 is not offered by default. H3 Flash reads the encoder and the VAEs this section names.
 [minimax_h3_cuda]
 model = "MiniMaxAI/MiniMax-H3"
 # HyperFlow H3 Flash (minimax_h3_flash_cuda) reads the encoder and the VAEs of this model and

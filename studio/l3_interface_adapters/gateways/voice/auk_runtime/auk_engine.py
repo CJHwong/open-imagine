@@ -24,6 +24,7 @@ import numpy as np
 import soundfile
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l1_entities.voice_capabilities import Capabilities
 from studio.l1_entities.voice_job import SpeechJob, SpeechResult
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
@@ -62,9 +63,9 @@ def _join(clips: list[bytes]) -> tuple[bytes, float, int]:
 
 
 class AukEngine:
-    def __init__(self, child: StdioChild, variant: str):
+    def __init__(self, child: StdioChild, variant: str, capabilities: Capabilities | None = None):
         self._child = child
-        self._capabilities = auk_capabilities(variant)
+        self._capabilities = capabilities or auk_capabilities(variant)
         self._voice_samples: dict[tuple[str, bool, bool], bytes] | None = None
 
     def capabilities(self):

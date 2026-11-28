@@ -376,6 +376,10 @@ The current CUDA LTX backend rejects Fast mode. The CUDA YuE2 backend rejects ly
 | generate, 1024 × 1024, 8 steps, bf16 | 3.81 | 2.18 | 12.0 | Decoded | 1 |
 | generate, 1328 × 1328, 8 steps, bf16, decoded 1312 × 1312 | 5.76 | 2.20 | 20.0 | Decoded | 1 |
 
+The free drops in this table came from one studio's case order, so a later case can reuse a
+retained pool from an earlier one. The fresh-studio peaks that admission uses are under
+[Memory estimates for admission](#memory-estimates-for-admission).
+
 #### MiniMax H3-Image CUDA (`minimax_h3_image_cuda`)
 
 The native-size study uses seed 7, six steps, and a resident child. The 1024-square generate and edit rows are medians of three runs; other rows use one request.
@@ -595,6 +599,34 @@ These requests use a verified public 20-second reference. The repeat uses the sa
 | transcribe first | 27.144 | 26.81980 | 5.809 | 13.10 |
 | transcribe repeat | 1.068 | 0.07597 | -0.036 | 9.76 |
 | cover | 72.229 | 71.25909 | 6.615 | 9.86 |
+
+### Memory estimates for admission
+
+The CUDA figures that admission uses were measured on 2026-11-28 on this machine, through the
+studio API, one job at a time, with a fresh studio for each backend. Free memory is MemAvailable,
+sampled five times a second from before the submit to the terminal status. A cold row includes
+the model load; a warm row is the peak above the idle model, read from the baseline before the
+load. Each estimate is the highest measured peak for its workflow, rounded up. A load spike and
+a warm transient do not overlap, so each is charged alone. LTX-2.5 moves on a straight line in
+latent tokens and the two H3 backends on a straight line in packed rows, and each line continues
+past its largest measured clip.
+
+| Backend | Cold peak (GiB) | Largest warm transient (GiB) | Footprint (GiB) | Estimate (GiB) |
+| --- | ---: | ---: | ---: | --- |
+| Qwen Turbo CUDA bf16 | 37.01 | 38.71, 10 references | 34.0 | 44.9 small, 52.3 above 1.2 MP; 69.2 edit, 74.3 above 4 references, 98.8 above 4 at 1344 |
+| LTX-2.5 CUDA | 82.46 | 15.31, 1920 by 1088 | 78.6 | 84 to 97 on the token line |
+| H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
+| Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
+| Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
+| AuK Flash CUDA | 30.29 | 0.26, 12 s design | 30.3 | 31 + 0.02 per second |
+| YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 12.8 | 22 + small input terms |
+| YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 6.0 | 12 + small input terms |
+
+The footprints are the whole-machine idle each model held after its first run. The AuK Flash
+engine probe allocates 21.4 GiB of device memory; the machine figure here is 30.3 GiB. The
+admission estimate keeps the whole-machine peak, so a run whose model is loaded pays the
+transient only. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
+took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
 
 ### H3-Image pack setup
 
@@ -827,6 +859,26 @@ On Spark, six 1 MP requests per noise method had median request times of 41.20 s
 Three 4 MP controls took 55.29 s median. The study used three prompts and seeds 7 and 731.
 NumPy noise changes the output. This small visual sample does not establish equal image quality.
 The gateway now uses the selected size, by user choice. See the [H3 image notes](../../studio/l3_interface_adapters/gateways/image/minimax_h3_image_cuda/README.md) for the test.
+
+### AuK Flash CUDA
+
+Measured on the DGX Spark on 2026-11-28 through the Studio API, with the child resident and
+seed 7. Each row is one request; the three ran back to back. The first design of the process,
+before the child was warm, took 16.7 s including its load. The outputs were PCM16 mono at
+24 kHz and passed a non-silent check.
+
+| Request | Audio length | Request time | Steps |
+| --- | ---: | ---: | ---: |
+| design, 4 s | 4.00 s | 3.3 s | 8 |
+| clone, 4 s reference, 3 s | 3.00 s | 1.4 s | 4 |
+| edit, 4 s reference, 3 s | 3.00 s | 1.3 s | 4 |
+
+Design runs a voice sample and then one clone call, so it reports eight steps: four for each
+call. With the weights cached, the load took 9.8 s. An engine probe of the same weights
+allocated 21.4 GiB after the load and peaked at 25.3 GiB during a 4 s clip; the API requests
+did not sample it. A cold studio on 2026-11-28 moved MemAvailable by 30.29 GiB for the same 4 s
+design, which is the whole-machine footprint that admission uses. The weights on disk are
+about 18 GB.
 
 ### Drama-3 stage profile
 

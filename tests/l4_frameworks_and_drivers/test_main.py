@@ -400,10 +400,10 @@ def test_each_model_has_its_own_gateway_class_under_its_media_family():
     # One gateway class serves one model package. A model that ships two builds, such as the
     # bf16 and NVFP4 entries of a CUDA backend, shares its class with its own other entry.
     assert all(len(owners) == 1 for owners in packages.values())
-    # Twenty entries over nineteen classes: HyperFlow H3 Flash on CUDA is the one second build,
+    # Twenty-one entries over twenty classes: HyperFlow H3 Flash on CUDA is the one second build,
     # on the class and the child of base H3 on CUDA, with its own form and schedule.
-    assert entries == 20
-    assert len(packages) == 19
+    assert entries == 21
+    assert len(packages) == 20
 
 
 LORA_TABLE = '[[{id}.loras]]\nid = "example_warm"\nlabel = "Warm"\npath = "warm.safetensors"\n{modes}'
@@ -1015,15 +1015,19 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
 
 
 def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp_path):
+    from studio.l3_interface_adapters.gateways.image.qwen21_cuda.storage_assets import storage_assets_for
     from studio.l4_frameworks_and_drivers import main
 
     monkeypatch.setattr(main, "hub_cache", lambda: tmp_path)
     config = load_config(Path(__file__).resolve().parents[2] / "studio.cuda.toml")
 
     assert main.model_readiness(config).readiness("qwen21_turbo_cuda").missing == ("Weights",)
-    snapshot = tmp_path / "models--Qwen--Qwen-Image-2.1-Turbo" / "snapshots" / "rev"
-    snapshot.mkdir(parents=True)
-    (snapshot / "config.json").write_text("{}")
+    asset = storage_assets_for("qwen21_turbo_cuda")(config)[0]
+    snapshot = tmp_path / f"models--{asset.location.replace('/', '--')}" / "snapshots" / "rev"
+    for pattern in asset.required:
+        target = snapshot / pattern.replace("*", "model")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("{}")
     assert main.model_readiness(config).readiness("qwen21_turbo_cuda").ready
 
 

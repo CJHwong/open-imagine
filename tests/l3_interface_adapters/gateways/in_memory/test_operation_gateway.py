@@ -832,3 +832,28 @@ def test_private_results_are_bounded_by_the_disk_budget(tmp_path):
         operations.result(ids[0], key)
     assert operations.result(ids[-1], key).wav
     operations.close()
+
+
+def test_a_queued_reservation_that_starts_at_once_waits_for_its_admission_check():
+    operations = Operations()
+
+    operation = operations.begin({"kind": "video"}, queued=True)
+
+    assert operation["status"] == "running"
+    assert operation["pending_admission"] is True
+
+
+def test_a_direct_reservation_keeps_the_check_the_caller_already_made():
+    operations = Operations()
+
+    operation = operations.begin({"kind": "video"})
+
+    assert "pending_admission" not in operation
+
+
+def test_a_prepare_never_waits_for_a_media_admission_check():
+    operations = Operations()
+
+    operation = operations.begin({"kind": "prepare"}, queued=True)
+
+    assert "pending_admission" not in operation

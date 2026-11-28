@@ -37,7 +37,7 @@ from studio.l3_interface_adapters.gateways.video.shared.capabilities import (
     ltx23_mlx_capabilities,
     ltx25_mlx_capabilities,
 )
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities, auk_cuda_capabilities
 from studio.l3_interface_adapters.gateways.voice.drama3.capabilities import drama_capabilities
 from studio.l3_interface_adapters.gateways.voice.drama3_cuda.capabilities import drama_cuda_capabilities
 
@@ -75,6 +75,7 @@ def all_capabilities():
         drama_capabilities(),
         auk_capabilities("base"),
         auk_capabilities("flash"),
+        auk_cuda_capabilities(),
         yue2_capabilities(),
         qwen21_cuda_capabilities("bf16"),
         minimax_h3_image_cuda_capabilities(),

@@ -159,21 +159,22 @@ See [Music setup](../how-to/music.md) for the default download recipe and input 
 frees the loaded model. `boundary` keeps loaded models and frees the oldest first, and only
 when the next one would take the total past `boundary_percent` of physical memory. It needs
 a declared `resident_gib` per backend, and a model without one is never kept. The NVIDIA
-backends declare theirs, measured on the DGX Spark on 2026-11-15: Qwen Turbo 41,
-MiniMax H3-Image 55, LTX-2.5 80, Drama-3 40, YuE2 10. Qwen Turbo is measured at its shipped
-bf16 build and needs 36 at nvfp4. H3's figure is for its fp8 default; its nvfp4 path peaks
-near 105 GiB and should not share the pool.
+backends declare theirs, measured on the DGX Spark: Qwen Turbo 34, MiniMax H3-Image 55,
+LTX-2.5 78.6, base MiniMax H3 62.3, H3 Flash 43.8, Drama-3 45.2, AuK Flash 30.3, YuE2 12.8 and
+6.0 at nvfp4. Qwen Turbo is measured at its shipped
+bf16 build and needs 36 at nvfp4. H3-Image's figure is for its fp8 default; its nvfp4 path
+peaks near 105 GiB and should not share the pool.
 
 The Settings menu's Generation section applies to every workspace and API caller.
 “Check memory before generation” is off by default. When off, Studio skips all
 memory admission checks, including checks against known estimates.
 Turn it on to require a measured estimate and enough available memory.
 An unmeasured setup returns 503 with instructions for changing the setting.
-When enabled, admission checks the model peak plus the macOS reserve.
+When enabled, admission checks the model peak plus the operating system reserve.
 When the model is loaded already, the check subtracts its declared `resident_gib` from
 the peak, so a second run does not pay for the weights twice.
-The current measurements apply to a 64 GiB Mac; other hosts have no calibrated
-estimate. Smaller output alone
+The current measurements apply to a 64 GiB Mac and a DGX Spark with 121.7 GiB. Another host
+has no calibrated estimate, because a wrong figure is worse than none. A smaller output
 does not create an estimate for an unmeasured workflow.
 
 Changes take effect on the next admission check and do not stop a running operation.

@@ -338,7 +338,9 @@ prompt rewriter.
 disk, and it grows while a prepare downloads. The server knows no total before the download.
 A `preparing` model carries the `operation` id of its prepare. A model is ready when every
 file it declares is on disk, however it got there: no prepare is needed for files that are
-already in place. For MiniMax H3-Image and YuE2 NVFP4 on CUDA that includes the pack, a
+already in place. A cached hub snapshot with a link to a removed file, or one that lacks a
+file the provider declares, reads `missing`. For MiniMax H3-Image and YuE2 NVFP4 on CUDA that
+includes the pack, a
 directory with a `pack.json`, and the pack must also hold what its engine declares: the
 format, the model, the quantizer and its recipe, the hub revision in `refs/main`, and the exact
 package versions the engine's script installs. A pack that differs reads `missing`, with a
@@ -739,6 +741,12 @@ One batch uses one model. A request cannot switch models between its items.
 A model switch returns `409` while an operation is active.
 The first AuK run downloads about 1.75 GB beyond the shared Flash files, if those files are cached.
 
+AuK Flash on CUDA (`auk_flash_cuda`) takes the same modes, fields and templates on an NVIDIA
+GPU. Its first run downloads about 18 GB: `tencent/AuK-Flash` and the `Qwen/Qwen2.5-Omni-3B`
+encoder at pinned revisions. It returns 24 kHz mono, takes four steps with guidance off, holds
+about 21.5 GiB of device memory, and a 4 s run moves the machine by about 30.3 GiB. Choose it
+by name; Drama-3 stays the default.
+
 
 ## Drama-3 speech
 
@@ -780,7 +788,7 @@ Each endpoint description now explains when to choose it, required discovery, ho
 
 Choose backend explicitly, then use only its discovered modes and parameters.
 
-| Contract | Drama-3 (drama3) | AuK (auk_base) / AuK Flash (auk) |
+| Contract | Drama-3 (drama3) | AuK (auk_base) / AuK Flash (auk, auk_flash_cuda) |
 |---|---|---|
 | Modes / default | generate, clone / generate | design, clone, edit / design |
 | No-reference speech | text with optional inline direction | text plus voice or a Design template |

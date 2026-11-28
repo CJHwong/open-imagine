@@ -13,13 +13,15 @@ class CatalogMemoryEstimateGateway(MemoryEstimateGateway):
         *,
         platform: str = "darwin",
         total_memory_gib: float = 64.0,
+        tolerance_gib: float = 0.0,
     ):
         self._estimators = dict(estimators)
         self._platform = platform
         self._total_memory_gib = total_memory_gib
+        self._tolerance_gib = tolerance_gib
 
     def estimate(self, payload: Mapping[str, object], total_memory_gib: float) -> float | None:
-        if sys.platform != self._platform or total_memory_gib != self._total_memory_gib:
+        if sys.platform != self._platform or abs(total_memory_gib - self._total_memory_gib) > self._tolerance_gib:
             return None
         items = payload.get("items")
         if not isinstance(items, list):

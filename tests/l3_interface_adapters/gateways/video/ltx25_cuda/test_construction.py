@@ -65,3 +65,9 @@ def test_without_a_studio_each_build_gets_its_own_child(monkeypatch):
     assert PROVIDER.rewriter is not None
     rewriter = PROVIDER.rewriter(Config({}), "ltx25_cuda")
     assert rewriter._child is not ltx25_cuda_backend(Config({}))._child
+
+
+def test_the_provider_declares_the_memory_estimator():
+    estimator = PROVIDER.estimator
+    assert estimator is not None
+    assert estimator(Config({}))({"mode": "generate", "width": 384, "height": 384, "num_frames": 25}) == 84.0

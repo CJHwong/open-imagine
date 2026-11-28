@@ -31,3 +31,20 @@ def test_unmeasured_models_do_not_call_an_unrelated_estimator(monkeypatch):
     catalog = CatalogMemoryEstimateGateway({("image", "other"): estimator})
     assert catalog.estimate({"kind": "image", "backend": "unmeasured"}, 64) is None
     estimator.assert_not_called()
+
+
+def test_a_calibrated_host_tolerates_a_small_total_memory_difference(monkeypatch):
+    monkeypatch.setattr(
+        "studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway.sys.platform", "linux"
+    )
+    catalog = CatalogMemoryEstimateGateway(
+        {("image", "spark_model"): Mock(return_value=10.0)},
+        platform="linux",
+        total_memory_gib=121.687,
+        tolerance_gib=0.5,
+    )
+    request = {"kind": "image", "backend": "spark_model", "mode": "generate"}
+
+    assert catalog.estimate(request, 121.4) == 10.0
+    assert catalog.estimate(request, 121.0) is None
+    assert catalog.estimate(request, 64.0) is None

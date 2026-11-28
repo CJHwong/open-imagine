@@ -7,6 +7,7 @@ own estimate and its own memory figure.
 
 import os
 import shutil
+from functools import partial
 from pathlib import Path
 
 from studio.l1_entities.model_asset import ModelAsset
@@ -14,6 +15,7 @@ from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.music.yue2_cuda import yue2_pack_spec
+from studio.l3_interface_adapters.gateways.music.yue2_cuda.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.music.yue2_cuda.storage_assets import storage_assets_for
 from studio.l3_interface_adapters.gateways.music.yue2_cuda.yue2_cuda_backend_gateway import Yue2CudaBackendGateway
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
@@ -23,12 +25,11 @@ DEFAULT_PACK_DIR = "~/.cache/open-imagine/yue2-nvfp4"
 """Where `quantize = "nvfp4"` keeps the packed weights it builds on first use."""
 
 # backend id -> (name in the picker, the build this entry runs, its resident memory in GiB).
-# bf16 is 18.1 GiB because it holds the weights as they ship; nvfp4 is 9.1 because the pack
-# quarters the lyrics stages. Both from the measured first run of each build, DGX Spark,
-# 2026-11-15.
+# bf16 is 12.8 GiB of machine memory while loaded and idle; nvfp4 is 6.0 because the pack
+# quarters the lyrics stages. Both measured on the DGX Spark, 2026-11-28.
 BUILDS = {
-    "yue2_cuda": ("YuE2", "bf16", 18.1),
-    "yue2_cuda_nvfp4": ("YuE2 NVFP4", "nvfp4", 9.1),
+    "yue2_cuda": ("YuE2", "bf16", 12.8),
+    "yue2_cuda_nvfp4": ("YuE2 NVFP4", "nvfp4", 6.0),
 }
 
 QUANTIZERS = {"bf16", "fp8", "nvfp4"}
@@ -96,10 +97,19 @@ def pack_assets_for(backend_id: str):
     return assets
 
 
+def memory_estimator(backend_id: str, default_quantize: str):
+    def estimator(config):
+        quantize = str(config.backend(backend_id).get("quantize", default_quantize))
+        return partial(estimate_peak_gib, quantize=quantize)
+
+    return estimator
+
+
 PROVIDER = ModelProvider(
     "yue2_cuda",
     "music",
     backend_factory("yue2_cuda"),
+    estimator=memory_estimator("yue2_cuda", "bf16"),
     engine="cuda",
     storage_assets=storage_assets_for("yue2_cuda"),
     ready_assets=pack_assets_for("yue2_cuda"),
@@ -111,6 +121,7 @@ NVFP4_PROVIDER = ModelProvider(
     "yue2_cuda_nvfp4",
     "music",
     backend_factory("yue2_cuda_nvfp4"),
+    estimator=memory_estimator("yue2_cuda_nvfp4", "nvfp4"),
     engine="cuda",
     # The same checkpoint as the bf16 entry, which every load still reads for the layers the
     # pack does not carry, plus the pack a prepare builds. On disk this build is the larger one.

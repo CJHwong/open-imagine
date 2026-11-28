@@ -2097,3 +2097,18 @@ def test_an_out_of_date_run_in_a_studio_with_no_readiness_only_fails():
 
     with pytest.raises(ModelOutOfDate):
         api.image_run({"prompt": "pear"}, "generate")
+
+
+def test_a_queued_reservation_that_starts_at_once_checks_headroom(monkeypatch):
+    video = FakeVideo()
+    monkeypatch.setattr(video, "plan", lambda form: None)
+    api = api_for(FakeController(), video=video)
+    operation = api.reserve({"kind": "video", "backend": "video-fake", "prompt": "clip"}, queued=True)
+    assert operation["status"] == "running"
+    calls = []
+    api._resource_admission = lambda payload: calls.append(dict(payload))
+
+    api.execute_operation(operation, {"kind": "video", "backend": "video-fake", "prompt": "clip"})
+
+    assert calls and calls[0]["kind"] == "video" and calls[0]["mode"] == "generate"
+    assert api.operation(operation["id"])["status"] == "succeeded"

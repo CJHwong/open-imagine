@@ -9,6 +9,10 @@ from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConf
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.capabilities import FLASH_CAPABILITIES
+from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.flash_memory_estimate import estimate_peak_gib
+from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.memory_estimate import (
+    estimate_peak_gib as base_estimate_peak_gib,
+)
 from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
     flash_schedule,
@@ -49,26 +53,37 @@ def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
     return MinimaxH3CudaBackendGateway(StdioChild(command), FLASH_CAPABILITIES, flash_schedule)
 
 
+def base_memory_estimator(config):
+    return base_estimate_peak_gib
+
+
 PROVIDER = ModelProvider(
     "minimax_h3_cuda",
     "video",
     minimax_h3_cuda_backend,
+    estimator=base_memory_estimator,
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="MiniMax H3",
-    # A studio idle with the model loaded had 62 GiB less free memory than before its first
-    # clip, on the DGX Spark on 2026-11-20. The weights alone are 56.3 GiB.
-    resident_gib=62.0,
+    # A studio idle with both transformers loaded had 62.3 GiB less free memory than before its
+    # first clip, on the DGX Spark on 2026-11-28. The weights alone are 56.3 GiB.
+    resident_gib=62.3,
 )
 
-# A studio idle with Flash loaded had 43.1 GiB less available memory than before its first clip,
-# on the DGX Spark on 2026-11-24. It drops 19 GiB against base H3: the transformers are half the size.
-FLASH_RESIDENT_GIB = 43.1
+# A studio idle with Flash loaded had 43.8 GiB less available memory than before its first clip,
+# on the DGX Spark on 2026-11-28. It drops 18 GiB against base H3: the transformers are half the size.
+FLASH_RESIDENT_GIB = 43.8
+
+
+def flash_memory_estimator(config):
+    return estimate_peak_gib
+
 
 FLASH_PROVIDER = ModelProvider(
     "minimax_h3_flash_cuda",
     "video",
     minimax_h3_flash_cuda_backend,
+    estimator=flash_memory_estimator,
     engine="cuda",
     storage_assets=flash_storage_assets,
     storage_name="HyperFlow H3 Flash",

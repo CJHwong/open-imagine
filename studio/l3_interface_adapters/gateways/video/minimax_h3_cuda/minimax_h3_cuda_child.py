@@ -119,18 +119,25 @@ def answer(document: dict) -> None:
     print(json.dumps(document), flush=True)
 
 
+def _has_weights(folder: Path) -> bool:
+    """A folder with its configs but no weight file cannot load. The pinned snapshot on this
+    machine kept such a `transformer` folder, and the pipeline failed later with a None module.
+    """
+    return folder.is_dir() and any(folder.glob("*.safetensors"))
+
+
 def snapshot(
     model: str, revision: str, patterns: tuple[str, ...] = WEIGHTS, needed: tuple[str, ...] = TRANSFORMERS
 ) -> str:
     """The pinned release on this machine, fetched once when it is not there.
 
-    A cached snapshot that holds the `needed` folders is used without asking the Hub, which
-    costs seconds per start.
+    A cached snapshot that holds the `needed` folders and their weight files is used without
+    asking the Hub, which costs seconds per start.
     """
     from huggingface_hub import constants, snapshot_download
 
     cached = Path(constants.HF_HUB_CACHE) / f"models--{model.replace('/', '--')}" / "snapshots" / revision
-    if all((cached / folder).is_dir() for folder in needed):
+    if all(_has_weights(cached / folder) for folder in needed):
         return str(cached)
     local = Path(model).expanduser()
     if local.is_dir():

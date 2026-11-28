@@ -11,6 +11,7 @@ from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.voice.drama3_cuda.drama3_cuda_backend_gateway import (
     Drama3CudaBackendGateway,
 )
+from studio.l3_interface_adapters.gateways.voice.drama3_cuda.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.voice.drama3_cuda.storage_assets import storage_assets
 
 DEFAULT_CHECKPOINT = "fishaudio/drama-3"
@@ -32,13 +33,19 @@ def voice_drama_cuda_backend(config: ModelConfigurationGateway, **_):
     return Drama3CudaBackendGateway(StdioChild(command))
 
 
+def memory_estimator(config):
+    return estimate_peak_gib
+
+
 PROVIDER = ModelProvider(
     "drama3_cuda",
     "voice",
     voice_drama_cuda_backend,
+    estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="Drama-3",
-    # About 40 GB of FP8 weights, measured on the DGX Spark, 2026-11-15.
-    resident_gib=40.0,
+    # 45.2 GiB of machine memory while loaded and idle, measured on the DGX Spark,
+    # 2026-11-28. The FP8 weights are about 40 GiB of that.
+    resident_gib=45.2,
 )

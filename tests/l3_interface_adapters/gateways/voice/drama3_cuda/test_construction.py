@@ -39,3 +39,9 @@ def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
     monkeypatch.delenv("UV", raising=False)
     with pytest.raises(ModelConfigurationError, match="needs uv on PATH"):
         voice_drama_cuda_backend(Config({}))
+
+
+def test_the_provider_declares_the_memory_estimator():
+    estimator = PROVIDER.estimator
+    assert estimator is not None
+    assert estimator(Config({}))({"mode": "generate", "text": "hello"}) == 51.0

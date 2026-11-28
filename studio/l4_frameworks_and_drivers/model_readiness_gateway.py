@@ -62,7 +62,17 @@ class FileModelReadinessGateway(ModelReadinessGateway):
         if asset.source == "hub":
             repository = self._hub_cache / f"models--{asset.location.replace('/', '--')}"
             snapshots = repository / "snapshots"
-            if not snapshots.is_dir() or not any(snapshots.iterdir()):
+            if not snapshots.is_dir():
+                return None
+            candidates = [path for path in snapshots.iterdir() if path.is_dir()]
+            if asset.revision:
+                candidates = [path for path in candidates if path.name == asset.revision]
+            if not candidates:
+                return None
+            # A cached snapshot links each file into the blob store. A link that points
+            # nowhere is a file a cleanup removed, and the engine cannot load the model.
+            complete = [path for path in candidates if _snapshot_has(path, asset.required)]
+            if not complete or not any(_snapshot_files_resolve(path) for path in complete):
                 return None
             return _bytes_under(repository / "blobs")
         path = Path(asset.location).expanduser()
@@ -135,3 +145,24 @@ def _bytes_under(path: Path) -> int:
             if target.is_file():
                 seen.add(target)
     return sum(target.stat().st_size for target in seen)
+
+
+def _snapshot_has(snapshot: Path, required: tuple[str, ...]) -> bool:
+    """Whether a snapshot holds every declared file pattern."""
+    return all(any(snapshot.glob(pattern)) for pattern in required)
+
+
+def _snapshot_files_resolve(snapshot: Path) -> bool:
+    """Whether every file in a cached snapshot is there.
+
+    A hub cache links each snapshot file to a blob. A link that points to a removed blob is
+    a file the engine will fail to open, even though the snapshot directory still exists.
+    """
+    found = False
+    for parent, _, files in os.walk(snapshot):
+        for name in files:
+            found = True
+            path = Path(parent) / name
+            if path.is_symlink() and not path.resolve().is_file():
+                return False
+    return found

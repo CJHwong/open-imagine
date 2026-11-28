@@ -1,0 +1,177 @@
+#!/usr/bin/env -S uv run
+# /// script
+# requires-python = ">=3.10,<3.13"
+# dependencies = [
+#     # the PyTorch build this machine runs; upstream pins torch>=2.7,<2.8
+#     "torch==2.7.1",
+#     "torchaudio==2.7.1",
+#     "torchvision==0.22.1",
+#     "transformers==4.57.6",
+#     "auk @ git+https://github.com/Tencent-Hunyuan/AuK.git@6943a1e967409e8c73139a7a345f2a611cfb3dd6",
+#     "qwen-omni-utils==0.0.9",
+#     "librosa==0.11.0",
+#     "av==17.1.0",
+#     "soundfile==0.13.1",
+#     "soxr==1.1.0",
+#     "omegaconf>=2.3.0",
+#     "safetensors",
+#     "numpy",
+#     "opencc-python-reimplemented==0.1.7",
+# ]
+# [tool.uv]
+# index-strategy = "unsafe-best-match"
+# extra-index-url = ["https://download.pytorch.org/whl/cu128"]
+# ///
+"""The AuK Flash engine on CUDA, resident, answering one JSON call per line on stdin.
+
+    {"instruction": "...", "audio": "<base64 WAV>" | null, "seconds": 12.5 | null,
+     "seed": 7, "convert": true}
+    -> {"wav": "<base64 WAV>", "seconds": 12.4, "sample_rate": 24000, "steps": 4}
+    -> {"error": "..."}
+
+Each DiT call prints `step n/N` on stderr, after `step 0/N` when a job starts.
+`seconds` null regenerates a segment as long as the input. The upstream processor
+reads a clip by path only, so a clip lives in the server's scratch folder
+(SPEECH_GEN_SCRATCH) for one call.
+
+The weights are tencent/AuK-Flash and its Qwen2.5-Omni-3B encoder, at fixed
+revisions. The release locks its own 4-step, CFG-off recipe, so a Flash call takes
+no sampling knobs. The first audio call of a process adds about 7s of warmup.
+
+USAGE:
+    uv run auk_flash_cuda_child.py
+"""
+
+import base64
+import functools
+import io
+import json
+import os
+import sys
+from pathlib import Path
+
+# Xet delivery stalled on the DGX Spark (the setup guide's "Offer the installed models"), so
+# this child uses the plain transfer it was tested with.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
+FLASH_REPO = "tencent/AuK-Flash"
+FLASH_REVISION = "575b92f0895f75180bf2cbd35f2e176c5732b8ed"
+ENCODER_REPO = "Qwen/Qwen2.5-Omni-3B"
+ENCODER_REVISION = "f75b40e3da2003cdd6e1829b1f420ca70797c34e"
+STEPS = 4  # the release's fixed recipe
+
+
+def log(line: str) -> None:
+    print(line, file=sys.stderr, flush=True)
+
+
+class StepCounter:
+    """Count the DiT calls by wrapping the module's forward. Its other methods stay intact."""
+
+    def __init__(self, module, total: int):
+        self.total = total
+        self.done = 0
+        original = module.forward
+
+        def counted(*args, **kwargs):
+            out = original(*args, **kwargs)
+            self.done += 1
+            log(f"step {self.done}/{self.total}")
+            return out
+
+        module.forward = counted
+
+
+def load_engine():
+    from huggingface_hub import snapshot_download
+
+    log(f"fetching {FLASH_REPO} and {ENCODER_REPO}")
+    release = Path(snapshot_download(FLASH_REPO, revision=FLASH_REVISION))
+    encoder = Path(snapshot_download(ENCODER_REPO, revision=ENCODER_REVISION))
+    log("loading")
+    from auk.infer.infer_auk import AukInfer
+
+    engine = AukInfer(
+        config_path=str(release / "config.yaml"),
+        ckpt_path=str(release / "auk_flash.safetensors"),
+        device="cuda",
+        dtype="bf16",
+        qwen_path=str(encoder),
+    )
+    engine.steps = StepCounter(engine.model.transformer, STEPS)
+    return engine
+
+
+@functools.cache
+def tw2s():
+    """Built once: opencc reads its dictionaries on every build, 14.5 s of a 40 s clone."""
+    import opencc
+
+    return opencc.OpenCC("tw2s")
+
+
+def to_simplified(text: str) -> str:
+    """AuK misreads Traditional Chinese. tw2s changes characters, not vocabulary."""
+    return tw2s().convert(text)
+
+
+def answer(engine, job: dict) -> dict:
+    import numpy as np
+    import soundfile
+
+    instruction = to_simplified(job["instruction"]) if job.get("convert") else job["instruction"]
+    path = None
+    if job.get("audio"):
+        path = Path(os.environ["SPEECH_GEN_SCRATCH"]) / "in.wav"
+        path.write_bytes(base64.b64decode(job["audio"]))
+    content = [{"type": "text", "text": instruction}]
+    if path is not None:
+        content.append({"type": "audio", "audio": str(path)})
+    messages = [{"role": "user", "content": content}]
+    engine.steps.done = 0
+    log(f"step 0/{engine.steps.total}")
+    try:
+        audio, rate = engine.generate(
+            messages,
+            audio=str(path) if path is not None else None,
+            gen_seconds=job.get("seconds"),
+            seed=job.get("seed"),
+        )
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
+    samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+    buffer = io.BytesIO()
+    soundfile.write(buffer, samples, rate, format="WAV", subtype="PCM_16")
+    return {
+        "wav": base64.b64encode(buffer.getvalue()).decode("ascii"),
+        "seconds": len(samples) / rate,
+        "sample_rate": rate,
+        "steps": engine.steps.done,
+    }
+
+
+def serve() -> None:
+    """One JSON line in, one out. json.dumps escapes newlines, so a message is one line."""
+    replies, sys.stdout = sys.stdout, sys.stderr  # an engine library may print on stdout
+    engine = load_engine()
+    log("ready")
+    for line in sys.stdin.buffer:
+        if not line.strip():
+            continue
+        job = {}
+        try:
+            job = json.loads(line)
+            reply = answer(engine, job)
+        except Exception as error:  # the server shows it; the engine stays up for the next call
+            reply = {"error": f"{type(error).__name__}: {error}"}
+        reply["request_id"] = job.get("request_id", "")
+        print(json.dumps(reply), file=replies, flush=True)
+
+
+def main():
+    serve()
+
+
+if __name__ == "__main__":
+    main()

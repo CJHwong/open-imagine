@@ -106,3 +106,28 @@ def test_all_mode_estimates_fail_closed_outside_the_calibrated_mac_setup(
     result = estimate_peak_gib(payload, total_memory_gib)
 
     assert result is None
+
+
+def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch):
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB
+
+    monkeypatch.setattr(memory_catalog.sys, "platform", "linux")
+    image = {"kind": "image", "backend": "qwen21_turbo_cuda", "mode": "generate", "size": "512x512"}
+    video = {
+        "kind": "video",
+        "backend": "minimax_h3_cuda",
+        "mode": "generate",
+        "width": 512,
+        "height": 288,
+        "num_frames": 124,
+    }
+
+    assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) == 44.9
+    assert estimate_peak_gib(video, SPARK_TOTAL_MEMORY_GIB) == 71.8
+    assert estimate_peak_gib(image, 64.0) is None
+
+
+def test_the_mac_catalog_does_not_answer_for_a_cuda_backend():
+    payload = {"kind": "image", "backend": "qwen21_turbo_cuda", "mode": "generate", "size": "512x512"}
+
+    assert estimate_peak_gib(payload, 64) is None

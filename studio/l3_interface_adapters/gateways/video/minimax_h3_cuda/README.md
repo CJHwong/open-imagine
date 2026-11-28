@@ -59,7 +59,9 @@ cost is the reference rows, not memory pressure.
 | Two pictures, no track, full 50 steps, through a scratch copy of the child | 992 s |
 | Cancel during a 50-step run | stopped at step 19 within 2 s |
 
-A studio idle with the model loaded had 62 GiB less free memory than before its first clip.
+A studio idle with the model loaded had 62.3 GiB less free memory than before its first clip,
+read on 2026-11-28. A cold run peaked at 70.34 GiB, and the warm 1280 × 704 clip at 72.48 GiB;
+admission charges 71.8 to 74.0 GiB on a line in packed rows.
 The time estimate is fitted on five Fast text runs from 512 × 288 to 1280 × 704, and reads each within 8%.
 A picture adds about 3.78 thousand tokens to each step. Two pictures solved to 3.77 at 512 × 288
 and 3.79 at 1024 × 576, so the cost does not move with the clip: the picture is encoded at its own
@@ -122,7 +124,7 @@ On the DGX Spark, 2026-11-24, through the Studio operations API, seed 7, warm:
 
 A Flash step costs about nine tenths of a base step: attention costs the same, and attention
 dominates at these sizes. The gain is the step count. The first clip of a child takes about 95 s
-more, against about 135 s for base H3, and the loaded model holds 43.1 GiB against 62.
+more, against about 135 s for base H3, and the loaded model holds 43.1 GiB against 62.3.
 
 The clips at 1280 × 704 and at 345 frames kept one coherent subject, as did text and two pictures at
 seeds 7, 8 and 9. The MLX notes warn that a short schedule fails first on long clips; these runs

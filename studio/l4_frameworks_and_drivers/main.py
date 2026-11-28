@@ -114,7 +114,7 @@ PAGE = Path(__file__).with_name("web") / "page.html"
 
 GIB = 1024**3
 # The stub has no GPU and no memory probe. A boundary policy still needs a number, and
-# 64 GiB is the machine every estimator was calibrated on.
+# 64 GiB is the Mac the page is developed on. The estimators still select by host.
 STUB_MEMORY_GIB = 64.0
 
 

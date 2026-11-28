@@ -39,6 +39,7 @@ MiniMax H3 keeps its experimental warning in both languages of the model picker.
 | Voice | **Drama-3 (default)** | `drama3` | Generate and Clone | Eight-bit MLX checkpoint |
 | Voice | AuK | `auk_base` | Design, Clone, Edit | Eight-bit base; 32 steps, guidance 2 |
 | Voice | AuK Flash | `auk` | Design, Clone, Edit | Eight-bit Flash; four steps |
+| Voice | AuK Flash on CUDA | `auk_flash_cuda` | Design, Clone, Edit | bf16 release and its Qwen encoder; four steps with guidance off. First prepare downloads about 18 GB, measured on a DGX Spark |
 
 Capabilities from `GET /api/v1/studio` are the runtime source of truth for supported modes, controls, sizes, templates, and limits.
 [Measured memory and time](measured-memory-and-time.md) gives the peak memory and elapsed time for each measured case.
@@ -86,6 +87,9 @@ API callers trim explicitly with `/api/v1/audio/trim`.
 Drama-3 references normalize to 44.1 kHz; outputs and selected exports preserve native output bandwidth.
 Its internal text chunks are an engine detail. Token exhaustion fails the operation instead of returning incomplete speech.
 AuK Design starts with an empty description or an editable Template.
+On CUDA, `auk_flash_cuda` runs the same three modes from Tencent's PyTorch release: 24 kHz
+output, four steps with guidance off, about 21.5 GiB of device memory while loaded, and a
+30.3 GiB machine peak during a 4 s run.
 
 All three workspaces accept ordered API batches of up to 16 items.
 The engines reuse supported models and conditioning; this does not imply parallel execution or a universal speedup.

@@ -99,7 +99,9 @@ class InMemoryOperationGateway(OperationGateway):
                 "error": None,
                 "result_retained": False,
             }
-            if waiting:
+            if description.get("kind") != "prepare" and (waiting or queued):
+                # A reservation that starts at once still owes the headroom check. The
+                # API reserves every async operation as queued, and the worker runs it.
                 record["pending_admission"] = True
             size = len(json.dumps(record).encode())
             if description.get("owner"):

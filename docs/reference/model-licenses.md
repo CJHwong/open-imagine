@@ -7,6 +7,8 @@ AuK's own code, diffusion weights, and audio decoder use the [MIT license](https
 The bundled Thinker derives from Qwen2.5-Omni-3B and carries the Qwen Research license.
 The [distributed weight card](https://huggingface.co/smcleod/AuK-MLX-8bit) declares the combined license as `mit-plus-qwen-research`.
 The complete Voice stack therefore retains that research license restriction. Do not treat it as entirely MIT-licensed.
+The CUDA build loads `tencent/AuK-Flash` and `Qwen/Qwen2.5-Omni-3B` directly, so the same Qwen
+Research restriction applies to its stack.
 
 Drama-3 weights use the [Fish Audio Community License 1.0](https://huggingface.co/mlx-community/fish-audio-drama-3-8bit/blob/fedc7cc92bab5a180709cbaae6208d10b390bb97/LICENSE). Its community commercial eligibility and hosted-service terms differ from the MLX Audio code license.
 

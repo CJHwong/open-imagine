@@ -2,11 +2,13 @@
 
 import os
 import shutil
+from functools import partial
 from pathlib import Path
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.image.qwen21_cuda.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.image.qwen21_cuda.qwen21_cuda_backend_gateway import (
     Qwen21CudaBackendGateway,
 )
@@ -17,8 +19,9 @@ from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
 QUANTIZERS = {"nvfp4", "bf16"}
 
-# The free-memory drop of a cold 1024 run at bf16, DGX Spark, 2026-11-15.
-RESIDENT_GIB = 41.0
+# A studio idle with the model loaded had 34.0 GiB less free memory than before its first
+# request, on the DGX Spark on 2026-11-28. The model runs at bf16.
+RESIDENT_GIB = 34.0
 
 
 def rewriter_command(models: dict, quantize: str = "bf16") -> list[str]:
@@ -72,10 +75,15 @@ def qwen21_cuda_backend(config: ModelConfigurationGateway, **_):
     return Qwen21CudaBackendGateway(StdioChild(command), badge=quantize)
 
 
+def memory_estimator(config):
+    return partial(estimate_peak_gib, quantize=config.backend("qwen21_turbo_cuda").get("quantize", "bf16"))
+
+
 PROVIDER = ModelProvider(
     "qwen21_turbo_cuda",
     "image",
     qwen21_cuda_backend,
+    estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets_for("qwen21_turbo_cuda"),
     storage_name="Qwen-Image-2.1-Turbo",

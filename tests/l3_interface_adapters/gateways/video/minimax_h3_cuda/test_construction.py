@@ -2,7 +2,11 @@ import pytest
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda import construction
-from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.construction import PROVIDER, minimax_h3_cuda_backend
+from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.construction import (
+    FLASH_PROVIDER,
+    PROVIDER,
+    minimax_h3_cuda_backend,
+)
 from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.storage_assets import (
     DEFAULT_MODEL,
     FLASH_MODEL,
@@ -53,5 +57,36 @@ def test_flash_runs_the_same_child_with_its_flag_and_owns_only_its_transformers(
     assert gateway.capabilities().backend_id == "minimax_h3_flash_cuda"
     provider = construction.FLASH_PROVIDER
     assert (provider.backend_id, provider.kind, provider.engine) == ("minimax_h3_flash_cuda", "video", "cuda")
-    assert provider.storage_name == "HyperFlow H3 Flash" and provider.resident_gib == 43.1
+    assert provider.storage_name == "HyperFlow H3 Flash" and provider.resident_gib == 43.8
     assert [asset.location for asset in flash_storage_assets(Config({}))] == [DEFAULT_MODEL, FLASH_MODEL]
+
+
+def test_the_flash_entry_declares_the_memory_estimator():
+    factory = FLASH_PROVIDER.estimator
+    assert factory is not None
+    estimator = factory(Config({}))
+
+    assert estimator({"mode": "generate", "width": 512, "height": 288, "num_frames": 124}) == 50.5
+
+
+def test_the_base_entry_declares_the_memory_estimator():
+    factory = PROVIDER.estimator
+    assert factory is not None
+    estimator = factory(Config({}))
+
+    assert estimator({"mode": "generate", "width": 512, "height": 288, "num_frames": 124}) == 71.8
+
+
+def test_base_h3_requires_the_transformers_and_flash_requires_only_the_shared_files():
+    from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda import (
+        minimax_h3_cuda_child as child,
+    )
+
+    base = storage_assets(Config({}))[0]
+    assert base.revision == child.DEFAULT_REVISION
+    assert "transformer/*.safetensors" in base.required and "transformer_ref/*.safetensors" in base.required
+
+    shared, flash = flash_storage_assets(Config({}))
+    assert "transformer/*.safetensors" not in shared.required
+    assert "text_encoder/*.safetensors" in shared.required
+    assert flash.revision == child.FLASH_REVISION and "fl2va_bf16/*.safetensors" in flash.required

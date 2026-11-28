@@ -1,0 +1,46 @@
+"""Calibrated memory estimate for the two YuE2 CUDA builds. No engine is loaded.
+
+Measured on the DGX Spark GB10, 121.7 GiB unified, one job at a time, through the studio API.
+The bf16 cold run moved MemAvailable by 18.35 GiB and then idled 12.74 GiB below the baseline.
+Its warm runs moved it by 6.39 for an instrumental, 2.12 for a 10 s transcription and 7.40 for
+a cover, the largest 22.42 GiB from the baseline. The nvfp4 cold run moved it by 9.70 GiB and
+idled 5.98 below; its warm runs moved it by 2.94 to 3.83, the largest 12.58 GiB from the
+baseline. The base peaks are 22.0 and 12.0, so the default token term lands 0.5 GiB above each
+measured total. A longer lyric, score or token budget adds its own small term.
+"""
+
+from collections.abc import Mapping
+
+YUE2_CUDA_PEAK_GIB = {"bf16": 22.0, "nvfp4": 12.0}
+YUE2_CUDA_LYRIC_GIB_PER_CHARACTER = 0.002
+YUE2_CUDA_STYLE_GIB_PER_CHARACTER = 0.0001
+YUE2_CUDA_SCORE_GIB_PER_CHARACTER = 0.00005
+YUE2_CUDA_TOKEN_GIB = 0.0001
+YUE2_CUDA_MODES = ("generate", "plan", "transcribe", "cover")
+
+
+def estimate_peak_gib(payload: Mapping[str, object], *, quantize: str | None = "bf16") -> float | None:
+    peak = YUE2_CUDA_PEAK_GIB.get(quantize)
+    mode = str(payload.get("mode") or "generate")
+    if peak is None or mode not in YUE2_CUDA_MODES:
+        return None
+    lyrics = payload.get("lyrics", "")
+    style = payload.get("style", "")
+    score = payload.get("abc", "")
+    if not isinstance(lyrics, str) or not isinstance(style, str) or not isinstance(score, str):
+        return None
+    sampling = payload.get("sampling") or {}
+    if not isinstance(sampling, Mapping):
+        return None
+    default_tokens = 4096 if mode == "plan" else 9000
+    max_tokens = sampling.get("max_tokens", default_tokens)
+    if type(max_tokens) is not int or not 1 <= max_tokens <= 16_000:
+        return None
+    return round(
+        peak
+        + len(lyrics) * YUE2_CUDA_LYRIC_GIB_PER_CHARACTER
+        + len(style) * YUE2_CUDA_STYLE_GIB_PER_CHARACTER
+        + len(score) * YUE2_CUDA_SCORE_GIB_PER_CHARACTER
+        + max_tokens * YUE2_CUDA_TOKEN_GIB,
+        1,
+    )

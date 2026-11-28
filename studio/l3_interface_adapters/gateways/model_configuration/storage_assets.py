@@ -17,5 +17,5 @@ def runtime_asset(config, section):
     return (ModelAsset("Runtime", str(Path(value).parent.parent), "runtime"),) if value else ()
 
 
-def hub_asset(repository, label="Weights"):
-    return (ModelAsset(label, repository, source="hub"),)
+def hub_asset(repository, label="Weights", *, required=(), revision=""):
+    return (ModelAsset(label, repository, source="hub", required=tuple(required), revision=revision),)

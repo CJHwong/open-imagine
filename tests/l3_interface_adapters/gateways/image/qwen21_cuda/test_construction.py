@@ -34,7 +34,7 @@ def test_the_entry_runs_bf16(monkeypatch):
     assert gateway._child._command[-4:] == ["--model", DEFAULT_MODEL, "--quantize", "bf16"]
     assert gateway.capabilities().badge == "bf16"
     assert gateway.capabilities().name == "Qwen-Image-2.1-Turbo"
-    assert PROVIDER.resident_gib == 41.0
+    assert PROVIDER.resident_gib == 34.0
 
 
 def test_the_section_can_name_another_checkpoint_and_bf16(monkeypatch):
@@ -71,3 +71,20 @@ def test_a_studio_without_uv_env_falls_back_to_path(monkeypatch):
     monkeypatch.delenv("UV", raising=False)
     monkeypatch.setattr(construction.shutil, "which", lambda name: "/usr/bin/uv")
     assert construction.uv_launcher() == "/usr/bin/uv"
+
+
+def test_the_provider_declares_the_memory_estimator_for_its_shipped_build():
+    factory = PROVIDER.estimator
+    assert factory is not None
+    estimator = factory(Config({"quantize": "bf16"}))
+
+    assert estimator({"mode": "generate", "size": "512x512"}) == 44.9
+    assert factory(Config({"quantize": "nvfp4"}))({"mode": "generate", "size": "512x512"}) is None
+
+
+def test_the_storage_names_the_pipeline_files_a_partial_cache_can_lose():
+    asset = construction.storage_assets_for("qwen21_turbo_cuda")(Config({}))[0]
+
+    assert "transformer/*.safetensors" in asset.required
+    assert "text_encoder/*.safetensors" in asset.required
+    assert "vae/*.safetensors" in asset.required

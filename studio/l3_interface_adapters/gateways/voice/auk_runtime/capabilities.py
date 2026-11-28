@@ -297,6 +297,41 @@ DESIGN_TEMPLATES = translate_templates(DESIGN_TEMPLATES, TRANSLATIONS, locale="z
 EDIT_TEMPLATES = translate_templates(EDIT_TEMPLATES, TRANSLATIONS, locale="zh-TW")
 
 
+def _modes(estimate: Estimate) -> tuple[ModeSpec, ...]:
+    return (
+        ModeSpec(
+            id="clone",
+            label="Clone",
+            params=(SECONDS, CONVERT),
+            text_hint="What the voice in the reference clip should say.",
+            text_required="Write what the voice should say.",
+            min_references=1,
+            max_references=1,
+            estimate=estimate,
+        ),
+        ModeSpec(
+            id="design",
+            label="Design",
+            params=(VOICE, SECONDS, CONVERT),
+            text_hint="What the voice should say. Describe the voice under voice.",
+            text_required="Write what the voice should say.",
+            templates=DESIGN_TEMPLATES,
+            estimate=estimate,
+        ),
+        ModeSpec(
+            id="edit",
+            label="Edit",
+            params=(SECONDS, CONVERT),
+            text_hint="What to change in the clip, as an instruction.",
+            text_required="Write what to change.",
+            templates=EDIT_TEMPLATES,
+            min_references=1,
+            max_references=1,
+            estimate=estimate,
+        ),
+    )
+
+
 def auk_capabilities(variant: str) -> Capabilities:
     """`variant` is "flash", 4 steps, or "base", 32 steps. They load different weights."""
     # Measured on an M1 Pro, 32 GB, 8-bit, one run each, the engine already loaded:
@@ -321,36 +356,30 @@ def auk_capabilities(variant: str) -> Capabilities:
             else "The base AuK with adjustable steps and guidance, for the best voice design, cloning and recording edits. Runs on MLX."
         ),
         max_batch=16,
-        modes=(
-            ModeSpec(
-                id="clone",
-                label="Clone",
-                params=(SECONDS, CONVERT),
-                text_hint="What the voice in the reference clip should say.",
-                text_required="Write what the voice should say.",
-                min_references=1,
-                max_references=1,
-                estimate=estimate,
-            ),
-            ModeSpec(
-                id="design",
-                label="Design",
-                params=(VOICE, SECONDS, CONVERT),
-                text_hint="What the voice should say. Describe the voice under voice.",
-                text_required="Write what the voice should say.",
-                templates=DESIGN_TEMPLATES,
-                estimate=estimate,
-            ),
-            ModeSpec(
-                id="edit",
-                label="Edit",
-                params=(SECONDS, CONVERT),
-                text_hint="What to change in the clip, as an instruction.",
-                text_required="Write what to change.",
-                templates=EDIT_TEMPLATES,
-                min_references=1,
-                max_references=1,
-                estimate=estimate,
-            ),
+        modes=_modes(estimate),
+    )
+
+
+def auk_cuda_capabilities() -> Capabilities:
+    """AuK Flash on an NVIDIA GPU. Measured on a DGX Spark, GB10, bf16, 2026-11-28.
+    Through the API, warm: design 4s in 3.3s, and clone and edit 3s in 1.4 and 1.3s.
+    Direct engine calls, warm: design 4s in 1.6s, 7s in 1.3s and 12s in 1.9s; clone 4s in
+    1.9s and 12s in 3.2s. The first audio call of a process adds about 7s. Loading takes
+    9.8s; the model holds 21.4 GiB idle and a 4s run peaks at 25.3 GiB. The estimate
+    allows rtf 0.3 and 2s overhead, which covers the API figures with room."""
+    estimate = Estimate(rtf=0.3, overhead=2.0)
+    return Capabilities(
+        loading=LoadingPolicy(
+            policy="download_on_prepare",
+            repository="tencent/AuK-Flash",
+            revision="575b92f0895f75180bf2cbd35f2e176c5732b8ed",
+            note="The first Voice run downloads about 18 GB: the release and its Qwen encoder at pinned revisions. Later runs reuse the cache.",
         ),
+        backend_id="auk_flash_cuda",
+        name="AuK Flash",
+        badge="bf16",
+        description="Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on CUDA.",
+        max_batch=16,
+        modes=_modes(estimate),
+        load_seconds=9.8,
     )

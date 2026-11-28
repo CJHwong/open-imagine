@@ -203,11 +203,17 @@ def test_prepare_environment_sets_ptxas_only_when_present(monkeypatch, tmp_path)
 
 def test_the_pinned_snapshot_is_used_from_the_cache_without_the_hub(world):
     cached = world.hub / "models--MiniMaxAI--MiniMax-H3" / "snapshots" / "abc"
-    (cached / "transformer").mkdir(parents=True)
+    transformer = cached / "transformer"
+    transformer.mkdir(parents=True)
+    (transformer / "config.json").write_text("{}")
+    # Configs without weights are the interrupted cache that failed inside the pipeline.
     assert child.snapshot("MiniMaxAI/MiniMax-H3", "abc") == "/downloaded"
     assert world.downloads[0][:2] == ("MiniMaxAI/MiniMax-H3", "abc")
     assert "transformer_ref/*" in world.downloads[0][2]
-    (cached / "transformer_ref").mkdir()
+    (transformer / "model.safetensors").write_text("")
+    transformer_ref = cached / "transformer_ref"
+    transformer_ref.mkdir()
+    (transformer_ref / "model.safetensors").write_text("")
     assert child.snapshot("MiniMaxAI/MiniMax-H3", "abc") == str(cached)
     assert len(world.downloads) == 1
 
@@ -282,11 +288,14 @@ def test_flash_reads_everything_but_the_base_transformers_and_its_own_pinned_pai
     assert not {pattern.split("/")[0] for pattern in child.SHARED} & set(child.TRANSFORMERS)
     assert "text_encoder/*" in child.SHARED and "vae/*" in child.SHARED
     cached = world.hub / "models--MiniMaxAI--MiniMax-H3" / "snapshots" / "abc"
-    (cached / "text_encoder").mkdir(parents=True)
-    # An interrupted download that left only the encoder is fetched again.
+    text_encoder = cached / "text_encoder"
+    text_encoder.mkdir(parents=True)
+    # An interrupted download that left only the encoder folder is fetched again.
     assert child.snapshot("MiniMaxAI/MiniMax-H3", "abc", child.SHARED, child.SHARED_FOLDERS) == "/downloaded"
-    (cached / "vae").mkdir()
-    (cached / "audio_vae").mkdir()
+    (text_encoder / "model.safetensors").write_text("")
+    for folder in ("vae", "audio_vae"):
+        (cached / folder).mkdir()
+        (cached / folder / "model.safetensors").write_text("")
     assert child.snapshot("MiniMaxAI/MiniMax-H3", "abc", child.SHARED, child.SHARED_FOLDERS) == str(cached)
     assert (
         child.snapshot(child.FLASH_MODEL, child.FLASH_REVISION, child.FLASH_WEIGHTS, ("fl2va_bf16",)) == "/downloaded"
