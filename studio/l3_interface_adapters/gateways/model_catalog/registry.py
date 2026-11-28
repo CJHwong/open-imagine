@@ -38,6 +38,7 @@ from studio.l3_interface_adapters.gateways.video.minimax_h3_cuda.construction im
     PROVIDER as minimax_h3_cuda_provider,
 )
 from studio.l3_interface_adapters.gateways.voice.auk.construction import PROVIDER as auk_provider
+from studio.l3_interface_adapters.gateways.voice.auk_cuda.construction import PROVIDER as auk_cuda_provider
 from studio.l3_interface_adapters.gateways.voice.auk_flash.construction import PROVIDER as auk_flash_provider
 from studio.l3_interface_adapters.gateways.voice.auk_flash_cuda.construction import (
     PROVIDER as auk_flash_cuda_provider,
@@ -64,6 +65,7 @@ BUILTIN_PROVIDERS = (
     minimax_h3_flash_cuda_provider,
     auk_flash_provider,
     auk_flash_cuda_provider,
+    auk_cuda_provider,
     auk_provider,
     drama3_provider,
     drama3_cuda_provider,

@@ -722,9 +722,11 @@ Invalid requests return status `400` with the existing JSON error shape.
 
 ## Select a Voice model
 
-Voice offers `drama3` (Drama-3, the default), `auk_base` (AuK), and `auk` (AuK Flash).
-Flash uses 4 steps. AuK uses 32 steps and the upstream guidance setting.
-The two AuK variants share their modes and templates. Drama-3 declares Generate and Clone; all three support ordered batches.
+The shipped Mac config opens Voice on `auk` (AuK Flash on MLX); the shipped NVIDIA config
+opens on `auk_flash_cuda` (AuK Flash on CUDA). Drama-3 (`drama3`) stays available. Base AuK
+(`auk_base` on MLX, `auk_cuda` on CUDA) is optional. Flash uses 4 steps. AuK uses 32 steps
+and the upstream guidance setting. The AuK variants share their modes and templates.
+Drama-3 declares Generate and Clone; all of them support ordered batches.
 
 ```json
 {"backend": "auk_base"}
@@ -745,7 +747,12 @@ AuK Flash on CUDA (`auk_flash_cuda`) takes the same modes, fields and templates 
 GPU. Its first run downloads about 18 GB: `tencent/AuK-Flash` and the `Qwen/Qwen2.5-Omni-3B`
 encoder at pinned revisions. It returns 24 kHz mono, takes four steps with guidance off, holds
 about 21.5 GiB of device memory, and a 4 s run moves the machine by about 30.3 GiB. Choose it
-by name; Drama-3 stays the default.
+by name; AuK Flash is the shipped default.
+
+AuK on CUDA (`auk_cuda`) runs the base release on the same stack. It returns 24 kHz mono,
+takes 32 steps with guidance 2, holds 29.4 GiB of machine memory, and a warm 4 s request took
+28.5 s for Design, 12.0 s for Clone and 11.6 s for Edit. Its first run downloads about 18 GB
+on a fresh machine, or about 6.3 GB when the shared encoder is cached.
 
 
 ## Drama-3 speech
@@ -776,7 +783,7 @@ Progress has an unknown total while Drama-3 generates. Do not derive completion 
 
 Drama-3 internally splits long scripts into 180-byte chunks and joins them into one continuous WAV. This is independent of the explicit API batch items and does not create extra gallery entries.
 
-Drama-3 is the default Voice model and uses the pinned eight-bit MLX checkpoint. The UI automatically keeps the first 15 seconds of longer Clone references, including gallery selections and references carried over from AuK. Trimming clears a copied full-recording transcript: enter the exact words in the retained excerpt. API callers use `/api/v1/audio/trim` before submitting a reference longer than the model limit. Script and prompt fields expand while focused.
+Drama-3 uses the pinned eight-bit MLX checkpoint. The UI automatically keeps the first 15 seconds of longer Clone references, including gallery selections and references carried over from AuK. Trimming clears a copied full-recording transcript: enter the exact words in the retained excerpt. API callers use `/api/v1/audio/trim` before submitting a reference longer than the model limit. Script and prompt fields expand while focused.
 
 LTX Generate applies the pipeline's Gemma-3 prompt enhancer before video encoding by default, for both LTX-2.3 and LTX-2.5 and for audio-conditioned generation. LTX-2.5 still uses its Gemma-4 tower for text encoding. Send `"enhance": false` to skip this pass, for a prompt that must reach the engine word for word. The page always enhances, and Edit never does. The Video Rewrite endpoint/button uses the same native Gemma-3 enhancer, independently of the selected Image model. With references, it reads the first attached image through Gemma’s vision tower using LTX’s native I2V instructions. Later references remain video keyframes and are not passed to the enhancer. Audio is used by the video generator, not read by the enhancer. The server remembers up to 128 exact Rewrite outputs and the first reference image’s SHA-256 identity (or text-only conditioning) for its lifetime. Generate with unchanged output and the same first reference image skips duplicate enhancement; changed text (including appended Looks) or a different first reference image enhances again. This applies equally to UI, direct API calls and explicit batches. Restarting the server clears this cache. Edit adapters retain their supplied prompt unchanged. Eligible Generate batches group enhancement by checkpoint and text/image strategy, loading each group once and freeing it before the next; they release the enhancement process before rendering. Item and render order stay unchanged. Auto retains per-item generation for measured regressions, including the enhanced LTX-2.5 two-item 1920×1088, 17-frame, 24-fps text case. Eligible LTX-2.5 text batches reuse the video pipeline within its measured geometry/memory limits. Other Generate batches render clips sequentially after shared enhancement. Mixed Edit batches retain per-item execution. One operation reserves the engine throughout both phases; enhancement is preparation, not a completed result.
 
@@ -788,7 +795,7 @@ Each endpoint description now explains when to choose it, required discovery, ho
 
 Choose backend explicitly, then use only its discovered modes and parameters.
 
-| Contract | Drama-3 (drama3) | AuK (auk_base) / AuK Flash (auk, auk_flash_cuda) |
+| Contract | Drama-3 (drama3) | AuK (auk_base, auk_cuda) / AuK Flash (auk, auk_flash_cuda) |
 |---|---|---|
 | Modes / default | generate, clone / generate | design, clone, edit / design |
 | No-reference speech | text with optional inline direction | text plus voice or a Design template |

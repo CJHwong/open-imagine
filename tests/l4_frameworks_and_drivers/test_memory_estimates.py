@@ -121,9 +121,11 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
         "height": 288,
         "num_frames": 124,
     }
+    voice = {"kind": "voice", "backend": "auk_cuda", "mode": "design", "seconds": 4}
 
     assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) == 44.9
     assert estimate_peak_gib(video, SPARK_TOTAL_MEMORY_GIB) == 71.8
+    assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 30.1
     assert estimate_peak_gib(image, 64.0) is None
 
 

@@ -99,7 +99,7 @@ uv run --with huggingface-hub==2.2.0 hf download mlx-community/fish-audio-drama-
 Start a Voice request after the download. The first launch can still prepare its separate dependency environment.
 Keep cold setup and warm generation time separate when assessing performance.
 
-## Optional Voice: AuK and AuK Flash
+## Voice: AuK Flash and AuK
 
 The studio starts its resident Voice child on the first Voice job.
 The child uses the pinned AuK revision `6943a1e967409e8c73139a7a345f2a611cfb3dd6`.
@@ -117,12 +117,13 @@ uv run --with huggingface-hub==0.35.3 hf download smcleod/AuK-MLX-8bit \
 ```
 
 `[auk].child_script` can select another copy of the pinned child script.
-With `--all-backends`, the Voice selector offers Drama-3 (`drama3`, the default), AuK (`auk_base`), and AuK Flash (`auk`). Normal startup offers Drama-3 alone.
+Normal startup offers AuK Flash (`auk`, the default) and Drama-3 (`drama3`). With `--all-backends`, the Voice selector also offers base AuK (`auk_base`).
 Flash uses 4 steps. AuK uses the upstream 32-step schedule and guidance 2.
 Both offer the same clone, design, edit, and batch controls. A switch releases the previous model.
 The selected model loads on the next job. Selecting a model does not download its weights.
-AuK shares the Flash encoder and decoder files. Its additional download is about 1.75 GB.
-To fetch its files before the first job:
+Base AuK is optional and hidden from the default list. It shares the Flash encoder and
+decoder files, and its additional download is about 1.75 GB. To fetch its files before the
+first job:
 
 ```sh
 uv run --with huggingface-hub==0.35.3 hf download smcleod/AuK-MLX-8bit \
@@ -131,18 +132,20 @@ uv run --with huggingface-hub==0.35.3 hf download smcleod/AuK-MLX-8bit \
     'config_base.yaml' 'vae.safetensors' 'thinker/*' 'qwen/*'
 ```
 
-## Optional Voice: AuK Flash on CUDA
+## Voice: AuK Flash and AuK on CUDA
 
-AuK Flash also runs on an NVIDIA GPU from Tencent's PyTorch engine.
-The shipped `studio.cuda.toml` lists `auk_flash_cuda` in `visible_voice_backends`; remove it
-from that list to hide the model. Drama-3 stays the default voice model.
+Both AuK releases also run on an NVIDIA GPU from Tencent's PyTorch engine.
+The shipped `studio.cuda.toml` lists `auk_flash_cuda` and `drama3_cuda` in
+`visible_voice_backends`; AuK Flash is the default. Base `auk_cuda` is optional and hidden.
 
-The child pins the same AuK revision, `6943a1e967409e8c73139a7a345f2a611cfb3dd6`, with
+The child pins the AuK package revision `6943a1e967409e8c73139a7a345f2a611cfb3dd6`, with
 torch 2.7.1 and transformers 4.57.6 in its PEP 723 header. `uv` builds that environment on
-the first start. The weights are `tencent/AuK-Flash` at revision
-`575b92f0895f75180bf2cbd35f2e176c5732b8ed` and its encoder `Qwen/Qwen2.5-Omni-3B` at revision
-`f75b40e3da2003cdd6e1829b1f420ca70797c34e`, about 18 GB in the default Hugging Face cache.
-To fetch them before the first job:
+the first start. Both releases share the `Qwen/Qwen2.5-Omni-3B` encoder at revision
+`f75b40e3da2003cdd6e1829b1f420ca70797c34e`.
+
+Flash uses `tencent/AuK-Flash` at revision `575b92f0895f75180bf2cbd35f2e176c5732b8ed`,
+about 18 GB with the encoder in the default Hugging Face cache. To fetch them before the
+first job:
 
 ```sh
 uv run --with huggingface-hub hf download tencent/AuK-Flash \
@@ -154,6 +157,19 @@ uv run --with huggingface-hub hf download Qwen/Qwen2.5-Omni-3B \
 The release locks its own four-step, guidance-off recipe. A 4 s clip takes about 1.9 s once
 warm, and the first audio call of a process adds about 7 s. The model holds about 25 GiB and
 returns 24 kHz mono. It offers the same Design, Clone and Edit modes as the MLX build.
+
+AuK uses `tencent/AuK` at revision `790742b71a4430120daf2b2099192abae449eb9f` and runs the
+upstream 32-step schedule with guidance 2. The base release is 6.3 GB; when the encoder is
+already cached, its first prepare adds only that. On the DGX Spark a warm 4 s request took
+28.5 s for Design, 12.0 s for Clone and 11.6 s for Edit. It loads in 12.7 s with the weights
+cached and holds 29.4 GiB of machine memory. To fetch its files before the first job:
+
+```sh
+uv run --with huggingface-hub hf download tencent/AuK \
+  --revision 790742b71a4430120daf2b2099192abae449eb9f
+uv run --with huggingface-hub hf download Qwen/Qwen2.5-Omni-3B \
+  --revision f75b40e3da2003cdd6e1829b1f420ca70797c34e
+```
 
 ## Optional Image: Qwen and Viggle Turbo
 
@@ -336,7 +352,9 @@ loads in about 95 s and holds about 43 GiB.
 
 AuK Flash on CUDA downloads about 18 GB on its first start, with its engine environment. It
 loads in about 10 s with the weights cached, holds about 21.5 GiB of device memory, and a 4 s
-run moves the machine by about 30.3 GiB.
+run moves the machine by about 30.3 GiB. Base AuK shares that encoder; its release adds about
+6.3 GB and loads in about 13 s. It holds 29.4 GiB of machine memory, and a cold 4 s run moves
+the machine by about 29.5 GiB.
 
 The measured time and memory of every case is in
 [measured memory and time](../reference/measured-memory-and-time.md).

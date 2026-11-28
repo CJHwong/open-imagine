@@ -198,7 +198,12 @@ def test_audio_trim_example_is_a_complete_pcm_request():
 def test_voice_model_examples_name_flash_and_base_without_loading():
     paths = openapi_document()["paths"]
     examples = paths["/api/v1/voice/backend"]["post"]["requestBody"]["content"]["application/json"]["examples"]
-    assert {item["value"]["backend"] for item in examples.values()} == {"auk", "auk_base"}
+    assert {item["value"]["backend"] for item in examples.values()} == {
+        "auk",
+        "auk_base",
+        "auk_cuda",
+        "auk_flash_cuda",
+    }
     examples = paths["/api/v1/voice/generate"]["post"]["requestBody"]["content"]["application/json"]["examples"]
     assert examples["clone_with_auk"]["value"]["backend"] == "auk_base"
 

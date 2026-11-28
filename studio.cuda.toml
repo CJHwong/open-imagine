@@ -15,9 +15,9 @@ visible_backends = ["qwen21_turbo_cuda"]
 # Flash reads the encoder and the VAEs it names.
 default_video_backend = "ltx25_cuda"
 visible_video_backends = ["ltx25_cuda", "minimax_h3_flash_cuda"]
-default_voice_backend = "drama3_cuda"
-# Drama-3 stays the default. AuK Flash offers four-step voice design, cloning and recording
-# edits; its first prepare downloads about 18 GB.
+# AuK Flash is the default. Drama-3 stays one pick away. Base AuK (auk_cuda) is
+# optional and hidden; it runs the 32-step recipe at about nine times the time.
+default_voice_backend = "auk_flash_cuda"
 visible_voice_backends = ["drama3_cuda", "auk_flash_cuda"]
 default_music_backend = "yue2_cuda"
 visible_music_backends = ["yue2_cuda", "yue2_cuda_nvfp4"]

@@ -7,6 +7,7 @@ from studio.l3_interface_adapters.gateways.voice.auk_flash_cuda.storage_assets i
     FLASH_MODEL,
     storage_assets,
 )
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.auk_cuda_child import ENCODER_REPO, VARIANTS
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities, auk_cuda_capabilities
 
 
@@ -28,20 +29,14 @@ def test_the_cuda_estimate_is_faster_than_the_mlx_one_and_records_the_cold_load(
 
 
 def test_the_loading_policy_names_the_same_release_the_child_pins():
-    from studio.l3_interface_adapters.gateways.voice.auk_flash_cuda.auk_flash_cuda_child import (
-        ENCODER_REPO,
-        FLASH_REPO,
-        FLASH_REVISION,
-    )
-
     loading = auk_cuda_capabilities().loading
     assert (loading.policy, loading.repository, loading.revision) == (
         "download_on_prepare",
-        FLASH_REPO,
-        FLASH_REVISION,
+        VARIANTS["flash"].repository,
+        VARIANTS["flash"].revision,
     )
     assert "18 GB" in loading.note
-    assert (FLASH_MODEL, ENCODER_MODEL) == (FLASH_REPO, ENCODER_REPO)
+    assert (VARIANTS["flash"].repository, ENCODER_REPO) == (FLASH_MODEL, ENCODER_MODEL)
 
 
 def test_storage_names_the_release_and_its_encoder():

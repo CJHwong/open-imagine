@@ -297,7 +297,7 @@ DESIGN_TEMPLATES = translate_templates(DESIGN_TEMPLATES, TRANSLATIONS, locale="z
 EDIT_TEMPLATES = translate_templates(EDIT_TEMPLATES, TRANSLATIONS, locale="zh-TW")
 
 
-def _modes(estimate: Estimate) -> tuple[ModeSpec, ...]:
+def _modes(estimate: Estimate, design_estimate: Estimate | None = None) -> tuple[ModeSpec, ...]:
     return (
         ModeSpec(
             id="clone",
@@ -316,7 +316,7 @@ def _modes(estimate: Estimate) -> tuple[ModeSpec, ...]:
             text_hint="What the voice should say. Describe the voice under voice.",
             text_required="Write what the voice should say.",
             templates=DESIGN_TEMPLATES,
-            estimate=estimate,
+            estimate=design_estimate or estimate,
         ),
         ModeSpec(
             id="edit",
@@ -360,13 +360,23 @@ def auk_capabilities(variant: str) -> Capabilities:
     )
 
 
-def auk_cuda_capabilities() -> Capabilities:
-    """AuK Flash on an NVIDIA GPU. Measured on a DGX Spark, GB10, bf16, 2026-11-28.
-    Through the API, warm: design 4s in 3.3s, and clone and edit 3s in 1.4 and 1.3s.
+def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
+    """AuK on an NVIDIA GPU, measured on a DGX Spark, GB10, bf16, 2026-11-28.
+
+    Flash, through the API, warm: design 4s in 3.3s, and clone and edit 3s in 1.4 and 1.3s.
     Direct engine calls, warm: design 4s in 1.6s, 7s in 1.3s and 12s in 1.9s; clone 4s in
     1.9s and 12s in 3.2s. The first audio call of a process adds about 7s. Loading takes
     9.8s; the model holds 21.4 GiB idle and a 4s run peaks at 25.3 GiB. The estimate
-    allows rtf 0.3 and 2s overhead, which covers the API figures with room."""
+    allows rtf 0.3 and 2s overhead, which covers the API figures with room.
+
+    Base, through the API, warm: design 4s of audio in 28.5s, and clone and edit 4s in 12.0
+    and 11.6s. The first design of a process took 55.5s with the load; the load alone took
+    12.7s. The model holds 29.4 GiB and the cold run moved the machine by 29.45 GiB. Design
+    spends one extra call on its voice sample, so its estimate uses a higher rate: 6.5
+    against 2.5.
+    """
+    if variant == "base":
+        return _base_cuda_capabilities()
     estimate = Estimate(rtf=0.3, overhead=2.0)
     return Capabilities(
         loading=LoadingPolicy(
@@ -382,4 +392,22 @@ def auk_cuda_capabilities() -> Capabilities:
         max_batch=16,
         modes=_modes(estimate),
         load_seconds=9.8,
+    )
+
+
+def _base_cuda_capabilities() -> Capabilities:
+    return Capabilities(
+        loading=LoadingPolicy(
+            policy="download_on_prepare",
+            repository="tencent/AuK",
+            revision="790742b71a4430120daf2b2099192abae449eb9f",
+            note="The first Voice run downloads about 18 GB: the base release and its Qwen encoder at pinned revisions. Later runs reuse the cache.",
+        ),
+        backend_id="auk_cuda",
+        name="AuK",
+        badge="bf16",
+        description="The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on CUDA.",
+        max_batch=16,
+        modes=_modes(Estimate(rtf=2.5, overhead=2.0), design_estimate=Estimate(rtf=6.5, overhead=2.0)),
+        load_seconds=12.7,
     )

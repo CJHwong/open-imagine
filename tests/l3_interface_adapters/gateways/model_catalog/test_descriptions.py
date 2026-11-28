@@ -76,6 +76,7 @@ def all_capabilities():
         auk_capabilities("base"),
         auk_capabilities("flash"),
         auk_cuda_capabilities(),
+        auk_cuda_capabilities("base"),
         yue2_capabilities(),
         qwen21_cuda_capabilities("bf16"),
         minimax_h3_image_cuda_capabilities(),

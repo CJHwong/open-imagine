@@ -190,6 +190,32 @@ def test_driver_keeps_cancellation_active_after_the_child_closes_its_streams():
     assert time.monotonic() - started < 2
 
 
+def test_driver_reports_a_cancellation_that_lands_after_the_child_exits(monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from studio.l1_entities.errors import Cancelled
+    from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
+
+    finished = []
+    original_wait = subprocess.Popen.wait
+
+    def wait(process, *args, **kwargs):
+        result = original_wait(process, *args, **kwargs)
+        finished.append(True)
+        return result
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    with pytest.raises(Cancelled):
+        SubprocessRunner().execute(
+            [sys.executable, "-c", "pass"],
+            cancelled=lambda: bool(finished),
+            terminate_group=False,
+            failure_message=lambda *_: "child failed",
+        )
+
+
 def test_driver_terminates_a_timed_out_child_after_its_streams_close():
     import time
 

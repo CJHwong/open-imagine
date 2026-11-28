@@ -160,7 +160,7 @@ frees the loaded model. `boundary` keeps loaded models and frees the oldest firs
 when the next one would take the total past `boundary_percent` of physical memory. It needs
 a declared `resident_gib` per backend, and a model without one is never kept. The NVIDIA
 backends declare theirs, measured on the DGX Spark: Qwen Turbo 34, MiniMax H3-Image 55,
-LTX-2.5 78.6, base MiniMax H3 62.3, H3 Flash 43.8, Drama-3 45.2, AuK Flash 30.3, YuE2 12.8 and
+LTX-2.5 78.6, base MiniMax H3 62.3, H3 Flash 43.8, Drama-3 45.2, AuK base 29.4, AuK Flash 30.3, YuE2 12.8 and
 6.0 at nvfp4. Qwen Turbo is measured at its shipped
 bf16 build and needs 36 at nvfp4. H3-Image's figure is for its fp8 default; its nvfp4 path
 peaks near 105 GiB and should not share the pool.

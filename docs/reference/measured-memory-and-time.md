@@ -619,12 +619,14 @@ past its largest measured clip.
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
 | AuK Flash CUDA | 30.29 | 0.26, 12 s design | 30.3 | 31 + 0.02 per second |
+| Base AuK CUDA | 29.45 | 0.02, 4 s design | 29.4 | 30 + 0.02 per second |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 12.8 | 22 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 6.0 | 12 + small input terms |
 
 The footprints are the whole-machine idle each model held after its first run. The AuK Flash
-engine probe allocates 21.4 GiB of device memory; the machine figure here is 30.3 GiB. The
-admission estimate keeps the whole-machine peak, so a run whose model is loaded pays the
+engine probe allocates 21.4 GiB of device memory; the machine figure here is 30.3 GiB. Base
+AuK idles 29.4 GiB below its pre-load baseline, and its warm transients were at most 0.02 GiB.
+The admission estimate keeps the whole-machine peak, so a run whose model is loaded pays the
 transient only. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
 took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
 
@@ -879,6 +881,26 @@ allocated 21.4 GiB after the load and peaked at 25.3 GiB during a 4 s clip; the 
 did not sample it. A cold studio on 2026-11-28 moved MemAvailable by 30.29 GiB for the same 4 s
 design, which is the whole-machine footprint that admission uses. The weights on disk are
 about 18 GB.
+
+### AuK CUDA (base)
+
+Measured on the DGX Spark on 2026-11-28 through the Studio API, with the child resident and
+seed 7. One fresh studio served all four rows, and MemAvailable was sampled five times a
+second. The outputs were PCM16 mono at 24 kHz and passed a non-silent check.
+
+| Request | Audio length | Request time | Steps |
+| --- | ---: | ---: | ---: |
+| design, 4 s, cold, load included | 4.00 s | 55.5 s | 64 |
+| design, 4 s, warm | 4.00 s | 28.5 s | 64 |
+| clone, 4 s reference, 4 s | 4.00 s | 12.0 s | 32 |
+| edit, 4 s reference, 4 s | 4.00 s | 11.6 s | 32 |
+
+Design runs a voice sample and then one clone call, so it reports 64 steps: 32 for each call.
+The load alone, from the child's start to ready, took 12.7 s with the weights cached. The cold
+studio moved MemAvailable by 29.45 GiB, and the idle model then sat 29.39 GiB below the
+pre-load baseline. The warm runs moved it by 0.02, 0.01 and 0.0 GiB. The base release is
+6.3 GB; a machine that already has Flash's encoder adds about 6.3 GB, and a fresh machine
+downloads about 18 GB.
 
 ### Drama-3 stage profile
 

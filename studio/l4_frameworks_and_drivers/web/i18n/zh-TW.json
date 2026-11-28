@@ -368,6 +368,7 @@
   "label.adapter.water-simulation.hint": "在同一個場景加入雨、積水或水花。",
   "label.backend.auk": "騰訊 1.5B 語音模型的四步蒸餾版：聲音設計、複製與錄音編輯，適合快速試錄。以 MLX 執行。",
   "label.backend.auk_base": "AuK 基礎版，可調整步數與引導強度，追求最好的聲音設計、複製與錄音編輯。以 MLX 執行。",
+  "label.backend.auk_cuda": "AuK 基礎版的 32 步完整流程：聲音設計、複製與錄音編輯，比 Flash 慢。以 CUDA 執行。",
   "label.backend.auk_flash_cuda": "騰訊 1.5B 語音模型的四步蒸餾版：聲音設計、複製與錄音編輯，適合快速試錄。以 CUDA 執行。",
   "label.backend.drama3": "Fish Audio 的生動語音，支援 83 種語言，可在台詞中用 [laughs] 等標籤指導表演，8 位元版本。以 MLX 執行。",
   "label.backend.drama3_cuda": "Fish Audio 的生動語音，支援 83 種語言，可在台詞中用 [laughs] 等標籤指導表演，FP8 版本。以 CUDA 執行。",

@@ -372,6 +372,7 @@
   "label.adapter.water-simulation.hint": "Add rain, standing water or splashes to the same scene.",
   "label.backend.auk": "Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on MLX.",
   "label.backend.auk_base": "The base AuK with adjustable steps and guidance, for the best voice design, cloning and recording edits. Runs on MLX.",
+  "label.backend.auk_cuda": "The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on CUDA.",
   "label.backend.auk_flash_cuda": "Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on CUDA.",
   "label.backend.drama3": "Fish Audio's expressive speech in 83 languages, directed with tags such as [laughs] in the script, in 8-bit. Runs on MLX.",
   "label.backend.drama3_cuda": "Fish Audio's expressive speech in 83 languages, directed with tags such as [laughs] in the script, in FP8. Runs on CUDA.",

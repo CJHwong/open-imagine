@@ -116,11 +116,18 @@ def test_a_backends_settings_are_a_copy(tmp_path: Path):
     assert config.backend("qwen21")["quantize"] is None
 
 
-def test_the_shipping_config_opens_voice_on_drama_without_a_picker():
+def test_the_shipping_config_opens_voice_on_auk_flash_with_a_picker():
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
-    assert config.default_voice_backend == "drama3"
-    assert config.visible_voice_backends == ("drama3",)
+    assert config.default_voice_backend == "auk"
+    assert config.visible_voice_backends == ("drama3", "auk")
+
+
+def test_the_shipping_cuda_config_opens_voice_on_auk_flash_with_a_picker():
+    config = load_config(Path(__file__).parents[2] / "studio.cuda.toml")
+
+    assert config.default_voice_backend == "auk_flash_cuda"
+    assert config.visible_voice_backends == ("drama3_cuda", "auk_flash_cuda")
 
 
 @pytest.mark.parametrize("family", ["video", "voice"])

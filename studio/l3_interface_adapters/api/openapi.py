@@ -859,6 +859,14 @@ def operation_paths() -> dict[str, Any]:
                                             "summary": "Select AuK without loading it",
                                             "value": {"backend": "auk_base"},
                                         },
+                                        "auk_flash_cuda": {
+                                            "summary": "Select AuK Flash on CUDA without loading it",
+                                            "value": {"backend": "auk_flash_cuda"},
+                                        },
+                                        "auk_cuda": {
+                                            "summary": "Select AuK on CUDA without loading it",
+                                            "value": {"backend": "auk_cuda"},
+                                        },
                                     }
                                 }
                                 if workspace == "voice"
@@ -1089,8 +1097,8 @@ def voice_schemas() -> dict[str, Any]:
             "anyOf": [{"required": ["text"]}, {"required": ["template"]}],
             "properties": {
                 "backend": {
-                    "enum": ["auk", "auk_base", "drama3"],
-                    "description": "Drama-3 (drama3, default), AuK (auk_base), or AuK Flash (auk). Omitted backend uses the server's current Voice selection; send an explicit ID for reproducible behavior. Read that model's capabilities before choosing a mode or parameters. Installed Voice plugins can add other backend IDs through the same API.",
+                    "enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda", "drama3"],
+                    "description": "AuK Flash (auk on MLX, auk_flash_cuda on CUDA) is the shipped default. Drama-3 (drama3) remains available, and base AuK (auk_base on MLX, auk_cuda on CUDA) is optional. Omitted backend uses the server's current Voice selection; send an explicit ID for reproducible behavior. Read that model's capabilities before choosing a mode or parameters. Installed Voice plugins can add other backend IDs through the same API.",
                 },
                 "template": {
                     "type": "string",
@@ -1165,7 +1173,7 @@ def voice_schemas() -> dict[str, Any]:
                             {
                                 "not": {"required": ["mode"]},
                                 "required": ["backend"],
-                                "properties": {"backend": {"enum": ["auk", "auk_base"]}},
+                                "properties": {"backend": {"enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda"]}},
                             },
                         ]
                     },
@@ -1199,7 +1207,10 @@ def voice_schemas() -> dict[str, Any]:
                     "then": {"required": ["ref_text"], "properties": {"ref_text": {"type": "string", "minLength": 1}}},
                 },
                 {
-                    "if": {"required": ["backend"], "properties": {"backend": {"enum": ["auk", "auk_base"]}}},
+                    "if": {
+                        "required": ["backend"],
+                        "properties": {"backend": {"enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda"]}},
+                    },
                     "then": {
                         "properties": {
                             "mode": {"enum": ["design", "clone", "edit"]},
@@ -1215,7 +1226,9 @@ def voice_schemas() -> dict[str, Any]:
                             {
                                 "not": {"required": ["mode"]},
                                 "required": ["backend"],
-                                "properties": {"backend": {"enum": ["auk", "auk_base", "drama3"]}},
+                                "properties": {
+                                    "backend": {"enum": ["auk", "auk_base", "auk_cuda", "auk_flash_cuda", "drama3"]}
+                                },
                             },
                         ]
                     },

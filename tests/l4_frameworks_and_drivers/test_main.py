@@ -400,10 +400,10 @@ def test_each_model_has_its_own_gateway_class_under_its_media_family():
     # One gateway class serves one model package. A model that ships two builds, such as the
     # bf16 and NVFP4 entries of a CUDA backend, shares its class with its own other entry.
     assert all(len(owners) == 1 for owners in packages.values())
-    # Twenty-one entries over twenty classes: HyperFlow H3 Flash on CUDA is the one second build,
+    # Twenty-two entries over twenty-one classes: HyperFlow H3 Flash on CUDA is the one second build,
     # on the class and the child of base H3 on CUDA, with its own form and schedule.
-    assert entries == 21
-    assert len(packages) == 20
+    assert entries == 22
+    assert len(packages) == 21
 
 
 LORA_TABLE = '[[{id}.loras]]\nid = "example_warm"\nlabel = "Warm"\npath = "warm.safetensors"\n{modes}'

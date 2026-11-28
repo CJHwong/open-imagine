@@ -22,7 +22,7 @@
 # index-strategy = "unsafe-best-match"
 # extra-index-url = ["https://download.pytorch.org/whl/cu128"]
 # ///
-"""The AuK Flash engine on CUDA, resident, answering one JSON call per line on stdin.
+"""The AuK engine on CUDA, resident, answering one JSON call per line on stdin.
 
     {"instruction": "...", "audio": "<base64 WAV>" | null, "seconds": 12.5 | null,
      "seed": 7, "convert": true}
@@ -34,31 +34,56 @@ Each DiT call prints `step n/N` on stderr, after `step 0/N` when a job starts.
 reads a clip by path only, so a clip lives in the server's scratch folder
 (SPEECH_GEN_SCRATCH) for one call.
 
-The weights are tencent/AuK-Flash and its Qwen2.5-Omni-3B encoder, at fixed
-revisions. The release locks its own 4-step, CFG-off recipe, so a Flash call takes
-no sampling knobs. The first audio call of a process adds about 7s of warmup.
+`--variant` chooses the weights. `flash` is tencent/AuK-Flash, a four-step release
+that locks its own CFG-off recipe. `base` is tencent/AuK, the upstream 32-step
+schedule with guidance 2. Both use the Qwen2.5-Omni-3B encoder at a fixed revision.
+The first audio call of a process adds about 7s of warmup on Flash.
 
 USAGE:
-    uv run auk_flash_cuda_child.py
+    uv run auk_cuda_child.py --variant flash
+    uv run auk_cuda_child.py --variant base
 """
 
+import argparse
 import base64
 import functools
 import io
 import json
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 # Xet delivery stalled on the DGX Spark (the setup guide's "Offer the installed models"), so
 # this child uses the plain transfer it was tested with.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
-FLASH_REPO = "tencent/AuK-Flash"
-FLASH_REVISION = "575b92f0895f75180bf2cbd35f2e176c5732b8ed"
 ENCODER_REPO = "Qwen/Qwen2.5-Omni-3B"
 ENCODER_REVISION = "f75b40e3da2003cdd6e1829b1f420ca70797c34e"
-STEPS = 4  # the release's fixed recipe
+
+
+@dataclass(frozen=True)
+class Variant:
+    repository: str
+    revision: str
+    checkpoint: str
+    steps: int
+
+
+VARIANTS = {
+    "flash": Variant(
+        "tencent/AuK-Flash",
+        "575b92f0895f75180bf2cbd35f2e176c5732b8ed",
+        "auk_flash.safetensors",
+        4,  # the release's fixed recipe
+    ),
+    "base": Variant(
+        "tencent/AuK",
+        "790742b71a4430120daf2b2099192abae449eb9f",
+        "auk_base.safetensors",
+        32,  # the upstream schedule, with guidance 2
+    ),
+}
 
 
 def log(line: str) -> None:
@@ -82,23 +107,23 @@ class StepCounter:
         module.forward = counted
 
 
-def load_engine():
+def load_engine(variant: Variant):
     from huggingface_hub import snapshot_download
 
-    log(f"fetching {FLASH_REPO} and {ENCODER_REPO}")
-    release = Path(snapshot_download(FLASH_REPO, revision=FLASH_REVISION))
+    log(f"fetching {variant.repository} and {ENCODER_REPO}")
+    release = Path(snapshot_download(variant.repository, revision=variant.revision))
     encoder = Path(snapshot_download(ENCODER_REPO, revision=ENCODER_REVISION))
     log("loading")
     from auk.infer.infer_auk import AukInfer
 
     engine = AukInfer(
         config_path=str(release / "config.yaml"),
-        ckpt_path=str(release / "auk_flash.safetensors"),
+        ckpt_path=str(release / variant.checkpoint),
         device="cuda",
         dtype="bf16",
         qwen_path=str(encoder),
     )
-    engine.steps = StepCounter(engine.model.transformer, STEPS)
+    engine.steps = StepCounter(engine.model.transformer, variant.steps)
     return engine
 
 
@@ -151,10 +176,16 @@ def answer(engine, job: dict) -> dict:
     }
 
 
-def serve() -> None:
+def parse_variant(argv: list[str] | None = None) -> Variant:
+    parser = argparse.ArgumentParser(description="AuK on CUDA")
+    parser.add_argument("--variant", choices=tuple(VARIANTS), required=True)
+    return VARIANTS[parser.parse_args(argv).variant]
+
+
+def serve(variant: Variant) -> None:
     """One JSON line in, one out. json.dumps escapes newlines, so a message is one line."""
     replies, sys.stdout = sys.stdout, sys.stderr  # an engine library may print on stdout
-    engine = load_engine()
+    engine = load_engine(variant)
     log("ready")
     for line in sys.stdin.buffer:
         if not line.strip():
@@ -169,8 +200,8 @@ def serve() -> None:
         print(json.dumps(reply), file=replies, flush=True)
 
 
-def main():
-    serve()
+def main() -> None:
+    serve(parse_variant())
 
 
 if __name__ == "__main__":

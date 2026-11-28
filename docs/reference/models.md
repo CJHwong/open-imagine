@@ -36,10 +36,11 @@ MiniMax H3 keeps its experimental warning in both languages of the model picker.
 | Video | [HyperFlow H3 Flash](../../studio/l3_interface_adapters/gateways/video/minimax_h3/README.md#h3-flash), experimental | `minimax_h3_flash` | Short clips with native sound from text, up to three keyframes or an audio track, and one LoRA from your settings; the track and the LoRA are untested on these weights | Staged Q8; six steps with no guidance. Five text runs from 512 x 288 at 73 frames to 1024 x 576 at 124, measured on M5 Pro 64 GiB |
 | Video | [HyperFlow H3 Flash on CUDA](../../studio/l3_interface_adapters/gateways/video/minimax_h3_cuda/README.md#hyperflow-h3-flash) | `minimax_h3_flash_cuda` | The inputs of MiniMax H3 on CUDA, in six steps | NVFP4 encoder and transformers, with Flash's low-rank layers in bf16; six steps with no guidance. Text, pictures, a track and keyframes from 512 x 288 to 1280 x 704 through the studio, on a DGX Spark |
 | Video | [MiniMax H3 on CUDA](../../studio/l3_interface_adapters/gateways/video/minimax_h3_cuda/README.md) | `minimax_h3_cuda` | 5 to 14 s clips with native sound from text, a first or last frame, or pictures with an audio track | NVFP4 encoder and transformers; 50 steps, or 20 in Fast mode. 512 x 288 runs at 124 frames through the studio, on a DGX Spark |
-| Voice | **Drama-3 (default)** | `drama3` | Generate and Clone | Eight-bit MLX checkpoint |
-| Voice | AuK | `auk_base` | Design, Clone, Edit | Eight-bit base; 32 steps, guidance 2 |
-| Voice | AuK Flash | `auk` | Design, Clone, Edit | Eight-bit Flash; four steps |
-| Voice | AuK Flash on CUDA | `auk_flash_cuda` | Design, Clone, Edit | bf16 release and its Qwen encoder; four steps with guidance off. First prepare downloads about 18 GB, measured on a DGX Spark |
+| Voice | **AuK Flash (default)** | `auk` | Design, Clone, Edit | Eight-bit Flash; four steps |
+| Voice | **AuK Flash on CUDA (default on NVIDIA)** | `auk_flash_cuda` | Design, Clone, Edit | bf16 release and its Qwen encoder; four steps with guidance off. First prepare downloads about 18 GB, measured on a DGX Spark |
+| Voice | Drama-3 | `drama3` | Generate and Clone | Eight-bit MLX checkpoint |
+| Voice | AuK (optional) | `auk_base` | Design, Clone, Edit | Eight-bit base; 32 steps, guidance 2 |
+| Voice | AuK on CUDA (optional) | `auk_cuda` | Design, Clone, Edit | bf16 base release and its Qwen encoder; 32 steps with guidance 2. First prepare downloads about 18 GB on a fresh machine, measured on a DGX Spark |
 
 Capabilities from `GET /api/v1/studio` are the runtime source of truth for supported modes, controls, sizes, templates, and limits.
 [Measured memory and time](measured-memory-and-time.md) gives the peak memory and elapsed time for each measured case.
@@ -89,7 +90,9 @@ Its internal text chunks are an engine detail. Token exhaustion fails the operat
 AuK Design starts with an empty description or an editable Template.
 On CUDA, `auk_flash_cuda` runs the same three modes from Tencent's PyTorch release: 24 kHz
 output, four steps with guidance off, about 21.5 GiB of device memory while loaded, and a
-30.3 GiB machine peak during a 4 s run.
+30.3 GiB machine peak during a 4 s run. `auk_cuda` runs the base release: 32 steps with
+guidance 2, 29.4 GiB of machine memory while loaded, and a warm 4 s request in 28.5 s for
+Design, 12.0 s for Clone and 11.6 s for Edit.
 
 All three workspaces accept ordered API batches of up to 16 items.
 The engines reuse supported models and conditioning; this does not imply parallel execution or a universal speedup.

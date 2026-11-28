@@ -1,7 +1,7 @@
-"""The AuK Flash child on CUDA, driven in-process with AuK, the hub and opencc stubbed.
+"""The shared AuK CUDA child, driven in-process with AuK, the hub and opencc stubbed.
 
 The stubs record what the child asks of the engine, so each test checks the
-contract: the weights it fetches, the call it makes, and the JSON it answers.
+contract: the weights its variant fetches, the call it makes, and the JSON it answers.
 """
 
 import base64
@@ -22,12 +22,12 @@ from tests.support import SOURCE_ROOT
 from tests.support.heavy import heavy_modules
 from tests.support.voice_audio import read, wav
 
-CHILD_SCRIPT = SOURCE_ROOT / "l3_interface_adapters/gateways/voice/auk_flash_cuda/auk_flash_cuda_child.py"
+CHILD_SCRIPT = SOURCE_ROOT / "l3_interface_adapters/gateways/voice/auk_runtime/auk_cuda_child.py"
 RATE = 24000
 
 
 def load_child():
-    spec = importlib.util.spec_from_file_location("auk_flash_cuda_child_under_test", CHILD_SCRIPT)
+    spec = importlib.util.spec_from_file_location("auk_cuda_child_under_test", CHILD_SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -43,6 +43,7 @@ class FakeAuk:
         FakeAuk.built.append((config_path, ckpt_path, device, dtype, qwen_path))
         self.calls = []
         self.fail = None
+        self.steps = SimpleNamespace(total=0, done=0)
         self.transformer = SimpleNamespace(forward=lambda *args, **kwargs: None, clear_cache=lambda: None)
         self.model = SimpleNamespace(transformer=self.transformer)
 
@@ -51,7 +52,7 @@ class FakeAuk:
             raise self.fail
         heard = Path(audio).read_bytes() if audio else None
         self.calls.append((messages, audio, heard, gen_seconds, seed))
-        for _ in range(4):
+        for _ in range(self.steps.total):
             self.transformer.forward()
         return np.full(int((gen_seconds or 1.0) * RATE), 0.1, dtype=np.float32), RATE
 
@@ -86,7 +87,7 @@ def engines(tmp_path):
         yield SimpleNamespace(downloads=downloads, weights=tmp_path)
 
 
-def drive(monkeypatch, child, lines):
+def drive(monkeypatch, child, variant, lines):
     """Feed the child's loop the given lines, and return its answers and its stderr."""
     stdout, stderr = io.StringIO(), io.StringIO()
     monkeypatch.setattr(
@@ -94,7 +95,7 @@ def drive(monkeypatch, child, lines):
     )
     monkeypatch.setattr(sys, "stdout", stdout)
     monkeypatch.setattr(sys, "stderr", stderr)
-    child.serve()
+    child.serve(child.VARIANTS[variant])
     return [json.loads(line) for line in stdout.getvalue().splitlines()], stderr.getvalue()
 
 
@@ -104,27 +105,32 @@ def job(**overrides):
     )
 
 
-def test_the_child_fetches_the_release_and_its_encoder_at_the_pinned_revisions(engines):
+@pytest.mark.parametrize("variant", ["flash", "base"])
+def test_the_child_fetches_the_variant_release_and_its_encoder_at_the_pinned_revisions(engines, variant):
     child = load_child()
-    engine = child.load_engine()
+    release = child.VARIANTS[variant]
+    engine = child.load_engine(release)
+
     assert engines.downloads == [
-        (child.FLASH_REPO, child.FLASH_REVISION),
+        (release.repository, release.revision),
         (child.ENCODER_REPO, child.ENCODER_REVISION),
     ]
+    weights = engines.weights / release.repository.replace("/", "--")
     assert FakeAuk.built == [
         (
-            str(engines.weights / "tencent--AuK-Flash" / "config.yaml"),
-            str(engines.weights / "tencent--AuK-Flash" / "auk_flash.safetensors"),
+            str(weights / "config.yaml"),
+            str(weights / release.checkpoint),
             "cuda",
             "bf16",
             str(engines.weights / "Qwen--Qwen2.5-Omni-3B"),
         )
     ]
-    assert engine.steps.total == 4
+    assert engine.steps.total == release.steps
 
 
-def test_a_call_answers_a_wav_and_the_steps_the_dit_ran(engines, monkeypatch):
-    answers, said = drive(monkeypatch, load_child(), [job(seconds=0.5)])
+@pytest.mark.parametrize(("variant", "steps"), [("flash", 4), ("base", 32)])
+def test_a_call_answers_a_wav_and_the_steps_the_dit_ran(engines, monkeypatch, variant, steps):
+    answers, said = drive(monkeypatch, load_child(), variant, [job(seconds=0.5)])
     (answer,) = answers
     samples, rate = read(base64.b64decode(answer["wav"]))
     assert (rate, len(samples), answer["seconds"], answer["sample_rate"], answer["steps"]) == (
@@ -132,13 +138,18 @@ def test_a_call_answers_a_wav_and_the_steps_the_dit_ran(engines, monkeypatch):
         RATE // 2,
         0.5,
         RATE,
-        4,
+        steps,
     )
-    assert said.index("ready") < said.index("step 0/4") < said.index("step 1/4") < said.index("step 4/4")
+    assert (
+        said.index("ready")
+        < said.index(f"step 0/{steps}")
+        < said.index(f"step 1/{steps}")
+        < said.index(f"step {steps}/{steps}")
+    )
 
 
 def test_the_step_count_starts_again_for_every_call(engines, monkeypatch):
-    answers, said = drive(monkeypatch, load_child(), [job(), job()])
+    answers, said = drive(monkeypatch, load_child(), "flash", [job(), job()])
     assert [answer["steps"] for answer in answers] == [4, 4]
     assert said.count("step 0/4") == 2
 
@@ -146,7 +157,7 @@ def test_the_step_count_starts_again_for_every_call(engines, monkeypatch):
 def test_a_clip_reaches_the_engine_as_a_file_in_the_scratch_folder_gone_after_the_call(engines, monkeypatch, tmp_path):
     monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
     child = load_child()
-    engine = child.load_engine()
+    engine = child.load_engine(child.VARIANTS["flash"])
     clip = wav(0.2)
     child.answer(engine, json.loads(job(audio=base64.b64encode(clip).decode())))
     messages, path, heard, _, _ = engine.calls[0]
@@ -157,7 +168,7 @@ def test_a_clip_reaches_the_engine_as_a_file_in_the_scratch_folder_gone_after_th
 def test_a_clip_is_gone_even_when_the_engine_fails(engines, monkeypatch, tmp_path):
     monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
     child = load_child()
-    engine = child.load_engine()
+    engine = child.load_engine(child.VARIANTS["flash"])
     engine.generate = lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("too long"))
     with pytest.raises(ValueError):
         child.answer(engine, json.loads(job(audio=base64.b64encode(wav(0.2)).decode())))
@@ -166,7 +177,7 @@ def test_a_clip_is_gone_even_when_the_engine_fails(engines, monkeypatch, tmp_pat
 
 def test_the_call_carries_the_length_the_seed_and_no_reference(engines):
     child = load_child()
-    engine = child.load_engine()
+    engine = child.load_engine(child.VARIANTS["flash"])
     child.answer(engine, json.loads(job(seconds=None)))
     messages, audio, heard, gen_seconds, seed = engine.calls[0]
     assert (audio, heard, gen_seconds, seed) == (None, None, None, 7)
@@ -175,7 +186,7 @@ def test_the_call_carries_the_length_the_seed_and_no_reference(engines):
 
 def test_convert_turns_traditional_into_simplified_first(engines):
     child = load_child()
-    engine = child.load_engine()
+    engine = child.load_engine(child.VARIANTS["flash"])
     child.answer(engine, json.loads(job(instruction="颱風假", convert=True)))
     assert engine.calls[0][0][0]["content"][0]["text"] == "台风假"
 
@@ -183,7 +194,7 @@ def test_convert_turns_traditional_into_simplified_first(engines):
 def test_the_converter_is_built_once_for_every_call(engines):
     # opencc reads its dictionaries on each build, 14.5 s of a 40 s clone in the real run.
     child = load_child()
-    engine = child.load_engine()
+    engine = child.load_engine(child.VARIANTS["flash"])
     for _ in range(3):
         child.answer(engine, json.loads(job(instruction="颱風假", convert=True)))
     assert FakeConverter.built == 1
@@ -192,10 +203,10 @@ def test_the_converter_is_built_once_for_every_call(engines):
 
 def test_an_engine_error_is_answered_and_the_loop_goes_on(engines, monkeypatch):
     child = load_child()
-    engine = child.load_engine()
+    engine = child.load_engine(child.VARIANTS["flash"])
     engine.fail = ValueError("bad reference")
-    monkeypatch.setattr(child, "load_engine", lambda: engine)
-    answers, _ = drive(monkeypatch, child, [job(request_id="r1"), "", "not json"])
+    monkeypatch.setattr(child, "load_engine", lambda variant: engine)
+    answers, _ = drive(monkeypatch, child, "flash", [job(request_id="r1"), "", "not json"])
     assert answers == [
         {"error": "ValueError: bad reference", "request_id": "r1"},
         # A line the child cannot parse carries no id, so the parent ignores it rather
@@ -205,22 +216,38 @@ def test_an_engine_error_is_answered_and_the_loop_goes_on(engines, monkeypatch):
 
 
 def test_the_step_wrapper_leaves_the_module_clear_cache_alone(engines):
-    engine = load_child().load_engine()
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["flash"])
     engine.model.transformer.clear_cache()  # the Module's own method still answers
     assert engine.steps.done == 0
 
 
-def test_main_serves(engines, monkeypatch):
+def test_the_variant_argument_selects_the_weights():
+    child = load_child()
+
+    assert child.parse_variant(["--variant", "base"]) is child.VARIANTS["base"]
+    assert child.parse_variant(["--variant", "flash"]) is child.VARIANTS["flash"]
+
+
+@pytest.mark.parametrize("argv", ([], ["--variant", "turbo"]))
+def test_a_missing_or_unknown_variant_is_refused(argv):
+    with pytest.raises(SystemExit) as refused:
+        load_child().parse_variant(argv)
+    assert refused.value.code == 2
+
+
+def test_main_serves_the_variant(monkeypatch):
     child = load_child()
     serve = Mock()
     monkeypatch.setattr(child, "serve", serve)
+    monkeypatch.setattr(sys, "argv", ["auk_cuda_child.py", "--variant", "base"])
     child.main()
-    serve.assert_called_once_with()
+    serve.assert_called_once_with(child.VARIANTS["base"])
 
 
 def test_the_script_serves_as_main_until_stdin_closes(engines, monkeypatch):
     stdout = io.StringIO()
-    monkeypatch.setattr(sys, "argv", [str(CHILD_SCRIPT)])
+    monkeypatch.setattr(sys, "argv", [str(CHILD_SCRIPT), "--variant", "flash"])
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"")))
     monkeypatch.setattr(sys, "stdout", stdout)
     monkeypatch.setattr(sys, "stderr", io.StringIO())
@@ -232,10 +259,10 @@ def test_what_the_engine_prints_goes_to_stderr_not_into_the_replies(engines, mon
     child = load_child()
     real_load = child.load_engine
 
-    def noisy_load():
+    def noisy_load(variant):
         print("Loading weights 100%")  # an engine library may print on stdout
-        return real_load()
+        return real_load(variant)
 
     monkeypatch.setattr(child, "load_engine", noisy_load)
-    answers, said = drive(monkeypatch, child, [job()])  # every stdout line must parse as a reply
+    answers, said = drive(monkeypatch, child, "flash", [job()])  # every stdout line must parse as a reply
     assert len(answers) == 1 and "Loading weights 100%" in said
