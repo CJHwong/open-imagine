@@ -2417,7 +2417,17 @@ with sync_playwright() as playwright:
         sent_here.count(watercolour) == 1 and rewritten in sent_here,
         f"{sent_here.count(watercolour)} times, {sent_here[-80:]!r}",
     )
-    written.locator("#stage-bar").get_by_role("button").first.click()
+    # The caption is a button only once its text is cut. Waiting on it also keeps
+    # the click off the Details button when the bar has not caught up with the run.
+    written.wait_for_function(
+        "(text) => {"
+        " const line = document.querySelector('#stage-bar .prompt-line');"
+        " return line?.getAttribute('role') === 'button' && line.textContent.includes(text);"
+        "}",
+        arg=rewritten,
+        timeout=10000,
+    )
+    written.locator("#stage-bar .prompt-line").click()
     written.locator("#prompt-sheet").wait_for(state="visible", timeout=10000)
     parts = dict(
         zip(
