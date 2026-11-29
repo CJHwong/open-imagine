@@ -989,6 +989,7 @@
   "page.download.queued": "Waiting in the queue…",
   "page.queue.waiting": "Waiting in the queue, position {position}.",
   "page.queue.waitingUnknown": "Waiting in the queue.",
+  "page.queue.cancelFailed": "The queued run did not stop. Try again.",
   "page.download.rewriter": "Loading the prompt rewriter…",
   "page.download.stale_note": "{model}'s files are out of date. Prepare them again before you generate.",
   "page.each.all": "Edit images together",

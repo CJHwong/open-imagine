@@ -495,14 +495,35 @@ class VideoStudio extends LitElement {
 
   // A queued run owns the preview before its first step. The position is the
   // one fact the page has while it waits, so it takes the same placeholder.
-  setQueued(position) {
+  setQueued(position, operationId) {
     const place = Number(position) || 0;
+    if (operationId) this.queuedOperationId = operationId;
     if (this.generationProgress?.queued && this.generationProgress.position === place) return;
+    this.queueCancelling = false;
+    this.queueCancelError = '';
     this.showRender = true;
     this.generationProgress = {queued: true, position: place};
     this.renderPreview();
     this.renderVideoGallery();
     this.renderOutputDetails();
+  }
+
+  // The shared Cancel stops the server's active operation. A waiting run is not
+  // active, so it stops through its own id, and the poll then ends the wait.
+  async cancelQueued() {
+    if (!this.queuedOperationId || this.queueCancelling) return;
+    this.queueCancelling = true;
+    this.queueCancelError = '';
+    this.renderPreview();
+    try {
+      const answer = await fetch('/api/v1/operations/' + encodeURIComponent(this.queuedOperationId) + '/cancel',
+        {method: 'POST'});
+      if (!answer.ok) throw new Error(t('page.queue.cancelFailed'));
+    } catch (error) {
+      this.queueCancelling = false;
+      this.queueCancelError = error.message || t('page.queue.cancelFailed');
+      this.renderPreview();
+    }
   }
 
   setGenerationProgress(state, elapsedSeconds, outputShape) {
@@ -2670,7 +2691,7 @@ class VideoStudio extends LitElement {
     const details = this.generationProgressDetails(progress);
     const status = html`
       <section id="video-render-status" class="video-render-placeholder" role="status"
-        aria-label=${details.name} aria-atomic="true">
+        aria-label=${details.name}>
         <div class="video-render-content">
           <strong>${details.label}</strong>
           <div id="video-render-progress"
@@ -2681,6 +2702,10 @@ class VideoStudio extends LitElement {
             style=${details.percent === null ? nothing : '--rendered: ' + details.percent + '%'}></div>
           ${details.percent === null ? nothing : html`
             <span id="video-render-percent" class="video-render-percent">${details.percent}%</span>`}
+          ${progress.queued ? html`
+            <button type="button" class="text-btn video-queue-cancel" ?disabled=${this.queueCancelling}
+              @click=${() => this.cancelQueued()}>${t(this.queueCancelling ? 'page.action.stopping' : 'page.action.cancel')}</button>
+            ${this.queueCancelError ? html`<span class="caption" role="alert">${this.queueCancelError}</span>` : nothing}` : nothing}
         </div>
       </section>`;
     return this.renderMonitor(
