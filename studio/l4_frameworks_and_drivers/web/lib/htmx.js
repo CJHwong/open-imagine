@@ -544,6 +544,14 @@ const handle = {
       renderProgress();
     }
   },
+  // A queued batch belongs to this page, but the shared Cancel stops the server's
+  // active operation. This stops this tab's own waiting request by id.
+  cancelQueued: function () {
+    if (!nativeOperationId) return Promise.resolve(false);
+    return fetch('/api/v1/operations/' + encodeURIComponent(nativeOperationId) + '/cancel', {method: 'POST'})
+      .then(function (answer) { return answer.ok; })
+      .catch(function () { return false; });
+  },
   progressState: function () { return sharedProgress || progressState; },
   // The request the page sent, kept for the run sheet. It is the form's own
   // fields, not the server's record: a private run shows only what its caller wrote.

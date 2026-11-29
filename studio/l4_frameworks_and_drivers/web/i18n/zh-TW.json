@@ -983,6 +983,7 @@
   "page.download.queued": "排隊等候中…",
   "page.queue.waiting": "排隊等候中，順位 {position}。",
   "page.queue.waitingUnknown": "排隊等候中。",
+  "page.queue.cancelFailed": "排隊中的執行沒有停下來，請再試一次。",
   "page.download.rewriter": "載入提示詞改寫模型中…",
   "page.download.stale_note": "{model} 的檔案已過期，生成前需要重新準備。",
   "page.each.all": "一起編輯",

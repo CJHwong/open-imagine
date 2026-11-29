@@ -2229,7 +2229,7 @@
       if (failures >= VIDEO_LOST_POLLS) videoStudio.clearError();
       failures = 0;
       state = next;
-      if (state.status === 'queued') videoStudio.setQueued(state.queue_position);
+      if (state.status === 'queued') videoStudio.setQueued(state.queue_position, state.id);
       if (state.status === 'running' && videoRunState === 'starting') setVideoRunState('running');
       if (state.progress && state.progress.running) {
         videoStudio.setGenerationProgress(Object.assign({}, state.progress), runSeconds());
@@ -2586,7 +2586,8 @@
     const images = plural(count, t('page.strip.images'));
     const progress = run && run.progressState ? run.progressState() : null;
     const queue = progress && progress.queuePosition
-      ? t('page.queue.waiting', {position: progress.queuePosition})
+      ? t('page.queue.waiting', {position: progress.queuePosition}) + ' '
+        + '<button type="button" class="text-btn" data-cancel-queue>' + t('page.action.cancel') + '</button>'
       : '';
     document.getElementById('strip-note').innerHTML = queue || (keeping
       ? (count ? t('page.strip.kept', {images: images}) : t('page.strip.keptEmpty'))
@@ -2793,6 +2794,14 @@
   // buttons stay in the page's markup, so their listeners stay here and call it.
   document.getElementById('download-gallery').addEventListener('click', function () { strip.download(); });
   document.getElementById('clear-gallery').addEventListener('click', function () { strip.clear(); });
+  // A queued batch is not the active operation, so the shared Cancel cannot reach
+  // it. Its note carries the one cancel that can.
+  document.getElementById('strip-note').addEventListener('click', function (event) {
+    if (!event.target.closest('[data-cancel-queue]') || !run) return;
+    run.cancelQueued().then(function (ok) {
+      if (!ok) document.getElementById('strip-note').textContent = t('page.queue.cancelFailed');
+    });
+  });
 
   // ---- Kept images --------------------------------------------------------------
   // The database and the channel belong to lib/store.js. Two things stay here.

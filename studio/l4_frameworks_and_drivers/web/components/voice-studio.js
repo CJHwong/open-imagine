@@ -50,7 +50,7 @@ class VoiceStudio extends LitElement {
     fieldValues: {state: true}, activeOperation: {state: true}, showGeneration: {state: true}, recording: {state: true},
     referencePlaying: {state: true},
     engineOptions: {state: true}, capabilities: {state: true}, seconds: {state: true}, convert: {state: true}, seed: {state: true},
-    busy: {state: true}, stopping: {state: true}, error: {state: true}, playing: {state: true},
+    busy: {state: true}, stopping: {state: true}, queuedPosition: {state: true}, error: {state: true}, playing: {state: true},
     position: {state: true}, trackDuration: {state: true}, detailsOpen: {state: true}, previewReady: {state: true}, previewBusy: {state: true}, previewSource: {attribute: false}, previewSpeed: {state: true},
   };
 
@@ -82,6 +82,7 @@ class VoiceStudio extends LitElement {
     this.seed = '';
     this.busy = false;
     this.stopping = false;
+    this.queuedPosition = 0;
     this.error = '';
     this.playing = false;
     this.position = 0;
@@ -677,17 +678,7 @@ class VoiceStudio extends LitElement {
       this.ownOperationId = operation.id;
       navigate('preview');
       this.requestUpdate();
-      let state;
-      do {
-        await new Promise(resolve => setTimeout(resolve, 350));
-        const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operation.id), {cache: 'no-store'});
-        if (!answer.ok) {
-          const failure = await answer.json().catch(() => ({}));
-          throw new Error(failure.error || t('voice.error.statusFailed'));
-        }
-        state = await answer.json();
-        if (state.result_url && state.batch_completed > 0) await this.importOperation(state);
-      } while (state.status === 'running' || state.status === 'stopping');
+      const state = await this.followOperation(operation.id);
       if (state.result_url) await this.importOperation(state);
       document.dispatchEvent(new CustomEvent('operation-imported', {detail: operation.id}));
       if (state.status === 'failed') throw new Error(state.error || t('voice.error.operationFailed'));
@@ -703,6 +694,35 @@ class VoiceStudio extends LitElement {
       this.stopping = false;
       this.persist();
     }
+  }
+
+  // A queued run waits behind another one. The poll follows it through the wait,
+  // so the form stays locked and the preview names the position until it starts.
+  async followOperation(operationId) {
+    let state;
+    try {
+      do {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId), {cache: 'no-store'});
+        if (!answer.ok) {
+          const failure = await answer.json().catch(() => ({}));
+          throw new Error(failure.error || t('voice.error.statusFailed'));
+        }
+        state = await answer.json();
+        const position = state.status === 'queued' ? Number(state.queue_position) || 0 : 0;
+        if (position !== this.queuedPosition) {
+          this.queuedPosition = position;
+          this.requestUpdate();
+        }
+        if (state.result_url && state.batch_completed > 0) await this.importOperation(state);
+      } while (state.status === 'queued' || state.status === 'running' || state.status === 'stopping');
+    } finally {
+      if (this.queuedPosition) {
+        this.queuedPosition = 0;
+        this.requestUpdate();
+      }
+    }
+    return state;
   }
 
   // A reset is the person's own choice, so it keeps nothing to put back, and it returns the
@@ -1496,6 +1516,7 @@ class VoiceStudio extends LitElement {
     let label = editing ? t('voice.generation.editing') : t('voice.generation.generating');
     if (!progress.step) label = t('voice.generation.preparing');
     if (progress.total > 0 && progress.step >= progress.total) label = t('voice.generation.finishing');
+    if (this.queuedPosition) label = t('page.queue.waiting', {position: this.queuedPosition});
     let phase = !progress.step ? 'preparing' : progress.total > 0 && progress.step >= progress.total ? 'finishing' : 'generating';
     if (this.stopping || operation?.status === 'stopping') { label = t('voice.generation.stopping'); phase = 'stopping'; }
     const bars = Array.from({length: 64}, (_, index) => {
