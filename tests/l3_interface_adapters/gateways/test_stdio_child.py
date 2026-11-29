@@ -343,7 +343,10 @@ def test_a_line_that_only_looks_like_a_reply_is_not_taken_as_one(child):
     reply = child.request({"noise": "{half a reply", "echo": 1}, lambda s, t: None, lambda: False)
 
     assert reply["echo"] == 1
-    assert list(child._said)[-1] == "{half a reply"
+    # The fake child prints its pid on stderr, and that reader appends to the same
+    # deque from another thread. The noise line may be followed by the pid line, so
+    # keep the line itself as the check, not its position.
+    assert "{half a reply" in list(child._said)
     assert child.request({"echo": 2}, lambda s, t: None, lambda: False)["echo"] == 2
 
 
