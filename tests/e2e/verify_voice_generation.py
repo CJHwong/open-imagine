@@ -140,13 +140,18 @@ with sync_playwright() as tool:
             "kind": "voice",
             "mode": "design",
             "voice": VOICE,
-            # Each stub clip is as long as `seconds`, so the batch outlasts the progress
-            # checks and the cancellation that follows them.
+            # The API takes at most 16 items, and the stub spends about a quarter
+            # second on each, so this batch runs for about eight seconds. The
+            # observer's first poll is forced below, so its five-second idle wait
+            # does not consume the run.
             "items": [{"text": f"Independent API recording {index}.", "seconds": 30} for index in range(16)],
         },
     )
     check("the external API batch starts", response.status == 202)
     operation = response.json()
+    # The observer is idle and would wait five seconds for its next poll. Force it
+    # now, so the run is still active when the progress checks below read it.
+    observer.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     for tab in (page, observer):
         tab.locator("#voice-generation").wait_for(state="visible")
         check(
@@ -168,7 +173,8 @@ with sync_playwright() as tool:
             state["active"]["progress"] = progress_override
         route.fulfill(response=answer, json=state)
 
-    observer.route("**/api/v1/state", completed_progress)
+    # During a run the poll adds ?studio=<revision>, so the pattern needs the star.
+    observer.route("**/api/v1/state*", completed_progress)
     # An idle page polls every five seconds, and the stub batch lasts about six. Force the
     # first poll so both progress phases below are read while the run still exists.
     observer.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -215,7 +221,7 @@ with sync_playwright() as tool:
         observer.locator(".voice-generation-fill").evaluate("wave => getComputedStyle(wave).animationName") == "none",
     )
     observer.emulate_media(reduced_motion="no-preference")
-    observer.unroute("**/api/v1/state")
+    observer.unroute("**/api/v1/state*")
     cancel = context.request.post(URL + "/api/v1/operations/" + operation["id"] + "/cancel")
     check("the API operation accepts cancellation", cancel.status == 204)
     deadline = time.monotonic() + 15
