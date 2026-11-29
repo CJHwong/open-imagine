@@ -74,6 +74,19 @@ model = "MiniMaxAI/MiniMax-H3"
 # HyperFlow H3 Flash (minimax_h3_flash_cuda) reads the encoder and the VAEs of this model and
 # adds its own two transformers, 52 GiB in bf16, pinned in the child. It has no section.
 
+# Asynchronous operations wait their turn instead of returning 409 while another one
+# runs. max_size counts the requests waiting behind the running one. 0 keeps the old
+# behavior, where a busy studio refuses every new operation. A full queue answers 429.
+# Waiting requests hold their media. The byte budget is what stops a series of pushed
+# clips from filling memory before the GPU starts on the first one.
+[queue]
+max_size = 8
+max_megabytes = 256
+# The request bodies read at one time, in total. A 64 MB clip is about 93 MB of
+# base64 while it arrives, and the queue's byte cap starts counting only after the
+# body is parsed. Two near-limit uploads therefore read one after the other.
+max_in_flight_megabytes = 128
+
 # Keep a model loaded while the next one fits, so coming back to it costs nothing.
 [memory]
 policy = "boundary"
