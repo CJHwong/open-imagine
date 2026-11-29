@@ -2553,7 +2553,7 @@
       // store's handle is not here yet when the strip's is: two modules, two
       // doors, and no order between them, so this asks through the page.
       forget: function (work, message) { kept.forget(work, message); },
-      star: function (id, starred) { starEntry(id, starred); },
+      star: function (id, starred) { return starEntry(id, starred); },
       notify: showToast,
       hydrate: entry => kept.hydrate(entry),
       keptFields: function () { return kept.fields(); },
@@ -2867,14 +2867,16 @@
   // the mark back.
   function starEntry(id, starred) {
     const entry = gallery.find(function (other) { return other.id === id; });
-    if (!entry || !kept || !keeping) return;
+    if (!entry || !kept || !keeping) return false;
     const was = Boolean(entry.starred);
     entry.starred = Boolean(starred);
     renderStrip();
-    kept.setStarred(id, Boolean(starred)).then(function (ok) {
-      if (ok) return;
-      entry.starred = was;
-      renderStrip();
+    return kept.setStarred(id, Boolean(starred)).then(function (ok) {
+      if (!ok) {
+        entry.starred = was;
+        renderStrip();
+      }
+      return ok;
     });
   }
 

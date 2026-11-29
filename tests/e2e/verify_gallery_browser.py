@@ -404,7 +404,18 @@ with sync_playwright() as playwright:
         " && videoStudio.clips.some(clip => clip.kind === 'generated' && clip.starred)"
     )
     print("PASS a starred video clip survives Clear all", flush=True)
-    video_gallery.get_by_role("button", name="Done", exact=True).click()
+    video_page.reload()
+    video_page.wait_for_function(
+        "() => typeof videoStudio !== 'undefined'"
+        " && videoStudio.clips.filter(clip => clip.kind === 'generated').length === 1"
+        " && videoStudio.clips.some(clip => clip.kind === 'generated' && clip.starred)",
+        timeout=30000,
+    )
+    expect(video_page.locator("#video-gallery .video-clips .gallery-star")).to_have_count(1)
+    print("PASS a starred video clip survives a reload", flush=True)
+    toggle = video_gallery.locator(".gallery-browse-toggle")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
     video_gallery.get_by_role("button", name="Select", exact=True).click()
     video_gallery.locator(".gallery-check input").nth(0).check()
     video_gallery.get_by_role("button", name="Unstar 1", exact=True).click()

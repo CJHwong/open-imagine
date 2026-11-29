@@ -1187,7 +1187,7 @@ def build_payload(choice, filename=None):
 def poll(operation):
     while True:
         current = read_json(operation["status_url"])
-        if current["status"] not in {"running", "stopping"}:
+        if current["status"] not in {"queued", "running", "stopping"}:
             return current
         time.sleep(1)
 

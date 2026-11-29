@@ -512,8 +512,10 @@ export function openRunDetails() {
     request: request,
     live: function () {
       const state = page.progressState() || {};
+      const waiting = Number(state.queuePosition) || 0;
       return {
-        status: state.stopping ? 'stopping' : 'running',
+        status: waiting ? 'queued' : state.stopping ? 'stopping' : 'running',
+        queuePosition: waiting,
         stage: state.stage,
         step: state.step,
         total: state.total,

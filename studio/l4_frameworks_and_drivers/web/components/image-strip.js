@@ -393,8 +393,9 @@ function dropAll(keep = []) {
   gallery.length = 0;
   gallery.push(...keep);
   cleared.forEach(page.release);
-  if (!keep.some(entry => entry.id === page.view())) {
-    page.setView(keep.length ? keep[keep.length - 1].id : (get('busy') ? 'progress' : null));
+  if (get('busy')) page.setView('progress');
+  else if (!keep.some(entry => entry.id === page.view())) {
+    page.setView(keep.length ? keep[keep.length - 1].id : null);
   }
   page.redraw();
   page.renderStage();

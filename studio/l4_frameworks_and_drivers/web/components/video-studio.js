@@ -373,6 +373,10 @@ class VideoStudio extends LitElement {
       if (store.videoWasRemoved?.(record)) return;
       const existing = this.clips.find((clip) => clip.id === record.id);
       if (existing) {
+        if (record.starred && !existing.starred) {
+          existing.starred = true;
+          this.renderVideoGallery();
+        }
         if (record.nativeMetadata && !existing.nativeMetadata) {
           Object.assign(existing, {metadata: record.metadata, nativeMetadata: true, keptInBrowser: true});
           this.renderOutputDetails();
@@ -391,6 +395,7 @@ class VideoStudio extends LitElement {
         metadata: record.metadata,
         createdAt: record.createdAt,
         nativeMetadata: record.nativeMetadata,
+        starred: Boolean(record.starred),
         keptInBrowser: true,
       };
       this.clips = this.clips.concat(clip);

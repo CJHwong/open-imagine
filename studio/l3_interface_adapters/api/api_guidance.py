@@ -33,11 +33,12 @@ GUIDANCE = {
         "Use this to discover work started by another client, recover after reconnecting, or synchronize a UI. "
         "active is the server-wide operation or null; operations contains recent work, including failures and results. "
         "Read the selected model from studio, then poll an individual status_url for your own request. "
-        "A busy server has no queue: wait rather than repeatedly submitting work."
+        "A busy server either queues new work or refuses it. Read queue_position to see where a queued "
+        "operation waits."
     ),
     "readOperation": (
         "Poll the status_url returned by startOperation, for example once per second. Continue while status is "
-        "running or stopping; stop on succeeded, failed, or cancelled. Read error on failure and fetch a non-null "
+        "queued, running, or stopping; stop on succeeded, failed, or cancelled. Read error on failure and fetch a non-null "
         "result_url, including partial batch results. A progress total of zero is indeterminate; finishing sampler "
         "steps does not mean decoding and saving are finished."
     ),
@@ -53,7 +54,8 @@ GUIDANCE = {
         "choose backend and mode for reproducible behavior. For varied outputs, add items with shared defaults at "
         "the top level. Save the returned id/status_url, poll until terminal status, then fetch result_url. "
         "202 means accepted, not successful: validation, model loading, and inference may fail in the worker. "
-        "Only one operation owns model memory; 409 means busy and nothing was queued. "
+        "Only one operation owns model memory. With a queue, a busy server accepts the request and reports "
+        "queue_position; without one, it answers 409. "
         "When memory checks are enabled, an unmeasured setup returns 503 before acceptance. Measured requests check available memory before execution. When checks are disabled, Studio skips all memory admission checks. "
         "A run never downloads: a model that is not prepared returns 409 naming kind=prepare, which downloads, packs "
         "and loads that model and its prompt rewriter once and takes no private key. Public results expire after 10 minutes, 32 operations, or 256 MiB, and on restart. Private results stay encrypted on disk for one hour and support repeated downloads. "

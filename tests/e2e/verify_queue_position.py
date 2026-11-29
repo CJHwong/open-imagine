@@ -115,6 +115,14 @@ with sync_playwright() as playwright:
     expect(page.locator("#strip-note")).to_contain_text("position 4", timeout=15000)
     print("PASS a queued image batch names its position in the strip", flush=True)
 
+    page.evaluate("stage.openRunDetails()")
+    image_sheet = page.get_by_text("Queue position", exact=True)
+    expect(image_sheet).to_be_visible()
+    expect(page.get_by_text("Queued", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(image_sheet).to_have_count(0)
+    print("PASS a queued image run names its position in the run sheet", flush=True)
+
     page.wait_for_function('typeof videoStudio !== "undefined" && Boolean(videoStudio)')
     page.evaluate("videoStudio.setQueued(3)")
     expect(page.locator("#video-render-status strong")).to_contain_text("position 3")
