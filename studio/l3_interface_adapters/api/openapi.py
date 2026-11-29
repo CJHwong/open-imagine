@@ -901,7 +901,12 @@ def operation_schemas() -> dict[str, Any]:
             "kind": {"enum": ["image", "video", "voice", "music", "rewrite", "prepare"]},
             "workspace": {"enum": ["image", "video", "voice", "music"]},
             "mode": {"enum": ["generate", "edit", "clone", "design", "plan", "transcribe", "cover", "prepare"]},
-            "status": {"enum": ["running", "stopping", "succeeded", "failed", "cancelled"]},
+            "status": {"enum": ["queued", "running", "stopping", "succeeded", "failed", "cancelled"]},
+            "queue_position": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1 is next. Absent when the operation is not queued.",
+            },
             "started_at": {"type": "number", "description": "Unix seconds"},
             "finished_at": {"type": ["number", "null"]},
             "backend": {"type": "string"},

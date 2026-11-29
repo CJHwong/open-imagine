@@ -38,6 +38,7 @@ class ModelDownload extends LitElement {
   static properties = {
     model: {state: true},
     stage: {state: true},
+    position: {state: true},
     error: {state: true},
   };
 
@@ -48,6 +49,7 @@ class ModelDownload extends LitElement {
     this.models = [];
     this.active = {};
     this.following = '';
+    this.position = 0;
     // A run can end because its engine found the files out of date, such as a pack from
     // another torch. The server then reads the model as missing, so the list is read
     // again whenever a run ends.
@@ -94,6 +96,7 @@ class ModelDownload extends LitElement {
   async download() {
     this.error = '';
     this.stage = 'queued';
+    this.position = 0;
     const request = {kind: 'prepare', workspace: this.model.workspace, backend: this.model.id};
     try {
       const answer = await fetch('/api/v1/operations', {
@@ -104,6 +107,7 @@ class ModelDownload extends LitElement {
       this.follow(body.id);
     } catch (error) {
       this.stage = '';
+      this.position = 0;
       this.error = error.message;
     }
   }
@@ -130,11 +134,13 @@ class ModelDownload extends LitElement {
     if (ENDED.includes(operation.status)) {
       this.following = '';
       this.stage = '';
+      this.position = 0;
       if (operation.status === 'failed') this.error = operation.error || t('page.download.failed');
       await this.refresh();
       return;
     }
     this.stage = operation.status === 'queued' ? 'queued' : operation.progress.stage;
+    this.position = operation.status === 'queued' ? Number(operation.queue_position) || 0 : 0;
     this.pick();
     this.timer = setTimeout(() => this.poll(), POLL_MS);
   }
@@ -151,7 +157,11 @@ class ModelDownload extends LitElement {
   }
 
   stageLabel() {
-    if (this.stage === 'queued') return t('page.download.queued');
+    if (this.stage === 'queued') {
+      return this.position
+        ? t('page.queue.waiting', {position: this.position})
+        : t('page.download.queued');
+    }
     if (this.stage === 'rewriter') return t('page.download.rewriter');
     if (this.stage === 'stopping') return t('page.run.stopping');
     return t('page.download.engine');

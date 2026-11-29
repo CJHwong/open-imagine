@@ -14,9 +14,10 @@ curl -sS http://127.0.0.1:8765/api/v1/operations \
   -d '{"kind":"image","backend":"qwen_image_2_1_turbo","prompt":"A red pear on a wooden table, soft window light.","width":768,"height":768,"seed":7}'
 ```
 
-Poll the returned `status_url` until its status is `succeeded`, `failed`, or `cancelled`.
+Keep polling the returned `status_url` while its status is `queued`, `running`, or `stopping`.
+Stop on `succeeded`, `failed`, or `cancelled`.
 On success, fetch `result_url`. For an ordered batch, submit `items` with the shared settings and follow each item’s result URL.
-One operation reserves the engine; a conflicting request returns `409`.
+One operation reserves the engine. A busy server either queues the request or returns `409`.
 
 To check a request and estimate its time before you submit it, POST the same body to
 `/api/v1/images/plan` or `/api/v1/videos/plan`. A plan does not run the model or switch it.

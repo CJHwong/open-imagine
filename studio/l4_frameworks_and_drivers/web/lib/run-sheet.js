@@ -98,6 +98,7 @@ function liveRows(live) {
   const state = live() || {};
   const rows = [];
   if (shown(state.status)) rows.push([t('run.field.status'), t('run.status.' + state.status)]);
+  if (shown(state.queuePosition)) rows.push([t('run.field.queuePosition'), String(state.queuePosition)]);
   // The stage is the status's own word during most of a run. Keep it only when it
   // names a different step, so the live block does not say the same thing twice.
   if (shown(state.stage) && state.stage !== state.status) rows.push([t('run.field.stage'), state.stage]);

@@ -97,6 +97,13 @@ def test_discovery_schemas_describe_fields_clients_need_to_build_a_request():
     assert schemas["Studio"]["properties"]["video"]["properties"]["capabilities"]["$ref"].endswith("/VideoCapabilities")
 
 
+def test_a_queued_operation_is_typed_and_reports_its_position():
+    operation = openapi_document()["components"]["schemas"]["Operation"]["properties"]
+    assert "queued" in operation["status"]["enum"]
+    assert operation["queue_position"]["type"] == "integer"
+    assert operation["queue_position"]["minimum"] == 1
+
+
 def test_media_examples_identify_replacements_and_keyframe_image_bytes_are_real():
     examples = openapi_document()["paths"]["/api/v1/videos/generate"]["post"]["requestBody"]["content"][
         "application/json"

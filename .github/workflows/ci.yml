@@ -79,6 +79,7 @@ jobs:
             sleep 1
           done
           uv run --with playwright python tests/e2e/verify_gallery_transfer.py 8801
+          uv run --with playwright python tests/e2e/verify_queue_position.py 8801
           uv run --with playwright python tests/e2e/verify_ui.py 8801
           uv run --with playwright python tests/e2e/verify_start_image.py 8801
 

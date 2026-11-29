@@ -92,11 +92,36 @@ with sync_playwright() as playwright:
     native.get_by_label("Group batches").check()
     expect(native.get_by_role("button", name="Open batch of 2 results", exact=True)).to_be_visible()
     native.get_by_label("Group batches").uncheck()
-    native.locator(".gallery-browse-toggle").click()
+    native.get_by_role("button", name="Select", exact=True).click()
+    native.locator(".gallery-check input").nth(0).check()
+    native.get_by_role("button", name="Star 1", exact=True).click()
+    expect(native.locator(".gallery-star")).to_have_count(1)
+    expect(page.locator("#strip .gallery-star")).to_have_count(1)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#clear-gallery").click()
+    page.wait_for_function("gallery.length === 1 && gallery[0].starred")
+    print("PASS a starred image survives Clear all", flush=True)
+    page.reload()
+    page.wait_for_function('typeof kept !== "undefined" && Boolean(kept) && gallery.length === 1', timeout=30000)
+    page.wait_for_function("gallery[0].starred")
+    native = page.locator("#image-gallery-browser")
+    toggle = native.locator(".gallery-browse-toggle")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    expect(page.locator("#strip .gallery-star")).to_have_count(1)
+    expect(native.locator(".gallery-star")).to_have_count(1)
+    print("PASS a starred image survives a reload", flush=True)
+    native.get_by_role("button", name="Select", exact=True).click()
+    native.locator(".gallery-check input").nth(0).check()
+    native.get_by_role("button", name="Unstar 1", exact=True).click()
+    expect(native.locator(".gallery-star")).to_have_count(0)
+    native.get_by_role("button", name="Done", exact=True).click()
+    if toggle.get_attribute("aria-expanded") == "true":
+        toggle.click()
     page.once("dialog", lambda dialog: dialog.accept())
     page.locator("#clear-gallery").click()
     page.wait_for_function("gallery.length === 0")
-    print("PASS native UI batch: pending tile and grouping with shared operation identity", flush=True)
+    print("PASS native UI batch: pending tile, grouping, and stars through Clear all", flush=True)
     page.evaluate(
         """async ({mp4, audio}) => {
       const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 128;
@@ -357,6 +382,48 @@ with sync_playwright() as playwright:
     assert gallery.locator(".gallery-card").count() > 0
     print("PASS unavailable presentation storage is non-fatal; no page errors", flush=True)
     page.evaluate("Object.defineProperty(window, 'sessionStorage', window.__sessionDescriptor)")
+    # The video gallery has its own clear and confirm, so its star path is its own check.
+    # It empties the video store, so it goes after every check that needs those clips.
+    video_page = context.new_page()
+    video_page.on("pageerror", lambda error: errors.append(str(error)))
+    video_page.goto(URL + "/?workspace=video")
+    video_page.wait_for_function(
+        "() => videoStudio.clips.filter(clip => clip.kind === 'generated').length === 14", timeout=30000
+    )
+    video_gallery = video_page.locator('gallery-browser[workspace="video"]')
+    video_gallery.locator(".gallery-browse-toggle").click()
+    video_gallery.get_by_role("button", name="Select", exact=True).click()
+    video_gallery.locator(".gallery-check input").nth(0).check()
+    video_gallery.get_by_role("button", name="Star 1", exact=True).click()
+    expect(video_gallery.locator(".gallery-star")).to_have_count(1)
+    expect(video_page.locator("#video-gallery .video-clips .gallery-star")).to_have_count(1)
+    video_page.once("dialog", lambda dialog: dialog.accept())
+    video_page.locator("#video-gallery-clear").click()
+    video_page.wait_for_function(
+        "() => videoStudio.clips.filter(clip => clip.kind === 'generated').length === 1"
+        " && videoStudio.clips.some(clip => clip.kind === 'generated' && clip.starred)"
+    )
+    print("PASS a starred video clip survives Clear all", flush=True)
+    video_page.reload()
+    video_page.wait_for_function(
+        "() => typeof videoStudio !== 'undefined'"
+        " && videoStudio.clips.filter(clip => clip.kind === 'generated').length === 1"
+        " && videoStudio.clips.some(clip => clip.kind === 'generated' && clip.starred)",
+        timeout=30000,
+    )
+    expect(video_page.locator("#video-gallery .video-clips .gallery-star")).to_have_count(1)
+    print("PASS a starred video clip survives a reload", flush=True)
+    toggle = video_gallery.locator(".gallery-browse-toggle")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    video_gallery.get_by_role("button", name="Select", exact=True).click()
+    video_gallery.locator(".gallery-check input").nth(0).check()
+    video_gallery.get_by_role("button", name="Unstar 1", exact=True).click()
+    video_page.once("dialog", lambda dialog: dialog.accept())
+    video_page.locator("#video-gallery-clear").click()
+    video_page.wait_for_function("() => !videoStudio.clips.some(clip => clip.kind === 'generated')")
+    video_page.close()
+    print("PASS an unstarred video clip is cleared", flush=True)
     page.once("dialog", lambda dialog: dialog.accept())
     open_settings(page, "library")
     page.get_by_role("switch", name="Keep in this browser", exact=True).click()
