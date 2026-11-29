@@ -38,6 +38,7 @@ let runKey = null;
 // The form's own fields for the run in flight, read by the run sheet.
 let submittedRun = null;
 let nativeOperationId = null;
+let cancelQueuedInFlight = false;
 let nativeRunning = false;
 let nativeDraftId = null;
 let preparedBatch = false;
@@ -273,6 +274,7 @@ async function submitBatch(parameters, headers) {
     }
     const operation = await answer.json();
     nativeOperationId = operation.id;
+    cancelQueuedInFlight = false;
   } catch (error) {
     armCancelRestore();
     revokeUnclaimed();
@@ -423,7 +425,10 @@ function harvest() {
       entry.negative = runLook ? runLook.negative : '';
       if (runLook && runLook.labels.length) entry.look = runLook;
     }
-    if (entry.operationId) nativeOperationId = entry.operationId;
+    if (entry.operationId) {
+      nativeOperationId = entry.operationId;
+      cancelQueuedInFlight = false;
+    }
     if (entry.operationId && !incoming.querySelector('.chain')) document.dispatchEvent(new CustomEvent('operation-imported', {detail: entry.operationId}));
     const admitted = page.admit(entry);
     if (!admitted) {
@@ -515,10 +520,11 @@ const handle = {
       if ((sharedProgress?.queuePosition || 0) !== before) page.queueChanged?.();
       renderProgress();
     } else if (observedOperationId) {
+      // observeQueue re-observes this page's queued batch on the same poll. Dropping
+      // it here would flip the strip note and the stage twice a second.
+      if (sharedProgress?.queuePosition) return;
       observedOperationId = null;
-      const waiting = sharedProgress?.queuePosition || 0;
       sharedProgress = null;
-      if (waiting) page.queueChanged?.();
       if (!document.body.classList.contains('busy')) {
         progressState = null;
         document.title = page.workspaceTitle();
@@ -539,7 +545,9 @@ const handle = {
       return;
     }
     if (observedOperationId === nativeOperationId && sharedProgress?.queuePosition) {
+      observedOperationId = null;
       sharedProgress = null;
+      cancelQueuedInFlight = false;
       page.queueChanged?.();
       renderProgress();
     }
@@ -548,9 +556,17 @@ const handle = {
   // active operation. This stops this tab's own waiting request by id.
   cancelQueued: function () {
     if (!nativeOperationId) return Promise.resolve(false);
+    if (cancelQueuedInFlight) return Promise.resolve(true);
+    cancelQueuedInFlight = true;
     return fetch('/api/v1/operations/' + encodeURIComponent(nativeOperationId) + '/cancel', {method: 'POST'})
-      .then(function (answer) { return answer.ok; })
-      .catch(function () { return false; });
+      .then(function (answer) {
+        // A 404 or 409 means the run is already gone or no longer active, so the
+        // one thing a cancel promises has already happened.
+        const done = answer.ok || answer.status === 404 || answer.status === 409;
+        if (!done) cancelQueuedInFlight = false;
+        return done;
+      })
+      .catch(function () { cancelQueuedInFlight = false; return false; });
   },
   progressState: function () { return sharedProgress || progressState; },
   // The request the page sent, kept for the run sheet. It is the form's own
@@ -626,6 +642,7 @@ function listen() {
       return;
     }
     nativeOperationId = null;
+    cancelQueuedInFlight = false;
     preparedBatch = false;
     nativeDraftId = event.detail.parameters.draft_id || null;
     submittedRun = {...event.detail.parameters};

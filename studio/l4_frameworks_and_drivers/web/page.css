@@ -731,6 +731,9 @@
   .video-render-content { position: relative; z-index: 1; display: grid; justify-items: center;
     gap: 18px; width: min(100%, 460px); }
   .video-render-content > strong { font-size: 21px; font-weight: 550; letter-spacing: -.02em; }
+  /* The monitor's screen is dark in every theme, so the page's light-theme text
+     colors do not reach these two. */
+  .video-render-placeholder .text-btn, .video-render-placeholder .caption { color: #b7aaa0; }
   .video-render-progress { position: relative; width: min(100%, 320px); height: 5px; overflow: hidden; border-radius: 4px;
     background: rgba(255, 255, 255, .18); }
   /* The sweep is drawn inside the render panel, and that panel is the same near

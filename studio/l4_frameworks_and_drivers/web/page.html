@@ -173,6 +173,7 @@
     <section class="strip-wrap" id="strip-wrap" hidden>
       <div class="strip-head">
         <span id="strip-note"></span>
+        <button type="button" class="text-btn" id="cancel-queued" data-i18n="page.action.cancel" hidden>Cancel</button>
         <gallery-browser id="image-gallery-browser" workspace="image"></gallery-browser>
         <span class="strip-actions">
           <button type="button" class="text-btn" id="download-gallery" data-i18n="page.gallery.downloadAll"
@@ -2579,6 +2580,8 @@
   }
 
 
+  let queueCancelError = '';
+
   function renderStrip() {
     const wrap = document.getElementById('strip-wrap');
     wrap.hidden = mediaMode !== 'image' || (!gallery.length && !busy());
@@ -2586,13 +2589,16 @@
     const images = plural(count, t('page.strip.images'));
     const progress = run && run.progressState ? run.progressState() : null;
     const queue = progress && progress.queuePosition
-      ? t('page.queue.waiting', {position: progress.queuePosition}) + ' '
-        + '<button type="button" class="text-btn" data-cancel-queue>' + t('page.action.cancel') + '</button>'
+      ? t('page.queue.waiting', {position: progress.queuePosition})
       : '';
-    document.getElementById('strip-note').innerHTML = queue || (keeping
-      ? (count ? t('page.strip.kept', {images: images}) : t('page.strip.keptEmpty'))
-      : (count ? t('page.strip.tab', {images: images}) + '<span class="wide-only">' + t('page.strip.tabHint') + '</span>'
-        : t('page.strip.tabOnly')));
+    document.getElementById('strip-note').innerHTML = queue
+      ? (queueCancelError || queue)
+      : (keeping
+        ? (count ? t('page.strip.kept', {images: images}) : t('page.strip.keptEmpty'))
+        : (count ? t('page.strip.tab', {images: images}) + '<span class="wide-only">' + t('page.strip.tabHint') + '</span>'
+          : t('page.strip.tabOnly')));
+    document.getElementById('cancel-queued').hidden = !queue;
+    if (!queue) queueCancelError = '';
     document.getElementById('clear-gallery').hidden = !gallery.some(function (entry) { return !entry.starred; });
     document.getElementById('download-gallery').hidden = !count;
     // The arrival is handed over here, before the stage clears it: the strip
@@ -2795,11 +2801,14 @@
   document.getElementById('download-gallery').addEventListener('click', function () { strip.download(); });
   document.getElementById('clear-gallery').addEventListener('click', function () { strip.clear(); });
   // A queued batch is not the active operation, so the shared Cancel cannot reach
-  // it. Its note carries the one cancel that can.
-  document.getElementById('strip-note').addEventListener('click', function (event) {
-    if (!event.target.closest('[data-cancel-queue]') || !run) return;
+  // it. Its own button carries the one cancel that can.
+  document.getElementById('cancel-queued').addEventListener('click', function () {
+    if (!run) return;
+    queueCancelError = '';
     run.cancelQueued().then(function (ok) {
-      if (!ok) document.getElementById('strip-note').textContent = t('page.queue.cancelFailed');
+      if (ok) return;
+      queueCancelError = t('page.queue.cancelFailed');
+      renderStrip();
     });
   });
 

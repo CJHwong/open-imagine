@@ -1510,15 +1510,18 @@ class VoiceStudio extends LitElement {
   }
   renderGeneration() {
     const operation = this.activeOperation?.kind === 'voice' ? this.activeOperation : null;
-    const progress = operation?.progress || {};
+    const queued = Boolean(this.queuedPosition);
+    // The active operation while this one waits belongs to another run. Its steps
+    // and stage are not this run's, so the queue shows an indeterminate bar.
+    const progress = queued ? {} : (operation?.progress || {});
     const percent = progress.total > 0 ? Math.max(0, Math.min(99, Math.round((progress.step || 0) / progress.total * 100))) : null;
-    const editing = (operation?.mode || this.mode) === 'edit';
+    const editing = (queued ? this.mode : operation?.mode || this.mode) === 'edit';
     let label = editing ? t('voice.generation.editing') : t('voice.generation.generating');
     if (!progress.step) label = t('voice.generation.preparing');
     if (progress.total > 0 && progress.step >= progress.total) label = t('voice.generation.finishing');
-    if (this.queuedPosition) label = t('page.queue.waiting', {position: this.queuedPosition});
+    if (queued) label = t('page.queue.waiting', {position: this.queuedPosition});
     let phase = !progress.step ? 'preparing' : progress.total > 0 && progress.step >= progress.total ? 'finishing' : 'generating';
-    if (this.stopping || operation?.status === 'stopping') { label = t('voice.generation.stopping'); phase = 'stopping'; }
+    if (!queued && (this.stopping || operation?.status === 'stopping')) { label = t('voice.generation.stopping'); phase = 'stopping'; }
     const bars = Array.from({length: 64}, (_, index) => {
       const height = 12 + Math.abs(Math.sin(index * 0.73) * Math.cos(index * 0.19)) * 68;
       return svg`<line x1=${index * 10 + 5} x2=${index * 10 + 5} y1=${50 - height / 2} y2=${50 + height / 2}
@@ -1526,7 +1529,7 @@ class VoiceStudio extends LitElement {
     });
     return html`<section class="voice-generation audio-preview" id="voice-generation" data-phase=${phase}
       aria-label=${t('voice.generation.aria')}>
-      <div class="audio-preview-heading voice-generation-status"><strong>${label}</strong><span>${operation?.model || this.capabilities.name}</span></div>
+      <div class="audio-preview-heading voice-generation-status"><strong>${label}</strong><span>${queued ? this.capabilities.name : operation?.model || this.capabilities.name}</span></div>
       <div class="audio-preview-wave voice-generation-wave" role="progressbar" aria-label=${t('voice.generation.progressAria')}
         aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent === null ? nothing : percent}
         aria-valuetext=${percent === null ? label : t('voice.generation.progress', {label, percent})}>

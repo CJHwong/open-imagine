@@ -127,14 +127,19 @@ with sync_playwright() as playwright:
     expect(image_sheet).to_have_count(0)
     print("PASS a queued image run names its position in the run sheet", flush=True)
 
+    image_cancel = {"calls": 0}
+
     def cancel_image(route):
+        image_cancel["calls"] += 1
         image_batch["queued"] = False
         route.fulfill(status=204)
 
     page.route("**/api/v1/operations/queue-batch/cancel", cancel_image)
-    page.locator("#strip-note [data-cancel-queue]").click()
+    expect(page.locator("#cancel-queued")).to_be_visible()
+    page.evaluate("() => { const button = document.getElementById('cancel-queued'); button.click(); button.click(); }")
     expect(page.locator("#strip-note")).not_to_contain_text("position 4", timeout=10000)
     assert not image_batch["queued"], "the queued image cancel route was not called"
+    assert image_cancel["calls"] == 1, "a second press sent a second cancel"
     print("PASS a queued image batch can be cancelled from the strip", flush=True)
 
     page.goto(URL + "/?workspace=video")

@@ -499,6 +499,8 @@ class VideoStudio extends LitElement {
     const place = Number(position) || 0;
     if (operationId) this.queuedOperationId = operationId;
     if (this.generationProgress?.queued && this.generationProgress.position === place) return;
+    this.queueCancelling = false;
+    this.queueCancelError = '';
     this.showRender = true;
     this.generationProgress = {queued: true, position: place};
     this.renderPreview();
@@ -525,11 +527,6 @@ class VideoStudio extends LitElement {
   }
 
   setGenerationProgress(state, elapsedSeconds, outputShape) {
-    if (!state?.queued) {
-      this.queuedOperationId = null;
-      this.queueCancelling = false;
-      this.queueCancelError = '';
-    }
     if (state?.running && (!this.generationProgress || this.generationProgress.queued)) {
       this.generationEpoch += 1;
       this.showRender = true;
@@ -2694,7 +2691,7 @@ class VideoStudio extends LitElement {
     const details = this.generationProgressDetails(progress);
     const status = html`
       <section id="video-render-status" class="video-render-placeholder" role="status"
-        aria-label=${details.name} aria-atomic="true">
+        aria-label=${details.name}>
         <div class="video-render-content">
           <strong>${details.label}</strong>
           <div id="video-render-progress"
