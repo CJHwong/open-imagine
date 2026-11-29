@@ -507,16 +507,41 @@ const handle = {
         page.setView('progress');
       }
       observedOperationId = operation.id;
-      sharedProgress = operation.progress || null;
+      const before = sharedProgress?.queuePosition || 0;
+      const queuePosition = Number(operation.queue_position) || 0;
+      sharedProgress = operation.progress
+        ? {...operation.progress, queuePosition: queuePosition}
+        : (operation.status === 'queued' ? {queuePosition: queuePosition} : null);
+      if ((sharedProgress?.queuePosition || 0) !== before) page.queueChanged?.();
       renderProgress();
     } else if (observedOperationId) {
       observedOperationId = null;
+      const waiting = sharedProgress?.queuePosition || 0;
       sharedProgress = null;
+      if (waiting) page.queueChanged?.();
       if (!document.body.classList.contains('busy')) {
         progressState = null;
         document.title = page.workspaceTitle();
         if (page.view() === 'progress') page.setView(page.gallery()[0]?.id ?? null);
       }
+    }
+  },
+  // The shared poll sees every operation, and this page's own batch may wait
+  // before it becomes the active one. Only this tab's batch is taken; a queued
+  // operation from another tab is that tab's to show.
+  observeQueue: function (operations) {
+    if (!nativeOperationId) return;
+    const mine = (operations || []).find(
+      operation => operation.id === nativeOperationId && operation.status === 'queued'
+    );
+    if (mine) {
+      this.observeOperation(mine);
+      return;
+    }
+    if (observedOperationId === nativeOperationId && sharedProgress?.queuePosition) {
+      sharedProgress = null;
+      page.queueChanged?.();
+      renderProgress();
     }
   },
   progressState: function () { return sharedProgress || progressState; },

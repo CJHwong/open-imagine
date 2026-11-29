@@ -27,7 +27,7 @@ import {galleryStepIndex} from '../lib/gallery-navigation.js';
 
 import { LitElement, html } from '/page/vendor/lit.js';
 import { get, subscribe } from '../lib/state.js';
-import {pencilLoop} from './gallery-marker.js';
+import {pencilLoop, starMark} from './gallery-marker.js';
 import {encodeFiles, filesName, saveBundle} from '../lib/gallery-bundle.js';
 import {mediaDownloadName} from '../lib/download-name.js';
 import {galleryBatch, preferredGalleryId, rememberGalleryView} from '../lib/gallery-view.js';
@@ -118,7 +118,8 @@ class ImageStrip extends LitElement {
     if (browser) {
       browser.items = this.entries().map(entry => ({id: entry.id, number: page.frameNumber(entry.id),
         text: entry.prompt, description: entry.look?.sent, model: entry.backend || entry.backendId,
-        mode: entry.mode, seed: entry.seed, at: entry.at, loadMedia: async () => ({blob: entry.loadMedia ? (await entry.loadMedia())?.png : await (await fetch(entry.src)).blob()}),
+        mode: entry.mode, seed: entry.seed, at: entry.at, starred: Boolean(entry.starred),
+        loadMedia: async () => ({blob: entry.loadMedia ? (await entry.loadMedia())?.png : await (await fetch(entry.src)).blob()}),
         batch: galleryBatch(entry.operationId, true), downloadable: Boolean(entry.src || entry.stored)}));
       browser.selectedId = get('view');
       browser.keeping = page.keeping();
@@ -127,6 +128,7 @@ class ImageStrip extends LitElement {
       browser.showPending = () => page.show('progress');
       browser.choose = id => page.show(id);
       browser.removeItem = id => { remove(id); return !this.entries().some(entry => entry.id === id); };
+      browser.starItem = (id, starred) => page.star(id, starred);
       browser.download = ids => download(ids);
     }
     if (this.entries().some(entry => entry.id === get('view'))) {
@@ -187,7 +189,7 @@ class ImageStrip extends LitElement {
       .footer=${() => row.number} .mark=${() => pencilLoop(row.draw)}
       .onPick=${() => page.show(entry.id)}
       .content=${() => html`<gallery-media .identity=${'image-' + entry.id}
-        .load=${async () => ({blob: entry.loadMedia ? (await entry.loadMedia())?.png : await (await fetch(entry.src)).blob()})}></gallery-media>${entry.mode === 'edit' ? html`<span class="corner">${glyph('brush')}</span>` : ''}`}></gallery-tile>`;
+        .load=${async () => ({blob: entry.loadMedia ? (await entry.loadMedia())?.png : await (await fetch(entry.src)).blob()})}></gallery-media>${entry.starred ? starMark() : ''}${entry.mode === 'edit' ? html`<span class="corner">${glyph('brush')}</span>` : ''}`}></gallery-tile>`;
   }
 
   waiting(row) {
@@ -384,27 +386,36 @@ function remove(id) {
   page.forget(function (images) { images.delete(id); }, { kind: 'remove', id: id });
 }
 
-function dropAll() {
+function dropAll(keep = []) {
   const gallery = page.gallery();
-  const cleared = gallery.slice();
+  const keptIds = new Set(keep.map(entry => entry.id));
+  const cleared = gallery.filter(entry => !keptIds.has(entry.id));
   gallery.length = 0;
+  gallery.push(...keep);
   cleared.forEach(page.release);
-  page.setView(get('busy') ? 'progress' : null);
+  if (!keep.some(entry => entry.id === page.view())) {
+    page.setView(keep.length ? keep[keep.length - 1].id : (get('busy') ? 'progress' : null));
+  }
   page.redraw();
   page.renderStage();
 }
 
 function clear() {
   const gallery = page.gallery();
-  const count = gallery.length;
+  const starred = gallery.filter(entry => entry.starred);
+  const removable = gallery.filter(entry => !entry.starred);
+  const count = removable.length;
+  if (!count) return;
   const single = count === 1;
-  const question = page.keeping()
+  let question = page.keeping()
     ? t(single ? 'image.clear.browser_one' : 'image.clear.browser', {count})
     : t(single ? 'image.clear.tab_one' : 'image.clear.tab', {count});
+  if (starred.length) question += '\n\n' + t(starred.length === 1 ? 'image.clear.starred_one' : 'image.clear.starred', {count: starred.length});
   if (!confirm(question)) return;
-  const ids = gallery.map(entry => entry.id);
-  dropAll();
-  page.forget(function (images) { images.clear(); }, { kind: 'clear', ids: ids });
+  const ids = removable.map(entry => entry.id);
+  const keep = starred.map(entry => entry.id);
+  dropAll(starred);
+  page.forget(function (images) { images.clear(); }, { kind: 'clear', ids: ids, keep: keep });
 }
 
 const handle = {

@@ -25,7 +25,7 @@ import { t } from './i18n.js';
 // The fields a stored record carries besides its two pictures. A record is read
 // back into a gallery entry, so the list is the shape both ends agree on.
 const KEPT_FIELDS = ['id', 'number', 'operationId', 'nativeMetadata', 'seed', 'width', 'height', 'steps', 'elapsed', 'position', 'mode', 'prompt',
-  'typed', 'look', 'negative', 'sources', 'backend', 'backendId', 'precision', 'at'];
+  'typed', 'look', 'negative', 'sources', 'backend', 'backendId', 'precision', 'at', 'starred'];
 
 const channel = new BroadcastChannel('studio-gallery');
 
@@ -102,6 +102,13 @@ function mediaRemovals(kind) {
         const key = String(id);
         restoredIds.delete(key);
         remember(removedIds, key);
+      });
+      // A starred item is named in `keep`. It outlives both this clear and the
+      // cutoff, the same way an imported item outlives a clear it was not part of.
+      (message.keep || []).forEach(id => {
+        const key = String(id);
+        removedIds.delete(key);
+        remember(restoredIds, key);
       });
       message.clearedAt = message.clearedAt || Date.now();
       clearedAt = Math.max(clearedAt, message.clearedAt);
@@ -310,6 +317,7 @@ function keepVideo(clip, mp4, thumbnail) {
     metadata: clip.metadata,
     createdAt: clip.createdAt,
     nativeMetadata: clip.nativeMetadata,
+    starred: Boolean(clip.starred),
     mp4: mp4,
     thumbnail: thumbnail || null,
   };
@@ -365,8 +373,8 @@ function removeVideo(id) {
   });
 }
 
-function clearVideos(ids = []) {
-  const message = {kind: 'video-clear', ids: ids};
+function clearVideos(ids = [], keep = []) {
+  const message = {kind: 'video-clear', ids: ids, keep: keep};
   markVideoRemoved(message);
   channel.postMessage(message);
   if (!page.keeping()) return Promise.resolve(true);
@@ -374,6 +382,55 @@ function clearVideos(ids = []) {
     return true;
   }).catch(function (error) {
     page.notify('error', t('store.error.clearVideos', {message: error.message}));
+    return false;
+  });
+}
+
+// A star is a stored fact, so every tab reads the same shelf after a reload.
+// The record's own write and the message are one action: the record is put
+// first, so a tab that hears the message cannot read a stale row.
+function setStarred(id, starred) {
+  if (!page.keeping()) return Promise.resolve(false);
+  let found = false;
+  return inStore('readwrite', function (images) {
+    const request = images.get(id);
+    request.onsuccess = function () {
+      const record = request.result;
+      if (!record) return;
+      found = true;
+      record.starred = Boolean(starred);
+      images.put(record);
+    };
+    return request;
+  }).then(function () {
+    if (!found) return false;
+    channel.postMessage({kind: 'star', id: id, starred: Boolean(starred)});
+    return true;
+  }).catch(function (error) {
+    page.notify('error', t('store.error.starImage', {message: error.message}));
+    return false;
+  });
+}
+
+function setVideoStarred(id, starred) {
+  if (!page.keeping()) return Promise.resolve(false);
+  let found = false;
+  return inVideoStore('readwrite', function (clips) {
+    const request = clips.get(id);
+    request.onsuccess = function () {
+      const record = request.result;
+      if (!record) return;
+      found = true;
+      record.starred = Boolean(starred);
+      clips.put(record);
+    };
+    return request;
+  }).then(function () {
+    if (!found) return false;
+    channel.postMessage({kind: 'video-star', id: id, starred: Boolean(starred)});
+    return true;
+  }).catch(function (error) {
+    page.notify('error', t('store.error.starVideo', {message: error.message}));
     return false;
   });
 }
@@ -684,8 +741,10 @@ const handle = {
   hydrate: hydrate,
   videoRecord: id => inVideoStore('readonly', clips => clips.get(id)),
   keep: keep,
+  setStarred: setStarred,
   keepVideo: keepVideo,
   keepVideoThumbnail: keepVideoThumbnail,
+  setVideoStarred: setVideoStarred,
   collectBundle: collectBundle,
   restoreBundle: restoreBundle,
   forget: forget,

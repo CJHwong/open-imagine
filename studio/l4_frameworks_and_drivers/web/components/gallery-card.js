@@ -2,7 +2,7 @@
 // thumbnail, because a still, a waveform, a cover and a staff are different
 // pictures; everything around it is the same card.
 import {LitElement, html, nothing} from '/page/vendor/lit.js';
-import {pencilLoop, playingMark} from './gallery-marker.js';
+import {pencilLoop, playingMark, starMark} from './gallery-marker.js';
 import {t} from '../lib/i18n.js';
 
 const WORKSPACE_KEYS = {
@@ -33,6 +33,7 @@ class GalleryCard extends LitElement {
         aria-pressed=${row.batch ? nothing : String(this.selected)}
         @click=${() => this.dispatchEvent(new CustomEvent('pick', {detail: {item, batch: row.batch, group: item.batch}}))}>
         <span class="still">${this.thumbnail ? this.thumbnail(item) : nothing}
+          ${item.starred ? starMark() : nothing}
           ${this.playing ? playingMark() : nothing}
           ${item.duration ? html`<span class="gallery-duration">${item.duration.toFixed(1)} s</span>` : nothing}
           ${row.batch ? html`<span class="gallery-batch-count">${t('gallery.batch.count', {count: row.batch.length})}</span>` : nothing}

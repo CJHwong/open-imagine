@@ -69,6 +69,7 @@
   <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M5 11h14M5 16h9"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17.5l-5.4 2.9 1-6.1L3.2 10l6.1-.9z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
@@ -2228,6 +2229,7 @@
       if (failures >= VIDEO_LOST_POLLS) videoStudio.clearError();
       failures = 0;
       state = next;
+      if (state.status === 'queued') videoStudio.setQueued(state.queue_position);
       if (state.status === 'running' && videoRunState === 'starting') setVideoRunState('running');
       if (state.progress && state.progress.running) {
         videoStudio.setGenerationProgress(Object.assign({}, state.progress), runSeconds());
@@ -2551,6 +2553,7 @@
       // store's handle is not here yet when the strip's is: two modules, two
       // doors, and no order between them, so this asks through the page.
       forget: function (work, message) { kept.forget(work, message); },
+      star: function (id, starred) { starEntry(id, starred); },
       notify: showToast,
       hydrate: entry => kept.hydrate(entry),
       keptFields: function () { return kept.fields(); },
@@ -2581,11 +2584,15 @@
     wrap.hidden = mediaMode !== 'image' || (!gallery.length && !busy());
     const count = gallery.length;
     const images = plural(count, t('page.strip.images'));
-    document.getElementById('strip-note').innerHTML = keeping
+    const progress = run && run.progressState ? run.progressState() : null;
+    const queue = progress && progress.queuePosition
+      ? t('page.queue.waiting', {position: progress.queuePosition})
+      : '';
+    document.getElementById('strip-note').innerHTML = queue || (keeping
       ? (count ? t('page.strip.kept', {images: images}) : t('page.strip.keptEmpty'))
       : (count ? t('page.strip.tab', {images: images}) + '<span class="wide-only">' + t('page.strip.tabHint') + '</span>'
-        : t('page.strip.tabOnly'));
-    document.getElementById('clear-gallery').hidden = !count;
+        : t('page.strip.tabOnly')));
+    document.getElementById('clear-gallery').hidden = !gallery.some(function (entry) { return !entry.starred; });
     document.getElementById('download-gallery').hidden = !count;
     // The arrival is handed over here, before the stage clears it: the strip
     // reads it while it still holds it and adds the frame's entrance once.
@@ -2855,6 +2862,22 @@
     return entry;
   }
 
+  // A star is a fact about the stored image, so the store writes it and tells
+  // the other tabs. This page updates its own entry first; a failed write puts
+  // the mark back.
+  function starEntry(id, starred) {
+    const entry = gallery.find(function (other) { return other.id === id; });
+    if (!entry || !kept || !keeping) return;
+    const was = Boolean(entry.starred);
+    entry.starred = Boolean(starred);
+    renderStrip();
+    kept.setStarred(id, Boolean(starred)).then(function (ok) {
+      if (ok) return;
+      entry.starred = was;
+      renderStrip();
+    });
+  }
+
   // With nothing on the stage, the newest image takes it.
   function showNewest() {
     if (view === null && gallery.length && !references.length) view = strip.preferredId() ?? gallery[0].id;
@@ -2928,6 +2951,11 @@
         if (message.kind === 'video-clear') videoStudio.clearVideoGallery(false);
         if (message.kind === 'remove') strip.drop(message.id);
         if (message.kind === 'clear') gallery.slice().filter(kept.wasRemoved).forEach(entry => strip.drop(entry.id));
+        if (message.kind === 'star') {
+          const entry = gallery.find(function (other) { return other.id === message.id; });
+          if (entry) { entry.starred = Boolean(message.starred); renderStrip(); }
+        }
+        if (message.kind === 'video-star') videoStudio.setStarred(message.id, message.starred, false);
         if (message.kind === 'keep') {
           keeping = message.on;
           if (drafts) drafts.keep(keeping);
@@ -3118,6 +3146,7 @@
       video: function () { return videoStudio; },
       voice: function () { return voiceStudio; },
       music: function () { return musicStudio; },
+      observeQueue: function (operations) { run?.observeQueue(operations); },
       setActive: function (operation) {
         const previous = sharedOperation;
         sharedOperation = operation;
@@ -3365,6 +3394,7 @@
         countToggle: countToggle,
       },
       notify: showToast,
+      queueChanged: function () { renderStrip(); },
       busy: busy,
       editing: formApi.editing,
       currentMode: formApi.currentMode,

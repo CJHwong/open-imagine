@@ -449,6 +449,7 @@ async function poll() {
       });
     }
     page.observeDrafts(state.operations || []);
+    page.observeQueue?.(state.operations || []);
     let importFailure = '';
     for (const operation of (state.operations || []).slice().reverse()) {
       try {

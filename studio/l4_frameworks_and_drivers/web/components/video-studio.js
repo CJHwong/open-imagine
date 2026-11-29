@@ -4,7 +4,7 @@ import { LitElement, html, nothing, render as renderTemplate } from '/page/vendo
 import { closeMenus, menuItem, toggleMenu } from './popup-menu.js';
 import {mediaDownloadName, mediaExtension} from '../lib/download-name.js';
 import {encodeFiles, filesName, saveBundle} from '../lib/gallery-bundle.js';
-import {pencilLoop} from './gallery-marker.js';
+import {pencilLoop, starMark} from './gallery-marker.js';
 import './gallery-browser.js';
 import './gallery-media.js';
 import './gallery-window.js';
@@ -477,7 +477,8 @@ class VideoStudio extends LitElement {
       live: () => {
         const progress = this.generationProgress || {};
         return {
-          status: progress.stopping ? 'stopping' : 'running',
+          status: progress.stopping ? 'stopping' : progress.queued ? 'queued' : 'running',
+          queuePosition: progress.queued ? progress.position : null,
           stage: progress.stage,
           step: progress.step,
           total: progress.total,
@@ -487,8 +488,20 @@ class VideoStudio extends LitElement {
     });
   }
 
+  // A queued run owns the preview before its first step. The position is the
+  // one fact the page has while it waits, so it takes the same placeholder.
+  setQueued(position) {
+    const place = Number(position) || 0;
+    if (this.generationProgress?.queued && this.generationProgress.position === place) return;
+    this.showRender = true;
+    this.generationProgress = {queued: true, position: place};
+    this.renderPreview();
+    this.renderVideoGallery();
+    this.renderOutputDetails();
+  }
+
   setGenerationProgress(state, elapsedSeconds, outputShape) {
-    if (state?.running && !this.generationProgress) {
+    if (state?.running && (!this.generationProgress || this.generationProgress.queued)) {
       this.generationEpoch += 1;
       this.showRender = true;
       const video = this.querySelector('#video-preview');
@@ -2268,15 +2281,41 @@ class VideoStudio extends LitElement {
     }
   }
 
+  async setStarred(id, starred, persist = true) {
+    const clip = this.clips.find(item => item.id === id);
+    if (!clip) return false;
+    const was = Boolean(clip.starred);
+    clip.starred = Boolean(starred);
+    this.renderVideoGallery();
+    if (!persist) return true;
+    if (!this.keepEnabled || !this.galleryStore) {
+      clip.starred = was;
+      this.renderVideoGallery();
+      return false;
+    }
+    const ok = await this.galleryStore.setVideoStarred(id, starred);
+    if (!ok) {
+      clip.starred = was;
+      this.renderVideoGallery();
+    }
+    return ok;
+  }
+
   async clearVideoGallery(persist = true) {
     const outputs = this.clips.filter((clip) => clip.kind === 'generated'
-      && (persist || !this.galleryStore?.videoWasRemoved || this.galleryStore.videoWasRemoved(clip)));
+      && (persist ? !clip.starred
+        : (!this.galleryStore?.videoWasRemoved || this.galleryStore.videoWasRemoved(clip))));
+    const keep = persist
+      ? this.clips.filter((clip) => clip.kind === 'generated' && clip.starred).map(clip => clip.id)
+      : [];
     if (!outputs.length) return;
     // One press next to Download all must not wipe the session. The image strip
     // asks the same question before it clears.
-    if (persist && !confirm(plural(outputs.length, t('video.gallery.clearConfirm')))) return;
+    let question = plural(outputs.length, t('video.gallery.clearConfirm'));
+    if (keep.length) question += '\n\n' + plural(keep.length, t('video.gallery.clearStarred'));
+    if (persist && !confirm(question)) return;
     if (persist && this.galleryStore) {
-      const cleared = await this.galleryStore.clearVideos(outputs.map(clip => clip.id));
+      const cleared = await this.galleryStore.clearVideos(outputs.map(clip => clip.id), keep);
       if (!cleared) return;
     }
     const selectedWasRemoved = outputs.some((clip) => clip.id === this.selectedClipId);
@@ -2591,6 +2630,12 @@ class VideoStudio extends LitElement {
   // Sampler steps cover denoising. Decoding and saving still follow the last step,
   // so an active render cannot claim 100%. The returned clip replaces this status.
   generationProgressDetails(progress) {
+    if (progress.queued) {
+      const label = progress.position
+        ? t('page.queue.waiting', {position: progress.position})
+        : t('page.queue.waitingUnknown');
+      return {name: label, label: label, elapsed: '', percent: null, readout: label};
+    }
     const elapsed = formatTime(progress.elapsedSeconds);
     const total = Number(progress.total) || 0;
     const step = Number(progress.step) || 0;
@@ -2682,6 +2727,7 @@ class VideoStudio extends LitElement {
           <gallery-browser workspace="video" .items=${newestFirst.map(clip => ({id: clip.id,
             number: outputs.indexOf(clip) + 1, text: clip.metadata?.prompt, name: clip.name,
             model: clip.metadata?.modelName, mode: clip.metadata?.mode, seed: clip.metadata?.seed,
+            starred: Boolean(clip.starred),
             at: clip.createdAt, batch: galleryBatch(clip.metadata?.operationId, true),
             thumbnail: clip.thumbnailUrl, video: clip.stub ? null : clip.url,
             loadMedia: clip.stub ? null : () => this.galleryMedia(clip),
@@ -2690,6 +2736,7 @@ class VideoStudio extends LitElement {
             .pending=${Boolean(this.pendingRender)} .pendingSelected=${renderOnScreen}
             .showPending=${() => this.showRenderMonitor()} .choose=${id => this.selectClip(id)}
             .removeItem=${async id => { await this.removeClip(id); return !this.clips.some(clip => clip.id === id); }}
+            .starItem=${(id, starred) => this.setStarred(id, starred)}
             .download=${ids => this.downloadAllVideos(ids)} .playback=${() => this.togglePlayback()}></gallery-browser>
           <span class="strip-actions">
             <button class="text-btn" type="button" id="video-gallery-download"
@@ -2697,7 +2744,7 @@ class VideoStudio extends LitElement {
               ?hidden=${!downloadable.length}>${t('video.gallery.downloadAll')}</button>
             <button class="text-btn" type="button" id="video-gallery-clear"
               data-action="clear-video-gallery"
-              ?hidden=${!outputs.length}>${t('video.gallery.clearAll')}</button>
+              ?hidden=${!outputs.some(clip => !clip.starred)}>${t('video.gallery.clearAll')}</button>
           </span>
         </div>
         <p class="caption control-help gallery-action-help"><span>${t('gallery.downloadAll.title')}</span> <span>${t('gallery.clearAll.title')}</span></p>
@@ -2723,6 +2770,7 @@ class VideoStudio extends LitElement {
                 .content=${() => html`${!clip.stub ? html`<gallery-media .identity=${'video-' + clip.id} .video=${true}
                     .blocked=${Boolean(this.pendingRender)} .load=${() => this.galleryMedia(clip)}></gallery-media>`
                     : html`<span class="video-clip-placeholder">${t('video.mark.stub')}</span>`}
+                  ${clip.starred ? starMark() : ''}
                   <span class="video-clip-duration">${formatTime(clip.duration || 0)}</span>`}></gallery-tile>
             </div>`}></gallery-window>
         </div>

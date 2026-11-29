@@ -166,7 +166,12 @@ class GalleryBrowser extends LitElement {
     this.working = true; this.busyAction = action; this.error = '';
     try {
       if (action === 'download') await this.download?.(selected.filter(item => item.downloadable !== false).map(item => item.id));
-      else {
+      else if (action === 'star') {
+        const starred = !selected.every(item => item.starred);
+        let failed = 0;
+        for (const item of selected) if (await this.starItem?.(item.id, starred) === false) failed++;
+        if (failed) this.error = t('gallery.error.star', {count: failed});
+      } else {
         let failed = 0;
         for (const item of selected) if (await this.removeItem?.(item.id) === false) failed++;
         this.checked = new Set();
@@ -245,6 +250,7 @@ class GalleryBrowser extends LitElement {
     const models = [...new Set(this.items.map(item => item.model).filter(Boolean))].sort();
     const modes = [...new Set(this.items.map(item => item.mode).filter(Boolean))].sort();
     const checked = this.items.filter(item => this.checked.has(item.id));
+    const allStarred = checked.length > 0 && checked.every(item => item.starred);
     const batches = this.items.map(item => item.batch).filter(Boolean);
     const hasBatch = new Set(batches).size < batches.length;
     return html`<button type="button" class="text-btn gallery-browse-toggle" aria-expanded=${String(this.expanded)}
@@ -273,6 +279,8 @@ class GalleryBrowser extends LitElement {
             @click=${() => { this.checked = items.every(item => this.checked.has(item.id))
               ? new Set() : new Set(items.map(item => item.id)); }}>${t(items.every(item => this.checked.has(item.id))
               ? 'gallery.deselect' : 'gallery.selectAll', {count: items.length})}</button>
+            ${this.starItem && this.keeping ? html`<button type="button" class="text-btn" ?disabled=${this.working || !checked.length}
+              @click=${() => this.act('star')}>${icon('star')}${t(allStarred ? 'gallery.unstarSelected' : 'gallery.starSelected', {count: checked.length})}</button>` : nothing}
             <button type="button" class="text-btn" ?disabled=${this.working || !checked.some(item => item.downloadable !== false)}
               aria-busy=${String(this.busyAction === 'download')}
               aria-describedby=${this.workspace + '-gallery-download-note'}
