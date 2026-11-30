@@ -1,12 +1,8 @@
 """The Viggle Turbo gateway: which model runs, and which schedule it runs on.
 
 The two models are handed in rather than built here, so these tests hand in
-recorders. The one behaviour worth proving is the schedule: mflux's edit call
-takes no scheduler, so the gateway supplies it, and the generate half gets it
-through an argument instead.
+recorders. Both engines receive the selected schedule at construction.
 """
-
-from contextlib import contextmanager
 
 import pytest
 
@@ -42,20 +38,11 @@ class Engine:
 
 
 @pytest.fixture
-def wired(monkeypatch, tmp_path):
+def wired(tmp_path):
     """A gateway over two recorders, and a flag that says whether the patch is on."""
     events = []
     patched = [False]
 
-    @contextmanager
-    def recording_schedule():
-        patched[0] = True
-        try:
-            yield
-        finally:
-            patched[0] = False
-
-    monkeypatch.setattr(module, "viggle_schedule", recording_schedule)
     adapter = tmp_path / "turbo.safetensors"
     adapter.write_bytes(b"weights")
     gateway = ViggleTurboBackendGateway(
@@ -102,13 +89,11 @@ def test_generate_frees_the_edit_model_and_runs_without_the_patch(wired):
     assert patched[0] is False
 
 
-def test_edit_frees_the_generate_model_and_runs_inside_the_patch(wired):
-    """mflux's edit call cannot be told which scheduler to use, so the gateway puts
-    the turbo schedule in force for the length of that call and no longer."""
+def test_edit_frees_the_generate_model_and_runs(wired):
     gateway, events, patched = wired
     assert gateway.run(job("edit"), None, None) == "edit made edit"
-    assert events == [("release", "generate"), ("run", "edit", True)]
-    assert patched[0] is False  # and off again once the call returns
+    assert events == [("release", "generate"), ("run", "edit", False)]
+    assert patched[0] is False
 
 
 def test_release_frees_both_models(wired):

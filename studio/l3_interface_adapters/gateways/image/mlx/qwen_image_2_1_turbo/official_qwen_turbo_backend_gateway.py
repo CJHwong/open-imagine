@@ -77,8 +77,8 @@ class OfficialQwenTurboBackendGateway(ImageBackendGateway):
         with self._memory_scope():
             if job.mode == "edit":
                 self._generator.release()
-                # The edit call takes no scheduler argument, so the schedule has to be
-                # supplied through Config's own default. Same patch as the viggle gateway.
+                # The upstream edit API restricts scheduler names. The scoped adapter
+                # keeps the official table with the base config and its guidance range.
                 with official_turbo_schedule():
                     return self._edit.run(job, on_step, should_stop)
             self._edit.release()

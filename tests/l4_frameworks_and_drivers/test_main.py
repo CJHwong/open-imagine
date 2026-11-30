@@ -180,7 +180,9 @@ def test_the_viggle_backend_is_built_from_its_own_settings(tmp_path: Path):
         tmp_path,
         'default_backend = "viggle_turbo"\n[viggle_turbo]\nquantize = 0\nlora_path = "turbo.safetensors"\n',
     )
-    assert list(build_image_backends(config)) == ["viggle_turbo"]
+    backends = build_image_backends(config)
+    assert list(backends) == ["viggle_turbo"]
+    assert backends["viggle_turbo"]._edit._scheduler == "viggle_turbo"
 
 
 def test_the_viggle_backend_cannot_be_built_without_its_adapter_path(tmp_path: Path):

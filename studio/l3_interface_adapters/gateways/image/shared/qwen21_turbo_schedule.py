@@ -27,7 +27,7 @@ consecutive nodes. `ViggleTurboScheduler` refuses a different count the same way
 and the turbo capability record pins `steps` at 8 so the page cannot ask for one.
 
 This sits beside the backends rather than inside one, because a backend may not
-import another backend. `viggle_schedule`, `mflux_runtime` and `qwen_image_sizes`
+import another backend. `mflux_runtime` and `qwen_image_sizes`
 are here for the same reason.
 """
 
@@ -101,11 +101,10 @@ def register_schedule() -> None:
 
 @contextmanager
 def official_turbo_schedule():
-    """Make Config's own default this schedule for the length of the block.
+    """Select the official schedule for one edit call.
 
-    The edit variant's `generate_image` takes no scheduler argument and builds its
-    `Config` without one, so its default is the only way in. Same patch, and same
-    reason, as `viggle_schedule`.
+    The upstream edit API permits only linear and Viggle schedules. This adapter
+    preserves the official table and configurable guidance with the base config.
     """
     from mflux.models.common.config.config import Config
 
@@ -113,7 +112,10 @@ def official_turbo_schedule():
     original = Config.__init__
 
     def with_official_turbo(self, *args, **kwargs):
-        kwargs.setdefault("scheduler", SCHEDULER_NAME)
+        if kwargs.get("scheduler") in ("linear", "qwen21_turbo"):
+            kwargs["scheduler"] = SCHEDULER_NAME
+        else:
+            kwargs.setdefault("scheduler", SCHEDULER_NAME)
         original(self, *args, **kwargs)
 
     Config.__init__ = with_official_turbo

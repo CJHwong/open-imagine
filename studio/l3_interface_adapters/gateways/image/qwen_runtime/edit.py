@@ -136,8 +136,10 @@ class Qwen21Edit:
         model_path: str | None = None,
         prepare_model: Callable | None = None,
         lora_files: LoraFiles | None = None,
+        scheduler: str | None = None,
     ):
         self._quantize = quantize
+        self._scheduler = scheduler
         self._build = build
         self._lora_path = lora_path
         self._model_path = model_path
@@ -176,6 +178,8 @@ class Qwen21Edit:
             # The form is checked before the model loads, so a bad value does not
             # cost a 33 GB build first.
             kwargs = edit_kwargs(job, paths)
+            if self._scheduler is not None:
+                kwargs["scheduler"] = self._scheduler
             model = self._loaded(self._lora_files.paths(job.loras))
             on_step(0, steps)
             image = self._render(model, kwargs, on_step, should_stop, steps)
