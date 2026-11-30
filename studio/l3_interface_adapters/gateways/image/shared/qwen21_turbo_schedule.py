@@ -1,13 +1,9 @@
 """Sample the official Turbo checkpoint on the sigma table it ships.
 
-mflux builds a plain linear table for this checkpoint and never reads the
-`sample_sigmas` it carries. `grep -rn sample_sigmas` over the mflux package finds
-nothing, and `LinearScheduler` is `linspace(1, 1/steps, steps)` plus a trailing
-zero, with the shift skipped because `requires_sigma_shift` is false for this
-checkpoint. The model card says the opposite of what that does: "The recommended
-8-step sampling schedule is saved with the checkpoint and loaded automatically.
-Setting `num_inference_steps` alone does not override it." So the studio was
-sampling a distilled checkpoint off the schedule it was distilled for.
+mflux 0.21 used a linear table instead of the checkpoint's saved nodes. Newer
+mflux supplies the Turbo table when it recognizes the Turbo model config, but that
+config restricts guidance to 1. The studio keeps the base config so users can select
+guidance. This scheduler preserves the checkpoint's eight nodes with that config.
 
 Measured 2026-10-16 on the M5 Pro, one prompt and two seeds at 768 x 768,
 the shipped table against the linear one: RMS 26.3 and 35.3 between the pairs, as
