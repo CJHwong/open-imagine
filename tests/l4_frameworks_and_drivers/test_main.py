@@ -435,6 +435,17 @@ def test_a_qwen_backend_offers_the_loras_of_its_section(tmp_path: Path, backend_
     assert record.mode("generate").loras == ()
 
 
+def test_flux3_offers_the_loras_of_its_section(tmp_path: Path):
+    text = 'default_backend = "flux_3_klein"\n[flux_3_klein]\nmodel_dir = "klein"\n' + LORA_TABLE.format(
+        id="flux_3_klein", modes='modes = ["edit"]\n'
+    )
+    backend = build_image_backends(settings(tmp_path, text))["flux_3_klein"]
+
+    record = backend.capabilities()
+    assert [lora.id for lora in record.mode("edit").loras] == ["example_warm"]
+    assert record.mode("generate").loras == ()
+
+
 def test_a_lora_that_names_a_mode_the_model_lacks_stops_the_start(tmp_path: Path):
     text = 'default_backend = "qwen_image_2_1"\n' + LORA_TABLE.format(
         id="qwen_image_2_1", modes='modes = ["inpaint"]\n'

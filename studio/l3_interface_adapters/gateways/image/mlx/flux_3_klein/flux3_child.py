@@ -33,10 +33,17 @@ def generate(request, output):
 
     started = time.monotonic()
     variant = Flux3KleinEdit if request["references"] else Flux3Klein
+    # Baked, the mflux default. On this full-precision checkpoint mflux adds the update in
+    # float32 before it quantizes, so the bake keeps all of it at -q 8.
+    loras = request.get("loras", [])
+    adapters = (
+        {"lora_paths": [path for path, _ in loras], "lora_scales": [scale for _, scale in loras]} if loras else {}
+    )
     model = variant(
         model_config=ModelConfig.flux3_image_klein(),
         model_path=request.get("model_dir"),
         quantize=request["quantize"],
+        **adapters,
     )
     model.callbacks.register(Progress())
     loaded = time.monotonic()
