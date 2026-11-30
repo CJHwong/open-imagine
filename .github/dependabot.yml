@@ -1,0 +1,58 @@
+version: 2
+updates:
+- package-ecosystem: cargo
+  directories:
+  - /apps/phone/rust/openimagine_pipe
+  schedule:
+    interval: weekly
+  open-pull-requests-limit: 0
+  groups:
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+- package-ecosystem: github-actions
+  directories:
+  - /
+  schedule:
+    interval: weekly
+  open-pull-requests-limit: 0
+  groups:
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+- package-ecosystem: pip
+  directories:
+  - /examples/model_plugin
+  - /studio/l3_interface_adapters/gateways/video/mlx/minimax_h3
+  schedule:
+    interval: weekly
+  open-pull-requests-limit: 0
+  groups:
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+- package-ecosystem: pub
+  directories:
+  - /apps/phone
+  schedule:
+    interval: weekly
+  open-pull-requests-limit: 0
+  groups:
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
+- package-ecosystem: uv
+  directories:
+  - /
+  schedule:
+    interval: weekly
+  open-pull-requests-limit: 0
+  groups:
+    security:
+      applies-to: security-updates
+      patterns:
+      - '*'
