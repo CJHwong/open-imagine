@@ -1,9 +1,7 @@
 """The Turbo scheduler: its table, its refusal, and the edit-path patch.
 
 mflux has no scheduler for this checkpoint's own table, so this module both
-registers one and, because the edit variant cannot select a scheduler, patches
-`Config`'s default for the length of one call. The second half carries the same
-upstream tripwire as `viggle_schedule`, which lives in `test_viggle_schedule.py`.
+registers one and selects it through a scoped Config adapter for edit calls.
 
 Nothing here imports mflux or mlx for real. Both are stubbed, which is what the
 deferred imports in the module make possible.
@@ -191,7 +189,7 @@ def test_a_caller_that_names_no_scheduler_gets_the_official_turbo_one():
 def test_a_caller_that_names_a_scheduler_keeps_it():
     """The text-to-image half passes its own, and the patch must not overrule it."""
     with heavy_modules(stubs()), official_turbo_schedule():
-        assert Config(scheduler="linear").scheduler == "linear"
+        assert Config(scheduler="other").scheduler == "other"
 
 
 def test_the_original_class_is_back_after_the_block():

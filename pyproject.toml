@@ -6,11 +6,11 @@ description = "Open Imagine: a local Image, Video, Voice, and Music studio for A
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "certifi>=2026.10.23",
-    # The mflux 0.21.0 release, tag v.0.21.0. It carries the qwen21 text-to-image
+    # This mflux revision fixes the Pillow 13 import. It carries the qwen21 text-to-image
     # port, the instruction-edit variant with the vision tower, the viggle_turbo
     # scheduler, and LoRA loading. The edit variant is why there is no diffusers
     # child any more: see gateways/image/mlx/qwen_image_2_1/PORTABILITY.md.
-    "mflux @ git+https://github.com/mflux-community/mflux@f63b4f0f00c8dba5de94f478c9e4be62dbc70ddc ; sys_platform == 'darwin'",
+    "mflux @ git+https://github.com/mflux-community/mflux@aebe26153d4b5c532d26658f2b7d7fe2ee744ef9 ; sys_platform == 'darwin'",
     "huggingface-hub",
     "pillow",
     "numpy",
