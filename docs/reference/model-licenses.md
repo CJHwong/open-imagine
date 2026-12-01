@@ -21,6 +21,9 @@ Krea 2 Turbo weights carry the [Krea 2 Community License](https://cdn.jsdelivr.n
 The eight-bit mflux copy keeps those terms.
 
 FLUX3 Image Klein weights carry the [FLUX Kommunity License](https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/337337621b8526e120f2275d250242f4a6bedd75/LICENSE.md).
+The Restore photo LoRA for FLUX3 carries the same
+[FLUX Kommunity License](https://huggingface.co/ausboss/FLUX-3-Image-Klein-Restore-LoRA/blob/be1d0a1c5edf6655d0c370d531a8157815bb5469/LICENSE.md),
+with no terms of its own. Black Forest Labs did not make it.
 
 MiniMax H3-Image weights carry the [MiniMax-H3-Image Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE).
 It does not permit use in the United States, the European Union, the United Kingdom or South Korea.

@@ -17,8 +17,9 @@ from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.flux3_child im
     ],
 )
 @pytest.mark.parametrize("as_script", [False, True])
+@pytest.mark.parametrize("loras", [None, [], [["/loras/restore.safetensors", 1.0], ["/loras/warm.safetensors", 0.5]]])
 def test_engine_native_calls_and_completed_step_progress(
-    monkeypatch, capsys, tmp_path, mode, references, expected, as_script
+    monkeypatch, capsys, tmp_path, mode, references, expected, as_script, loras
 ):
     calls = {}
 
@@ -72,6 +73,8 @@ def test_engine_native_calls_and_completed_step_progress(
         height=512,
         steps=16,
     )
+    if loras is not None:
+        request["loras"] = loras
     if as_script:
         request_path = tmp_path / "request.json"
         request_path.write_text(json.dumps(request))
@@ -83,7 +86,13 @@ def test_engine_native_calls_and_completed_step_progress(
     else:
         generate(request, "result.png")
     assert calls["variant"] == expected
-    assert calls["init"] == {"model_config": "distilled", "model_path": "/local/snapshot", "quantize": 8}
+    adapters = (
+        {"lora_paths": ["/loras/restore.safetensors", "/loras/warm.safetensors"], "lora_scales": [1.0, 0.5]}
+        if loras
+        else {}
+    )
+    # Baked, the mflux default: no bake_lora argument.
+    assert calls["init"] == {"model_config": "distilled", "model_path": "/local/snapshot", "quantize": 8, **adapters}
     assert calls["generate"].get("image_paths", []) == references
     assert "guidance" not in calls["generate"]
     assert calls["evaluated"] == "latents"
