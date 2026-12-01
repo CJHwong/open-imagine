@@ -1969,6 +1969,7 @@ def music_schemas() -> dict[str, Any]:
                 "max_batch",
                 "description",
                 "loading_note",
+                "templates",
             ],
             "properties": {
                 "backend_id": {"type": "string"},
@@ -1994,6 +1995,11 @@ def music_schemas() -> dict[str, Any]:
                 "max_lyrics_characters": {"type": "integer"},
                 "max_score_characters": {"type": "integer"},
                 "max_batch": {"type": "integer", "description": "Most songs one BatchRequest may ask for"},
+                "templates": {
+                    "type": "array",
+                    "maxItems": 0,
+                    "description": "Music uses style, lyrics and scores in place of named templates.",
+                },
                 "description": {"type": "string"},
                 "engine": {"type": "string", "description": "The engine this build runs on: mlx or cuda."},
                 "loading_note": {"type": "string", "description": "What to install before the first generation"},

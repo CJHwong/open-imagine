@@ -20,6 +20,9 @@ Body reads have a 30-second deadline. Invalid lengths, unsupported transfer enco
 Read `GET /api/v1/studio` before a run. It describes the selected image, video, Voice, and Music models.
 Each capability record declares its supported modes and controls.
 These can include sizes, limits, Looks, templates, and effects.
+Read the chosen model's `templates` before drafting a request, even when you use a custom prompt.
+Image and Voice publish the list on each mode. Video and Music publish it on the model.
+An empty list means the model or mode offers no templates. Music uses style, lyrics and scores.
 The rendered API reference is at `/api/docs`, with endpoint search and request examples.
 The complete OpenAPI document remains at `/api/v1/openapi.json`.
 The rendered view loads a pinned Swagger UI asset from a CDN.
@@ -487,8 +490,8 @@ The public API still accepts at most 16 items per operation.
 
 1. Read the current model capabilities and shared status.
 2. Choose the exact backend and mode that support the requested inputs.
-3. Check parameter limits, reference limits, frame grids, and offered prompt aids.
-4. Use an offered template when it matches the requested scene or camera move.
+3. Read the selected model's templates, even for a custom request.
+4. Check parameter limits, reference limits, frame grids and offered prompt aids. Use a template if it fits the request.
 5. For effects, use the adapter's recipe instead of a generic edit prompt.
 6. Encode actual media bytes and replace every media placeholder.
 7. Submit one asynchronous operation and save its returned status URL.
