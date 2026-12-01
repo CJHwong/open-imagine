@@ -157,6 +157,19 @@ model_dir = "~/Library/Caches/models/mflux-klein-base-9b-uncensored"   # docs/ho
 # model setup guide.
 quantize = 8
 model_dir = "~/Library/Caches/models/flux3-image-klein"
+# ausboss's restore LoRA, 161 MB, FLUX Kommunity License. It redraws the reference with
+# less blur, noise and compression damage; it does not enlarge it. Its trigger is the
+# sentence it was trained on. It was trained on Klein Base; on this distilled model at q8
+# it lifted a damaged portrait from 25.4 to 26.5 dB PSNR (one seed, 2026-11-09).
+# docs/how-to/set-up-models.md has the download.
+[[flux_3_klein.loras]]
+id = "restore"
+label = "Restore photo"
+path = "~/Library/Caches/models/flux3-loras/klein-restore/flux-3-image-klein-restore.safetensors"
+recommended = [1.0, 1.0]
+trigger = "Restore the photo: remove blur, noise and compression artifacts and recover sharp, natural detail, keeping the same composition, people and colors."
+hint = "Describe the scene in a short line; the restore sentence is added for you. Its author tested only 1.0."
+modes = ["edit"]
 
 [krea_2]
 # Optional 8-step Krea 2 Turbo, text-to-image and img2img from one reference. The

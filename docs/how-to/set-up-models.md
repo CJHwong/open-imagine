@@ -229,6 +229,17 @@ uv run studio --backend flux3
 
 Set `[flux_3_klein].model_dir` if you install elsewhere. The defaults are eight-bit weights and 16 steps. Write a full scene caption, including for edits.
 
+The shipped `studio.toml` offers one LoRA for FLUX3 Edit: **Restore photo**, by ausboss. It redraws
+the reference with less blur, noise and compression damage, and it does not enlarge it. Download
+the file (161 MB) to the path that its `[[flux_3_klein.loras]]` table names:
+
+```sh
+uv run hf download ausboss/FLUX-3-Image-Klein-Restore-LoRA \
+  flux-3-image-klein-restore.safetensors \
+  --revision be1d0a1c5edf6655d0c370d531a8157815bb5469 \
+  --local-dir ~/Library/Caches/models/flux3-loras/klein-restore
+```
+
 ## Image: Krea 2 Turbo
 
 Krea 2 Turbo is optional. Add `krea_2` to `visible_backends` in `studio.toml`, select it with
