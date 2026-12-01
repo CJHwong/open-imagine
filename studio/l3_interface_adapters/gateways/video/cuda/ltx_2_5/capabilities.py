@@ -66,7 +66,7 @@ def ltx25_cuda_capabilities() -> VideoCapabilities:
         badge="bf16",
         description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio. Runs on CUDA.",
         precision="bf16",
-        modes=(replace(shared.mode("generate"), accepts_audio=False),),
+        modes=(shared.mode("generate"),),
         adapters=(),
         fast_mode=False,
         estimate=ltx25_cuda_estimate(),

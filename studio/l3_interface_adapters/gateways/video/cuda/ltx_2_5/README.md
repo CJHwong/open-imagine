@@ -8,6 +8,26 @@ For normalized video, it converts one frame at a time. This avoids the exporter'
 
 For other values, it passes the original array to the exporter. This preserves its warnings and error behavior.
 
+## Audio track
+
+A supplied track is audio conditioning, not generated sound. The child encodes it to the
+audio VAE's latent space and passes it to `LTX2DFRPipeline` as `audio_latents` with
+`freeze_audio`, so the audio stream stays clean while the video branch cross-attends to it.
+The clip then muxes the track itself, not a decode of the latents, so the film's audio stays
+sample exact.
+
+The mel front end is the official `ltx_core.model.audio_vae.AudioProcessor`: torchaudio
+`MelSpectrogram` at the VAE's own settings (16 kHz, n_fft 1024, hop 160, 64 slaney bins,
+power 1.0), then `log(clamp(mel, 1e-5))`, then a permute to `[batch, channels, time,
+bins]`. The vocoder's own mel runs at hop 80 for bandwidth extension and is not this front
+end; using it puts the conditioning at the wrong frame rate.
+
+Measured on the DGX Spark on 2026-11-30, seed 7250, a 1280 x 704, 121-frame clip with a
+keyframe and 5.04 s of speech: 147.7 s for the distilled eight-step run, load excluded. The
+supplied track returns at envelope correlation 0.901 at zero offset. With the same seed,
+keyframe and prompt but no track, the mouth holds one expression through the line; with the
+track it opens and closes with the speech and closes at the pause onset.
+
 The child compiles the transformer's repeated block once it is on the GPU
 (`compile_repeated_blocks`, static shapes). Each new size or frame count compiles again on its
 first run, and later runs at that shape reuse it.

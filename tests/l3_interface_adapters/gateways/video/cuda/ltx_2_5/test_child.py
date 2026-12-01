@@ -1,3 +1,5 @@
+import base64
+import contextlib
 import io
 import json
 import pathlib
@@ -38,6 +40,7 @@ class FakePipe:
         self.connectors = EmptyModule()
         self.vae = EmptyModule()
         self.vocoder = SimpleNamespace(config=SimpleNamespace(output_sampling_rate=48000))
+        self.audio_vae = SimpleNamespace(config=SimpleNamespace(sample_rate=16000), device=None, dtype=None)
         self.device = None
         self.calls = []
         self.components = {
@@ -73,6 +76,7 @@ def fake_world(monkeypatch, pipe, available=True):
     monkeypatch.setattr(
         torch, "Generator", lambda device=None: SimpleNamespace(manual_seed=lambda seed: seed), raising=False
     )
+    monkeypatch.setattr(torch, "from_numpy", lambda array: array, raising=False)
     monkeypatch.setattr(torch, "_dynamo", SimpleNamespace(config=SimpleNamespace(recompile_limit=8)), raising=False)
     monkeypatch.setitem(sys.modules, "torch", torch)
 
@@ -376,6 +380,197 @@ def test_a_run_without_keyframes_sends_no_conditions(monkeypatch):
     child.run(pipe, {"prompt": "a fox", "width": 768, "height": 512, "frames": 97, "frame_rate": 24, "seed": 1})
 
     assert "conditions" not in pipe.calls[-1]
+
+
+def test_a_track_is_frozen_audio_conditioning_and_keeps_its_own_sound(monkeypatch):
+    pipe = FakePipe()
+    fake_world(monkeypatch, pipe)
+    latents = object()
+    decoded = []
+
+    def decode(encoded, rate, limit):
+        decoded.append((rate, limit))
+        return np.full((2, limit), 0.25, dtype=np.float32)
+
+    monkeypatch.setattr(child, "decode_track", decode)
+    monkeypatch.setattr(child, "encode_track", lambda pipe, waveform: latents)
+    encoder = Mock(return_value=b"mp4")
+    monkeypatch.setattr(child, "encode", encoder)
+
+    child.run(
+        pipe,
+        {
+            "prompt": "a fox",
+            "width": 8,
+            "height": 8,
+            "frames": 121,
+            "frame_rate": 24,
+            "seed": 1,
+            "audio": "d2F2",
+        },
+    )
+
+    assert pipe.calls[-1]["audio_latents"] is latents
+    assert pipe.calls[-1]["freeze_audio"] is True
+    assert [rate for rate, _ in decoded] == [16000, 48000]
+    _, rate, audio, sample_rate = encoder.call_args.args
+    assert (rate, sample_rate) == (24, 48000)
+    assert audio.shape == (2, 242000)
+
+
+def test_decode_track_trims_at_the_limit(monkeypatch):
+    class Resampler:
+        def __init__(self, **options):
+            self.options = options
+
+        def resample(self, frame):
+            if frame is None:
+                return []
+            return [SimpleNamespace(to_ndarray=lambda: np.full((2, 4000), 0.5, dtype=np.float32))]
+
+    class Container:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def decode(self, audio):
+            return iter([object(), object(), object()])
+
+    av = SimpleNamespace(open=lambda buffer: Container(), AudioResampler=Resampler)
+    monkeypatch.setitem(sys.modules, "av", av)
+
+    samples = child.decode_track(base64.b64encode(b"wav").decode(), 16000, 6000)
+
+    assert samples.shape == (2, 6000)
+    assert samples.dtype == np.float32
+
+
+def test_decode_track_flushes_the_resampler_at_the_end(monkeypatch):
+    flushed = []
+
+    class Resampler:
+        def __init__(self, **options):
+            self.options = options
+
+        def resample(self, frame):
+            if frame is None:
+                flushed.append(True)
+                return []
+            return [SimpleNamespace(to_ndarray=lambda: np.full((2, 100), 0.5, dtype=np.float32))]
+
+    class Container:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def decode(self, audio):
+            return iter([object()])
+
+    av = SimpleNamespace(open=lambda buffer: Container(), AudioResampler=Resampler)
+    monkeypatch.setitem(sys.modules, "av", av)
+
+    samples = child.decode_track(base64.b64encode(b"wav").decode(), 16000, 6000)
+
+    assert samples.shape == (2, 100)
+    assert flushed == [True]
+
+
+def test_decode_track_refuses_a_source_with_no_sound(monkeypatch):
+    class Container:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def decode(self, audio):
+            return iter([])
+
+    class Resampler:
+        def __init__(self, **options):
+            pass
+
+        def resample(self, frame):
+            return []
+
+    av = SimpleNamespace(open=lambda buffer: Container(), AudioResampler=Resampler)
+    monkeypatch.setitem(sys.modules, "av", av)
+
+    with pytest.raises(ValueError, match="no sound"):
+        child.decode_track(base64.b64encode(b"wav").decode(), 16000, 6000)
+
+
+def test_waveform_to_mel_uses_the_audio_vaes_settings(monkeypatch):
+    captured = {}
+    result = type("Mel", (), {"permute": lambda self, *order: self, "contiguous": lambda self: "log-mel"})()
+
+    class Signal:
+        def __getitem__(self, item):
+            return self
+
+        def to(self, device=None):
+            captured["signal_device"] = device
+            return self
+
+    class Transform:
+        def __init__(self, **options):
+            captured.update(options)
+
+        def to(self, device):
+            captured["device"] = device
+            return self
+
+        def __call__(self, signal):
+            return result
+
+    class Config(dict):
+        __getattr__ = dict.__getitem__
+
+    torch = SimpleNamespace(
+        from_numpy=lambda array: Signal(),
+        clamp=lambda value, min: value,
+        log=lambda value: value,
+        hann_window="hann",
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    torchaudio = SimpleNamespace(transforms=SimpleNamespace(MelSpectrogram=Transform))
+    monkeypatch.setitem(sys.modules, "torchaudio", torchaudio)
+
+    config = Config(sample_rate=16000, mel_hop_length=160, mel_bins=64)
+    pipe = SimpleNamespace(audio_vae=SimpleNamespace(config=config, device="cuda"))
+
+    assert child.waveform_to_mel(pipe, np.zeros((2, 10), dtype=np.float32)) == "log-mel"
+    assert (captured["sample_rate"], captured["n_fft"], captured["hop_length"]) == (16000, 1024, 160)
+    assert (captured["n_mels"], captured["f_max"], captured["device"], captured["signal_device"]) == (
+        64,
+        8000.0,
+        "cuda",
+        "cuda",
+    )
+
+
+def test_encode_track_returns_the_latent_mean(monkeypatch):
+    class Mel:
+        def to(self, dtype=None):
+            self.dtype = dtype
+            return self
+
+    class VAE:
+        dtype = "bfloat16"
+
+        def encode(self, mel):
+            assert mel.dtype == "bfloat16"
+            return SimpleNamespace(latent_dist=SimpleNamespace(mean="latents"))
+
+    torch = SimpleNamespace(no_grad=contextlib.nullcontext)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(child, "waveform_to_mel", lambda pipe, waveform: Mel())
+
+    assert child.encode_track(SimpleNamespace(audio_vae=VAE()), np.zeros((2, 10), dtype=np.float32)) == "latents"
 
 
 @pytest.mark.parametrize("include_audio", [True, False])

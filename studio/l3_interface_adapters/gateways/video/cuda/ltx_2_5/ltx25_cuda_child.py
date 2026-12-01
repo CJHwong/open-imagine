@@ -6,6 +6,7 @@
 #   "transformers>=5.23.0",
 #   "accelerate>=1.0",
 #   "torchvision",
+#   "torchaudio",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
 #   "huggingface-hub>=1.0",
@@ -235,6 +236,71 @@ def reference_image(encoded: str):
         return found.convert("RGB")
 
 
+def decode_track(encoded: str, rate: int, limit: int):
+    """The track as stereo float samples at the given rate, decoded in memory and only as
+    far as the clip. Every track is stereo because the audio VAE's first convolution takes
+    two channels."""
+    import av
+    import numpy as np
+
+    pieces, kept = [], 0
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        resampler = av.AudioResampler(format="fltp", layout="stereo", rate=rate)
+        for frame in container.decode(audio=0):
+            for resampled in resampler.resample(frame):
+                piece = resampled.to_ndarray()
+                pieces.append(piece)
+                kept += piece.shape[1]
+            if kept >= limit:
+                break
+        else:
+            pieces.extend(resampled.to_ndarray() for resampled in resampler.resample(None))
+    if not pieces:
+        raise ValueError("The audio track holds no sound this child can decode.")
+    return np.concatenate(pieces, axis=1)[:, :limit].astype("float32")
+
+
+def waveform_to_mel(pipe, waveform):
+    """The official AudioProcessor front end: torchaudio mel, then the log the VAE reads.
+
+    Its parameters are the audio VAE's, not the vocoder's: the vocoder's own mel runs at hop
+    80 for bandwidth extension, while the VAE was trained at hop 160, n_fft 1024.
+    """
+    import torch
+    import torchaudio
+
+    config = pipe.audio_vae.config
+    device = pipe.audio_vae.device
+    rate = int(config.sample_rate)
+    transform = torchaudio.transforms.MelSpectrogram(
+        sample_rate=rate,
+        n_fft=int(config.get("n_fft", 1024) or 1024),
+        win_length=int(config.get("n_fft", 1024) or 1024),
+        hop_length=int(config.mel_hop_length),
+        f_min=0.0,
+        f_max=rate / 2.0,
+        n_mels=int(config.mel_bins),
+        window_fn=torch.hann_window,
+        center=True,
+        pad_mode="reflect",
+        power=1.0,
+        mel_scale="slaney",
+        norm="slaney",
+    ).to(device=device)
+    signal = torch.from_numpy(waveform)[None].to(device=device)
+    mel = torch.log(torch.clamp(transform(signal), min=1e-5))
+    return mel.permute(0, 1, 3, 2).contiguous()
+
+
+def encode_track(pipe, waveform):
+    """The track's audio latents, frozen so the video branch cross-attends to it."""
+    import torch
+
+    mel = waveform_to_mel(pipe, waveform).to(pipe.audio_vae.dtype)
+    with torch.no_grad():
+        return pipe.audio_vae.encode(mel).latent_dist.mean
+
+
 def run(pipe, job: dict) -> dict:
     import torch
 
@@ -256,6 +322,16 @@ def run(pipe, job: dict) -> dict:
         "return_dict": False,
         "callback_on_step_end": on_step,
     }
+    seconds = arguments["num_frames"] / arguments["frame_rate"]
+    track = None
+    output_rate = int(pipe.vocoder.config.output_sampling_rate)
+    if job.get("audio"):
+        # A track is frozen audio conditioning: the video branch cross-attends to the
+        # supplied speech, and the clip keeps that track instead of generated sound.
+        vae_rate = int(pipe.audio_vae.config.sample_rate)
+        arguments["audio_latents"] = encode_track(pipe, decode_track(job["audio"], vae_rate, round(seconds * vae_rate)))
+        arguments["freeze_audio"] = True
+        track = torch.from_numpy(decode_track(job["audio"], output_rate, round(seconds * output_rate)))
     if job.get("enhance"):
         arguments["enable_prompt_enhancement"] = True
     if job.get("references"):
@@ -275,10 +351,13 @@ def run(pipe, job: dict) -> dict:
     frames = unpack(result[0])
     audio, audio_sample_rate = None, None
     if job.get("include_audio", True):
-        if result[1] is None:
-            raise ValueError("LTX-2.5 returned no audio for a clip that requires audio.")
-        audio = result[1][0]
-        audio_sample_rate = int(pipe.vocoder.config.output_sampling_rate)
+        if track is not None:
+            audio, audio_sample_rate = track, output_rate
+        else:
+            if result[1] is None:
+                raise ValueError("LTX-2.5 returned no audio for a clip that requires audio.")
+            audio = result[1][0]
+            audio_sample_rate = output_rate
     payload = encode(frames, int(arguments["frame_rate"]), audio, audio_sample_rate)
     return {
         "mp4": base64.b64encode(payload).decode("ascii"),
