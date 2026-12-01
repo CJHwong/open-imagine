@@ -1,18 +1,24 @@
 """Construct the built-in H3 integration without starting its worker."""
 
+from pathlib import Path
 from types import MappingProxyType
 
 from studio.l2_use_cases.model_factory_context import ModelFactoryContext
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
-from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES, FLASH_CAPABILITIES
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES, flash_capabilities
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (
     MinimaxH3BackendGateway,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_flash_backend_gateway import (
     MinimaxH3FlashBackendGateway,
+)
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import (
+    DEFAULT_MODELS,
+    FLASH_PICTURE_PACK,
+    weights_ready,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.storage_assets import (
     flash_storage_assets,
@@ -36,13 +42,19 @@ def minimax_h3_backend(config, *, execute_process, **_):
 
 def minimax_h3_flash_backend(config, *, execute_process, **_):
     """Flash runs on the engine and the model folder of the [minimax_h3] section. It offers the
-    LoRAs of that section's tables. They were trained on base H3, and none was tried on Flash."""
-    loras = parse_lora_tables(config.backend("minimax_h3"), "minimax_h3", policy=LORA_POLICY)
+    LoRAs of that section's tables. They were trained on base H3, and none was tried on Flash.
+
+    It offers pictures when the folder holds the picture pack at start. The pack is a second
+    download, so a folder without it keeps every other kind of clip."""
+    settings = config.backend("minimax_h3")
+    loras = parse_lora_tables(settings, "minimax_h3", policy=LORA_POLICY)
+    models = Path(settings.get("model_dir", DEFAULT_MODELS)).expanduser()
+    record = flash_capabilities(weights_ready(models, FLASH_PICTURE_PACK))
     return MinimaxH3FlashBackendGateway(
         ModelFactoryContext(
             MappingProxyType(config.backend("minimax_h3")),
             execute_process,
-            capabilities=loras.offer_video(FLASH_CAPABILITIES),
+            capabilities=loras.offer_video(record),
             lora_paths=MappingProxyType({item.lora.id: item.path for item in loras.files}),
         )
     )
@@ -63,7 +75,9 @@ PROVIDER = ModelProvider(
 
 # Flash peaks lower than base H3, because it runs no guidance and drops three blocks: a spike on
 # 2026-11-11 saw 26.9 GiB in the text encoder and 22.8 GiB in the denoise at 768 x 448 and 124
-# frames. No run sampled the whole machine, so the gate keeps the base figure, which is higher.
+# frames. On 2026-12-01 nine runs with one picture at 768 x 448 and 73 frames took 26.4 to
+# 27.8 GiB of macOS free memory. No run sampled a large clip, so the gate keeps the base figure,
+# which is higher.
 FLASH_PROVIDER = ModelProvider(
     "minimax_h3_flash",
     "video",

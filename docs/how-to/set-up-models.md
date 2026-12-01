@@ -84,7 +84,8 @@ Studio's environment and remove its old `--with` option to avoid a duplicate mod
 
 H3 Flash is a second model on the same engine. It needs the base H3 setup and one more
 transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack),
-then add `minimax_h3_flash` to `visible_video_backends`, or use `--all-backends`.
+then add `minimax_h3_flash` to `visible_video_backends`, or use `--all-backends`. A Flash clip with
+pictures needs a second, optional pack: see [Install the Flash picture pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-picture-pack).
 
 ## Default Voice: Drama-3
 

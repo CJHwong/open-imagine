@@ -18,7 +18,7 @@ The built-in integration drives Phosphene's staged runner at commit
   page's tray shows each label. Each picture is encoded at 512 pixels on its short edge and must be
   within 4:1. A cutout goes on white. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
   text; at the engine's default of 2048 they took 599 s and carried one picture's backdrop into
-  the scene. Two were run. Flash takes no picture.
+  the scene. Two were run. Flash takes pictures on its own picture pack: see [H3 Flash](#h3-flash).
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
   its sound. WAV, MP3, FLAC, OGG, M4A and AIFF decode in memory, including an M4A that keeps
   its index after its audio data.
@@ -103,6 +103,8 @@ adds one transformer pack, `h3-flash-dit-q8`, in the same model folder. It reads
 `[minimax_h3]` settings and has no section of its own.
 
 Flash takes text, up to three keyframes and an audio track, at the sizes and lengths of base H3.
+With the [picture pack](#install-the-flash-picture-pack) it also takes up to nine pictures,
+beside the keyframes, as base H3 does.
 It offers the LoRAs of the `[[minimax_h3.loras]]` tables, with the limits in [LoRAs](#loras).
 No run tried a track or a LoRA on the Flash weights, so either can fail or make a poor clip. A
 LoRA trained on base H3 can fit the distilled weights badly. Flash refuses Fast mode.
@@ -133,6 +135,52 @@ uv run --no-project --python 3.11 \
 
 Then add `minimax_h3_flash` to `visible_video_backends` in `studio.toml`, or start with `--all-backends`.
 
+### Install the Flash picture pack
+
+This pack is optional. Only a clip with pictures needs it. Base H3 reads pictures with the
+weights of every other clip, but HyperFlow distilled `ref2va` on its own, so Flash has a second
+transformer for pictures. It has one block fewer than base H3, where the first pack has three.
+
+Download it at the same revision. It is about 16 GB, and the converted pack is about 20 GB.
+
+```sh
+hf download VideoRebirthAI/hyperflow-h3-flash \
+  --revision 61f1311bb1c8fac290d1c5121f4ebbb44525f446 \
+  --include "ref2va_int8_convrot/*" \
+  --local-dir ~/Library/Caches/models/src/hyperflow-h3-flash
+```
+
+Convert it with the same converter, with Studio stopped and the GPU free. It took 368 s on an
+M5 Pro with 64 GiB.
+
+```sh
+uv run --no-project --python 3.11 \
+  --with-requirements studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/engine-requirements.txt \
+  python scripts/convert_h3_flash.py \
+  --engine ~/Library/Caches/open-imagine/engines/minimax-h3-63893b3 \
+  --src ~/Library/Caches/models/src/hyperflow-h3-flash/ref2va_int8_convrot \
+  --out ~/Library/Caches/models/minimax-h3/h3-flash-ref-dit-q8
+```
+
+Then restart Studio. Flash reads the folder at start: with the pack it reports `max_pictures: 9`
+and `pictures_with_keyframes: true`, and without it `max_pictures: 0`. A clip with pictures runs
+on this pack, and every other clip runs on the first one.
+
+Measured on 2026-12-01 on an M5 Pro with 64 GiB, through this integration's gateway and worker,
+with one picture, 73 frames and seed 42, one run at a time:
+
+| Size | Input | Picture pack | First pack |
+|---|---|---|---|
+| 512 x 288 | One picture | 77 s | 67 s |
+| 768 x 448 | One picture, four scenes | 134 to 151 s | 135 to 146 s |
+| 768 x 448 | A first frame and one picture | 151 s | not run |
+
+The first pack reads a picture too, but it does not hold the subject: in the four scenes it
+changed the subject's clothes in three, and the picture pack kept them in all four. So Studio
+never sends a picture to the first pack. Each 768 x 448 run peaked at 28.1 to 28.6 GiB in the
+worker, and macOS free memory fell by 26.4 to 27.8 GiB. No run gave Flash more than one picture,
+or a picture at a larger size or a longer clip.
+
 ### Time estimate
 
 `POST /api/v1/videos/plan` names the seconds of a Flash clip. The fit comes from five text runs
@@ -148,7 +196,8 @@ through the Studio API on an M5 Pro with 64 GiB, at Q8, one run at a time.
 
 The figure has no term for a keyframe. One first frame took 181 s at 512 x 512 and 124 frames.
 A first and a last frame took 277 s at 768 x 448 and 124 frames. Add about 6 to 12% for a clip
-with keyframes.
+with keyframes. It has no term for a picture either: see the table under
+[Install the Flash picture pack](#install-the-flash-picture-pack).
 
 ## Fast mode
 
@@ -386,9 +435,10 @@ A 175 frame clip at 1280 x 704 with any still, and any clip longer than 175 fram
 estimate, so the gate refuses it too. Neither measured run recorded its stills or its track.
 The estimate for stills and a track comes from the engine's row layout, not from a run.
 A picture counts as 2,048 rows: the 1,024 rows that one at 4:1 adds at 512, once from the VAE and
-once as vision tokens in the text. The gate does not read the image's size. At 512 x 288 and 73
-frames, a run with one square picture at 1024 saw free memory fall by 30 GiB, and a run with two
-fell by 29 GiB. Both are under that clip's 35.6 GiB.
+once as vision tokens in the text. The gate counts pictures in both `references` and `pictures`.
+It uses the same row count for all picture sizes. At 512 x 288 and 73 frames, a run with one square
+picture at 1024 saw free memory fall by 30 GiB, and a run with two fell by 29 GiB. Both are under
+that clip's 35.6 GiB.
 
 CPU tests verify frame counts, stereo audio, memory transport, the in-memory keyframes and track,
 the M4A index move, private diagnostic suppression and cancellation.
