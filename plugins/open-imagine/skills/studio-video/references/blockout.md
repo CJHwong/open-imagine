@@ -1,0 +1,165 @@
+# Blockout: space and motion before generation
+
+Read this when a shot needs a named camera path, occlusion, or blocking by more than one person. A blockout is a flat-shaded 3D preview of the set and the people in it. It shows who stands where, what hides what, and when the camera arrives. You give it to the image model as the first frame, and to the video model as a motion reference.
+
+## What it buys
+
+- A route, an occlusion or a contact that words describe badly.
+- A preview you can change before you spend a generation.
+- One timeline for several shots, so the positions agree across the cuts.
+
+A blockout does not guarantee a match. It moves uncertainty out of the model and into a file you can inspect and fix.
+
+## Decide whether to build one
+
+Build a blockout when any of these holds:
+
+- The camera travels a named path.
+- One person or a wall hides an action.
+- Three or more people share the frame.
+- A contact, a throw or a catch must happen at a time.
+- Several shots must keep one geography.
+
+Skip it for one talking head, a head turn, or conventional coverage. Multiple references and a careful prompt hold those. A single clip with a locked camera and one simple action does not need one. A single clip with a named camera path, a pass-by, a hidden hand or a changing occlusion does. Read [quick-clip.md](quick-clip.md) for the clip's own checks.
+
+## Choose the scene route before the geometry
+
+1. **A fixed scene asset.** Generate the set plate first, then build the rough space around that image. The reverse order needs a second look image that matches the blockout exactly, and that image is another generation.
+2. **No fixed asset.** Describe the space in words. Name each stair, each door, and what sits behind each door. The blockout gives a usable plan. It is not a reconstruction of a real building.
+
+Build white walls so the silhouettes read. Model only what changes occlusion or a route: door frames, stairs, columns, counters. Leave surface texture out. Detail here costs prompt constraints later and adds nothing at this stage.
+
+## Choose the proxy tier
+
+| Tier | Proxy | Use for | Limit |
+|---|---|---|---|
+| 1 | Capsule or snowman | Standing, waiting, a walk from A to B | No knees, hands or seated pose |
+| 2 | Figure with visible limbs | A kneeling, reaching, sitting or turning pose | One pose per world time |
+| 3 | Rigged figure with continuous motion | Throws, catches, fights, exact contacts | Needs a rig and keys, so use a 3D program |
+
+More detail in the blockout buys precision and demands more prompt constraints. Less detail gives the model room. The reference's stiff motion can still leak into the take, so leave normal movement to the model and build the special pose. Read [motion-control.md](motion-control.md) for the prompt side.
+
+## Stage it on one timeline
+
+- Save one scene file. It holds the room, the props, the characters, the cameras and the world times.
+- Mark every camera on the plan: `C1`, `C2`.
+- Give a moving camera timed keys: start, each turn, end. The tool moves position and aim between the keys.
+- Give a moving actor timed keys: start, each turn, end, facing and pose.
+- Keep one timeline for the whole scene. Two clips from one scene export from the same timeline, so the positions agree.
+
+## Check the preview
+
+Ask for the start, middle and end frames before the full move.
+
+- A face is hidden? Name the time and ask for a camera change only.
+- The face is too small? Name the target shot size.
+- A figure walks through a wall? Fix the blockout, not the prompt.
+- The camera jumps backwards at a cut? Compare the real out-frame and in-frame.
+
+Never ask for "more cinematic". Name the shot size, the start, what the camera passes, and the end.
+
+## Build it with the tool
+
+`scripts/layout.py` reads the scene file and `project.json`. It writes:
+
+- `map.png`: the top-down plan with cameras, actors and routes.
+- `<shot>/layout.png`: the clean first frame from that shot's camera. This file goes to the image model.
+- `<shot>/layout-card.png`: the same frame with a label and a legend, for a person.
+- `<shot>/layout-people.png`: a mask of the proxies. Use it to compare a look frame with the layout.
+- `<shot>/layout.json`: the projected box of each object and the camera state.
+- With a camera path or an actor path: start, middle and end previews, a GIF, and with `--video` an MP4.
+
+```bash
+python3 <skill-dir>/scripts/layout.py build /abs/project.json --out-dir storyboard/staging/v001 --gif --update-manifest
+python3 <skill-dir>/scripts/layout.py plate /abs/project.json --shot SH01 --out /abs/storyboard/staging/v001/plate.png
+python3 <skill-dir>/scripts/layout.py shot  /abs/project.json --shot SH01 --out /abs/SH01/layout.png
+python3 <skill-dir>/scripts/layout.py map   /abs/project.json --out /abs/map.png
+```
+
+`plate` writes the empty set from one shot's camera. Generate the set image from that frame. If the session has no shell, write the scene file and the camera keys as a plan, and say you will draw the frames when the tools are available. The tool needs a shell; the method does not.
+
+`--update-manifest` writes `staging.scene`, `staging.map`, `staging.cameras`, `staging.timeline` and each shot's `staging.layout`. The layout bytes join the shot approval hash, so a redrawn layout reopens that shot.
+
+The frame count for `--video` must match the video backend's frame grid. Read the backend before you render the driving clip.
+
+## The scene file
+
+Coordinates are metres. X runs right, Z runs forward, Y runs up. `facing` is degrees, where 0 faces +Z and 90 faces +X. `fov` is the vertical field of view in degrees.
+
+```json
+{
+  "room": {
+    "floor": [[0, 0], [4.2, 0], [4.2, 3.4], [0, 3.4]],
+    "walls": [
+      {"id": "W1", "from": [0, 0], "to": [4.2, 0], "height": 2.6,
+       "openings": [{"from": 1.8, "to": 2.7, "bottom": 0, "top": 2.1}]}
+    ],
+    "props": [
+      {"id": "COUNTER", "box": [0.9, 1.7, 1.8, 0.6], "height": 0.92, "color": "#c9c2b6", "yaw": 0}
+    ]
+  },
+  "characters": {
+    "MAYA":  {"color": "#c8443c", "height": 1.68, "proxy": "figure"},
+    "CLERK": {"color": "#3d6fbf", "height": 1.76, "proxy": "capsule"}
+  },
+  "timeline": {
+    "T1": {
+      "state": "The parcel is still on the counter",
+      "actors": [
+        {"id": "MAYA",  "x": 2.6, "z": 1.1, "facing": 180, "pose": "stand"},
+        {"id": "CLERK", "x": 2.2, "z": 2.2, "facing": 0,   "pose": "stand"}
+      ]
+    }
+  },
+  "cameras": {
+    "C1": {"position": [3.9, 1.55, 0.45], "aim": [1.1, 1.15, 1.9], "fov": 48, "label": "wide from the door"}
+  }
+}
+```
+
+A timeline state may list `props`, the prop ids that exist at that world time. Omit the list to show every prop. Use the list for a prop that arrives, leaves or changes: the parcel is absent before the courier brings it.
+
+A prop is a box at `[x, z, width, depth]`, with `height` from its `base` (default 0) and an optional `yaw` in degrees. A wall takes `from`, `to`, `height`, `thickness` and `openings`. An opening takes `from`, `to`, `bottom` and `top`, measured along the wall and up from the floor.
+
+A camera path takes timed keys in seconds from the shot's first frame. It may also move the aim.
+
+```json
+{"position": [3.9, 1.55, 0.45], "aim": [1.1, 1.15, 1.9], "fov": 48,
+ "path": [
+   {"t": 0.0, "position": [3.9, 1.55, 0.45], "aim": [1.1, 1.15, 1.9]},
+   {"t": 2.5, "position": [2.8, 1.5, 1.2],   "aim": [1.4, 1.2, 2.2]},
+   {"t": 5.0, "position": [1.9, 1.45, 1.9],  "aim": [2.4, 1.15, 2.4]}
+ ]}
+```
+
+An actor path takes the same keys, plus `facing` and `pose`. The pose switches at the nearer key. Blending is not interpolated.
+
+```json
+{"id": "MAYA", "x": 2.6, "z": 1.1, "facing": 180, "pose": "walk",
+ "path": [
+   {"t": 0.0, "x": 2.6, "z": 1.1, "facing": 180, "pose": "walk"},
+   {"t": 3.0, "x": 1.4, "z": 2.4, "facing": 200, "pose": "walk"}
+ ]}
+```
+
+The tool ships these poses: `stand`, `walk`, `sit`, `kneel`, `reach`, `point`, `hands_up`. Add or override a joint with `joints` on the actor or a named pose under `poses`. A joint is `[x, y, z]` in the character's frame, scaled by `height`, with Y up and Z forward.
+
+## Prompt the shot from the blockout
+
+Write four layers, in this order.
+
+1. **State the blockout's role and remove its materials.** "The flat figures are proxies. Replace them with the two named people. Keep the camera move, the room and the timing. Do not keep the flat colours." Without this line, clay or flat colour can survive into the take.
+2. **Bind the assets.** "A is the woman in the grey coat, Image 1. B is the man in the dark jacket, Image 2. The white counter is the counter in Image 3." Keep the same names and the same positions in every shot. Do not re-describe the room for each camera.
+3. **Add what the blockout does not show.** Give the posture and the force: "His arms bend naturally; the gun and forearm take the recoil together." A concrete noun the training data knows, such as "a courier" or "a zombie", carries implied motion. Add the visible action anyway.
+4. **At the timecode, write what the current frame shows.** Name who faces whom, the gaze target, the contact and the change. A path the blockout already shows needs one short clause. Do not restate the whole room at each second. Do not quote dialogue. Describe the delivery and let the soundtrack carry the words.
+
+Read [visual-language.md](visual-language.md) and [motion-control.md](motion-control.md) for the constraints around these layers. A blockout does not relax them.
+
+## What it cannot prove
+
+- Identity, skin, cloth or light quality.
+- The final performance. The video model still chooses the motion between the keys.
+- Lip sync.
+- Whether the producer likes the picture.
+
+Watch the generated clip against the driving layout, then in the assembled cut. A clean blockout is not a clean take.
