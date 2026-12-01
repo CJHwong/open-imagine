@@ -80,6 +80,7 @@ each file under the model's section. These models take them:
 | `ltx_2_3` | ltx-2-mlx | Generate, but not with an audio track |
 | An LTX pack plugin | ltx-2-mlx | As its family, `ltx_2_5` or `ltx_2_3` |
 | A Qwen checkpoint plugin | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
+| `flux_3_klein` | mflux, in its own script environment | Generate and Edit; `modes` limits a LoRA to some of them |
 | `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate, but not with an audio track. The memory gate takes one LoRA per clip |
 
 `flux_2_klein`, `krea_2` and `minimax_h3_image` take no LoRAs, and a table under any of them stops the studio at start.
@@ -124,6 +125,9 @@ one set for each mode. An LTX batch takes one set for all its clips. An LTX run 
 LoRAs unfused, because fusing them into the 8-bit pack loses most of a small update. A Video
 Edit effect stays fused, because the mode applies to the effect's own adapter too, and its
 recipe was measured fused.
+
+`flux_3_klein` fuses its LoRAs into the model that each run loads. mflux adds the update to the
+full-precision weights before it quantizes them, so the 8-bit model keeps all of it.
 
 To keep private files out of this checkout, copy `studio.toml` to a folder of your own, add
 the tables there, and start with `uv run studio --config <that file>`. The relative paths of

@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from studio.l1_entities.errors import StudioError
+from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.capabilities import flux3_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.flux3_backend_gateway import (
@@ -15,6 +17,7 @@ from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.flux3_backend_
     uv_launcher,
 )
 from studio.plugins.image import Cancelled, ImageJob, InvalidJob, ReferenceImage
+from tests.support.loras import lora_table
 
 CAPABILITIES = flux3_capabilities("int8")
 
@@ -25,8 +28,8 @@ def png(size=(64, 48)):
     return data.getvalue()
 
 
-def job(mode="generate", size="512x512", references=()):
-    return ImageJob(mode, "Full scene caption", 7, {"size": size, "steps": 16}, references)
+def job(mode="generate", size="512x512", references=(), loras=()):
+    return ImageJob(mode, "Full scene caption", 7, {"size": size, "steps": 16}, references, loras=loras)
 
 
 def gateway(runner, tmp_path, **settings):
@@ -35,6 +38,7 @@ def gateway(runner, tmp_path, **settings):
         settings.get("quantize", 8),
         "int8",
         runner,
+        loras=settings.get("loras"),
     )
 
 
@@ -124,6 +128,7 @@ def test_request_transport_progress_and_cleanup(mode, count, tmp_path):
     assert result.seed == 7 and result.steps == 16
     assert saved["quantize"] == 8 and saved["prompt"] == "Full scene caption"
     assert "guidance" not in saved and "negative_prompt" not in saved
+    assert saved["loras"] == []
     assert progress == [(0, 16), (1, 16)]
     assert not saved["root"].exists()
 
@@ -207,3 +212,61 @@ def test_non_png_output_is_rejected(tmp_path):
 
     with pytest.raises(InvalidJob, match="unexpected image format"):
         gateway(run, tmp_path).run(job(), lambda *args: None, lambda: False)
+
+
+def test_the_record_offers_each_lora_only_in_its_modes(tmp_path):
+    record = gateway(None, tmp_path, loras=lora_table(tmp_path, "restore", modes=("edit",))).capabilities()
+    assert [lora.id for lora in record.mode("edit").loras] == ["restore"]
+    assert record.mode("generate").loras == ()
+
+
+def test_picked_loras_reach_the_child_as_files_and_strengths(tmp_path):
+    table = lora_table(tmp_path, "restore", "example_warm")
+    saved = {}
+
+    def run(command, **kwargs):
+        saved.update(json.loads(Path(command[-2]).read_text()))
+        Path(command[-1]).write_bytes(png((512, 512)))
+
+    picks = (LoraUse("example_warm", 0.5), LoraUse("restore", 1.0))
+    gateway(run, tmp_path, loras=table).run(job(loras=picks), lambda *args: None, lambda: False)
+    assert saved["loras"] == [
+        [str(tmp_path / "example_warm.safetensors"), 0.5],
+        [str(tmp_path / "restore.safetensors"), 1.0],
+    ]
+
+
+def test_a_missing_lora_file_is_refused_before_launch(tmp_path):
+    table = lora_table(tmp_path, "restore")
+    (tmp_path / "restore.safetensors").unlink()
+    with pytest.raises(StudioError, match="LoRA restore are not on disk"):
+        gateway(lambda *args, **kwargs: pytest.fail("launched"), tmp_path, loras=table).run(
+            job(loras=(LoraUse("restore", 1.0),)), lambda *args: None, lambda: False
+        )
+
+
+def test_an_engine_error_names_the_lora_by_id_and_not_by_file(tmp_path):
+    table = lora_table(tmp_path, "restore")
+    path = tmp_path / "restore.safetensors"
+
+    def run(command, **kwargs):
+        raise StudioError(kwargs["failure_message"](1, [f"cannot read {path}"]))
+
+    with pytest.raises(StudioError) as caught:
+        gateway(run, tmp_path, loras=table).run(job(loras=(LoraUse("restore", 1.0),)), lambda *a: None, lambda: False)
+    assert "LoRA restore" in str(caught.value)
+    assert str(path) not in str(caught.value) and "restore.safetensors" not in str(caught.value)
+
+
+def test_a_run_without_picks_keeps_an_engine_error_that_names_another_file(tmp_path):
+    table = lora_table(tmp_path, "restore")
+    saved = {}
+
+    def run(command, **kwargs):
+        saved.update(json.loads(Path(command[-2]).read_text()))
+        raise StudioError(kwargs["failure_message"](1, [f"cannot read {command[-2]}"]))
+
+    with pytest.raises(StudioError) as caught:
+        gateway(run, tmp_path, loras=table).run(job(), lambda *args: None, lambda: False)
+    assert saved["loras"] == []
+    assert "request.json" in str(caught.value) and "LoRA" not in str(caught.value)

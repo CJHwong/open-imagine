@@ -3353,6 +3353,14 @@
         const box = operation.workspace === 'video'
           ? document.getElementById('video-prompt') : promptInput;
         if (box.value.trim() === result.prompt.trim()) return;
+        // A rewrite for the workspace on screen, with an empty box, is the person's own
+        // answer arriving through the API: write it where the page's own press would.
+        // A box with words, or another workspace, keeps the offer instead of replacing
+        // a draft the person cannot see.
+        if (operation.workspace === mediaMode && !box.value.trim()) {
+          applyRewrite(result.prompt, operation.workspace);
+          return;
+        }
         document.getElementById('shared-rewrite-text').value = result.prompt;
         document.getElementById('shared-rewrite-result').hidden = false;
         sharedRewriteWorkspace = operation.workspace;
@@ -3368,10 +3376,19 @@
     card.hidden = true;
     sharedRewriteWorkspace = '';
   }
+  // The same write the page's own press makes, so an accepted offer lands where a local
+  // rewrite does and saves the answer the rewrite operation holds back from the draft.
+  function applyRewrite(text, workspace) {
+    if (workspace === 'video') {
+      setVideoPrompt(text);
+    } else {
+      promptInput.value = text;
+      promptInput.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+    if (drafts) drafts.changedNow(workspace);
+  }
   document.getElementById('shared-rewrite-use').addEventListener('click', function () {
-    const text = document.getElementById('shared-rewrite-text').value;
-    if (sharedRewriteWorkspace === 'video') setVideoPrompt(text);
-    else { promptInput.value = text; promptInput.dispatchEvent(new Event('input', {bubbles: true})); }
+    applyRewrite(document.getElementById('shared-rewrite-text').value, sharedRewriteWorkspace);
     hideSharedRewrite();
   });
 

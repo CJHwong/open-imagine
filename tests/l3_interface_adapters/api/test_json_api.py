@@ -250,6 +250,39 @@ def test_a_video_run_carries_the_mode_the_route_names():
     assert api.cancel_video({"request_id": "r"}) is False
 
 
+def test_a_video_operation_records_no_picture_bytes():
+    video = FakeVideo()
+    api = api_for(FakeController(), video)
+    pictures = [{"name": "hero.png", "image": "cGljdHVyZSBieXRlcw=="}]
+
+    api.video_run({"prompt": "<Picture 1> waves", "pictures": pictures}, "generate")
+
+    operation = api.state()["operations"][0]
+    assert video.payloads[-1]["pictures"] == pictures
+    assert "pictures" not in operation["settings"]
+    assert "cGljdHVyZSBieXRlcw" not in str(operation)
+
+
+def test_a_video_batch_item_records_no_picture_bytes(monkeypatch):
+    video = FakeVideo()
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = api_for(FakeController(), video)
+    pictures = [{"name": "hero.png", "image": "cGljdHVyZSBieXRlcw=="}]
+    payload = {"kind": "video", "items": [{"prompt": "<Picture 1> waves", "pictures": pictures}]}
+
+    manifest = api.execute_operation(api.reserve(payload), payload)
+
+    assert video.payloads[-1]["pictures"] == pictures
+    assert "pictures" not in manifest["items"][0]["settings"]
+    assert "cGljdHVyZSBieXRlcw" not in str(manifest)
+
+
 def test_a_studio_without_a_video_model_refuses_a_video_call():
     api = api_for(FakeController())
 

@@ -26,6 +26,7 @@ GUIDANCE = {
     "readStudio": (
         "Start here when asked to make or edit an image, video, speech clip, or song, or to choose a model. "
         "Read each workspace's backends and active ID; capabilities describe its currently selected model. "
+        "Image and Voice list templates by mode. Video and Music list them by model. "
         "To compare another listed model, call readImageBackend, readVideoBackend, readVoiceBackend, or readMusicBackend without "
         "switching or loading it. Copy mode IDs, parameter values, template names, and adapter IDs exactly."
     ),
@@ -265,3 +266,18 @@ GUIDANCE.update(
         "readMusicItemMetadata": "Fetch one completed Music batch item's score, settings and model identities. Indices start at one; fetch completed items even if a later item failed or was cancelled.",
     }
 )
+
+for _operation in (
+    "readStudio",
+    "startOperation",
+    "generateImage",
+    "editImage",
+    "generateVideo",
+    "editVideo",
+    "generateVoice",
+    "generateMusic",
+):
+    GUIDANCE[_operation] += (
+        "\n\nBefore making or editing media, read the selected model's templates, even for a custom request. "
+        "Check the list for the selected mode if the model lists templates by mode."
+    )

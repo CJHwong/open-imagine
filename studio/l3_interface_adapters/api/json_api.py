@@ -280,7 +280,16 @@ class JsonApi:
                 self._resource_admission.require(resource_payload)
             else:
                 self._resource_admission(resource_payload)
-        excluded = {"references", "reference", "clip", "audio", "reference_audio", "reference_token", "items"}
+        excluded = {
+            "references",
+            "reference",
+            "pictures",
+            "clip",
+            "audio",
+            "reference_audio",
+            "reference_token",
+            "items",
+        }
         settings = {key: value for key, value in payload.items() if key not in excluded}
         # A queued request holds its media until its turn. The gateway counts that against
         # one budget, so a hundred pushed clips cannot sit in memory waiting. A studio with
@@ -745,7 +754,7 @@ class JsonApi:
                 "settings": {
                     key: value
                     for key, value in item.items()
-                    if key not in ("references", "reference", "audio", "reference_audio", "clip")
+                    if key not in ("references", "reference", "pictures", "audio", "reference_audio", "clip")
                 },
                 "completed_at": time.time(),
             }

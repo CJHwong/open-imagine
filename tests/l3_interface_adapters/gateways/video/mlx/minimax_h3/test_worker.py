@@ -427,6 +427,34 @@ def test_worker_runs_the_flash_pack_on_the_changed_engine(fake_engine, tmp_path,
     assert seen == {"engine": fake_engine, "args": ("h3-flash-dit-q8", "7", "euler")}
 
 
+def test_worker_runs_a_flash_clip_with_pictures_on_the_picture_pack(fake_engine, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    seen = []
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--dit")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen.append(Path(args.dit).name)
+        fake_engine.save_mp4(None, np.zeros((5, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    media = worker.load_module
+    monkeypatch.setattr(
+        worker,
+        "load_module",
+        lambda path, name: SimpleNamespace(install=lambda engine: []) if "flash" in name else media(path, name),
+    )
+    pictures = [base64.b64encode(png(96, 32, [(255, 0, 0)])).decode()]
+
+    worker.render(fake_engine, tmp_path, request(forwards=6, flash=True, pictures=pictures, picture_size=512), print)
+    # Base H3 reads its pictures with the weights of every other clip.
+    worker.render(fake_engine, tmp_path, request(pictures=pictures, picture_size=512), print)
+
+    assert seen == ["h3-flash-ref-dit-q8", "h3-dit-q8"]
+
+
 def test_worker_runs_the_base_pack_without_the_flash_changes(fake_engine, tmp_path):
     seen = {}
 
@@ -469,3 +497,31 @@ def test_worker_hands_each_picture_to_the_engine_from_memory_at_its_own_shape(fa
 
     assert seen == {"sizes": [(96, 32), (16, 48)], "size": "512"}
     assert not list(tmp_path.iterdir())
+
+
+def test_worker_puts_a_transparent_picture_on_white(fake_engine, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    blue = (0, 0, 255)
+    seen = []
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--reference", action="append")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen.extend(Image.open(path) for path in args.reference)
+        fake_engine.save_mp4(None, np.zeros((5, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    # A cutout: blue at the bottom, and blue under full transparency at the top.
+    cutout = Image.new("RGBA", (40, 160), (*blue, 255))
+    cutout.paste((*blue, 0), (0, 0, 40, 80))
+    data = io.BytesIO()
+    cutout.save(data, "PNG")
+    pictures = [base64.b64encode(data.getvalue()).decode()]
+
+    worker.render(fake_engine, tmp_path, request(pictures=pictures, picture_size=512), lambda _: None)
+
+    (picture,) = seen
+    assert (picture.size, picture.mode) == ((40, 160), "RGB")
+    assert (picture.getpixel((0, 0)), picture.getpixel((0, 159))) == ((255, 255, 255), blue)

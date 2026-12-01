@@ -97,6 +97,21 @@ def test_discovery_schemas_describe_fields_clients_need_to_build_a_request():
     assert schemas["Studio"]["properties"]["video"]["properties"]["capabilities"]["$ref"].endswith("/VideoCapabilities")
 
 
+def test_each_media_workspace_publishes_where_to_check_templates_before_generation():
+    document = openapi_document()
+    schemas = document["components"]["schemas"]
+    for name in ("ImageMode", "VideoCapabilities", "VoiceMode", "MusicCapabilities"):
+        assert schemas[name]["properties"]["templates"]["type"] == "array", name
+
+    operations = {
+        operation["operationId"]: operation for path in document["paths"].values() for operation in path.values()
+    }
+    for name in ("readStudio", "startOperation", "generateImage", "generateVideo", "generateVoice", "generateMusic"):
+        description = operations[name]["description"].lower()
+        assert "read the selected model's templates" in description, name
+        assert "custom request" in description, name
+
+
 def test_a_queued_operation_is_typed_and_reports_its_position():
     operation = openapi_document()["components"]["schemas"]["Operation"]["properties"]
     assert "queued" in operation["status"]["enum"]

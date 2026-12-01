@@ -67,3 +67,5 @@ class MusicCapabilities:
     may_add: tuple[Stage, ...] = ()
     engine: str = "mlx"
     """The engine this build runs on. The same model id can be offered on MLX and CUDA."""
+    templates: tuple[()] = ()
+    """Music uses style, lyrics and scores in place of named templates."""

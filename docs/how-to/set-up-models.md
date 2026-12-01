@@ -84,7 +84,8 @@ Studio's environment and remove its old `--with` option to avoid a duplicate mod
 
 H3 Flash is a second model on the same engine. It needs the base H3 setup and one more
 transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack),
-then add `minimax_h3_flash` to `visible_video_backends`, or use `--all-backends`.
+then add `minimax_h3_flash` to `visible_video_backends`, or use `--all-backends`. A Flash clip with
+pictures needs a second, optional pack: see [Install the Flash picture pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-picture-pack).
 
 ## Default Voice: Drama-3
 
@@ -227,6 +228,17 @@ uv run studio --backend flux3
 ```
 
 Set `[flux_3_klein].model_dir` if you install elsewhere. The defaults are eight-bit weights and 16 steps. Write a full scene caption, including for edits.
+
+The shipped `studio.toml` offers one LoRA for FLUX3 Edit: **Restore photo**, by ausboss. It redraws
+the reference with less blur, noise and compression damage, and it does not enlarge it. Download
+the file (161 MB) to the path that its `[[flux_3_klein.loras]]` table names:
+
+```sh
+uv run hf download ausboss/FLUX-3-Image-Klein-Restore-LoRA \
+  flux-3-image-klein-restore.safetensors \
+  --revision be1d0a1c5edf6655d0c370d531a8157815bb5469 \
+  --local-dir ~/Library/Caches/models/flux3-loras/klein-restore
+```
 
 ## Image: Krea 2 Turbo
 

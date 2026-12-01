@@ -202,7 +202,23 @@ with sync_playwright() as tool:
         tab.wait_for_function('document.querySelectorAll("#strip .frame").length === 6')
     check("every observer imports the partial batch result", True)
 
+    # An outside rewrite fills an empty box on the workspace on screen, the way the
+    # page's own press does. A box with a draft keeps its words and gets the offer.
+    for tab in tabs:
+        tab.fill("#prompt", "")
     tabs[1].fill("#prompt", "Keep this rewrite draft")
+    empty = request.post(
+        URL + "/api/v1/operations",
+        data={"kind": "rewrite", "workspace": "image", "prompt": "an empty box rewrite"},
+    ).json()
+    check("the empty-box rewrite finishes", completed(request, empty["id"])["status"] == "succeeded")
+    for tab in (tabs[0], tabs[2]):
+        tab.wait_for_function("document.getElementById('prompt').value.indexOf('empty box rewrite') >= 0")
+        check("an outside rewrite fills an empty box", tab.locator("#shared-rewrite-result").is_hidden())
+    check("a draft keeps its words when a rewrite arrives", tabs[1].input_value("#prompt") == "Keep this rewrite draft")
+    tabs[1].locator("#shared-rewrite-result:not([hidden])").wait_for()
+    check("a draft receives the offer instead", "A longer version" in tabs[1].input_value("#shared-rewrite-text"))
+
     rewrite = request.post(
         URL + "/api/v1/operations",
         data={

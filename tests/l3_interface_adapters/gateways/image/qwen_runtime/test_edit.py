@@ -395,3 +395,10 @@ def test_the_edit_model_takes_the_picked_loras_unbaked():
 
     assert model.kwargs["lora_paths"] == ["/loras/a.safetensors"]
     assert model.kwargs["bake_lora"] is False
+
+
+def test_edit_passes_the_selected_scheduler_to_mflux():
+    builder = EngineBuilder([FakeEngine()])
+    editor = Qwen21Edit(quantize=None, build=builder, scheduler="viggle_turbo")
+    editor.run(job(references=(png(32, 32),)), no_steps, never_stop)
+    assert builder.built[0].kwargs["scheduler"] == "viggle_turbo"

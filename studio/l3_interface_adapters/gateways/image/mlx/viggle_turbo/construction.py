@@ -23,7 +23,7 @@ def viggle_turbo_backend(config: ModelConfigurationGateway, **_) -> ViggleTurboB
     """The two models qwen21 drives, built with Viggle's adapter and its schedule.
 
     The generator is told to sample the turbo schedule, which its command accepts.
-    The edit half cannot be told, so its gateway supplies the schedule another way.
+    The edit half receives the same schedule through its engine argument.
 
     The adapter's file is checked when this backend loads, not here. A backend is
     built whether or not it is used, and the stub builds every one of them, so a
@@ -36,7 +36,7 @@ def viggle_turbo_backend(config: ModelConfigurationGateway, **_) -> ViggleTurboB
     return offering(
         ViggleTurboBackendGateway(
             Qwen21Generator(quantize, lora_path=lora_path, scheduler="viggle_turbo", lora_files=loras),
-            Qwen21Edit(quantize, lora_path=lora_path, lora_files=loras),
+            Qwen21Edit(quantize, lora_path=lora_path, lora_files=loras, scheduler="viggle_turbo"),
             badge=badge(quantize),
             lora_path=lora_path,
             loras=loras,

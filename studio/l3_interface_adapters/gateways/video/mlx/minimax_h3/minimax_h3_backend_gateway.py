@@ -102,6 +102,12 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         if job.seed is not None and (type(job.seed) is not int or not 0 <= job.seed < 2**32):
             raise InvalidJob("Choose an H3 seed between 0 and 4294967295.")
         max_pictures = self._capabilities.mode("generate").max_pictures
+        picture_pack = self._variant.picture_pack if job.pictures else None
+        if picture_pack and not max_pictures:
+            raise InvalidJob(
+                f"{self._variant.name} takes pictures only with its picture pack, {picture_pack}. "
+                "Install the pack and restart the server."
+            )
         if len(job.pictures) > max_pictures:
             raise InvalidJob(f"{self._variant.name} takes at most {max_pictures} pictures.")
         for picture in job.pictures:
@@ -120,9 +126,13 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         if not (engine / "scripts" / "generate_staged.py").is_file():
             raise InvalidJob("Install the pinned H3 engine source first. See the H3 setup guide.")
         uv = uv_launcher()
+        name = self._variant.name
         if not weights_ready(models, self._variant.pack):
-            name = self._variant.name
             raise InvalidJob(f"{name} weights are incomplete. Complete the {name} weight setup before generating.")
+        if picture_pack and not weights_ready(models, picture_pack):
+            raise InvalidJob(
+                f"The {name} picture pack is incomplete. Complete the {name} picture pack setup, or remove the pictures."
+            )
         seed = job.seed if job.seed is not None else secrets.randbelow(2**32)
         # The stills and the track travel without their names, which the engine has no use for.
         request = json.dumps(

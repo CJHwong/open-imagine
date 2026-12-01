@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from studio.l1_entities.model_readiness import READY
 from studio.l1_entities.video_estimate import estimate_clip
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import minimax_h3_backend_gateway as h3_gateway
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
@@ -18,6 +19,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities imp
     FLASH,
     FLASH_CAPABILITIES,
     FLASH_FORWARDS,
+    flash_capabilities,
     video_rows,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import (
@@ -33,11 +35,13 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_flash
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import (
     FLASH_PACK,
+    FLASH_PICTURE_PACK,
     MAX_RESULT_BYTES,
     model_files,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.storage_assets import flash_storage_assets
 from studio.l4_frameworks_and_drivers.config import Config
+from studio.l4_frameworks_and_drivers.model_readiness_gateway import FileModelReadinessGateway
 from studio.plugins.video import (
     Cancelled,
     InvalidJob,
@@ -585,20 +589,29 @@ def test_gateway_refuses_fast_mode_past_the_measured_clip_before_starting_a_chil
         MinimaxH3BackendGateway(ready).run(replace(clip, fast_mode=False))
 
 
+def write_flash_pack(models, pack, dropped):
+    for path in model_files(models, pack):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture weights")
+    (models / pack / "quant_config.json").write_text('{"bits":8,"group_size":64}')
+    (models / pack / "model.safetensors.index.json").write_text('{"weight_map":{"test.weight":"model-1.safetensors"}}')
+    (models / pack / "model-1.safetensors").write_bytes(b"fixture weights")
+    (models / pack / "flash.json").write_text(json.dumps({"hyperflow_gate": 0.25, "dropped_blocks": dropped}))
+
+
 @pytest.fixture
 def flash_ready(ready):
     """The model folder of `ready`, with a converted Flash transformer beside the base one."""
-    models = Path(ready.settings["model_dir"])
-    for path in model_files(models, FLASH_PACK):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"fixture weights")
-    (models / FLASH_PACK / "quant_config.json").write_text('{"bits":8,"group_size":64}')
-    (models / FLASH_PACK / "model.safetensors.index.json").write_text(
-        '{"weight_map":{"test.weight":"model-1.safetensors"}}'
-    )
-    (models / FLASH_PACK / "model-1.safetensors").write_bytes(b"fixture weights")
-    (models / FLASH_PACK / "flash.json").write_text('{"hyperflow_gate":0.25,"dropped_blocks":[6,21,22]}')
+    write_flash_pack(Path(ready.settings["model_dir"]), FLASH_PACK, [6, 21, 22])
     return ready
+
+
+@pytest.fixture
+def flash_pictures_ready(flash_ready):
+    """`flash_ready` with the picture pack too, on the record that the host builds for that folder."""
+    write_flash_pack(Path(flash_ready.settings["model_dir"]), FLASH_PICTURE_PACK, [9])
+    flash_ready.capabilities = flash_capabilities(True)
+    return flash_ready
 
 
 def test_flash_is_a_second_model_on_the_h3_settings_with_its_own_record():
@@ -618,8 +631,11 @@ def test_flash_is_a_second_model_on_the_h3_settings_with_its_own_record():
     assert FLASH_CAPABILITIES.estimate is not None and FLASH_CAPABILITIES.estimate.forwards == FLASH_FORWARDS == 6
     assert FLASH_PROVIDER.estimator is not None and PROVIDER.estimator is not None
     assert FLASH_PROVIDER.estimator(config) is PROVIDER.estimator(config)
-    # Flash owns only its transformer, inside the model folder of base H3.
-    assert [asset.location for asset in flash_storage_assets(config)] == ["/weights/h3/h3-flash-dit-q8"]
+    # Flash owns only its transformers, inside the model folder of base H3.
+    assert [(asset.location, asset.kind) for asset in flash_storage_assets(config)] == [
+        ("/weights/h3/h3-flash-dit-q8", "weights"),
+        ("/weights/h3/h3-flash-ref-dit-q8", "optional"),
+    ]
     assert flash_storage_assets(Config("", (), "", (), {})) == ()
     assert FLASH_PROVIDER.storage_assets is flash_storage_assets
 
@@ -720,8 +736,10 @@ def test_the_flash_estimate_stays_near_the_runs_it_was_fitted_to(width, height, 
 
 def test_the_flash_estimate_names_the_time_it_does_not_hold():
     figure = estimate_clip(FLASH_CAPABILITIES.estimate, 768, 448, 124)
+    with_pictures = estimate_clip(FLASH_CAPABILITIES.estimate, 768, 448, 124, pictures=1)
 
     assert figure.excludes == ("weight download", "queue wait", "keyframe rows", "LoRA time")
+    assert with_pictures.excludes == (*figure.excludes, "Pictures")
 
 
 @pytest.mark.parametrize("text", ['{"hyperflow_gate":0.25}', "[]", "not json"])
@@ -782,7 +800,79 @@ def test_fast_mode_counts_each_picture_as_its_most_rows():
     assert video_rows(1024, 576, 124, 1, 1) == FAST_MAX_ROWS + 1024
 
 
-def test_flash_offers_no_pictures_because_no_run_gave_its_weights_one():
+def test_flash_offers_pictures_only_from_a_folder_that_holds_its_picture_pack(flash_ready):
     assert CAPABILITIES.mode("generate").max_pictures == 9
     assert CAPABILITIES.mode("generate").pictures_with_keyframes
     assert FLASH_CAPABILITIES.mode("generate").max_pictures == 0
+    models = Path(flash_ready.settings["model_dir"])
+    config = Config("", (), "", (), {"minimax_h3": {"model_dir": str(models)}})
+
+    without = FLASH_PROVIDER.create(config, execute_process=Mock()).capabilities()
+    write_flash_pack(models, FLASH_PICTURE_PACK, [9])
+    offered = FLASH_PROVIDER.create(config, execute_process=Mock()).capabilities()
+
+    assert without == FLASH_CAPABILITIES
+    assert offered == flash_capabilities(True) != FLASH_CAPABILITIES
+    assert offered.mode("generate").max_pictures == 9 and offered.mode("generate").pictures_with_keyframes
+    assert offered.backend_id == "minimax_h3_flash" and offered.estimate is FLASH_CAPABILITIES.estimate
+    # A pack without the facts that the converter writes last offers nothing.
+    (models / FLASH_PICTURE_PACK / "flash.json").write_text('{"hyperflow_gate":0.25}')
+    assert FLASH_PROVIDER.create(config, execute_process=Mock()).capabilities() == FLASH_CAPABILITIES
+
+
+@pytest.mark.parametrize("state", ["absent", "empty", "whole"])
+def test_flash_stays_ready_for_other_clips_whatever_the_state_of_its_picture_pack(flash_ready, state, tmp_path):
+    models = Path(flash_ready.settings["model_dir"])
+    config = Config("", (), "", (), {"minimax_h3": {"model_dir": str(models)}})
+    if state == "empty":
+        # The converter makes the folder before its first shard, so a stopped one leaves this.
+        (models / FLASH_PICTURE_PACK).mkdir()
+    if state == "whole":
+        write_flash_pack(models, FLASH_PICTURE_PACK, [9])
+    readiness = FileModelReadinessGateway({"minimax_h3_flash": flash_storage_assets(config)}, tmp_path / "hub")
+
+    assert readiness.readiness("minimax_h3_flash").state == READY
+    # The pack that every clip needs is still required.
+    shutil.rmtree(models / FLASH_PACK)
+    assert readiness.readiness("minimax_h3_flash").missing == ("Weights",)
+
+
+def test_flash_sends_a_clip_with_pictures_and_a_keyframe_to_the_worker(flash_pictures_ready):
+    seen = []
+
+    def execute(command, **options):
+        seen.append(json.loads(options["input_bytes"]))
+        options["consume_output"](b"\0\0\0\x18ftypisom")
+
+    flash_pictures_ready.run_process = execute
+    cast = picture()
+
+    MinimaxH3FlashBackendGateway(flash_pictures_ready).run(job(references=(still(0),), pictures=(cast,)))
+
+    assert seen[0]["flash"] is True and seen[0]["forwards"] == 6
+    assert [base64.b64decode(one) for one in seen[0]["pictures"]] == [cast.png]
+    assert len(seen[0]["keyframes"]) == 1
+
+
+def test_flash_refuses_a_picture_without_its_picture_pack_and_names_the_pack(flash_ready):
+    with pytest.raises(InvalidJob, match="H3 Flash takes pictures only with its picture pack, h3-flash-ref-dit-q8"):
+        MinimaxH3FlashBackendGateway(flash_ready).run(job(pictures=(picture(),)))
+    flash_ready.run_process.assert_not_called()
+
+
+def test_flash_refuses_a_picture_when_its_picture_pack_left_the_folder_after_start(flash_pictures_ready):
+    models = Path(flash_pictures_ready.settings["model_dir"])
+    (models / FLASH_PICTURE_PACK / "model-1.safetensors").unlink()
+    gateway = MinimaxH3FlashBackendGateway(flash_pictures_ready)
+
+    with pytest.raises(InvalidJob, match="The H3 Flash picture pack is incomplete"):
+        gateway.run(job(pictures=(picture(),)))
+    flash_pictures_ready.run_process.assert_not_called()
+    # The first pack is whole, so a clip without pictures still runs.
+    flash_pictures_ready.run_process = lambda command, **options: options["consume_output"](b"\0\0\0\x18ftypisom")
+    assert gateway.run(job()).mp4
+
+
+def test_flash_keeps_the_limit_of_nine_pictures(flash_pictures_ready):
+    with pytest.raises(InvalidJob, match="H3 Flash takes at most 9 pictures"):
+        MinimaxH3FlashBackendGateway(flash_pictures_ready).run(job(pictures=(picture(),) * 10))

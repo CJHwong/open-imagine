@@ -41,6 +41,12 @@ def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
         ltx25_cuda_backend(Config({}))
 
 
+def test_the_uv_that_runs_the_studio_launches_the_child(monkeypatch):
+    monkeypatch.setenv("UV", "/opt/uv/bin/uv")
+
+    assert construction.uv_launcher() == "/opt/uv/bin/uv"
+
+
 def test_the_backend_and_its_rewriter_share_one_child_in_a_studio(monkeypatch):
     """The enhancer lives in the video child, so a second child would load the video model twice."""
     from studio.l2_use_cases.model_services import ModelServices

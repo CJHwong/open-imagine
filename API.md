@@ -20,6 +20,9 @@ Body reads have a 30-second deadline. Invalid lengths, unsupported transfer enco
 Read `GET /api/v1/studio` before a run. It describes the selected image, video, Voice, and Music models.
 Each capability record declares its supported modes and controls.
 These can include sizes, limits, Looks, templates, and effects.
+Read the chosen model's `templates` before drafting a request, even when you use a custom prompt.
+Image and Voice publish the list on each mode. Video and Music publish it on the model.
+An empty list means the model or mode offers no templates. Music uses style, lyrics and scores.
 The rendered API reference is at `/api/docs`, with endpoint search and request examples.
 The complete OpenAPI document remains at `/api/v1/openapi.json`.
 The rendered view loads a pinned Swagger UI asset from a CDN.
@@ -183,7 +186,7 @@ Keep the canonical `template` name, `template_values` keys, and choice values fr
 when requesting another language. Engine control tags remain unchanged.
 Video templates declare `min_references` when they require reference images.
 
-An image edit accepts `references` as base64 strings or objects with `png_base64`.
+An image edit accepts `references` as base64 strings or objects with `png_base64` or `image`.
 Data URLs also work. With `each_reference: true`, `per_reference_prompts` accepts one instruction per reference.
 The master prompt leads each instruction. Looks come last.
 API `count` names the total output count. Repeat reference instructions in order when that count exceeds the reference count.
@@ -191,10 +194,14 @@ A region edit appends the prepared mask as the final reference and sets `mask: t
 Use the same numbered-image references in the prompt that the model capabilities support.
 
 A video accepts image keyframes, pictures, an audio track, or an effect clip as declared by its mode.
+Every mode publishes a `references` list in its capability record: each kind, its count, its allowed frames and its strength range.
+A request may send both visual kinds in one array:
+`references: [{"kind":"keyframe","name":"first.png","image":"<base64>","frame_index":0,"strength":1},{"kind":"picture","name":"cast.png","image":"<base64>"}]`.
+The older `pictures` field and a keyframe without `kind` still work. The audio track and the effect clip keep their own fields.
 Keyframes use `references: [{"name":"first.png","image":"<base64>","frame_index":0,"strength":1}]`.
 Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture shows who or what is in the clip, on no frame of its own.
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
-Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures and no keyframe beside them.
+Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures and no keyframe beside them. HyperFlow H3 Flash on MLX takes pictures only when its optional picture pack is installed: it then reports `max_pictures: 9`, and `0` without the pack.
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
 An older form of that run still works: a track with keyframes and no pictures turns each keyframe into a picture.
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.
@@ -213,7 +220,7 @@ Visible tabs poll every five seconds while idle and every 350 milliseconds durin
 Hidden tabs stop shared polling and refresh immediately when visible.
 The server continues running jobs after a tab becomes hidden.
 Tabs show API operations, matching cancellation, failures, and completed results.
-An API rewrite appears separately until you choose Use prompt, so it does not replace an unfinished draft.
+An API rewrite fills a prompt box that is empty and on screen. Otherwise it appears separately until you choose Use prompt, so it does not replace an unfinished draft.
 Model selection also reaches other tabs without replacing their prompt text.
 
 Browser results enter tabs within the same browser library. API results are available across libraries.
@@ -483,8 +490,8 @@ The public API still accepts at most 16 items per operation.
 
 1. Read the current model capabilities and shared status.
 2. Choose the exact backend and mode that support the requested inputs.
-3. Check parameter limits, reference limits, frame grids, and offered prompt aids.
-4. Use an offered template when it matches the requested scene or camera move.
+3. Read the selected model's templates, even for a custom request.
+4. Check parameter limits, reference limits, frame grids and offered prompt aids. Use a template if it fits the request.
 5. For effects, use the adapter's recipe instead of a generic edit prompt.
 6. Encode actual media bytes and replace every media placeholder.
 7. Submit one asynchronous operation and save its returned status URL.
@@ -663,6 +670,8 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 
 The figure counts Fast mode at the default speed and adds `Fast mode speedup` to `excludes`.
 No run measured the time that Fast mode saves.
+If a video has pictures and the time estimate has no cost for them, the plan adds
+`Pictures` to `excludes`. This applies to HyperFlow H3 Flash on MLX.
 The constants are in the `estimate` field of each video model's capabilities.
 
 A voice or music figure is the figure that the voice or music form shows beside its run button.

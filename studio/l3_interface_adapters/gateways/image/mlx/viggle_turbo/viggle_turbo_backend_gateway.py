@@ -4,7 +4,6 @@ from studio.l1_entities.errors import StudioError
 from studio.l1_entities.image_job import ImageJob
 from studio.l2_use_cases.boundaries.image_backend_gateway import ImageBackendGateway
 from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.capabilities import viggle_turbo_capabilities
-from studio.l3_interface_adapters.gateways.image.shared.viggle_schedule import viggle_schedule
 from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 
 # Where the adapter comes from, in the README's words. The message names the whole
@@ -26,10 +25,7 @@ class ViggleTurboBackendGateway(ImageBackendGateway):
     package holds no model code: the composition root builds them and hands them
     in. They do not both fit on a 64 GB machine, so each run frees the other.
 
-    The generate half samples the turbo schedule through an argument its command
-    takes. The edit half cannot: mflux's edit call is given no way to choose a
-    scheduler, so that call runs inside `viggle_schedule`, which supplies it for
-    the length of the call.
+    Both engines receive the turbo schedule when they are built.
     """
 
     def __init__(self, generator, edit, badge: str, lora_path: str, loras: LoraFiles | None = None):
@@ -59,8 +55,7 @@ class ViggleTurboBackendGateway(ImageBackendGateway):
     def run(self, job: ImageJob, on_step, should_stop):
         if job.mode == "edit":
             self._generator.release()
-            with viggle_schedule():
-                return self._edit.run(job, on_step, should_stop)
+            return self._edit.run(job, on_step, should_stop)
         self._edit.release()
         return self._generator.run(job, on_step, should_stop)
 

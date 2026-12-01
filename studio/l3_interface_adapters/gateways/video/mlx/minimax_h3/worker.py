@@ -9,7 +9,7 @@
 #   "annotated-types==0.8.0",
 #   "anyio==4.15.1",
 #   "attrs==26.1.0",
-#   "certifi==2026.7.22",
+#   "certifi==2026.10.18",
 #   "cffi==2.1.1",
 #   "charset-normalizer==3.5.2",
 #   "click==8.5.0",
@@ -17,7 +17,7 @@
 #   "datasets==5.1.0",
 #   "dill==0.4.1",
 #   "fastapi==0.143.1",
-#   "filelock==4.2.0",
+#   "filelock==4.2.1",
 #   "frozenlist==1.8.0",
 #   "fsspec==2026.7.0",
 #   "h11==0.16.0",
@@ -40,10 +40,10 @@
 #   "multiprocess==0.70.19",
 #   "numpy==2.4.6",
 #   "opencv-python==5.0.0.93",
-#   "opentelemetry-api==1.45.1",
+#   "opentelemetry-api==1.45.2",
 #   "packaging==26.3",
 #   "pandas==3.0.6",
-#   "pillow==12.3.0",
+#   "pillow==13.0.0",
 #   "propcache==0.5.4",
 #   "pyarrow==26.0.0",
 #   "pycparser==3.11",
@@ -89,7 +89,8 @@ A LoRA is a file on disk, which the engine reads itself. The engine only prints 
 when it cannot apply all of one, and that text goes nowhere, so this adapter reads the
 engine's own count instead and stops the run before the denoise.
 
-A request with `flash` runs the Flash pack: `flash.py` changes the loaded engine for it.
+A request with `flash` runs a Flash pack: `flash.py` changes the loaded engine for it. A Flash
+request with pictures runs the picture pack.
 """
 
 import base64
@@ -158,7 +159,12 @@ def render(engine, models, request, emit):
     for index, encoded in enumerate(request.get("pictures", ())):
         path = str(MEMORY / f"picture-{index}.png")
         with Image.open(io.BytesIO(base64.b64decode(encoded))) as image:
-            stills[path] = image.convert("RGB")
+            # Put a cutout on white, the plain ground of a product shot. A bare conversion to
+            # RGB shows the colours that the file keeps under its transparent pixels.
+            image = image.convert("RGBA")
+            ground = Image.new("RGB", image.size, "white")
+            ground.paste(image, mask=image.getchannel("A"))
+            stills[path] = ground
         flags += ["--reference", path]
     if request.get("pictures"):
         flags += ["--reference-size", str(request["picture_size"])]
@@ -171,7 +177,8 @@ def render(engine, models, request, emit):
     forwards = request.get("forwards", BASE_FORWARDS)
     pack = "h3-dit-q8"
     if request.get("flash"):
-        pack = "h3-flash-dit-q8"
+        # Flash has one transformer for pictures and one for every other clip.
+        pack = "h3-flash-ref-dit-q8" if request.get("pictures") else "h3-flash-dit-q8"
         flags += load_module(Path(__file__).with_name("flash.py"), "_open_imagine_h3_flash").install(engine)
 
     held = set(stills) | ({TRACK} if track is not None else set())
