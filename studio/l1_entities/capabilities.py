@@ -12,6 +12,7 @@ from studio.l1_entities.errors import InvalidJob, UnsupportedMode
 from studio.l1_entities.estimate_stages import Stage, check_parts
 from studio.l1_entities.image_job import OptionValue
 from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras
+from studio.l1_entities.reference import IMAGE, ReferenceKind, ReferenceStrength
 from studio.l1_entities.template_translation import TemplateTranslation
 
 
@@ -167,7 +168,19 @@ class ModeSpec:
 
     max_loras: int = 0
 
+    references: tuple[ReferenceKind, ...] = ()
+    """The reference contract this mode exposes to the API and the page. A backend may
+    declare it, or the two counts above derive one image kind."""
+
     def __post_init__(self) -> None:
+        if self.references:
+            image = next((kind for kind in self.references if kind.kind == IMAGE), None)
+            if image is None:
+                raise ValueError(f"mode {self.id!r} declares no image reference kind")
+            object.__setattr__(self, "min_references", image.minimum)
+            object.__setattr__(self, "max_references", image.maximum)
+        elif self.max_references:
+            object.__setattr__(self, "references", (self._image_reference(),))
         check_offer(self.loras, self.max_loras, f"mode {self.id!r}")
         # The mask is one more reference, so a mode that offers the tool has to be
         # able to carry the picture and the mask. Without this check the page would
@@ -177,6 +190,18 @@ class ModeSpec:
                 f"mode {self.id!r} declares region_marking, so max_references must leave room for the "
                 f"mask: {self.max_references} is not more than {self.min_references}"
             )
+
+    def _image_reference(self) -> ReferenceKind:
+        strength = next((param for param in self.params if param.id == "strength"), None)
+        spec = None
+        if strength is not None and strength.minimum is not None and strength.maximum is not None:
+            spec = ReferenceStrength(
+                minimum=float(strength.minimum),
+                maximum=float(strength.maximum),
+                default=float(strength.default),
+                step=float(strength.step or 0.05),
+            )
+        return ReferenceKind(IMAGE, self.min_references, self.max_references, strength=spec)
 
     def parse_options(self, raw: Mapping[str, str]) -> dict[str, OptionValue]:
         """The mode's settings from a form. Fields the mode does not declare are ignored."""

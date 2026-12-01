@@ -3,6 +3,7 @@ from dataclasses import asdict, replace
 import pytest
 
 from studio.l1_entities.errors import UnsupportedMode
+from studio.l1_entities.reference import AUDIO, CLIP, KEYFRAME, PICTURE, ReferenceKind, ReferenceStrength
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode, VideoShape
 from tests.support.fakes import fake_video_capabilities
 
@@ -110,3 +111,51 @@ def test_a_video_model_checks_lora_picks_against_its_offer():
     assert offered.loras_with_audio is False
     with pytest.raises(ValueError, match="video model 'demo' offers LoRAs"):
         replace(capabilities(), loras=(Lora("warm", "Warm"),))
+
+
+def test_a_mode_exposes_the_reference_contract_it_derives():
+    caps = replace(
+        capabilities(),
+        modes=(
+            VideoMode(
+                "generate",
+                "Generate",
+                max_references=2,
+                max_pictures=9,
+                accepts_audio=True,
+                keyframes_at_ends=True,
+                reference_audio=True,
+            ),
+        ),
+    )
+
+    references = caps.mode("generate").references
+
+    assert [(kind.kind, kind.minimum, kind.maximum, kind.positions) for kind in references] == [
+        (KEYFRAME, 0, 2, (0, -1)),
+        (PICTURE, 0, 9, None),
+        (AUDIO, 0, 1, None),
+    ]
+    assert references[0].strength == ReferenceStrength(0.05, 1.0, 1.0, 0.05)
+    assert references[2].requires == (PICTURE,)
+
+
+def test_a_mode_with_a_clip_exposes_the_clip_kind():
+    caps = replace(capabilities(), modes=(VideoMode("edit", "Edit", needs_clip=True),))
+
+    assert [(kind.kind, kind.minimum, kind.maximum) for kind in caps.mode("edit").references] == [(CLIP, 1, 1)]
+
+
+def test_a_declared_video_contract_fills_the_fields_the_page_and_controller_read():
+    mode = VideoMode(
+        "generate",
+        "Generate",
+        references=(
+            ReferenceKind(KEYFRAME, 1, 2, positions=(0, -1)),
+            ReferenceKind(PICTURE, 0, 9),
+        ),
+    )
+
+    built = replace(capabilities(), modes=(mode,)).mode("generate")
+
+    assert (built.min_references, built.max_references, built.max_pictures, built.keyframes_at_ends) == (1, 2, 9, True)
