@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from PIL import Image, UnidentifiedImageError
 
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
+from studio.l1_entities.reference import AUDIO, CLIP, IMAGE, KEYFRAME, PICTURE
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
@@ -97,13 +98,14 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         raise InvalidJob(f"This effect renders {adapter.num_frames} frames.")
     frame_rate = _frame_rate(payload.get("frame_rate"), capabilities)
     seed = _seed(payload.get("seed"), capabilities)
-    references = _references(payload.get("references", []), num_frames, capabilities)
+    keyframes, picture_entries = _split_references(payload.get("references", []))
+    references = _references(keyframes, num_frames, capabilities)
     if adapter is not None and not adapter.min_references <= len(references) <= adapter.max_references:
         raise InvalidJob(
             f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
         )
-    _check_frames(references, adapter)
-    pictures = _pictures(payload.get("pictures", []), mode)
+    _check_frames(references, num_frames, mode, adapter)
+    pictures = _pictures(_merged_pictures(payload, picture_entries), mode)
     audio = _audio(payload.get("audio"), mode, capabilities)
     _check_mix(mode, len(references), len(pictures), audio is not None)
     loras = capabilities.parse_loras(payload.get("loras"))
@@ -149,7 +151,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     frame_rate = _frame_rate(payload.get("frame_rate"), capabilities)
     if payload.get("seed") not in (None, ""):
         _seed(payload.get("seed"), capabilities)
-    references = _reference_count(payload, num_frames, capabilities, adapter)
+    references = _reference_count(payload, num_frames, mode, capabilities, adapter)
     if adapter is not None and not adapter.min_references <= references <= adapter.max_references:
         raise InvalidJob(
             f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
@@ -180,15 +182,20 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
 
 
 def _reference_count(
-    payload: Mapping, num_frames: int, capabilities: VideoCapabilities, adapter: VideoAdapter | None
+    payload: Mapping,
+    num_frames: int,
+    mode: VideoMode,
+    capabilities: VideoCapabilities,
+    adapter: VideoAdapter | None,
 ) -> int:
     """The images that the clip carries: the images themselves, checked as a run checks them,
     or `reference_count` in their place."""
+    keyframes, _ = _split_references(payload.get("references", []))
     if "reference_count" not in payload:
-        references = _references(payload.get("references", []), num_frames, capabilities)
-        _check_frames(references, adapter)
+        references = _references(keyframes, num_frames, capabilities)
+        _check_frames(references, num_frames, mode, adapter)
         return len(references)
-    if payload.get("references"):
+    if keyframes:
         raise InvalidJob("Send references or reference_count, not both.")
     count = payload["reference_count"]
     if type(count) is not int or not 0 <= count <= capabilities.max_references:
@@ -198,9 +205,11 @@ def _reference_count(
 
 def _picture_count(payload: Mapping, mode: VideoMode) -> int:
     """The pictures that the clip carries: the pictures themselves, or `picture_count` in their place."""
+    _, picture_entries = _split_references(payload.get("references", []))
+    merged = _merged_pictures(payload, picture_entries)
     if "picture_count" not in payload:
-        return len(_pictures(payload.get("pictures", []), mode))
-    if payload.get("pictures"):
+        return len(_pictures(merged, mode))
+    if merged:
         raise InvalidJob("Send pictures or picture_count, not both.")
     count = payload["picture_count"]
     if type(count) is not int or not 0 <= count <= mode.max_pictures:
@@ -220,8 +229,22 @@ def _check_mix(mode: VideoMode, keyframes: int, pictures: int, audio: bool) -> N
         raise InvalidJob("This video model needs a picture with an audio track. Add a picture of who or what to show.")
 
 
-def _check_frames(references: tuple[VideoReference, ...], adapter: VideoAdapter | None) -> None:
-    """An effect that reads its look image at one frame refuses the image at any other."""
+def _check_frames(
+    references: tuple[VideoReference, ...],
+    num_frames: int,
+    mode: VideoMode,
+    adapter: VideoAdapter | None,
+) -> None:
+    """The mode's placement first, because it applies to every reference, then the
+    effect's own single frame."""
+    if mode.keyframes_at_ends:
+        last = num_frames - 1
+        for reference in references:
+            if reference.frame_index not in (0, last):
+                raise InvalidJob(
+                    f"This video model places a still only on the first or the last frame. "
+                    f"Move the still at frame {reference.frame_index} to frame 0 or {last}."
+                )
     if (
         adapter is not None
         and adapter.reference_frame_index is not None
@@ -519,17 +542,46 @@ def _seed(value, capabilities: VideoCapabilities) -> int | None:
     return value
 
 
-def _references(values, num_frames: int, capabilities: VideoCapabilities) -> tuple[VideoReference, ...]:
+def _merged_pictures(payload: Mapping, picture_entries: list) -> list:
+    """The pictures from both doors: the `pictures` field, and the unified array's picture
+    kinds. A `pictures` value that is not a list is named here, before it is expanded."""
+    top = payload.get("pictures")
+    if top is None:
+        return list(picture_entries)
+    if not isinstance(top, list):
+        raise InvalidJob("pictures must be a list")
+    return [*top, *picture_entries]
+
+
+def _split_references(values) -> tuple[list, list]:
+    """The unified references array, split into keyframes and pictures.
+
+    A kind with its own field is named here, so a caller who puts an audio track or a clip
+    in the array learns where it goes instead of seeing it read as a keyframe.
+    """
     if not isinstance(values, list):
         raise InvalidJob("references must be a list")
+    keyframes, pictures = [], []
+    for value in values:
+        kind = value.get("kind") if isinstance(value, Mapping) else None
+        if kind in (None, KEYFRAME):
+            keyframes.append(value)
+        elif kind == PICTURE:
+            pictures.append(value)
+        elif kind in (IMAGE, CLIP, AUDIO):
+            raise InvalidJob(f"A {kind} reference travels in its own field, not in references.")
+        else:
+            raise InvalidJob(f"references kind must be keyframe or picture, not {kind!r}.")
+    return keyframes, pictures
+
+
+def _references(values, num_frames: int, capabilities: VideoCapabilities) -> tuple[VideoReference, ...]:
     if len(values) > capabilities.max_references:
         raise InvalidJob(f"A video can use at most {capabilities.max_references} image references")
     return tuple(_reference(value, num_frames, capabilities) for value in values)
 
 
 def _pictures(values, mode: VideoMode) -> tuple[VideoPicture, ...]:
-    if not isinstance(values, list):
-        raise InvalidJob("pictures must be a list")
     if len(values) > mode.max_pictures:
         if not mode.max_pictures:
             raise InvalidJob("This video model takes no pictures. Use keyframes instead.")

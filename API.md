@@ -183,7 +183,7 @@ Keep the canonical `template` name, `template_values` keys, and choice values fr
 when requesting another language. Engine control tags remain unchanged.
 Video templates declare `min_references` when they require reference images.
 
-An image edit accepts `references` as base64 strings or objects with `png_base64`.
+An image edit accepts `references` as base64 strings or objects with `png_base64` or `image`.
 Data URLs also work. With `each_reference: true`, `per_reference_prompts` accepts one instruction per reference.
 The master prompt leads each instruction. Looks come last.
 API `count` names the total output count. Repeat reference instructions in order when that count exceeds the reference count.
@@ -191,6 +191,10 @@ A region edit appends the prepared mask as the final reference and sets `mask: t
 Use the same numbered-image references in the prompt that the model capabilities support.
 
 A video accepts image keyframes, pictures, an audio track, or an effect clip as declared by its mode.
+Every mode publishes a `references` list in its capability record: each kind, its count, its allowed frames and its strength range.
+A request may send both visual kinds in one array:
+`references: [{"kind":"keyframe","name":"first.png","image":"<base64>","frame_index":0,"strength":1},{"kind":"picture","name":"cast.png","image":"<base64>"}]`.
+The older `pictures` field and a keyframe without `kind` still work. The audio track and the effect clip keep their own fields.
 Keyframes use `references: [{"name":"first.png","image":"<base64>","frame_index":0,"strength":1}]`.
 Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture shows who or what is in the clip, on no frame of its own.
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
@@ -213,7 +217,7 @@ Visible tabs poll every five seconds while idle and every 350 milliseconds durin
 Hidden tabs stop shared polling and refresh immediately when visible.
 The server continues running jobs after a tab becomes hidden.
 Tabs show API operations, matching cancellation, failures, and completed results.
-An API rewrite appears separately until you choose Use prompt, so it does not replace an unfinished draft.
+An API rewrite fills a prompt box that is empty and on screen. Otherwise it appears separately until you choose Use prompt, so it does not replace an unfinished draft.
 Model selection also reaches other tabs without replacing their prompt text.
 
 Browser results enter tabs within the same browser library. API results are available across libraries.
@@ -663,6 +667,7 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 
 The figure counts Fast mode at the default speed and adds `Fast mode speedup` to `excludes`.
 No run measured the time that Fast mode saves.
+A model with no measured cost for a picture leaves the pictures out of the figure and adds `Pictures` to `excludes`. MiniMax H3 on MLX is one.
 The constants are in the `estimate` field of each video model's capabilities.
 
 A voice or music figure is the figure that the voice or music form shows beside its run button.

@@ -16,7 +16,7 @@ The built-in integration drives Phosphene's staged runner at commit
 - Up to nine pictures of who or what to show, on no frame, beside the keyframes. The engine
   numbers the keyframes first, so with one keyframe the first picture is `<Picture 2>`, and the
   page's tray shows each label. Each picture is encoded at 512 pixels on its short edge and must be
-  within 4:1. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
+  within 4:1. A cutout goes on white. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
   text; at the engine's default of 2048 they took 599 s and carried one picture's backdrop into
   the scene. Two were run. Flash takes no picture.
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
@@ -385,6 +385,10 @@ it takes these lengths:
 A 175 frame clip at 1280 x 704 with any still, and any clip longer than 175 frames, has no
 estimate, so the gate refuses it too. Neither measured run recorded its stills or its track.
 The estimate for stills and a track comes from the engine's row layout, not from a run.
+A picture counts as 2,048 rows: the 1,024 rows that one at 4:1 adds at 512, once from the VAE and
+once as vision tokens in the text. The gate does not read the image's size. At 512 x 288 and 73
+frames, a run with one square picture at 1024 saw free memory fall by 30 GiB, and a run with two
+fell by 29 GiB. Both are under that clip's 35.6 GiB.
 
 CPU tests verify frame counts, stereo audio, memory transport, the in-memory keyframes and track,
 the M4A index move, private diagnostic suppression and cancellation.

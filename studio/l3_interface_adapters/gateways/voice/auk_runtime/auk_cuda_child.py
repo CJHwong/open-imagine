@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run
 # /// script
-# requires-python = ">=3.10,<3.13"
+# requires-python = ">=3.11,<3.13"
 # dependencies = [
 #     # the PyTorch build this machine runs; upstream pins torch>=2.7,<2.8
 #     "torch==2.7.1",

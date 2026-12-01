@@ -23,6 +23,7 @@ GUIDED_STEPS = (30, 3)
 EDIT_STEPS = 8
 REFINE_STEPS = 3
 FAST_MODE = "Fast mode speedup"
+PICTURES = "Pictures"
 PROMPT_PASS = "prompt pass"
 
 
@@ -71,7 +72,8 @@ def estimate_clip(
     """The estimate of one clip. `adapter` is the effect of an Edit, and None for Generate.
 
     Fast mode uses `fast_forwards` when the model sets it. A model without that count keeps
-    the default speed, so the figure names the saving in its excludes.
+    the default speed, so the figure names the saving in its excludes. A model without
+    `picture_tokens` has no cost for a picture, so the figure names the pictures there too.
     """
     guided = adapter is None and (audio or (references > 0 and model is not None and model.guided_with_references))
     fast = model is not None and fast_mode and model.fast_forwards > 0
@@ -93,7 +95,8 @@ def estimate_clip(
         clip = max(setup, (model.edit[0] + model.edit[1] * count) * adapter.cost_factor)
     total = _tens(clip + loras * model.lora_seconds)
     fixed = min(_tens(setup), total)
-    excludes = model.excludes + ((FAST_MODE,) if fast_mode and not fast else ())
+    unmeasured = pictures and not model.picture_tokens
+    excludes = model.excludes + ((FAST_MODE,) if fast_mode and not fast else ()) + ((PICTURES,) if unmeasured else ())
     return ClipEstimate(
         "provisional",
         steps,

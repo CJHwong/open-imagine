@@ -56,7 +56,11 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     # is unmeasured at any size.
     if max(width, height) > H3_MEASURED_SIDE or frames > H3_MEASURED_FRAMES or (frames - 5) % 17:
         return None
-    rows = _h3_rows(width, height, frames, len(references)) + len(pictures) * PICTURE_ROWS
+    # A picture adds its rows twice: once from the VAE, and once as vision tokens in the text,
+    # one token for each 32 x 32 block. One square picture at 1024 measured 1,024 video rows and
+    # 1,072 text tokens. The gate reads no image, so it counts each picture at the most rows
+    # that its shape can take.
+    rows = _h3_rows(width, height, frames, len(references)) + len(pictures) * 2 * PICTURE_ROWS
     if rows > H3_LARGE_ROWS:
         return None
     # A straight line between the two runs stays above any need that grows linearly or

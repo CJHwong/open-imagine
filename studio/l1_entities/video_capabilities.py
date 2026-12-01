@@ -1,11 +1,12 @@
 """Static facts that the video form and controller need from a model."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from studio.l1_entities.capabilities import LookRow, Template
 from studio.l1_entities.errors import UnsupportedMode
 from studio.l1_entities.estimate_stages import Stage, check_parts
 from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras
+from studio.l1_entities.reference import AUDIO, CLIP, KEYFRAME, PICTURE, ReferenceKind, ReferenceStrength
 
 # The largest clip an edit takes. The request reader sizes its body cap from this number,
 # because a clip crosses as base64 inside JSON: a cap below the encoded size would refuse a
@@ -59,6 +60,10 @@ class VideoMode:
     """Whether an audio track is a reference like the pictures rather than a soundtrack. Such a
     track needs a picture beside it, the prompt names it as <Audio 1>, and it follows the
     pictures' rule for keyframes."""
+
+    references: tuple[ReferenceKind, ...] = ()
+    """The reference contract this mode exposes to the API and the page. Filled from the
+    fields above when a model does not declare it."""
 
 
 @dataclass(frozen=True)
@@ -259,6 +264,47 @@ class VideoCapabilities:
 
     def __post_init__(self) -> None:
         check_offer(self.loras, self.max_loras, f"video model {self.backend_id!r}")
+        object.__setattr__(self, "modes", tuple(self._with_references(mode) for mode in self.modes))
+
+    def _with_references(self, mode: VideoMode) -> VideoMode:
+        """The mode's reference contract, and the fields a client and the controller read
+        from it. A declared contract wins; otherwise the fields above derive one."""
+        if mode.references:
+            keyframe = next((kind for kind in mode.references if kind.kind == KEYFRAME), None)
+            picture = next((kind for kind in mode.references if kind.kind == PICTURE), None)
+            return replace(
+                mode,
+                min_references=keyframe.minimum if keyframe else 0,
+                max_references=keyframe.maximum if keyframe else 0,
+                max_pictures=picture.maximum if picture else 0,
+                keyframes_at_ends=bool(keyframe and keyframe.positions == (0, -1)),
+            )
+        return replace(mode, references=self._reference_kinds(mode))
+
+    def _reference_kinds(self, mode: VideoMode) -> tuple[ReferenceKind, ...]:
+        kinds = []
+        if mode.max_references:
+            kinds.append(
+                ReferenceKind(
+                    KEYFRAME,
+                    mode.min_references,
+                    mode.max_references,
+                    positions=(0, -1) if mode.keyframes_at_ends else None,
+                    strength=ReferenceStrength(
+                        self.min_reference_strength,
+                        self.max_reference_strength,
+                        self.default_reference_strength,
+                        self.reference_strength_step,
+                    ),
+                )
+            )
+        if mode.max_pictures:
+            kinds.append(ReferenceKind(PICTURE, 0, mode.max_pictures))
+        if mode.needs_clip:
+            kinds.append(ReferenceKind(CLIP, 1, 1))
+        if mode.accepts_audio:
+            kinds.append(ReferenceKind(AUDIO, 0, 1, requires=(PICTURE,) if mode.reference_audio else ()))
+        return tuple(kinds)
 
     def parse_loras(self, raw: object) -> tuple[LoraUse, ...]:
         """The LoRAs a request picks, checked against the ones this model offers."""
