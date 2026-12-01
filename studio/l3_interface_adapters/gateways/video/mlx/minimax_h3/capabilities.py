@@ -104,6 +104,19 @@ CAPABILITIES = VideoCapabilities(
 # LoRAs of base H3 by the user's decision on 2026-11-11, and no run tried either on its weights:
 # a LoRA trained on base H3 can fit the distilled weights badly. Fast mode stays off.
 FLASH_FORWARDS = 6
+# Flash has a second transformer for pictures, distilled from `ref2va` with one block fewer. On
+# 2026-12-01, on the M5 Pro with 64 GiB, through this gateway and worker, seed 42, 73 frames, one
+# picture at PICTURE_SIZE, one run at a time:
+#
+#   size        input                        picture pack   pack for text
+#   512 x 288   picture                          77 s           67 s
+#   768 x 448   picture, four scenes         134-151 s      135-146 s
+#   768 x 448   first frame and picture         151 s            -
+#
+# The picture pack kept the subject's clothes in all four scenes, and the pack for text changed
+# them in three. Every 768 x 448 run peaked at 28.1 to 28.6 GiB in the worker, and macOS free
+# memory fell by 26.4 to 27.8 GiB. More than one picture was not run.
+FLASH_PICTURE_MODE = GENERATE
 
 # Fitted to five text runs through the Studio API on 2026-11-11: M5 Pro 64 GiB, Q8, seed 42, six
 # steps, sound on, one run at a time. The seconds are the wall time of the request.
@@ -130,13 +143,15 @@ FLASH_ESTIMATE = VideoEstimate(
     forwards=FLASH_FORWARDS,
     # The fit holds the text run only. It has no term for the rows a keyframe adds, and it
     # adds no LoRA time, because no run measured either. The shared video estimate names the
-    # two every figure lacks, so this one names them too.
-    excludes=("weight download", "queue wait", "keyframe rows", "LoRA time"),
+    # two every figure lacks, so this one names them too. A picture has no term either. The four
+    # 768 x 448 runs with one picture took 134 to 151 s against 140 s for this fit, and the
+    # 512 x 288 run took 77 s against 60 s.
+    excludes=("weight download", "queue wait", "keyframe rows", "picture rows", "LoRA time"),
 )
 
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
-    # No run gave the distilled weights a picture.
+    # The record of a folder without the picture pack. `flash_capabilities` gives the other one.
     modes=(replace(GENERATE, max_pictures=0, pictures_with_keyframes=False),),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",
@@ -158,7 +173,16 @@ class Variant:
     pack: str
     forwards: int
     flash: bool = False
+    picture_pack: str | None = None
+    """The transformer of a clip with pictures, when it is not `pack`."""
+
+
+def flash_capabilities(pictures: bool) -> VideoCapabilities:
+    """The Flash record: with pictures when the model folder holds the picture pack."""
+    return replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE,)) if pictures else FLASH_CAPABILITIES
 
 
 BASE = Variant(CAPABILITIES, "H3", "h3-dit-q8", BASE_FORWARDS)
-FLASH = Variant(FLASH_CAPABILITIES, "H3 Flash", "h3-flash-dit-q8", FLASH_FORWARDS, flash=True)
+FLASH = Variant(
+    FLASH_CAPABILITIES, "H3 Flash", "h3-flash-dit-q8", FLASH_FORWARDS, flash=True, picture_pack="h3-flash-ref-dit-q8"
+)

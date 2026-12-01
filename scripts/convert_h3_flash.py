@@ -6,7 +6,7 @@ Hadamard rotation of the input (`qweight` / `wscale`). This script makes each on
 to the engine names, and quantizes it with the recipe that `load_dit` replays (8 bit, group 64).
 It holds one layer in memory at a time and computes on the CPU stream.
 
-    python -I convert_h3_flash.py --engine <engine dir> --src <fl2va_int8_convrot> --out <pack dir> \
+    python -I convert_h3_flash.py --engine <engine dir> --src <fl2va_int8_convrot or ref2va_int8_convrot> --out <pack dir> \
         [--base <pruned bf16 H3 file>]
 
 `--base` compares four layers of block 0 with the base model. A wrong rotation, a wrong QKV
@@ -255,7 +255,7 @@ def main() -> None:
                 "quantize_adaln": False,
                 "adaln_bits": None,
                 "writer": "convert_h3_flash",
-                "source": "hyperflow-h3-flash fl2va_int8_convrot",
+                "source": f"hyperflow-h3-flash {a.src.name}",
             },
             indent=1,
         )

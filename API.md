@@ -194,7 +194,7 @@ A video accepts image keyframes, pictures, an audio track, or an effect clip as 
 Keyframes use `references: [{"name":"first.png","image":"<base64>","frame_index":0,"strength":1}]`.
 Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture shows who or what is in the clip, on no frame of its own.
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
-Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures and no keyframe beside them.
+Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures and no keyframe beside them. HyperFlow H3 Flash on MLX takes pictures only when its optional picture pack is installed: it then reports `max_pictures: 9`, and `0` without the pack.
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
 An older form of that run still works: a track with keyframes and no pictures turns each keyframe into a picture.
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.

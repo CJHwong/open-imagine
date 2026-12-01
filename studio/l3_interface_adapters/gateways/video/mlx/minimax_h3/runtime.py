@@ -10,6 +10,10 @@ MAX_RESULT_BYTES = 128 * 1024 * 1024
 BASE_PACK = "h3-dit-q8"
 # The converted HyperFlow H3 Flash transformer. It shares every other file with the base model.
 FLASH_PACK = "h3-flash-dit-q8"
+# The Flash transformer for a clip with pictures. HyperFlow distilled `ref2va` on its own, so a
+# picture needs these weights: the pack above reads a picture, but it does not hold the subject.
+FLASH_PICTURE_PACK = "h3-flash-ref-dit-q8"
+FLASH_PACKS = (FLASH_PACK, FLASH_PICTURE_PACK)
 
 
 def model_files(root: Path, pack: str = BASE_PACK) -> tuple[Path, ...]:
@@ -17,7 +21,7 @@ def model_files(root: Path, pack: str = BASE_PACK) -> tuple[Path, ...]:
         root / pack / "model.safetensors.index.json",
         root / pack / "config.json",
         root / pack / "quant_config.json",
-        *((root / pack / "flash.json",) if pack == FLASH_PACK else ()),
+        *((root / pack / "flash.json",) if pack in FLASH_PACKS else ()),
         root / "ddalcu-q8" / "text_encoder.safetensors",
         root / "ddalcu-q8" / "video_vae.safetensors",
         root / "ddalcu-q8" / "audio_vae.safetensors",
@@ -40,7 +44,7 @@ def weights_ready(root: Path, pack: str = BASE_PACK) -> bool:
         shards = index.get("weight_map") if isinstance(index, dict) else None
         if not isinstance(shards, dict) or not shards:
             return False
-        if pack == FLASH_PACK:
+        if pack in FLASH_PACKS:
             flash = json.loads((folder / "flash.json").read_text())
             if not isinstance(flash, dict) or not {"hyperflow_gate", "dropped_blocks"} <= flash.keys():
                 return False

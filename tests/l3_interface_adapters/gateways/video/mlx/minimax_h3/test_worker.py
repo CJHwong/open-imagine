@@ -427,6 +427,34 @@ def test_worker_runs_the_flash_pack_on_the_changed_engine(fake_engine, tmp_path,
     assert seen == {"engine": fake_engine, "args": ("h3-flash-dit-q8", "7", "euler")}
 
 
+def test_worker_runs_a_flash_clip_with_pictures_on_the_picture_pack(fake_engine, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    seen = []
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--dit")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen.append(Path(args.dit).name)
+        fake_engine.save_mp4(None, np.zeros((5, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    media = worker.load_module
+    monkeypatch.setattr(
+        worker,
+        "load_module",
+        lambda path, name: SimpleNamespace(install=lambda engine: []) if "flash" in name else media(path, name),
+    )
+    pictures = [base64.b64encode(png(96, 32, [(255, 0, 0)])).decode()]
+
+    worker.render(fake_engine, tmp_path, request(forwards=6, flash=True, pictures=pictures, picture_size=512), print)
+    # Base H3 reads its pictures with the weights of every other clip.
+    worker.render(fake_engine, tmp_path, request(pictures=pictures, picture_size=512), print)
+
+    assert seen == ["h3-flash-ref-dit-q8", "h3-dit-q8"]
+
+
 def test_worker_runs_the_base_pack_without_the_flash_changes(fake_engine, tmp_path):
     seen = {}
 

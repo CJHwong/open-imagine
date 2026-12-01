@@ -89,7 +89,8 @@ A LoRA is a file on disk, which the engine reads itself. The engine only prints 
 when it cannot apply all of one, and that text goes nowhere, so this adapter reads the
 engine's own count instead and stops the run before the denoise.
 
-A request with `flash` runs the Flash pack: `flash.py` changes the loaded engine for it.
+A request with `flash` runs a Flash pack: `flash.py` changes the loaded engine for it. A Flash
+request with pictures runs the picture pack.
 """
 
 import base64
@@ -171,7 +172,8 @@ def render(engine, models, request, emit):
     forwards = request.get("forwards", BASE_FORWARDS)
     pack = "h3-dit-q8"
     if request.get("flash"):
-        pack = "h3-flash-dit-q8"
+        # Flash has one transformer for pictures and one for every other clip.
+        pack = "h3-flash-ref-dit-q8" if request.get("pictures") else "h3-flash-dit-q8"
         flags += load_module(Path(__file__).with_name("flash.py"), "_open_imagine_h3_flash").install(engine)
 
     held = set(stills) | ({TRACK} if track is not None else set())
