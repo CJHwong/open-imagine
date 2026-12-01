@@ -27,8 +27,8 @@ uv run studio
 Open **http://127.0.0.1:8765**. A model whose files are not on disk shows **Download** in place of Generate; press it once, or run `uv run studio --prepare`. The default Image model downloads about 32.5 GB;
 Video builds its engine on the first run and needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
 
-LTX-2.5 on CUDA supports Generate with text, keyframes, and optional generated sound.
-It refuses Edit, source audio, and Fast mode.
+LTX-2.5 on CUDA supports Generate with text, keyframes, an audio track, and optional generated sound.
+A track drives the mouth. With sound enabled, the clip encodes the track as AAC. It refuses Edit and Fast mode.
 
 MiniMax H3 on CUDA supports Generate with text, a first or last frame, or pictures with an audio track.
 It refuses Edit and LoRAs.

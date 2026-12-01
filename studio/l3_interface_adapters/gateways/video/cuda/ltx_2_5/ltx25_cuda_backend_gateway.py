@@ -14,11 +14,9 @@ from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.rewriter import Re
 
 
 def clip_payload(job: VideoJob) -> dict:
-    """One job as the child's JSON. The prompt and the sizes cross as values."""
+    """One job as the child's JSON. The prompt, the sizes and the track cross as values."""
     if job.edit is not None:
         raise InvalidJob("LTX-2.5 on CUDA does not support Edit.")
-    if job.audio is not None:
-        raise InvalidJob("LTX-2.5 on CUDA takes no audio track.")
     if job.fast_mode:
         raise InvalidJob("LTX-2.5 on CUDA does not support Fast mode.")
     if job.loras:
@@ -33,6 +31,8 @@ def clip_payload(job: VideoJob) -> dict:
         "enhance": bool(job.enhance),
         "include_audio": job.include_audio,
     }
+    if job.audio is not None:
+        payload["audio"] = base64.b64encode(job.audio.data).decode("ascii")
     if job.references:
         payload["references"] = [
             {

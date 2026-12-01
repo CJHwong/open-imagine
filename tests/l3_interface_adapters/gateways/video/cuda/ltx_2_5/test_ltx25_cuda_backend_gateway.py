@@ -129,7 +129,6 @@ def test_a_run_without_keyframes_sends_no_references():
     "overrides",
     [
         {"edit": VideoEdit("custom", 1.0, "", b"clip", "clip.mp4")},
-        {"audio": VideoAudio(b"audio", "track.wav")},
         {"fast_mode": True},
         {"loras": (LoraUse("unsupported", 1.0),)},
     ],
@@ -145,6 +144,13 @@ def test_unsupported_jobs_fail_before_the_child_starts(overrides):
 
 def test_a_silent_request_preserves_the_output_flag():
     assert clip_payload(job(include_audio=False))["include_audio"] is False
+
+
+def test_a_track_crosses_as_base64():
+    payload = clip_payload(job(audio=VideoAudio(b"wav-bytes", "track.wav")))
+
+    assert payload["audio"] == base64.b64encode(b"wav-bytes").decode()
+    assert payload["include_audio"] is True
 
 
 def test_a_prompt_the_enhancer_wrote_is_not_enhanced_again():
