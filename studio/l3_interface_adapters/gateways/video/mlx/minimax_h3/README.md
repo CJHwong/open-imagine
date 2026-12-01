@@ -16,7 +16,7 @@ The built-in integration drives Phosphene's staged runner at commit
 - Up to nine pictures of who or what to show, on no frame, beside the keyframes. The engine
   numbers the keyframes first, so with one keyframe the first picture is `<Picture 2>`, and the
   page's tray shows each label. Each picture is encoded at 512 pixels on its short edge and must be
-  within 4:1. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
+  within 4:1. A cutout goes on white. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
   text; at the engine's default of 2048 they took 599 s and carried one picture's backdrop into
   the scene. Two were run. Flash takes no picture.
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
