@@ -14,6 +14,9 @@ from studio.l1_entities.prompt_rewrite import PromptRewrite
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewriterGateway
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter import cache_line
+from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
+    qwen21_rewrite_models,
+)
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_text import (
     MAX_TOKENS,
     as_rewrite,
@@ -31,15 +34,11 @@ TEMPERATURE = 1.0
 TOP_P = 0.95
 TOP_K = 20
 
-# The two modes the cards serve, and the setting each one reads.
-MODEL_SETTINGS = {"generate": "rewrite_generate_model", "edit": "rewrite_edit_model"}
-
 
 def rewrite_models(config: ModelConfigurationGateway, backend_id: str) -> dict | None:
-    """One card per mode, or None when the section names neither."""
-    settings = config.backend(backend_id)
-    models = {mode: settings.get(key) for mode, key in MODEL_SETTINGS.items()}
-    return {mode: str(repo) for mode, repo in models.items()} if all(models.values()) else None
+    """One card per mode, or None when the section names neither. A converted local card
+    wins when the directory is there, the same rule the MLX path reads."""
+    return qwen21_rewrite_models(config, backend_id)
 
 
 class Qwen21CudaRewriter(PromptRewriterGateway):

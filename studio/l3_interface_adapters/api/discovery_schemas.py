@@ -158,6 +158,34 @@ def discovery_schemas() -> dict[str, Any]:
             },
             "description": "The constants behind a clip's time. POST /api/v1/videos/plan applies them to one clip; a client can apply them to every size and length at once.",
         },
+        "ReferenceStrength": {
+            "type": "object",
+            "properties": {
+                "minimum": number,
+                "maximum": number,
+                "default": number,
+                "step": number,
+            },
+            "description": "The range a reference's strength takes, and the value it opens on.",
+        },
+        "ReferenceKind": {
+            "type": "object",
+            "properties": {
+                "kind": {"enum": ["image", "keyframe", "picture", "clip", "audio"]},
+                "minimum": integer,
+                "maximum": integer,
+                "positions": {
+                    "oneOf": [{"type": "array", "items": integer}, {"type": "null"}],
+                    "description": "None for a kind that may sit anywhere. Otherwise frame indices, where -1 is the last frame: (0, -1) is the two ends and (0,) is the first frame.",
+                },
+                "strength": {
+                    "oneOf": [{"$ref": "#/components/schemas/ReferenceStrength"}, {"type": "null"}],
+                },
+                "label": string,
+                "requires": {"type": "array", "items": string},
+            },
+            "description": "One kind of reference a mode takes, with its count, its allowed positions and its strength range.",
+        },
         "ImageMode": {
             "type": "object",
             "properties": {
@@ -166,6 +194,11 @@ def discovery_schemas() -> dict[str, Any]:
                 "params": {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}},
                 "min_references": integer,
                 "max_references": integer,
+                "references": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/ReferenceKind"},
+                    "description": "The reference contract of this mode. The counts above mirror the image kind.",
+                },
                 "prompt_hint": string,
                 "prompt_required": string,
                 "looks": {"type": "array", "items": {"$ref": "#/components/schemas/LookRow"}},
@@ -205,6 +238,11 @@ def discovery_schemas() -> dict[str, Any]:
                 "looks": {"type": "array", "items": {"$ref": "#/components/schemas/LookRow"}},
                 "min_references": integer,
                 "max_references": integer,
+                "references": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/ReferenceKind"},
+                    "description": "The reference contract of this mode: keyframes, pictures, the clip, and the track. The flags below mirror it.",
+                },
                 "prompt_label": string,
                 "placeholder": string,
                 "run_label": string,

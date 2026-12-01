@@ -36,6 +36,24 @@ def test_the_models_come_from_the_two_settings_and_none_hides_the_toggle():
     assert rewriter.rewrite_models(Config({"rewrite_generate_model": "me/t2i"}), "qwen_image_2_1_turbo") is None
 
 
+def test_a_converted_rewriter_directory_replaces_the_repo_id(tmp_path):
+    """The CUDA path reads a converted card on disk, as the MLX path does."""
+    local = tmp_path / "pe-q4"
+    local.mkdir()
+    config = Config(
+        {
+            "rewrite_generate_model": "Qwen/PE-T2I",
+            "rewrite_edit_model": "Qwen/PE-I2I",
+            "rewrite_generate_local": str(local),
+        }
+    )
+
+    assert rewriter.rewrite_models(config, "qwen_image_2_1_turbo") == {
+        "generate": str(local),
+        "edit": "Qwen/PE-I2I",
+    }
+
+
 def test_the_rewrite_sends_the_instructions_the_nudge_and_the_sampling():
     child = Mock()
     child.request.return_value = {"text": '{"rewritten_prompt": "a pear, at golden hour"}'}
