@@ -143,10 +143,10 @@ FLASH_ESTIMATE = VideoEstimate(
     forwards=FLASH_FORWARDS,
     # The fit holds the text run only. It has no term for the rows a keyframe adds, and it
     # adds no LoRA time, because no run measured either. The shared video estimate names the
-    # two every figure lacks, so this one names them too. A picture has no term either. The four
-    # 768 x 448 runs with one picture took 134 to 151 s against 140 s for this fit, and the
-    # 512 x 288 run took 77 s against 60 s.
-    excludes=("weight download", "queue wait", "keyframe rows", "picture rows", "LoRA time"),
+    # two every figure lacks, so this one names them too. The plan adds Pictures to its
+    # exclusions when the clip uses them. The four 768 x 448 runs with one picture took
+    # 134 to 151 s against 140 s for this fit. The 512 x 288 run took 77 s against 60 s.
+    excludes=("weight download", "queue wait", "keyframe rows", "LoRA time"),
 )
 
 FLASH_CAPABILITIES = replace(

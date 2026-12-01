@@ -736,8 +736,10 @@ def test_the_flash_estimate_stays_near_the_runs_it_was_fitted_to(width, height, 
 
 def test_the_flash_estimate_names_the_time_it_does_not_hold():
     figure = estimate_clip(FLASH_CAPABILITIES.estimate, 768, 448, 124)
+    with_pictures = estimate_clip(FLASH_CAPABILITIES.estimate, 768, 448, 124, pictures=1)
 
-    assert figure.excludes == ("weight download", "queue wait", "keyframe rows", "picture rows", "LoRA time")
+    assert figure.excludes == ("weight download", "queue wait", "keyframe rows", "LoRA time")
+    assert with_pictures.excludes == (*figure.excludes, "Pictures")
 
 
 @pytest.mark.parametrize("text", ['{"hyperflow_gate":0.25}', "[]", "not json"])

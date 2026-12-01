@@ -667,7 +667,8 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 
 The figure counts Fast mode at the default speed and adds `Fast mode speedup` to `excludes`.
 No run measured the time that Fast mode saves.
-A model with no measured cost for a picture leaves the pictures out of the figure and adds `Pictures` to `excludes`. MiniMax H3 on MLX is one.
+If a video has pictures and the time estimate has no cost for them, the plan adds
+`Pictures` to `excludes`. This applies to HyperFlow H3 Flash on MLX.
 The constants are in the `estimate` field of each video model's capabilities.
 
 A voice or music figure is the figure that the voice or music form shows beside its run button.

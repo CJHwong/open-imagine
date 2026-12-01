@@ -1,6 +1,6 @@
 import pytest
 
-from studio.l1_entities.errors import InsufficientMemory
+from studio.l1_entities.errors import InsufficientMemory, ResourceEstimateUnavailable
 from studio.l3_interface_adapters.api.resource_admission import GIB
 from tests.support.memory_estimates import admission_for, estimate
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
@@ -52,6 +52,40 @@ def test_h3_names_no_figure_for_pictures_past_its_largest_run():
     # Six stay under it.
     assert h3(width=1280, height=704, num_frames=124, pictures=[{}] * 7) is None
     assert h3(width=1280, height=704, num_frames=124, pictures=[{}] * 6) is not None
+
+
+@pytest.mark.parametrize(
+    "media",
+    (
+        {"references": [{"frame_index": 0}], "pictures": [{}, {}]},
+        {"references": [{"kind": "keyframe", "frame_index": 0}, {"kind": "picture"}, {"kind": "picture"}]},
+        {"references": [{"frame_index": 0}, {"kind": "picture"}], "pictures": [{}]},
+    ),
+    ids=("legacy", "typed", "mixed"),
+)
+def test_h3_counts_one_keyframe_and_two_pictures_in_each_request_format(media):
+    rows = 53 * 576 + 2 * 2 * 1024
+    expected = 35.6 + (49.6 - 35.6) * (rows - 52 * 576) / (52 * 880 - 52 * 576)
+
+    assert h3(width=1024, height=576, num_frames=175, **media) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("backend", ("minimax_h3", "minimax_h3_flash"))
+@pytest.mark.parametrize(
+    "media",
+    (
+        {"pictures": [{}, {}, {}]},
+        {"references": [{"kind": "picture"}] * 3},
+        {"references": [{"kind": "picture"}] * 2, "pictures": [{}]},
+    ),
+    ids=("legacy", "typed", "mixed"),
+)
+def test_h3_admission_refuses_three_pictures_past_the_measured_limit(backend, media):
+    admission = admission_for(lambda: (64 * GIB, 64 * GIB))
+    request = {"kind": "video", "backend": backend, "width": 1280, "height": 704, "num_frames": 158, **media}
+
+    with pytest.raises(ResourceEstimateUnavailable):
+        admission(request)
 
 
 def test_h3_admission_refuses_its_largest_clip_on_an_idle_mac_and_takes_a_shorter_one():
