@@ -78,6 +78,14 @@ def test_stereo_song_and_metadata_roundtrip(server):
     assert server(f"/api/v1/operations/{owner}")[2]["status"] == "succeeded"
 
 
+def test_music_discovery_reports_an_empty_template_list(server):
+    active = server("/api/v1/music/capabilities")[2]
+    listed = server("/api/v1/music/backends/yue_2")[2]
+    studio = server("/api/v1/studio")[2]["music"]["capabilities"]
+
+    assert active["templates"] == listed["templates"] == studio["templates"] == []
+
+
 def test_music_batches_retain_each_song_and_generation_details(server):
     status, _, operation = server("/music/operations", {**PAYLOAD, "items": [{"seed": 1}, {"seed": 2}]})
     assert status == 202
