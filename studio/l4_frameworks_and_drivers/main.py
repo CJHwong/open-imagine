@@ -141,6 +141,7 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
     """
     services = ModelServices(SubprocessRunner().execute)
     configured = _configured(config)
+    available = available_engines()
     targets = [
         (
             provider.backend_id,
@@ -148,7 +149,7 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
             provider.rewriter(config, provider.backend_id, services=services) if provider.rewriter else None,
         )
         for provider in host_providers()
-        if provider.backend_id in configured
+        if provider.backend_id in configured and provider.engine in {"", *available}
     ]
     return PrepareModelsUseCase(model_readiness(config)).execute(targets, on_start)
 

@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 import urllib.error
@@ -12,6 +13,8 @@ import pytest
 
 from studio.l1_entities.errors import StudioError
 from studio.l1_entities.video_job import VideoJob
+from studio.l2_use_cases.model_services import ModelServices
+from studio.l3_interface_adapters.gateways.model_catalog.rewriters import build_rewriters as build_rewriters_of
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
 from studio.l4_frameworks_and_drivers.config import Config, ConfigError, load_config
@@ -20,6 +23,7 @@ from studio.l4_frameworks_and_drivers.main import (
     build_image_backends,
     build_rewriters,
     build_video_backends,
+    prepare_models,
 )
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
 from tests.support.fakes import FakeBackendGateway
@@ -164,6 +168,64 @@ def test_a_rewrite_quantize_mlx_cannot_load_is_named_at_start(tmp_path: Path, va
 def test_a_backend_with_no_rewriter_settings_gets_none(tmp_path: Path):
     config = settings(tmp_path, 'default_backend = "qwen_image_2_1"\n[qwen_image_2_1]\nquantize = 0\n')
     assert build_rewriters(config)["qwen_image_2_1"].modes() == ()
+
+
+def test_the_rewriter_is_the_provider_this_host_runs(tmp_path: Path):
+    """A model id can name both builds. The rewriter must be the one this host runs,
+    the same provider its backend uses, not the last entry of the full list. A CUDA
+    host took the MLX image rewriter and failed the first Rewrite with a missing
+    mlx_vlm."""
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        'visible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+        'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n',
+    )
+
+    rewriter = build_rewriters(config)["qwen_image_2_1_turbo"]
+
+    expected = ".cuda." if sys.platform == "linux" else ".qwen_runtime."
+    assert expected in type(rewriter).__module__
+
+
+def test_the_video_rewriter_is_the_provider_this_host_runs(tmp_path: Path):
+    """The same rule for video: a CUDA host must not take the MLX Gemma enhancer, and
+    a Mac must not take the CUDA child."""
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        'default_video_backend = "ltx_2_5"\nvisible_video_backends = ["ltx_2_5"]\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+        '[ltx_2_5]\nmodel_dir = "weights"\n',
+    )
+
+    rewriter = build_rewriters_of(
+        config, kind="video", names=("ltx_2_5",), services=ModelServices(Mock()), execute_process=Mock()
+    )["ltx_2_5"]
+
+    expected = ".cuda." if sys.platform == "linux" else ".gemma3."
+    assert expected in type(rewriter).__module__
+
+
+def test_a_backend_this_host_does_not_offer_gets_no_rewriter(tmp_path: Path):
+    """A name from the full list that this host cannot run offers no toggle, the way a
+    backend with no rewriter does."""
+    config = settings(tmp_path, 'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["mystery"]\n')
+
+    assert build_rewriters(config)["mystery"].modes() == ()
+
+
+def test_prepare_skips_a_model_this_host_cannot_run(tmp_path: Path, monkeypatch):
+    """A host with no engine prepares nothing, rather than trying a provider it cannot
+    load."""
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n',
+    )
+    monkeypatch.setattr("studio.l4_frameworks_and_drivers.main.available_engines", lambda: frozenset())
+
+    assert prepare_models(config) == []
 
 
 def test_an_unknown_backend_is_named(tmp_path: Path):
@@ -957,7 +1019,7 @@ def test_prepare_models_builds_and_frees_every_configured_model(monkeypatch):
             calls.append("rewriter")
 
     providers = [
-        SimpleNamespace(backend_id=name, create=create, rewriter=rewriter)
+        SimpleNamespace(backend_id=name, create=create, rewriter=rewriter, engine="")
         for name, rewriter in (("a", lambda config, name, services: Rewriter()), ("b", None), ("c", None))
     ]
     monkeypatch.setattr(main, "host_providers", lambda: providers)
