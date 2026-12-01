@@ -14,6 +14,7 @@ import pytest
 from studio.l1_entities.errors import StudioError
 from studio.l1_entities.video_job import VideoJob
 from studio.l2_use_cases.model_services import ModelServices
+from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.construction import PROVIDER as FLUX3_PROVIDER
 from studio.l3_interface_adapters.gateways.model_catalog.rewriters import build_rewriters as build_rewriters_of
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
@@ -501,7 +502,7 @@ def test_flux3_offers_the_loras_of_its_section(tmp_path: Path):
     text = 'default_backend = "flux_3_klein"\n[flux_3_klein]\nmodel_dir = "klein"\n' + LORA_TABLE.format(
         id="flux_3_klein", modes='modes = ["edit"]\n'
     )
-    backend = build_image_backends(settings(tmp_path, text))["flux_3_klein"]
+    backend = FLUX3_PROVIDER.create(settings(tmp_path, text), execute_process=Mock())
 
     record = backend.capabilities()
     assert [lora.id for lora in record.mode("edit").loras] == ["example_warm"]
