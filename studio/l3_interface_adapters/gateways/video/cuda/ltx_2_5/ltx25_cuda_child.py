@@ -272,10 +272,19 @@ def waveform_to_mel(pipe, waveform):
     config = pipe.audio_vae.config
     device = pipe.audio_vae.device
     rate = int(config.sample_rate)
+    fft_size = int(config.get("n_fft", 1024) or 1024)
+    # Reflection padding must be shorter than the decoded track on each side.
+    minimum_samples = fft_size // 2 + 1
+    if waveform.shape[-1] < minimum_samples:
+        duration_ms = minimum_samples * 1000 / rate
+        raise ValueError(
+            f"LTX-2.5 on CUDA needs at least {minimum_samples} audio samples at {rate} Hz "
+            f"after resampling (about {duration_ms:.1f} ms). Use a longer track."
+        )
     transform = torchaudio.transforms.MelSpectrogram(
         sample_rate=rate,
-        n_fft=int(config.get("n_fft", 1024) or 1024),
-        win_length=int(config.get("n_fft", 1024) or 1024),
+        n_fft=fft_size,
+        win_length=fft_size,
         hop_length=int(config.mel_hop_length),
         f_min=0.0,
         f_max=rate / 2.0,

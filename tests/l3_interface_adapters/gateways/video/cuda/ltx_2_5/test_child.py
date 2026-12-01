@@ -504,7 +504,26 @@ def test_decode_track_refuses_a_source_with_no_sound(monkeypatch):
         child.decode_track(base64.b64encode(b"wav").decode(), 16000, 6000)
 
 
-def test_waveform_to_mel_uses_the_audio_vaes_settings(monkeypatch):
+@pytest.mark.parametrize("samples", [320, 512])
+def test_waveform_to_mel_rejects_short_tracks_before_reflection_padding(monkeypatch, samples):
+    class Config(dict):
+        __getattr__ = dict.__getitem__
+
+    transform = Mock(side_effect=RuntimeError("Reflection padding exceeds the track length"))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(hann_window="hann"))
+    monkeypatch.setitem(
+        sys.modules, "torchaudio", SimpleNamespace(transforms=SimpleNamespace(MelSpectrogram=transform))
+    )
+    config = Config(sample_rate=16000, mel_hop_length=160, mel_bins=64)
+    pipe = SimpleNamespace(audio_vae=SimpleNamespace(config=config, device="cpu"))
+
+    with pytest.raises(ValueError, match=r"LTX-2\.5 on CUDA needs at least 513 audio samples at 16000 Hz"):
+        child.waveform_to_mel(pipe, np.zeros((2, samples), dtype=np.float32))
+
+    transform.assert_not_called()
+
+
+def test_waveform_to_mel_uses_the_audio_vaes_settings_at_the_minimum_length(monkeypatch):
     captured = {}
     result = type("Mel", (), {"permute": lambda self, *order: self, "contiguous": lambda self: "log-mel"})()
 
@@ -543,7 +562,7 @@ def test_waveform_to_mel_uses_the_audio_vaes_settings(monkeypatch):
     config = Config(sample_rate=16000, mel_hop_length=160, mel_bins=64)
     pipe = SimpleNamespace(audio_vae=SimpleNamespace(config=config, device="cuda"))
 
-    assert child.waveform_to_mel(pipe, np.zeros((2, 10), dtype=np.float32)) == "log-mel"
+    assert child.waveform_to_mel(pipe, np.zeros((2, 513), dtype=np.float32)) == "log-mel"
     assert (captured["sample_rate"], captured["n_fft"], captured["hop_length"]) == (16000, 1024, 160)
     assert (captured["n_mels"], captured["f_max"], captured["device"], captured["signal_device"]) == (
         64,

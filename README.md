@@ -28,7 +28,7 @@ Open **http://127.0.0.1:8765**. A model whose files are not on disk shows **Down
 Video builds its engine on the first run and needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
 
 LTX-2.5 on CUDA supports Generate with text, keyframes, an audio track, and optional generated sound.
-A track drives the mouth and the clip keeps that track in its output. It refuses Edit and Fast mode.
+A track drives the mouth. With sound enabled, the clip encodes the track as AAC. It refuses Edit and Fast mode.
 
 MiniMax H3 on CUDA supports Generate with text, a first or last frame, or pictures with an audio track.
 It refuses Edit and LoRAs.
