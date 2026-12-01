@@ -159,7 +159,12 @@ def render(engine, models, request, emit):
     for index, encoded in enumerate(request.get("pictures", ())):
         path = str(MEMORY / f"picture-{index}.png")
         with Image.open(io.BytesIO(base64.b64decode(encoded))) as image:
-            stills[path] = image.convert("RGB")
+            # Put a cutout on white, the plain ground of a product shot. A bare conversion to
+            # RGB shows the colours that the file keeps under its transparent pixels.
+            image = image.convert("RGBA")
+            ground = Image.new("RGB", image.size, "white")
+            ground.paste(image, mask=image.getchannel("A"))
+            stills[path] = ground
         flags += ["--reference", path]
     if request.get("pictures"):
         flags += ["--reference-size", str(request["picture_size"])]

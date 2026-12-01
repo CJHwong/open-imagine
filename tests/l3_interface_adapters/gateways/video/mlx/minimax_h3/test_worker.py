@@ -497,3 +497,31 @@ def test_worker_hands_each_picture_to_the_engine_from_memory_at_its_own_shape(fa
 
     assert seen == {"sizes": [(96, 32), (16, 48)], "size": "512"}
     assert not list(tmp_path.iterdir())
+
+
+def test_worker_puts_a_transparent_picture_on_white(fake_engine, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    blue = (0, 0, 255)
+    seen = []
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--reference", action="append")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen.extend(Image.open(path) for path in args.reference)
+        fake_engine.save_mp4(None, np.zeros((5, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    # A cutout: blue at the bottom, and blue under full transparency at the top.
+    cutout = Image.new("RGBA", (40, 160), (*blue, 255))
+    cutout.paste((*blue, 0), (0, 0, 40, 80))
+    data = io.BytesIO()
+    cutout.save(data, "PNG")
+    pictures = [base64.b64encode(data.getvalue()).decode()]
+
+    worker.render(fake_engine, tmp_path, request(pictures=pictures, picture_size=512), lambda _: None)
+
+    (picture,) = seen
+    assert (picture.size, picture.mode) == ((40, 160), "RGB")
+    assert (picture.getpixel((0, 0)), picture.getpixel((0, 159))) == ((255, 255, 255), blue)

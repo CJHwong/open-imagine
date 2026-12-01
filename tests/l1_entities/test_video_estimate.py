@@ -10,7 +10,7 @@ import pytest
 
 from studio.l1_entities.estimate_stages import Stage
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoEstimate
-from studio.l1_entities.video_estimate import FAST_MODE, estimate_clip, run_seconds, tokens
+from studio.l1_entities.video_estimate import FAST_MODE, PICTURES, estimate_clip, run_seconds, tokens
 
 # The fit gives 10 s for any clip, which the runner scales to 30 s. The loads and the prompt
 # pass add 60 s, and 20 s of that is the prompt pass.
@@ -118,6 +118,24 @@ def test_fast_mode_is_counted_at_the_default_speed_and_says_so():
 
     assert estimate.total_seconds == 90.0
     assert estimate.excludes == ("weight download", FAST_MODE)
+
+
+def test_pictures_without_a_measured_cost_are_not_in_the_figure_and_it_says_so():
+    estimate = estimate_clip(FLAT, 960, 544, 121, pictures=2)
+
+    assert estimate.total_seconds == estimate_clip(FLAT, 960, 544, 121).total_seconds
+    assert estimate.excludes == ("weight download", PICTURES)
+    assert PICTURES not in estimate_clip(FLAT, 960, 544, 121).excludes
+
+
+def test_pictures_with_a_measured_cost_are_in_the_figure_and_leave_the_excludes():
+    model = replace(FLAT, stage_2=(1.0, 0.0), picture_tokens=3.78)
+
+    estimate = estimate_clip(model, 960, 544, 121, pictures=2)
+
+    assert estimate.excludes == ("weight download",)
+    bare = estimate_clip(model, 960, 544, 121).total_seconds
+    assert estimate.total_seconds is not None and bare is not None and estimate.total_seconds > bare
 
 
 def test_fast_forwards_counts_the_fast_steps_and_drops_the_exclude():

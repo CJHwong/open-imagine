@@ -2,6 +2,7 @@ import pytest
 
 from studio.l1_entities.capabilities import Capabilities, Choice, ModeSpec, ParamSpec
 from studio.l1_entities.errors import InvalidJob, UnsupportedMode
+from studio.l1_entities.reference import IMAGE, ReferenceKind, ReferenceStrength
 
 STEPS = ParamSpec(id="steps", kind="number", default=40, minimum=1, maximum=100, integer=True)
 GUIDANCE = ParamSpec(id="guidance", kind="number", default=1.0, minimum=0)
@@ -104,3 +105,29 @@ def test_a_mode_checks_its_lora_picks_against_its_own_offer():
     assert mode.parse_loras('[{"id": "warm", "strength": 0.5}]') == (LoraUse("warm", 0.5),)
     with pytest.raises(ValueError, match="max_loras must be at least 1"):
         ModeSpec(id="edit", label="Edit", params=(), loras=(Lora("warm", "Warm"),))
+
+
+STRENGTH = ParamSpec(id="strength", kind="number", default=0.4, minimum=0.05, maximum=1.0, step=0.05)
+WITH_STRENGTH = ModeSpec(id="generate", label="Generate", params=(STRENGTH,), max_references=1)
+NO_RANGE = ModeSpec(
+    id="generate", label="Generate", params=(ParamSpec(id="strength", kind="number", default=1.0),), max_references=1
+)
+
+
+def test_an_image_mode_exposes_its_reference_contract():
+    kind = WITH_STRENGTH.references[0]
+
+    assert (kind.kind, kind.minimum, kind.maximum) == (IMAGE, 0, 1)
+    assert kind.strength == ReferenceStrength(0.05, 1.0, 0.4, 0.05)
+    assert WITH_STRENGTH.min_references == 0 and WITH_STRENGTH.max_references == 1
+    assert GENERATE.references[0].strength is None
+    assert NO_RANGE.references[0].strength is None
+    assert EDIT.references[0].maximum == 10
+
+
+def test_a_declared_image_contract_fills_the_counts():
+    mode = ModeSpec(id="edit", label="Edit", params=(), references=(ReferenceKind(IMAGE, 1, 3),))
+
+    assert (mode.min_references, mode.max_references) == (1, 3)
+    with pytest.raises(ValueError, match="no image reference kind"):
+        ModeSpec(id="edit", label="Edit", params=(), references=(ReferenceKind("picture", 1, 3),))

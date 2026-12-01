@@ -1000,6 +1000,47 @@ def test_a_reference_track_needs_a_picture_and_keeps_its_older_keyframe_form():
     assert video_job(payload(audio=audio_payload()), picture_capabilities(reference_audio=False)).audio
 
 
+def keyframe_capabilities(**overrides):
+    """The fake model with a mode that takes keyframes, the way LTX or H3 does."""
+    mode = VideoMode("generate", "Generate", max_references=2, **overrides)
+    return replace(fake_video_capabilities(), modes=(mode,))
+
+
+def test_a_unified_reference_array_splits_pictures_from_keyframes():
+    body = payload(references=[keyframe_payload(), {**picture_payload(), "kind": "picture"}])
+
+    job = video_job(body, picture_capabilities(pictures_with_keyframes=True))
+
+    assert len(job.references) == 1 and len(job.pictures) == 1
+
+
+@pytest.mark.parametrize("kind", ["audio", "clip", "image"])
+def test_a_unified_array_names_the_field_for_a_reference_that_has_its_own(kind):
+    with pytest.raises(InvalidJob, match=f"A {kind} reference travels"):
+        video_job(payload(references=[{"kind": kind, "name": "x", "image": png_data()}]), picture_capabilities())
+
+
+def test_a_unified_array_refuses_an_unknown_kind():
+    with pytest.raises(InvalidJob, match="kind must be keyframe or picture"):
+        video_job(payload(references=[{"kind": "mystery"}]), picture_capabilities())
+
+
+def test_a_still_at_ends_is_refused_on_a_middle_frame():
+    with pytest.raises(InvalidJob, match="only on the first or the last frame"):
+        video_job(
+            payload(references=[{**keyframe_payload(), "frame_index": 5}], num_frames=9),
+            keyframe_capabilities(keyframes_at_ends=True),
+        )
+
+
+def test_a_still_at_an_end_is_accepted_on_an_ends_model():
+    job = video_job(
+        payload(references=[keyframe_payload()], num_frames=9), keyframe_capabilities(keyframes_at_ends=True)
+    )
+
+    assert job.references[0].frame_index == 0
+
+
 def test_a_plan_counts_the_pictures_or_takes_a_count_in_their_place():
     capabilities = picture_capabilities()
 
