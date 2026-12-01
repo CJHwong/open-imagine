@@ -201,7 +201,7 @@ The older `pictures` field and a keyframe without `kind` still work. The audio t
 Keyframes use `references: [{"name":"first.png","image":"<base64>","frame_index":0,"strength":1}]`.
 Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture shows who or what is in the clip, on no frame of its own.
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
-Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures and no keyframe beside them.
+Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures and no keyframe beside them. HyperFlow H3 Flash on MLX takes pictures only when its optional picture pack is installed: it then reports `max_pictures: 9`, and `0` without the pack.
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
 An older form of that run still works: a track with keyframes and no pictures turns each keyframe into a picture.
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.
@@ -670,7 +670,8 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 
 The figure counts Fast mode at the default speed and adds `Fast mode speedup` to `excludes`.
 No run measured the time that Fast mode saves.
-A model with no measured cost for a picture leaves the pictures out of the figure and adds `Pictures` to `excludes`. MiniMax H3 on MLX is one.
+If a video has pictures and the time estimate has no cost for them, the plan adds
+`Pictures` to `excludes`. This applies to HyperFlow H3 Flash on MLX.
 The constants are in the `estimate` field of each video model's capabilities.
 
 A voice or music figure is the figure that the voice or music form shows beside its run button.

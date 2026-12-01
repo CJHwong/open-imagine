@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
@@ -13,6 +14,7 @@ from studio.l1_entities.image_job import ImageJob, ImageResult
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.image_backend_gateway import ImageBackendGateway
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.capabilities import flux3_capabilities
+from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 
 
 def uv_launcher() -> str:
@@ -44,15 +46,23 @@ def engine_failure(code, lines):
 
 
 class Flux3BackendGateway(ImageBackendGateway):
-    def __init__(self, model_dir: str, quantize: int | None, badge: str, execute_process):
+    def __init__(
+        self,
+        model_dir: str,
+        quantize: int | None,
+        badge: str,
+        execute_process,
+        loras: LoraFiles | None = None,
+    ):
         self._model_dir = model_dir
         self._quantize = quantize
         self._badge = badge
         self._execute = execute_process
         self._uv = uv_launcher()
+        self._loras = loras or LoraFiles()
 
     def capabilities(self):
-        return flux3_capabilities(self._badge)
+        return self._loras.offer_image(flux3_capabilities(self._badge))
 
     def load(self):
         # Readiness only: uv builds the script environment, and the child loads weights inside run.
@@ -72,6 +82,7 @@ class Flux3BackendGateway(ImageBackendGateway):
             raise Cancelled("FLUX3 stopped")
         self.load()
         width, height = image_size(job)
+        loras = self._loras.paths(job.loras)
         steps = int(job.options["steps"])
         on_step(0, steps)
         pending = ""
@@ -108,24 +119,28 @@ class Flux3BackendGateway(ImageBackendGateway):
                         "references": references,
                         "quantize": self._quantize,
                         "model_dir": self._model_dir,
+                        "loras": [[path, strength] for path, strength in loras],
                     }
                 )
             )
-            self._execute(
-                [
-                    self._uv,
-                    "run",
-                    "--script",
-                    str(Path(__file__).with_name("flux3_child.py")),
-                    str(request),
-                    str(output),
-                ],
-                cancelled=should_stop,
-                consume=consume,
-                environment={"PATH": "/opt/homebrew/bin:" + os.environ.get("PATH", ""), "HF_HUB_OFFLINE": "1"},
-                timeout_seconds=1500,
-                failure_message=engine_failure,
-            )
+            # The child's last error line can quote a LoRA file, so the caller sees its id. Only
+            # with a pick: the rewording blames a LoRA for any path, a reference's included.
+            with self._loras.hidden() if loras else nullcontext():
+                self._execute(
+                    [
+                        self._uv,
+                        "run",
+                        "--script",
+                        str(Path(__file__).with_name("flux3_child.py")),
+                        str(request),
+                        str(output),
+                    ],
+                    cancelled=should_stop,
+                    consume=consume,
+                    environment={"PATH": "/opt/homebrew/bin:" + os.environ.get("PATH", ""), "HF_HUB_OFFLINE": "1"},
+                    timeout_seconds=1500,
+                    failure_message=engine_failure,
+                )
             if should_stop():
                 raise Cancelled("FLUX3 stopped")
             if not output.is_file():

@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 
+from studio.l1_entities.reference import PICTURE
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import PICTURE_ROWS
 
@@ -60,7 +61,10 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     # one token for each 32 x 32 block. One square picture at 1024 measured 1,024 video rows and
     # 1,072 text tokens. The gate reads no image, so it counts each picture at the most rows
     # that its shape can take.
-    rows = _h3_rows(width, height, frames, len(references)) + len(pictures) * 2 * PICTURE_ROWS
+    typed_pictures = sum(reference.get("kind") == PICTURE for reference in references if isinstance(reference, Mapping))
+    keyframes = len(references) - typed_pictures
+    picture_count = len(pictures) + typed_pictures
+    rows = _h3_rows(width, height, frames, keyframes) + picture_count * 2 * PICTURE_ROWS
     if rows > H3_LARGE_ROWS:
         return None
     # A straight line between the two runs stays above any need that grows linearly or
