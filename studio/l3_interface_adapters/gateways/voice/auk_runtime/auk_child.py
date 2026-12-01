@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run
 # /// script
-# requires-python = ">=3.10,<3.13"
+# requires-python = ">=3.11,<3.13"
 # dependencies = [
 #     "auk @ git+https://github.com/Tencent-Hunyuan/AuK.git@6943a1e967409e8c73139a7a345f2a611cfb3dd6",
 #     "mlx==0.32.2",
