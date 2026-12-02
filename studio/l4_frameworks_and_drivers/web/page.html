@@ -2043,13 +2043,19 @@
       };
     }
     const wanted = clipWidth / clipHeight;
-    let best = capabilities.shapes[0];
+    const scale = chosen && chosen.doubles_output ? 2 : 1;
+    // An effect that doubles the clip runs at the largest shape that still fits once doubled,
+    // so a 1280 x 720 clip comes back 1536 x 896 instead of being refused at 2048 x 1152.
+    const fitting = capabilities.shapes.filter(function (shape) {
+      return Math.max(shape.width, shape.height) * scale <= capabilities.max_dimension;
+    });
+    const candidates = fitting.length ? fitting : capabilities.shapes;
+    let best = candidates[0];
     let bestGap = Infinity;
-    capabilities.shapes.forEach(function (shape) {
+    candidates.forEach(function (shape) {
       const gap = Math.abs(shape.width / shape.height - wanted) + Math.abs(shape.width - clipWidth) / 10000;
       if (gap < bestGap) { bestGap = gap; best = shape; }
     });
-    const scale = chosen && chosen.doubles_output ? 2 : 1;
     const width = best.width * scale;
     const height = best.height * scale;
     if (width > capabilities.max_dimension || height > capabilities.max_dimension) {

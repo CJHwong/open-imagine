@@ -59,6 +59,12 @@ def test_edit_takes_references_on_the_turbo_schedule():
     assert resolution.default == "match"
 
 
+def test_edit_offers_a_marked_region_and_each_reference_on_its_own():
+    mode = qwen21_cuda_capabilities("bf16").mode("edit")
+
+    assert (mode.region_marking, mode.each_reference) == (True, True)
+
+
 def test_edit_offers_no_looks_until_they_are_sampled_on_this_engine():
     mode = qwen21_cuda_capabilities("nvfp4").mode("edit")
 

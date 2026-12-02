@@ -213,10 +213,13 @@ read from the code that runs, not from the record the form draws.
    offers none either. No gap.
 5. Qwen generate from a reference. The MLX backend takes one reference with a strength and
    offers Match on it. The CUDA backend takes none.
-6. Qwen region marking. The MLX edit marks a region. The CUDA edit does not.
+6. Qwen region marking. The MLX edit marks a region. The CUDA edit does not. Built on CUDA on
+   2026-12-02, with one picture per reference: the evidence is in the CUDA backend's
+   [prompt evaluation](../../studio/l3_interface_adapters/gateways/image/cuda/qwen_image_2_1_turbo/PROMPT_EVALUATION.md).
 7. Looks and templates. The CUDA image backends offer none of the MLX verdicts, because
    AGENTS.md step 5 re-samples them on the engine under test.
-8. H3-Image batch. The form allows 4 images on the Mac and 1 on the Spark.
+8. H3-Image batch. The form allows 4 images on the Mac and 1 on the Spark. The Spark allows 4
+   since 2026-12-02, run as a chain of single runs in the resident child.
 
 The prompt rewriter and the YuE2 transcribe and cover modes are built on both machines, so
 they are not on this list.
@@ -227,7 +230,7 @@ The manifest covers every case both engines can express. What it leaves out, and
 
 | Case | Why it is missing |
 |---|---|
-| Qwen Turbo edit with a mask, and Qwen edit of each reference separately | Both are MLX-only features; the CUDA backend has neither, so there is no second column |
+| Qwen Turbo edit with a mask, and Qwen edit of each reference separately | Both were MLX-only during this campaign. CUDA has both since 2026-12-02; its figures are in [Measured memory and time](measured-memory-and-time.md), not in this manifest |
 | LTX generated audio after the encoding fix | CPU encoding passes; CUDA inference has not been measured again |
 | LTX source audio, Edit and Fast mode | Unsupported on CUDA |
 | Qwen Turbo and H3-Image at other builds | The NVFP4 entries are measured in [Measured memory and time](https://github.com/CJHwong/open-imagine/blob/6530af727d5d1e664593e426372d9c713f1536a5/docs/reference/measured-memory-and-time.md#the-nvfp4-builds-2026-11-15); the manifest runs the shipped default |

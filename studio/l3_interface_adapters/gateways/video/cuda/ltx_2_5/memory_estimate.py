@@ -25,30 +25,64 @@ LTX_CUDA_MAX_WIDTH = 1920
 LTX_CUDA_MAX_HEIGHT = 1088
 LTX_CUDA_MAX_FRAMES = 361
 
-# Isolated Studio runs on Spark, 2026-12-02. Peaks include the cold model load.
-# Each bound adds at least 3.2 GiB to the measured peak. Other shapes remain unmeasured.
-EDIT_PEAKS = {
-    ("day-to-night", 768, 448, 97): 91.0,  # 87.73 GiB
-    ("water-simulation", 1280, 704, 97): 95.0,  # 91.37 GiB
-    ("clean-plate", 1024, 576, 49): 91.0,  # 87.21 GiB
-    ("deblur", 960, 544, 121): 96.0,  # 92.07 GiB
-    ("decompression", 960, 544, 121): 94.5,  # 90.90 GiB
-    ("restore", 960, 544, 97): 95.5,  # 91.83 GiB
-    ("upscale-2x", 768, 768, 49): 88.0,  # 84.60 GiB
-    ("layout-to-render", 1920, 1088, 65): 101.5,  # 97.92 GiB
+# An Edit peak is the generate peak of its output shape plus a margin of its own effect: the
+# in-context pipeline adds the reference clip's tokens, and Layout to Render adds its upsampler.
+# Isolated Studio runs on Spark, 2026-12-02, cold model load included. Each margin is the most
+# a measured peak of that effect rose above the generate curve, plus at least 3.2 GiB, rounded
+# up to the half GiB. Upscale 2x reads its reference at half the output size, so its peak sits
+# under the curve of its output.
+#
+#   effect            output          measured   generate curve   above it
+#   day-to-night      768x448x97      87.73      86.4             +1.33
+#   water-simulation  1280x704x97     91.37      90.2             +1.17
+#   clean-plate       1024x576x49     87.21      86.2             +1.01
+#   deblur            960x544x121     92.07      88.8             +3.27
+#   decompression     960x544x121     90.90      88.8             +2.10
+#   restore           960x544x97      91.83      87.9             +3.93
+#   upscale-2x        768x768x49      84.60      86.2             -1.60
+#   layout-to-render  1920x1088x65    97.92      92.4             +5.52
+#
+# Portrait twins and longer clips, the same day, through the same path. An H3-Image download
+# ran beside them, so they may read high; each margin covers them as measured.
+#
+#   day-to-night      448x768x97      87.48      86.4             +1.08
+#   water-simulation  704x1280x97     92.02      90.2             +1.82
+#   clean-plate       576x1024x49     87.54      86.2             +1.34
+#   deblur            544x960x121     89.15      88.8             +0.35
+#   decompression     544x960x121     91.11      88.8             +2.31
+#   restore           544x960x97      90.43      87.9             +2.53
+#   upscale-2x        768x1280x121    93.15      91.5             +1.65
+EDIT_MARGINS = {
+    "day-to-night": 5.0,
+    "water-simulation": 5.5,
+    "clean-plate": 5.0,
+    "deblur": 6.5,
+    "decompression": 6.0,
+    "restore": 7.5,
+    "upscale-2x": 5.0,
+    "layout-to-render": 9.0,
 }
 
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "generate")
     if mode == "edit":
+        margin = EDIT_MARGINS.get(str(payload.get("adapter") or ""))
         size = tuple(_positive_integer(payload.get(name)) for name in ("width", "height", "num_frames"))
-        return EDIT_PEAKS.get((str(payload.get("adapter") or ""), *size))
+        if margin is None or None in size:
+            return None
+        peak = _generate_peak(*size)
+        return None if peak is None else round(peak + margin, 1)
     if mode != "generate":
         return None
-    width = _positive_integer(payload.get("width", 384))
-    height = _positive_integer(payload.get("height", 384))
-    frames = _positive_integer(payload.get("num_frames", 25))
+    return _generate_peak(
+        _positive_integer(payload.get("width", 384)),
+        _positive_integer(payload.get("height", 384)),
+        _positive_integer(payload.get("num_frames", 25)),
+    )
+
+
+def _generate_peak(width: int | None, height: int | None, frames: int | None) -> float | None:
     if width is None or height is None or frames is None:
         return None
     if max(width, height) > LTX_CUDA_MAX_WIDTH or width * height > LTX_CUDA_MAX_WIDTH * LTX_CUDA_MAX_HEIGHT:

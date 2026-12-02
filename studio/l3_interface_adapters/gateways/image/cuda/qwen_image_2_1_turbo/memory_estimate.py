@@ -65,12 +65,16 @@ def _generate(payload: Mapping[str, object], references: tuple[tuple[int, int], 
 def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]) -> float | None:
     if not references or len(references) > QWEN_TURBO_CUDA_MAX_REFERENCES:
         return None
-    if payload.get("mask") or payload.get("each_reference"):
+    # A mask is the last reference, so a marked run carries the picture and the mask.
+    if payload.get("mask") and len(references) < 2:
         return None
+    # One image per reference edits each on its own, so only one is in memory. A mask wins over
+    # it, as in the use case: a marked run edits every reference together.
+    count = 1 if payload.get("each_reference") and not payload.get("mask") else len(references)
     megapixels = _edit_megapixels(payload.get("resolution"), references, QWEN_TURBO_CUDA_EDIT_MATCH_CAP)
     if megapixels is None:
         return None
-    if len(references) > QWEN_TURBO_CUDA_EDIT_MANY_REFERENCES:
+    if count > QWEN_TURBO_CUDA_EDIT_MANY_REFERENCES:
         if megapixels >= QWEN_TURBO_CUDA_LARGE_MEGAPIXELS:
             return QWEN_TURBO_CUDA_EDIT_MANY_LARGE_GIB
         return QWEN_TURBO_CUDA_EDIT_MANY_REFERENCES_GIB

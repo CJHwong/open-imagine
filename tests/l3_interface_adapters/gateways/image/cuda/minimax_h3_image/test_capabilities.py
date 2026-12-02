@@ -60,3 +60,7 @@ def test_edit_takes_up_to_four_references_at_all_generation_sizes():
     assert "1024x576" in sizes
     assert "2048x2048" in sizes
     assert "<Picture 1>" in mode.prompt_hint
+
+
+def test_a_batch_takes_four_images_as_the_mac_build_does():
+    assert minimax_h3_image_cuda_capabilities().max_batch == 4
