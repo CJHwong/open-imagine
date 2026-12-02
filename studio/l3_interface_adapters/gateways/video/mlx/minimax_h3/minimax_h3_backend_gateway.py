@@ -14,6 +14,7 @@ from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import with_triggers
 from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
+from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 
 from .capabilities import BASE, CAPABILITIES, FAST_FORWARDS, FAST_MAX_ROWS, PICTURE_SIZE, video_rows
 from .launcher import uv_launcher
@@ -230,8 +231,12 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             loras.append({"path": path, "scale": pick.strength})
         return loras
 
+    def prepare(self) -> None:
+        """Build the worker's environment, which a run reads offline and must not build."""
+        build_script_environment(Path(__file__).with_name("worker.py"))
+
     def load(self) -> None:
-        """Nothing to prepare: the owned child starts and exits inside one run."""
+        """Nothing to load: the owned child starts and exits inside one run."""
 
     def release(self):
         # The owned child exits before run returns, including cancellation and failure.

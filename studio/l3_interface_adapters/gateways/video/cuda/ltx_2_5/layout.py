@@ -4,6 +4,10 @@ from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
 
+UPSAMPLER_REPOSITORY = "Lightricks/LTX-2.5-Diffusers"
+UPSAMPLER_REVISION = "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
+"""The base repository commit whose `latent_upsampler` Layout to Render reads."""
+
 
 def runtime():
     """Load the engine modules inside its isolated child environment."""
@@ -47,8 +51,8 @@ def runtime():
         # Checked before stage one, so a missing upsampler costs no GPU time.
         try:
             model = snapshot_download(
-                "Lightricks/LTX-2.5-Diffusers",
-                revision="4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3",
+                UPSAMPLER_REPOSITORY,
+                revision=UPSAMPLER_REVISION,
                 local_files_only=True,
             )
         except LocalEntryNotFoundError:

@@ -8,7 +8,11 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.construction import
     _mlx_video_runner,
     validate_lora_section,
 )
-from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configuration import build_rewriter, enhancer
+from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configuration import (
+    build_rewriter,
+    enhancer,
+    environments,
+)
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.ltx23_backend_gateway import Ltx23BackendGateway
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import storage_assets
 
@@ -40,6 +44,7 @@ PROVIDER = ModelProvider(
     "video",
     ltx23_mlx_backend,
     rewriter=build_rewriter,
+    environments=environments,
     storage_assets=storage_assets,
     storage_name="LTX-2.3",
 )

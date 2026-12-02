@@ -176,24 +176,26 @@ class Config:
 
 
 class Provider:
-    def __init__(self, backend_id, assets=None, built=None):
+    def __init__(self, backend_id, assets=None, built=None, environments=None):
         self.backend_id = backend_id
         self.storage_assets = assets
         self.ready_assets = built
+        self.environments = environments
 
 
 def test_a_bundle_holds_the_declared_downloads_and_what_a_prepare_builds():
     weights = (ModelAsset("Weights", "me/model", source="hub"),)
     pack = (ModelAsset("Pack", "/packs/me--model", "pack"),)
+    engine = (ModelAsset("Engine", "/s/child.py", "environment", python="3.12"),)
     providers = [
-        Provider("a", lambda config: weights, lambda config: pack),
+        Provider("a", lambda config: weights, lambda config: pack, lambda config: engine),
         Provider("plugin"),
         Provider("hidden", lambda config: weights),
     ]
 
     bundles = model_bundles(providers, Config({}), {"a", "plugin"})
 
-    assert bundles == {"a": (*weights, *pack), "plugin": ()}
+    assert bundles == {"a": (*weights, *pack, *engine), "plugin": ()}
 
 
 def test_a_snapshot_link_to_a_removed_blob_makes_the_model_missing(tmp_path):
@@ -229,3 +231,70 @@ def test_a_required_pattern_and_a_pinned_revision_are_checked(tmp_path):
         "Weights", "me/model", source="hub", required=("transformer/*.safetensors",), revision="other"
     )
     assert gateway(tmp_path, {"a": (other_revision,)}).readiness("a").missing == ("Weights",)
+
+
+class Gaps:
+    """uv's answer for each script, and every question asked of it."""
+
+    def __init__(self, gap=None):
+        self.gap = gap
+        self.asked: list[tuple[str, str]] = []
+
+    def __call__(self, script, python):
+        self.asked.append((script, python))
+        return self.gap
+
+
+def engine_gateway(tmp_path, gaps):
+    script = tmp_path / "child.py"
+    script.write_text("print(1)")
+    asset = ModelAsset("Engine", str(script), "environment", python="3.12")
+    return FileModelReadinessGateway({"m": (asset,)}, tmp_path / "hub", gaps), script
+
+
+def test_a_built_environment_is_ready_and_counts_no_bytes(tmp_path):
+    gaps = Gaps()
+    readiness, script = engine_gateway(tmp_path, gaps)
+
+    assert readiness.readiness("m") == ModelReadiness("m", READY, 0, ())
+    assert gaps.asked == [(str(script), "3.12")]
+
+
+def test_an_unbuilt_environment_makes_the_model_missing_with_uv_s_reason(tmp_path):
+    readiness, _ = engine_gateway(tmp_path, Gaps("not built"))
+
+    assert readiness.readiness("m") == ModelReadiness("m", MISSING, 0, ("Engine (not built)",))
+
+
+def test_uv_is_asked_once_until_the_script_changes_or_a_prepare_finishes(tmp_path):
+    import os
+
+    gaps = Gaps("not built")
+    readiness, script = engine_gateway(tmp_path, gaps)
+
+    readiness.readiness("m")
+    readiness.readiness("m")
+    assert len(gaps.asked) == 1
+
+    gaps.gap = None
+    readiness.mark_prepared("m")
+    assert readiness.readiness("m").ready
+    assert len(gaps.asked) == 2
+
+    readiness.mark_unprepared("other")
+    readiness.readiness("m")
+    assert len(gaps.asked) == 3
+
+    stat = script.stat()
+    os.utime(script, (stat.st_atime, stat.st_mtime + 5))
+    readiness.readiness("m")
+    assert len(gaps.asked) == 4
+
+
+def test_an_environment_whose_script_is_gone_is_missing(tmp_path):
+    gaps = Gaps()
+    readiness, script = engine_gateway(tmp_path, gaps)
+    script.unlink()
+
+    assert readiness.readiness("m").missing == ("Engine (its script is missing)",)
+    assert gaps.asked == []

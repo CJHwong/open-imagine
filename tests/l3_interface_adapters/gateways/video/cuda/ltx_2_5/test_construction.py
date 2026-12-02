@@ -77,3 +77,9 @@ def test_the_provider_declares_the_memory_estimator():
     estimator = PROVIDER.estimator
     assert estimator is not None
     assert estimator(Config({}))({"mode": "generate", "width": 384, "height": 384, "num_frames": 25}) == 84.0
+
+
+def test_the_prepare_fetch_is_the_child_command_with_the_edit_flag(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    gateway = ltx25_cuda_backend(Config({}))
+    assert gateway._fetch_edit == [*gateway._child._command, "--fetch-edit"]

@@ -4,21 +4,21 @@
 # dependencies = [
 #   "diffusers==0.43.0",
 #   "peft==0.22.0",
-#   "transformers>=5.23.0",
-#   "accelerate>=1.0",
-#   "torchvision",
-#   "torchaudio",
+#   "transformers==5.24.1",
+#   "accelerate==1.16.0",
+#   "torchvision==0.29.2",
+#   "torchaudio==2.11.1",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
-#   "huggingface-hub>=1.0",
-#   "pillow",
-#   "numpy",
-#   "safetensors",
-#   "sentencepiece",
-#   "protobuf",
-#   "imageio",
-#   "imageio-ffmpeg",
-#   "av",
+#   "huggingface-hub==2.5.0",
+#   "pillow==13.0.0",
+#   "numpy==2.5.5",
+#   "safetensors==0.8.0",
+#   "sentencepiece==0.2.3",
+#   "protobuf==7.36.2",
+#   "imageio==2.38.2",
+#   "imageio-ffmpeg==0.8.2",
+#   "av==19.0.2",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"
@@ -63,6 +63,19 @@ PTXAS = Path("/usr/local/cuda/bin/ptxas")
 DISTILLED_STEPS = 8
 """`LTX2DFRPipeline` runs `DISTILLED_SIGMA_VALUES`, which holds eight values. The count is
 the schedule's, not a setting: the checkpoint is distilled to that schedule."""
+
+
+EDIT_EFFECTS = {
+    "day-to-night": ("Day-To-Night", "0.9", "efacd584eb2275c1cbf82c3d80093c428d4382cd", "Day to night"),
+    "deblur": ("Deblur", "0.9", "3cb83280c7559fbfd85a499a888f16728f548090", "Deblur"),
+    "decompression": ("Decompression", "0.9", "34d894589c9ae0e4e62646c8d3e24fe95862a033", "Decompression"),
+    "restore": ("Restore", "1.0", "edcc59233ba034620962fd0fd554a37abaf64c23", "Restore"),
+    "water-simulation": ("Water-Simulation", "0.9", "9e390ae5224c8416dc5e627e445c10fa9fca3ab6", "Water simulation"),
+    "upscale-2x": ("Pixel-Spatial-Upscaler", "1.0", "0d85601add8298d431507144d370c9aa00ac7863", "Upscale 2x"),
+    "clean-plate": ("Clean-Plate", "1.0", "87056fa96550168c92f69a4df911a83d8b2e003a", "Clean plate"),
+    "layout-to-render": ("Layout-To-Render", "1.0", "892901ee494ccc0b19b0928c68c12c230fa3a06b", "Layout to Render"),
+}
+"""Each Edit effect: its adapter card, version, pinned revision and label."""
 
 
 def prepare_environment() -> None:
@@ -239,33 +252,41 @@ def reference_image(encoded: str):
         return found.convert("RGB")
 
 
+def edit_file(card: str, version: str, adapter: str) -> tuple[str, str]:
+    """The repository and file of one effect's adapter."""
+    name = "pixel-spatial-upscaler-x2" if adapter == "upscale-2x" else adapter
+    return f"Lightricks/LTX-2.5-22b-IC-LoRA-{card}", f"ltx-2.5-22b-ic-lora-{name}-{version}.safetensors"
+
+
+def fetch_edit_weights() -> None:
+    """Download every Edit adapter and the Layout to Render upsampler, so an edit stays offline."""
+    from huggingface_hub import hf_hub_download, snapshot_download
+    from layout import UPSAMPLER_REPOSITORY, UPSAMPLER_REVISION
+
+    for adapter, (card, version, revision, _) in EDIT_EFFECTS.items():
+        repository, filename = edit_file(card, version, adapter)
+        hf_hub_download(repo_id=repository, filename=filename, revision=revision)
+    # Layout to Render reads the official repository whatever model is configured.
+    snapshot_download(UPSAMPLER_REPOSITORY, revision=UPSAMPLER_REVISION, allow_patterns=["latent_upsampler/*"])
+
+
 def edit_weights(edit: dict) -> Path:
     """Only the server's measured effect can select a cached adapter."""
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import LocalEntryNotFoundError
 
-    effects = {
-        "day-to-night": ("Day-To-Night", "0.9", "efacd584eb2275c1cbf82c3d80093c428d4382cd", "Day to night"),
-        "deblur": ("Deblur", "0.9", "3cb83280c7559fbfd85a499a888f16728f548090", "Deblur"),
-        "decompression": ("Decompression", "0.9", "34d894589c9ae0e4e62646c8d3e24fe95862a033", "Decompression"),
-        "restore": ("Restore", "1.0", "edcc59233ba034620962fd0fd554a37abaf64c23", "Restore"),
-        "water-simulation": ("Water-Simulation", "0.9", "9e390ae5224c8416dc5e627e445c10fa9fca3ab6", "Water simulation"),
-        "upscale-2x": ("Pixel-Spatial-Upscaler", "1.0", "0d85601add8298d431507144d370c9aa00ac7863", "Upscale 2x"),
-        "clean-plate": ("Clean-Plate", "1.0", "87056fa96550168c92f69a4df911a83d8b2e003a", "Clean plate"),
-        "layout-to-render": ("Layout-To-Render", "1.0", "892901ee494ccc0b19b0928c68c12c230fa3a06b", "Layout to Render"),
-    }
+    effects = EDIT_EFFECTS
     selected = effects.get(edit["adapter"])
     if selected is None:
         raise ValueError("The CUDA video edit selected an unsupported adapter.")
     card, version, revision, label = selected
-    name = "pixel-spatial-upscaler-x2" if edit["adapter"] == "upscale-2x" else edit["adapter"]
-    filename = f"ltx-2.5-22b-ic-lora-{name}-{version}.safetensors"
+    repository, filename = edit_file(card, version, edit["adapter"])
     if (edit["card"], edit["lora_file"]) != (card, filename):
         raise ValueError("The CUDA video edit selected an unsupported adapter.")
     try:
         return Path(
             hf_hub_download(
-                repo_id=f"Lightricks/LTX-2.5-22b-IC-LoRA-{card}",
+                repo_id=repository,
                 filename=filename,
                 revision=revision,
                 local_files_only=True,
@@ -515,8 +536,12 @@ def run(pipe, job: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="Lightricks/LTX-2.5-Diffusers")
+    parser.add_argument("--fetch-edit", action="store_true", help="Download the Edit weights, then exit.")
     arguments = parser.parse_args()
     prepare_environment()
+    if arguments.fetch_edit:
+        fetch_edit_weights()
+        return 0
     import torch
 
     if not torch.cuda.is_available():

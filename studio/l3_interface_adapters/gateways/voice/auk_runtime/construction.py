@@ -6,13 +6,25 @@ from pathlib import Path
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 
-def _auk_child(config: ModelConfigurationGateway, backend_id: str, variant: str) -> StdioChild:
-    child_path = Path(__file__).with_name("auk_child.py")
+def _auk_script(config: ModelConfigurationGateway, backend_id: str) -> str:
     settings = {**config.backend("auk"), **config.backend(backend_id)}
-    return StdioChild(["uv", "run", "--script", str(settings.get("child_script", child_path)), "--variant", variant])
+    return str(settings.get("child_script", Path(__file__).with_name("auk_child.py")))
+
+
+def _auk_child(config: ModelConfigurationGateway, backend_id: str, variant: str) -> StdioChild:
+    return StdioChild(["uv", "run", "--script", _auk_script(config, backend_id), "--variant", variant])
+
+
+def mlx_environments(backend_id: str):
+    return lambda config: (engine_environment(_auk_script(config, backend_id)),)
+
+
+def cuda_environments(config: ModelConfigurationGateway):
+    return (engine_environment(Path(__file__).with_name("auk_cuda_child.py")),)
 
 
 def uv_launcher() -> str:

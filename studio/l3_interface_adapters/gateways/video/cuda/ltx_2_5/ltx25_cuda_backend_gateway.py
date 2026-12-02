@@ -8,6 +8,7 @@ from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import VideoJob, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
+from studio.l3_interface_adapters.gateways.preparation import run_step
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.capabilities import ltx25_cuda_capabilities
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.rewriter import RewrittenPrompts
@@ -54,12 +55,19 @@ def clip_payload(job: VideoJob) -> dict:
 
 
 class Ltx25CudaBackendGateway(VideoBackendGateway):
-    def __init__(self, child: StdioChild, rewritten: RewrittenPrompts | None = None):
+    def __init__(self, child: StdioChild, rewritten: RewrittenPrompts | None = None, fetch_edit=()):
         self._child = child
         self._rewritten = rewritten if rewritten is not None else RewrittenPrompts()
+        self._fetch_edit = list(fetch_edit)
 
     def capabilities(self) -> VideoCapabilities:
         return ltx25_cuda_capabilities()
+
+    def prepare(self) -> None:
+        """Fetch the Edit adapters and the upsampler, which an edit reads offline, then load."""
+        if self._fetch_edit:
+            run_step(self._fetch_edit, "download the LTX-2.5 Edit weights")
+        self.load()
 
     def load(self) -> None:
         self._child.wait_ready()

@@ -876,3 +876,14 @@ def test_flash_refuses_a_picture_when_its_picture_pack_left_the_folder_after_sta
 def test_flash_keeps_the_limit_of_nine_pictures(flash_pictures_ready):
     with pytest.raises(InvalidJob, match="H3 Flash takes at most 9 pictures"):
         MinimaxH3FlashBackendGateway(flash_pictures_ready).run(job(pictures=(picture(),) * 10))
+
+
+def test_a_prepare_builds_the_worker_environment_a_run_reads_offline(ready, monkeypatch):
+    built = []
+    monkeypatch.setattr(h3_gateway, "build_script_environment", built.append)
+
+    MinimaxH3BackendGateway(ready).prepare()
+
+    assert built == [Path(h3_gateway.__file__).with_name("worker.py")]
+    assert built[0].is_file()
+    ready.run_process.assert_not_called()

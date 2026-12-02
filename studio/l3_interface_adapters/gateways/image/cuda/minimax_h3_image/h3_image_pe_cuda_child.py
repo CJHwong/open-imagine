@@ -2,13 +2,13 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "transformers>=5.23.0",
-#   "accelerate>=1.0",
-#   "torchvision",
-#   "pillow",
-#   "numpy",
-#   "huggingface-hub>=1.0",
-#   "safetensors",
+#   "transformers==5.24.1",
+#   "accelerate==1.16.0",
+#   "torchvision==0.29.2",
+#   "pillow==13.0.0",
+#   "numpy==2.5.5",
+#   "huggingface-hub==2.5.0",
+#   "safetensors==0.8.0",
 #   "torchao==0.18.0",
 # ]
 # [tool.uv]

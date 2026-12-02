@@ -2,10 +2,12 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "hf_xet", "mlx==0.32.2", "mlx-lm==0.31.1", "mlx-vlm==0.4.3", "transformers==5.3.0",
+#   "hf_xet==1.8.0", "mlx==0.32.2", "mlx-lm==0.31.1", "mlx-vlm==0.4.3", "transformers==5.3.0",
 #   "ltx-core-mlx @ git+https://github.com/dgrauet/ltx-2-mlx@5fed9e2a588102c231658d2a2b7be1ef7bf350b4#subdirectory=packages/ltx-core-mlx",
 #   "ltx-pipelines-mlx @ git+https://github.com/dgrauet/ltx-2-mlx@5fed9e2a588102c231658d2a2b7be1ef7bf350b4#subdirectory=packages/ltx-pipelines-mlx",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """The LTX engine, built and run from the environment this file declares.
 

@@ -21,11 +21,37 @@ def _uv_launcher():
     return str(Path(found).absolute()) if found else None
 
 
+GEMMA_REPOSITORY = "mlx-community/gemma-3-12b-it-4bit"
+"""The enhancer the pinned engine loads, `ltx_pipelines_mlx.cli.DEFAULT_GEMMA`. The child's
+prepare refuses a pin whose default differs, so this name cannot drift unnoticed."""
+CHILD = Path(__file__).with_name("mlx_prompt_enhancement_child.py")
+
+
+def _prepare_failed(return_code, recent) -> str:
+    tail = " | ".join(list(recent)[-6:]) or "it said nothing"
+    return f"Preparing the LTX prompt enhancer failed with exit status {return_code}: {tail}"
+
+
 class Gemma3PromptEnhancer:
     def __init__(self, execute_process):
         self._execute_process = execute_process
         self._uv = _uv_launcher()
         self._enhanced = OrderedDict()
+
+    def prepare(self) -> None:
+        """Build the child's environment and fetch Gemma, so no rewrite does either."""
+        if self._uv is None:
+            raise StudioError("The prompt enhancer needs uv. Install uv, or set UV to the uv binary path.")
+        self._execute_process(
+            [self._uv, "run", "--script", str(CHILD), "--prepare", GEMMA_REPOSITORY],
+            None,
+            None,
+            failure_message=_prepare_failed,
+            # One limit covers the environment build and about 8 GB of Gemma on a slow link.
+            timeout_seconds=6 * 3600,
+            timeout_message="Preparing the LTX prompt enhancer timed out after six hours.",
+            cancel_message="The prepare was cancelled.",
+        )
 
     def __call__(self, prompt, references, on_writing, should_stop):
         if self._uv is None:
@@ -38,7 +64,7 @@ class Gemma3PromptEnhancer:
                 image = root / "reference.png"
                 image.write_bytes(references[0].png)
             source.write_text(json.dumps({"prompt": prompt, "image": str(image) if image else None}))
-            child = Path(__file__).with_name("mlx_prompt_enhancement_child.py")
+            child = CHILD
             tail = ""
             writing = False
 

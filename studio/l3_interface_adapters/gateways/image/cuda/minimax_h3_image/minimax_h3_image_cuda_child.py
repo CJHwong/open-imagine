@@ -4,17 +4,17 @@
 # dependencies = [
 #   "torch==2.15.0",
 #   "diffusers==0.43.0",
-#   "transformers>=5.23.0",
-#   "accelerate>=1.0",
-#   "torchvision",
+#   "transformers==5.24.1",
+#   "accelerate==1.16.0",
+#   "torchvision==0.29.2",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
-#   "huggingface-hub>=1.0",
-#   "pillow",
-#   "numpy",
-#   "safetensors",
-#   "sentencepiece",
-#   "protobuf",
+#   "huggingface-hub==2.5.0",
+#   "pillow==13.0.0",
+#   "numpy==2.5.5",
+#   "safetensors==0.8.0",
+#   "sentencepiece==0.2.3",
+#   "protobuf==7.36.2",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"

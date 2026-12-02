@@ -18,6 +18,7 @@ from studio.l3_interface_adapters.gateways.music.cuda.yue_2 import yue2_pack_spe
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.storage_assets import storage_assets_for
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.yue2_cuda_backend_gateway import Yue2CudaBackendGateway
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 DEFAULT_MODEL = "m-a-p/YuE2-3B"
@@ -72,7 +73,13 @@ def backend_factory(backend_id: str):
             "--pack-dir",
             str(Path(pack_dir).expanduser()),
         ]
-        return Yue2CudaBackendGateway(StdioChild(command), backend_id=backend_id, name=name, badge=quantize)
+        return Yue2CudaBackendGateway(
+            StdioChild(command),
+            backend_id=backend_id,
+            name=name,
+            badge=quantize,
+            fetch_transcription=(*command, "--fetch-transcription"),
+        )
 
     return build
 
@@ -105,6 +112,10 @@ def memory_estimator(backend_id: str, default_quantize: str):
     return estimator
 
 
+def environments(config: ModelConfigurationGateway):
+    return (engine_environment(Path(__file__).with_name("yue2_cuda_child.py"), "3.12"),)
+
+
 PROVIDER = ModelProvider(
     "yue_2",
     "music",
@@ -115,6 +126,7 @@ PROVIDER = ModelProvider(
     ready_assets=pack_assets_for("yue_2"),
     storage_name="YuE2",
     resident_gib=BUILDS["yue_2"][2],
+    environments=environments,
 )
 
 NVFP4_PROVIDER = ModelProvider(
@@ -130,4 +142,5 @@ NVFP4_PROVIDER = ModelProvider(
     storage_name="YuE2 NVFP4",
     storage_roots=(os.path.expanduser(DEFAULT_PACK_DIR),),
     resident_gib=BUILDS["yue_2_nvfp4"][2],
+    environments=environments,
 )

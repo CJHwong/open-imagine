@@ -17,6 +17,7 @@ from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.rewri
     rewriter_cache,
 )
 from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.storage_assets import storage_assets_for
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
@@ -82,6 +83,14 @@ def memory_estimator(config):
     return partial(estimate_peak_gib, quantize=config.backend("qwen_image_2_1_turbo").get("quantize", "bf16"))
 
 
+def environments(config: ModelConfigurationGateway):
+    runtime = Path(__file__).parent.parent.parent / "qwen_cuda_runtime"
+    return (
+        engine_environment(runtime / "qwen21_cuda_child.py", "3.12"),
+        engine_environment(runtime / "qwen21_rewriter_cuda_child.py", "3.12", "Rewriter engine"),
+    )
+
+
 PROVIDER = ModelProvider(
     "qwen_image_2_1_turbo",
     "image",
@@ -93,4 +102,5 @@ PROVIDER = ModelProvider(
     rewriter=build_rewriter,
     rewriter_cache=rewriter_cache,
     resident_gib=RESIDENT_GIB,
+    environments=environments,
 )

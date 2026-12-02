@@ -76,6 +76,8 @@
 #   "xxhash==4.0.1",
 #   "yarl==1.25.1",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """Adapt the pinned staged runner to private, cancellable in-memory transport.
 

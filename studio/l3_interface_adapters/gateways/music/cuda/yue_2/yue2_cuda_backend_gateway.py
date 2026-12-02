@@ -14,17 +14,25 @@ from studio.l3_interface_adapters.gateways.music.cuda.yue_2.capabilities import 
     MAX_LYRICS_CHARACTERS,
     yue2_cuda_capabilities,
 )
+from studio.l3_interface_adapters.gateways.preparation import run_step
 
 
 class Yue2CudaBackendGateway(MusicBackendGateway):
-    def __init__(self, child, *, backend_id="yue_2", name="YuE2", badge="bf16"):
+    def __init__(self, child, *, backend_id="yue_2", name="YuE2", badge="bf16", fetch_transcription=()):
         self._child = child
+        self._fetch_transcription = list(fetch_transcription)
         self._backend_id = backend_id
         self._name = name
         self._badge = badge
 
     def capabilities(self):
         return yue2_cuda_capabilities(self._backend_id, self._name, self._badge)
+
+    def prepare(self):
+        """Fetch the transcriber, which a first transcription would otherwise download, then load."""
+        if self._fetch_transcription:
+            run_step(self._fetch_transcription, "download the YuE2 transcription models")
+        self.load()
 
     def load(self):
         self._child.wait_ready()

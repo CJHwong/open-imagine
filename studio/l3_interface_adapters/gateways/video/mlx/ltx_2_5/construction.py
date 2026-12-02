@@ -8,7 +8,11 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.construction import
     _mlx_video_runner,
     validate_lora_section,
 )
-from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configuration import build_rewriter, enhancer
+from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configuration import (
+    build_rewriter,
+    enhancer,
+    environments,
+)
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.ltx25_backend_gateway import Ltx25BackendGateway
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import storage_assets
@@ -47,6 +51,7 @@ PROVIDER = ModelProvider(
     ltx25_mlx_backend,
     estimator=memory_estimator,
     rewriter=build_rewriter,
+    environments=environments,
     storage_assets=storage_assets,
     storage_name="LTX-2.5",
 )

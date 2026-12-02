@@ -28,8 +28,10 @@ The engine keeps its own environment because the port pins `mlx-vlm 0.4.3` and
 The prompt enhancer is a second script engine. `mlx_prompt_enhancement_child.py` declares
 its own environment with `mlx-vlm 0.7.3`, and the studio runs it with `uv run --script`.
 It uses the `uv` that started the studio, from the `UV` variable. A studio started another
-way falls back to `uv` on the server's `PATH`. It needs no `cli_path`. The first
-enhancement builds that environment, so it takes longer than a warm one.
+way falls back to `uv` on the server's `PATH`. It needs no `cli_path`. A prepare, the
+page's **Download** or `--prepare`, builds both environments and fetches the enhancer's
+`mlx-community/gemma-3-12b-it-4bit`, about 8 GB, so no Generate or Rewrite installs or
+downloads. LTX reads `missing`, with `Rewriter`, until that Gemma is in the hub cache.
 
 An engine checkout you already have still works. Set `[mlx_video].cli_path` to its CLI, and the
 studio runs its rendering child scripts under that environment's `python`.
