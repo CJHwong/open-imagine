@@ -15,8 +15,8 @@ from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.rewriter import Re
 
 def clip_payload(job: VideoJob) -> dict:
     """One job as the child's JSON. The prompt, the sizes and the track cross as values."""
-    if job.edit is not None and job.edit.adapter != "day-to-night":
-        raise InvalidJob("LTX-2.5 on CUDA supports only the Day to night edit.")
+    if job.edit is not None and job.edit.adapter not in {adapter.id for adapter in ltx25_cuda_capabilities().adapters}:
+        raise InvalidJob("LTX-2.5 on CUDA does not support this edit effect.")
     if job.fast_mode:
         raise InvalidJob("LTX-2.5 on CUDA does not support Fast mode.")
     if job.loras:

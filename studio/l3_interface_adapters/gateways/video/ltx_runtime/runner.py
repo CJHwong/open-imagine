@@ -332,8 +332,7 @@ class MlxVideoRunner:
             images = self._write_references(job, root)
             for path, reference in zip(images, job.references, strict=True):
                 command.extend(("--image", str(path), "-1", f"{reference.strength:g}", "0"))
-        # The picked LoRAs follow the effect's adapter. On the IC-LoRA path they are task
-        # LoRAs, so Layout to Render's second stage runs without them, as it runs without the effect.
+        # Layout's control-aware refinement keeps the effect and task LoRAs in both stages.
         command.extend(self._lora_flags(loras))
         return command
 

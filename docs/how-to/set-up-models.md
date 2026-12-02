@@ -334,8 +334,8 @@ ready, however they got there. A model with a missing file refuses to run; the p
 `uv` must be on the server's PATH, because each engine runs as a PEP 723 script child with
 its own pinned environment; YuE2 moves that environment's torch to 2.15 so `mslk` will load.
 
-To use LTX-2.5 Day to night on CUDA, accept the [adapter terms](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night).
-Then download the 327 MB adapter into the Hugging Face cache for the Studio user:
+LTX-2.5 CUDA Edit needs the adapter for the selected effect in the Studio user's Hugging Face cache.
+Accept the terms on the effect's Hugging Face page. For example, download Day to night with:
 
 ```sh
 uv run --with huggingface-hub hf download Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night \
@@ -343,11 +343,32 @@ uv run --with huggingface-hub hf download Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-
   --revision efacd584eb2275c1cbf82c3d80093c428d4382cd
 ```
 
+For another effect, replace the card, file suffix and revision with its row:
+
+| Effect | Card | File suffix | Revision |
+|---|---|---|---|
+| Day to night | Day-To-Night | day-to-night-0.9 | `efacd584eb2275c1cbf82c3d80093c428d4382cd` |
+| Water simulation | Water-Simulation | water-simulation-0.9 | `9e390ae5224c8416dc5e627e445c10fa9fca3ab6` |
+| Clean plate | Clean-Plate | clean-plate-1.0 | `87056fa96550168c92f69a4df911a83d8b2e003a` |
+| Deblur | Deblur | deblur-0.9 | `3cb83280c7559fbfd85a499a888f16728f548090` |
+| Decompression | Decompression | decompression-0.9 | `34d894589c9ae0e4e62646c8d3e24fe95862a033` |
+| Restore | Restore | restore-1.0 | `edcc59233ba034620962fd0fd554a37abaf64c23` |
+| Upscale 2x | Pixel-Spatial-Upscaler | pixel-spatial-upscaler-x2-1.0 | `0d85601add8298d431507144d370c9aa00ac7863` |
+| Layout to Render | Layout-To-Render | layout-to-render-1.0 | `892901ee494ccc0b19b0928c68c12c230fa3a06b` |
+
+Layout to Render also needs the trained latent upsampler:
+
+```sh
+uv run --with huggingface-hub hf download Lightricks/LTX-2.5-Diffusers \
+  --include 'latent_upsampler/*' --revision 4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3
+```
+
 The edit uses the source up to the requested duration. The source must cover at least nine frames
 at 24 frames per second. If it is shorter than the requested output, the model generates the remainder.
-Other LTX effects remain unavailable on CUDA.
-If `require_memory_estimate` is enabled, CUDA Edit accepts only 768 x 448. The portrait size
-has no measured memory estimate yet.
+Clean plate removed moving people in a test but kept a stationary motorcycle. Restore and Upscale 2x
+can invent details. Custom Edit remains unavailable on CUDA: two tested prompts did not change the scene.
+If `require_memory_estimate` is enabled, CUDA Edit accepts only the measured effect and geometry pairs.
+Other sizes and orientations have no measured memory estimate yet.
 
 Weights download when a model is prepared, as on the Mac. Two backends keep a pack of quantized weights
 rather than quantizing on every start:

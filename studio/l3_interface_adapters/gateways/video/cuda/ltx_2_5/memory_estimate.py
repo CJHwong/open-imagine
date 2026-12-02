@@ -25,14 +25,25 @@ LTX_CUDA_MAX_WIDTH = 1920
 LTX_CUDA_MAX_HEIGHT = 1088
 LTX_CUDA_MAX_FRAMES = 361
 
+# Isolated Studio runs on Spark, 2026-12-02. Peaks include the cold model load.
+# Each bound adds at least 3.2 GiB to the measured peak. Other shapes remain unmeasured.
+EDIT_PEAKS = {
+    ("day-to-night", 768, 448, 97): 91.0,  # 87.73 GiB
+    ("water-simulation", 1280, 704, 97): 95.0,  # 91.37 GiB
+    ("clean-plate", 1024, 576, 49): 91.0,  # 87.21 GiB
+    ("deblur", 960, 544, 121): 96.0,  # 92.07 GiB
+    ("decompression", 960, 544, 121): 94.5,  # 90.90 GiB
+    ("restore", 960, 544, 97): 95.5,  # 91.83 GiB
+    ("upscale-2x", 768, 768, 49): 88.0,  # 84.60 GiB
+    ("layout-to-render", 1920, 1088, 65): 101.5,  # 97.92 GiB
+}
+
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "generate")
     if mode == "edit":
-        # Two cold Studio runs on Spark used at most 87.73 GiB at 768 x 448 and 97 frames.
-        # Other sizes remain unmeasured. The estimate keeps 3.27 GiB of headroom.
         size = tuple(_positive_integer(payload.get(name)) for name in ("width", "height", "num_frames"))
-        return 91.0 if size == (768, 448, 97) else None
+        return EDIT_PEAKS.get((str(payload.get("adapter") or ""), *size))
     if mode != "generate":
         return None
     width = _positive_integer(payload.get("width", 384))

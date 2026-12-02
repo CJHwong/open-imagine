@@ -6,7 +6,16 @@ def test_the_cuda_record_offers_only_implemented_controls():
 
     assert [mode.id for mode in capabilities.modes] == ["generate", "edit"]
     assert capabilities.mode("generate").accepts_audio
-    assert [adapter.id for adapter in capabilities.adapters] == ["day-to-night"]
+    assert [adapter.id for adapter in capabilities.adapters] == [
+        "layout-to-render",
+        "day-to-night",
+        "water-simulation",
+        "clean-plate",
+        "deblur",
+        "decompression",
+        "restore",
+        "upscale-2x",
+    ]
     assert capabilities.fast_mode is False
 
 

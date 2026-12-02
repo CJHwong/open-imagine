@@ -137,6 +137,11 @@ def test_an_edit_sends_its_clip_and_adapter_to_the_child():
     }
 
 
+def test_deblur_reaches_the_child():
+    edit = VideoEdit("deblur", 1.0, "deblur.safetensors", b"clip", "clip.mp4", card="Deblur")
+    assert clip_payload(job(edit=edit))["edit"]["adapter"] == "deblur"
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

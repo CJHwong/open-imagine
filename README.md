@@ -29,7 +29,7 @@ Video builds its engine on the first run and needs [ffmpeg and the model terms](
 
 LTX-2.5 on CUDA supports Generate with text, keyframes, an audio track, and optional generated sound.
 A track drives the mouth. With sound enabled, the clip encodes the track as AAC.
-Edit offers Day to night after the [adapter setup](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
+Edit offers the tested effects after the [adapter setup](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
 Fast mode is unavailable on CUDA.
 
 MiniMax H3 on CUDA supports Generate with text, a first or last frame, or pictures with an audio track.
