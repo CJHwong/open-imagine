@@ -3,6 +3,7 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
 #   "diffusers==0.43.0",
+#   "peft==0.22.0",
 #   "transformers>=5.23.0",
 #   "accelerate>=1.0",
 #   "torchvision",
@@ -54,6 +55,8 @@ import json
 import os
 import sys
 import time
+from fractions import Fraction
+from math import ceil
 from pathlib import Path
 
 PTXAS = Path("/usr/local/cuda/bin/ptxas")
@@ -236,6 +239,104 @@ def reference_image(encoded: str):
         return found.convert("RGB")
 
 
+def edit_weights(edit: dict) -> Path:
+    """Only the server's measured effect can select a cached adapter."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    filename = "ltx-2.5-22b-ic-lora-day-to-night-0.9.safetensors"
+    if (edit["adapter"], edit["card"], edit["lora_file"]) != ("day-to-night", "Day-To-Night", filename):
+        raise ValueError("The CUDA video edit selected an unsupported adapter.")
+    try:
+        return Path(
+            hf_hub_download(
+                repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night",
+                filename=filename,
+                revision="efacd584eb2275c1cbf82c3d80093c428d4382cd",
+                local_files_only=True,
+            )
+        )
+    except LocalEntryNotFoundError:
+        raise ValueError("Install the Day to night weights from the LTX CUDA setup guide before editing.") from None
+
+
+def presentation_intervals(container, rate):
+    """Yield each frame and its end time, relative to the first displayed frame."""
+    if not container.streams.video:
+        raise ValueError("The edit clip has no video frames.")
+    decoded = iter(container.decode(video=0))
+    frame = next(decoded, None)
+    if frame is None:
+        raise ValueError("The edit clip has no video frames.")
+    period = 1 / Fraction(container.streams.video[0].average_rate or rate)
+    origin = frame.pts * frame.time_base if frame.pts is not None else 0
+    start = origin
+    for following in decoded:
+        duration = frame.duration * frame.time_base if frame.duration else period
+        end = following.pts * following.time_base if following.pts is not None else start + duration
+        end = max(start, end)
+        yield frame, end - origin
+        frame, start = following, end
+    duration = frame.duration * frame.time_base if frame.duration else period
+    yield frame, start + duration - origin
+
+
+def edit_frames(encoded: str, width: int, height: int, count: int, frame_rate: float):
+    """Sample the source on the output timeline and keep a 1 + 8k prefix for the video VAE."""
+    import av
+    from PIL import ImageOps
+
+    frames = []
+    rate = Fraction(str(frame_rate))
+    with av.open(io.BytesIO(base64.b64decode(encoded)), options={"protocol_whitelist": "pipe"}) as container:
+        for frame, end in presentation_intervals(container, rate):
+            repeat = min(count, ceil(end * rate)) - len(frames)
+            if repeat > 0:
+                frames.extend([ImageOps.fit(frame.to_image(), (width, height))] * repeat)
+            if len(frames) == count:
+                break
+    if len(frames) < 9:
+        raise ValueError("The edit clip must cover at least 9 frames at the output frame rate.")
+    usable = 1 + (len(frames) - 1) // 8 * 8
+    return frames[:usable]
+
+
+def run_edit(pipe, edit: dict, arguments: dict):
+    import torch
+    from diffusers import LTX2InContextPipeline
+    from diffusers.pipelines.ltx2.pipeline_ltx2_ic_lora import LTX2ReferenceCondition
+    from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES
+
+    weight = edit_weights(edit)
+    frames = edit_frames(
+        edit["clip"], arguments["width"], arguments["height"], arguments["num_frames"], arguments["frame_rate"]
+    )
+    # from_pipe shares the resident components. Its default cast to float32 exceeds Spark's memory.
+    editor = LTX2InContextPipeline.from_pipe(pipe, dtype=torch.bfloat16)
+    try:
+        editor.load_lora_weights(
+            str(weight.parent), weight_name=weight.name, adapter_name="edit", local_files_only=True
+        )
+        editor.set_adapters("edit", edit["strength"])
+        return editor(
+            **arguments,
+            reference_conditions=[LTX2ReferenceCondition(frames=frames, strength=1.0)],
+            reference_downscale_factor=1,
+            sigmas=DISTILLED_SIGMA_VALUES,
+            guidance_scale=1.0,
+            stg_scale=0.0,
+            modality_scale=1.0,
+            guidance_rescale=0.0,
+            audio_guidance_scale=1.0,
+            audio_stg_scale=0.0,
+            audio_modality_scale=1.0,
+            audio_guidance_rescale=0.0,
+        )
+    finally:
+        # A failed load can install some layers. The next job reuses this transformer.
+        editor.unload_lora_weights()
+
+
 def decode_track(encoded: str, rate: int, limit: int):
     """The track as stereo float samples at the given rate, decoded in memory and only as
     far as the clip. Every track is stereo because the audio VAE's first convolution takes
@@ -356,7 +457,7 @@ def run(pipe, job: dict) -> dict:
             )
             for entry in job["references"]
         ]
-    result = pipe(**arguments)
+    result = run_edit(pipe, job["edit"], arguments) if job.get("edit") else pipe(**arguments)
     frames = unpack(result[0])
     audio, audio_sample_rate = None, None
     if job.get("include_audio", True):

@@ -28,6 +28,11 @@ LTX_CUDA_MAX_FRAMES = 361
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "generate")
+    if mode == "edit":
+        # Two cold Studio runs on Spark used at most 87.73 GiB at 768 x 448 and 97 frames.
+        # Other sizes remain unmeasured. The estimate keeps 3.27 GiB of headroom.
+        size = tuple(_positive_integer(payload.get(name)) for name in ("width", "height", "num_frames"))
+        return 91.0 if size == (768, 448, 97) else None
     if mode != "generate":
         return None
     width = _positive_integer(payload.get("width", 384))

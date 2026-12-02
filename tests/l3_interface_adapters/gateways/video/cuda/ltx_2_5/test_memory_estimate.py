@@ -26,6 +26,12 @@ def test_the_defaults_are_the_small_anchor():
 
 def test_edit_is_unmeasured_on_cuda():
     assert estimate_peak_gib({"mode": "edit", "width": 768, "height": 768, "num_frames": 97}) is None
+    assert estimate_peak_gib({"mode": "edit", "width": 448, "height": 768, "num_frames": 97}) is None
+    assert estimate_peak_gib({"mode": "unsupported"}) is None
+
+
+def test_measured_day_to_night_edit_has_a_memory_estimate():
+    assert estimate_peak_gib({"mode": "edit", "width": 768, "height": 448, "num_frames": 97}) == 91.0
 
 
 def test_a_shape_past_the_cap_fails_closed():

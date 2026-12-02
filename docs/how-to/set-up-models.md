@@ -334,6 +334,21 @@ ready, however they got there. A model with a missing file refuses to run; the p
 `uv` must be on the server's PATH, because each engine runs as a PEP 723 script child with
 its own pinned environment; YuE2 moves that environment's torch to 2.15 so `mslk` will load.
 
+To use LTX-2.5 Day to night on CUDA, accept the [adapter terms](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night).
+Then download the 327 MB adapter into the Hugging Face cache for the Studio user:
+
+```sh
+uv run --with huggingface-hub hf download Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night \
+  ltx-2.5-22b-ic-lora-day-to-night-0.9.safetensors \
+  --revision efacd584eb2275c1cbf82c3d80093c428d4382cd
+```
+
+The edit uses the source up to the requested duration. The source must cover at least nine frames
+at 24 frames per second. If it is shorter than the requested output, the model generates the remainder.
+Other LTX effects remain unavailable on CUDA.
+If `require_memory_estimate` is enabled, CUDA Edit accepts only 768 x 448. The portrait size
+has no measured memory estimate yet.
+
 Weights download when a model is prepared, as on the Mac. Two backends keep a pack of quantized weights
 rather than quantizing on every start:
 
