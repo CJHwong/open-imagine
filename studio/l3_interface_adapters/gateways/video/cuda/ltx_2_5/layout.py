@@ -1,6 +1,7 @@
 """Layout to Render on the resident LTX CUDA components."""
 
 from functools import wraps
+from pathlib import Path
 from types import SimpleNamespace
 
 
@@ -13,6 +14,7 @@ def runtime():
     from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES, STAGE_2_DISTILLED_SIGMA_VALUES
     from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchEulerDiscreteScheduler
     from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
 
     class AncestralScheduler(FlowMatchEulerDiscreteScheduler):
         """Rectified-flow ancestral update used by the Layout recipe."""
@@ -41,12 +43,21 @@ def runtime():
                 return FlowMatchEulerDiscreteSchedulerOutput(prev_sample=result)
             return (result,)
 
-    def upsampler():
-        model = snapshot_download(
-            "Lightricks/LTX-2.5-Diffusers",
-            revision="4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3",
-            local_files_only=True,
-        )
+    def upsampler_source():
+        # Checked before stage one, so a missing upsampler costs no GPU time.
+        try:
+            model = snapshot_download(
+                "Lightricks/LTX-2.5-Diffusers",
+                revision="4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3",
+                local_files_only=True,
+            )
+        except LocalEntryNotFoundError:
+            model = None
+        if model is None or not (Path(model) / "latent_upsampler" / "config.json").is_file():
+            raise ValueError("Install the Layout to Render upsampler from the LTX CUDA setup guide before editing.")
+        return model
+
+    def upsampler(model):
         return LTX2LatentUpsamplerModel.from_pretrained(
             model, subfolder="latent_upsampler", torch_dtype=torch.bfloat16, local_files_only=True
         )
@@ -60,6 +71,7 @@ def runtime():
         scheduler=AncestralScheduler.from_config,
         condition=LTX2VideoCondition,
         reference=LTX2ReferenceCondition,
+        upsampler_source=upsampler_source,
         upsampler=upsampler,
         upsample=lambda vae, model: LTX2LatentUpsamplePipeline(vae=vae, latent_upsampler=model),
         seed=torch.manual_seed,
@@ -83,6 +95,7 @@ def virtual_look_coordinates(editor):
 def layout_edit(pipe, edit, arguments, weight, frames):
     """Render a Layout edit. The look is the sole item in arguments['conditions']."""
     engine = runtime()
+    source = engine.upsampler_source()
     engine.seed(arguments["generator"].initial_seed())
     editor = engine.editor(pipe)
     editor.scheduler = engine.scheduler(editor.scheduler.config)
@@ -120,7 +133,7 @@ def layout_edit(pipe, edit, arguments, weight, frames):
             output_type="latent",
             return_dict=False,
         )
-        model = engine.upsampler()
+        model = engine.upsampler(source)
         model.to(editor._execution_device)
         upsample = engine.upsample(editor.vae, model)
         video = upsample(latents=video, latents_normalized=False, output_type="latent", return_dict=False)[0]
