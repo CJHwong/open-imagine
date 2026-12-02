@@ -111,7 +111,8 @@ def minimax_h3_image_cuda_capabilities(
             replace(GENERATE, estimate=generate_estimate),
             replace(EDIT, estimate=edit_estimate),
         ),
-        max_batch=1,
+        # A batch is a chain of single runs in the resident child, as on the Mac.
+        max_batch=4,
         description=DESCRIPTIONS.get(backend_id, DESCRIPTIONS["minimax_h3_image"]),
         engine="cuda",
     )

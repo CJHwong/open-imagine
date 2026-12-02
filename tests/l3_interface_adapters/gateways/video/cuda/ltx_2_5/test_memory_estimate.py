@@ -26,35 +26,53 @@ def test_the_defaults_are_the_small_anchor():
     assert estimate_peak_gib({"mode": "generate"}) == 84.0
 
 
-def test_edit_is_unmeasured_on_cuda():
-    assert estimate_peak_gib({"mode": "edit", "width": 768, "height": 768, "num_frames": 97}) is None
-    assert estimate_peak_gib({"mode": "edit", "width": 448, "height": 768, "num_frames": 97}) is None
+def test_an_edit_without_a_known_effect_or_shape_fails_closed():
+    request = {"mode": "edit", "adapter": "day-to-night", "width": 768, "height": 448, "num_frames": 97}
+    assert estimate_peak_gib({**request, "adapter": "custom"}) is None
+    assert estimate_peak_gib({**request, "adapter": None}) is None
+    assert estimate_peak_gib({**request, "width": None}) is None
+    assert estimate_peak_gib({**request, "width": 2048}) is None
+    assert estimate_peak_gib({**request, "num_frames": 369}) is None
     assert estimate_peak_gib({"mode": "unsupported"}) is None
 
 
-def test_measured_day_to_night_edit_has_a_memory_estimate():
-    request = {"mode": "edit", "adapter": "day-to-night", "width": 768, "height": 448, "num_frames": 97}
-    assert estimate_peak_gib(request) == 91.0
-    assert estimate_peak_gib({**request, "adapter": "deblur"}) is None
-    assert estimate_peak_gib({**request, "adapter": None}) is None
-
-
 @pytest.mark.parametrize(
-    "adapter,width,height,frames,expected",
+    "adapter,width,height,frames,measured,expected",
     [
-        ("water-simulation", 1280, 704, 97, 95.0),
-        ("clean-plate", 1024, 576, 49, 91.0),
-        ("deblur", 960, 544, 121, 96.0),
-        ("decompression", 960, 544, 121, 94.5),
-        ("restore", 960, 544, 97, 95.5),
-        ("upscale-2x", 768, 768, 49, 88.0),
-        ("layout-to-render", 1920, 1088, 65, 101.5),
+        ("day-to-night", 768, 448, 97, 87.73, 91.4),
+        ("water-simulation", 1280, 704, 97, 91.37, 95.7),
+        ("clean-plate", 1024, 576, 49, 87.21, 91.2),
+        ("deblur", 960, 544, 121, 92.07, 95.3),
+        ("decompression", 960, 544, 121, 90.90, 94.8),
+        ("restore", 960, 544, 97, 91.83, 95.4),
+        ("upscale-2x", 768, 768, 49, 84.60, 91.2),
+        ("layout-to-render", 1920, 1088, 65, 97.92, 101.4),
+        # Portrait twins and a longer upscale, measured through the Studio on the same day.
+        ("day-to-night", 448, 768, 97, 87.48, 91.4),
+        ("water-simulation", 704, 1280, 97, 92.02, 95.7),
+        ("clean-plate", 576, 1024, 49, 87.54, 91.2),
+        ("deblur", 544, 960, 121, 89.15, 95.3),
+        ("decompression", 544, 960, 121, 91.11, 94.8),
+        ("restore", 544, 960, 97, 90.43, 95.4),
+        ("upscale-2x", 768, 1280, 121, 93.15, 96.5),
     ],
 )
-def test_measured_edit_effect_has_its_own_peak(adapter, width, height, frames, expected):
+def test_an_edit_bound_clears_its_measured_peak_by_the_margin(adapter, width, height, frames, measured, expected):
     request = {"mode": "edit", "adapter": adapter, "width": width, "height": height, "num_frames": frames}
     assert estimate_peak_gib(request) == expected
-    assert estimate_peak_gib({**request, "num_frames": frames + 8}) is None
+    assert expected - measured >= 3.2
+
+
+def test_a_portrait_edit_takes_the_bound_of_its_landscape_twin():
+    landscape = {"mode": "edit", "adapter": "water-simulation", "width": 1280, "height": 704, "num_frames": 97}
+    portrait = {**landscape, "width": 704, "height": 1280}
+    assert estimate_peak_gib(portrait) == estimate_peak_gib(landscape) == 95.7
+
+
+def test_a_longer_edit_takes_a_higher_bound():
+    request = {"mode": "edit", "adapter": "deblur", "width": 960, "height": 544, "num_frames": 121}
+    short, long = estimate_peak_gib(request), estimate_peak_gib({**request, "num_frames": 241})
+    assert short is not None and long is not None and long > short
 
 
 def test_a_shape_past_the_cap_fails_closed():

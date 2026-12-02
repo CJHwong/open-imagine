@@ -98,6 +98,15 @@ TURBO_EDIT = ModeSpec(
     max_references=MAX_REFERENCES,
     prompt_hint="For example: make it night, with the lights on",
     prompt_required="An edit instruction is required.",
+    # The page sends a marked region as one more reference: an opaque mask whose colours name
+    # the areas, and a sentence that names each area by its colour. This child passes every
+    # reference to the pipeline as vision context, the same as the MLX engine, so the mask needs
+    # no engine code. The figure that offers it here is this engine's own; PROMPT_EVALUATION.md
+    # beside this file holds it.
+    region_marking=True,
+    # Each reference is edited on its own through the one-reference call measured above, so a
+    # batch adds runs and not a new engine path.
+    each_reference=True,
 )
 
 

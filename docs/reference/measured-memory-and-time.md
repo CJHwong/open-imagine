@@ -404,6 +404,14 @@ Peak RSS is the largest sampled process-tree resident memory. It can omit GPU al
 | nvfp4 edit match | 1.78 | 41.24 | Decoded 1600 × 900 | 4 |
 | nvfp4 edit four | 1.98 | 64.79 | Decoded 1024 × 1024 | 4 |
 
+A batch is a chain of single runs. Measured 2026-12-02 on the DGX Spark through the Studio API,
+fp8, transformers 5.24.1, seed 7: an edit with four 1024 × 1024 references and `count: 4`
+returned four 1024 × 1024 images in 407.4 s, about four times the single "fp8 edit four" row.
+Free memory went no lower than 50.2 GiB. With the model loaded, four 1024 × 1024 generates took
+23.2 s. A cancel 10 s into a four-image generate ended the run 1 s later as `cancelled`, with the
+finished image kept. Cancel stops the child, so the next generate reloaded the pack: 49.4 s against
+about 6 s warm.
+
 #### NVFP4 configurations
 
 These rows use the Qwen NVFP4 configuration or the H3 NVFP4 backend. The process footprint was not sampled in this table.
@@ -629,6 +637,49 @@ AuK idles 29.4 GiB below its pre-load baseline, and its warm transients were at 
 The admission estimate keeps the whole-machine peak, so a run whose model is loaded pays the
 transient only. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
 took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
+
+#### LTX-2.5 Edit on CUDA
+
+Measured on 2026-12-02 through the Studio operations API, one edit at a time, each after a
+memory release and a settled baseline. The peak is the baseline before any model loaded, less the
+lowest MemAvailable, sampled five times a second, so a cold load is inside it. An H3-Image
+download ran beside the second set, so those peaks may read high. The bound is what admission
+charges: the generate line at the output shape plus the effect's margin, and each bound clears
+its measured peak by at least 3.2 GiB.
+
+| Effect | Output | Peak (GiB) | Bound (GiB) | Time (s) |
+| --- | --- | ---: | ---: | ---: |
+| day-to-night | 768 × 448, 97 frames | 87.73 | 91.4 | |
+| day-to-night | 448 × 768, 97 frames | 87.48 | 91.4 | 122.5 |
+| water-simulation | 1280 × 704, 97 frames | 91.37 | 95.7 | |
+| water-simulation | 704 × 1280, 97 frames | 92.02 | 95.7 | 236.1 |
+| clean-plate | 1024 × 576, 49 frames | 87.21 | 91.2 | |
+| clean-plate | 576 × 1024, 49 frames | 87.54 | 91.2 | 98.3 |
+| deblur | 960 × 544, 121 frames | 92.07 | 95.3 | |
+| deblur | 544 × 960, 121 frames | 89.15 | 95.3 | 181.6 |
+| decompression | 960 × 544, 121 frames | 90.90 | 94.8 | |
+| decompression | 544 × 960, 121 frames | 91.11 | 94.8 | 162.5 |
+| restore | 960 × 544, 97 frames | 91.83 | 95.4 | |
+| restore | 544 × 960, 97 frames | 90.43 | 95.4 | 190.5 |
+| upscale-2x | 768 × 768, 49 frames | 84.60 | 91.2 | |
+| upscale-2x | 768 × 1280, 121 frames | 93.15 | 96.5 | 225.6 |
+| layout-to-render | 1920 × 1088, 65 frames | 97.92 | 101.4 | |
+| layout-to-render | 1088 × 1920, 65 frames | 95.37 | 101.4 | 277.7 |
+
+The landscape rows were measured for the first CUDA Edit release; their times were not kept.
+With admission set to require an estimate, the 704 × 1280 water edit was admitted and finished
+in 230.7 s.
+
+#### Three-second H3 clips on CUDA
+
+The child lowers the pipeline's 5 s floor to 3 s. Measured on 2026-12-02 through the Studio
+operations API, 512 × 288, 73 frames, seed 7.
+
+| Request | Time (s) | Result |
+| --- | ---: | --- |
+| Flash, text, first clip of the child, load included | 109.5 | 73 frames, 3.05 s of audio |
+| Flash, first and last frame | 22.1 | 73 frames, 3.05 s of audio |
+| Base H3, text, first clip of the child, load included | 189.9 | 73 frames, 3.05 s of audio |
 
 ### H3-Image pack setup
 

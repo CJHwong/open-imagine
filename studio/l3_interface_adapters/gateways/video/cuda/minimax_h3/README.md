@@ -20,7 +20,10 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
 - No clip as a reference. `ref2va` takes three, and the studio does not offer them: on
   2026-11-24 one clip took 22 times a text run at 512 × 288 and copied its own scene over the
   picture beside it, and three clips ran the Spark out of memory even at 288p.
-- 124 to 345 frames at 24 fps, which is 5 to 14.4 s. The pipeline refuses under 5 s.
+- 73 to 345 frames at 24 fps, which is 3 to 14.4 s. The pipeline's own floor is 5 s, a class
+  property that only its two input checks read. The child lowers it to 3 s, the Mac backend's
+  floor. On the DGX Spark on 2026-12-02, at 512 × 288 and 73 frames, Flash text, Flash first and
+  last frame, and base text each made a 73-frame clip with 3.05 s of audio.
 - 50 steps, the default of diffusers and SGLang, or 20 in Fast mode. 50 is not a limit of the
   weights: the MLX backend runs the same base checkpoint at eight transformer calls. No shorter
   schedule was tried here.

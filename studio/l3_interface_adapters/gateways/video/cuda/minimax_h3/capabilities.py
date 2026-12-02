@@ -1,8 +1,9 @@
 """MiniMax H3 on the CUDA engine: diffusers' modular blocks, NVFP4 weights.
 
 The form is the released checkpoint's, not the MLX backend's. diffusers takes a still only as
-the first or the last frame, and a clip from 5 to 15 seconds, so the 3 s preset and the mid-clip
-keyframes of the MLX backend have no place here. Pictures of what to show and an audio track go
+the first or the last frame, so the mid-clip keyframes of the MLX backend have no place here.
+diffusers also refuses a clip under 5 s, a property of its pipeline and not of the weights: the
+MLX backend renders 3 s on the same checkpoint, and the child lowers that floor to match. Pictures of what to show and an audio track go
 through the `ref2va` workflow, which takes no keyframe and refuses a track alone.
 """
 
@@ -21,9 +22,11 @@ FAST_STEPS = 20
 # DGX Spark on 2026-11-24, at 512 x 288 and 124 frames, through the child directly, a call took
 # 2.8 s for text and 17.0 s for two pictures, against 3.3 s and 18.8 s for a base call.
 FLASH_STEPS = 6
-# At 24 fps the pipeline refuses under 120 frames or over 360, after rounding up to 17n + 5:
-# 73 and 97 were refused on 2026-11-20. 124 is the first count on that grid, 345 the last.
-MIN_FRAMES = 124
+# At 24 fps diffusers refuses over 360 frames, after rounding up to 17n + 5, so 345 is the last
+# count on that grid. It refused 73 and 97 on 2026-11-20 by its 5 s floor, which the child lowers
+# to 3 s: 73 frames is the MLX backend's shortest clip.
+MIN_FRAMES = 73
+DEFAULT_FRAMES = 124
 MAX_FRAMES = 345
 MAX_STILLS = 2
 # `ref2va` takes up to nine pictures. It also takes three clips, which the studio does not offer:
@@ -114,8 +117,8 @@ CAPABILITIES = VideoCapabilities(
     min_frames=MIN_FRAMES,
     max_frames=MAX_FRAMES,
     frame_step=17,
-    duration_presets=(124, 243, 345),
-    default_frames=MIN_FRAMES,
+    duration_presets=(73, 124, 243, 345),
+    default_frames=DEFAULT_FRAMES,
     frame_rate=24,
     modes=(GENERATE,),
     max_references=MAX_STILLS,

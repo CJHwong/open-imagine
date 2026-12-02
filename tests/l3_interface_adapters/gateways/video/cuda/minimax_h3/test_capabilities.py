@@ -15,12 +15,13 @@ def test_every_size_is_on_the_32_pixel_grid_and_under_the_pipeline_area_cap():
         assert shape.width * shape.height <= 768 * 1344
 
 
-def test_every_length_is_on_the_17n_plus_5_grid_between_5_and_15_seconds():
-    """The pipeline refused 73 and 97 frames on the DGX Spark: it takes 120 to 360 at 24 fps."""
+def test_every_length_is_on_the_17n_plus_5_grid_between_3_and_15_seconds():
+    """The child lowers diffusers' 5 s floor to 3 s, the MLX backend's shortest clip."""
     counts = range(MIN_FRAMES, MAX_FRAMES + 1, CAPABILITIES.frame_step)
-    assert all((count - 5) % 17 == 0 and 120 <= count <= 360 for count in counts)
-    assert MIN_FRAMES - 17 < 120 and MAX_FRAMES + 17 > 360
+    assert all((count - 5) % 17 == 0 and 72 <= count <= 360 for count in counts)
+    assert MIN_FRAMES == 73 and MAX_FRAMES + 17 > 360
     assert set(CAPABILITIES.duration_presets) <= set(counts)
+    assert CAPABILITIES.default_frames == 124
 
 
 def test_the_form_takes_two_stills_a_track_and_fast_mode():

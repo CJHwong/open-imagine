@@ -67,6 +67,14 @@ class FakePipe:
         "transformer",
     )
 
+    @property
+    def min_duration(self):
+        return 5.0
+
+    @property
+    def max_duration(self):
+        return 15.0
+
     def __init__(self):
         self.components = {}
         self.loads = []
@@ -280,6 +288,9 @@ def test_load_takes_one_large_component_at_a_time_and_hooks_both_transformers(wo
     assert all(pipe.components[name].layers["visual.proj"] in quantized for name in child.TRANSFORMERS)
     assert {config for _, config in world.quantized} == {"nvfp4"}
     assert "loaded MiniMaxAI/MiniMax-H3" in capsys.readouterr().err
+    assert (pipe.min_duration, pipe.max_duration) == (3.0, 15.0)
+    # The floor moves on this pipeline only, not on the class every pipeline shares.
+    assert FakePipe().min_duration == 5.0
 
 
 def test_flash_reads_everything_but_the_base_transformers_and_its_own_pinned_pair(world):
@@ -387,6 +398,7 @@ def test_flash_loads_its_own_transformers_and_keeps_its_small_layers_in_bf16(fla
         kept = ("blocks.0.attn.to_q.down", "blocks.0.attn.to_q.up", "blocks.0.adaln_proj.linear", "norm_out.linear")
         assert not [part for part in kept if model.layers[part] in quantized]
     assert f"loaded {child.FLASH_MODEL}" in capsys.readouterr().err
+    assert (pipe.min_duration, pipe.max_duration) == (3.0, 15.0)
 
 
 def test_flash_refuses_to_load_when_its_swap_no_longer_matches(flash):

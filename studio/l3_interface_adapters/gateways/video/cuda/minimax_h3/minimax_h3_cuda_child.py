@@ -95,6 +95,10 @@ FLASH_SWAPS = {"set_timesteps": 3, "denoiser": 3}
 FLASH_KEPT = ("adaln_proj.", "norm_out.")
 """The fragments end with a dot: `adaln_proj.linear` and `norm_out.linear` are kept, and a name
 that merely starts with the word is not."""
+MIN_SECONDS = 3.0
+"""diffusers refuses a clip under 5 s, a property of its pipeline and not of the weights: the MLX
+engine renders 73 frames, 3.04 s, on the same checkpoint. The two duration checks read this
+floor from the pipeline and nothing else reads it."""
 TEXT_GAIN = 10 ** (6.8 / 20)
 """The Flash text clips measured 6.8 dB quieter than base H3 at seed 7 through the studio; the
 picture clips were level. This is the amplitude ratio that matches the base for text."""
@@ -233,6 +237,15 @@ def land_flash_transformer(pipe, name: str, path: str) -> None:
     land_in_nvfp4(model, kept=(*pairs, *FLASH_KEPT))
 
 
+def allow_short_clips(pipe) -> None:
+    """Lower the pipeline's duration floor to `MIN_SECONDS`, for this pipeline only."""
+
+    class ShortClips(type(pipe)):
+        min_duration = MIN_SECONDS
+
+    pipe.__class__ = ShortClips
+
+
 def load(model: str, revision: str, flash: bool = False):
     import torch
     from diffusers import ModularPipeline
@@ -243,6 +256,7 @@ def load(model: str, revision: str, flash: bool = False):
         weights = snapshot(FLASH_MODEL, FLASH_REVISION, FLASH_WEIGHTS, tuple(FLASH_FOLDERS.values()))
     else:
         pipe = ModularPipeline.from_pretrained(snapshot(model, revision))
+    allow_short_clips(pipe)
     small = [name for name in pipe.component_names if name not in QUANTIZED]
     pipe.load_components(names=small, dtype=torch.bfloat16, device_map="cpu")
     for name in ("vae", "audio_vae"):
