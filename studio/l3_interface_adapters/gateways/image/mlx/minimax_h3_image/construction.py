@@ -15,6 +15,7 @@ from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.storage_as
 from studio.l3_interface_adapters.gateways.image.shared.h3_image_pe_rewriter import H3ImagePeRewriter
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import reject_lora_tables
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 
 
 def minimax_h3_image_backend(
@@ -55,6 +56,15 @@ def memory_estimator(config):
     return estimate_peak_gib
 
 
+def environments(config: ModelConfigurationGateway):
+    """The run's stages, and the rewriter's when the section names its pack."""
+    folder = Path(__file__).parent
+    run = engine_environment(folder / "minimax_h3_image_child.py")
+    if not config.backend("minimax_h3_image").get("rewrite_model_dir"):
+        return (run,)
+    return (run, engine_environment(folder / "h3_image_pe_child.py", label="Rewriter engine"))
+
+
 PROVIDER = ModelProvider(
     "minimax_h3_image",
     "image",
@@ -63,4 +73,5 @@ PROVIDER = ModelProvider(
     rewriter=build_rewriter,
     storage_assets=storage_assets,
     storage_name="MiniMax H3-Image",
+    environments=environments,
 )

@@ -8,6 +8,7 @@ from pathlib import Path
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.ltx25_cuda_backend_gateway import Ltx25CudaBackendGateway
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.memory_estimate import estimate_peak_gib
@@ -30,15 +31,15 @@ class SharedChild:
     """The video child, and the record of the prompts its enhancer wrote."""
 
     child: StdioChild
+    fetch_edit: tuple[str, ...] = ()
     rewritten: RewrittenPrompts = field(default_factory=RewrittenPrompts)
 
 
 def _new_child(config: ModelConfigurationGateway) -> SharedChild:
     model = str(config.backend("ltx_2_5").get("model", DEFAULT_MODEL))
     script = Path(__file__).with_name("ltx25_cuda_child.py")
-    return SharedChild(
-        StdioChild([uv_launcher(), "run", "--python", "3.12", "--script", str(script), "--model", model])
-    )
+    command = [uv_launcher(), "run", "--python", "3.12", "--script", str(script), "--model", model]
+    return SharedChild(StdioChild(command), fetch_edit=(*command, "--fetch-edit"))
 
 
 def _resident(config: ModelConfigurationGateway, services) -> SharedChild:
@@ -55,7 +56,7 @@ def _resident(config: ModelConfigurationGateway, services) -> SharedChild:
 
 def ltx25_cuda_backend(config: ModelConfigurationGateway, services=None, **_):
     shared = _resident(config, services)
-    return Ltx25CudaBackendGateway(shared.child, shared.rewritten)
+    return Ltx25CudaBackendGateway(shared.child, shared.rewritten, shared.fetch_edit)
 
 
 def build_rewriter(config: ModelConfigurationGateway, backend_id: str, *, services=None, **_):
@@ -65,6 +66,10 @@ def build_rewriter(config: ModelConfigurationGateway, backend_id: str, *, servic
 
 def memory_estimator(config):
     return estimate_peak_gib
+
+
+def environments(config: ModelConfigurationGateway):
+    return (engine_environment(Path(__file__).with_name("ltx25_cuda_child.py"), "3.12"),)
 
 
 PROVIDER = ModelProvider(
@@ -79,4 +84,5 @@ PROVIDER = ModelProvider(
     # 78.6 GiB of machine memory while loaded and idle, measured on the DGX Spark,
     # 2026-11-28. The module weights are 80.3 GB on disk.
     resident_gib=78.6,
+    environments=environments,
 )

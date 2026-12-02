@@ -2,7 +2,7 @@
 
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.construction import cuda_child
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.construction import cuda_child, cuda_environments
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_flash.auk_flash_cuda_backend_gateway import (
     AukFlashCudaBackendGateway,
 )
@@ -29,4 +29,5 @@ PROVIDER = ModelProvider(
     # 30.3 GiB of machine memory while loaded and idle, measured on the DGX Spark,
     # 2026-11-28. The device allocation is about 21.5 GiB of that.
     resident_gib=30.3,
+    environments=cuda_environments,
 )

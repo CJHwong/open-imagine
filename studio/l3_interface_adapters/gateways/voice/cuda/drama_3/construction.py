@@ -7,6 +7,7 @@ from pathlib import Path
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.voice.cuda.drama_3.drama3_cuda_backend_gateway import (
     Drama3CudaBackendGateway,
@@ -37,6 +38,10 @@ def memory_estimator(config):
     return estimate_peak_gib
 
 
+def environments(config: ModelConfigurationGateway):
+    return (engine_environment(Path(__file__).with_name("drama3_cuda_child.py"), "3.12"),)
+
+
 PROVIDER = ModelProvider(
     "drama_3",
     "voice",
@@ -48,4 +53,5 @@ PROVIDER = ModelProvider(
     # 45.2 GiB of machine memory while loaded and idle, measured on the DGX Spark,
     # 2026-11-28. The FP8 weights are about 40 GiB of that.
     resident_gib=45.2,
+    environments=environments,
 )

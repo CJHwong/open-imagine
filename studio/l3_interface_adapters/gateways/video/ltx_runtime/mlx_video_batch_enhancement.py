@@ -21,7 +21,7 @@ def enhance_commands(commands):
     groups = {}
     for command in selected:
         command.remove("--enhance-prompt")
-        args = parser.parse_args(command[1:])
+        args = parser.parse_args(command)
         if args.seed < 0:
             args.seed = random.randint(0, 2**31 - 1)
             if "--seed" in command:

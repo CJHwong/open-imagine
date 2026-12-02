@@ -6,13 +6,13 @@
 #   "torch==2.15.0",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
-#   "soundfile",
-#   "numpy",
-#   "torchaudio",
-#   "pretty_midi",
-#   "mir_eval",
-#   "mido",
-#   "imageio-ffmpeg",
+#   "soundfile==0.13.1",
+#   "numpy==2.2.6",
+#   "torchaudio==2.11.1",
+#   "pretty_midi==0.2.11.post0",
+#   "mir_eval==0.8.2",
+#   "mido==1.3.3",
+#   "imageio-ffmpeg==0.8.2",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"
@@ -129,6 +129,21 @@ def move_by_way_of_memory(module, device: str) -> None:
             tensor.data = landed
 
 
+def fetch_transcriber(extras_dir: Path) -> tuple[Path, str]:
+    """Install the pinned transcription script and fetch SheetSage2 and MERT-v2.
+
+    A prepare runs this, so a first transcription finds both in the cache. Each step keeps
+    what is already in place.
+    """
+    from huggingface_hub import snapshot_download
+
+    directory = install_transcriber(extras_dir)
+    patterns = ["config.json", "*.json", "*.safetensors", "*.py", "LICENSE"]
+    snapshot_download(SHEETSAGE, revision=SHEETSAGE_REVISION, allow_patterns=patterns)
+    base_model = snapshot_download(MERT, revision=MERT_REVISION, allow_patterns=patterns)
+    return directory, base_model
+
+
 def transcriber(extras_dir: Path):
     """SheetSage2 on MERT-v2, held after the first transcription.
 
@@ -140,12 +155,7 @@ def transcriber(extras_dir: Path):
     """
     if TRANSCRIBER:
         return TRANSCRIBER["model"], TRANSCRIBER["tools"]
-    from huggingface_hub import snapshot_download
-
-    directory = install_transcriber(extras_dir)
-    patterns = ["config.json", "*.json", "*.safetensors", "*.py", "LICENSE"]
-    snapshot_download(SHEETSAGE, revision=SHEETSAGE_REVISION, allow_patterns=patterns)
-    base_model = snapshot_download(MERT, revision=MERT_REVISION, allow_patterns=patterns)
+    directory, base_model = fetch_transcriber(extras_dir)
     import imageio_ffmpeg
 
     # The transcriber's decoder asks for a command called `ffmpeg`. The package ships a
@@ -681,6 +691,7 @@ def main() -> int:
     parser.add_argument("--quantize", default="bf16", choices=sorted(QUANTIZERS))
     parser.add_argument("--pack-dir", default="")
     parser.add_argument("--extras-dir", default="~/.cache/open-imagine/yue2")
+    parser.add_argument("--fetch-transcription", action="store_true", help="Fetch the transcriber, then exit.")
     arguments = parser.parse_args()
     import torch
 
@@ -688,6 +699,9 @@ def main() -> int:
     if mismatch:
         say(f"This environment is not the one the script declares: {mismatch}.")
         return 2
+    if arguments.fetch_transcription:
+        fetch_transcriber(Path(arguments.extras_dir))
+        return 0
     if not torch.cuda.is_available():
         say("CUDA is not available in this environment")
         return 2

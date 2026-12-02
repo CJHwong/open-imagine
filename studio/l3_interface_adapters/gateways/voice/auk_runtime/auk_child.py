@@ -18,6 +18,8 @@
 #     "av==17.1.0",
 #     "opencc-python-reimplemented==0.1.7",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """The AuK engine, resident, answering one JSON call per line on stdin.
 

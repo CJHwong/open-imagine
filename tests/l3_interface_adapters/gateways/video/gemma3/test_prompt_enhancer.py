@@ -1,12 +1,17 @@
 import json
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from studio.l1_entities.errors import Cancelled, StudioError
-from studio.l3_interface_adapters.gateways.video.gemma3.prompt_enhancer import Gemma3PromptEnhancer
+from studio.l3_interface_adapters.gateways.video.gemma3.prompt_enhancer import (
+    CHILD,
+    GEMMA_REPOSITORY,
+    Gemma3PromptEnhancer,
+)
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
 
 UV_PATH = "/opt/homebrew/bin/uv"
@@ -142,3 +147,51 @@ def test_enhanced_image_cache_matches_pixels_instead_of_reference_presence(monke
     assert engine.is_enhanced("A shot.", (SimpleNamespace(png=b"first"), changed))
     assert not engine.is_enhanced("A shot.", (changed,))
     assert not engine.is_enhanced("A shot.", ())
+
+
+def test_a_prepare_builds_the_child_and_fetches_the_gemma_the_engine_loads(monkeypatch):
+    engine = enhancer(monkeypatch)
+    calls = []
+    monkeypatch.setattr(
+        engine, "_execute_process", lambda command, *rest, **options: calls.append((command, rest, options))
+    )
+
+    engine.prepare()
+
+    command, rest, options = calls[0]
+    assert command == [UV_PATH, "run", "--script", str(CHILD), "--prepare", GEMMA_REPOSITORY]
+    assert CHILD.is_file()
+    assert rest == (None, None)
+    assert options["timeout_seconds"] == 6 * 3600
+    assert options["timeout_message"] == "Preparing the LTX prompt enhancer timed out after six hours."
+    assert (
+        options["failure_message"](3, ["a", "b"])
+        == "Preparing the LTX prompt enhancer failed with exit status 3: a | b"
+    )
+    assert (
+        options["failure_message"](4, [])
+        == "Preparing the LTX prompt enhancer failed with exit status 4: it said nothing"
+    )
+
+
+def test_a_prepare_without_uv_says_so(monkeypatch):
+    engine = enhancer(monkeypatch)
+    engine._uv = None
+
+    with pytest.raises(StudioError, match="needs uv"):
+        engine.prepare()
+
+
+def test_a_failed_prepare_carries_the_child_s_last_lines(monkeypatch):
+    monkeypatch.setenv("UV", sys.executable)
+    engine = Gemma3PromptEnhancer(SubprocessRunner().execute)
+    script = "import sys; print('pin moved', file=sys.stderr); raise SystemExit(5)"
+    original = engine._execute_process
+    monkeypatch.setattr(
+        engine,
+        "_execute_process",
+        lambda command, *rest, **options: original([sys.executable, "-c", script], *rest, **options),
+    )
+
+    with pytest.raises(StudioError, match="failed with exit status 5: pin moved"):
+        engine.prepare()

@@ -1,5 +1,7 @@
 """Composition factory for image/mlx/flux_3_klein."""
 
+from pathlib import Path
+
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.boundaries.process_gateway import ProcessGateway
 from studio.l2_use_cases.model_provider import ModelProvider
@@ -8,6 +10,7 @@ from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.storage_assets
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
 from studio.l3_interface_adapters.gateways.model_configuration.offering import badge, offering
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 
 LORA_POLICY = LoraTablePolicy(mode_scoped=True)
 
@@ -26,4 +29,14 @@ def flux3_backend(config: ModelConfigurationGateway, *, execute_process: Process
     )
 
 
-PROVIDER = ModelProvider("flux_3_klein", "image", flux3_backend, storage_assets=storage_assets, storage_name="FLUX3")
+CHILD = Path(__file__).with_name("flux3_child.py")
+
+
+PROVIDER = ModelProvider(
+    "flux_3_klein",
+    "image",
+    flux3_backend,
+    storage_assets=storage_assets,
+    storage_name="FLUX3",
+    environments=lambda config: (engine_environment(CHILD),),
+)

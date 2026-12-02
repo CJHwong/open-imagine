@@ -15,6 +15,7 @@ from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.image_backend_gateway import ImageBackendGateway
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.capabilities import flux3_capabilities
 from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
+from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 
 
 def uv_launcher() -> str:
@@ -70,6 +71,11 @@ class Flux3BackendGateway(ImageBackendGateway):
             raise InvalidJob("FLUX3 weights are missing. Follow the FLUX3 setup in docs/how-to/set-up-models.md.")
         if self._quantize not in (None, 4, 6, 8):
             raise InvalidJob("FLUX3 quantize must be 0, 4, 6 or 8.")
+
+    def prepare(self):
+        """Check the weights, then build the child's environment, which a run reads offline."""
+        self.load()
+        build_script_environment(Path(__file__).with_name("flux3_child.py"))
 
     def release(self):
         # No resident worker: execute waits for this direct Python child to exit.

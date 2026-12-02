@@ -30,3 +30,7 @@ class ModelProvider:
     ready_assets: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """Files a prepare builds and a run reads, such as a pack of quantized weights. The
     model is not ready without them. They stay out of the storage cleanup's scope."""
+    environments: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
+    """The engine scripts a run starts through uv, each with the Python the run asks for.
+    A prepare builds their environments and the model is not ready without them. Storage
+    never lists them, because one environment can serve several models."""

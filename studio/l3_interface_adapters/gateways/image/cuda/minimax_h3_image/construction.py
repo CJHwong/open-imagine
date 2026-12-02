@@ -16,6 +16,7 @@ from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.storage_a
 from studio.l3_interface_adapters.gateways.image.shared.h3_image_pe_rewriter import H3ImagePeRewriter
 from studio.l3_interface_adapters.gateways.image.shared.rewrite_precision import rewrite_precision
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 DEFAULT_MODEL = "MiniMaxAI/MiniMax-H3-Image"
@@ -140,6 +141,15 @@ def backend_factory(backend_id: str):
     return build
 
 
+def environments(config: ModelConfigurationGateway):
+    """The run's child, and the rewriter's when the section names a rewrite model."""
+    folder = Path(__file__).parent
+    run = engine_environment(folder / "minimax_h3_image_cuda_child.py", "3.12")
+    if not config.backend("minimax_h3_image").get("rewrite_model"):
+        return (run,)
+    return (run, engine_environment(folder / "h3_image_pe_cuda_child.py", "3.12", "Rewriter engine"))
+
+
 PROVIDER = ModelProvider(
     "minimax_h3_image",
     "image",
@@ -151,4 +161,5 @@ PROVIDER = ModelProvider(
     storage_roots=tuple(os.path.expanduser(folder) for folder in DEFAULT_PACK_DIRS.values()),
     rewriter=build_rewriter,
     resident_gib=BUILDS["minimax_h3_image"][2],
+    environments=environments,
 )

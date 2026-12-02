@@ -110,6 +110,10 @@ One gateway interface serves every engine. Two transports sit behind it.
 
 1. An engine whose dependencies differ from the studio's runs as a PEP 723 script child. The child
    header pins its packages, and the gateway runs `run --script` with the uv from `UV`.
+   Pin each package with `==` or a git commit, and add `exclude-newer` under `[tool.uv]`,
+   except in a script that reads the PyTorch index, which publishes no upload times. Declare
+   the script in the provider's `environments`, so a prepare is due until uv has built it.
+   `test_child_script_headers.py` and `test_engine_environments.py` fail otherwise.
 2. The launcher is `os.environ.get("UV") or shutil.which("uv")`, made absolute. The parent uv
    exports `UV`, so the child uses the same uv and version as the studio. Refuse with a clear
    message when neither exists.

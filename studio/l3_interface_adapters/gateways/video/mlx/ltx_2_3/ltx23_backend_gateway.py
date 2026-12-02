@@ -28,6 +28,10 @@ class Ltx23BackendGateway(VideoBackendGateway):
     def run_batch(self, jobs, completed, started, progress, cancelled) -> list[VideoResult]:
         return self._runner.run_batch(jobs, completed, started, progress, cancelled)
 
+    def prepare(self) -> None:
+        """Build the engine environment a clip runs in, which a plain load leaves to the clip."""
+        self._runner.prepare()
+
     def load(self) -> None:
         """Nothing to prepare: the runner spawns a pipeline per clip."""
 

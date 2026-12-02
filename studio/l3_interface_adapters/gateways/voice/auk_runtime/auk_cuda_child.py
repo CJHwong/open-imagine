@@ -13,9 +13,9 @@
 #     "av==17.1.0",
 #     "soundfile==0.13.1",
 #     "soxr==1.1.0",
-#     "omegaconf>=2.3.0",
-#     "safetensors",
-#     "numpy",
+#     "omegaconf==2.4.0",
+#     "safetensors==0.8.0",
+#     "numpy==2.5.5",
 #     "opencc-python-reimplemented==0.1.7",
 # ]
 # [tool.uv]

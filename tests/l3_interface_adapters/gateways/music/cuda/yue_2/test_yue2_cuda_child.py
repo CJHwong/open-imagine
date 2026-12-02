@@ -1493,3 +1493,34 @@ def test_the_running_check_answers_for_this_process_and_a_dead_one():
     assert child._running(os.getpid()) is True
     assert child._running(4194303) is False
     assert child._running(1) is True, "another user's process is there, we just may not signal it"
+
+
+def test_a_transcriber_fetch_installs_the_script_and_downloads_both_models_at_their_pins(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(child, "install_transcriber", lambda extras: calls.append(("install", extras)) or tmp_path)
+    hub = types.ModuleType("huggingface_hub")
+    monkeypatch.setattr(
+        hub,
+        "snapshot_download",
+        lambda repository, **options: calls.append((repository, options["revision"])) or f"/cache/{repository}",
+        raising=False,
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+
+    assert child.fetch_transcriber(tmp_path / "extras") == (tmp_path, "/cache/m-a-p/MERT-v2-FullSong")
+    assert calls == [
+        ("install", tmp_path / "extras"),
+        (child.SHEETSAGE, child.SHEETSAGE_REVISION),
+        (child.MERT, child.MERT_REVISION),
+    ]
+
+
+def test_main_fetches_the_transcriber_and_exits_before_the_cuda_check(monkeypatch):
+    recorded = fake_modules(monkeypatch)
+    recorded["cuda"] = False
+    fetched = []
+    monkeypatch.setattr(child, "fetch_transcriber", fetched.append)
+    monkeypatch.setattr(sys, "argv", ["child", "--extras-dir", "/extras", "--fetch-transcription"])
+
+    assert child.main() == 0
+    assert fetched == [Path("/extras")]

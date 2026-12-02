@@ -9,6 +9,7 @@ from PIL import Image
 from studio.l1_entities.errors import StudioError
 from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
+from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein import flux3_backend_gateway as flux3_module
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.capabilities import flux3_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.flux3_backend_gateway import (
     Flux3BackendGateway,
@@ -270,3 +271,22 @@ def test_a_run_without_picks_keeps_an_engine_error_that_names_another_file(tmp_p
         gateway(run, tmp_path, loras=table).run(job(), lambda *args: None, lambda: False)
     assert saved["loras"] == []
     assert "request.json" in str(caught.value) and "LoRA" not in str(caught.value)
+
+
+def test_a_prepare_checks_the_weights_then_builds_the_child_environment(tmp_path, monkeypatch):
+    built = []
+    monkeypatch.setattr(flux3_module, "build_script_environment", built.append)
+
+    gateway(None, tmp_path).prepare()
+
+    assert built == [Path(flux3_module.__file__).with_name("flux3_child.py")]
+    assert built[0].is_file()
+
+
+def test_a_prepare_with_missing_weights_refuses_before_any_build(tmp_path, monkeypatch):
+    built = []
+    monkeypatch.setattr(flux3_module, "build_script_environment", built.append)
+
+    with pytest.raises(InvalidJob, match="weights are missing"):
+        gateway(None, tmp_path, model_dir=tmp_path / "missing").prepare()
+    assert built == []

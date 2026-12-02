@@ -63,10 +63,10 @@ def engine(monkeypatch):
 def test_unique_seeds_and_native_strategies_share_one_load_and_release_before_render(engine, capsys):
     events, instances, _ = engine
     commands = [
-        ["cli", "generate", "-p", "cat", "--seed", "7", "--enhance-prompt"],
-        ["cli", "generate", "-p", "dog", "--seed", "8", "--image", "ref.png", "--enhance-prompt"],
-        ["cli", "a2v", "-p", "song", "--seed", "9", "--enhance-prompt"],
-        ["cli", "generate", "-p", "unchanged", "--seed", "10"],
+        ["generate", "-p", "cat", "--seed", "7", "--enhance-prompt"],
+        ["generate", "-p", "dog", "--seed", "8", "--image", "ref.png", "--enhance-prompt"],
+        ["a2v", "-p", "song", "--seed", "9", "--enhance-prompt"],
+        ["generate", "-p", "unchanged", "--seed", "10"],
     ]
     child.enhance_commands(commands)
     assert [command[command.index("-p") + 1] for command in commands] == [
@@ -98,7 +98,7 @@ def test_unique_seeds_and_native_strategies_share_one_load_and_release_before_re
 def test_random_seed_is_resolved_once_for_enhancement_and_video(engine, monkeypatch, seed):
     events, _, _ = engine
     monkeypatch.setattr(child.random, "randint", lambda first, last: 123)
-    command = ["cli", "generate", "-p", "cat", *seed, "--enhance-prompt"]
+    command = ["generate", "-p", "cat", *seed, "--enhance-prompt"]
     child.enhance_commands([command])
     assert command.count("--seed") == 1
     assert command[command.index("--seed") + 1] == "123"
@@ -110,9 +110,9 @@ def test_no_enhancement_never_imports_or_loads_an_engine(monkeypatch):
         raise AssertionError("engine imported")
 
     monkeypatch.setattr(child.importlib, "import_module", unexpected)
-    commands = [["cli", "generate", "-p", "cat"]]
+    commands = [["generate", "-p", "cat"]]
     child.enhance_commands(commands)
-    assert commands == [["cli", "generate", "-p", "cat"]]
+    assert commands == [["generate", "-p", "cat"]]
 
 
 @pytest.mark.parametrize("where", ["load", "enhance_t2v"])
@@ -124,7 +124,7 @@ def test_failure_releases_model_and_cleans_before_propagating(engine, monkeypatc
 
     monkeypatch.setattr(encoder.GemmaLanguageModel, where, failure)
     with pytest.raises(RuntimeError, match="enhancement failed"):
-        child.enhance_commands([["cli", "generate", "-p", "cat", "--enhance-prompt"]])
+        child.enhance_commands([["generate", "-p", "cat", "--enhance-prompt"]])
     assert ("cleanup",) in events
 
 
@@ -151,7 +151,7 @@ def test_child_enhances_every_prompt_before_encoding_or_rendering(engine, monkey
 
     cli.main = render
     monkeypatch.setattr(batch, "retain_pipeline", retain)
-    commands = [["cli", "generate", "-p", prompt, "--seed", "7", "--enhance-prompt"] for prompt in ["cat", "dog"]]
+    commands = [["generate", "-p", prompt, "--seed", "7", "--enhance-prompt"] for prompt in ["cat", "dog"]]
     manifest = tmp_path / "commands.json"
     manifest.write_text(json.dumps(commands))
     for index in [1, 2]:
@@ -177,9 +177,8 @@ def test_child_enhances_every_prompt_before_encoding_or_rendering(engine, monkey
 def test_image_groups_reuse_each_checkpoint_without_reordering_results(engine, second_checkpoint):
     events, instances, _ = engine
     commands = [
-        ["cli", "generate", "-p", "first", "--seed", "7", "--image", "first.png", "--enhance-prompt"],
+        ["generate", "-p", "first", "--seed", "7", "--image", "first.png", "--enhance-prompt"],
         [
-            "cli",
             "generate",
             "-p",
             "second",

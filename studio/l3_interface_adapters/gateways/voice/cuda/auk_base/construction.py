@@ -2,7 +2,7 @@
 
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.construction import cuda_child
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.construction import cuda_child, cuda_environments
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.auk_cuda_backend_gateway import AukCudaBackendGateway
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.storage_assets import storage_assets
@@ -27,4 +27,5 @@ PROVIDER = ModelProvider(
     # 29.39 GiB of machine memory while loaded and idle, measured on the DGX Spark,
     # 2026-11-28.
     resident_gib=29.4,
+    environments=cuda_environments,
 )

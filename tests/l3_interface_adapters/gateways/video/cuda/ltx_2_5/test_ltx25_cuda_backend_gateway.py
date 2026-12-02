@@ -7,6 +7,7 @@ import pytest
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob
+from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5 import ltx25_cuda_backend_gateway as prepared_module
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.ltx25_cuda_backend_gateway import (
     Ltx25CudaBackendGateway,
     clip_payload,
@@ -183,3 +184,23 @@ def test_a_prompt_the_enhancer_wrote_is_not_enhanced_again():
     gateway.run(job(prompt="a fox", enhance=True))
 
     assert [call.args[0]["enhance"] for call in child.request.call_args_list] == [False, True]
+
+
+def test_a_prepare_fetches_what_a_run_reads_offline_then_waits_for_the_child(monkeypatch):
+    steps = []
+    child = Mock()
+    child.wait_ready.side_effect = lambda: steps.append("ready")
+    monkeypatch.setattr(prepared_module, "run_step", lambda command, what: steps.append((command, what)))
+
+    Ltx25CudaBackendGateway(child, None, ("uv", "child.py", "--fetch-edit")).prepare()
+
+    assert steps == [(["uv", "child.py", "--fetch-edit"], "download the LTX-2.5 Edit weights"), "ready"]
+
+
+def test_a_prepare_with_nothing_to_fetch_only_waits_for_the_child(monkeypatch):
+    monkeypatch.setattr(prepared_module, "run_step", lambda command, what: pytest.fail("nothing to fetch"))
+    child = Mock()
+
+    Ltx25CudaBackendGateway(child).prepare()
+
+    child.wait_ready.assert_called_once_with()

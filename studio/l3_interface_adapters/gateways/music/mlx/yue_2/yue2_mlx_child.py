@@ -6,8 +6,10 @@
 #   "mir-eval==0.8.2",
 #   "mlx-yue @ git+https://github.com/vanch007/mlx-Yue.git@c5b5a8190f78c74aa671a4caa19dae8b8e04b3d8",
 #   "pretty-midi==0.2.11.post0",
-#   "scipy>=1.13,<2",
+#   "scipy==1.18.1",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """Pinned native MLX Q8 worker, isolated from Studio's dependency environment."""
 

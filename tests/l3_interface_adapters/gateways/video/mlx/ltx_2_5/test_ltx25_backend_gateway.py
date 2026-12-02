@@ -70,3 +70,17 @@ def test_the_gateway_hands_the_whole_batch_to_the_runner():
     completed, started, progress, cancelled = (Mock() for _ in range(4))
     assert gateway.run_batch(jobs, completed, started, progress, cancelled) == ["retained"]
     runner.run_batch.assert_called_once_with(jobs, completed, started, progress, cancelled)
+
+
+def test_a_prepare_hands_the_engine_build_to_the_runner():
+    calls = []
+
+    class PreparingRunner(FakeRunner):
+        def prepare(self):
+            calls.append("prepared")
+
+    runner = PreparingRunner()
+
+    Ltx25BackendGateway(runner).prepare()
+
+    assert calls == ["prepared"]

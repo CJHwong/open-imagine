@@ -9,6 +9,7 @@ import soundfile
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.music_job import MusicJob
+from studio.l3_interface_adapters.gateways.music.cuda.yue_2 import yue2_cuda_backend_gateway as prepared_module
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.yue2_cuda_backend_gateway import Yue2CudaBackendGateway
 
 
@@ -123,3 +124,23 @@ def test_load_waits_for_the_child_and_release_stops_it():
     child.wait_ready.assert_called_once()
     child.stop.assert_called_once()
     assert gateway.capabilities().backend_id == "yue_2"
+
+
+def test_a_prepare_fetches_what_a_run_reads_offline_then_waits_for_the_child(monkeypatch):
+    steps = []
+    child = Mock()
+    child.wait_ready.side_effect = lambda: steps.append("ready")
+    monkeypatch.setattr(prepared_module, "run_step", lambda command, what: steps.append((command, what)))
+
+    Yue2CudaBackendGateway(child, fetch_transcription=("uv", "child.py", "--fetch-transcription")).prepare()
+
+    assert steps == [(["uv", "child.py", "--fetch-transcription"], "download the YuE2 transcription models"), "ready"]
+
+
+def test_a_prepare_with_nothing_to_fetch_only_waits_for_the_child(monkeypatch):
+    monkeypatch.setattr(prepared_module, "run_step", lambda command, what: pytest.fail("nothing to fetch"))
+    child = Mock()
+
+    Yue2CudaBackendGateway(child).prepare()
+
+    child.wait_ready.assert_called_once_with()

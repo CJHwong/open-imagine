@@ -332,7 +332,14 @@ A Voice reference must contain WAV bytes. Renaming an MP3 file does not convert 
 A model's first load downloads its weights, builds any pack of quantized weights and its
 engine environment. A run never does that, so each model is prepared once, by a person or a
 program. One prepare covers everything that model's selection needs: Generate, Edit and its
-prompt rewriter.
+prompt rewriter. That includes each script engine's environment, the LTX enhancer's Gemma on
+the Mac, the LTX Edit adapters and the Layout to Render upsampler on CUDA, and the YuE2
+transcription models, and `missing` names any of them that is not on disk.
+
+uv keeps each engine environment beside its script's path, and each engine script pins exact
+versions. So a new install directory, or a header that changed, leaves the model `missing`
+with `Engine (not built)` or uv's own reason, until a prepare builds it. A deploy into a new
+directory therefore shows every script engine as `missing` until someone prepares it.
 
 `GET /api/v1/models` lists each offered model and loads nothing:
 

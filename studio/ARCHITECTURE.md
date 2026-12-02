@@ -491,6 +491,11 @@ provider's `storage_roots`, so L4 wiring never names a concrete model. The L3 mo
 catalog collects these declarations and protects configured installed-plugin checkpoint
 paths. The plugin API currently has no removable-asset ownership contract.
 
+A provider whose run starts a PEP 723 script declares it through
+`ModelProvider.environments`, with the Python its run passes to uv. Readiness asks uv, offline
+and without building, whether that environment would run as it is. Storage never lists an
+environment, because uv keys it on the script's path and several models can share one.
+
 L2 inspection/removal use cases enforce shared ownership, runtime opt-in, preview revision
 and idle engine residency. The L4 storage gateway performs generic filesystem/cache I/O:
 managed-root checks, configured LoRA/private-result protection, symlink and overlap protection, inventory fingerprints and Hugging

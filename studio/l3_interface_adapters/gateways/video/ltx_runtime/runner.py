@@ -19,7 +19,13 @@ from pathlib import Path
 from studio.l1_entities.errors import Cancelled, StudioError
 from studio.l1_entities.video_job import VideoEdit, VideoJob, VideoResult
 from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
+from studio.l3_interface_adapters.gateways.preparation import (
+    build_script_environment,
+    fetch_repository,
+    is_hub_repository,
+)
 from studio.l3_interface_adapters.gateways.video.shared.engine_paths import (
+    WRAPPER,
     checked_engine,
     checked_executable,
     child_command,
@@ -63,6 +69,7 @@ class MlxVideoRunner:
         self._lora_files = lora_files or LoraFiles()
         self._enhanced_prompt = enhanced_prompt or (lambda prompt, image: False)
         self._cli = engine_command(settings)
+        self._cli_configured = bool(settings.get("cli_path"))
         self._ffmpeg = str(settings.get("ffmpeg_path") or (shutil.which("ffmpeg") or ""))
         self._ffmpeg_configured = bool(settings.get("ffmpeg_path"))
         self._model = os.path.expanduser(model)
@@ -109,7 +116,8 @@ class MlxVideoRunner:
             else:
                 images = self._write_references(job, root)
                 audio = self._write_audio(job, root)
-                command = self._command(job, output, images, audio, loras)
+                arguments = self._arguments(job, output, images, audio, loras)
+                command = [*self._cli, *arguments]
                 triggers = self._lora_files.triggers(job.loras)
                 if triggers and self._will_enhance(job):
                     # The CLI enhances inside its own process, so the trigger words go in there,
@@ -117,7 +125,7 @@ class MlxVideoRunner:
                     environment["STUDIO_LORA_TRIGGERS"] = json.dumps(triggers)
                 if (audio is not None or images or triggers) and self._will_enhance(job):
                     child = Path(__file__).with_name("mlx_video_generation_child.py")
-                    command = child_command(self._cli, child, *command[1:])
+                    command = child_command(self._cli, child, *arguments)
             if loras and not (job.edit is not None and job.edit.lora_file):
                 environment["LTX2_LORA_MODE"] = "unfused"
             with self._lora_files.hidden():
@@ -167,7 +175,7 @@ class MlxVideoRunner:
                 item.mkdir()
                 images = self._write_references(job, item)
                 audio = self._write_audio(job, item)
-                command = self._command(job, root / f"{index}.mp4", images, audio, loras)
+                command = self._arguments(job, root / f"{index}.mp4", images, audio, loras)
                 if audio is not None and job.enhance and self._enhances:
                     # The enhancement child consumes this marker before the a2v parser sees it.
                     command.append("--enhance-prompt")
@@ -218,7 +226,7 @@ class MlxVideoRunner:
     def _lora_flags(loras: tuple[tuple[str, float], ...]) -> list[str]:
         return [flag for path, strength in loras for flag in ("--lora", path, f"{strength:g}")]
 
-    def _command(
+    def _arguments(
         self,
         job: VideoJob,
         output: Path,
@@ -226,12 +234,17 @@ class MlxVideoRunner:
         audio: Path | None,
         loras: tuple[tuple[str, float], ...] = (),
     ) -> list[str]:
+        """The engine's own arguments, from its subcommand on, and never the launcher.
+
+        The launcher is one path with `cli_path` and four words without it (`uv run --script
+        ltx_engine.py`), so a caller that cut it off by position handed `run` to the engine as
+        its subarguments. Each caller puts the launcher in front, or a child that runs the engine.
+        """
         # A track turns the job into the audio-to-video task; every other job draws a clip,
         # and the distilled path is the fast one for both packs.
         # A prompt the enhancer will rewrite gets its trigger words after the rewrite.
         prompt = job.prompt if self._will_enhance(job) else self._lora_files.with_triggers(job.prompt, job.loras)
-        command = [
-            *self._cli,
+        arguments = [
             "a2v" if audio is not None else "generate",
             "-p",
             prompt,
@@ -249,27 +262,27 @@ class MlxVideoRunner:
             str(output),
         ]
         if audio is not None:
-            command.extend(("--audio", str(audio)))
+            arguments.extend(("--audio", str(audio)))
         elif images and self._keyframe_two_stage:
-            command.append("--two-stage")
+            arguments.append("--two-stage")
         else:
-            command.append("--distilled")
+            arguments.append("--distilled")
         # The audio latents are generated either way; this skips their decode and mux, so
         # the file is silent and the run saves that work.
         if not job.include_audio:
-            command.append("--no-audio")
+            arguments.append("--no-audio")
         # Pin the existing schedules so the progress total describes this invocation,
         # even if a later engine release changes its defaults.
-        stage1 = 8 if "--distilled" in command else 30
-        command.extend(("--stage1-steps", str(stage1), "--stage2-steps", "3"))
+        stage1 = 8 if "--distilled" in arguments else 30
+        arguments.extend(("--stage1-steps", str(stage1), "--stage2-steps", "3"))
         if job.seed is not None:
-            command.extend(("--seed", str(job.seed)))
+            arguments.extend(("--seed", str(job.seed)))
         if audio is None and job.enhance and self._enhances:
-            command.append("--enhance-prompt")
+            arguments.append("--enhance-prompt")
         for path, reference in zip(images, job.references, strict=True):
-            command.extend(("--image", str(path), str(reference.frame_index), f"{reference.strength:g}"))
-        command.extend(self._lora_flags(loras))
-        return command
+            arguments.extend(("--image", str(path), str(reference.frame_index), f"{reference.strength:g}"))
+        arguments.extend(self._lora_flags(loras))
+        return arguments
 
     def _edit_command(
         self,
@@ -412,6 +425,17 @@ class MlxVideoRunner:
             detail = result.stderr.decode(errors="replace").strip().splitlines()[-1:] or [""]
             raise StudioError(f"The track could not be padded to the clip: {detail[0]}")
         return target
+
+    def prepare(self) -> None:
+        """Build the engine's environment and fetch a hub model, so no clip does either.
+
+        A configured `cli_path` is an engine someone installed, so it has no environment to
+        build here. A model named as `owner/name` is fetched; a folder is the person's own.
+        """
+        if not self._cli_configured:
+            build_script_environment(WRAPPER)
+        if is_hub_repository(self._model):
+            fetch_repository(self._model)
 
     def _check_engine(self) -> None:
         self._cli = checked_engine(self._cli)

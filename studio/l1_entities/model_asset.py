@@ -18,3 +18,5 @@ class ModelAsset:
     # that `refs/main` names, which a model that follows the Hub uses.
     required: tuple[str, ...] = ()
     revision: str = ""
+    # For an engine environment: the Python the run asks uv for, or empty for uv's own choice.
+    python: str = ""

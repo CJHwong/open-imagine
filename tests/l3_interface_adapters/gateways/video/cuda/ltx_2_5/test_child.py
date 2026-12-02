@@ -1126,3 +1126,47 @@ def test_layout_progress_includes_the_refinement_steps(monkeypatch):
     job = {"prompt": "forest", "width": 768, "height": 448, "frames": 97, "seed": 7, "edit": edit}
     assert child.run(pipe, job)["steps"] == 11
     messages.assert_called_once_with("step 11/11")
+
+
+def test_a_fetch_downloads_every_edit_adapter_and_the_upsampler_at_their_pins(monkeypatch):
+    files, snapshots = [], []
+    hub = types.ModuleType("huggingface_hub")
+    monkeypatch.setattr(hub, "hf_hub_download", lambda **options: files.append(options), raising=False)
+    monkeypatch.setattr(
+        hub, "snapshot_download", lambda model, **options: snapshots.append((model, options)), raising=False
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setitem(
+        sys.modules,
+        "layout",
+        SimpleNamespace(UPSAMPLER_REPOSITORY="Lightricks/LTX-2.5-Diffusers", UPSAMPLER_REVISION="upsampler-pin"),
+    )
+
+    child.fetch_edit_weights()
+
+    assert len(files) == 8
+    assert files[0] == {
+        "repo_id": "Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night",
+        "filename": "ltx-2.5-22b-ic-lora-day-to-night-0.9.safetensors",
+        "revision": child.EDIT_EFFECTS["day-to-night"][2],
+    }
+    assert [options["revision"] for options in files] == [effect[2] for effect in child.EDIT_EFFECTS.values()]
+    assert {
+        "repo_id": "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
+        "filename": "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+        "revision": child.EDIT_EFFECTS["upscale-2x"][2],
+    } in files
+    # The upsampler comes from the official repository even when another model is configured.
+    assert snapshots == [
+        ("Lightricks/LTX-2.5-Diffusers", {"revision": "upsampler-pin", "allow_patterns": ["latent_upsampler/*"]})
+    ]
+
+
+def test_main_fetches_the_edit_weights_and_exits_before_loading_a_model(monkeypatch):
+    fetched = []
+    monkeypatch.setattr(child, "fetch_edit_weights", lambda: fetched.append("fetched"))
+    monkeypatch.setattr(child, "load", lambda model: pytest.fail("a fetch loads no model"))
+    monkeypatch.setattr(sys, "argv", ["child", "--model", "org/ltx", "--fetch-edit"])
+
+    assert child.main() == 0
+    assert fetched == ["fetched"]

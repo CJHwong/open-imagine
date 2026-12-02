@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -952,6 +953,57 @@ def test_audio_generation_uses_native_enhancement_before_the_audio_pipeline(tmp_
     assert command[command.index("-p") + 1] == job.prompt
 
 
+def default_launcher(monkeypatch) -> list[str]:
+    """No `cli_path`: the engine runs as `uv run --script ltx_engine.py`, four words, not one."""
+    monkeypatch.setenv("UV", sys.executable)
+    return [sys.executable, "run", "--script", str(mlx_video_runner.engine_command({})[-1])]
+
+
+def test_the_default_launcher_hands_the_generation_child_the_engine_subcommand(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    launcher = default_launcher(monkeypatch)
+    runner = make_runner({}, "pack-25", True)
+    job = VideoJob("a cat", 384, 384, 9, 24, 7, enhance=True, references=(VideoReference("a.png", b"a", 0, 1.0),))
+
+    runner.run(job)
+
+    command = commands[0]
+    assert command[: len(launcher)] == launcher
+    assert command[len(launcher)] == "--studio-child"
+    assert command[len(launcher) + 1].endswith("mlx_video_generation_child.py")
+    # The child hands everything after its own path to the engine's parser.
+    assert command[len(launcher) + 2] == "generate" and command.count("run") == 1
+
+
+def test_the_default_launcher_runs_a_plain_generate_with_the_engine_subcommand(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    launcher = default_launcher(monkeypatch)
+
+    make_runner({}, "pack-25", True).run(VideoJob("a cat", 384, 384, 9, 24, 7, enhance=False))
+
+    assert commands[0][: len(launcher) + 1] == [*launcher, "generate"]
+
+
+def test_a_batch_manifest_holds_engine_arguments_whatever_the_launcher(tmp_path, monkeypatch):
+    launcher = default_launcher(monkeypatch)
+    runner = make_runner({}, "pack-25", True)
+    monkeypatch.setattr(runner, "_write_audio", lambda job, root: root / "ref.wav" if job.audio else None)
+    seen = []
+
+    def execute(self, command, *args, **options):
+        assert command[: len(launcher)] == launcher
+        seen.extend(json.loads(Path(command[-1]).read_text()))
+        raise StudioError("enough")
+
+    monkeypatch.setattr(MlxVideoRunner, "_execute", execute)
+    jobs = [VideoJob("cat", 384, 384, 9, 24, 7, enhance=True, audio=VideoAudio(b"a", "ref.wav"))] * 2
+    with pytest.raises(StudioError, match="enough"):
+        runner.run_batch(jobs, lambda *_: None, lambda *_: None, None, lambda: False)
+    assert [item[0] for item in seen] == ["a2v", "a2v"]
+
+
 @pytest.mark.parametrize(
     "policy,model,width,height,expected",
     [
@@ -1067,7 +1119,7 @@ def test_audio_batch_marks_native_enhancement_before_parsing_a2v(tmp_path, monke
     ]
     with pytest.raises(StudioError, match="enough"):
         runner.run_batch(jobs, lambda *_: None, lambda *_: None, None, lambda: False)
-    assert [item[1] for item in seen] == ["a2v", "a2v"]
+    assert [item[0] for item in seen] == ["a2v", "a2v"]
     assert ["--enhance-prompt" in item for item in seen] == [True, False]
 
 
@@ -1569,3 +1621,27 @@ def test_an_engine_crash_that_prints_a_lora_file_names_its_id(tmp_path, monkeypa
     with pytest.raises(StudioError, match="Attaching LoRA \\(unfused\\): LoRA example_warm") as failed:
         runner.run(VideoJob("a cat", 384, 384, 9, 24, 7, loras=warm_pick()))
     assert path not in str(failed.value)
+
+
+def record_prepare(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mlx_video_runner, "build_script_environment", lambda script: calls.append(("build", script)))
+    monkeypatch.setattr(mlx_video_runner, "fetch_repository", lambda repository: calls.append(("fetch", repository)))
+    return calls
+
+
+def test_a_prepare_builds_the_wrapper_environment_and_fetches_a_hub_model(monkeypatch):
+    monkeypatch.setenv("UV", "/chosen/uv")
+    calls = record_prepare(monkeypatch)
+
+    make_runner({}, "dgrauet/ltx-2.5-mlx-q8", False).prepare()
+
+    assert calls == [("build", mlx_video_runner.WRAPPER), ("fetch", "dgrauet/ltx-2.5-mlx-q8")]
+
+
+def test_a_prepare_leaves_an_installed_engine_and_a_local_folder_alone(tmp_path, monkeypatch):
+    calls = record_prepare(monkeypatch)
+
+    make_runner({"cli_path": cli(tmp_path)}, "~/models/pack", False).prepare()
+
+    assert calls == []

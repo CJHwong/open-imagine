@@ -133,3 +133,9 @@ def test_the_two_entries_declare_their_own_memory_estimator():
 
     assert bf16(Config({}))(payload) == 22.9
     assert nvfp4(Config({}))(payload) == 12.9
+
+
+def test_the_prepare_fetch_is_the_child_command_with_the_transcription_flag(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    gateway = yue2_cuda_backend(Config({}))
+    assert gateway._fetch_transcription == [*gateway._child._command, "--fetch-transcription"]

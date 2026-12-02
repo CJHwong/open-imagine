@@ -14,6 +14,9 @@ class Gemma3PromptRewriterGateway(PromptRewriterGateway):
     def rewrite(self, prompt, mode, references, on_writing, should_stop):
         return PromptRewrite(self._enhancer(prompt, references, on_writing, should_stop))
 
+    def prepare(self):
+        self._enhancer.prepare()
+
     def release(self):
         # Each enhancement child frees its model before returning.
         pass

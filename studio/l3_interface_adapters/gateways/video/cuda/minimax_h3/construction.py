@@ -7,6 +7,7 @@ from pathlib import Path
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_estimate import estimate_peak_gib
@@ -57,6 +58,10 @@ def base_memory_estimator(config):
     return base_estimate_peak_gib
 
 
+def environments(config: ModelConfigurationGateway):
+    return (engine_environment(Path(__file__).with_name("minimax_h3_cuda_child.py"), "3.12"),)
+
+
 PROVIDER = ModelProvider(
     "minimax_h3",
     "video",
@@ -68,6 +73,7 @@ PROVIDER = ModelProvider(
     # A studio idle with both transformers loaded had 62.3 GiB less free memory than before its
     # first clip, on the DGX Spark on 2026-11-28. The weights alone are 56.3 GiB.
     resident_gib=62.3,
+    environments=environments,
 )
 
 # A studio idle with Flash loaded had 43.8 GiB less available memory than before its first clip,
@@ -88,4 +94,5 @@ FLASH_PROVIDER = ModelProvider(
     storage_assets=flash_storage_assets,
     storage_name="HyperFlow H3 Flash",
     resident_gib=FLASH_RESIDENT_GIB,
+    environments=environments,
 )

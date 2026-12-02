@@ -124,7 +124,8 @@ source waveform regions, or automatically transcribe lyrics. Transcription error
 can affect the result; inspect and edit the returned score when needed.
 
 Audio transcription and covers need FFmpeg and separately cached SheetSage2 and MERT-v2
-checkpoints. Fetch them once with the worker's own download flag:
+checkpoints. A prepare, the page's **Download** or `--prepare`, runs the worker's own
+`--download` and `--download-transcription` steps. To fetch them by hand instead:
 
 ```sh
 uv run --script studio/l3_interface_adapters/gateways/music/mlx/yue_2/yue2_mlx_child.py \

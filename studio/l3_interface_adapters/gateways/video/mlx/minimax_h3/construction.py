@@ -7,6 +7,7 @@ from studio.l2_use_cases.model_factory_context import ModelFactoryContext
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES, flash_capabilities
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (
@@ -64,6 +65,10 @@ def memory_estimator(config):
     return estimate_peak_gib
 
 
+def environments(config):
+    return (engine_environment(Path(__file__).with_name("worker.py")),)
+
+
 PROVIDER = ModelProvider(
     "minimax_h3",
     "video",
@@ -71,6 +76,7 @@ PROVIDER = ModelProvider(
     estimator=memory_estimator,
     storage_assets=storage_assets,
     storage_name="MiniMax H3",
+    environments=environments,
 )
 
 # Flash peaks lower than base H3, because it runs no guidance and drops three blocks: a spike on
@@ -85,4 +91,5 @@ FLASH_PROVIDER = ModelProvider(
     estimator=memory_estimator,
     storage_assets=flash_storage_assets,
     storage_name="HyperFlow H3 Flash",
+    environments=environments,
 )
