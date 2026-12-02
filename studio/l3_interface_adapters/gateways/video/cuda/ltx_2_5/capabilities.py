@@ -67,7 +67,21 @@ def ltx25_cuda_capabilities() -> VideoCapabilities:
         description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio. Runs on CUDA.",
         precision="bf16",
         modes=(shared.mode("generate"), shared.mode("edit")),
-        adapters=tuple(adapter for adapter in shared.adapters if adapter.id == "day-to-night"),
+        adapters=tuple(
+            adapter
+            for adapter in shared.adapters
+            if adapter.id
+            in {
+                "layout-to-render",
+                "day-to-night",
+                "water-simulation",
+                "clean-plate",
+                "deblur",
+                "decompression",
+                "restore",
+                "upscale-2x",
+            }
+        ),
         fast_mode=False,
         estimate=ltx25_cuda_estimate(),
         engine="cuda",

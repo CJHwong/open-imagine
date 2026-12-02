@@ -908,12 +908,84 @@ def test_edit_resolves_only_the_cached_pinned_day_to_night_weights(monkeypatch):
         child.edit_weights(edit)
     with pytest.raises(ValueError, match="unsupported"):
         child.edit_weights({**edit, "lora_file": "not-selected-by-studio"})
+    with pytest.raises(ValueError, match="unsupported"):
+        child.edit_weights({**edit, "adapter": "not-a-real-effect"})
     assert download.call_count == 2
 
 
+def test_edit_resolves_the_cached_pinned_deblur_weights(monkeypatch):
+    download = Mock(return_value="/weights/deblur.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "deblur",
+        "card": "Deblur",
+        "lora_file": "ltx-2.5-22b-ic-lora-deblur-0.9.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/deblur.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Deblur",
+        filename=edit["lora_file"],
+        revision="3cb83280c7559fbfd85a499a888f16728f548090",
+        local_files_only=True,
+    )
+
+
+def test_edit_resolves_the_cached_pinned_decompression_weights(monkeypatch):
+    download = Mock(return_value="/weights/decompression.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "decompression",
+        "card": "Decompression",
+        "lora_file": "ltx-2.5-22b-ic-lora-decompression-0.9.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/decompression.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Decompression",
+        filename=edit["lora_file"],
+        revision="34d894589c9ae0e4e62646c8d3e24fe95862a033",
+        local_files_only=True,
+    )
+
+
+def test_edit_resolves_the_cached_pinned_restore_weights(monkeypatch):
+    download = Mock(return_value="/weights/restore.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "restore",
+        "card": "Restore",
+        "lora_file": "ltx-2.5-22b-ic-lora-restore-1.0.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/restore.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Restore",
+        filename=edit["lora_file"],
+        revision="edcc59233ba034620962fd0fd554a37abaf64c23",
+        local_files_only=True,
+    )
+
+
+def test_edit_resolves_the_cached_pinned_water_weights(monkeypatch):
+    download = Mock(return_value="/weights/water.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "water-simulation",
+        "card": "Water-Simulation",
+        "lora_file": "ltx-2.5-22b-ic-lora-water-simulation-0.9.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/water.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Water-Simulation",
+        filename=edit["lora_file"],
+        revision="9e390ae5224c8416dc5e627e445c10fa9fca3ab6",
+        local_files_only=True,
+    )
+
+
 @pytest.mark.parametrize("failure", [None, "load", "denoise"])
-def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monkeypatch, failure):
+@pytest.mark.parametrize("adapter,factor", [("day-to-night", 1), ("upscale-2x", 2)])
+def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monkeypatch, failure, adapter, factor):
     pipe = FakePipe()
+    pipe.components["duration_head"] = EmptyModule()
     fake_world(monkeypatch, pipe)
     night = FakePipe()
     view = Mock(wraps=night, side_effect=RuntimeError("denoise") if failure == "denoise" else None)
@@ -921,9 +993,7 @@ def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monke
     view.set_adapters = Mock()
     view.unload_lora_weights = Mock()
     factory = Mock(return_value=view)
-    monkeypatch.setattr(
-        sys.modules["diffusers"], "LTX2InContextPipeline", SimpleNamespace(from_pipe=factory), raising=False
-    )
+    monkeypatch.setattr(sys.modules["diffusers"], "LTX2InContextPipeline", factory, raising=False)
     monkeypatch.setitem(
         sys.modules,
         "diffusers.pipelines.ltx2.pipeline_ltx2_ic_lora",
@@ -933,10 +1003,11 @@ def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monke
         sys.modules, "diffusers.pipelines.ltx2.utils", SimpleNamespace(DISTILLED_SIGMA_VALUES=list(range(8)))
     )
     monkeypatch.setattr(child, "edit_weights", lambda edit: pathlib.Path("/weights/effect.safetensors"))
-    monkeypatch.setattr(child, "edit_frames", lambda *args: ["frame"])
+    frames = Mock(return_value=["frame"])
+    monkeypatch.setattr(child, "edit_frames", frames)
     job = {"prompt": "a street at night", "width": 768, "height": 448, "frames": 97, "seed": 7}
     edit = {
-        "adapter": "day-to-night",
+        "adapter": adapter,
         "card": "Day-To-Night",
         "lora_file": "effect.safetensors",
         "strength": 0.75,
@@ -955,14 +1026,103 @@ def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monke
         assert args["reference_conditions"][0].frames == ["frame"]
         assert args["reference_conditions"][0].strength == 1.0
         assert args["sigmas"] == list(range(8))
-        assert args["reference_downscale_factor"] == 1
+        assert args["reference_downscale_factor"] == factor
         assert args["guidance_scale"] == args["modality_scale"] == 1.0
         assert args["stg_scale"] == args["audio_stg_scale"] == 0.0
         view.set_adapters.assert_called_once_with("edit", 0.75)
-    factory.assert_called_once_with(pipe, dtype="bfloat16")
+    # The constructor takes the resident tensors as they are: from_pipe would cast them.
+    shared = {name: component for name, component in pipe.components.items() if name != "duration_head"}
+    factory.assert_called_once_with(**shared)
+    view.to.assert_not_called()
+    frames.assert_called_once_with("bXA0", 768 // factor, 448 // factor, 97, 24.0)
     view.load_lora_weights.assert_called_once_with(
         "/weights", weight_name="effect.safetensors", adapter_name="edit", local_files_only=True
     )
     view.unload_lora_weights.assert_called_once_with()
     child.run(pipe, job)
     assert len(pipe.calls) == 1 and "reference_conditions" not in pipe.calls[0]
+
+
+def test_edit_resolves_the_cached_pinned_upscale_weights(monkeypatch):
+    download = Mock(return_value="/weights/upscale.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "upscale-2x",
+        "card": "Pixel-Spatial-Upscaler",
+        "lora_file": "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/upscale.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
+        filename=edit["lora_file"],
+        revision="0d85601add8298d431507144d370c9aa00ac7863",
+        local_files_only=True,
+    )
+
+
+def test_edit_resolves_the_cached_pinned_clean_plate_weights(monkeypatch):
+    download = Mock(return_value="/weights/clean.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "clean-plate",
+        "card": "Clean-Plate",
+        "lora_file": "ltx-2.5-22b-ic-lora-clean-plate-1.0.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/clean.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Clean-Plate",
+        filename=edit["lora_file"],
+        revision="87056fa96550168c92f69a4df911a83d8b2e003a",
+        local_files_only=True,
+    )
+
+
+def test_edit_resolves_the_cached_pinned_layout_weights(monkeypatch):
+    download = Mock(return_value="/weights/layout.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "layout-to-render",
+        "card": "Layout-To-Render",
+        "lora_file": "ltx-2.5-22b-ic-lora-layout-to-render-1.0.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/layout.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render",
+        filename=edit["lora_file"],
+        revision="892901ee494ccc0b19b0928c68c12c230fa3a06b",
+        local_files_only=True,
+    )
+
+
+def test_layout_receives_the_look_and_clip_without_a_single_stage_editor(monkeypatch):
+    pipe = FakePipe()
+    fake_world(monkeypatch, pipe)
+    layout = Mock(return_value=("video", "audio"))
+    monkeypatch.setitem(sys.modules, "layout", SimpleNamespace(layout_edit=layout))
+    monkeypatch.setattr(child, "edit_weights", lambda edit: pathlib.Path("/weights/layout.safetensors"))
+    monkeypatch.setattr(child, "edit_frames", lambda *args: ["frame"])
+    edit = {"adapter": "layout-to-render", "clip": "bXA0"}
+    arguments = {"width": 1920, "height": 1088, "num_frames": 65, "frame_rate": 24, "conditions": ["look"]}
+
+    assert child.run_edit(pipe, edit, arguments) == ("video", "audio")
+    layout.assert_called_once_with(pipe, edit, arguments, pathlib.Path("/weights/layout.safetensors"), ["frame"])
+
+
+def test_layout_progress_includes_the_refinement_steps(monkeypatch):
+    pipe = FakePipe()
+    fake_world(monkeypatch, pipe)
+    messages = Mock()
+    monkeypatch.setattr(child, "say", messages)
+    monkeypatch.setattr(child, "edit_weights", lambda edit: pathlib.Path("/weights/layout.safetensors"))
+    monkeypatch.setattr(child, "edit_frames", lambda *args: ["frame"])
+    monkeypatch.setattr(child, "encode", lambda *args: b"mp4")
+
+    def run_layout(pipe, edit, arguments, weight, frames):
+        arguments["callback_on_step_end"](pipe, 10, None, {})
+        return ([[np.zeros((2, 2, 3), dtype=np.uint8)]], np.zeros((1, 2, 2000)))
+
+    monkeypatch.setitem(sys.modules, "layout", SimpleNamespace(layout_edit=run_layout))
+    edit = {"adapter": "layout-to-render", "clip": "bXA0"}
+    job = {"prompt": "forest", "width": 768, "height": 448, "frames": 97, "seed": 7, "edit": edit}
+    assert child.run(pipe, job)["steps"] == 11
+    messages.assert_called_once_with("step 11/11")

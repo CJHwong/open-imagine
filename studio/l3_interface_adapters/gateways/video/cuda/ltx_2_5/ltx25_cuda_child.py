@@ -244,20 +244,35 @@ def edit_weights(edit: dict) -> Path:
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import LocalEntryNotFoundError
 
-    filename = "ltx-2.5-22b-ic-lora-day-to-night-0.9.safetensors"
-    if (edit["adapter"], edit["card"], edit["lora_file"]) != ("day-to-night", "Day-To-Night", filename):
+    effects = {
+        "day-to-night": ("Day-To-Night", "0.9", "efacd584eb2275c1cbf82c3d80093c428d4382cd", "Day to night"),
+        "deblur": ("Deblur", "0.9", "3cb83280c7559fbfd85a499a888f16728f548090", "Deblur"),
+        "decompression": ("Decompression", "0.9", "34d894589c9ae0e4e62646c8d3e24fe95862a033", "Decompression"),
+        "restore": ("Restore", "1.0", "edcc59233ba034620962fd0fd554a37abaf64c23", "Restore"),
+        "water-simulation": ("Water-Simulation", "0.9", "9e390ae5224c8416dc5e627e445c10fa9fca3ab6", "Water simulation"),
+        "upscale-2x": ("Pixel-Spatial-Upscaler", "1.0", "0d85601add8298d431507144d370c9aa00ac7863", "Upscale 2x"),
+        "clean-plate": ("Clean-Plate", "1.0", "87056fa96550168c92f69a4df911a83d8b2e003a", "Clean plate"),
+        "layout-to-render": ("Layout-To-Render", "1.0", "892901ee494ccc0b19b0928c68c12c230fa3a06b", "Layout to Render"),
+    }
+    selected = effects.get(edit["adapter"])
+    if selected is None:
+        raise ValueError("The CUDA video edit selected an unsupported adapter.")
+    card, version, revision, label = selected
+    name = "pixel-spatial-upscaler-x2" if edit["adapter"] == "upscale-2x" else edit["adapter"]
+    filename = f"ltx-2.5-22b-ic-lora-{name}-{version}.safetensors"
+    if (edit["card"], edit["lora_file"]) != (card, filename):
         raise ValueError("The CUDA video edit selected an unsupported adapter.")
     try:
         return Path(
             hf_hub_download(
-                repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night",
+                repo_id=f"Lightricks/LTX-2.5-22b-IC-LoRA-{card}",
                 filename=filename,
-                revision="efacd584eb2275c1cbf82c3d80093c428d4382cd",
+                revision=revision,
                 local_files_only=True,
             )
         )
     except LocalEntryNotFoundError:
-        raise ValueError("Install the Day to night weights from the LTX CUDA setup guide before editing.") from None
+        raise ValueError(f"Install the {label} weights from the LTX CUDA setup guide before editing.") from None
 
 
 def presentation_intervals(container, rate):
@@ -301,18 +316,35 @@ def edit_frames(encoded: str, width: int, height: int, count: int, frame_rate: f
     return frames[:usable]
 
 
+def shared_components(pipe) -> dict:
+    """Give an editor the resident components without a cast.
+
+    from_pipe always casts the new pipeline, to float32 by default. A BF16 cast turned ten
+    float32 rotary buffers of the text encoder and the enhancer into BF16, so a later Generate
+    with the same seed drew different pixels. The constructor keeps every tensor as loaded.
+    """
+    return {name: component for name, component in pipe.components.items() if name != "duration_head"}
+
+
 def run_edit(pipe, edit: dict, arguments: dict):
-    import torch
+    weight = edit_weights(edit)
+    factor = 2 if edit["adapter"] == "upscale-2x" else 1
+    frames = edit_frames(
+        edit["clip"],
+        arguments["width"] // factor,
+        arguments["height"] // factor,
+        arguments["num_frames"],
+        arguments["frame_rate"],
+    )
+    if edit["adapter"] == "layout-to-render":
+        from layout import layout_edit
+
+        return layout_edit(pipe, edit, arguments, weight, frames)
     from diffusers import LTX2InContextPipeline
     from diffusers.pipelines.ltx2.pipeline_ltx2_ic_lora import LTX2ReferenceCondition
     from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES
 
-    weight = edit_weights(edit)
-    frames = edit_frames(
-        edit["clip"], arguments["width"], arguments["height"], arguments["num_frames"], arguments["frame_rate"]
-    )
-    # from_pipe shares the resident components. Its default cast to float32 exceeds Spark's memory.
-    editor = LTX2InContextPipeline.from_pipe(pipe, dtype=torch.bfloat16)
+    editor = LTX2InContextPipeline(**shared_components(pipe))
     try:
         editor.load_lora_weights(
             str(weight.parent), weight_name=weight.name, adapter_name="edit", local_files_only=True
@@ -321,7 +353,7 @@ def run_edit(pipe, edit: dict, arguments: dict):
         return editor(
             **arguments,
             reference_conditions=[LTX2ReferenceCondition(frames=frames, strength=1.0)],
-            reference_downscale_factor=1,
+            reference_downscale_factor=factor,
             sigmas=DISTILLED_SIGMA_VALUES,
             guidance_scale=1.0,
             stg_scale=0.0,
@@ -415,10 +447,11 @@ def run(pipe, job: dict) -> dict:
     import torch
 
     seen = {"count": 0}
+    steps = 11 if (job.get("edit") or {}).get("adapter") == "layout-to-render" else DISTILLED_STEPS
 
     def on_step(_pipe, index, _timestep, callback_kwargs):
         seen["count"] = index + 1
-        say(f"step {seen['count']}/{DISTILLED_STEPS}")
+        say(f"step {seen['count']}/{steps}")
         return callback_kwargs
 
     arguments = {
@@ -475,7 +508,7 @@ def run(pipe, job: dict) -> dict:
         "width": arguments["width"],
         "height": arguments["height"],
         "frames": len(frames),
-        "steps": seen["count"] or DISTILLED_STEPS,
+        "steps": seen["count"] or steps,
     }
 
 

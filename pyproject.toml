@@ -56,6 +56,7 @@ exclude = [
     "studio/l3_interface_adapters/gateways/image/qwen_cuda_runtime/qwen21_cuda_child.py",
     "studio/l3_interface_adapters/gateways/image/cuda/minimax_h3_image/minimax_h3_image_cuda_child.py",
     "studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/ltx25_cuda_child.py",
+    "studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/layout.py",
     "studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/minimax_h3_cuda_child.py",
     "studio/l3_interface_adapters/gateways/voice/auk_runtime/auk_child.py",
     "studio/l3_interface_adapters/gateways/voice/auk_runtime/auk_cuda_child.py",

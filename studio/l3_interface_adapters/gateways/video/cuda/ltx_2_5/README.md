@@ -10,16 +10,35 @@ For other values, it passes the original array to the exporter. This preserves i
 
 ## Edit
 
-Day to night uses the pinned official IC-LoRA and `LTX2InContextPipeline`. The editor shares
+The effects use pinned official IC-LoRAs and `LTX2InContextPipeline`. The editor shares
 the resident generator's components. It unloads the adapter after each request, including failures.
-The editor requests BF16 explicitly: `from_pipe` otherwise casts the shared components to float32.
+The editor comes from the pipeline constructor, not `from_pipe`. `from_pipe` always casts the
+new pipeline. A BF16 cast turned the text encoder's float32 rotary buffers into BF16, so a later
+Generate with the same seed drew different pixels.
 The reference uses source timestamps at the output frame rate and stays in memory.
 The reference keeps a prefix of 1 + 8k frames. A short reference does not shorten the output.
 
-On 2026-12-02, two cold Studio API runs on a DGX Spark used 87.73 GiB or less above the
-available-memory baseline. Each edited 97 frames at 768 x 448 and 24 fps. The first took
-125.69 s and the second 110.60 s. The admission estimate for this size is 91 GiB. Other edit
-sizes remain unmeasured. A Generate after Edit used the same resident child and returned daylight.
+Layout uses a look image before frame zero, the trained latent upsampler, and three refinement
+steps. It retains the source clip and the effect adapter in both stages. Upscale 2x uses a
+reference at half the output size. Custom remains unavailable: repaint and snow prompts did not
+change their test clips.
+
+On 2026-12-02, isolated Studio API runs on a DGX Spark measured the system memory below its
+available-memory baseline. Times include the cold model load. Each output ran at 24 fps.
+
+| Effect | Output | Time (s) | Peak (GiB) | Visible result |
+|---|---|---:|---:|---|
+| Day to night | 768 x 448 x 97 | 110.60 to 125.69 | 87.73 | Night lighting, same car and motion |
+| Water simulation | 1280 x 704 x 97 | 236.30 | 91.37 | Water, reflections and splashes |
+| Clean plate | 1024 x 576 x 49 | 99.36 to 125.63 | 87.21 | Removed moving passengers, kept a parked motorcycle |
+| Deblur | 960 x 544 x 121 | 164.74 | 92.07 | Sharper cup, spoon and wood grain |
+| Decompression | 960 x 544 x 121 | 165.97 | 90.90 | Removed blocks, changed some fine detail |
+| Restore | 960 x 544 x 97 | 156.80 | 91.83 | Removed scratches and flicker, guessed color |
+| Upscale 2x | 768 x 768 x 49 | 89.24 | 84.60 | Doubled dimensions, added detail |
+| Layout to Render | 1920 x 1088 x 65 | 300.74 | 97.92 | Added the look to moving clay geometry |
+
+Memory admission uses a separate bound for each measured effect and output geometry. Other
+geometries remain unmeasured. A Generate after Day to night used the same child and returned daylight.
 
 ## Audio track
 
