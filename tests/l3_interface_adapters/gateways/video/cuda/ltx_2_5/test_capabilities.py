@@ -4,9 +4,9 @@ from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.capabilities impor
 def test_the_cuda_record_offers_only_implemented_controls():
     capabilities = ltx25_cuda_capabilities()
 
-    assert [mode.id for mode in capabilities.modes] == ["generate"]
+    assert [mode.id for mode in capabilities.modes] == ["generate", "edit"]
     assert capabilities.mode("generate").accepts_audio
-    assert capabilities.adapters == ()
+    assert [adapter.id for adapter in capabilities.adapters] == ["day-to-night"]
     assert capabilities.fast_mode is False
 
 

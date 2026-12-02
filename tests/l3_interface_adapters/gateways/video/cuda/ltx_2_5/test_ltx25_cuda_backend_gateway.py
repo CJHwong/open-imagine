@@ -125,6 +125,18 @@ def test_a_run_without_keyframes_sends_no_references():
     assert "references" not in clip_payload(job())
 
 
+def test_an_edit_sends_its_clip_and_adapter_to_the_child():
+    edit = VideoEdit("day-to-night", 0.8, "night.safetensors", b"clip", "clip.mp4", card="Day-To-Night")
+
+    assert clip_payload(job(edit=edit))["edit"] == {
+        "adapter": "day-to-night",
+        "strength": 0.8,
+        "lora_file": "night.safetensors",
+        "card": "Day-To-Night",
+        "clip": base64.b64encode(b"clip").decode("ascii"),
+    }
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

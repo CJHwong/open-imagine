@@ -820,3 +820,149 @@ def test_main_sends_a_rewrite_to_the_enhancer_and_a_clip_to_the_pipeline(monkeyp
     answers = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert answers[0] == {"text": "Longer.", "request_id": "r1"}
     assert "mp4" in answers[1]
+
+
+def edit_source(monkeypatch, timestamps, *, duration=1, rate=24, has_video=True):
+    from fractions import Fraction
+
+    from PIL import Image
+
+    time_base = Fraction(1, rate)
+    seen = []
+
+    def decode(video):
+        assert video == 0
+        for index, timestamp in enumerate(timestamps):
+            seen.append(index)
+            yield SimpleNamespace(
+                pts=timestamp,
+                duration=duration,
+                time_base=time_base,
+                to_image=lambda index=index: Image.new("RGB", (8, 6), (index, 0, 0)),
+            )
+
+    def open_clip(buffer, **options):
+        assert buffer.read() == b"mp4"
+        streams = SimpleNamespace(video=[SimpleNamespace(average_rate=rate)] if has_video else [])
+        return contextlib.nullcontext(SimpleNamespace(streams=streams, decode=decode))
+
+    monkeypatch.setitem(sys.modules, "av", SimpleNamespace(open=open_clip))
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("timestamps", "source_rate", "expected"),
+    [
+        (range(10, 60), 48, [0, 2, 4, 6, 8, 10, 12, 14, 16]),
+        (range(10, 60), 12, [0, 0, 1, 1, 2, 2, 3, 3, 4]),
+        ([10, 11, 12, 16, 17, 18, 19], 24, [0, 1, 2, 2, 2, 2, 3, 4, 5]),
+        ([None] * 12, 24, list(range(9))),
+    ],
+)
+def test_edit_frames_samples_source_time_on_the_target_grid(monkeypatch, timestamps, source_rate, expected):
+    seen = edit_source(monkeypatch, timestamps, rate=source_rate)
+    frames = child.edit_frames("bXA0", 4, 4, 9, 24)
+    assert [picture.getpixel((0, 0))[0] for picture in frames] == expected
+    assert all(picture.size == (4, 4) for picture in frames)
+    assert seen[-1] <= expected[-1] + 1
+
+
+@pytest.mark.parametrize("has_video", [True, False])
+def test_edit_frames_rejects_a_source_without_frames(monkeypatch, has_video):
+    edit_source(monkeypatch, [], has_video=has_video)
+    with pytest.raises(ValueError, match="no video frames"):
+        child.edit_frames("bXA0", 4, 4, 17, 24)
+
+
+def test_short_edit_reference_uses_the_longest_vae_compatible_prefix(monkeypatch):
+    edit_source(monkeypatch, range(16))
+    frames = child.edit_frames("bXA0", 4, 4, 25, 24)
+    assert [frame.getpixel((0, 0))[0] for frame in frames] == list(range(9))
+
+
+def test_edit_reference_under_nine_target_frames_fails_before_encoding(monkeypatch):
+    edit_source(monkeypatch, range(8))
+    with pytest.raises(ValueError, match="at least 9"):
+        child.edit_frames("bXA0", 4, 4, 25, 24)
+
+
+def test_edit_resolves_only_the_cached_pinned_day_to_night_weights(monkeypatch):
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    download = Mock(return_value="/weights/night.safetensors")
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    edit = {
+        "adapter": "day-to-night",
+        "card": "Day-To-Night",
+        "lora_file": "ltx-2.5-22b-ic-lora-day-to-night-0.9.safetensors",
+    }
+    assert child.edit_weights(edit) == pathlib.Path("/weights/night.safetensors")
+    download.assert_called_once_with(
+        repo_id="Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night",
+        filename=edit["lora_file"],
+        revision="efacd584eb2275c1cbf82c3d80093c428d4382cd",
+        local_files_only=True,
+    )
+    download.side_effect = LocalEntryNotFoundError("unavailable")
+    with pytest.raises(ValueError, match="Day to night weights"):
+        child.edit_weights(edit)
+    with pytest.raises(ValueError, match="unsupported"):
+        child.edit_weights({**edit, "lora_file": "not-selected-by-studio"})
+    assert download.call_count == 2
+
+
+@pytest.mark.parametrize("failure", [None, "load", "denoise"])
+def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monkeypatch, failure):
+    pipe = FakePipe()
+    fake_world(monkeypatch, pipe)
+    night = FakePipe()
+    view = Mock(wraps=night, side_effect=RuntimeError("denoise") if failure == "denoise" else None)
+    view.load_lora_weights = Mock(side_effect=RuntimeError("load") if failure == "load" else None)
+    view.set_adapters = Mock()
+    view.unload_lora_weights = Mock()
+    factory = Mock(return_value=view)
+    monkeypatch.setattr(
+        sys.modules["diffusers"], "LTX2InContextPipeline", SimpleNamespace(from_pipe=factory), raising=False
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "diffusers.pipelines.ltx2.pipeline_ltx2_ic_lora",
+        SimpleNamespace(LTX2ReferenceCondition=lambda **kwargs: SimpleNamespace(**kwargs)),
+    )
+    monkeypatch.setitem(
+        sys.modules, "diffusers.pipelines.ltx2.utils", SimpleNamespace(DISTILLED_SIGMA_VALUES=list(range(8)))
+    )
+    monkeypatch.setattr(child, "edit_weights", lambda edit: pathlib.Path("/weights/effect.safetensors"))
+    monkeypatch.setattr(child, "edit_frames", lambda *args: ["frame"])
+    job = {"prompt": "a street at night", "width": 768, "height": 448, "frames": 97, "seed": 7}
+    edit = {
+        "adapter": "day-to-night",
+        "card": "Day-To-Night",
+        "lora_file": "effect.safetensors",
+        "strength": 0.75,
+        "clip": "bXA0",
+    }
+    if failure:
+        with pytest.raises(RuntimeError, match=failure):
+            child.run(pipe, {**job, "edit": edit})
+    else:
+        mux = Mock(return_value=b"mp4")
+        monkeypatch.setattr(child, "encode", mux)
+        result = child.run(pipe, {**job, "edit": edit, "include_audio": False})
+        assert mux.call_args.args[2:] == (None, None)
+        assert result["steps"] == 8 and result["mp4"]
+        args = night.calls[0]
+        assert args["reference_conditions"][0].frames == ["frame"]
+        assert args["reference_conditions"][0].strength == 1.0
+        assert args["sigmas"] == list(range(8))
+        assert args["reference_downscale_factor"] == 1
+        assert args["guidance_scale"] == args["modality_scale"] == 1.0
+        assert args["stg_scale"] == args["audio_stg_scale"] == 0.0
+        view.set_adapters.assert_called_once_with("edit", 0.75)
+    factory.assert_called_once_with(pipe, dtype="bfloat16")
+    view.load_lora_weights.assert_called_once_with(
+        "/weights", weight_name="effect.safetensors", adapter_name="edit", local_files_only=True
+    )
+    view.unload_lora_weights.assert_called_once_with()
+    child.run(pipe, job)
+    assert len(pipe.calls) == 1 and "reference_conditions" not in pipe.calls[0]

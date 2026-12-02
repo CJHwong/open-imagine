@@ -8,6 +8,19 @@ For normalized video, it converts one frame at a time. This avoids the exporter'
 
 For other values, it passes the original array to the exporter. This preserves its warnings and error behavior.
 
+## Edit
+
+Day to night uses the pinned official IC-LoRA and `LTX2InContextPipeline`. The editor shares
+the resident generator's components. It unloads the adapter after each request, including failures.
+The editor requests BF16 explicitly: `from_pipe` otherwise casts the shared components to float32.
+The reference uses source timestamps at the output frame rate and stays in memory.
+The reference keeps a prefix of 1 + 8k frames. A short reference does not shorten the output.
+
+On 2026-12-02, two cold Studio API runs on a DGX Spark used 87.73 GiB or less above the
+available-memory baseline. Each edited 97 frames at 768 x 448 and 24 fps. The first took
+125.69 s and the second 110.60 s. The admission estimate for this size is 91 GiB. Other edit
+sizes remain unmeasured. A Generate after Edit used the same resident child and returned daylight.
+
 ## Audio track
 
 A supplied track is audio conditioning, not generated sound. The child encodes it to the
