@@ -292,6 +292,18 @@ The LTX-2.5 audio-conditioned request uses 33 native steps. Text-only requests u
 | generate, 384 × 384, 25 frames | 21.97 | 23.09 | 28.2 | Decoded | 3 |
 | generate, 768 × 768, 97 frames | 17.28 | 24.06 | 115.0 | Decoded | 3 |
 
+Measured again on 2026-12-03 at `21db45c8`, through the studio API on port 8765, each case from
+released models. The peak is the process tree's `phys_footprint` less the 13 GiB the idle
+studio process held before it.
+
+| Request | Peak above idle (GiB) | Time (s) | Swap-outs |
+| --- | --- | --- | --- |
+| generate, 768 × 448, 121 frames | 24.0 | 95.7 | 0 |
+| generate, 768 × 448, 97 frames, 1 keyframe | 26.0 | 87.8 | 1,104 |
+
+The estimate covers up to 121 frames. Keyframes add 8 GiB, the largest rise in the table
+above, and only up to 768 × 768 × 97.
+
 #### MiniMax H3 video (`minimax_h3`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
