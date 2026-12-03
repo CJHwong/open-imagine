@@ -45,6 +45,26 @@ CLIP_SCALE = 0.426
 CLIP_FIXED_SECONDS = 13.4
 ENHANCE_SECONDS = 2.6
 
+# An Edit is fitted on its own, as on the Mac: seconds = a + b x thousands of tokens of the
+# output. The runs are the portrait checks of the 2026-12-02 memory proof on this machine, one
+# per effect, through the studio API:
+#
+#   effect             output              measured     fit
+#   Clean plate        576 x 1024 x 49       98.3 s    126 s
+#   Day to night       448 x 768 x 97       122.5 s    130 s
+#   Deblur             544 x 960 x 121      181.6 s    175 s
+#   Decompression      544 x 960 x 121      162.5 s    175 s
+#   Layout to Render   1088 x 1920 x 65     277.7 s    294 s
+#   Restore            544 x 960 x 97       190.5 s    157 s
+#   Water              704 x 1280 x 97      236.1 s    213 s
+#
+# The Mac's fit read 7 times these. Upscale 2x was left out of the fit, and reads near it:
+# 225.6 s for 768 x 1280 x 121 against the fit's 259 s, and about 960 s for a person's
+# 1536 x 896 x 345 against 772 s. The long clip grows faster than the line, so one factor
+# cannot hold both; 1.0 sits between the 0.87 and 1.24 the two runs need.
+EDIT_SECONDS = (78.9, 11.72)
+UPSCALE_COST = 1.0
+
 
 def ltx25_cuda_estimate() -> VideoEstimate:
     shared = video_estimate("ltx25", "bf16")
@@ -54,6 +74,7 @@ def ltx25_cuda_estimate() -> VideoEstimate:
         pack_factor=1.0,
         fixed_seconds=CLIP_FIXED_SECONDS,
         enhance_seconds=ENHANCE_SECONDS,
+        edit=EDIT_SECONDS,
     )
 
 
@@ -68,7 +89,7 @@ def ltx25_cuda_capabilities() -> VideoCapabilities:
         precision="bf16",
         modes=(shared.mode("generate"), shared.mode("edit")),
         adapters=tuple(
-            adapter
+            replace(adapter, cost_factor=UPSCALE_COST) if adapter.id == "upscale-2x" else adapter
             for adapter in shared.adapters
             if adapter.id
             in {
