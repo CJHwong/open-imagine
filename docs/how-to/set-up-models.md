@@ -43,7 +43,10 @@ uv run hf auth login
 ```
 
 The video pack is about 72 GB. The shipped `model_ltx25` names the same cache the other models
-use, `~/Library/Caches/models/ltx-2.5-q8`. Fill it before the first run:
+use, `~/Library/Caches/models/ltx-2.5-q8`. The first run downloads the pack into that folder,
+at the revision the studio pins. When a file the run needs is missing, the prepare downloads the
+missing files only and leaves every file already there as it is, so a finetune keeps its own
+weights. A complete folder needs no network. To fill it ahead of time instead:
 
 ```sh
 uv run --with huggingface-hub hf download dgrauet/ltx-2.5-mlx-q8 --local-dir ~/Library/Caches/models/ltx-2.5-q8

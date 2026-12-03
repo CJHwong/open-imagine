@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from studio.l1_entities.errors import Cancelled, StudioError
@@ -48,6 +48,29 @@ fetch_lora(sys.argv[2], sys.argv[3], Path(sys.argv[4]))
 """
 
 
+@dataclass(frozen=True)
+class PackSource:
+    """Where a pack that the config names as a folder comes from. `files` are the names a
+    download takes. The hub moves a file into place only once it is whole, so a name that is
+    missing means a download that never ran or never finished. `optional` names files a run
+    can do without, so their absence alone does not start a download."""
+
+    repository: str
+    revision: str
+    files: tuple[str, ...]
+    optional: tuple[str, ...] = ()
+
+    @property
+    def required(self) -> tuple[str, ...]:
+        return tuple(name for name in self.files if name not in self.optional)
+
+    def missing(self, folder: str) -> bool:
+        return not all((Path(folder) / name).is_file() for name in self.required)
+
+    def absent(self, folder: str) -> tuple[str, ...]:
+        return tuple(name for name in self.files if not (Path(folder) / name).is_file())
+
+
 class MlxVideoRunner:
     def __init__(
         self,
@@ -63,8 +86,10 @@ class MlxVideoRunner:
         lora_files: LoraFiles | None = None,
         hub_files: tuple[str, ...] = (),
         snapshot: Callable[..., str] | None = None,
+        pack: PackSource | None = None,
     ):
         self._execute_process = execute_process
+        self._pack = pack
         self._snapshot = snapshot or cached_snapshot
         # The files of a hub model the engine opens. Empty fetches the whole repository.
         self._hub_files = hub_files
@@ -436,12 +461,20 @@ class MlxVideoRunner:
         """Build the engine's environment and fetch a hub model, so no clip does either.
 
         A configured `cli_path` is an engine someone installed, so it has no environment to
-        build here. A model named as `owner/name` is fetched; a folder is the person's own.
+        build here. A model named as `owner/name` is fetched. A folder is the person's own,
+        unless the model declares the pack that fills it and a file of that pack is missing.
+        A complete folder makes no network call, so it keeps working offline.
         """
         if not self._cli_configured:
             build_script_environment(WRAPPER)
         if is_hub_repository(self._model):
             fetch_repository(self._model, allow_patterns=self._hub_files or None)
+        elif self._pack is not None and self._pack.missing(self._model):
+            # Only the absent names: a file already there may be the person's own finetune.
+            pack = self._pack
+            fetch_repository(
+                pack.repository, revision=pack.revision, allow_patterns=pack.absent(self._model), local_dir=self._model
+            )
 
     def _model_folder(self) -> str:
         """What the engine loads. A hub model goes as its cached snapshot folder: handed the

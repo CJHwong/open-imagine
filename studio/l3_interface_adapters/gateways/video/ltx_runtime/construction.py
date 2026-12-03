@@ -3,7 +3,7 @@
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.boundaries.process_gateway import ProcessGateway
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import reject_lora_tables
-from studio.l3_interface_adapters.gateways.video.ltx_runtime.runner import MlxVideoRunner
+from studio.l3_interface_adapters.gateways.video.ltx_runtime.runner import MlxVideoRunner, PackSource
 
 
 def _mlx_video_runner(
@@ -16,6 +16,7 @@ def _mlx_video_runner(
     enhanced_prompt=None,
     loras=None,
     hub_files: tuple[str, ...] = (),
+    pack: PackSource | None = None,
 ) -> MlxVideoRunner:
     settings = config.backend("mlx_video")
     return MlxVideoRunner(
@@ -28,6 +29,7 @@ def _mlx_video_runner(
         execute_process=execute_process,
         lora_files=loras,
         hub_files=hub_files,
+        pack=pack,
     )
 
 

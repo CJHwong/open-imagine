@@ -249,3 +249,24 @@ def test_ltx23_requires_every_file_its_prepare_fetches(tmp_path):
         if "transformer" in name:
             (snapshot / name).write_bytes(b"x")
     assert readiness.readiness("ltx_2_3").missing == ()
+
+
+def test_ltx25_reads_a_pack_folder_present_only_with_every_file_its_prepare_fetches(tmp_path):
+    """A download cut short leaves the folder with a file out. Read as present, the page
+    never prepares it, and the run fails on the file it cannot open."""
+    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import PACK, storage_assets
+    from studio.l4_frameworks_and_drivers.model_readiness_gateway import FileModelReadinessGateway
+
+    folder = tmp_path / "ltx-2.5-q8"
+    weights = storage_assets(config({"mlx_video": {"model_ltx25": str(folder)}}))[0]
+    assert weights.required == PACK.required
+    # A pack without transformer-dev runs a text-only clip, so it reads present without it.
+    assert "transformer-dev.safetensors" in PACK.files
+    assert "transformer-dev.safetensors" not in PACK.required
+    folder.mkdir()
+    for name in PACK.required[:-1]:
+        (folder / name).write_bytes(b"x")
+    readiness = FileModelReadinessGateway({"ltx_2_5": (weights,)}, tmp_path / "hub")
+    assert readiness.readiness("ltx_2_5").missing == ("Weights",)
+    (folder / PACK.required[-1]).write_bytes(b"x")
+    assert readiness.readiness("ltx_2_5").missing == ()
