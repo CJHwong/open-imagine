@@ -15,7 +15,7 @@ export const AUDIO_LABEL = '<Audio 1>';
 function removeButton(action, label, dataset = {}) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'video-audio-remove labeled-action';
+  button.className = 'video-audio-remove labeled-action icon-only';
   button.dataset.action = action;
   Object.assign(button.dataset, dataset);
   button.setAttribute('aria-label', label);

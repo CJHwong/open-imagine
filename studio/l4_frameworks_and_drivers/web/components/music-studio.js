@@ -400,10 +400,10 @@ class MusicStudio extends HTMLElement {
         <div class="strip-head"><span class="music-count">${plural(0, t('music.shelf.songs'))}</span><gallery-browser workspace="music"></gallery-browser>
           <button type="button" class="text-btn music-background-pause" aria-label="${t('music.audio.pause_label')}" hidden>${t('music.audio.pause')}</button>
           <span class="strip-actions">
-            <button type="button" class="text-btn" id="music-download-all">${t('music.gallery.download_all')}</button>
-            <button type="button" class="text-btn" id="music-clear-all">${t('music.gallery.clear_all')}</button>
+            <button type="button" class="text-btn" id="music-download-all" aria-describedby="music-gallery-download-help">${t('music.gallery.download_all')}</button>
+            <button type="button" class="text-btn" id="music-clear-all" aria-describedby="music-gallery-clear-help">${t('music.gallery.clear_all')}</button>
           </span></div>
-        <p class="caption control-help gallery-action-help"><span>${t('gallery.downloadAll.title')}</span> <span>${t('gallery.clearAll.title')}</span></p>
+        <p class="caption control-help gallery-action-help"><span id="music-gallery-download-help">${t('gallery.downloadAll.title')}</span> <span id="music-gallery-clear-help">${t('gallery.clearAll.title')}</span></p>
         <div class="strip music-strip" role="group" aria-label="${t('music.strip.label')}"></div>
       </section></div>`;
     this.controls = document.getElementById('music-controls');
@@ -449,11 +449,11 @@ class MusicStudio extends HTMLElement {
               <span><strong>${t('music.reference.add')}</strong><span id="music-reference-note"></span></span></span></button>
           <div class="music-reference-preview video-audios" hidden>
             <div class="video-audio"><div class="video-audio-picture">
-              <button type="button" class="video-audio-badge music-reference-play labeled-action" id="music-reference-play"
+              <button type="button" class="video-audio-badge music-reference-play labeled-action icon-only" id="music-reference-play"
                 aria-label="${t('audio.preview.play')}">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l11 7-11 7z"></path></svg><span class="control-label">${t('ui.action.play')}</span></button>
             </div><span class="video-audio-name" id="music-reference-name"></span>
-              <button type="button" class="video-audio-remove labeled-action" id="music-reference-remove" aria-label="${t('music.reference.remove_label')}">
+              <button type="button" class="video-audio-remove labeled-action icon-only" id="music-reference-remove" aria-label="${t('music.reference.remove_label')}">
                 <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.remove')}</span></button></div>
           </div>
         </div>
@@ -533,7 +533,7 @@ class MusicStudio extends HTMLElement {
       </details>
       <dialog class="music-abc-dialog" id="music-abc-dialog" aria-labelledby="music-abc-dialog-title">
         <div class="music-abc-dialog-head"><h2 id="music-abc-dialog-title">${t('music.score.label')}</h2>
-          <button type="button" class="icon-btn close labeled-action" id="music-abc-close" aria-label="${t('music.score.close_label')}">
+          <button type="button" class="icon-btn close labeled-action icon-only" id="music-abc-close" aria-label="${t('music.score.close_label')}">
             <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
         <div class="music-abc-editor">
           <textarea id="music-abc" rows="14" spellcheck="false" aria-labelledby="music-abc-dialog-title"></textarea>
@@ -546,7 +546,7 @@ class MusicStudio extends HTMLElement {
       </dialog>
       <dialog class="sheet record-sheet" id="music-record-sheet" aria-labelledby="music-record-title">
         <div class="sheet-head"><h2 id="music-record-title">${t('music.record.title')}</h2>
-          <button type="button" class="icon-btn close labeled-action" id="music-record-close" aria-label="${t('record.close')}">
+          <button type="button" class="icon-btn close labeled-action icon-only" id="music-record-close" aria-label="${t('record.close')}">
             <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
         <div class="sheet-body">
           <div class="record-stage">
@@ -1693,7 +1693,7 @@ class MusicStudio extends HTMLElement {
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', t('music.score.playback'));
     const play = document.createElement('button');
-    play.type = 'button'; play.className = 'icon-btn music-sheet-play labeled-action'; play.dataset.musicScorePlay = '';
+    play.type = 'button'; play.className = 'icon-btn music-sheet-play labeled-action icon-only'; play.dataset.musicScorePlay = '';
     this.paintScoreButton(play, false);
     play.addEventListener('click', () => this.toggleScorePlayback(song, play));
     const seek = document.createElement('div');
@@ -2405,7 +2405,7 @@ class MusicStudio extends HTMLElement {
       card.classList.toggle('is-playing', !audio.paused && !audio.ended);
       if (!audio.paused && !audio.ended) playback.textContent = song.stub ? t('music.playback.test') : t('music.playback.playing');
       const download = document.createElement(hasAudio ? 'button' : 'a');
-      download.className = 'icon-btn labeled-action';
+      download.className = 'icon-btn labeled-action icon-only';
       if (hasAudio) {
         // Encoding waits on the CDN and on the decoder, so the control is a button.
         download.type = 'button';
@@ -2473,7 +2473,7 @@ class MusicStudio extends HTMLElement {
       });
       send.dataset.musicSend = ''; send.dataset.stub = String(song.stub);
       send.disabled = this.busy || song.stub;
-      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'icon-btn danger labeled-action'; remove.setAttribute('aria-label', t('music.common.delete'));
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'icon-btn danger labeled-action icon-only'; remove.setAttribute('aria-label', t('music.common.delete'));
       remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg><span class="control-label"></span>';
       remove.querySelector('.control-label').textContent = t('ui.action.remove');
       remove.addEventListener('click', () => this.removeSong(song.id));
@@ -2513,7 +2513,7 @@ class MusicStudio extends HTMLElement {
       const useReference = menuItem('music', t('music.menu.use_reference'), () => this.useReference(song));
       useReference.dataset.musicReference = '';
       const more = document.createElement('div'); more.className = 'menu-anchor';
-      const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'icon-btn labeled-action'; toggle.dataset.musicMore = ''; toggle.setAttribute('aria-label', t('music.actions.more'));
+      const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'icon-btn labeled-action icon-only'; toggle.dataset.musicMore = ''; toggle.setAttribute('aria-label', t('music.actions.more'));
       const menu = document.createElement('div'); menu.className = 'menu up'; menu.id = 'music-actions-' + this.songs.indexOf(song); menu.hidden = true; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', t('music.actions.menu_label'));
       toggle.setAttribute('aria-controls', menu.id); toggle.setAttribute('aria-expanded', 'false'); toggle.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label"></span>'; toggle.querySelector('.control-label').textContent = t('ui.action.more'); toggle.addEventListener('click', () => toggleMenu(menu));
       // A score has no recording, so it never offers Send to Video.

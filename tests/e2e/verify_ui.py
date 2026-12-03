@@ -331,6 +331,19 @@ with sync_playwright() as playwright:
         f"{rules} rules",
     )
 
+    # A blocked Rewrite says why when pressed. Its reason stays the button's description for a
+    # screen reader, and is not drawn under the button.
+    reason = page.evaluate("() => document.getElementById('rewrite-toggle-help').textContent.trim()")
+    check(
+        "a blocked Rewrite keeps its reason as the description, and does not draw it",
+        page.is_visible("#rewrite-toggle")
+        and page.get_attribute("#rewrite-toggle", "aria-disabled") == "true"
+        and bool(reason)
+        and "rewrite-toggle-help" in page.get_attribute("#rewrite-toggle", "aria-describedby")
+        and not visible_description(page.locator("#rewrite-toggle")),
+        f"reason {reason!r}, drawn {visible_description(page.locator('#rewrite-toggle'))!r}",
+    )
+
     # The default backend's own form, read here and nowhere else: every Look, template
     # and run check below happens after the suite switches to the base model. It gets a
     # page of its own because the run below lands a frame, and an extra frame in the
@@ -3162,6 +3175,29 @@ with sync_playwright() as playwright:
         str(sent),
     )
     keys_page.close()
+
+    # An icon-only control shows no words, so its name lives in aria-label alone, and a tip
+    # shows that name on hover and focus. Each workspace is read with the work it made above,
+    # so the preview's actions and each gallery row are on screen.
+    for workspace in ("image", "video", "voice", "music"):
+        page.locator(f"#media-{workspace}-mode").click()
+        page.wait_for_timeout(600)
+        icons = page.evaluate(
+            """() => [...document.querySelectorAll('.icon-only')].map(button => {
+                 const box = button.getBoundingClientRect();
+                 return {label: (button.getAttribute('aria-label') || '').trim(), shown: box.width > 0,
+                   width: Math.round(box.width), height: Math.round(box.height),
+                   tip: getComputedStyle(button, '::after').content};
+               })"""
+        )
+        unnamed = [one for one in icons if not one["label"]]
+        small = [one for one in icons if one["shown"] and min(one["width"], one["height"]) < 44]
+        tipless = [one for one in icons if one["label"] and one["tip"] in ("none", "normal", "")]
+        check(
+            f"{workspace}: every icon-only control has a name, a tip and a 44 px target",
+            any(one["shown"] for one in icons) and not unnamed and not small and not tipless,
+            f"{sum(one['shown'] for one in icons)} shown, unnamed {unnamed}, small {small}, tipless {tipless}",
+        )
 
     check("no page errors", not errors, str(errors)[:200])
     if session is not None:

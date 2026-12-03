@@ -1,4 +1,8 @@
-"""Operate controls without native tooltips or hover-only explanations.
+"""Operate controls without native tooltips, and name every one of them.
+
+A control shows its words, except an icon-only one: close, remove, play, More, and a preview's
+download and delete. That one names itself in aria-label, and shows the name as a tip on hover
+and keyboard focus.
 
 Run against a fresh all-backend stub:
 uv run --with playwright python tests/e2e/verify_control_help.py <port> [width ...] [--webkit]
@@ -55,8 +59,27 @@ def visible_words(control):
     }""")
 
 
+def is_icon_only(control):
+    return control.evaluate("button => button.classList.contains('icon-only')")
+
+
+def check_icon_only(control, case, failures):
+    detail = control.evaluate("""button => ({name: (button.getAttribute('aria-label') || '').trim(),
+        tip: getComputedStyle(button, '::after').content, box: button.getBoundingClientRect().toJSON()})""")
+    named = bool(detail["name"]) and detail["tip"] not in ("none", "normal", "")
+    record(
+        failures,
+        named and min(detail["box"]["width"], detail["box"]["height"]) >= 43.5,
+        case + "/icon-only-named",
+        detail,
+    )
+
+
 def check_caption(control, case, failures):
     expect(control).to_be_visible()
+    if is_icon_only(control):
+        check_icon_only(control, case, failures)
+        return
     record(failures, bool(visible_words(control)), case + "/visible-label", control.get_attribute("aria-label"))
 
 
@@ -71,6 +94,8 @@ def check_result_actions(actions, case, failures):
         expect(control).to_have_accessible_name(re.compile(r"\S"))
         check_caption(control, case, failures)
         expect(control.locator("svg")).to_be_visible()
+        if is_icon_only(control):
+            continue
         expect(control.locator(".control-label")).to_be_visible()
         geometry = control.evaluate("""button => {
             const icon = button.querySelector('svg').getBoundingClientRect();
@@ -79,8 +104,18 @@ def check_result_actions(actions, case, failures):
             return {centerGap: Math.abs(icon.left + icon.width / 2 - caption.left - caption.width / 2),
                 verticalGap: caption.top - icon.bottom, bottomInset: bounds.bottom - caption.bottom};
         }""")
-        stacked = geometry["centerGap"] <= 1 and geometry["verticalGap"] >= -0.5 and geometry["bottomInset"] >= -0.5
-        record(failures, stacked, case + "/caption-below-icon", geometry)
+        # The one-column layout puts the caption under the icon. A wider one puts it beside.
+        if control.page.viewport_size["width"] <= 900:
+            stacked = geometry["centerGap"] <= 1 and geometry["verticalGap"] >= -0.5 and geometry["bottomInset"] >= -0.5
+            record(failures, stacked, case + "/caption-below-icon", geometry)
+        else:
+            beside = control.evaluate("""button => {
+                const icon = button.querySelector('svg').getBoundingClientRect();
+                const caption = button.querySelector('.control-label').getBoundingClientRect();
+                return caption.left >= icon.right - 0.5
+                    && Math.abs(caption.top + caption.height / 2 - icon.top - icon.height / 2) <= 2;
+            }""")
+            record(failures, beside, case + "/caption-beside-icon", geometry)
     separators = actions.evaluate("""row => {
         const controls = [...row.querySelectorAll('button, a')].filter(button => button.getClientRects().length)
             .map(button => button.getBoundingClientRect());
@@ -297,18 +332,15 @@ def check_workspace(browser, base, width, spec, failures):
     if workspace in ("image", "video"):
         rewrite = page.locator("#rewrite-toggle" if workspace == "image" else "#video-rewrite-toggle")
         expect(rewrite).to_be_disabled()
-        guidance = page.get_by_text("Write a prompt to rewrite first", exact=True)
+        # The reason is the button's description, read by a screen reader and said by a press.
+        # It is not drawn under the button.
+        described = rewrite.evaluate("""button => (button.getAttribute('aria-describedby') || '').split(/\\s+/)
+            .map(id => document.getElementById(id)?.textContent.trim() || '').join(' ')""")
         record(
             failures,
-            any(item.is_visible() for item in guidance.all()),
-            case + "/inline-rewrite-reason",
-            "empty Rewrite has a visible reason",
-        )
-        record(
-            failures,
-            "Write a prompt to rewrite first" in visible_description(rewrite),
+            "Write a prompt to rewrite first" in described and not visible_description(rewrite),
             case + "/associated-rewrite-reason",
-            visible_description(rewrite),
+            {"described": described, "drawn": visible_description(rewrite)},
         )
     if workspace == "image":
         page.locator("#advanced > summary").click()

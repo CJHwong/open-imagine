@@ -1172,13 +1172,13 @@ class VoiceStudio extends LitElement {
           ${this.reference ? html`<div class="voice-reference-card video-audios">
             <div class="video-audio">
               <div class="video-audio-picture">
-                <button type="button" class="video-audio-badge voice-reference-play labeled-action" id="voice-reference-play"
+                <button type="button" class="video-audio-badge voice-reference-play labeled-action icon-only" id="voice-reference-play"
                   aria-label=${this.referencePlaying ? t('audio.preview.pause') : t('audio.preview.play')}
                   @click=${() => this.toggleReferencePlayback()}>
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=${this.referencePlaying ? 'M9 6v12M15 6v12' : 'M9 5l11 7-11 7z'}></path></svg><span class="control-label">${this.referencePlaying ? t('ui.action.pause') : t('ui.action.play')}</span></button>
               </div>
               <div><span class="video-audio-name">${this.reference.name}</span><span class="caption">${this.reference.trimmed ? t('voice.reference.trimmed', {duration: durationLabel(this.reference.duration)}) : durationLabel(this.reference.duration)}</span></div>
-              <button type="button" class="video-audio-remove labeled-action" aria-label=${t('voice.reference.clearAria')} ?disabled=${this.locked}
+              <button type="button" class="video-audio-remove labeled-action icon-only" aria-label=${t('voice.reference.clearAria')} ?disabled=${this.locked}
                 @click=${() => { this.referenceVersion += 1; this.referencePending = false; this.releaseReferenceAudio(); this.reference = null; this.editSegmentId = null; this.persist(true); }}>
                 <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.remove')}</span></button>
             </div>
@@ -1236,7 +1236,7 @@ class VoiceStudio extends LitElement {
       @cancel=${event => { event.preventDefault(); this.cancelRecording(); }}
       @close=${() => { if (this.recording || this.recordingPending) this.cancelRecording(); }}>
       <div class="sheet-head"><h2 id="voice-record-title">${t('voice.record.title')}</h2>
-        <button type="button" class="icon-btn close labeled-action" id="voice-record-close" aria-label=${t('record.close')}
+        <button type="button" class="icon-btn close labeled-action icon-only" id="voice-record-close" aria-label=${t('record.close')}
           @click=${() => this.cancelRecording()}><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
       <div class="sheet-body">
         <p class="record-script" id="voice-record-script">${t('voice.record.script')}</p>
@@ -1358,7 +1358,7 @@ class VoiceStudio extends LitElement {
     return html`<dialog class="sheet" id="voice-details-sheet" aria-label=${t('voice.details.aria')}
       @cancel=${event => { event.preventDefault(); this.closeDetails(); }}>
       <div class="sheet-head"><h2>${t('voice.details.aria')}</h2>
-        <button type="button" class="icon-btn close labeled-action" id="voice-details-close" aria-label=${t('voice.details.closeAria')} @click=${() => this.closeDetails()}>
+        <button type="button" class="icon-btn close labeled-action icon-only" id="voice-details-close" aria-label=${t('voice.details.closeAria')} @click=${() => this.closeDetails()}>
           <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
       <div class="sheet-body"><dl><dt>${t('voice.details.script')}</dt><dd>${item.segment.text}</dd>
         ${item.take?.voice ? html`<dt>${t('voice.details.voiceDescription')}</dt><dd>${item.take.voice}</dd>` : nothing}
@@ -1375,7 +1375,7 @@ class VoiceStudio extends LitElement {
     const canReuse = !this.locked && !this.recording && !this.referenceBusy;
     const selectionReady = this.previewReady && this.previewSource === item.take.blob && !this.previewBusy;
     return html`<div class="menu-anchor">
-      <button type="button" class="icon-btn labeled-action" id="voice-track-toggle" aria-label=${t('voice.menu.moreActions')}
+      <button type="button" class="icon-btn labeled-action icon-only" id="voice-track-toggle" aria-label=${t('voice.menu.moreActions')}
         aria-controls="voice-track-menu" aria-expanded="false" @click=${() => toggleMenu(this.querySelector('#voice-track-menu'))}>
         <svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label">${t('ui.action.more')}</span></button>
       <div id="voice-track-menu" class="voice-track-menu menu up" role="menu" aria-label=${t('voice.menu.aria')} hidden>
@@ -1422,10 +1422,10 @@ class VoiceStudio extends LitElement {
             <svg class="icon" aria-hidden="true"><use href="#i-brush"></use></svg><span class="control-label">${t('ui.action.edit')}</span></button>` : nothing}
         ${take ? this.renderTrackMenu(item) : nothing}
         ${take ? html`<span class="rule" aria-hidden="true"></span>
-          <button type="button" class="icon-btn preview-secondary-action labeled-action" id="voice-selected-download" aria-label=${t('voice.preview.downloadAria')}
+          <button type="button" class="icon-btn preview-secondary-action labeled-action icon-only" id="voice-selected-download" aria-label=${t('voice.preview.downloadAria')}
             ?disabled=${!selectionReady} @click=${() => this.querySelector('audio-preview')?.action('download')}>
             <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span class="control-label">${t('ui.action.download')}</span></button>
-          <button type="button" class="icon-btn danger preview-secondary-action labeled-action" id="voice-selected-remove" aria-label=${t('voice.preview.removeAria')}
+          <button type="button" class="icon-btn danger preview-secondary-action labeled-action icon-only" id="voice-selected-remove" aria-label=${t('voice.preview.removeAria')}
             @click=${() => this.removeTake(take.id)}><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg><span class="control-label">${t('ui.action.remove')}</span></button>` : nothing}
       </div>
     </section>`;
@@ -1456,13 +1456,13 @@ class VoiceStudio extends LitElement {
           .choose=${id => { const found = clips.find(({take}) => take.id === id); if (found) this.selectTake(found.segment.id, id); }}
           .removeItem=${id => { this.removeTake(id); return !this.segments.some(segment => segment.takes.some(take => take.id === id)); }}
           .download=${ids => this.downloadTakes(clips, ids)} .playback=${() => this.togglePreviewPlayback()}></gallery-browser>
-        <span class="strip-actions"><button type="button" class="text-btn" id="voice-download-all" ?disabled=${!this.takesCount}
+        <span class="strip-actions"><button type="button" class="text-btn" id="voice-download-all" aria-describedby="voice-gallery-download-help" ?disabled=${!this.takesCount}
           @click=${() => this.downloadTakes(clips, clips.map(({take}) => take.id))}>${t('voice.action.downloadAll')}</button>
-          <button type="button" class="text-btn"
+          <button type="button" class="text-btn" aria-describedby="voice-gallery-clear-help"
             ?disabled=${!this.takesCount} @click=${() => {
               if (confirm(t('voice.gallery.confirmClear'))) this.clearCompleted();
             }}>${t('voice.action.clearAll')}</button></span></div>
-      <p class="caption control-help gallery-action-help"><span>${t('gallery.downloadAll.title')}</span> <span>${t('gallery.clearAll.title')}</span></p>
+      <p class="caption control-help gallery-action-help"><span id="voice-gallery-download-help">${t('gallery.downloadAll.title')}</span> <span id="voice-gallery-clear-help">${t('gallery.clearAll.title')}</span></p>
       <div class="strip voice-clips" role="group" aria-label=${t('voice.gallery.generatedAria')} @keydown=${event => this.galleryKey(event)}>
         <gallery-window .items=${entries} .selected=${this.showingGeneration ? '__pending__' : item?.take?.id}
           .renderItem=${({segment, take, pending}) => pending ? html`        <gallery-tile extra="voice-render-pending" ?pending=${true}

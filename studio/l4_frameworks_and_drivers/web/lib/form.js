@@ -1217,7 +1217,10 @@ function renderRewriteButton() {
     button.setAttribute('aria-disabled', String(Boolean(reason)));
     const help = document.getElementById(id + '-help');
     help.textContent = reason || (stage ? t(stage.key) : rewriteGuidance(items));
-    help.hidden = button.hidden;
+    // The line is the button's description either way. A blocked button's reason is not drawn:
+    // a press says why. The guidance and a running rewrite's stage stay, because they tell
+    // what a press will cost, such as one rewrite per image.
+    help.hidden = button.hidden || (Boolean(reason) && !stage);
   });
 
 }
