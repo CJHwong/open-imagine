@@ -192,6 +192,8 @@ class VideoStudio extends LitElement {
   pictures = [];
   maxPictures = 0;
   picturesWithKeyframes = false;
+  // On an empty form of a one-kind model, what the next image becomes.
+  intakeKind = 'picture';
   referenceAudio = false;
   keyframesAtEnds = false;
   // The track a generate run follows, as the file the person chose. The form keeps the file
@@ -279,6 +281,7 @@ class VideoStudio extends LitElement {
     this.addEventListener('error', this.onMediaError, true);
     document.addEventListener('paste', this.handleDocumentPaste);
     document.addEventListener('keydown', this.handleDocumentKeydown);
+    document.getElementById('video-prompt')?.addEventListener('input', this.handlePromptInput);
     if (this.sourcePanel) {
       this.sourcePanel.addEventListener('click', this.handleSourceClick);
       this.sourcePanel.addEventListener('change', this.handleSourceChange);
@@ -305,6 +308,7 @@ class VideoStudio extends LitElement {
   disconnectedCallback() {
     this.removeEventListener('click', this.onComponentClick);
     this.removeEventListener('keydown', this.onOutputKeydown);
+    document.getElementById('video-prompt')?.removeEventListener('input', this.handlePromptInput);
     this.removeEventListener('change', this.onComponentChange);
     this.removeEventListener('input', this.onComponentInput);
     this.removeEventListener('loadedmetadata', this.onMetadata, true);
@@ -713,6 +717,9 @@ class VideoStudio extends LitElement {
   // that frame, and does not come through here.
   addsAsPicture() {
     if (this.needsClip || !this.maxPictures) return false;
+    // On an empty form of a one-kind model, the choice says what the first image becomes.
+    if (this.takesOneKind() && !this.pictures.length && !this.imageReferences.length
+      && this.intakeKind === 'keyframe' && !this.keyframeBlock()) return false;
     return !this.pictureBlock() || Boolean(this.keyframeBlock());
   }
 
@@ -744,6 +751,74 @@ class VideoStudio extends LitElement {
     this.renderImageReferences();
     this.inputsChanged();
   }
+
+  // A model that takes pictures but not beside keyframes runs one kind of image per run.
+  takesOneKind() {
+    return !this.needsClip && this.maxPictures > 0 && !this.picturesWithKeyframes;
+  }
+
+  // The kind the images are now, or on an empty form the kind the next image becomes.
+  imageKind() {
+    if (this.pictures.length) return 'picture';
+    if (this.imageReferences.length) return 'keyframe';
+    // A track that came after the choice refuses a keyframe, so the next image is a picture.
+    return this.intakeKind === 'keyframe' && !this.keyframeBlock() ? 'keyframe' : 'picture';
+  }
+
+  // Why a press on this kind cannot move the images there, or empty when it can.
+  imageKindBlock(kind) {
+    if (kind === this.imageKind()) return '';
+    const first = this.pictures[0] || this.imageReferences[0];
+    if (first) return this.switchBlock(first.id, kind === 'picture');
+    // With no image yet, a keyframe is still refused beside a reference track.
+    return kind === 'keyframe' ? this.keyframeBlock() : '';
+  }
+
+  chooseImageKind(kind) {
+    if (kind === this.imageKind()) return;
+    const reason = this.imageKindBlock(kind);
+    if (reason) {
+      this.setError(reason);
+      return;
+    }
+    // The press also sets what the next image becomes, so the choice holds once the form is empty.
+    this.intakeKind = kind;
+    const first = this.pictures[0] || this.imageReferences[0];
+    if (first) this.switchImageKind(first.id, kind === 'picture');
+    this.renderKindChoice();
+  }
+
+  // A blocked kind stays pressable, so a press on a phone, which has no hover, still says why.
+  renderKindChoice() {
+    const choice = document.getElementById('video-image-kind');
+    if (!choice) return;
+    const shown = this.takesOneKind();
+    choice.hidden = !shown;
+    this.sourcePanel?.toggleAttribute('data-kind-choice', shown);
+    const kind = this.imageKind();
+    choice.querySelectorAll('button[data-kind]').forEach((button) => {
+      const reason = this.imageKindBlock(button.dataset.kind);
+      button.setAttribute('aria-pressed', String(button.dataset.kind === kind));
+      button.setAttribute('aria-disabled', String(Boolean(reason)));
+      button.title = reason;
+    });
+    const count = document.getElementById('video-media-count');
+    if (!count) return;
+    const pictures = this.pictures.length;
+    const keyframes = this.imageReferences.length;
+    count.textContent = !shown ? ''
+      : pictures ? plural(pictures, t('video.picture.count'))
+        : keyframes ? plural(keyframes, t('video.reference.count')) : '';
+  }
+
+  // The hint says how to name a picture in the prompt, so it goes once the prompt names one.
+  renderPictureHint() {
+    const hint = document.querySelector('#video-picture-tray > .caption');
+    const prompt = document.getElementById('video-prompt');
+    if (hint && prompt) hint.hidden = /<Picture \d+>/.test(prompt.value);
+  }
+
+  handlePromptInput = () => this.renderPictureHint();
 
   // Where the model mixes the kinds, a switch moves the one image. Where a run takes one kind,
   // it moves every image of that kind, because the two cannot stand side by side.
@@ -820,12 +895,12 @@ class VideoStudio extends LitElement {
     const audio = this.referenceAudio && !this.needsClip ? this.audio : null;
     const first = this.picturesWithKeyframes ? this.imageReferences.length + 1 : 1;
     // A model that mixes the kinds switches one picture from its row. One that takes a kind per
-    // run switches the whole tray, so the button sits on the tray and says so.
+    // run switches every image with the choice above the trays.
     const pictures = this.needsClip ? [] : this.pictures;
     const mixes = this.picturesWithKeyframes;
     renderPictureTray(tray, {pictures, audio, busy, first,
-      switchFor: (picture) => mixes ? this.switchButton(picture, false) : null,
-      switchAll: !mixes && pictures.length ? this.switchButton(pictures[0], false) : null});
+      switchFor: (picture) => mixes ? this.switchButton(picture, false) : null});
+    this.renderPictureHint();
     this.renderMediaEmptyState();
   }
 
@@ -1213,7 +1288,7 @@ class VideoStudio extends LitElement {
     remove.setAttribute('aria-label', t('video.reference.remove', {name: selected.name}));
     remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label"></span>';
     remove.querySelector('.control-label').textContent = t('ui.action.remove');
-    const actions = this.needsClip || !this.maxPictures ? [] : [this.switchButton(selected, true)];
+    const actions = this.needsClip || !this.picturesWithKeyframes ? [] : [this.switchButton(selected, true)];
     caption.replaceChildren(name, ...actions, remove);
   }
 
@@ -1228,15 +1303,10 @@ class VideoStudio extends LitElement {
     const reason = this.switchBlock(image.id, toPicture);
     button.setAttribute('aria-disabled', String(Boolean(reason)));
     button.title = reason;
-    const several = !this.picturesWithKeyframes && this.switchMoves(image.id, toPicture).length > 1;
-    if (!several) {
-      button.setAttribute('aria-label', t(toPicture ? 'video.reference.toPictureLabel' : 'video.picture.toKeyframeLabel',
-        {name: image.name}));
-    }
+    button.setAttribute('aria-label', t(toPicture ? 'video.reference.toPictureLabel' : 'video.picture.toKeyframeLabel',
+      {name: image.name}));
     button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg><span class="control-label"></span>';
-    button.querySelector('.control-label').textContent = t(toPicture
-      ? (several ? 'video.reference.allToPictures' : 'video.reference.toPicture')
-      : (several ? 'video.picture.allToKeyframes' : 'video.picture.toKeyframe'));
+    button.querySelector('.control-label').textContent = t(toPicture ? 'video.reference.toPicture' : 'video.picture.toKeyframe');
     return button;
   }
 
@@ -1642,6 +1712,7 @@ class VideoStudio extends LitElement {
     sourceGroup.hidden = !hasClips;
     referenceTray.hidden = !hasReferences;
     emptyState.hidden = hasClips || hasReferences || hasAudio || hasPictures;
+    this.renderKindChoice();
   }
 
   requestPayload(settings) {
@@ -1806,6 +1877,7 @@ class VideoStudio extends LitElement {
       if (menu) toggleMenu(menu);
     }
     if (action === 'add-media') this.openMediaChooser();
+    if (action === 'choose-image-kind') this.chooseImageKind(control.dataset.kind);
     if (action === 'picture-to-keyframe') this.switchImageKind(control.dataset.pictureId, false);
     if (action === 'keyframe-to-picture') this.switchImageKind(control.dataset.referenceId, true);
     if (action === 'remove-picture') this.removePicture(control.dataset.pictureId);

@@ -69,9 +69,8 @@ function audioRow(audio) {
 }
 
 // `audio` is the track when it belongs in this tray, and null when it is a soundtrack.
-// `switchFor` makes the button that turns one picture into a keyframe, or returns null, and
-// `switchAll` is the head's button that turns every picture into a keyframe, or null.
-export function renderPictureTray(tray, {pictures, audio, busy, first = 1, switchFor = () => null, switchAll = null}) {
+// `switchFor` makes the button that turns one picture into a keyframe, or returns null.
+export function renderPictureTray(tray, {pictures, audio, busy, first = 1, switchFor = () => null}) {
   const list = tray.querySelector('#video-pictures');
   const count = tray.querySelector('#video-picture-count');
   list.replaceChildren();
@@ -79,9 +78,6 @@ export function renderPictureTray(tray, {pictures, audio, busy, first = 1, switc
   if (busy) list.append(busy);
   if (audio) list.append(audioRow(audio));
   count.textContent = plural(pictures.length, t('video.picture.count'));
-  const head = tray.querySelector('.video-reference-head');
-  head.querySelector('.video-kind-switch')?.remove();
-  if (switchAll) head.append(switchAll);
   tray.hidden = !pictures.length && !audio && !busy;
 }
 

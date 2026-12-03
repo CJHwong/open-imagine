@@ -1369,7 +1369,8 @@
   "video.output.sourceClip": "Source clip",
   "video.output.took": "Took {time}",
   "video.output.useFrameInImage": "Use current frame in Image",
-  "video.picture.allToKeyframes": "All to keyframes",
+  "video.kind.label": "Use images as",
+  "video.kind.pictures": "Pictures",
   "video.picture.blocked": "This model takes keyframes or pictures, not both. Remove the keyframes to add a picture.",
   "video.picture.count": {
     "one": "{count} picture",
@@ -1397,7 +1398,6 @@
   "video.reference.add": "Add reference",
   "video.reference.addFrame": "Add this frame as a reference",
   "video.reference.addTitle": "Add this frame as an image reference",
-  "video.reference.allToPictures": "All to pictures",
   "video.reference.caption": "{name} at {time} s, frame {frame}",
   "video.reference.count": {
     "one": "{count} image",

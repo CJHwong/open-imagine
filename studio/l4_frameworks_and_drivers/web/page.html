@@ -406,13 +406,23 @@
             data-i18n-attr='{"aria-label":"page.video.mediaPanel"}'>
             <div class="video-source-panel-head">
               <div class="reference-heading">
-                <strong data-i18n="page.video.media">Media</strong>
+                <strong data-i18n="page.video.media">Media</strong><span id="video-media-count"></span>
                 <clipboard-paste for="video-media-upload" context="video:generate"></clipboard-paste>
               </div>
               <div class="video-source-actions">
                 <button class="pill" type="button" data-action="add-media"
                   aria-label="Add media" data-i18n-attr='{"aria-label":"page.video.addMedia"}'><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="page.video.addMedia">Add media</span></button>
               </div>
+            </div>
+            <!-- A model that takes one kind of image per run, such as H3 on CUDA, runs its images
+                 either as pictures or as keyframes. This is that choice: a press moves the images
+                 there, and on an empty form it says what the next image becomes. -->
+            <div class="video-kind-choice" id="video-image-kind" role="group" aria-label="Use images as"
+              data-i18n-attr='{"aria-label":"video.kind.label"}' hidden>
+              <button type="button" data-action="choose-image-kind" data-kind="picture" aria-pressed="true"
+                data-i18n="video.kind.pictures">Pictures</button>
+              <button type="button" data-action="choose-image-kind" data-kind="keyframe" aria-pressed="false"
+                data-i18n="page.video.keyframes">Keyframes</button>
             </div>
             <!-- One door for both kinds. A drop, a paste and the chooser all hand their files to
                  `addMediaFiles`, which reads each file's own type, so the form never asks which
