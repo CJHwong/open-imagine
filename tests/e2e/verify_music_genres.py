@@ -68,6 +68,26 @@ def main():
             style_menu(page, row).get_by_role("menuitemradio", name="House", exact=True).click()
             assert "math rock" not in style.input_value()
             assert style.input_value().startswith("dreamy, Keep my own phrase.")
+            # The active genre, chosen again, clears itself by pointer and by keyboard.
+            house = style.input_value()
+            cleared = "dreamy, Keep my own phrase."
+            row.locator(".look-row-toggle").click()
+            style_menu(page, row).get_by_role("menuitemradio", name="House", exact=True).click()
+            expect(row.locator(".look-pick")).to_have_text("none")
+            expect(style).to_have_value(cleared)
+            expect(presets.locator("look-rows .look-row").first.locator(".look-pick")).to_have_text("Dreamy")
+            row.locator(".look-row-toggle").click()
+            style_menu(page, row).locator('[data-music-genre=""]').click()
+            expect(style).to_have_value(cleared)
+            for expected_style, pick in ((house, "House"), (cleared, "none")):
+                row.locator(".look-row-toggle").click()
+                style_menu(page, row).get_by_role("menuitemradio", name="House", exact=True).focus()
+                page.keyboard.press("Enter")
+                expect(style).to_have_value(expected_style)
+                expect(row.locator(".look-pick")).to_have_text(pick)
+            row.locator(".look-row-toggle").click()
+            style_menu(page, row).get_by_role("menuitemradio", name="House", exact=True).click()
+            expect(style).to_have_value(house)
             saved = style.input_value()
             row.locator(".look-row-toggle").click()
             expect(choices).to_have_count(59)
@@ -90,7 +110,7 @@ def main():
             page.close()
         browser.close()
     print(
-        "PASS 59 unique genres, common choices first, dropdown choices, no search, keyboard, replacement, persistence and mobile bounds"
+        "PASS 59 unique genres, common choices first, dropdown choices, no search, keyboard, replacement, clearing, persistence and mobile bounds"
     )
 
 

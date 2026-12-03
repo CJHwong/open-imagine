@@ -58,6 +58,7 @@ These six rows remain available for every genre and use the same rows and chips 
 Each row permits one preset. A new choice replaces that row’s previous choice. Select the active choice again to clear it.
 Each preset adds a detailed sentence to Style. You can edit or remove it before generating.
 The compact labels stay unchanged. Older drafts with preset keywords remain supported.
+A note under Style names a Language preset on a song with no lyrics, and two presets that ask for opposite things, such as Plainchant and Drums. Style keeps the text as you wrote it.
 Generation duration follows the composition. Planning and token generation have unknown lengths;
 progress becomes determinate during acoustic synthesis. Finishing includes decoding the audio.
 A model that hits a token cap fails the job instead of publishing an incomplete song as success.
