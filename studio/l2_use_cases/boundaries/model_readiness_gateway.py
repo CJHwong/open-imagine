@@ -22,3 +22,11 @@ class ModelReadinessGateway(ABC):
     @abstractmethod
     def mark_unprepared(self, backend_id: str) -> None:
         """A run found this model's files present but unusable: it needs a prepare."""
+
+    @abstractmethod
+    def mark_unfinished(self, backend_id: str) -> None:
+        """A prepare of this model starts: the model is missing until a prepare finishes.
+
+        A download stopped by a Cancel, a crash or a power cut can leave every file the
+        readiness check looks for, so the files alone cannot say it finished.
+        """

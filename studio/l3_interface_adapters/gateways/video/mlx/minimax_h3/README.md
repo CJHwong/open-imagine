@@ -57,8 +57,9 @@ uv run python -m studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.down
 ```
 
 The worker declares the engine's packages in a PEP 723 header, pinned to the versions in
-`engine-requirements.txt`. `uv` builds and caches that environment on the first clip, so there is
-no `uv venv` and no `uv pip install`. The first run needs network access for the packages.
+`engine-requirements.txt`. `uv` builds and caches that environment in the model's prepare, which the first clip on the page
+starts, so there is no `uv venv` and no `uv pip install`. The prepare needs network access for the
+packages.
 The engine stays a source checkout, and the worker checks its commit and tracked source.
 
 The download utility pins every source revision and fetches the model terms. It downloads

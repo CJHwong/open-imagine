@@ -16,6 +16,8 @@ ENVIRONMENT = "environment"
 PACK_MANIFEST = "pack.json"
 STALE = "Pack for this build"
 """The label a model carries while a run has found its pack out of date."""
+UNFINISHED = "Download not finished"
+"""The label a model carries from the start of a prepare until a prepare finishes."""
 
 
 class FileModelReadinessGateway(ModelReadinessGateway):
@@ -36,12 +38,17 @@ class FileModelReadinessGateway(ModelReadinessGateway):
         bundles: Mapping[str, tuple[ModelAsset, ...]],
         hub_cache: Path,
         environment_gap: Callable[[str, str], str | None] = environment_gap,
+        unfinished_dir: Path | None = None,
     ):
         self._bundles = dict(bundles)
+        # One empty file per model whose prepare has not finished. On disk, because a stopped
+        # download outlives the studio: a restart must not read its partial files as ready.
+        self._unfinished_dir = unfinished_dir
         self._hub_cache = hub_cache
         self._environment_gap = environment_gap
         self._lock = threading.Lock()
         self._stale: set[str] = set()
+        self._unfinished: set[str] = set()
         self._environments: dict[tuple[str, str], tuple[float, str | None]] = {}
 
     def readiness(self, backend_id: str) -> ModelReadiness:
@@ -65,12 +72,25 @@ class FileModelReadinessGateway(ModelReadinessGateway):
         with self._lock:
             if backend_id in self._stale:
                 missing.append(STALE)
+            unfinished = backend_id in self._unfinished
+        if unfinished or (self._unfinished_dir is not None and (self._unfinished_dir / backend_id).exists()):
+            missing.append(UNFINISHED)
         return ModelReadiness(backend_id, MISSING if missing else READY, present, tuple(missing))
 
     def mark_prepared(self, backend_id: str) -> None:
         with self._lock:
             self._stale.discard(backend_id)
+            self._unfinished.discard(backend_id)
             self._environments.clear()
+        if self._unfinished_dir is not None:
+            (self._unfinished_dir / backend_id).unlink(missing_ok=True)
+
+    def mark_unfinished(self, backend_id: str) -> None:
+        with self._lock:
+            self._unfinished.add(backend_id)
+        if self._unfinished_dir is not None:
+            self._unfinished_dir.mkdir(parents=True, exist_ok=True)
+            (self._unfinished_dir / backend_id).touch()
 
     def mark_unprepared(self, backend_id: str) -> None:
         with self._lock:

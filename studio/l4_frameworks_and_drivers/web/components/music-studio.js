@@ -1515,7 +1515,7 @@ class MusicStudio extends HTMLElement {
       const count = draft.mode === 'transcribe' ? 1 : Number(draft.count);
       if (count > 1) payload.items = Array.from({length: count}, (_, index) => ({seed: payload.seed === null ? null : (payload.seed + index) >>> 0}));
       this.submittedRun = payload;
-      const answer = await fetch('/music/operations', {
+      const answer = await document.getElementById('model-download').post('/music/operations', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
       });
       const operation = await answer.json();
@@ -2078,7 +2078,7 @@ class MusicStudio extends HTMLElement {
     this.renderSongs(); localStorage.setItem('studio-music-changed', String(Date.now())); return updated;
   }
   async planCover(request) {
-    const answer = await fetch('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)});
+    const answer = await document.getElementById('model-download').post('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)});
     let operation = await answer.json();
     if (!answer.ok) throw new Error(operation.error || t('music.cover.error.prepare'));
     if (!operation.id || !operation.status_url) throw new Error(t('music.cover.error.invalid_operation'));
@@ -2137,7 +2137,7 @@ class MusicStudio extends HTMLElement {
       const latest = await this.updateSong(song.id, item => item?.coverClientId === clientId
         ? {...item, coverRequestedAt: Date.now()} : null);
       if (!latest) throw new Error(t('music.cover.error.request_changed'));
-      const answer = await fetch('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      const answer = await document.getElementById('model-download').post('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({...parameters, kind: 'image', prompt, client_id: clientId})});
       const operation = await answer.json();
       if (!answer.ok) throw new Error(operation.error || t('music.cover.error.start_failed'));

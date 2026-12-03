@@ -93,7 +93,7 @@ Run this flow when you add a backend. Also run it when you change one: its capab
    - `tests/e2e/verify_capabilities.py`, which needs no GPU. It also reads the page's geometry, so run it after a page change and not only after a backend change: a sentence added to the Look note took the closed section past the height it guards, and nothing else noticed.
    - `tests/e2e/verify_backends.py`, against `uv run studio --port <port> --backend <id>`.
    - `tests/e2e/verify_page.py` and `tests/e2e/verify_storage.py`, if the page changed.
-   - `tests/e2e/verify_ui.py`, against `uv run studio --stub --backend qwen21 --all-backends --port <port>`, if a control on the page changed. It needs no GPU, but it switches models, so the server has to offer more than one.
+   - `tests/e2e/verify_ui.py`, against `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`, if a control on the page changed. It needs no GPU, but it switches models, so the server has to offer more than one.
    - `tests/e2e/verify_batch.py`, if a batch changed. It makes four pictures of four subjects and edits them twice, once without a press and once with one, so it needs the GPU and about twenty minutes.
    - In the browser, one generate, one edit, and one cancel during a run.
 10. **Get a review.** Get an independent code review of the change. Fix each finding the way step 7 says, then run steps 8 and 9 again.
@@ -128,6 +128,10 @@ One gateway interface serves every engine. Two transports sit behind it.
    directory, arrives through the child's own `--download` step. Check each file against the
    pinned revision, write the set into a cache directory, and put that directory on the child's
    `sys.path`. Do not install it into the engine's environment.
+7. A prepare downloads only in a process a Cancel can kill: `fetch_repository`, `run_step`,
+   `build_script_environment` or a `StdioChild`. A hub call on the studio's own thread cannot be
+   stopped, so a library that downloads inside its load gets the same files fetched first, with
+   the patterns the library itself asks for.
 
 ## Where to fetch a model
 

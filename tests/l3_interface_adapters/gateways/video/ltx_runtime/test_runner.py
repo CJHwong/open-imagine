@@ -1626,7 +1626,11 @@ def test_an_engine_crash_that_prints_a_lora_file_names_its_id(tmp_path, monkeypa
 def record_prepare(monkeypatch):
     calls = []
     monkeypatch.setattr(mlx_video_runner, "build_script_environment", lambda script: calls.append(("build", script)))
-    monkeypatch.setattr(mlx_video_runner, "fetch_repository", lambda repository: calls.append(("fetch", repository)))
+    monkeypatch.setattr(
+        mlx_video_runner,
+        "fetch_repository",
+        lambda repository, allow_patterns=None: calls.append(("fetch", repository, allow_patterns)),
+    )
     return calls
 
 
@@ -1636,7 +1640,17 @@ def test_a_prepare_builds_the_wrapper_environment_and_fetches_a_hub_model(monkey
 
     make_runner({}, "dgrauet/ltx-2.5-mlx-q8", False).prepare()
 
-    assert calls == [("build", mlx_video_runner.WRAPPER), ("fetch", "dgrauet/ltx-2.5-mlx-q8")]
+    assert calls == [("build", mlx_video_runner.WRAPPER), ("fetch", "dgrauet/ltx-2.5-mlx-q8", None)]
+
+
+def test_a_prepare_fetches_only_the_files_the_engine_opens(monkeypatch):
+    """The LTX-2.3 repository holds about 88 GB, and about 30 GB of it is files no run opens."""
+    calls = record_prepare(monkeypatch)
+    files = ("*.json", "transformer-dev.safetensors")
+
+    MlxVideoRunner({}, "dgrauet/ltx-2.3-mlx-q8", False, execute_process=never_run, hub_files=files).prepare()
+
+    assert calls[-1] == ("fetch", "dgrauet/ltx-2.3-mlx-q8", files)
 
 
 def test_a_prepare_leaves_an_installed_engine_and_a_local_folder_alone(tmp_path, monkeypatch):
@@ -1645,3 +1659,30 @@ def test_a_prepare_leaves_an_installed_engine_and_a_local_folder_alone(tmp_path,
     make_runner({"cli_path": cli(tmp_path)}, "~/models/pack", False).prepare()
 
     assert calls == []
+
+
+def test_a_hub_model_runs_from_its_cached_snapshot_never_by_its_repository_id(tmp_path, monkeypatch):
+    """Handed `owner/name`, the pinned engine lists the repository and downloads what the
+    prepare left out, about 30 GB for LTX-2.3, inside the run. The lookup takes the prepare's
+    own files, or the hub reads a deliberately partial snapshot as incomplete."""
+    commands, looked_up = [], []
+    capture_execute(monkeypatch, commands)
+    files = ("*.json", "transformer-dev.safetensors")
+
+    def snapshot(repository, patterns):
+        looked_up.append((repository, patterns))
+        return f"/cache/{repository}/snapshots/abc"
+
+    runner = MlxVideoRunner(
+        {"cli_path": cli(tmp_path), "ffmpeg_path": "/usr/bin/ffmpeg"},
+        "dgrauet/ltx-2.3-mlx-q8",
+        False,
+        execute_process=SubprocessRunner().execute,
+        hub_files=files,
+        snapshot=snapshot,
+    )
+
+    runner.run(VideoJob("a cat", 768, 448, 121, 24, 7))
+
+    assert commands[0][commands[0].index("--model") + 1] == "/cache/dgrauet/ltx-2.3-mlx-q8/snapshots/abc"
+    assert looked_up == [("dgrauet/ltx-2.3-mlx-q8", files)]

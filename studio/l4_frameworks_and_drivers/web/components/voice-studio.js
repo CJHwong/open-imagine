@@ -666,7 +666,7 @@ class VoiceStudio extends LitElement {
       if (items.length === 1) Object.assign(payload, items[0]);
       else payload.items = items;
       this.submittedRun = payload;
-      const response = await fetch('/voice/operations', {
+      const response = await document.getElementById('model-download').post('/voice/operations', {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-Studio-Client': this.options.clientId,
           'X-Studio-Library': this.options.libraryId}, body: JSON.stringify(payload),
       });

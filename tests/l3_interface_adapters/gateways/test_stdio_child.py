@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
-from studio.l3_interface_adapters.gateways import stdio_child
+from studio.l3_interface_adapters.gateways import preparation, stdio_child
 from studio.l3_interface_adapters.gateways.stdio_child import EngineExited, StdioChild
 from tests.support import REPO_ROOT
 
@@ -571,3 +571,56 @@ def test_a_child_already_stopped_by_another_thread_has_no_exit_code():
     finds no process to read a code from."""
     runner = StdioChild(["/bin/sh", "-c", "exit 3"])
     assert runner._exit_code() is None
+
+
+def test_a_stop_of_the_prepare_kills_a_child_that_is_still_loading_and_ends_the_wait(monkeypatch):
+    """A child downloads its weights before it says ready. The stop ends it then, not an
+    hour later, and the wait for it ends at once instead of at the load deadline."""
+    window = preparation.ProcessGroupInterrupt()
+    monkeypatch.setattr(stdio_child, "PREPARE_PROCESSES", window)
+    runner = StdioChild([sys.executable, "-c", "import time; time.sleep(60)"], startup_timeout=30)
+    window.open()
+    runner.ensure()
+    group = runner._pgid
+    assert group is not None
+
+    started = time.monotonic()
+    threading.Timer(0.2, window.interrupt).start()
+    with pytest.raises(EngineExited):
+        runner.wait_ready()
+
+    assert time.monotonic() - started < 10
+    with pytest.raises(ProcessLookupError):
+        os.killpg(group, 0)
+    window.close()
+
+
+def test_every_child_offers_its_group_to_the_prepare_window_as_it_starts(monkeypatch):
+    enlisted = []
+    monkeypatch.setattr(
+        stdio_child, "PREPARE_PROCESSES", SimpleNamespace(enlist=enlisted.append, leave=lambda group: None)
+    )
+    runner = StdioChild([sys.executable, "-c", "import time; time.sleep(60)"])
+    runner.ensure()
+    try:
+        assert enlisted == [runner._pgid]  # the window keeps it only while a prepare is open
+    finally:
+        runner.stop()
+
+
+def test_a_child_that_died_alone_leaves_the_prepare_window_when_it_is_replaced(monkeypatch):
+    """A dead group's id can be reused by an unrelated process before the prepare ends."""
+    joined, left = [], []
+    monkeypatch.setattr(stdio_child, "PREPARE_PROCESSES", SimpleNamespace(enlist=joined.append, leave=left.append))
+    runner = StdioChild([sys.executable, "-c", "pass"])
+    runner.ensure()
+    first = runner._pgid
+    assert runner._proc is not None
+    runner._proc.wait(10)
+
+    runner.ensure()
+    try:
+        assert first in left
+        assert joined == [first, runner._pgid]
+    finally:
+        runner.stop()

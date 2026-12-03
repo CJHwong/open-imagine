@@ -182,6 +182,11 @@ PRIVATE_KEY_ELSEWHERE = f"{PRIVATE_KEY_HEADER} works only with POST /api/v1/oper
 LOGGER = logging.getLogger("studio.http")
 
 
+def _not_ready(error: ModelNotReady, line: str) -> dict[str, str]:
+    """A refusal the page acts on: it prepares the named model, then sends the request again."""
+    return {"error": line, "code": "model_not_ready", "backend": error.backend_id}
+
+
 def unexpected_answer(path: str) -> dict[str, str]:
     """The sentence an unexpected failure gets, and the log line that keeps the cause.
 
@@ -792,7 +797,9 @@ def make_handler(
                 return {"error": "Cancelled"}, 409
             except (InvalidJob, UnreadableImage) as error:
                 return {"error": str(error)}, 400
-            except (BackendBusy, ModelNotReady) as error:
+            except ModelNotReady as error:
+                return _not_ready(error, str(error)), 409
+            except BackendBusy as error:
                 return {"error": str(error)}, 409
             except QueueFull as error:
                 return {"error": str(error)}, 429
@@ -834,7 +841,10 @@ def make_handler(
             except (InvalidJob, UnreadableImage) as error:
                 self._send_json({"error": str(error)}, status=400)
                 return
-            except (BackendBusy, ModelNotReady) as error:
+            except ModelNotReady as error:
+                self._send_json(_not_ready(error, str(error)), status=409)
+                return
+            except BackendBusy as error:
                 self._send_json({"error": str(error)}, status=409)
                 return
             except StudioError as error:
@@ -908,7 +918,9 @@ def make_handler(
                 return action()
             except Exception as error:  # every failure reaches the page as one line
                 if as_json:
-                    return json.dumps({"error": f"{type(error).__name__}: {error}"}, ensure_ascii=False)
+                    line = f"{type(error).__name__}: {error}"
+                    document = _not_ready(error, line) if isinstance(error, ModelNotReady) else {"error": line}
+                    return json.dumps(document, ensure_ascii=False)
                 return presenter.failure(error)
 
         def _normalize_image(self) -> None:

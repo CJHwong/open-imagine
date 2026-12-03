@@ -2113,10 +2113,12 @@ def test_a_run_whose_engine_finds_its_files_out_of_date_marks_the_model_for_a_pr
         readiness=cast(Any, readiness),
     )
 
-    with pytest.raises(ModelOutOfDate):
+    with pytest.raises(ModelOutOfDate) as refused:
         api.image_run({"prompt": "pear"}, "generate")
 
     assert unprepared == ["fake"]
+    # The engine knows only its display name, so the API names the model it ran.
+    assert refused.value.backend_id == "fake"
     assert api.state()["operations"][0]["status"] == "failed"
 
 

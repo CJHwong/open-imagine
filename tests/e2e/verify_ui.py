@@ -40,6 +40,7 @@ from pathlib import Path
 import js_coverage
 from help_controls import visible_description
 from PIL import Image
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 from settings_controls import open_settings
 from style_controls import open_style_section
@@ -2102,10 +2103,17 @@ with sync_playwright() as playwright:
     )
     tab.get_by_role("menuitemradio", name=SECOND, exact=True).click()
     tab.wait_for_function(toggle_reads(SECOND), timeout=180000)
+    # The title names the model as soon as the new page draws it; the button's role and name
+    # can settle a moment later. `is_visible` does not wait, and it failed here once in a few
+    # runs with the title already right, so the read waits as long as a person would.
+    switched = tab.get_by_role("button", name=SECOND)
+    with contextlib.suppress(PlaywrightTimeout):
+        switched.first.wait_for(state="visible", timeout=10000)
     check(
         "switching the model reloads the page as that model",
-        tab.get_by_role("button", name=SECOND).is_visible(),
-        tab.locator("#backend-toggle").inner_text(),
+        switched.is_visible(),
+        f"{tab.locator('#backend-toggle').inner_text()!r}, named {tab.locator('#backend-toggle').get_attribute('aria-label')!r}, "
+        f"{switched.count()} matching buttons",
     )
     # The aids this model offers are the ones its own six-step sample kept. One row is
     # open at a time, so each is read on its own. The Medium row carries all six the
@@ -3130,6 +3138,30 @@ with sync_playwright() as playwright:
                 f"hidden {hidden}, kept {kept}, reopened {reopened}",
             )
         layout_context.close()
+
+    # Cmd+Enter runs the workspace it is pressed in. In Video it used to submit the image
+    # form, so a prompt left in Image ran as an image while the video sat unsent.
+    keys_page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    sent = []
+    keys_page.on("request", lambda request: request.method == "POST" and sent.append(request.url.split("/", 3)[-1]))
+    keys_page.goto(URL + "?workspace=image")
+    keys_page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
+    keys_page.fill("#prompt", "an image prompt left behind")
+    keys_page.dispatch_event("#prompt", "input")
+    keys_page.goto(URL + "?workspace=video")
+    keys_page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
+    keys_page.fill("#video-prompt", "a paper boat on a pond")
+    keys_page.dispatch_event("#video-prompt", "input")
+    keys_page.wait_for_function("() => !document.getElementById('video-generate').disabled", timeout=10000)
+    keys_page.focus("#video-prompt")
+    keys_page.keyboard.press("ControlOrMeta+Enter")
+    keys_page.wait_for_timeout(2500)
+    check(
+        "Cmd+Enter in Video runs the video, not the image form",
+        "video/operations" in sent and "generate" not in sent,
+        str(sent),
+    )
+    keys_page.close()
 
     check("no page errors", not errors, str(errors)[:200])
     if session is not None:

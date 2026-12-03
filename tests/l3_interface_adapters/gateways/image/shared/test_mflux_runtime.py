@@ -5,6 +5,7 @@ import pytest
 from studio.l1_entities.errors import Cancelled
 from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import (
     StepHook,
+    base_download,
     base_model_config,
     lora_kwargs,
     official_turbo_model_config,
@@ -182,3 +183,14 @@ def test_picked_loras_follow_the_backend_s_own_adapter():
         "bake_lora": False,
     }
     assert lora_kwargs(None, loras=picked)["lora_paths"] == ["/loras/a.safetensors", "/loras/b.safetensors"]
+
+
+def test_the_base_download_is_what_mflux_itself_fetches_for_qwen_image_2_1():
+    from mflux.models.common.resolution.model_revisions import ModelRevisions
+    from mflux.models.qwen21.weights.qwen21_weight_definition import Qwen21WeightDefinition
+
+    repository, patterns, revision = base_download()
+
+    assert repository == "Qwen/Qwen-Image-2.1"
+    assert patterns == [*Qwen21WeightDefinition.get_download_patterns(), "processor/**"]
+    assert revision == ModelRevisions.get("Qwen/Qwen-Image-2.1")

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from studio.l1_entities.errors import Cancelled, StudioError
+from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
 from studio.l3_interface_adapters.gateways.video.gemma3.prompt_enhancer import (
     CHILD,
     GEMMA_REPOSITORY,
@@ -161,7 +162,8 @@ def test_a_prepare_builds_the_child_and_fetches_the_gemma_the_engine_loads(monke
     command, rest, options = calls[0]
     assert command == [UV_PATH, "run", "--script", str(CHILD), "--prepare", GEMMA_REPOSITORY]
     assert CHILD.is_file()
-    assert rest == (None, None)
+    assert rest == (PREPARE_PROCESSES.stopped, None)
+    assert options["terminate_group"] is True
     assert options["timeout_seconds"] == 6 * 3600
     assert options["timeout_message"] == "Preparing the LTX prompt enhancer timed out after six hours."
     assert (

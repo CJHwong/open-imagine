@@ -371,11 +371,14 @@ class JsonApi:
         def adapted_action():
             try:
                 result = action()
-            except ModelOutOfDate:
+            except ModelOutOfDate as error:
                 # The files are there, so only the engine could tell. Until a prepare
-                # builds them again, the model reads as missing and the page offers it.
+                # builds them again, the model reads as missing and the page prepares it on
+                # the next run. The engine knows only its display name, so the id comes from here.
+                backend = self._operations.get(operation_id)["backend"]
+                error.backend_id = error.backend_id or backend
                 if self._readiness is not None:
-                    self._readiness.mark_unprepared(self._operations.get(operation_id)["backend"])
+                    self._readiness.mark_unprepared(backend)
                 raise
             return OperationOutput(result, serialize(result) if serialize else result)
 

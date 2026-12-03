@@ -559,3 +559,30 @@ def test_the_model_takes_the_picked_loras_unbaked():
     assert model.kwargs["lora_paths"] == ["/loras/a.safetensors"]
     assert model.kwargs["lora_scales"] == [0.7]
     assert model.kwargs["bake_lora"] is False
+
+
+def test_a_fetch_takes_the_base_download_through_the_killable_fetch():
+    fetch = Mock()
+    generator = Qwen21Generator(
+        quantize=None, build=EngineBuilder([]), fetch=fetch, download=lambda: ("Qwen/Qwen-Image-2.1", ["vae/*"], "abc")
+    )
+
+    generator.fetch()
+
+    fetch.assert_called_once_with("Qwen/Qwen-Image-2.1", revision="abc", allow_patterns=["vae/*"])
+
+
+def test_a_model_in_a_folder_of_its_own_fetches_nothing():
+    fetch = Mock()
+    generator = Qwen21Generator(quantize=None, build=EngineBuilder([]), model_path="/local/qwen-turbo", fetch=fetch)
+
+    generator.fetch()
+
+    fetch.assert_not_called()
+
+
+def test_the_fetch_defaults_to_the_killable_fetch_of_what_mflux_loads():
+    from studio.l3_interface_adapters.gateways.image.qwen_runtime import generator as module
+
+    generator = Qwen21Generator(quantize=None)
+    assert (generator._fetch, generator._download) == (module.fetch_repository, module.base_download)

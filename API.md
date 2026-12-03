@@ -83,6 +83,9 @@ Synchronous generate routes are never queued and keep returning `409` while the
 studio is busy. A stale cancellation also returns `409` and cannot stop a newer operation.
 A run never downloads, packs or builds a model. A run for a model that is not prepared returns
 `409` with a reason that names the fix, before any queue slot is taken. See "Prepare a model".
+That answer carries `"code": "model_not_ready"` and the model's id in `backend`, so a program can
+prepare that model and send the same request again without reading the sentence. The page does
+exactly that on a model's first run. A busy studio's `409` carries no `code`.
 An accepted asynchronous request can fail later. Read its terminal status and error.
 
 `GET /api/v1/state` carries `studio_revision`, a digest of its `studio` block. Send it back as
@@ -372,8 +375,11 @@ Start a prepare as an operation:
 Without `workspace`, the prepare takes the workspace that offers the model. It waits in the
 same queue as a run and holds the GPU while it runs. Its `progress.stage` is
 `engine`, then `rewriter`. Its result is `{"backend", "state", "bytes"}`. The cancel route
-stops it between the engine and the rewriter, not inside a download. A part-finished download
-resumes from what the Hugging Face cache kept. A prepare carries no words of the caller, so it
+stops it within about a second, inside a download too: it kills every process the prepare
+started. A prepare that was cancelled or failed leaves the model `missing` (with
+`"Download not finished"`) until a prepare succeeds, because a stopped download can leave every
+file the check looks for. That mark lives in memory only. A part-finished download resumes from
+what the Hugging Face cache kept. A prepare carries no words of the caller, so it
 refuses `X-Studio-Private-Key`. `uv run studio --prepare` prepares every configured model the
 same way.
 

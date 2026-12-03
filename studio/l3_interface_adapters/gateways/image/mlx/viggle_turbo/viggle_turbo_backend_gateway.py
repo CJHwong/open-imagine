@@ -39,6 +39,15 @@ class ViggleTurboBackendGateway(ImageBackendGateway):
         return self._loras.offer_image(viggle_turbo_capabilities(self._badge))
 
     def load(self):
+        self._require_adapter()
+        self._generator.load()
+
+    def prepare(self):
+        self._require_adapter()  # before the base weights download, not after
+        self._generator.fetch()
+        self._generator.load()
+
+    def _require_adapter(self):
         """Refuse here rather than in the composition root.
 
         A backend is built whether or not it is used, and the stub builds every
@@ -50,7 +59,6 @@ class ViggleTurboBackendGateway(ImageBackendGateway):
                 f"Viggle Turbo needs its adapter, and {self._lora_path} does not hold it. "
                 f"It is 1.3 GB and the base weights are already cached: {RECIPE}"
             )
-        self._generator.load()
 
     def run(self, job: ImageJob, on_step, should_stop):
         if job.mode == "edit":

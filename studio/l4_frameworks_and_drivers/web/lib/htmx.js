@@ -262,11 +262,23 @@ function batchPayload(parameters) {
   return {...body, kind: 'image', backend: page.backendId, precision: page.precision, items: items};
 }
 
+// Download the model first, then press Generate again. The form is not cleared until the
+// run is sent, so the second press sends what the first one would have.
+async function submitWhenPrepared(backend) {
+  const download = document.getElementById('model-download');
+  const failure = await download.prepare(backend);
+  if (failure) page.notify('error', failure);
+  // A prepare that ended but left the model missing would start another on the next press,
+  // and that one again: say so once, and send nothing.
+  else if (download.unready(backend)) page.notify('error', t('page.download.still_missing'));
+  else page.el.form.requestSubmit(document.getElementById('go'));
+}
+
 async function submitBatch(parameters, headers) {
   try {
     const payload = batchPayload(parameters);
     submittedRun = payload;
-    const answer = await fetch('/image/operations', {method: 'POST',
+    const answer = await document.getElementById('model-download').post('/image/operations', {method: 'POST',
       headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
     if (!answer.ok) {
       const body = await answer.json().catch(() => ({}));
@@ -700,6 +712,13 @@ function listen() {
   document.body.addEventListener('htmx:beforeRequest', function (event) {
     if (sideChannel(event)) return;
     const fresh = event.detail.elt === page.el.form;
+    const download = document.getElementById('model-download');
+    if (fresh && (download.preparing() || download.unready(page.backendId))) {
+      // A second press during the download is the same request, and the first one sends it.
+      event.preventDefault();
+      if (!download.preparing()) submitWhenPrepared(page.backendId);
+      return;
+    }
     if (fresh) {
       // A failure's toast stays until it is dismissed: a run starting is not a dismissal.
       // The short notices clear themselves after a few seconds.

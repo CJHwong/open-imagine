@@ -112,7 +112,7 @@ class MinimaxH3ImageCudaBackendGateway(ImageBackendGateway):
             if error.exit_code != PACK_NOT_READY_EXIT:
                 raise
             raise ModelOutOfDate(
-                f"{self._name}: {PACK_NOT_READY}. Prepare the model again: press Download, or run "
+                f"{self._name}: {PACK_NOT_READY}. Prepare the model again: run it again from the page, or run "
                 "`uv run studio --prepare`."
             ) from error
 

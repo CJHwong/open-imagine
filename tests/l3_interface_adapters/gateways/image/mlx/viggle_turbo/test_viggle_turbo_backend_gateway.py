@@ -29,6 +29,9 @@ class Engine:
     def load(self):
         self.events.append(("load", self.name))
 
+    def fetch(self):
+        self.events.append(("fetch", self.name))
+
     def release(self):
         self.events.append(("release", self.name))
 
@@ -105,3 +108,26 @@ def test_release_frees_both_models(wired):
 def test_the_gateway_reports_the_backends_capabilities(wired):
     gateway, _, _ = wired
     assert gateway.capabilities().backend_id == "viggle_turbo"
+
+
+def test_a_prepare_fetches_the_base_weights_then_loads_them(wired):
+    gateway, events, _ = wired
+
+    gateway.prepare()
+
+    assert events == [("fetch", "generate"), ("load", "generate")]
+
+
+def test_a_prepare_without_the_adapter_refuses_before_it_downloads_anything(tmp_path):
+    events = []
+    gateway = ViggleTurboBackendGateway(
+        Engine("generate", events, [False]),
+        Engine("edit", events, [False]),
+        badge="bf16",
+        lora_path=str(tmp_path / "missing.safetensors"),
+    )
+
+    with pytest.raises(StudioError, match="hf download"):
+        gateway.prepare()
+
+    assert events == []

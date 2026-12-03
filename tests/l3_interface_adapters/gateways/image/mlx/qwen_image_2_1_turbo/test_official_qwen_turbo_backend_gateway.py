@@ -1,6 +1,5 @@
+import inspect
 import json
-import sys
-from types import ModuleType
 from unittest.mock import Mock
 
 import numpy as np
@@ -255,26 +254,17 @@ def test_gateway_rejects_an_empty_text_encoder(tmp_path):
     assert generator.events == []
 
 
-def test_downloader_fetches_only_the_official_qwen_turbo_repo(tmp_path, monkeypatch):
-    hub = ModuleType("huggingface_hub")
-    hub.__dict__["snapshot_download"] = Mock()
-    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+def test_downloader_fetches_only_the_official_qwen_turbo_repo_into_its_folder(tmp_path):
+    fetch = Mock()
 
-    gateway_module.download_official_checkpoint(tmp_path / "weights")
+    gateway_module.download_official_checkpoint(tmp_path / "weights", fetch)
 
-    hub.__dict__["snapshot_download"].assert_called_once_with(
-        repo_id="Qwen/Qwen-Image-2.1-Turbo",
-        local_dir=str(tmp_path / "weights"),
-    )
+    fetch.assert_called_once_with("Qwen/Qwen-Image-2.1-Turbo", local_dir=tmp_path / "weights")
 
 
-def test_downloader_reports_huggingface_errors(tmp_path, monkeypatch):
-    hub = ModuleType("huggingface_hub")
-    hub.__dict__["snapshot_download"] = Mock(side_effect=OSError("network unavailable"))
-    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
-
-    with pytest.raises(StudioError, match=r"Could not download official Qwen Turbo.*network unavailable"):
-        gateway_module.download_official_checkpoint(tmp_path / "weights")
+def test_downloader_fetches_through_the_killable_prepare_fetch():
+    fetch = inspect.signature(gateway_module.download_official_checkpoint).parameters["fetch"]
+    assert fetch.default is gateway_module.fetch_repository
 
 
 def test_gateway_frees_the_other_model_before_running_generate_and_edit(tmp_path):

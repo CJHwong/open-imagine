@@ -124,7 +124,7 @@ source waveform regions, or automatically transcribe lyrics. Transcription error
 can affect the result; inspect and edit the returned score when needed.
 
 Audio transcription and covers need FFmpeg and separately cached SheetSage2 and MERT-v2
-checkpoints. A prepare, the page's **Download** or `--prepare`, runs the worker's own
+checkpoints. A prepare, the first run on the page or `--prepare`, runs the worker's own
 `--download` and `--download-transcription` steps. To fetch them by hand instead:
 
 ```sh

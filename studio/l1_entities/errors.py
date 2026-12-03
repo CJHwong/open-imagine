@@ -61,6 +61,11 @@ class OperationMissing(StudioError, LookupError):
 class ModelNotReady(StudioError):
     """The model's files are not prepared, and a run never downloads or packs them."""
 
+    def __init__(self, message: str, backend_id: str = ""):
+        super().__init__(message)
+        # The page prepares the model this names and sends the run again.
+        self.backend_id = backend_id
+
 
 class ModelOutOfDate(ModelNotReady):
     """The model's files are present, but its engine found them unusable on this machine,
