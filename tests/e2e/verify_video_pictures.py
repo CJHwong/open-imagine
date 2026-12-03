@@ -205,8 +205,8 @@ def check_mixing(page):
     check("the tray numbers two pictures", labels(page) == ["<Picture 1>", "<Picture 2>"], str(labels(page)))
     check("the tray shows itself", page.locator("#video-picture-tray").is_visible())
     check(
-        "the tray head offers no all-at-once switch",
-        page.locator("#video-picture-tray .video-reference-head .video-kind-switch").count() == 0,
+        "a model that mixes the kinds shows no kind choice",
+        page.locator("#video-image-kind").is_hidden(),
     )
     original = state(page)["bytes"]["a.png"]
     press(page, "#video-pictures [data-action=picture-to-keyframe]")
@@ -245,8 +245,54 @@ def check_mixing(page):
     )
 
 
+KEYFRAMES = "#video-image-kind [data-kind=keyframe]"
+PICTURES = "#video-image-kind [data-kind=picture]"
+
+
+def pressed(page):
+    return page.locator("#video-image-kind [aria-pressed=true]").get_attribute("data-kind")
+
+
 def check_one_kind(page):
     """H3 on CUDA: one kind per run, keyframes on the ends, and a track that is a reference."""
+    check(
+        "the kind choice shows, on Pictures",
+        page.locator("#video-image-kind").is_visible() and pressed(page) == "picture",
+    )
+    page.locator("#video-media-upload").set_input_files(track())
+    page.wait_for_function("() => Boolean(document.getElementById('video-studio').audio)")
+    press(page, KEYFRAMES)
+    check(
+        "on an empty form beside a reference track, Keyframes is off and a press says why",
+        page.locator(KEYFRAMES).get_attribute("aria-disabled") == "true"
+        and pressed(page) == "picture"
+        and "keyframes or references, not both" in state(page)["error"],
+        state(page)["error"],
+    )
+    page.evaluate("() => document.getElementById('video-studio').clearAudio()")
+    press(page, KEYFRAMES)
+    page.locator("#video-media-upload").set_input_files(track())
+    page.wait_for_function("() => Boolean(document.getElementById('video-studio').audio)")
+    check(
+        "a track added after the Keyframes choice turns the choice back to Pictures",
+        pressed(page) == "picture" and page.locator(KEYFRAMES).get_attribute("aria-disabled") == "true",
+        str(pressed(page)),
+    )
+    page.evaluate("() => document.getElementById('video-studio').clearAudio()")
+    check("with the track gone, the choice is Keyframes again", pressed(page) == "keyframe", str(pressed(page)))
+    add(page, picture("first.png", "red"), kind="keyframes")
+    check("on an empty form the choice sets what the next image becomes", state(page)["pictures"] == [], brief(page))
+    check(
+        "the count sits beside Media",
+        page.inner_text("#video-media-count") == "1 image",
+        page.inner_text("#video-media-count"),
+    )
+    check("the tray drops its own heading", page.locator("#video-reference-tray > .video-reference-head").is_hidden())
+    page.evaluate(
+        "() => { const s = document.getElementById('video-studio'); s.removeImageReference(s.imageReferences[0].id); }"
+    )
+    check("an emptied form keeps the last choice", pressed(page) == "keyframe", str(pressed(page)))
+    press(page, PICTURES)
     add(page, picture("cube.png", "green"), picture("star.png", "purple"))
     check("an added image is a picture", state(page)["keyframes"] == [], brief(page))
     check("the tray numbers two pictures", labels(page) == ["<Picture 1>", "<Picture 2>"], str(labels(page)))
@@ -254,16 +300,25 @@ def check_one_kind(page):
     page.locator("#video-pictures .video-picture-label").nth(1).click()
     prompt = page.input_value("#video-prompt")
     check("a label press puts the label in the prompt", prompt == "The cube slides under <Picture 2>", prompt)
+    check(
+        "the picture tray drops its own heading",
+        page.locator("#video-picture-tray > .video-reference-head").is_hidden(),
+    )
     check("a picture row offers no switch of its own", page.locator("#video-pictures .video-kind-switch").count() == 0)
-    head = page.locator("#video-picture-tray .video-reference-head .video-kind-switch")
-    check("the tray head switches every picture at once", head.inner_text().endswith("All to keyframes"))
+    check("the hint goes once the prompt names a picture", page.locator("#video-picture-tray > .caption").is_hidden())
+    page.fill("#video-prompt", "The cube slides under")
+    page.dispatch_event("#video-prompt", "input")
+    check("the hint comes back when no picture is named", page.locator("#video-picture-tray > .caption").is_visible())
+    page.fill("#video-prompt", prompt)
+    page.dispatch_event("#video-prompt", "input")
+    head = page.locator(KEYFRAMES)
 
     add(page, picture("table.png", "brown"))
     page.locator("#video-media-upload").set_input_files(track())
     page.wait_for_function("() => Boolean(document.getElementById('video-studio').audio)")
     check("the track sits in the tray as <Audio 1>", labels(page)[-1] == "<Audio 1>", str(labels(page)))
     check("the soundtrack tray stays hidden", page.locator("#video-audio-tray").is_hidden())
-    press(page, "#video-picture-tray .video-reference-head .video-kind-switch")
+    press(page, KEYFRAMES)
     check(
         "the switch is off beside a reference track and a press says why",
         head.get_attribute("aria-disabled") == "true"
@@ -306,7 +361,7 @@ def check_one_kind(page):
     )
 
     add(page, picture("cube.png", "green"), picture("star.png", "purple"), picture("table.png", "brown"))
-    press(page, "#video-picture-tray .video-reference-head .video-kind-switch")
+    press(page, KEYFRAMES)
     check(
         "three pictures cannot all be keyframes, and a press says why",
         state(page)["keyframes"] == [] and "2 image" in state(page)["error"],
@@ -314,7 +369,7 @@ def check_one_kind(page):
     )
     page.evaluate("() => { const s = document.getElementById('video-studio'); s.removePicture(s.pictures[2].id); }")
     original = state(page)["bytes"]
-    press(page, "#video-picture-tray .video-reference-head .video-kind-switch")
+    press(page, KEYFRAMES)
     after = state(page)
     check(
         "the switch moves both pictures to the two ends and keeps them",
@@ -352,10 +407,24 @@ def check_one_kind(page):
         not state(page)["audio"] and "goes with pictures" in state(page)["error"],
         state(page)["error"],
     )
-    back = page.locator("#video-references [data-action=keyframe-to-picture]")
-    check("the caption switches every keyframe at once", back.inner_text().endswith("All to pictures"))
-    press(page, "#video-references [data-action=keyframe-to-picture]")
+    check(
+        "a keyframe caption offers no switch of its own",
+        page.locator("[data-action=remove-reference]").count() >= 1
+        and page.locator("[data-action=keyframe-to-picture]").count() == 0,
+    )
+    check("the choice reads Keyframes", pressed(page) == "keyframe")
+    press(page, PICTURES)
     check("the switch back makes both pictures", len(state(page)["pictures"]) == 2 and not state(page)["keyframes"])
+    press(page, KEYFRAMES)
+    page.evaluate(
+        """() => { const s = document.getElementById('video-studio');
+          [...s.imageReferences].forEach(r => s.removeImageReference(r.id)); }"""
+    )
+    check(
+        "a choice pressed with images in place holds once they are removed",
+        not state(page)["keyframes"] and pressed(page) == "keyframe",
+        str(pressed(page)),
+    )
 
 
 def check_keyframes_only(page, name):

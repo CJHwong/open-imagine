@@ -942,14 +942,21 @@
   .video-kind-switch .icon { width: 14px; height: 14px; }
   .video-kind-switch:hover { border-color: var(--accent); color: var(--text); }
   .video-kind-switch[aria-disabled=true] { opacity: .5; }
-  .video-reference-head .video-kind-switch { min-height: 32px; flex-direction: row; }
   .video-audio-remove:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
   .video-reference-options .caption { display: block; margin-top: 2px; font-size: 10px; }
-  .video-duration-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 3px; padding: 2px;
+  :is(.video-duration-presets, .video-kind-choice) { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 3px; padding: 2px;
     border: 1px solid var(--line); border-radius: 7px; background: var(--chrome-2); }
-  .video-duration-presets button { min-height: 34px; border: 0; border-radius: 4px; background: none;
+  :is(.video-duration-presets, .video-kind-choice) button { min-height: 34px; border: 0; border-radius: 4px; background: none;
     color: var(--text-3); cursor: pointer; font-size: 11px; }
-  .video-duration-presets button[aria-pressed=true] { background: var(--chrome-3); color: var(--text); }
+  :is(.video-duration-presets, .video-kind-choice) button[aria-pressed=true] { background: var(--chrome-3); color: var(--text); }
+  .video-kind-choice { margin-top: 8px; }
+  .video-kind-choice button { font-size: 12px; }
+  .video-kind-choice button[aria-disabled=true] { cursor: help; opacity: .55; }
+  /* With the choice on screen it names the kind, so each tray drops its own heading and the
+     count moves beside Media. */
+  #video-source-panel[data-kind-choice] :is(#video-picture-tray, #video-reference-tray) > .video-reference-head { display: none; }
+  #video-media-count { margin-left: 8px; color: var(--text-3); font-size: 11px; }
+  .video-picture .video-audio-remove { align-self: start; }
   .strip-head { display: flex; justify-content: space-between; align-items: center;
     padding: 0 2px 2px; color: var(--text-3); font-size: 12px; }
   .strip-actions { display: flex; gap: 14px; }

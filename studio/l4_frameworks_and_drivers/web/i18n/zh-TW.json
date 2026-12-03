@@ -1354,7 +1354,8 @@
   "video.output.sourceClip": "來源片段",
   "video.output.took": "耗時 {time}",
   "video.output.useFrameInImage": "將目前影格用於「圖片」",
-  "video.picture.allToKeyframes": "全部改成關鍵影格",
+  "video.kind.label": "圖片用途",
+  "video.kind.pictures": "參考圖",
   "video.picture.blocked": "這個模型只能用關鍵影格或參考圖其中一種。請先移除關鍵影格，再加入參考圖。",
   "video.picture.count": {
     "other": "{count} 張參考圖"
@@ -1380,7 +1381,6 @@
   "video.reference.add": "加入參考",
   "video.reference.addFrame": "把這個影格加為參考",
   "video.reference.addTitle": "把這個影格加為參考圖片",
-  "video.reference.allToPictures": "全部改成參考圖",
   "video.reference.caption": "{name}，{time} 秒，第 {frame} 格",
   "video.reference.count": {
     "other": "{count} 張圖片"
