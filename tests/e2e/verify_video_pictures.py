@@ -39,9 +39,9 @@ def api(path, body=None):
         return json.loads(answer.read() or b"null")
 
 
-def picture(name, colour):
+def picture(name, colour, size=(64, 36)):
     data = io.BytesIO()
-    Image.new("RGB", (64, 36), colour).save(data, "PNG")
+    Image.new("RGB", size, colour).save(data, "PNG")
     return {"name": name, "mimeType": "image/png", "buffer": data.getvalue()}
 
 
@@ -204,6 +204,16 @@ def check_mixing(page):
     check("an added image is a picture", state(page)["keyframes"] == [], brief(page))
     check("the tray numbers two pictures", labels(page) == ["<Picture 1>", "<Picture 2>"], str(labels(page)))
     check("the tray shows itself", page.locator("#video-picture-tray").is_visible())
+    add(page, picture("tall.png", "teal", (300, 720)))
+    boxes = page.eval_on_selector_all(
+        "#video-pictures .video-source-thumb",
+        """thumbs => thumbs.map(thumb => {
+          const box = thumb.getBoundingClientRect(), image = thumb.querySelector('img').getBoundingClientRect();
+          return image.top >= box.top && image.bottom <= box.bottom && image.left >= box.left && image.right <= box.right;
+        })""",
+    )
+    check("a tall picture stays inside its thumbnail", len(boxes) == 3 and all(boxes), str(boxes))
+    page.evaluate("() => { const s = document.getElementById('video-studio'); s.removePicture(s.pictures[2].id); }")
     check(
         "a model that mixes the kinds shows no kind choice",
         page.locator("#video-image-kind").is_hidden(),
