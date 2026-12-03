@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 
+from studio.l3_interface_adapters.gateways.memory.inputs import _reference_seconds
+
 GIB = 1024**3
 
 # Calibrated only on the office M5 Pro, macOS, 64 GiB, with the pinned 8-bit
@@ -28,9 +30,18 @@ DRAMA_TEXT_GIB_PER_CHARACTER = 0.00015
 DRAMA_WEIGHTS_GIB = 39.1
 
 
+# A clone was measured with 5 and 15 second references, both under the generate peak. A
+# longer reference has no measurement, so it has no estimate.
+DRAMA_LONGEST_REFERENCE_SECONDS = 15.0
+
+
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "generate")
-    if mode != "generate" or payload.get("reference"):
+    if mode == "clone":
+        reference = _reference_seconds(payload.get("reference"))
+        if reference is None or reference > DRAMA_LONGEST_REFERENCE_SECONDS:
+            return None
+    elif mode != "generate" or payload.get("reference"):
         return None
     text = payload.get("text", payload.get("prompt", ""))
     if not isinstance(text, str):
