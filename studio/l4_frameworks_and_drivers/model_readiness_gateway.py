@@ -136,7 +136,9 @@ class FileModelReadinessGateway(ModelReadinessGateway):
             return _bytes_under(path) if (path / PACK_MANIFEST).is_file() else None
         if path.is_file():
             return path.stat().st_size
-        if path.is_dir() and any(path.iterdir()):
+        # A folder that names its files is present only with each of them: a download cut
+        # short leaves a file out, and a run would fail on it.
+        if path.is_dir() and any(path.iterdir()) and _snapshot_has(path, asset.required):
             return _bytes_under(path)
         return None
 

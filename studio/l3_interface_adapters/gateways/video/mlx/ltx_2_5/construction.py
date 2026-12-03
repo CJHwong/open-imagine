@@ -15,7 +15,7 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configurat
 )
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.ltx25_backend_gateway import Ltx25BackendGateway
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.memory_estimate import estimate_peak_gib
-from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import storage_assets
+from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import PACK, storage_assets
 
 LORA_POLICY = LoraTablePolicy(mode_scoped=False)
 
@@ -37,6 +37,7 @@ def ltx25_mlx_backend(
         keyframe_two_stage=False,
         enhanced_prompt=enhanced_prompt,
         loras=loras,
+        pack=PACK,
     )
     return Ltx25BackendGateway(runner, loras)
 

@@ -12,7 +12,7 @@ import pytest
 from studio.l1_entities.errors import Cancelled, StudioError
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoReference
 from studio.l3_interface_adapters.gateways.video.ltx_runtime import runner as mlx_video_runner
-from studio.l3_interface_adapters.gateways.video.ltx_runtime.runner import MlxVideoRunner
+from studio.l3_interface_adapters.gateways.video.ltx_runtime.runner import MlxVideoRunner, PackSource
 from studio.l4_frameworks_and_drivers import subprocess_runner
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
 
@@ -1629,9 +1629,14 @@ def record_prepare(monkeypatch):
     monkeypatch.setattr(
         mlx_video_runner,
         "fetch_repository",
-        lambda repository, allow_patterns=None: calls.append(("fetch", repository, allow_patterns)),
+        lambda repository, allow_patterns=None, **options: calls.append(("fetch", repository, allow_patterns, options)),
     )
     return calls
+
+
+PACK = PackSource(
+    "owner/pack", "abc123", ("transformer.safetensors", "config.json", "dev.safetensors"), ("dev.safetensors",)
+)
 
 
 def test_a_prepare_builds_the_wrapper_environment_and_fetches_a_hub_model(monkeypatch):
@@ -1640,7 +1645,7 @@ def test_a_prepare_builds_the_wrapper_environment_and_fetches_a_hub_model(monkey
 
     make_runner({}, "dgrauet/ltx-2.5-mlx-q8", False).prepare()
 
-    assert calls == [("build", mlx_video_runner.WRAPPER), ("fetch", "dgrauet/ltx-2.5-mlx-q8", None)]
+    assert calls == [("build", mlx_video_runner.WRAPPER), ("fetch", "dgrauet/ltx-2.5-mlx-q8", None, {})]
 
 
 def test_a_prepare_fetches_only_the_files_the_engine_opens(monkeypatch):
@@ -1650,13 +1655,51 @@ def test_a_prepare_fetches_only_the_files_the_engine_opens(monkeypatch):
 
     MlxVideoRunner({}, "dgrauet/ltx-2.3-mlx-q8", False, execute_process=never_run, hub_files=files).prepare()
 
-    assert calls[-1] == ("fetch", "dgrauet/ltx-2.3-mlx-q8", files)
+    assert calls[-1] == ("fetch", "dgrauet/ltx-2.3-mlx-q8", files, {})
 
 
 def test_a_prepare_leaves_an_installed_engine_and_a_local_folder_alone(tmp_path, monkeypatch):
     calls = record_prepare(monkeypatch)
 
     make_runner({"cli_path": cli(tmp_path)}, "~/models/pack", False).prepare()
+
+    assert calls == []
+
+
+def test_a_prepare_fills_a_missing_pack_folder_from_its_source_at_its_revision(tmp_path, monkeypatch):
+    """A clean install names a folder that does not exist yet. Without a source, the prepare
+    succeeded and the model still read as missing, so a first run could never start."""
+    calls = record_prepare(monkeypatch)
+    folder = tmp_path / "pack"
+
+    make_runner({"cli_path": cli(tmp_path)}, str(folder), False, pack=PACK).prepare()
+
+    assert calls == [("fetch", "owner/pack", PACK.files, {"revision": "abc123", "local_dir": str(folder)})]
+
+
+def test_a_prepare_fetches_only_the_pack_files_a_stopped_download_left_out(tmp_path, monkeypatch):
+    """The hub writes a file under its own name only once the file is whole, so a Cancel
+    leaves each file it had not finished missing. A file already there may be the person's
+    own finetune under the upstream name, so the download never names it."""
+    calls = record_prepare(monkeypatch)
+    folder = tmp_path / "pack"
+    folder.mkdir()
+    (folder / "config.json").write_text("{}")
+
+    make_runner({"cli_path": cli(tmp_path)}, str(folder), False, pack=PACK).prepare()
+
+    assert [call[2] for call in calls] == [("transformer.safetensors", "dev.safetensors")]
+
+
+def test_a_prepare_leaves_a_complete_pack_folder_offline_even_without_an_optional_file(tmp_path, monkeypatch):
+    """A pack without transformer-dev still runs a text-only clip, as the guide promised."""
+    calls = record_prepare(monkeypatch)
+    folder = tmp_path / "pack"
+    folder.mkdir()
+    for name in PACK.required:
+        (folder / name).write_text("x")
+
+    make_runner({"cli_path": cli(tmp_path)}, str(folder), False, pack=PACK).prepare()
 
     assert calls == []
 
