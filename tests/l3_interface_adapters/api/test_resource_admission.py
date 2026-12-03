@@ -207,3 +207,12 @@ def test_admission_counts_a_model_the_run_will_unload_as_free():
     with pytest.raises(InsufficientMemory):
         ResourceAdmission(headroom, estimates, settings, lambda backend: 0.0)(payload)
     ResourceAdmission(headroom, estimates, settings, lambda backend: 0.0, lambda backend: 78.6)(payload)
+
+
+def test_the_mac_checks_auk_flash_against_its_measured_peak():
+    design = {"kind": "voice", "backend": "auk_flash", "mode": "design", "text": "Hello there.", "voice": "calm"}
+
+    assert admission_for(lambda: (64 * GIB, 64 * GIB)).coverage(design) == "measured"
+    admission_for(lambda: (64 * GIB, 34 * GIB))(design)
+    with pytest.raises(InsufficientMemory):
+        admission_for(lambda: (64 * GIB, 30 * GIB))(design)

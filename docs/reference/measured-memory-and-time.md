@@ -331,6 +331,35 @@ Drama uses an 8-bit pack. The seed 11 request unexpectedly reached `max_tokens`.
 | generate, 800 words | 28.16 | 41.05 | 67.5 | Failed (expected limit) | 3 |
 | generate, 10 words, seed 11 | 28.16 | 42.07 | 95.93 | Failed (max_tokens, unexpected) | 3 |
 
+Drama clone takes the generate peak for references up to 15 seconds, the longest measured.
+
+#### AuK Flash (`auk_flash`)
+
+Measured on 2026-12-03 at `21db45c8`, 8-bit pack, through the studio API on port 8765, one job at
+a time. Each case started with every model released. The peak is the summed `phys_footprint`
+of the studio's process tree, sampled once a second, less the 13 GiB the idle studio process
+held before each case. Rows that swapped may read low.
+
+AuK splits a script into calls of at most 25 seconds. The longest call and the reference
+length set the peak; the number of calls does not.
+
+| Request | Longest call (s) | Reference (s) | Peak above idle (GiB) | Swap-outs |
+| --- | --- | --- | --- | --- |
+| clone | 4.4 | 4.5 | 13, 15, 13 | 0 |
+| clone | 4.4 | 24.5 | 16 | 0 |
+| clone | 4.4 | 104.5 | 19 | 0 |
+| clone | 24.4 | 4.5 | 41 | 48,036 |
+| clone | 24.4 | 24.5 | 44 | 60,419 |
+| clone | 24.4 | 104.5 | 48 | 173,884 |
+| clone, five calls | 23.3 | 104.5 | 47 | 25,584 |
+| design | 4.4 | | 24, 24, 20, 19 | up to 10,169 |
+| design | 24.4 | | 41, 39, 39 | up to 515,388 |
+| design, five calls | 23.3 | | 39 | 0 |
+
+The estimate in `gateways/voice/mlx/auk_flash/memory_estimate.py` stays above every row. A call
+longer than 25 seconds, a reference longer than 105 seconds, Edit and AuK Base have no estimate
+and run unchecked.
+
 ### Music
 
 YuE2 uses a Q8 generator, BF16 acoustic weights, and an FP32 decoder. The 10-second Cover and transcription requests use replacement speech fixtures. The 10-second transcription is a cache hit; the 15-second transcription is a cache miss.
