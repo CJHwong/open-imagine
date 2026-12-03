@@ -4,6 +4,7 @@ from studio.l1_entities.model_asset import ModelAsset
 from studio.l1_entities.model_readiness import MISSING, READY, ModelReadiness
 from studio.l4_frameworks_and_drivers.model_readiness_gateway import (
     STALE,
+    UNFINISHED,
     FileModelReadinessGateway,
     model_bundles,
 )
@@ -298,3 +299,28 @@ def test_an_environment_whose_script_is_gone_is_missing(tmp_path):
 
     assert readiness.readiness("m").missing == ("Engine (its script is missing)",)
     assert gaps.asked == []
+
+
+def test_a_model_whose_prepare_has_not_finished_is_missing_until_one_does(tmp_path):
+    """A stopped download can leave every file the check looks for."""
+    readiness = gateway(tmp_path, {})
+
+    readiness.mark_unfinished("qwen")
+    assert readiness.readiness("qwen") == ModelReadiness("qwen", MISSING, 0, (UNFINISHED,))
+
+    readiness.mark_prepared("qwen")
+    assert readiness.readiness("qwen") == ModelReadiness("qwen", READY, 0, ())
+
+
+def test_the_unfinished_mark_outlives_the_studio(tmp_path):
+    """A restart, a crash or a second Ctrl-C must not turn a partial download into a ready model."""
+    marks = tmp_path / "state" / "unfinished-prepares"
+    FileModelReadinessGateway({}, tmp_path / "hub", unfinished_dir=marks).mark_unfinished("qwen")
+
+    restarted = FileModelReadinessGateway({}, tmp_path / "hub", unfinished_dir=marks)
+    assert restarted.readiness("qwen").missing == (UNFINISHED,)
+    assert restarted.readiness("other").ready
+
+    restarted.mark_prepared("qwen")
+    assert FileModelReadinessGateway({}, tmp_path / "hub", unfinished_dir=marks).readiness("qwen").ready
+    assert list(marks.iterdir()) == []

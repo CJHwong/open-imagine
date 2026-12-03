@@ -21,6 +21,7 @@ from studio.l1_entities.video_job import VideoEdit, VideoJob, VideoResult
 from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 from studio.l3_interface_adapters.gateways.preparation import (
     build_script_environment,
+    cached_snapshot,
     fetch_repository,
     is_hub_repository,
 )
@@ -60,8 +61,13 @@ class MlxVideoRunner:
         *,
         execute_process: Callable,
         lora_files: LoraFiles | None = None,
+        hub_files: tuple[str, ...] = (),
+        snapshot: Callable[..., str] | None = None,
     ):
         self._execute_process = execute_process
+        self._snapshot = snapshot or cached_snapshot
+        # The files of a hub model the engine opens. Empty fetches the whole repository.
+        self._hub_files = hub_files
         # The LoRAs a person picks, beside the effect adapters under lora_dir. A run that picks
         # one attaches them unfused: fusing into the int8 pack loses most of a small update. An
         # effect's run stays fused, because the mode applies to its adapter too, and its recipe
@@ -257,7 +263,7 @@ class MlxVideoRunner:
             "--frame-rate",
             str(job.frame_rate),
             "--model",
-            self._model,
+            self._model_folder(),
             "-o",
             str(output),
         ]
@@ -327,7 +333,7 @@ class MlxVideoRunner:
             "--frame-rate",
             str(job.frame_rate),
             "--model",
-            self._model,
+            self._model_folder(),
             "--single-stage",
             "--stage1-steps",
             "8",
@@ -435,7 +441,15 @@ class MlxVideoRunner:
         if not self._cli_configured:
             build_script_environment(WRAPPER)
         if is_hub_repository(self._model):
-            fetch_repository(self._model)
+            fetch_repository(self._model, allow_patterns=self._hub_files or None)
+
+    def _model_folder(self) -> str:
+        """What the engine loads. A hub model goes as its cached snapshot folder: handed the
+        repository id, the pinned engine lists the repository and downloads, inside the run,
+        every file the prepare left out on purpose."""
+        if is_hub_repository(self._model):
+            return self._snapshot(self._model, self._hub_files or None)
+        return self._model
 
     def _check_engine(self) -> None:
         self._cli = checked_engine(self._cli)

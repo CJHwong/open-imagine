@@ -131,6 +131,21 @@ def official_turbo_model_config():
     return model_config
 
 
+def base_download() -> tuple[str, list[str], str | None]:
+    """The repository, the files and the revision mflux fetches for base Qwen-Image-2.1.
+
+    Asked of mflux, so a fetch ahead of its load takes exactly what the load would take.
+    """
+    from mflux.models.common.resolution.model_revisions import ModelRevisions
+    from mflux.models.qwen21.weights.qwen21_weight_definition import Qwen21WeightDefinition
+
+    repository = base_model_config().model_name
+    patterns = list(Qwen21WeightDefinition.get_download_patterns())
+    for tokenizer in Qwen21WeightDefinition.get_tokenizers():
+        patterns.extend(tokenizer.download_patterns or ())
+    return repository, patterns, ModelRevisions.get(repository)
+
+
 def base_model_config():
     """The base Qwen-Image-2.1 config, which mflux uses when it is given no folder.
 

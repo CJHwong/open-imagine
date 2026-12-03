@@ -9,6 +9,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from studio.l1_entities.errors import StudioError
+from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
 from studio.l3_interface_adapters.gateways.video.shared.process_errors import crash_report
 
 
@@ -44,13 +45,15 @@ class Gemma3PromptEnhancer:
             raise StudioError("The prompt enhancer needs uv. Install uv, or set UV to the uv binary path.")
         self._execute_process(
             [self._uv, "run", "--script", str(CHILD), "--prepare", GEMMA_REPOSITORY],
-            None,
+            # A Cancel of the prepare stops the build and the 8 GB fetch, with uv's child.
+            PREPARE_PROCESSES.stopped,
             None,
             failure_message=_prepare_failed,
             # One limit covers the environment build and about 8 GB of Gemma on a slow link.
             timeout_seconds=6 * 3600,
             timeout_message="Preparing the LTX prompt enhancer timed out after six hours.",
             cancel_message="The prepare was cancelled.",
+            terminate_group=True,
         )
 
     def __call__(self, prompt, references, on_writing, should_stop):

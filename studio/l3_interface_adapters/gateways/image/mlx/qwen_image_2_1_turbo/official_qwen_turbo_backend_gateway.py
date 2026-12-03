@@ -15,6 +15,7 @@ from studio.l3_interface_adapters.gateways.image.shared.qwen21_turbo_schedule im
     register_schedule,
 )
 from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
+from studio.l3_interface_adapters.gateways.preparation import fetch_repository
 
 CHECKPOINT_FILES = (
     "model_index.json",
@@ -154,10 +155,6 @@ def write_text_encoder_index(index_path: Path, weight_map: dict[str, str]) -> No
         staged_path.unlink(missing_ok=True)
 
 
-def download_official_checkpoint(model_dir: Path) -> None:
-    try:
-        from huggingface_hub import snapshot_download
-
-        snapshot_download(repo_id=MODEL_REPOSITORY, local_dir=str(model_dir))
-    except Exception as error:
-        raise StudioError(f"Could not download official Qwen Turbo from {MODEL_REPOSITORY}: {error}") from error
+def download_official_checkpoint(model_dir: Path, fetch: Callable = fetch_repository) -> None:
+    """Fetch the official checkpoint into its folder, in a child a Cancel can kill."""
+    fetch(MODEL_REPOSITORY, local_dir=model_dir)

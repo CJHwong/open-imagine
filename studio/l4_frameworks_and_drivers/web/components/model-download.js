@@ -1,10 +1,13 @@
-// The Download that takes the run button's place while the picked model is not on disk.
+// The download a model gets on its first run.
 //
 // A run never downloads or packs a model: the server refuses one for a model whose files
-// are not on disk. So when the model a workspace has picked is not ready, the page sets
-// `data-model-missing` on the body, the stylesheet hides that workspace's run footer, and
-// this footer offers what the model needs instead. A prepare is an operation like a run,
-// so it waits in the same queue and stops through the same cancel route.
+// are not on disk, and names the model in that refusal. Every request that can start a
+// model goes through `post`, which reads that refusal, prepares the named model and sends
+// the same request once more. The server stays the judge of readiness, so a stale list here
+// costs one refused request and nothing else. While the prepare runs, the page sets
+// `data-model-preparing` on the body, the stylesheet hides the run footers, and this footer
+// shows the download and its Cancel. A prepare is an operation like a run, so it waits in
+// the same queue and stops through the same cancel route.
 //
 // The server knows no total size before the download, so the second line shows what is
 // on disk already. It grows while the prepare downloads, which is the progress there is.
@@ -15,6 +18,20 @@ import { t, number } from '../lib/i18n.js';
 const POLL_MS = 1500;
 const WORKSPACES = ['image', 'video', 'voice', 'music'];
 const ENDED = ['succeeded', 'failed', 'cancelled'];
+// Why the run that waited on a prepare is not sent. A prepare that succeeded sends it.
+const ENDED_REASONS = {
+  failed: operation => operation.error || t('page.download.failed'),
+  cancelled: () => t('page.download.cancelled'),
+};
+
+// A prepare the server no longer knows, such as one from before a restart, has ended for
+// the page: polling it again would keep the run waiting forever.
+async function readOperation(operationId) {
+  const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId), {cache: 'no-store'});
+  if (answer.status === 404) return {status: 'failed', error: t('page.download.lost')};
+  if (!answer.ok) throw new Error('/api/v1/operations answered ' + answer.status);
+  return answer.json();
+}
 
 async function readJson(path) {
   const answer = await fetch(path, {cache: 'no-store'});
@@ -27,6 +44,19 @@ async function readJson(path) {
 function outOfDate(model) {
   const missing = model.missing || [];
   return missing.length > 0 && missing.every(label => label.startsWith('Pack out of date') || label === 'Pack for this build');
+}
+
+// The model a refused request names, or '' when the answer is anything else.
+async function refusedModel(answer) {
+  if (!(answer.headers.get('Content-Type') || '').includes('json')) return '';
+  const body = await answer.clone().json().catch(() => null);
+  return body?.code === 'model_not_ready' ? body.backend || '' : '';
+}
+
+// The answer a caller reads when the prepare did not end in a ready model. Every caller
+// already shows the `error` of a refused request, so this needs no new path there.
+function refusal(message) {
+  return new Response(JSON.stringify({error: message}), {status: 409, headers: {'Content-Type': 'application/json'}});
 }
 
 function onDisk(bytes) {
@@ -50,6 +80,14 @@ class ModelDownload extends LitElement {
     this.active = {};
     this.following = '';
     this.position = 0;
+    this.pending = null;
+    // The prepare the person cancelled. A load that cannot be killed can still finish after
+    // the press, and the run must not go then.
+    this.cancelledOperation = '';
+    // Each read of the model list takes a ticket. A read that answers after a newer one
+    // is dropped, or it could undo the newer list and start a prepare nobody needs.
+    this.listTicket = 0;
+    this.listApplied = 0;
     // A run can end because its engine found the files out of date, such as a pack from
     // another torch. The server then reads the model as missing, so the list is read
     // again whenever a run ends.
@@ -71,34 +109,98 @@ class ModelDownload extends LitElement {
   }
 
   async refresh() {
+    const ticket = ++this.listTicket;
     try {
       const [studio, models] = await Promise.all([readJson('/api/v1/studio'), readJson('/api/v1/models')]);
+      if (ticket < this.listApplied) return;
+      this.listApplied = ticket;
       this.active = Object.fromEntries(WORKSPACES.map(workspace => [workspace, studio[workspace]?.active]));
       this.models = models.models;
     } catch (error) {
       // Without the list, gating the run would lock the page; the server still refuses a
       // run on a model that is not ready, and says why.
       console.warn('The model list is unavailable:', error);
+      if (ticket < this.listApplied) return;
+      this.listApplied = ticket;
       this.models = [];
     }
     this.pick();
   }
 
+  // Show the prepare in flight: the one a run waits on, or one another tab or a program
+  // started for the model the shown workspace has picked.
   pick() {
     const workspace = document.body.dataset.media || 'image';
-    const model = this.models.find(one => one.workspace === workspace && one.id === this.active[workspace]);
-    this.model = model && model.state !== 'ready' ? model : null;
-    document.body.toggleAttribute('data-model-missing', Boolean(this.model));
+    const picked = this.models.find(one => one.workspace === workspace && one.id === this.active[workspace]);
+    // A prepare a run waits on keeps the footer: following another would settle that run
+    // with the other prepare's outcome.
+    if (!this.pending && picked?.operation && this.following !== picked.operation) this.follow(picked.operation);
+    const backend = this.pending?.backend || picked?.id;
+    this.model = this.stage ? this.models.find(one => one.id === backend) || null : null;
+    document.body.toggleAttribute('data-model-preparing', Boolean(this.model));
     this.hidden = !this.model;
-    if (this.model?.operation && this.following !== this.model.operation) this.follow(this.model.operation);
   }
 
-  async download() {
+  // Send a request that may start a model. A refusal for a model that is not ready yet
+  // prepares it and sends the request once more, so a person only presses the run button.
+  // A second refusal after a prepare is the server's last word and goes to the caller.
+  async post(url, init) {
+    const answer = await fetch(url, init);
+    const backend = await refusedModel(answer);
+    if (!backend) return answer;
+    const failure = await this.prepare(backend);
+    return failure ? refusal(failure) : fetch(url, init);
+  }
+
+  // The image form's single run cannot use `post`: htmx sends it as a form and swaps the
+  // answer in, so there is no refusal to read. The form asks this before it sends. A model
+  // missing from the list reads ready, and the server's refusal is then the answer.
+  unready(backend) {
+    const model = this.models.find(one => one.id === backend);
+    return Boolean(model && model.state !== 'ready');
+  }
+
+  preparing() {
+    return Boolean(this.pending);
+  }
+
+  // Resolve with '' once the model is prepared, or with the reason it is not. Two requests
+  // for the same model share one prepare.
+  prepare(backend) {
+    if (this.pending?.backend === backend) return this.pending.done;
+    // One prepare at a time. The server refuses a model switch while one runs, so a second
+    // model here is a race; it waits for nothing and says why.
+    if (this.pending) {
+      const other = this.models.find(one => one.id === this.pending.backend)?.name || this.pending.backend;
+      return Promise.resolve(t('page.download.other', {model: other}));
+    }
+    let settle;
+    const done = new Promise(resolve => { settle = resolve; });
+    this.pending = {backend, done, settle};
+    this.download(backend);
+    return done;
+  }
+
+  settle(reason) {
+    const pending = this.pending;
+    this.pending = null;
+    pending?.settle(reason);
+  }
+
+  async download(backend) {
     this.error = '';
     this.stage = 'queued';
     this.position = 0;
-    const request = {kind: 'prepare', workspace: this.model.workspace, backend: this.model.id};
+    this.pick();
     try {
+      if (!this.models.some(one => one.id === backend)) await this.refresh();
+      const model = this.models.find(one => one.id === backend);
+      if (!model) throw new Error(t('page.download.unknown', {model: backend}));
+      if (model.operation) {
+        this.follow(model.operation);
+        return;
+      }
+      const request = {kind: 'prepare', workspace: model.workspace, backend};
       const answer = await fetch('/api/v1/operations', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request),
       });
@@ -109,6 +211,8 @@ class ModelDownload extends LitElement {
       this.stage = '';
       this.position = 0;
       this.error = error.message;
+      this.pick();
+      this.settle(error.message);
     }
   }
 
@@ -122,9 +226,13 @@ class ModelDownload extends LitElement {
     const operationId = this.following;
     let operation;
     try {
-      operation = await readJson('/api/v1/operations/' + encodeURIComponent(operationId));
+      operation = await readOperation(operationId);
+      const ticket = ++this.listTicket;
       const models = await readJson('/api/v1/models');
-      this.models = models.models;
+      if (ticket > this.listApplied) {
+        this.listApplied = ticket;
+        this.models = models.models;
+      }
     } catch (error) {
       this.error = error.message;
       this.timer = setTimeout(() => this.poll(), POLL_MS);
@@ -136,7 +244,10 @@ class ModelDownload extends LitElement {
       this.stage = '';
       this.position = 0;
       if (operation.status === 'failed') this.error = operation.error || t('page.download.failed');
+      const pressed = this.cancelledOperation === operationId;
+      this.cancelledOperation = '';
       await this.refresh();
+      this.settle(pressed ? ENDED_REASONS.cancelled() : ENDED_REASONS[operation.status]?.(operation) ?? '');
       return;
     }
     this.stage = operation.status === 'queued' ? 'queued' : operation.progress.stage;
@@ -148,9 +259,11 @@ class ModelDownload extends LitElement {
   async cancel() {
     if (!this.following) return;
     this.stage = 'stopping';
+    this.cancelledOperation = this.following;
     try {
       const answer = await fetch('/api/v1/operations/' + encodeURIComponent(this.following) + '/cancel', {method: 'POST'});
-      if (!answer.ok && answer.status !== 409) throw new Error(String(answer.status));
+      // 404: the prepare is already gone, and the next poll ends it.
+      if (!answer.ok && ![404, 409].includes(answer.status)) throw new Error(String(answer.status));
     } catch (error) {
       this.error = error.message;
     }
@@ -167,22 +280,21 @@ class ModelDownload extends LitElement {
     return t('page.download.engine');
   }
 
+  // The download takes the run footer's place until the run it waits on is sent.
   render() {
     if (!this.model) return html``;
-    const preparing = Boolean(this.stage);
     const stale = outOfDate(this.model);
     return html`<div class="footer download-footer">
       <p class="download-note" role="status">${this.error
         ? html`<span class="download-error">${this.error}</span>`
         : t(stale ? 'page.download.stale_note' : 'page.download.note', {model: this.model.name})}</p>
       <div class="download-actions">
-        <button type="button" class="run-button" id="model-download-button" ?disabled=${preparing}
-          @click=${() => this.download()}>
-          <span class="main">${preparing ? this.stageLabel() : t(stale ? 'page.download.prepare_again' : 'page.download.button')}</span>
+        <div class="run-button download-progress" id="model-download-progress">
+          <span class="main">${this.stageLabel()}</span>
           <span class="sub num">${onDisk(this.model.bytes)}</span>
-        </button>
-        ${preparing ? html`<button type="button" class="download-cancel" ?disabled=${this.stage === 'stopping'}
-          @click=${() => this.cancel()}>${t('page.download.cancel')}</button>` : ''}
+        </div>
+        <button type="button" class="download-cancel" ?disabled=${this.stage === 'stopping'}
+          @click=${() => this.cancel()}>${t('page.download.cancel')}</button>
       </div>
     </div>`;
   }

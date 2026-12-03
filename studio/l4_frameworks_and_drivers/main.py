@@ -74,6 +74,7 @@ from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions imp
     storage_definitions,
 )
 from studio.l3_interface_adapters.gateways.model_registration.installed_model_catalog import InstalledModelCatalog
+from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
 from studio.l3_interface_adapters.gateways.stub.music_backend_gateway import StubMusicBackendGateway
 from studio.l3_interface_adapters.gateways.stub.video_backend_gateway import StubVideoBackendGateway
@@ -127,9 +128,15 @@ def _configured(config) -> set[str]:
     }
 
 
+# Beside the private results: one empty file per model whose prepare has not finished.
+UNFINISHED_PREPARES = Path.home() / ".local" / "share" / "open-imagine" / "unfinished-prepares"
+
+
 def model_readiness(config) -> FileModelReadinessGateway:
     """Each configured built-in model's files, read from disk on every question."""
-    return FileModelReadinessGateway(model_bundles(host_providers(), config, _configured(config)), hub_cache())
+    return FileModelReadinessGateway(
+        model_bundles(host_providers(), config, _configured(config)), hub_cache(), unfinished_dir=UNFINISHED_PREPARES
+    )
 
 
 def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, float]]:
@@ -555,6 +562,7 @@ def assemble_studio(
                 for backend_id, one in {**rewriters, **(video_rewriters or {})}.items()
             },
             readiness,
+            PREPARE_PROCESSES,
         ),
         readiness=readiness,
     )

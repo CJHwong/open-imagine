@@ -54,6 +54,7 @@ from collections import deque
 from collections.abc import Callable
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
 
 STEP_LINE = re.compile(rb"step (\d+)/(\d+)")
 SAID_LINES = 20  # how much of the child's stderr to hold for a failure message
@@ -131,6 +132,9 @@ class StdioChild:
             if self.running():
                 return
             self._remove_scratch()  # a child that died alone left its folder
+            if self._pgid is not None:
+                # Nor may its group stay in a prepare's window: the id can be reused.
+                PREPARE_PROCESSES.leave(self._pgid)
             self._generation += 1
             self._scratch = tempfile.mkdtemp(prefix="speech-gen-")
             try:
@@ -151,6 +155,8 @@ class StdioChild:
             # leader died first, and then a wrapper that outlived it is never killed.
             # Set before the watcher starts, so no other thread reads a stale id.
             self._pgid = self._proc.pid
+            # A child that starts inside a prepare is its download too: a Cancel kills it.
+            PREPARE_PROCESSES.enlist(self._pgid)
             self._ready = threading.Event()
             self._loaded = False
             self._steps = threading.Thread(
@@ -398,6 +404,7 @@ class StdioChild:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=5)
         finally:
+            PREPARE_PROCESSES.leave(pgid)
             self._remove_scratch(scratch)
 
     def _remove_scratch(self, scratch: str | None = None) -> None:

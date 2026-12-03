@@ -159,7 +159,7 @@ def test_a_run_whose_child_found_no_usable_pack_is_a_model_out_of_date():
     torch's warnings push the child's own words out of the error's last lines."""
     gateway = MinimaxH3ImageCudaBackendGateway(StdioChild(["/bin/sh", "-c", REFUSES_THE_PACK]), name="H3")
 
-    with pytest.raises(ModelOutOfDate, match=r"^H3: the H3 pack is missing.*press Download.*--prepare"):
+    with pytest.raises(ModelOutOfDate, match=r"^H3: the H3 pack is missing.*run it again from the page.*--prepare"):
         gateway.run(job(), lambda *_: None, lambda: False)
 
 

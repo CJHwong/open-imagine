@@ -18,9 +18,10 @@ def require_ready(readiness: ModelReadinessGateway, backend_id: str) -> None:
     if status.ready:
         return
     raise ModelNotReady(
-        f"{backend_id} is not downloaded yet. Prepare it first: press Download on the page, "
+        f"{backend_id} is not downloaded yet. Prepare it first: run it from the page, "
         f'POST /api/v1/operations with {{"kind": "prepare", "backend": "{backend_id}"}}, '
-        "or run `uv run studio --prepare`."
+        "or run `uv run studio --prepare`.",
+        backend_id,
     )
 
 

@@ -14,7 +14,7 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configurat
     environments,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.ltx23_backend_gateway import Ltx23BackendGateway
-from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import storage_assets
+from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import HUB_FILES, storage_assets
 
 LORA_POLICY = LoraTablePolicy(mode_scoped=False)
 
@@ -35,6 +35,7 @@ def ltx23_mlx_backend(
         keyframe_two_stage=True,
         enhanced_prompt=enhanced_prompt,
         loras=loras,
+        hub_files=HUB_FILES,
     )
     return Ltx23BackendGateway(runner, loras)
 

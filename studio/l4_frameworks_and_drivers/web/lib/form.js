@@ -1344,7 +1344,7 @@ async function askRewriter(prompt, pictures) {
   body.set('workspace', inVideo ? 'video' : 'image');
   body.set('prompt', prompt);
   body.set('references', JSON.stringify(inVideo ? page.videoReferences() : images));
-  const answer = await fetch('/rewrite', { method: 'POST',
+  const answer = await document.getElementById('model-download').post('/rewrite', { method: 'POST',
     headers: {'X-Studio-Client': page.clientId, 'X-Studio-Library': page.libraryId}, body: body });
   const text = await answer.text();
   let result = null;

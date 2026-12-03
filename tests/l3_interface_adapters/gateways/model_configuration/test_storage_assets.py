@@ -226,3 +226,26 @@ def test_ltx23_reads_a_folder_by_the_rule_the_runner_fetches_by():
 
     for folder in ("models/ltx23/q8", "relative/deep/path"):
         assert storage_assets(config({"mlx_video": {"model_ltx23": folder}}))[0].source == "directory"
+
+
+def test_ltx23_requires_every_file_its_prepare_fetches(tmp_path):
+    """A snapshot with the small files but not the 20.6 GB transformer is not a model."""
+    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import HUB_FILES, storage_assets
+    from studio.l4_frameworks_and_drivers.model_readiness_gateway import FileModelReadinessGateway
+
+    weights = storage_assets(config({"mlx_video": {"model_ltx23": "dgrauet/ltx-2.3-mlx-q8"}}))[0]
+    assert weights.required == HUB_FILES
+    assert "transformer-distilled-1.1.safetensors" in HUB_FILES
+    assert "transformer-distilled.safetensors" not in HUB_FILES
+
+    snapshot = tmp_path / "hub" / "models--dgrauet--ltx-2.3-mlx-q8" / "snapshots" / "abc"
+    snapshot.mkdir(parents=True)
+    small = [name for name in HUB_FILES if "transformer" not in name]
+    for name in [*small, "config.json"]:
+        (snapshot / name.replace("*", "config")).write_bytes(b"x")
+    readiness = FileModelReadinessGateway({"ltx_2_3": (weights,)}, tmp_path / "hub")
+    assert readiness.readiness("ltx_2_3").missing == ("Weights",)
+    for name in HUB_FILES:
+        if "transformer" in name:
+            (snapshot / name).write_bytes(b"x")
+    assert readiness.readiness("ltx_2_3").missing == ()

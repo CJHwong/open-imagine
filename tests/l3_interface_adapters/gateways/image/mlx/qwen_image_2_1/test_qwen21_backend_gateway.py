@@ -31,6 +31,9 @@ class Recorder:
     def load(self):
         self.log.append(f"{self.name} load")
 
+    def fetch(self):
+        self.log.append(f"{self.name} fetch")
+
 
 def test_only_one_engine_holds_memory_at_a_time():
     log = []
@@ -72,3 +75,12 @@ def test_only_all_generate_batches_prepare_shared_prompts(jobs):
     else:
         edit.release.assert_not_called()
         generator.prepare_batch.assert_not_called()
+
+
+def test_a_prepare_fetches_the_base_weights_before_it_loads_them():
+    log = []
+    backend = Qwen21BackendGateway(Recorder("mflux", log), Recorder("edit", log), badge="bf16")
+
+    backend.prepare()
+
+    assert log == ["mflux fetch", "mflux load"]

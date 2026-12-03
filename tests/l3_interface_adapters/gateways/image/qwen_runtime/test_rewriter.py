@@ -462,19 +462,39 @@ def test_the_rewriter_reads_a_smaller_copy_than_the_engine_keeps(system_prompt):
         assert kept.size == (2000, 1500)
 
 
-def test_a_prepare_loads_each_card_in_turn_and_frees_the_last(monkeypatch):
-    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"})
+def test_a_prepare_fetches_then_loads_each_card_in_turn_and_frees_the_last(monkeypatch):
     events = []
+
+    def fetch(repo, allow_patterns):
+        events.append(f"fetch {repo} {allow_patterns == CACHE_FILES}")
+
+    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"}, fetch=fetch)
     monkeypatch.setattr(rewriter, "_resident_for", lambda mode: events.append(f"load {mode}"))
     monkeypatch.setattr(rewriter, "release", lambda: events.append("release"))
 
     rewriter.prepare()
 
-    assert events == ["load generate", "load edit", "release"]
+    assert events == [
+        "fetch Qwen/PE-T2I True",
+        "load generate",
+        "fetch Qwen/PE-I2I True",
+        "load edit",
+        "release",
+    ]
+
+
+def test_a_card_in_a_local_folder_is_loaded_without_a_fetch(monkeypatch, tmp_path):
+    fetch = Mock()
+    rewriter = Qwen21Rewriter({"generate": str(tmp_path)}, fetch=fetch)
+    monkeypatch.setattr(rewriter, "_resident_for", lambda mode: None)
+
+    rewriter.prepare()
+
+    fetch.assert_not_called()
 
 
 def test_a_card_that_fails_to_load_still_frees_what_is_resident(monkeypatch):
-    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I"})
+    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I"}, fetch=Mock())
     released = []
     monkeypatch.setattr(rewriter, "_resident_for", Mock(side_effect=OSError("no network")))
     monkeypatch.setattr(rewriter, "release", lambda: released.append(True))
@@ -483,3 +503,15 @@ def test_a_card_that_fails_to_load_still_frees_what_is_resident(monkeypatch):
         rewriter.prepare()
 
     assert released == [True]
+
+
+def test_a_relative_folder_that_reads_like_a_repository_is_loaded_without_a_fetch(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "checkpoints" / "pe").mkdir(parents=True)
+    fetch = Mock()
+    rewriter = Qwen21Rewriter({"generate": "checkpoints/pe"}, fetch=fetch)
+    monkeypatch.setattr(rewriter, "_resident_for", lambda mode: None)
+
+    rewriter.prepare()
+
+    fetch.assert_not_called()

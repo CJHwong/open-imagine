@@ -6,18 +6,18 @@ For model capabilities and reference requirements, see [Models](../reference/mod
 
 ## Default Image: Qwen Image Turbo
 
-Press **Download** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). A generation never downloads.
+Press **Generate** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). The first Generate downloads the model, then runs. No later generation downloads.
 Set that directory before starting if you want another disk or already have the checkpoint.
 
 ## Video: LTX-2.5
 
-Video builds its own engine environment on the first run. The studio ships a wrapper,
+Video builds its own engine environment in its prepare, which the first run starts. The studio ships a wrapper,
 `studio/l3_interface_adapters/gateways/video/ltx_runtime/ltx_engine.py`, which declares the
 pinned [ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx) port and its exact package versions.
 The studio starts it as `uv run --script`. It reads `UV` first, then finds `uv` on `PATH`, so the
 engine uses the same `uv` binary as the studio.
 `uv` builds and caches that environment, so there is no clone and no `cli_path` to set.
-The first run needs network access for the packages, about 1 GB once.
+The prepare needs network access for the packages, about 1 GB once.
 
 Install `ffmpeg` as well (`brew install ffmpeg` on Homebrew); its configured path is `/opt/homebrew/bin/ffmpeg`.
 
@@ -29,7 +29,7 @@ The prompt enhancer is a second script engine. `mlx_prompt_enhancement_child.py`
 its own environment with `mlx-vlm 0.7.3`, and the studio runs it with `uv run --script`.
 It uses the `uv` that started the studio, from the `UV` variable. A studio started another
 way falls back to `uv` on the server's `PATH`. It needs no `cli_path`. A prepare, the
-page's **Download** or `--prepare`, builds both environments and fetches the enhancer's
+first run on the page or `--prepare`, builds both environments and fetches the enhancer's
 `mlx-community/gemma-3-12b-it-4bit`, about 8 GB, so no Generate or Rewrite installs or
 downloads. LTX reads `missing`, with `Rewriter`, until that Gemma is in the hub cache.
 
@@ -55,6 +55,7 @@ Keep `transformer-dev.safetensors` in the pack. The audio track route uses CFG g
 with `Dev transformer not found` when only the distilled transformer is present. A text-only clip
 still runs without it.
 LTX-2.3 keeps a repository id, so its pack downloads on first use.
+The prepare takes only the files the pinned engine opens, 58.0 GB of the repository's 87.5 GB.
 
 To use Video Edit effects, accept each adapter’s terms and either place its file in `[mlx_video].lora_dir`
 or enable `[mlx_video].fetch_loras`. The default leaves adapter downloads disabled and reports the missing path.
@@ -99,7 +100,7 @@ uv run --with huggingface-hub==2.2.0 hf download mlx-community/fish-audio-drama-
 ```
 
 `[drama_3].python_path` can select an environment with the script's exact dependencies; otherwise `uv` builds its pinned script environment. `[drama_3].child_script` selects the child script.
-Start a Voice request after the download. The first launch can still prepare its separate dependency environment.
+The first Voice run on the page prepares the model, its environment included, then runs. `uv run studio --prepare` does it ahead of time.
 Keep cold setup and warm generation time separate when assessing performance.
 
 ## Voice: AuK Flash and AuK
@@ -330,8 +331,8 @@ uv run studio --config studio.cuda.toml
 `--prepare` loads each configured model and its prompt rewriter, builds its packs and engine
 environment, then releases it. It does not run inference. A first
 generation can still compile kernels for its shape. A model whose files are on disk is
-ready, however they got there. A model with a missing file refuses to run; the page offers a
-**Download** for it, which does the same prepare for that one model.
+ready, however they got there. A model with a missing file refuses to run through the API. On the page, its first run
+does the same prepare for that one model, then runs.
 
 `uv` must be on the server's PATH, because each engine runs as a PEP 723 script child with
 its own pinned environment; YuE2 moves that environment's torch to 2.15 so `mslk` will load.

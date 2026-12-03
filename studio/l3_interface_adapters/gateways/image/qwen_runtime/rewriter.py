@@ -55,6 +55,7 @@ from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_text impo
     system_prompt as _system_prompt,
 )
 from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import release_mlx_buffers
+from studio.l3_interface_adapters.gateways.preparation import fetch_repository, is_hub_repository
 
 # mlx's own default group size, and the one the measurement above used.
 QUANTIZE_GROUP_SIZE = 64
@@ -141,8 +142,9 @@ def _quantize(model, config: dict, bits: int) -> None:
 
 
 class Qwen21Rewriter(PromptRewriterGateway):
-    def __init__(self, models: Mapping[str, str], quantize: int = 0):
+    def __init__(self, models: Mapping[str, str], quantize: int = 0, fetch: Callable = fetch_repository):
         self._models = dict(models)
+        self._fetch = fetch
         self._quantize = quantize
         self._resident: tuple | None = None
 
@@ -211,9 +213,17 @@ class Qwen21Rewriter(PromptRewriterGateway):
         release_mlx_buffers()
 
     def prepare(self) -> None:
-        """Load each card once, which fetches it and quantizes it, then free it."""
+        """Fetch each card, load it once, which quantizes it, then free it.
+
+        mlx_vlm downloads inside its load, on the studio's own thread, where a Cancel cannot
+        reach it. The fetch takes the same files first in a child a Cancel can kill, so
+        the load finds them in the cache.
+        """
         try:
-            for mode in self._models:
+            for mode, repo in self._models.items():
+                # A folder that exists is the person's own, even one named `dir/name`.
+                if is_hub_repository(repo) and not Path(repo).expanduser().exists():
+                    self._fetch(repo, allow_patterns=CACHE_FILES)
                 self._resident_for(mode)
         finally:
             self.release()

@@ -15,6 +15,7 @@ def _mlx_video_runner(
     keyframe_two_stage: bool,
     enhanced_prompt=None,
     loras=None,
+    hub_files: tuple[str, ...] = (),
 ) -> MlxVideoRunner:
     settings = config.backend("mlx_video")
     return MlxVideoRunner(
@@ -26,6 +27,7 @@ def _mlx_video_runner(
         enhanced_prompt=enhanced_prompt,
         execute_process=execute_process,
         lora_files=loras,
+        hub_files=hub_files,
     )
 
 

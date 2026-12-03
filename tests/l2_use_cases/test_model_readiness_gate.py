@@ -22,6 +22,9 @@ class Readiness(ModelReadinessGateway):
     def mark_unprepared(self, backend_id):
         self.ready.discard(backend_id)
 
+    def mark_unfinished(self, backend_id):
+        self.ready.discard(backend_id)
+
 
 class Residency(ModelResidencyGateway):
     def __init__(self):
@@ -58,9 +61,10 @@ def test_a_run_on_a_prepared_model_claims_it():
 def test_a_run_on_a_model_that_is_not_prepared_is_refused_before_anything_loads():
     inner = Residency()
 
-    with pytest.raises(ModelNotReady, match=r"qwen is not downloaded yet.*\"kind\": \"prepare\".*--prepare"):
+    with pytest.raises(ModelNotReady, match=r"qwen is not downloaded yet.*\"kind\": \"prepare\".*--prepare") as refused:
         ReadyModelResidency(inner, Readiness()).claim("qwen")
 
+    assert refused.value.backend_id == "qwen"
     assert inner.calls == []
 
 

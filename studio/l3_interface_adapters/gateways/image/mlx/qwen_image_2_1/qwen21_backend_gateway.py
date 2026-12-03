@@ -26,6 +26,10 @@ class Qwen21BackendGateway(ImageBackendGateway):
     def load(self):
         self._generator.load()
 
+    def prepare(self):
+        self._generator.fetch()
+        self.load()
+
     def prepare_batch(self, jobs, should_stop):
         if jobs and all(job.mode == "generate" for job in jobs):
             self._edit.release()

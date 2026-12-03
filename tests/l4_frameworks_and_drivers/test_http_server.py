@@ -2828,10 +2828,22 @@ def test_a_model_that_is_not_prepared_answers_409_until_its_prepare_operation_en
             ("video-fake", "missing"),
         ]
         assert call(server, "/api/v1/models", **{"X-Studio-Private-Key": "private-test"})[0] == 400
+        # The page prepares a model on its first run, so each refusal names the model in a field
+        # and the page does not parse the sentence.
         status, _, body = post_json(server, "/api/v1/operations", {"kind": "image", "prompt": "a pear"})
-        assert status == 409 and "--prepare" in json.loads(body)["error"]
+        refusal = json.loads(body)
+        assert status == 409 and "--prepare" in refusal["error"]
+        assert (refusal["code"], refusal["backend"]) == ("model_not_ready", "fake")
         status, _, body = post_json(server, "/api/v1/videos/generate", {"prompt": "a pear"})
-        assert status == 409 and "video-fake is not downloaded yet" in json.loads(body)["error"]
+        refusal = json.loads(body)
+        assert status == 409 and "video-fake is not downloaded yet" in refusal["error"]
+        assert (refusal["code"], refusal["backend"]) == ("model_not_ready", "video-fake")
+        status, _, body = post_json(server, "/image/operations", {"kind": "image", "prompt": "a pear"})
+        assert status == 409 and json.loads(body)["code"] == "model_not_ready"
+        status, _, body = call(server, "/rewrite", b"prompt=a pear&mode=generate")
+        refusal = json.loads(body)
+        assert refusal["error"].startswith("ModelNotReady: fake is not downloaded yet")
+        assert (refusal["code"], refusal["backend"]) == ("model_not_ready", "fake")
 
         status, _, body = post_json(server, "/api/v1/operations", {"kind": "prepare", "backend": "fake"})
         assert status == 202

@@ -2328,7 +2328,7 @@
       payload.audio = !editing ? await videoStudio.audioPayload() : undefined;
       // The studio answers at once and keeps the run. The page follows it by polling, so a
       // request that drops while the phone sleeps does not take the clip with it.
-      const started = await fetch('/video/operations', {
+      const started = await document.getElementById('model-download').post('/video/operations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Studio-Client': CLIENT_ID, 'X-Studio-Library': LIBRARY_ID },
         body: JSON.stringify({...payload, kind: 'video', draft_id: submittedDraftId}),
@@ -3579,6 +3579,12 @@
     event.preventDefault();
     if (mediaMode === 'music') { musicStudio.generate(); return; }
     if (mediaMode === 'voice') { voiceStudio.generate(); return; }
+    // Video has its own run button. The form's own submit is the image run.
+    if (mediaMode === 'video') {
+      const videoGo = document.getElementById('video-generate');
+      if (!videoGo.disabled) videoGo.click();
+      return;
+    }
     if (!go.disabled && !busy()) form.requestSubmit(go);
   });
 
