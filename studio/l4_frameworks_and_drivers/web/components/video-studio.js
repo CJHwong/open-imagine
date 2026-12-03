@@ -690,6 +690,7 @@ class VideoStudio extends LitElement {
     });
     if (!this.selectedReferenceId) this.selectedReferenceId = reference.id;
     this.renderImageReferences();
+    this.renderPictures();
     this.inputsChanged();
   }
 
@@ -704,6 +705,15 @@ class VideoStudio extends LitElement {
   // A track that this model takes as a reference, beside the pictures and not the timeline.
   referenceTrack() {
     return Boolean(this.referenceAudio && this.audio);
+  }
+
+  // An added image shows who or what is in the clip, so it is a picture wherever the model takes
+  // one. It is a keyframe where a picture cannot join and a keyframe can, such as beside the
+  // keyframes of a model that takes one kind per run. A drop on the timeline is a keyframe on
+  // that frame, and does not come through here.
+  addsAsPicture() {
+    if (this.needsClip || !this.maxPictures) return false;
+    return !this.pictureBlock() || Boolean(this.keyframeBlock());
   }
 
   // Why a picture cannot join the form now, or empty when it can.
@@ -731,12 +741,64 @@ class VideoStudio extends LitElement {
     this.clearError();
     this.pictures = this.pictures.concat({id: picture.id, name: picture.name, src: picture.src, base64: picture.base64});
     this.renderPictures();
+    this.renderImageReferences();
+    this.inputsChanged();
+  }
+
+  // Where the model mixes the kinds, a switch moves the one image. Where a run takes one kind,
+  // it moves every image of that kind, because the two cannot stand side by side.
+  switchMoves(id, toPicture) {
+    const source = toPicture ? this.imageReferences : this.pictures;
+    return this.picturesWithKeyframes ? source.filter((one) => one.id === id) : source.slice();
+  }
+
+  // Why a switch of this image cannot run now, or empty when it can.
+  switchBlock(id, toPicture) {
+    const count = this.switchMoves(id, toPicture).length;
+    if (toPicture) {
+      return this.pictures.length + count > this.maxPictures ? plural(this.maxPictures, t('video.picture.max')) : '';
+    }
+    if (!this.picturesWithKeyframes && this.referenceTrack()) return t('video.picture.keyframesBlocked');
+    if (this.maxReferences !== null && this.imageReferences.length + count > this.maxReferences) {
+      return plural(this.maxReferences, t('video.reference.max'));
+    }
+    return '';
+  }
+
+  // The image keeps its bytes and its name. It joins the other kind through the same checks as
+  // a new one, and a refusal puts both kinds back as they were.
+  switchImageKind(id, toPicture) {
+    if (!this.canCommitInput(this.captureInputEpoch())) return;
+    const reason = this.switchBlock(id, toPicture);
+    if (reason) {
+      this.setError(reason);
+      return;
+    }
+    const moving = this.switchMoves(id, toPicture);
+    const ids = new Set(moving.map((one) => one.id));
+    const before = {pictures: this.pictures, keyframes: this.imageReferences, selected: this.selectedReferenceId};
+    if (toPicture) this.imageReferences = this.imageReferences.filter((one) => !ids.has(one.id));
+    else this.pictures = this.pictures.filter((one) => !ids.has(one.id));
+    if (ids.has(this.selectedReferenceId)) this.selectedReferenceId = this.imageReferences[0]?.id ?? null;
+    const expected = (toPicture ? this.pictures : this.imageReferences).length + moving.length;
+    moving.forEach(({id: movedId, name, src, base64}) => {
+      if (toPicture) this.addPicture({id: movedId, name, src, base64});
+      else this.addImageReference({id: movedId, name, src, base64});
+    });
+    if ((toPicture ? this.pictures : this.imageReferences).length !== expected) {
+      this.pictures = before.pictures;
+      this.imageReferences = before.keyframes;
+      this.selectedReferenceId = before.selected;
+    }
+    this.renderImageReferences();
+    this.renderPictures();
     this.inputsChanged();
   }
 
   removePicture(id) {
     this.pictures = this.pictures.filter((picture) => picture.id !== id);
     this.renderPictures();
+    this.renderImageReferences();
     this.inputsChanged();
   }
 
@@ -757,7 +819,13 @@ class VideoStudio extends LitElement {
     const busy = this.importingPicture ? importBusyTile(this.importingPicture) : null;
     const audio = this.referenceAudio && !this.needsClip ? this.audio : null;
     const first = this.picturesWithKeyframes ? this.imageReferences.length + 1 : 1;
-    renderPictureTray(tray, {pictures: this.needsClip ? [] : this.pictures, audio, busy, first});
+    // A model that mixes the kinds switches one picture from its row. One that takes a kind per
+    // run switches the whole tray, so the button sits on the tray and says so.
+    const pictures = this.needsClip ? [] : this.pictures;
+    const mixes = this.picturesWithKeyframes;
+    renderPictureTray(tray, {pictures, audio, busy, first,
+      switchFor: (picture) => mixes ? this.switchButton(picture, false) : null,
+      switchAll: !mixes && pictures.length ? this.switchButton(pictures[0], false) : null});
     this.renderMediaEmptyState();
   }
 
@@ -792,6 +860,7 @@ class VideoStudio extends LitElement {
       this.selectedReferenceId = this.imageReferences.length ? this.imageReferences[0].id : null;
     }
     this.renderImageReferences();
+    this.renderPictures();
     this.inputsChanged();
   }
 
@@ -802,26 +871,29 @@ class VideoStudio extends LitElement {
     this.inputsChanged();
   }
 
-  addAudioFile(file, epoch = this.captureInputEpoch()) {
-    if (!this.canCommitInput(epoch)) return false;
+  // Why this track cannot join the form now, or empty when it can. A sender in another
+  // workspace reads it first, so the refusal is said once, where the person is.
+  audioBlock(file) {
     // The track is a generate input: an edit's whole input is the clip it was handed.
-    if (this.needsClip) {
-      this.setError(t('video.audio.editInput'));
-      return false;
-    }
+    if (this.needsClip) return t('video.audio.editInput');
     // The same track twice is the same refusal, named by the file's own identity: a name
     // alone would refuse two different tracks that happen to share one.
     if (this.audio && this.audio.name === file.name && this.audio.size === file.size) {
-      this.setError(t('video.audio.duplicate'));
-      return false;
+      return t('video.audio.duplicate');
     }
     // One track is one timing, and a second would have to fight the first for it.
-    if (this.audio) {
-      this.setError(t('video.audio.oneAtATimeRemove'));
-      return false;
-    }
+    if (this.audio) return t('video.audio.oneAtATimeRemove');
     if (this.referenceAudio && !this.picturesWithKeyframes && this.imageReferences.length) {
-      this.setError(t('video.audio.keyframesBlocked'));
+      return t('video.audio.keyframesBlocked');
+    }
+    return '';
+  }
+
+  addAudioFile(file, epoch = this.captureInputEpoch()) {
+    if (!this.canCommitInput(epoch)) return false;
+    const reason = this.audioBlock(file);
+    if (reason) {
+      this.setError(reason);
       return false;
     }
     this.audio = { name: file.name, size: file.size, file: file };
@@ -1141,7 +1213,31 @@ class VideoStudio extends LitElement {
     remove.setAttribute('aria-label', t('video.reference.remove', {name: selected.name}));
     remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label"></span>';
     remove.querySelector('.control-label').textContent = t('ui.action.remove');
-    caption.replaceChildren(name, remove);
+    const actions = this.needsClip || !this.maxPictures ? [] : [this.switchButton(selected, true)];
+    caption.replaceChildren(name, ...actions, remove);
+  }
+
+  // A blocked switch stays pressable, so a press on a phone, which has no hover, still says why.
+  switchButton(image, toPicture) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'video-kind-switch labeled-action';
+    button.dataset.action = toPicture ? 'keyframe-to-picture' : 'picture-to-keyframe';
+    if (toPicture) button.dataset.referenceId = image.id;
+    else button.dataset.pictureId = image.id;
+    const reason = this.switchBlock(image.id, toPicture);
+    button.setAttribute('aria-disabled', String(Boolean(reason)));
+    button.title = reason;
+    const several = !this.picturesWithKeyframes && this.switchMoves(image.id, toPicture).length > 1;
+    if (!several) {
+      button.setAttribute('aria-label', t(toPicture ? 'video.reference.toPictureLabel' : 'video.picture.toKeyframeLabel',
+        {name: image.name}));
+    }
+    button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg><span class="control-label"></span>';
+    button.querySelector('.control-label').textContent = t(toPicture
+      ? (several ? 'video.reference.allToPictures' : 'video.reference.toPicture')
+      : (several ? 'video.picture.allToKeyframes' : 'video.picture.toKeyframe'));
+    return button;
   }
 
   railLimit() {
@@ -1546,14 +1642,6 @@ class VideoStudio extends LitElement {
     sourceGroup.hidden = !hasClips;
     referenceTray.hidden = !hasReferences;
     emptyState.hidden = hasClips || hasReferences || hasAudio || hasPictures;
-    // A blocked Picture button stays pressable, so a press on a phone, which has no hover,
-    // still says why: a keyframe or a full tray.
-    const addPicture = document.getElementById('video-add-pictures');
-    if (addPicture) {
-      addPicture.hidden = this.needsClip || !this.maxPictures;
-      addPicture.setAttribute('aria-disabled', String(Boolean(this.pictureBlock())));
-      addPicture.title = this.pictureBlock();
-    }
   }
 
   requestPayload(settings) {
@@ -1718,8 +1806,8 @@ class VideoStudio extends LitElement {
       if (menu) toggleMenu(menu);
     }
     if (action === 'add-media') this.openMediaChooser();
-    if (action === 'add-pictures' && this.pictureBlock()) this.setError(this.pictureBlock());
-    else if (action === 'add-pictures') document.getElementById('video-picture-upload')?.click();
+    if (action === 'picture-to-keyframe') this.switchImageKind(control.dataset.pictureId, false);
+    if (action === 'keyframe-to-picture') this.switchImageKind(control.dataset.referenceId, true);
     if (action === 'remove-picture') this.removePicture(control.dataset.pictureId);
     if (action === 'insert-picture-label') insertLabel(document.getElementById('video-prompt'), control.dataset.label);
     if (action === 'browse-video-templates') {
@@ -1828,13 +1916,6 @@ class VideoStudio extends LitElement {
       const importing = this.addMediaFiles(files);
       event.detail?.waitUntil?.(importing);
     }
-    if (control.id === 'video-picture-upload') {
-      const files = Array.from(control.files || []);
-      control.value = '';
-      // Started before the optional call: `?.()` skips its own arguments when there is no detail.
-      const importing = this.addPictureFiles(files);
-      event.detail?.waitUntil?.(importing);
-    }
   }
 
   // The zone's own door, beside the drop the panel already takes and the paste the document
@@ -1926,10 +2007,7 @@ class VideoStudio extends LitElement {
   // mode with pictures and no keyframes has one zone.
   async addImageFiles(files, epoch = this.captureInputEpoch()) {
     if (!this.canCommitInput(epoch)) return;
-    const pictureZone = !this.needsClip && this.maxPictures > 0
-      && (this.maxReferences === 0
-        || (!this.imageReferences.length && (this.pictures.length > 0 || this.referenceTrack())));
-    if (pictureZone) {
+    if (this.addsAsPicture()) {
       await this.addPictureFiles(files, epoch);
       return;
     }
