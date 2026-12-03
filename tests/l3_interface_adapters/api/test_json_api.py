@@ -105,6 +105,19 @@ class FakeVideo(VideoController):
         return True
 
 
+class Checking:
+    """An admission that runs one check and leaves the coverage unrecorded."""
+
+    def __init__(self, check):
+        self._check = check
+
+    def __call__(self, payload):
+        return self._check(payload)
+
+    def coverage(self, payload):
+        return None
+
+
 def response(seed=1, next_run=None, reference=-1):
     return RunImageResponse(
         image=ImageResult(png=b"png", width=8, height=8, seed=seed, steps=3),
@@ -878,7 +891,7 @@ def test_resource_admission_checks_image_form_before_admission(monkeypatch):
     admitted = []
     monkeypatch.setattr(controller, "plan", lambda form: forms.append(dict(form)))
     api = api_for(controller)
-    api._resource_admission = lambda payload: admitted.append(dict(payload))
+    api._resource_admission = Checking(lambda payload: admitted.append(dict(payload)))
 
     api.reserve({"kind": "image", "mode": "generate", "prompt": "A pear", "size": "512x512"})
 
@@ -900,7 +913,7 @@ def test_resource_admission_maps_typed_image_batch_items_to_forms(monkeypatch):
     forms = []
     monkeypatch.setattr(controller, "plan", lambda form: forms.append(dict(form)))
     api = api_for(controller)
-    api._resource_admission = lambda payload: None
+    api._resource_admission = Checking(lambda payload: None)
 
     api.reserve(
         {
@@ -927,11 +940,11 @@ def test_resource_admission_checks_video_and_voice_with_their_controllers(monkey
     video_forms = []
     monkeypatch.setattr(video, "plan", lambda form: video_forms.append(dict(form)))
     video_api = api_for(FakeController(), video=video)
-    video_api._resource_admission = lambda payload: None
+    video_api._resource_admission = Checking(lambda payload: None)
 
     video_api.reserve({"kind": "video", "backend": "video-fake", "prompt": "A clip"})
     voice_api = api_for(FakeController(), voice=FakeVoice())
-    voice_api._resource_admission = lambda payload: None
+    voice_api._resource_admission = Checking(lambda payload: None)
     voice_operation = voice_api.reserve({"kind": "voice", "text": "Hello", "voice": "A warm voice"})
 
     assert video_forms[0]["mode"] == "generate"
@@ -941,7 +954,7 @@ def test_resource_admission_checks_video_and_voice_with_their_controllers(monkey
 def test_resource_admission_runs_after_busy_check_and_skips_rewrites(monkeypatch):
     api = api_for(FakeController())
     calls = []
-    api._resource_admission = lambda payload: calls.append(dict(payload))
+    api._resource_admission = Checking(lambda payload: calls.append(dict(payload)))
     monkeypatch.setattr(api._operations, "busy", lambda: True)
 
     with pytest.raises(BackendBusy):
@@ -1679,7 +1692,7 @@ def test_resource_admission_composes_localized_template_before_image_form_valida
     capabilities = replace(original, modes=(replace(original.mode("generate"), templates=(template,)),))
     controller = PlanningController(capabilities)
     api = api_for(controller)
-    api._resource_admission = lambda payload: None
+    api._resource_admission = Checking(lambda payload: None)
     body = {
         "mode": "generate",
         "template": "Portrait",
@@ -1734,8 +1747,8 @@ def test_a_queued_reservation_waits_and_is_admitted_when_its_turn_comes():
         def __init__(self):
             self.calls = []
 
-        def require(self, payload):
-            self.calls.append("require")
+        def coverage(self, payload):
+            self.calls.append("coverage")
 
         def __call__(self, payload):
             self.calls.append("check")
@@ -1748,17 +1761,17 @@ def test_a_queued_reservation_waits_and_is_admitted_when_its_turn_comes():
     assert first["status"] == "running"
     assert second["status"] == "queued" and second["queue_position"] == 1
     assert api.operation(second["id"])["queue_position"] == 1
-    assert admission.calls == ["require", "require"]
+    assert admission.calls == ["coverage", "coverage"]
 
     outcome = []
     thread = threading.Thread(target=lambda: outcome.append(api.execute_operation(second, {"kind": "image"})))
     thread.start()
-    assert admission.calls == ["require", "require"]
+    assert admission.calls == ["coverage", "coverage"]
 
     api.complete(first["id"], lambda: {"images": []})
     thread.join(2)
 
-    assert admission.calls == ["require", "require", "check"]
+    assert admission.calls == ["coverage", "coverage", "check"]
     assert api.operation(second["id"])["status"] == "succeeded"
     assert outcome
 
@@ -1767,7 +1780,7 @@ def test_a_queued_request_that_fails_admission_is_recorded_and_releases_the_queu
     from studio.l1_entities.errors import InsufficientMemory
 
     class Admission:
-        def require(self, payload):
+        def coverage(self, payload):
             return None
 
         def __call__(self, payload):
@@ -1858,7 +1871,7 @@ def test_a_queued_batch_is_admitted_with_its_items_when_its_turn_comes():
         def __init__(self):
             self.payloads = []
 
-        def require(self, payload):
+        def coverage(self, payload):
             self.payloads.append(payload)
 
         def __call__(self, payload):
@@ -2141,7 +2154,7 @@ def test_a_queued_reservation_that_starts_at_once_checks_headroom(monkeypatch):
     operation = api.reserve({"kind": "video", "backend": "video-fake", "prompt": "clip"}, queued=True)
     assert operation["status"] == "running"
     calls = []
-    api._resource_admission = lambda payload: calls.append(dict(payload))
+    api._resource_admission = Checking(lambda payload: calls.append(dict(payload)))
 
     api.execute_operation(operation, {"kind": "video", "backend": "video-fake", "prompt": "clip"})
 

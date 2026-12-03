@@ -479,6 +479,7 @@ class VideoStudio extends LitElement {
       model: settings.modelName,
       mode: settings.mode,
       request: settings,
+      memoryCheck: settings.memoryCheck,
       live: () => {
         const progress = this.generationProgress || {};
         return {

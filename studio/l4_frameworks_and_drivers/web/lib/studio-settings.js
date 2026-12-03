@@ -301,6 +301,39 @@ function resetPlan() {
   find("#settings-review").hidden = false;
   find("#settings-review").disabled = !selected.size;
 }
+// What a model's size is made of, folded under its row. A shared item names the other
+// models that need it, because removing this model alone keeps that item on disk.
+function storedFiles(model, assets) {
+  const fold = document.createElement("details");
+  fold.className = "settings-model-files";
+  const summary = document.createElement("summary");
+  summary.textContent = tr("storedItems", {count: assets.length});
+  fold.append(summary);
+  for (const asset of assets) {
+    const item = document.createElement("div");
+    item.className = "settings-model-file";
+    const name = document.createElement("strong"),
+      where = document.createElement("small"),
+      size = document.createElement("span");
+    name.textContent = asset.label;
+    where.textContent = asset.location;
+    size.className = "settings-model-size";
+    size.textContent = bytes(asset.bytes);
+    const copy = document.createElement("span");
+    copy.append(name, where);
+    const others = asset.models
+      .filter((id) => id !== model.id)
+      .map((id) => inventory.models.find((one) => one.id === id)?.name || id);
+    if (others.length) {
+      const shared = document.createElement("small");
+      shared.textContent = tr("sharedWith", {models: others.join(", ")});
+      copy.append(shared);
+    }
+    item.append(copy, size);
+    fold.append(item);
+  }
+  return fold;
+}
 async function refreshStorage() {
   if (saving) return;
   find("#settings-storage-refresh").disabled = true;
@@ -354,7 +387,7 @@ async function refreshStorage() {
         assets.reduce((sum, asset) => sum + asset.bytes, 0),
       );
       row.append(checkbox, copy, size);
-      list.append(row);
+      list.append(row, storedFiles(model, assets));
     }
   } catch (error) {
     notice(error.message, true);

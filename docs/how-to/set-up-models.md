@@ -373,7 +373,7 @@ The edit uses the source up to the requested duration. The source must cover at 
 at 24 frames per second. If it is shorter than the requested output, the model generates the remainder.
 Clean plate removed moving people in a test but kept a stationary motorcycle. Restore and Upscale 2x
 can invent details. Custom Edit remains unavailable on CUDA: two tested prompts did not change the scene.
-If `require_memory_estimate` is enabled, CUDA Edit accepts only the measured effect and geometry pairs.
+If `require_memory_estimate` is enabled, CUDA Edit checks the measured effect and geometry pairs; another pair runs unchecked.
 Other sizes and orientations have no measured memory estimate yet.
 
 Weights download when a model is prepared, as on the Mac. Two backends keep a pack of quantized weights

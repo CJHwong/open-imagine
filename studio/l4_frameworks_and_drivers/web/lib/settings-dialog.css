@@ -417,6 +417,39 @@
   color: var(--text-3);
   font-size: 10px;
 }
+#settings-dialog .settings-model-files {
+  padding: 0 4px 12px 32px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--text-2);
+}
+.settings-model-row:has(+ .settings-model-files) {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+.settings-model-files summary {
+  cursor: pointer;
+  color: var(--text-3);
+  font-size: 10px;
+}
+.settings-model-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0 0;
+}
+.settings-model-file strong {
+  display: block;
+  font-weight: 500;
+}
+.settings-model-file small {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
 .settings-model-size {
   margin-left: auto;
   font-family: var(--mono);

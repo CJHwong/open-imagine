@@ -60,7 +60,7 @@ def test_queue_admission_defers_the_memory_comparison_until_execution():
     admission = admission_for(lambda: (64 * GIB, GIB))
     payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"}
 
-    assert admission.require(payload) is None
+    assert admission.coverage(payload) == "measured"
     with pytest.raises(InsufficientMemory):
         admission.check(payload)
 
@@ -133,8 +133,7 @@ def test_krea2_needs_its_peak_and_the_reserve_free():
         short({"kind": "image", "backend": "krea_2", "size": "1024x1024"})
 
 
-def test_app_policy_blocks_unmeasured_requests_until_disabled():
-    from studio.l1_entities.errors import ResourceEstimateUnavailable
+def test_an_unmeasured_setup_runs_and_says_the_check_did_not_cover_it():
     from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
     from studio.l3_interface_adapters.gateways.model_catalog.registry import build_memory_estimates
@@ -142,18 +141,20 @@ def test_app_policy_blocks_unmeasured_requests_until_disabled():
 
     settings = InMemoryStudioSettingsGateway(True)
     admission = ResourceAdmission(lambda: (64 * GIB, GIB), build_memory_estimates(Config("", (), "", (), {})), settings)
-    payload = {"kind": "video", "backend": "ltx_2_5", "references": ["unmeasured"]}
-    with pytest.raises(ResourceEstimateUnavailable, match="Settings > Generation"):
-        admission(payload)
-    settings.set_require_memory_estimate(False)
-    admission(payload)
-    admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"})
-    settings.set_require_memory_estimate(True)
+    unmeasured = {"kind": "video", "backend": "ltx_2_5", "references": ["unmeasured"]}
+    measured = {"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"}
+
+    admission(unmeasured)
+    assert admission.coverage(unmeasured) == "unmeasured"
+    assert admission.coverage(measured) == "measured"
     with pytest.raises(InsufficientMemory):
-        admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "1024x1024"})
+        admission(measured)
+    settings.set_require_memory_estimate(False)
+    admission(measured)
+    assert admission.coverage(measured) is None
 
 
-@pytest.mark.parametrize("method", ("check", "require"))
+@pytest.mark.parametrize("method", ("check", "coverage"))
 @pytest.mark.parametrize("payload", ({"kind": "image", "size": "1024x1024"}, {"items": [{"size": "1024x1024"}]}))
 def test_disabled_policy_skips_memory_probe_and_estimates(method, payload):
     from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
@@ -171,22 +172,38 @@ def test_disabled_policy_skips_memory_probe_and_estimates(method, payload):
     resident.assert_not_called()
 
 
-def test_app_policy_requires_every_batch_item_to_be_measured():
-    from studio.l1_entities.errors import ResourceEstimateUnavailable
+def test_a_batch_checks_its_measured_items_and_names_an_unmeasured_one():
     from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
     from studio.l3_interface_adapters.gateways.model_catalog.registry import build_memory_estimates
     from studio.l4_frameworks_and_drivers.config import Config
 
+    roomy, tight = (lambda: (64 * GIB, 64 * GIB)), (lambda: (64 * GIB, GIB))
+    estimates = build_memory_estimates(Config("", (), "", (), {}))
     settings = InMemoryStudioSettingsGateway(True)
-    admission = ResourceAdmission(
-        lambda: (64 * GIB, 64 * GIB), build_memory_estimates(Config("", (), "", (), {})), settings
-    )
     measured = {"mode": "generate", "size": "512x512"}
     unmeasured = {"mode": "edit", "references": [{"png_base64": encoded_png(512, 512)}], "loras": [{"id": "x"}]}
     batch = {"kind": "image", "backend": "qwen_image_2_1_turbo", "items": [measured, unmeasured]}
-    with pytest.raises(ResourceEstimateUnavailable):
-        admission(batch)
-    admission({**batch, "items": [measured, measured]})
-    settings.set_require_memory_estimate(False)
-    admission(batch)
+
+    ResourceAdmission(roomy, estimates, settings)(batch)
+    assert ResourceAdmission(roomy, estimates, settings).coverage(batch) == "unmeasured"
+    assert ResourceAdmission(roomy, estimates, settings).coverage({**batch, "items": [measured]}) == "measured"
+    with pytest.raises(InsufficientMemory):
+        ResourceAdmission(tight, estimates, settings)(batch)
+
+
+def test_admission_counts_a_model_the_run_will_unload_as_free():
+    """With LTX loaded, about 40 GiB read free on Spark, and Qwen's 69 GiB peak was refused
+    even though the run unloads LTX first."""
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 69.2
+    headroom = lambda: (128 * GIB, int(40.3 * GIB))  # noqa: E731
+    settings = InMemoryStudioSettingsGateway(True)
+    payload = {"kind": "image", "backend": "qwen"}
+
+    with pytest.raises(InsufficientMemory):
+        ResourceAdmission(headroom, estimates, settings, lambda backend: 0.0)(payload)
+    ResourceAdmission(headroom, estimates, settings, lambda backend: 0.0, lambda backend: 78.6)(payload)

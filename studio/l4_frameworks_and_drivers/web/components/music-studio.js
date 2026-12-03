@@ -1546,6 +1546,7 @@ class MusicStudio extends HTMLElement {
       model: (this.operation?.model || this.capabilities?.name),
       mode: this.operation?.mode || settings.mode || this.submittedRun?.mode,
       request: settings,
+      memoryCheck: this.operation?.memory_check,
       live: () => {
         const progress = this.operation?.progress || {};
         const started = Number(this.operation?.started_at) || 0;

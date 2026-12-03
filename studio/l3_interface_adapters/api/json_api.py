@@ -273,13 +273,12 @@ class JsonApi:
             if batch_items is not None:
                 resource_payload["items"] = batch_items
             self._validate_resource_requests(str(kind), resource_payload)
-            if queued:
-                # A queued request checks its headroom when its turn comes. Whether a
-                # measurement exists at all is decided now, so an unmeasurable setup
-                # still fails at push time.
-                self._resource_admission.require(resource_payload)
-            else:
+            # A queued request checks its headroom when its turn comes.
+            if not queued:
                 self._resource_admission(resource_payload)
+            coverage = self._resource_admission.coverage(resource_payload)
+            if coverage is not None:
+                batch_metadata["memory_check"] = coverage
         excluded = {
             "references",
             "reference",

@@ -1,6 +1,6 @@
 import pytest
 
-from studio.l1_entities.errors import InsufficientMemory, ResourceEstimateUnavailable
+from studio.l1_entities.errors import InsufficientMemory
 from studio.l3_interface_adapters.api.resource_admission import GIB
 from tests.support.memory_estimates import admission_for, estimate
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
@@ -80,12 +80,12 @@ def test_h3_counts_one_keyframe_and_two_pictures_in_each_request_format(media):
     ),
     ids=("legacy", "typed", "mixed"),
 )
-def test_h3_admission_refuses_three_pictures_past_the_measured_limit(backend, media):
+def test_h3_admission_marks_three_pictures_past_the_measured_limit_unmeasured(backend, media):
     admission = admission_for(lambda: (64 * GIB, 64 * GIB))
     request = {"kind": "video", "backend": backend, "width": 1280, "height": 704, "num_frames": 158, **media}
 
-    with pytest.raises(ResourceEstimateUnavailable):
-        admission(request)
+    admission(request)
+    assert admission.coverage(request) == "unmeasured"
 
 
 def test_h3_admission_refuses_its_largest_clip_on_an_idle_mac_and_takes_a_shorter_one():

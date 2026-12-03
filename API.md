@@ -1355,10 +1355,12 @@ restarts. The UI exposes it in Settings → Generation. Stub servers keep the se
 only for their session. Unknown keys and non-boolean values return 400; these
 routes refuse `X-Studio-Private-Key`. The file holds no operation data.
 
-With `true`, Studio requires measured estimates and enough available memory.
-An unmeasured media run or batch item returns 503 before work starts,
-with instructions to change the setting. With `false`, Studio skips all memory
-admission checks, including checks against known estimates. A policy change
+With `true`, Studio checks a measured setup against the memory available when the run
+starts, and refuses it with 503 if it does not fit. The check counts the memory of a model
+that the run unloads first as free. A setup with no measurement runs unchecked, and its
+operation carries `"memory_check": "unmeasured"`; a checked one carries `"measured"`. In a
+batch, the measured items decide, and one unmeasured item marks the batch. With `false`,
+Studio skips all memory admission checks and the operation has no `memory_check`. A policy change
 does not cancel operations already admitted.
 
 ### Model release policy

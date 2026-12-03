@@ -348,3 +348,87 @@ def test_a_model_that_will_not_free_stays_recorded():
 
     assert residency.resident_ids() == ("stuck",)
     assert residency.active_id() is None
+
+
+def test_reclaimable_memory_under_immediate_is_every_other_loaded_model():
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, []) for name in ("ltx", "qwen")}, footprints={"ltx": 78.6, "qwen": 30.0}
+    )
+    residency.claim("ltx")
+
+    assert residency.reclaimable_gib("qwen") == 78.6
+    assert residency.reclaimable_gib("ltx") == 0.0
+    assert residency.resident_ids() == ("ltx",)
+
+
+@pytest.mark.parametrize(
+    ("claimed", "expected"),
+    (("small", 0.0), ("big", 30.0), ("huge", 40.0), ("unmeasured", 40.0), ("image", 0.0)),
+)
+def test_reclaimable_memory_under_boundary_is_what_the_claim_would_free(claimed, expected):
+    """The dry reading has to match the real claim, or admission credits memory that stays
+    taken."""
+    footprints = {"image": 30.0, "voice": 10.0, "small": 5.0, "big": 35.0, "huge": 60.0}
+    residency = boundary([], footprints)
+    residency._backends["unmeasured"] = Runtime("unmeasured", [])
+    residency.claim("image")
+    residency.claim("voice")
+
+    assert residency.reclaimable_gib(claimed) == expected
+    assert residency.resident_ids() == ("image", "voice")
+    freed = residency.claim(claimed)
+    assert sum(footprints.get(name, 0.0) for name in freed) == expected
+
+
+def test_a_residency_that_keeps_no_other_model_has_nothing_to_reclaim():
+    from tests.support.fakes import FakeModelResidencyGateway
+
+    assert FakeModelResidencyGateway().reclaimable_gib("any") == 0.0
+
+
+class FailingRelease(Runtime):
+    """Fails its first release, as an engine that is slow to stop can."""
+
+    failed = False
+
+    def release(self):
+        super().release()
+        if not self.failed:
+            self.failed = True
+            raise RuntimeError("release failed")
+
+
+def credit_then_claim(residency, backend_id, footprints):
+    credit = residency.reclaimable_gib(backend_id)
+    freed = residency.claim(backend_id)
+    return credit, sum(footprints.get(name, 0.0) for name in freed)
+
+
+def test_a_kept_model_with_no_footprint_is_not_credited_for_others_it_keeps():
+    """A failed release can leave an unmeasured model kept. Claiming it again frees nothing,
+    so the model loaded beside it is not free memory for that run."""
+    footprints = {"image": 30.0, "voice": 10.0}
+    runtimes = {name: Runtime(name, []) for name in footprints}
+    runtimes["odd"] = FailingRelease("odd", [])
+    residency = InMemoryModelResidencyGateway(runtimes, policy="boundary", boundary_gib=50.0, footprints=footprints)
+    residency.claim("image")
+    residency.claim("odd")
+    with pytest.raises(RuntimeError):
+        residency.claim("voice")
+    residency.claim("image")
+
+    assert credit_then_claim(residency, "odd", footprints) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("policy", ("immediate", "boundary"))
+def test_an_owned_model_that_a_failed_release_left_behind_is_credited(policy):
+    footprints = {"image": 30.0, "voice": 10.0}
+    runtimes = {"image": FailingRelease("image", []), "voice": Runtime("voice", [])}
+    options = {"boundary_gib": 35.0} if policy == "boundary" else {}
+    residency = InMemoryModelResidencyGateway(runtimes, policy=policy, footprints=footprints, **options)
+    residency.claim("image")
+    with pytest.raises(RuntimeError):
+        residency.release_active()
+
+    credit, freed = credit_then_claim(residency, "voice", footprints)
+    assert credit == freed == 30.0

@@ -63,10 +63,11 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 A workspace shows its model selector only when more than one model is offered.
 Selecting a model does not load it. Paths relative to the configuration file resolve from that file.
 
-Voice implementation modules live under `gateways/voice`. If an older copied configuration
-sets `child_script` to the former `audio` location, update it to the path in the shipped
-`studio.toml`, or remove that override to use the built-in default. Custom scripts outside
-the checkout keep their configured paths.
+The shipped `studio.toml` sets no `child_script`: each voice child runs the script next to
+the code that launches it. A relative `child_script` resolves from the configuration file, so
+a server that reads another checkout's configuration would run that checkout's script. If an
+older copied configuration sets `child_script`, remove the override to use the built-in
+default. Custom scripts outside the checkout keep their configured paths.
 
 ## LoRAs
 
@@ -172,11 +173,12 @@ peaks near 105 GiB and should not share the pool.
 The Settings menu's Generation section applies to every workspace and API caller.
 “Check memory before generation” is off by default. When off, Studio skips all
 memory admission checks, including checks against known estimates.
-Turn it on to require a measured estimate and enough available memory.
-An unmeasured setup returns 503 with instructions for changing the setting.
+Turn it on to check a measured setup against the available memory.
+A setup with no measurement runs unchecked, and the run's Details sheet says so.
 When enabled, admission checks the model peak plus the operating system reserve.
 When the model is loaded already, the check subtracts its declared `resident_gib` from
-the peak, so a second run does not pay for the weights twice.
+the peak, so a second run does not pay for the weights twice. A loaded model that the run
+frees before it loads counts as free memory too.
 The current measurements apply to a 64 GiB Mac and a DGX Spark with 121.7 GiB. Another host
 has no calibrated estimate, because a wrong figure is worse than none. A smaller output
 does not create an estimate for an unmeasured workflow.

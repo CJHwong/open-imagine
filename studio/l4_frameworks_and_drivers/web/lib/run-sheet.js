@@ -135,12 +135,15 @@ function listFor(rows, longValues) {
   return list;
 }
 
-export function openRunSheet({kind, model, mode, request = {}, live = null, id = 'run-sheet'}) {
+// `memoryCheck` is the studio's answer to this page's own request. The check runs only on a
+// setup someone measured, so an unmeasured run says it went ahead unchecked.
+export function openRunSheet({kind, model, mode, request = {}, live = null, id = 'run-sheet', memoryCheck = ''}) {
   const body = document.createElement('div');
   body.className = 'run-sheet';
   const head = requestRows(kind, request);
   if (shown(model)) head.unshift([LABELS.model, model]);
   if (shown(mode)) head.unshift([LABELS.mode, mode]);
+  if (memoryCheck === 'unmeasured') head.push(['run.field.memory', t('run.memory.unmeasured')]);
   body.append(listFor(head, true));
 
   const liveList = document.createElement('dl');

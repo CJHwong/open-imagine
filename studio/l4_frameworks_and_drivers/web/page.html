@@ -2339,6 +2339,7 @@
       }
       const operation = await started.json();
       settings.operationId = operation.id;
+      settings.memoryCheck = operation.memory_check;
       followingVideoId = operation.id;
       const outcome = await followVideoOperation(operation, runSeconds);
       settings.createdAt = Number(outcome.finished_at) * 1000 || Date.now();
