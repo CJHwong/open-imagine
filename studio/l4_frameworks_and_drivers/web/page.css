@@ -854,7 +854,10 @@
   /* The highlight covers the whole row, the remove included. */
   .video-source-item.selected { border-radius: 5px; background: var(--accent-soft); }
   .video-source-picture { display: block; width: 60px; height: 60px; }
-  .video-source-thumb { display: grid; place-items: center; width: 60px; height: 60px;
+  /* One fixed cell, so the image's 100% height resolves and a tall picture is cropped, not
+     drawn past the box. */
+  .video-source-thumb { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+    width: 60px; height: 60px; overflow: hidden;
     border: 3px solid var(--film); border-radius: 3px;
     background: linear-gradient(135deg, #51483f, #211f1d); color: #e0d5cb; font: 8px var(--mono); }
   .video-source-thumb img { display: block; width: 100%; height: 100%; border-radius: 1px; object-fit: cover; }
