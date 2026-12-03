@@ -938,7 +938,7 @@ class VideoStudio extends LitElement {
     badge.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>';
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.className = 'video-audio-remove labeled-action';
+    remove.className = 'video-audio-remove labeled-action icon-only';
     remove.dataset.action = 'remove-audio';
     remove.setAttribute('aria-label', t('video.audio.remove', {name: this.audio.name}));
     remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label"></span>';
@@ -1207,7 +1207,7 @@ class VideoStudio extends LitElement {
     });
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.className = 'video-reference-remove labeled-action';
+    remove.className = 'video-reference-remove labeled-action icon-only';
     remove.dataset.action = 'remove-reference';
     remove.dataset.referenceId = selected.id;
     remove.setAttribute('aria-label', t('video.reference.remove', {name: selected.name}));
@@ -2609,7 +2609,7 @@ class VideoStudio extends LitElement {
               <svg class="icon" aria-hidden="true"><use href="#i-brush"></use></svg><span class="control-label">${t('ui.action.edit')}</span></button>` : nothing}
           ${canShowMore ? html`
             <div class="menu-anchor">
-              <button class="icon-btn labeled-action" type="button" data-action="toggle-output-menu"
+              <button class="icon-btn labeled-action icon-only" type="button" data-action="toggle-output-menu"
                 aria-label=${t('video.output.more')} aria-controls="video-output-menu" aria-expanded="false">
                 <svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label">${t('ui.action.more')}</span>
               </button>
@@ -2617,12 +2617,12 @@ class VideoStudio extends LitElement {
             </div>` : nothing}
           ${canShowMore ? html`<span class="rule" aria-hidden="true"></span>` : nothing}
           ${canDownload ? html`
-            <a class="icon-btn preview-secondary-action labeled-action" href=${clip.url} download=${videoDownloadName(clip)}
+            <a class="icon-btn preview-secondary-action labeled-action icon-only" href=${clip.url} download=${videoDownloadName(clip)}
               aria-label=${t('video.output.download')}>
               <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span class="control-label">${t('ui.action.download')}</span>
             </a>` : nothing}
           ${canRemove ? html`
-            <button class="icon-btn danger preview-secondary-action labeled-action" type="button" data-action="remove-clip" data-clip-id=${clip.id}
+            <button class="icon-btn danger preview-secondary-action labeled-action icon-only" type="button" data-action="remove-clip" data-clip-id=${clip.id}
               aria-label=${t('video.output.remove', {name: clip.name})}>
               <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg><span class="control-label">${t('ui.action.remove')}</span>
             </button>` : nothing}
@@ -2848,15 +2848,15 @@ class VideoStudio extends LitElement {
             .starItem=${(id, starred) => this.setStarred(id, starred)}
             .download=${ids => this.downloadAllVideos(ids)} .playback=${() => this.togglePlayback()}></gallery-browser>
           <span class="strip-actions">
-            <button class="text-btn" type="button" id="video-gallery-download"
+            <button class="text-btn" type="button" id="video-gallery-download" aria-describedby="video-gallery-download-help"
               data-action="download-all-videos"
               ?hidden=${!downloadable.length}>${t('video.gallery.downloadAll')}</button>
-            <button class="text-btn" type="button" id="video-gallery-clear"
+            <button class="text-btn" type="button" id="video-gallery-clear" aria-describedby="video-gallery-clear-help"
               data-action="clear-video-gallery"
               ?hidden=${!outputs.some(clip => !clip.starred)}>${t('video.gallery.clearAll')}</button>
           </span>
         </div>
-        <p class="caption control-help gallery-action-help"><span>${t('gallery.downloadAll.title')}</span> <span>${t('gallery.clearAll.title')}</span></p>
+        <p class="caption control-help gallery-action-help"><span id="video-gallery-download-help">${t('gallery.downloadAll.title')}</span> <span id="video-gallery-clear-help">${t('gallery.clearAll.title')}</span></p>
         <div class="strip video-clips" role="group" aria-label=${t('video.gallery.generated')}>
           ${this.pendingRender ? html`
             <div class="video-gallery-item pending">
@@ -2899,7 +2899,7 @@ class VideoStudio extends LitElement {
     }
     const preview = html`<div class="video-preview-pane">
       <video id="video-preview" src=${clip.url} poster=${clip.thumbnailUrl || ''} ?hidden=${clip.stub} controls controlslist="nofullscreen" playsinline preload="metadata"></video>
-      <button type="button" class="video-play-overlay labeled-action" data-action="toggle-video-playback"
+      <button type="button" class="video-play-overlay labeled-action icon-only" data-action="toggle-video-playback"
         aria-label=${t('video.action.play')} ?hidden=${clip.stub}>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="control-label">${t('ui.action.play')}</span>
       </button>

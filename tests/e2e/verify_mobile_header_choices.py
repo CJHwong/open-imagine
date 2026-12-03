@@ -52,9 +52,11 @@ def check_header(page, case, failures):
     workspace = geometry["workspace"]
     if not workspace:
         return
+    # The caption sits beside the icon, on its line.
     record(
         failures,
-        abs(workspace["icon"]["horizontal"] - workspace["caption"]["horizontal"]) <= 1,
+        workspace["caption"]["horizontal"] > workspace["icon"]["horizontal"]
+        and abs(workspace["icon"]["vertical"] - workspace["caption"]["vertical"]) <= 1,
         case + "/workspace-icon-caption",
         workspace,
     )

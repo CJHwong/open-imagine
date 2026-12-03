@@ -298,7 +298,7 @@ function renderStageBar(entry) {
   );
   more.append(moreToggle, moreMenu);
   const download = document.createElement('a');
-  download.className = 'icon-btn labeled-action';
+  download.className = 'icon-btn labeled-action icon-only';
   download.href = entry.src;
   download.download = fileName(entry);
   download.setAttribute('aria-label', t('stage.action.download'));

@@ -338,7 +338,7 @@ class AudioPreview extends LitElement {
       </div>
       <div class="audio-preview-controls">
       <div class="audio-preview-player" role="group" aria-label=${t('audio.preview.playback')} style=${`--player-progress:${cursor}%`}>
-        <button type="button" class="icon-btn labeled-action" aria-label=${this.playing ? t('audio.preview.pause') : t('audio.preview.play')}
+        <button type="button" class="icon-btn labeled-action icon-only" aria-label=${this.playing ? t('audio.preview.pause') : t('audio.preview.play')}
           ?disabled=${!ready} @click=${this.play}>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=${this.playing ? 'M9 6v12M15 6v12' : 'M9 5l11 7-11 7z'}></path></svg>
           <span class="control-label">${t(this.playing ? 'ui.action.pause' : 'ui.action.play')}</span>

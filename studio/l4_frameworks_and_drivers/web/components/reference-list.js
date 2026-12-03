@@ -65,7 +65,7 @@ class ReferenceList extends LitElement {
       <div class="thumbs" id="thumbs">${references.map((reference, index) => html`
         <div class="thumb"><img src=${studioImageDataUrl(reference.b64)} alt=${reference.name}>
           <span class="reference-caption">${reference.name}</span>
-          <button type="button" class="remove labeled-action" aria-label=${t('image.refs.remove', {name: reference.name})}
+          <button type="button" class="remove labeled-action icon-only" aria-label=${t('image.refs.remove', {name: reference.name})}
             @click=${(event) => { event.stopPropagation(); page.remove(index); }}>
             ${icon('x')}<span class="control-label">${t('ui.action.remove')}</span></button></div>`)}
         ${importing ? importBusyTile(importing) : ''}

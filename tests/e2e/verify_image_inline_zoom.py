@@ -343,10 +343,17 @@ def check_minimal_preview(page, case, failures):
             case + "/compare-immediately-before-details",
             "action order",
         )
-    captions = [control.locator(".control-label") for control in actions.locator("button:visible,a:visible").all()]
+
+    # An icon-only action names itself in aria-label. Every other action shows its caption.
+    def named(control):
+        if control.evaluate("button => button.classList.contains('icon-only')"):
+            return bool((control.get_attribute("aria-label") or "").strip())
+        label = control.locator(".control-label")
+        return label.count() == 1 and label.is_visible() and label.inner_text().strip()
+
     record(
         failures,
-        all(label.count() == 1 and label.is_visible() and label.inner_text().strip() for label in captions),
+        all(named(control) for control in actions.locator("button:visible,a:visible").all()),
         case + "/all-main-actions-have-captions",
         actions.inner_text(),
     )

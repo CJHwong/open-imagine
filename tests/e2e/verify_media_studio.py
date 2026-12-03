@@ -2053,12 +2053,10 @@ with sync_playwright() as playwright:
           const strip = document.querySelector('#video-gallery .video-clips').getBoundingClientRect();
           const guidance = document.querySelector('#video-gallery .gallery-action-help');
           const help = guidance.getBoundingClientRect();
-          const margins = getComputedStyle(guidance);
           return {galleryWidth: gallery.width, galleryHeight: gallery.height,
             cardWidth: card.width, thumbnailHeight: thumbnail.height, stripHeight: strip.height,
             stripInside: strip.left >= gallery.left && strip.right <= gallery.right,
-            guidanceHeight: help.height,
-            guidanceOuterHeight: help.height + parseFloat(margins.marginTop) + parseFloat(margins.marginBottom)};
+            guidanceHeight: help.height};
         }"""
     )
     output_actions = page.evaluate(
@@ -2079,9 +2077,9 @@ with sync_playwright() as playwright:
         and gallery_geometry["thumbnailHeight"] <= 65
         and gallery_geometry["stripHeight"] <= 128
         and gallery_geometry["stripInside"]
-        and gallery_geometry["guidanceHeight"] > 0
-        and 0 < gallery_geometry["guidanceOuterHeight"] <= 48
-        and gallery_geometry["galleryHeight"] - gallery_geometry["guidanceOuterHeight"] <= 162
+        # The note is read through aria-describedby and takes no room on screen.
+        and gallery_geometry["guidanceHeight"] <= 1
+        and gallery_geometry["galleryHeight"] <= 162
         and page.locator("#video-gallery .video-clips.strip").count() == 1
         and page.locator("#video-gallery .video-clip.frame").count() == 2
         and page.locator("#video-gallery .video-clip-remove").count() == 0,

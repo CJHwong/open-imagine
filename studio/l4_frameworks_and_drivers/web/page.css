@@ -897,7 +897,7 @@
   .video-reference-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
   .video-reference-caption { flex: 1; min-width: 0; margin: 0; color: var(--text-2);
     font-size: 11px; overflow-wrap: anywhere; }
-  .video-reference-remove { position: static; min-width: 44px; min-height: 44px;
+  .video-reference-remove { position: relative; min-width: 44px; min-height: 44px;
     padding: 4px 6px; display: flex; align-items: center; justify-content: center; border-radius: 7px;
     border: 1px solid var(--line-strong); background: var(--chrome); color: var(--text-2); cursor: pointer;
     flex: none; }
@@ -921,7 +921,7 @@
   .music-reference-play:hover { border-color: var(--accent); color: #fff; }
   .music-reference-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .video-audio-name { min-width: 0; color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; }
-  .video-audio-remove { position: static; min-width: 44px; min-height: 44px;
+  .video-audio-remove { position: relative; min-width: 44px; min-height: 44px;
     padding: 4px 6px; display: flex; align-items: center; justify-content: center; border-radius: 7px;
     border: 1px solid var(--line-strong); background: var(--chrome); color: var(--text-2); cursor: pointer; }
   .video-audio-remove .icon { width: 11px; height: 11px; }
@@ -942,7 +942,6 @@
   .video-kind-switch .icon { width: 14px; height: 14px; }
   .video-kind-switch:hover { border-color: var(--accent); color: var(--text); }
   .video-kind-switch[aria-disabled=true] { opacity: .5; }
-  .video-picture .video-kind-switch { max-width: 72px; text-align: center; }
   .video-reference-head .video-kind-switch { min-height: 32px; flex-direction: row; }
   .video-audio-remove:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
   .video-reference-options .caption { display: block; margin-top: 2px; font-size: 10px; }
@@ -1108,7 +1107,7 @@
   .thumb img { width: 100%; height: 72px; object-fit: cover; display: block;
     border: 3px solid var(--film); border-radius: 1px; }
   .reference-caption { color: var(--text-2); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
-  .thumb .remove { position: static; width: 100%; min-height: 44px; padding: 6px;
+  .thumb .remove { position: relative; width: 100%; min-height: 44px; padding: 6px;
     display: flex; align-items: center; justify-content: center; border-radius: 7px;
     border: 1px solid var(--line-strong); background: var(--chrome); color: var(--text-2); cursor: pointer; }
   .thumb .remove .icon { width: 11px; height: 11px; }
@@ -1999,44 +1998,68 @@
     color: var(--text-2); border-style: dashed; cursor: help; }
   .menu-help { margin: 8px 12px 12px; }
   .menu .item-note { color: var(--text-2); }
-  .gallery-action-help { margin: 4px 0 8px; font-size: 11px; }
-  .labeled-action { display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 3px; min-width: 44px; min-height: 44px; }
-  .control-label { display: block; max-width: 76px; font: 11px/1.2 var(--sans);
-    text-align: center; white-space: normal; }
-  .icon-btn.labeled-action { width: auto; height: auto; min-height: 48px; padding: 4px 6px; }
+  /* The gallery buttons say what they do. Their longer note is read to a screen reader through
+     aria-describedby, and is not drawn. */
+  .gallery-action-help { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  /* A control names itself in words beside its icon. An action everyone reads from its icon, or
+     one repeated on every item, shows the icon alone: its name stays in aria-label, and hover or
+     keyboard focus shows that name as a tip. Every target keeps 44 px. */
+  .labeled-action { display: inline-flex; flex-direction: row; align-items: center;
+    justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; }
+  .control-label { display: block; font: 12px/1.2 var(--sans); white-space: nowrap; }
+  .icon-btn.labeled-action { width: auto; height: auto; min-height: 44px; padding: 4px 10px; }
+  .labeled-action.icon-only { position: relative; gap: 0; padding: 0; min-width: 44px; }
+  .labeled-action.icon-only .control-label { display: none; }
+  .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { content: attr(aria-label); position: absolute; z-index: 30;
+    bottom: calc(100% + 6px); right: 0; width: max-content; max-width: 220px;
+    padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--chrome);
+    font: 12px/1.3 var(--sans); white-space: normal; text-align: center; pointer-events: none;
+    opacity: 0; visibility: hidden; transition: opacity .12s; }
+  .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true]):focus-visible::after { opacity: 1; visibility: visible; }
+  /* Most of these sit at the end of a row, so the tip opens toward the row. A play control sits
+     at the start or the middle, so its tip opens the other way. A row inside a scrolled list or a
+     sheet has no room above its first item, so its tip opens to the side, or below. */
+  .video-play-overlay.labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { right: auto; left: 0; }
+  :is(.video-audio-remove, .video-reference-remove, .thumb .remove).labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after {
+    right: calc(100% + 6px); bottom: auto; top: 50%; transform: translateY(-50%); }
+  .video-audio-badge.labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after {
+    right: auto; left: calc(100% + 6px); bottom: auto; top: 50%; transform: translateY(-50%); }
+  .sheet .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { bottom: auto; top: calc(100% + 6px); }
+  @media (hover: hover) {
+    .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true]):hover::after { opacity: 1; visibility: visible; transition-delay: .35s; }
+  }
   .stage-bar .actions { align-items: stretch; max-width: none; }
-  .stage-bar :is(.btn, .icon-btn).labeled-action { width: auto; min-height: 48px; padding: 4px 6px; flex: none; }
+  .stage-bar :is(.btn, .icon-btn).labeled-action { width: auto; min-height: 44px; padding: 4px 10px; flex: none; }
   .stage-bar .labeled-action .icon { width: 16px; height: 16px; }
   .stage-bar .preview-actions { align-items: stretch; justify-content: flex-end; flex-wrap: nowrap; gap: 4px;
     flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; }
-  .stage-bar .preview-actions > .menu-anchor { display: flex; flex: 0 1 56px; min-width: 44px; }
-  .stage-bar .preview-actions :is(.btn, .icon-btn).labeled-action { display: inline-grid;
-    grid-template-rows: 20px minmax(14px, 1fr); align-items: center; justify-items: center; gap: 4px;
-    flex: 0 1 56px; width: 56px; min-width: 44px; height: auto; min-height: 56px; padding: 4px 0; }
-  .stage-bar .preview-actions > .menu-anchor > .labeled-action { flex: 1 1 auto; width: 100%; }
+  .stage-bar .preview-actions > .menu-anchor { display: flex; flex: none; }
+  .stage-bar .preview-actions :is(.btn, .icon-btn).labeled-action { flex: none; height: auto; min-height: 44px; }
   .stage-bar .preview-actions .labeled-action .icon { width: 18px; height: 18px; }
-  .stage-bar .preview-actions .control-label { align-self: start; width: 100%; max-width: none; overflow-wrap: anywhere; }
   .stage-bar .preview-actions .rule { flex: 0 0 1px; align-self: center; height: 28px; }
-  .stage-bar .preview-actions .preview-details-toggle { display: inline-grid; }
+  .stage-bar .preview-actions .preview-details-toggle { display: inline-flex; }
+  /* The one-column layout has no room for five labels beside their icons, so the preview's
+     labelled actions put the caption under the icon there, the way a phone toolbar does. */
+  @media (max-width: 900px) {
+    .stage-bar :is(.btn, .icon-btn).labeled-action:not(.icon-only) { flex-direction: column; gap: 3px; padding: 4px 6px; }
+    .stage-bar .labeled-action .control-label { font-size: 11px; }
+  }
   @media (max-width: 900px) {
     .stage-bar .preview-actions { flex: 1 1 100%; }
     .stage-bar .preview-actions .labeled-action.preview-secondary-action { display: none; }
   }
   .stage-bar > .control-help { flex-basis: 100%; margin-top: 0; }
-  .topbar .icon-btn.labeled-action { width: 44px; height: 44px; min-height: 44px; padding: 3px 0; }
+  .topbar .icon-btn.labeled-action { width: auto; height: 44px; min-height: 44px; padding: 0 10px; }
   #workspace-toggle.labeled-action { position: relative; width: max-content; height: auto;
-    min-width: 52px; min-height: 44px; padding: 3px 14px; }
+    min-width: 52px; min-height: 44px; padding: 3px 22px 3px 10px; }
   .workspace-symbols { display: contents; }
   #workspace-toggle .workspace-caret { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
   .topbar .control-label { font-size: 11px; line-height: 1.1; }
   .count-value { display: flex; align-items: center; justify-content: center; gap: 3px; }
   .region-tools { flex-wrap: wrap; }
-  .region-tools .labeled-action { max-width: 100px; }
   .region-tool-note { flex-basis: 100%; margin: 0; color: var(--text-2); text-align: right; font-size: 11px; }
-  .thumb .remove.labeled-action { flex-direction: row; }
-  .thumb .remove .control-label { font-size: 11px; }
-  .music-title-button.labeled-action { flex-direction: row; gap: 8px; }
+  .music-title-button.labeled-action { gap: 8px; }
   .music-title-button .control-label { flex: none; color: var(--text-2); }
   .music-player { container-type: inline-size; container-name: music-player; }
   .music-transport { display: grid; grid-template-columns: minmax(0, 1fr) 44px 52px 44px minmax(0, 1fr);
@@ -2045,7 +2068,7 @@
   .music-transport .music-seek-back { grid-column: 2; }
   .music-transport .music-play { grid-column: 3; width: 52px; height: 52px; border-radius: 50%; }
   .music-transport .music-seek-forward { grid-column: 4; }
-  .music-transport .music-lyrics-toggle.labeled-action { position: static; transform: none; grid-column: 5;
+  .music-transport .music-lyrics-toggle.labeled-action { position: static; flex-direction: column; gap: 3px; transform: none; grid-column: 5;
     justify-self: end; width: 64px; height: auto; min-height: 52px; padding: 5px 3px; }
   @container music-player (max-width: 360px) {
     .music-transport .music-lyrics-toggle.labeled-action { grid-column: 1 / -1; grid-row: 2; }
