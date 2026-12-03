@@ -1009,7 +1009,7 @@ with sync_playwright() as playwright:
         and video_modes["radios"] == 2
         and video_modes["height"] == image_mode_layout["selectorHeight"]
         and video_modes["sameStylesAsImage"]
-        and page.locator("#video-reference-tray[aria-label='Image references']").count() == 1
+        and page.locator("#video-reference-tray[aria-label='Keyframes']").count() == 1
         and page.locator("#video-reference-rail").count() == 1,
         json.dumps(video_modes),
     )

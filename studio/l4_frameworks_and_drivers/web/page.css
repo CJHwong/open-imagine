@@ -932,7 +932,18 @@
     background: var(--chrome); color: var(--text); font: 11px var(--mono); cursor: pointer; }
   .video-picture-label:hover { border-color: var(--accent); }
   #video-picture-tray > .caption { margin: 0; }
-  #video-add-pictures[aria-disabled=true] { opacity: .5; }
+  /* A picture row holds a switch to the timeline beside its Remove. */
+  .video-picture { grid-template-columns: 60px minmax(0, 1fr) auto auto; gap: 6px; }
+  .video-picture :is(.video-kind-switch, .video-audio-remove) { padding-inline: 4px; }
+  /* The switch keeps the image, so it has the remove button's shape and none of its warning. */
+  .video-kind-switch { min-width: 44px; min-height: 44px; padding: 4px 6px; display: flex; align-items: center;
+    justify-content: center; gap: 4px; border-radius: 7px; border: 1px solid var(--line-strong);
+    background: var(--chrome); color: var(--text-2); cursor: pointer; }
+  .video-kind-switch .icon { width: 14px; height: 14px; }
+  .video-kind-switch:hover { border-color: var(--accent); color: var(--text); }
+  .video-kind-switch[aria-disabled=true] { opacity: .5; }
+  .video-picture .video-kind-switch { max-width: 72px; text-align: center; }
+  .video-reference-head .video-kind-switch { min-height: 32px; flex-direction: row; }
   .video-audio-remove:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
   .video-reference-options .caption { display: block; margin-top: 2px; font-size: 10px; }
   .video-duration-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 3px; padding: 2px;

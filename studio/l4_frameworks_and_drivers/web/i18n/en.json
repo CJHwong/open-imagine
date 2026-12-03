@@ -1086,8 +1086,6 @@
   "page.video.addMediaHint": "Choose an image or audio file.",
   "page.video.addMediaTitle": "Add an image reference or a source clip",
   "page.video.addMediaZone": "Add image references or source clips",
-  "page.video.addPicture": "Add a picture",
-  "page.video.addPictureShort": "Picture",
   "page.video.addRefOrAudio": "Add an image reference or audio",
   "page.video.addRefsOrAudio": "Add image references or audio",
   "page.video.audio": "Audio",
@@ -1112,7 +1110,6 @@
     "one": "{count} frame",
     "other": "{count} frames"
   },
-  "page.video.imageReferences": "Image references",
   "page.video.keyframes": "Keyframes",
   "page.video.lookImage": "Style image",
   "page.video.loraHeld": "Remove the audio track to use add-ons. This model cannot use them on a clip that follows audio.",
@@ -1372,6 +1369,7 @@
   "video.output.sourceClip": "Source clip",
   "video.output.took": "Took {time}",
   "video.output.useFrameInImage": "Use current frame in Image",
+  "video.picture.allToKeyframes": "All to keyframes",
   "video.picture.blocked": "This model takes keyframes or pictures, not both. Remove the keyframes to add a picture.",
   "video.picture.count": {
     "one": "{count} picture",
@@ -1386,6 +1384,8 @@
   },
   "video.picture.none": "This model takes no pictures. Add the image as a keyframe.",
   "video.picture.remove": "Remove picture {name}",
+  "video.picture.toKeyframe": "Keyframe",
+  "video.picture.toKeyframeLabel": "Use {name} as a keyframe",
   "video.progress.denoising": "Generating, step {step}",
   "video.progress.denoisingOf": "Generating, step {step} of {total}",
   "video.progress.elapsed": "{elapsed} elapsed",
@@ -1397,6 +1397,7 @@
   "video.reference.add": "Add reference",
   "video.reference.addFrame": "Add this frame as a reference",
   "video.reference.addTitle": "Add this frame as an image reference",
+  "video.reference.allToPictures": "All to pictures",
   "video.reference.caption": "{name} at {time} s, frame {frame}",
   "video.reference.count": {
     "one": "{count} image",
@@ -1416,6 +1417,8 @@
   "video.reference.seconds": "{time} s",
   "video.reference.selectAt": "Select reference {name} at {time} s",
   "video.reference.taken": "Frame {frame} ({time} s) already has a reference image.",
+  "video.reference.toPicture": "To picture",
+  "video.reference.toPictureLabel": "Use {name} as a picture",
   "video.sheet.prompt": "Prompt",
   "video.sheet.title": "Full prompt",
   "video.source.count": {

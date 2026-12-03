@@ -70,6 +70,7 @@
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17.5l-5.4 2.9 1-6.1L3.2 10l6.1-.9z"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M5 8h13l-3.5-3.5M19 16H6l3.5 3.5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
@@ -411,8 +412,6 @@
               <div class="video-source-actions">
                 <button class="pill" type="button" data-action="add-media"
                   aria-label="Add media" data-i18n-attr='{"aria-label":"page.video.addMedia"}'><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="page.video.addMedia">Add media</span></button>
-                <button class="pill" type="button" id="video-add-pictures" data-action="add-pictures" hidden
-                  aria-label="Add a picture" data-i18n-attr='{"aria-label":"page.video.addPicture"}'><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="page.video.addPictureShort">Picture</span></button>
               </div>
             </div>
             <!-- One door for both kinds. A drop, a paste and the chooser all hand their files to
@@ -445,10 +444,10 @@
               </div>
               <div class="video-audios" id="video-audios"></div>
             </section>
-            <section class="video-reference-tray" id="video-reference-tray" aria-label="Image references"
-              data-i18n-attr='{"aria-label":"page.video.imageReferences"}' hidden>
+            <section class="video-reference-tray" id="video-reference-tray" aria-label="Keyframes"
+              data-i18n-attr='{"aria-label":"page.video.keyframes"}' hidden>
               <div class="video-reference-head">
-                <div><strong data-i18n="page.video.imageReferences">Image references</strong><span id="video-reference-count">0 images</span></div>
+                <div><strong data-i18n="page.video.keyframes">Keyframes</strong><span id="video-reference-count">0 images</span></div>
               </div>
               <div class="video-references" id="video-references"></div>
             </section>
@@ -462,7 +461,6 @@
               <p class="caption" data-i18n="page.video.referencesHint">Tap a label to put it in the prompt.</p>
               <div class="video-audios" id="video-pictures"></div>
             </section>
-            <input id="video-picture-upload" type="file" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.heic,.heif">
             <input id="video-media-upload" type="file" multiple hidden
               accept=".png,.jpg,.jpeg,.webp,.gif,.heic,.heif,.wav,.mp3,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff">
           </section>
@@ -1223,7 +1221,12 @@
     const epoch = videoStudio.captureInputEpoch();
     if (!videoStudio.canCommitInput(epoch)) throw new Error(t('page.error.videoBusy'));
     chooseVideoMode('generate');
-    if (!videoStudio.addAudioFile(new File([selection.blob], selection.name, {type: 'audio/wav'}), epoch)) {
+    const take = new File([selection.blob], selection.name, {type: 'audio/wav'});
+    // The reason is read before the add. A refused add would also raise the Video form's own
+    // toast, and the person would read one refusal twice.
+    const refused = videoStudio.audioBlock(take);
+    if (refused) throw new Error(refused);
+    if (!videoStudio.addAudioFile(take, epoch)) {
       throw new Error(t('page.error.audioNotAdded'));
     }
     voiceStudio.pausePlayback();
@@ -1363,9 +1366,11 @@
     // Edit offers video files only, one per pick, and the component refuses an image that
     // arrives anyway. Generate keeps both kinds.
     document.getElementById('video-reference-tray').hidden = mode.max_references === 0;
-    // Beside a References tray the rail is named for what it holds, so the two zones read apart.
-    document.querySelector('#video-reference-tray strong').textContent = mode.min_references ? t('page.video.lookImage')
-      : mode.max_pictures ? t('page.video.keyframes') : t('page.video.imageReferences');
+    // The rail holds keyframes, each on its frame. A mode that needs one look image says so.
+    const railName = mode.min_references ? t('page.video.lookImage') : t('page.video.keyframes');
+    const rail = document.getElementById('video-reference-tray');
+    rail.querySelector('strong').textContent = railName;
+    rail.setAttribute('aria-label', railName);
     // The Look rows are the mode's: Generate carries them, and an edit's prompt is the
     // effect's own words, so the section has no rows there and stays away.
     document.getElementById('video-look').hidden = !(mode.looks && mode.looks.length);
@@ -1438,6 +1443,12 @@
     // The adapter and the words it seeded both stay. A switch to a mode that offers no
     // adapters simply shows none of the control, and the pick is there again on the way back,
     // so a person choosing between Generate and Edit keeps the shot they set up.
+    syncVideoMode();
+  }
+
+  function clearVideoAdapter() {
+    videoAdapter = '';
+    videoAdapterSeed = '';
     syncVideoMode();
   }
 
@@ -2376,6 +2387,10 @@
       setVideoPrompt('');
       videoStudio.clearImageReferences();
       videoStudio.clearAudio();
+      // A finished edit keeps its clip for the next effect, but not the effect: the next run on
+      // that clip is a new choice. A failed or stopped run keeps it, to try again. A Generate
+      // run leaves a pick made in Edit alone.
+      if (editing) clearVideoAdapter();
       // The emptied form is saved now. A later poll sees the run end too, and without a newer
       // draft it would apply the submitted one again and move the selection off this clip.
       if (drafts) drafts.changedNow('video');
