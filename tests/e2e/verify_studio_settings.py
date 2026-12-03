@@ -95,25 +95,33 @@ def main():
             expect(toggle).to_be_enabled()
             expect(toggle).to_have_attribute("aria-checked", "true")
             payload = {"kind": "image", "backend": "qwen_image_2_1", "prompt": "a pear", "steps": 1, "seed": 7}
-            denied = context.request.post(url + "/api/v1/operations", data=payload)
-            assert denied.status == 503 and "Settings > Generation" in denied.json()["error"]
-            print("PASS strict default blocks an unmeasured operation with actionable guidance")
+            unchecked = context.request.post(url + "/api/v1/operations", data=payload)
+            assert unchecked.status == 202 and unchecked.json()["memory_check"] == "unmeasured", unchecked.text()
+            print("PASS strict default runs an unmeasured operation and marks it unchecked")
+            status_url = url + unchecked.json()["status_url"]
+            for _ in range(200):
+                if context.request.get(status_url).json()["status"] not in ("running", "stopping"):
+                    break
+                time.sleep(0.05)
             page.keyboard.press("Escape")
+            # The page's own run carries the studio's answer into its Details.
             page.fill("#prompt", "a pear")
-            with page.expect_response(
-                lambda response: response.url.endswith("/generate") and response.request.method == "POST"
-            ) as blocked:
-                page.click("#go")
-            assert blocked.value.status == 200
-            assert "Memory use has not been measured" in blocked.value.text()
-            expect(page.get_by_text("Memory use has not been measured", exact=False)).to_be_visible()
+            page.click("#go")
+            page.wait_for_selector("#shared-operation-details", state="visible", timeout=20000)
+            page.click("#shared-operation-details")
+            page.wait_for_selector("#run-sheet", timeout=8000)
+            sheet = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('#run-sheet dt')]
+              .map(term => [term.textContent, term.nextElementSibling.textContent]))""")
+            assert "unchecked" in sheet.get("Memory", ""), sheet
+            print("PASS the page's Details say an unmeasured run went unchecked")
+            page.keyboard.press("Escape")
+            page.wait_for_function("!document.body.classList.contains('busy')", timeout=60000)
             open_settings(page, "generation")
-            print("PASS the page run reports the same actionable policy rejection")
             toggle.click()
             expect(toggle).to_have_attribute("aria-checked", "false")
             assert context.request.get(url + "/api/v1/settings").json()["require_memory_estimate"] is False
             allowed = context.request.post(url + "/api/v1/operations", data=payload)
-            assert allowed.status == 202, allowed.text()
+            assert allowed.status == 202 and "memory_check" not in allowed.json(), allowed.text()
             print("PASS the real UI toggle changes API admission for another caller")
             # A second page reads the server policy rather than a browser-local preference.
             second = context.new_page()

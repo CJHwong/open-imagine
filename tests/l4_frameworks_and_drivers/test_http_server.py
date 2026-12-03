@@ -2030,10 +2030,11 @@ def test_app_policy_changes_admission_without_a_restart(tmp_path):
     try:
         payload = {"kind": "image", "prompt": "a pear", "seed": 12}
         status, _, body = post_json(server, "/api/v1/operations", payload)
-        assert status == 503 and "Settings > Generation" in json.loads(body)["error"]
-        assert studio.operations.recent() == []
+        assert status == 202 and json.loads(body)["memory_check"] == "unmeasured"
+        wait_for(server, json.loads(body)["id"], {})
         assert post_json(server, "/api/v1/settings", {"require_memory_estimate": False})[0] == 200
-        assert post_json(server, "/api/v1/operations", payload)[0] == 202
+        status, _, body = post_json(server, "/api/v1/operations", payload)
+        assert status == 202 and "memory_check" not in json.loads(body)
         assert JsonStudioSettingsGateway(tmp_path / "settings.json").require_memory_estimate() is False
     finally:
         server.shutdown()

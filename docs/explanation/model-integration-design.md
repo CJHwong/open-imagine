@@ -133,9 +133,9 @@ continue to delegate private result storage to the encrypted result adapter.
 Replace the independent estimator registry with a generic catalog-backed
 `MemoryEstimateGateway`. Each provider binds its estimator to its own resolved
 settings, including precision and quantization. Calibration conditions remain
-explicit; an unmeasured setup still returns unavailable rather than an invented
-peak. The app setting defaults to off and skips all memory admission checks.
-When enabled, admission requires measured estimates and enough available memory.
+explicit; an unmeasured setup has no estimate rather than an invented peak, so it
+runs unchecked and its operation says so. The app setting defaults to off and skips
+all memory admission checks. When enabled, a measured setup must fit the available memory.
 Preserve batch result-memory accounting.
 
 ### LoRA configuration

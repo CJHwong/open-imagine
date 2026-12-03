@@ -45,6 +45,18 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
                 return 0.0
             return self._footprints.get(backend_id, 0.0)
 
+    def reclaimable_gib(self, backend_id: str) -> float:
+        """What a claim of this model would free, from the claim's own plan, with the state
+        put back. A freed model with no measured footprint counts as 0, because its size is
+        not known."""
+        with self._lock:
+            resident, owned = list(self._resident), self._owned_id
+            try:
+                freed, _ = self._plan_claim(backend_id)
+            finally:
+                self._resident, self._owned_id = resident, owned
+            return sum(self._footprints.get(name, 0.0) for name in freed)
+
     def select(self, backend_id: str) -> None:
         with self._lock:
             self._check(backend_id)

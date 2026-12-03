@@ -65,8 +65,9 @@ to one Studio instance, including LTX's enhancer and its rewrite cache.
 host memory probe. `CatalogMemoryEstimateGateway` handles calibrated host limits,
 estimator lookup and retained batch outputs. Each model owns its measured formula
 and binds its own settings to it; there is no second concrete estimator registry or
-model-specific argument in application assembly. The app policy defaults to off. When enabled, admission requires measured estimates
-and checks available memory. When disabled, admission skips all memory probes and estimates.
+model-specific argument in application assembly. The app policy defaults to off. When enabled, admission checks a measured setup
+against available memory, counting a loaded model that the claim frees as free, and lets an
+unmeasured setup run with `memory_check: "unmeasured"` on its operation. When disabled, admission skips all memory probes and estimates.
 
 ## Model gateway ownership
 

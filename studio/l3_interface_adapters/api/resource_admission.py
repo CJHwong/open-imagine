@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 
-from studio.l1_entities.errors import InsufficientMemory, ResourceEstimateUnavailable
+from studio.l1_entities.errors import InsufficientMemory
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
 from studio.l2_use_cases.boundaries.studio_settings_gateway import StudioSettingsGateway
 
@@ -17,22 +17,30 @@ class ResourceAdmission:
         estimates: MemoryEstimateGateway,
         settings: StudioSettingsGateway,
         resident_gib: Callable[[str], float] | None = None,
+        reclaimable_gib: Callable[[str], float] | None = None,
     ):
         self._memory_headroom = memory_headroom
         self._estimates = estimates
         self._settings = settings
         self._resident_gib = resident_gib
+        self._reclaimable_gib = reclaimable_gib
 
     def __call__(self, payload: Mapping[str, object]) -> None:
         self.check(payload)
 
     def check(self, payload: Mapping[str, object]) -> None:
+        """Refuse a run whose measured peak does not fit in the memory free now.
+
+        A setup with no measurement runs unchecked: `coverage` names it, so the run says so.
+        In a batch, the measured items still decide, because an unmeasured item must not
+        hide a measured item's need.
+        """
         if not self._settings.require_memory_estimate():
             return
         total_bytes, available_bytes = self._memory_headroom()
-        estimate_gib = self._estimate(payload, total_bytes)
+        estimate_gib = self._estimates.estimate(payload, total_bytes / GIB)
         if estimate_gib is None:
-            raise self._unavailable()
+            return
         available_gib = available_bytes / GIB
         needed_gib = self._needed(estimate_gib, payload)
         required_gib = needed_gib + OS_RESERVE_GIB
@@ -44,43 +52,36 @@ class ResourceAdmission:
                 "For images or video, try a smaller output or fewer references."
             )
 
-    def require(self, payload: Mapping[str, object]) -> None:
-        """Refuse a request whose setup has never been measured, before it is queued.
+    def coverage(self, payload: Mapping[str, object]) -> str | None:
+        """Whether the memory check covers this request: `measured`, `unmeasured`, or None
+        when the check is off.
 
-        The headroom comparison waits for the run, because free memory changes while a
-        request waits. Whether a measurement exists at all does not change.
+        It is decided when the request arrives, because whether a measurement exists does
+        not change while a request waits; the free memory does, so the comparison waits.
         """
         if not self._settings.require_memory_estimate():
-            return
+            return None
         total_bytes, _ = self._memory_headroom()
-        if self._estimate(payload, total_bytes) is None:
-            raise self._unavailable()
+        return "unmeasured" if self._unmeasured(payload, total_bytes) else "measured"
 
     def _needed(self, estimate_gib: float, payload: Mapping[str, object]) -> float:
-        """The run's peak, less the model that is loaded already.
+        """The run's peak, less the model that is loaded already and the models it frees.
 
         Free memory leaves out a loaded model, and the measured peak counts it again,
         so charging the whole peak would ask for the model twice. The subtraction
         charges only what the run allocates on top of the weights it already holds.
+        Another loaded model that the run's claim frees before the load is free memory
+        for this run, so a switch between two large models is not refused for the
+        model it is about to unload.
         """
-        if self._resident_gib is None:
-            return estimate_gib
-        backend = payload.get("backend")
-        return max(0.0, estimate_gib - self._resident_gib(str(backend or "")))
+        backend = str(payload.get("backend") or "")
+        credit = self._resident_gib(backend) if self._resident_gib is not None else 0.0
+        credit += self._reclaimable_gib(backend) if self._reclaimable_gib is not None else 0.0
+        return max(0.0, estimate_gib - credit)
 
-    def _estimate(self, payload: Mapping[str, object], total_bytes: int) -> float | None:
-        estimate_gib = self._estimates.estimate(payload, total_bytes / GIB)
+    def _unmeasured(self, payload: Mapping[str, object], total_bytes: int) -> bool:
         items = payload.get("items")
-        if isinstance(items, list):
-            shared = {key: value for key, value in payload.items() if key != "items"}
-            if any(self._estimates.estimate({**shared, **item}, total_bytes / GIB) is None for item in items):
-                estimate_gib = None
-        return estimate_gib
-
-    @staticmethod
-    def _unavailable() -> ResourceEstimateUnavailable:
-        return ResourceEstimateUnavailable(
-            "Memory use has not been measured for this model and setup, so Studio cannot check whether it fits. "
-            "To run it anyway, open Settings > Generation and turn off 'Check memory before generation', "
-            "then retry. Turning this off skips all memory admission checks for all workspaces and API callers."
-        )
+        if not isinstance(items, list):
+            return self._estimates.estimate(payload, total_bytes / GIB) is None
+        shared = {key: value for key, value in payload.items() if key != "items"}
+        return any(self._estimates.estimate({**shared, **item}, total_bytes / GIB) is None for item in items)

@@ -510,6 +510,7 @@ export function openRunDetails() {
     model: shared?.model || page.edgeName,
     mode: shared?.mode || page.currentMode().id,
     request: request,
+    memoryCheck: shared?.memory_check,
     live: function () {
       const state = page.progressState() || {};
       const waiting = Number(state.queuePosition) || 0;

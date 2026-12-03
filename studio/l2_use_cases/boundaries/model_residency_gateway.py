@@ -19,6 +19,14 @@ class ModelResidencyGateway(ABC):
         keeps no model loaded reports 0.
         """
 
+    def reclaimable_gib(self, backend_id: str) -> float:
+        """The memory of the other loaded models that a claim of this one would free.
+
+        Admission counts it as free, because the claim frees those models before this one
+        loads. A gateway that keeps no other model loaded reports 0.
+        """
+        return 0.0
+
     @abstractmethod
     def select(self, backend_id: str) -> None:
         """Record the model that the next run will use. Load nothing; free the old model

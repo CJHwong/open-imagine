@@ -1492,6 +1492,7 @@ class VoiceStudio extends LitElement {
       model: operation?.model || this.capabilities?.name,
       mode: operation?.mode || this.mode,
       request: request,
+      memoryCheck: operation?.memory_check,
       live: () => {
         const progress = operation?.progress || {};
         const started = Number(operation?.started_at) || 0;
