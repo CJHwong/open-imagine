@@ -57,6 +57,7 @@
 <link rel="stylesheet" href="/page/lib/gallery-browser.css">
 </head>
 <body>
+<a class="skip-link" id="skip-to-controls" href="#controls-panel" data-i18n="a11y.skipToControls">Skip to the controls</a>
 <svg width="0" height="0" style="position: absolute" aria-hidden="true">
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></symbol>
   <symbol id="i-brush" viewBox="0 0 24 24"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
@@ -90,12 +91,13 @@
 </svg>
 
 <div class="app">
-  <div class="work">
+  <main class="work" id="main">
     <header class="topbar">
       <div class="workspace-picker menu-anchor">
-        <button type="button" id="workspace-toggle" class="icon-btn labeled-action" aria-label="Workspace"
-          aria-haspopup="menu" aria-expanded="false" aria-controls="workspace-menu"
-          data-i18n-attr='{"aria-label":"nav.workspace"}'>
+        <button type="button" id="workspace-toggle" class="icon-btn labeled-action"
+          aria-labelledby="workspace-caption workspace-toggle-kind"
+          aria-haspopup="menu" aria-expanded="false" aria-controls="workspace-menu">
+          <span id="workspace-toggle-kind" hidden data-i18n="nav.workspace">Workspace</span>
           <span class="workspace-symbols"><svg class="icon workspace-icon" aria-hidden="true"><use href="#i-image"/></svg>
           <svg class="icon workspace-caret" aria-hidden="true"><use href="#i-caret"/></svg></span>
           <span class="control-label" id="workspace-caption" data-i18n="tab.image">Image</span>
@@ -114,7 +116,7 @@
           <div class="menu" id="backend-menu" role="menu" hidden></div>
         </div>
       </div>
-      <nav class="workspace-tabs" id="workspace-tabs" role="group" aria-label="Workspace"
+      <nav class="workspace-tabs" id="workspace-tabs" aria-label="Workspace"
         data-i18n-attr='{"aria-label":"nav.workspace"}'>
         <button type="button" id="media-image-mode" aria-pressed="true" data-i18n="tab.image">Image</button>
         <button type="button" id="media-video-mode" aria-pressed="false" data-i18n="tab.video">Video</button>
@@ -124,9 +126,7 @@
       <div class="readout">
         <button type="button" id="controls-toggle" class="icon-btn labeled-action" aria-pressed="true"
           aria-label="Controls" data-i18n-attr='{"aria-label":"pane.controls"}'><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg><span class="control-label" data-i18n="pane.controls">Controls</span></button>
-        <button type="button" id="guide-toggle" class="icon-btn labeled-action" aria-expanded="false"
-          aria-label="How to use this studio"
-          data-i18n-attr='{"aria-label":"guide.toggle"}'><svg class="icon"><use href="#i-info"/></svg><span class="control-label" data-i18n="ui.action.help">Help</span></button>
+        <button type="button" id="guide-toggle" class="icon-btn labeled-action" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span class="control-label" data-i18n="ui.action.help">Help</span></button>
         <div class="menu-anchor">
         <button type="button" id="theme-toggle" class="icon-btn labeled-action" aria-haspopup="dialog" aria-expanded="false"
           aria-controls="settings-dialog" aria-label="Settings"
@@ -135,7 +135,7 @@
         </div>
       </div>
     </header>
-    <nav class="pane-switch" id="pane-switch" role="group" aria-label="View"
+    <nav class="pane-switch" id="pane-switch" aria-label="View"
       data-i18n-attr='{"aria-label":"pane.label"}'>
       <button type="button" data-pane="preview" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span data-i18n="pane.preview">Preview</span></button>
       <button type="button" data-pane="gallery" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-layout"/></svg><span data-i18n="pane.gallery">Gallery</span></button>
@@ -199,9 +199,9 @@
          not in the image stage: that stage is hidden in the Video workspace, which hid every
          message raised there. -->
     <toast-host class="toasts" id="toasts" role="status" aria-live="polite" popover="manual"></toast-host>
-  </div>
+  </main>
 
-  <aside>
+  <aside id="controls-panel" tabindex="-1">
     <form id="form" class="mode-generate" data-media-mode="image" hx-post="/generate" hx-target="#incoming" hx-swap="beforeend">
       <p id="panel-notice" class="control-help form-notice" role="status" hidden></p>
       <input type="hidden" name="backend" value="__BACKEND__">
@@ -261,8 +261,7 @@
           <!-- The zone is the page's: it opens the chooser for a click, a key and
                a drop. What it holds is components/reference-list.js, which draws
                the three parts from the store. -->
-          <div class="refs" id="refs" tabindex="0" role="button" aria-label="Add reference images"
-            data-i18n-attr='{"aria-label":"page.reference.add"}'>
+          <div class="refs" id="refs">
             <reference-list></reference-list>
           </div>
           <input id="reference" type="file" accept="image/*,.heic,.heif" hidden>
@@ -429,8 +428,7 @@
                  kind is coming. The zone takes the click and the key the way the image form's
                  zone does; the panel around it takes the drop. -->
             <div class="video-media-empty" id="video-media-empty" data-action="add-media"
-              tabindex="0" role="button" aria-label="Add image references or source clips"
-              data-i18n-attr='{"aria-label":"page.video.addMediaZone"}'>
+              tabindex="0" role="button">
               <svg class="icon" aria-hidden="true"><use href="#i-image"/></svg>
               <div>
                 <strong data-i18n="page.video.addMediaTitle">Add an image reference or a source clip</strong>
@@ -1184,6 +1182,16 @@
     const button = event.target.closest('[data-pane]');
     if (button) setPane(button.dataset.pane);
   });
+  // On a phone the controls are a pane of their own, so the skip link opens that pane
+  // before it moves focus there.
+  document.getElementById('skip-to-controls').addEventListener('click', function (event) {
+    event.preventDefault();
+    setPane('controls');
+    // Between the phone and desktop widths the controls can be switched off, and a
+    // hidden panel takes no focus.
+    setControlsShown(true);
+    document.getElementById('controls-panel').focus();
+  });
   document.addEventListener('studio-navigate', function (event) {
     setPane(event.detail.pane);
     if (!event.detail.target) return;
@@ -1413,7 +1421,6 @@
     // takes the click, and no "Optional" on the one input the mode cannot run without. The
     // panel's own Add button goes, because the zone is the door.
     const mediaZone = document.getElementById('video-media-empty');
-    mediaZone.setAttribute('aria-label', mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip ? t('page.video.addClip') : t('page.video.addRefsOrAudio'));
     mediaZone.querySelector('strong').textContent = mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
       ? t('page.video.addClip') : t('page.video.addRefOrAudio');
     mediaZone.querySelector('span').textContent = mode.needs_clip
@@ -1694,7 +1701,6 @@
       button.dataset.width = String(shape.width);
       button.dataset.height = String(shape.height);
       button.setAttribute('aria-pressed', String(rung === videoResolutionRung));
-      button.setAttribute('aria-label', t('page.video.renderAt', {width: shape.width, height: shape.height}));
       // The tier buttons the image form draws, so the rungs read as one shape's ladder and not
       // as a second row of shapes. Named by the short side, which is what separates one rung
       // from the next and what a vertical clip is named by too. 360p and 480p are not
@@ -1848,7 +1854,6 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.durationFrames = String(frames);
-      button.setAttribute('aria-label', t('page.video.setDuration', {seconds: seconds}));
       button.setAttribute('aria-pressed', String(frames === capabilities.default_frames));
       button.textContent = t('page.video.secondsShort', {seconds: seconds});
       presets.append(button);

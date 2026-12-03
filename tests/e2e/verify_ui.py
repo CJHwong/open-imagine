@@ -1106,7 +1106,7 @@ with sync_playwright() as playwright:
 
     # The zone itself opens the chooser, for a click and for the keyboard, and the
     # three ways an image arrives all end in the same place.
-    zone = page.get_by_role("button", name="Add reference images")
+    zone = page.locator("#refs-empty")
     with page.expect_file_chooser() as choosing:
         zone.click()
     choosing.value.set_files(str(SCRATCH / "reference-a.png"))
@@ -1116,7 +1116,9 @@ with sync_playwright() as playwright:
         page.get_by_role("img", name="reference-a.png").count() == 1,
         page.locator("#refs-note").inner_text(),
     )
-    zone.focus()
+    # With a picture in, the keyboard's way in is the add tile in Edit, or in Generate the
+    # note that offers a replacement.
+    page.locator("#refs .add-tile, #refs-note[role=button]").first.focus()
     with page.expect_file_chooser() as choosing:
         page.keyboard.press("Enter")
     choosing.value.set_files(str(SCRATCH / "reference-b.png"))

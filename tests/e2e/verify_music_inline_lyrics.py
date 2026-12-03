@@ -54,7 +54,7 @@ def main():
                 page.get_by_role("button", name="Preview", exact=True).click()
             current = page.locator('.music-song[data-song-id="inline-0"]')
             inline = current.locator(".music-inline-lyrics")
-            toggle = current.get_by_role("button", name="Lyrics", exact=True)
+            toggle = current.locator(".music-lyrics-toggle")
             assert current.get_by_role("button", name="Forward 5 seconds", exact=True).evaluate(
                 "button=>button.nextElementSibling.matches('.music-lyrics-toggle')"
             )
@@ -145,9 +145,9 @@ def main():
             if mobile:
                 expect(instrumental.locator(".music-style-panel")).to_be_visible()
                 expect(instrumental.locator(".music-artwork")).to_be_visible()
-                expect(instrumental.get_by_role("button", name="Lyrics", exact=True)).to_be_disabled()
+                expect(instrumental.locator(".music-lyrics-toggle")).to_be_disabled()
             else:
-                expect(instrumental.get_by_role("button", name="Lyrics", exact=True)).to_be_disabled()
+                expect(instrumental.locator(".music-lyrics-toggle")).to_be_disabled()
             assert page.evaluate("!window.inlineAudio.paused")
             for song_index in [1, 3, 4, 5]:
                 if mobile:
@@ -157,7 +157,7 @@ def main():
                 else:
                     page.get_by_role("button", name=f"Select song {song_index + 1}", exact=True).click()
                 empty_song = page.locator(f'.music-song[data-song-id="inline-{song_index}"]')
-                disabled_toggle = empty_song.get_by_role("button", name="Lyrics", exact=True)
+                disabled_toggle = empty_song.locator(".music-lyrics-toggle")
                 if mobile:
                     expect(empty_song.locator(".music-style-panel")).to_be_visible()
                     expect(empty_song.locator(".music-artwork")).to_be_visible()
@@ -198,7 +198,7 @@ def main():
             expect(page.locator('.music-output-details[data-song-id="inline-2"] .prompt-line')).to_contain_text(
                 "Detailed style stays in the metadata"
             )
-            expect(score.get_by_role("button", name="Lyrics", exact=True)).to_have_count(0)
+            expect(score.locator(".music-lyrics-toggle")).to_have_count(0)
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             assert not errors, errors
             page.close()

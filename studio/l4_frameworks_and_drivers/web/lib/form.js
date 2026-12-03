@@ -1445,10 +1445,23 @@ function holdPanel(reason, on) {
 // that way once arrived at the server with no prompt, no mode and no size.
 // `readonly` keeps the value in the request, and a pointer-events block covers
 // the controls readonly cannot reach, which is the selects and the buttons.
+// Neither stops a key, and neither tells a screen reader, so each held control is also
+// `aria-disabled`, and the ones readonly cannot hold leave the tab order.
+function holdControl(control, kind) {
+  held.push([control, kind, control.getAttribute('aria-disabled'), control.getAttribute('tabindex')]);
+  control.setAttribute('aria-disabled', 'true');
+  if (kind === 'pointer') control.setAttribute('tabindex', '-1');
+}
+
+function restoreAttribute(control, name, value) {
+  if (value === null) control.removeAttribute(name);
+  else control.setAttribute(name, value);
+}
+
 function applyHold() {
   held = [];
   page.el.form.dataset.panelHeld = 'true';
-  page.el.form.querySelectorAll('input, textarea, select, button').forEach(function (control) {
+  page.el.form.querySelectorAll('input, textarea, select, button, #refs [role=button]').forEach(function (control) {
     // The Run button is Cancel while a run is going, and each rewrite button is
     // Cancel while its own rewrite is writing, so holding any of them would trap the
     // user with no way out. Rewrite also stays reachable to explain why it must wait.
@@ -1460,10 +1473,10 @@ function applyHold() {
     if (text) {
       if (control.readOnly) return;
       control.readOnly = true;
-      held.push([control, 'readOnly']);
+      holdControl(control, 'readOnly');
     } else {
       control.style.pointerEvents = 'none';
-      held.push([control, 'pointer']);
+      holdControl(control, 'pointer');
     }
   });
 }
@@ -1474,6 +1487,8 @@ function releaseHold() {
     const control = entry[0];
     if (entry[1] === 'readOnly') control.readOnly = false;
     else control.style.pointerEvents = '';
+    restoreAttribute(control, 'aria-disabled', entry[2]);
+    restoreAttribute(control, 'tabindex', entry[3]);
   });
   held = [];
   // The page's own rules decide which controls stay disabled, so they are asked
@@ -1663,8 +1678,13 @@ function wire() {
     el.referenceInput.value = '';
   });
   el.refsZone.addEventListener('click', function () { el.referenceInput.click(); });
+  // Only the zone's own button parts open the chooser. A key on a thumbnail's remove
+  // button bubbles here too, and must still remove that image.
   el.refsZone.addEventListener('keydown', function (event) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
+    // A run holds the references, and a picture that renders during the hold is not in it.
+    if (el.form.dataset.panelHeld === 'true') return;
+    if (!event.target.closest('#refs-empty, .add-tile, #refs-note[role=button]')) return;
     event.preventDefault();
     el.referenceInput.click();
   });
