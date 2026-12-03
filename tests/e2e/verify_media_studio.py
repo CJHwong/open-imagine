@@ -1192,13 +1192,13 @@ with sync_playwright() as playwright:
         and "121 frames" in page.locator("#video-frame-count").inner_text(),
         page.locator("#video-frame-count").inner_text(),
     )
-    page.get_by_role("button", name="Set duration to 15 seconds").click()
+    page.get_by_role("button", name="15 s", exact=True).click()
     check(
         "15-second preset reaches the 361-frame cap",
         page.locator("#video-duration").input_value() == "361"
         and "361 frames" in page.locator("#video-frame-count").inner_text(),
     )
-    page.get_by_role("button", name="Set duration to 5 seconds").click()
+    page.get_by_role("button", name="5 s", exact=True).click()
     page.fill("#video-prompt", ("A long written shot for the box. " * 30).strip())
     grown = page.evaluate("() => document.getElementById('video-prompt').getBoundingClientRect().height")
     page.fill("#video-prompt", "short")
@@ -1504,13 +1504,13 @@ with sync_playwright() as playwright:
         f"toast: {page.locator('#toasts').inner_text()}",
     )
     page.fill("#video-prompt", "A kite rises as the camera pans across the shore")
-    page.get_by_role("button", name="Set duration to 15 seconds").click()
+    page.get_by_role("button", name="15 s", exact=True).click()
     check(
         "duration preset selects the 361-frame maximum",
         page.locator("#video-duration").input_value() == "361"
         and "361 frames" in page.locator("#video-frame-count").inner_text(),
     )
-    page.get_by_role("button", name="Set duration to 10 seconds").click()
+    page.get_by_role("button", name="10 s", exact=True).click()
     page.locator(".video-ratios button[data-ratio='9:16']").click()
     summary = page.locator("#video-frame-count").inner_text()
     check(

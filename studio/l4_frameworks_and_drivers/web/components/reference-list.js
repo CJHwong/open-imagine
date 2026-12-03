@@ -59,7 +59,7 @@ class ReferenceList extends LitElement {
     const limit = page.limit();
     const count = references.length;
     const importing = get('importing');
-    return html`<div class="refs-empty" id="refs-empty" ?hidden=${count > 0 || importing}>${icon('image')}
+    return html`<div class="refs-empty" id="refs-empty" role="button" tabindex="0" ?hidden=${count > 0 || importing}>${icon('image')}
       <div><strong id="refs-title">${editing ? t('image.refs.add_title') : t('image.refs.start_title')}</strong>
         <span id="refs-sub">${editing ? t('image.refs.add_sub', {limit}) : t('image.refs.start_sub')}</span></div></div>
       <div class="thumbs" id="thumbs">${references.map((reference, index) => html`
@@ -69,8 +69,10 @@ class ReferenceList extends LitElement {
             @click=${(event) => { event.stopPropagation(); page.remove(index); }}>
             ${icon('x')}<span class="control-label">${t('ui.action.remove')}</span></button></div>`)}
         ${importing ? importBusyTile(importing) : ''}
-        ${editing && !importing && count && count < limit ? html`<div class="add-tile">${icon('plus')}</div>` : ''}</div>
-      <div class="refs-note" id="refs-note" ?hidden=${count === 0}>${this.note()}</div>`;
+        ${editing && !importing && count && count < limit ? html`<div class="add-tile" role="button" tabindex="0" aria-label=${t('image.refs.add_title')}>${icon('plus')}</div>` : ''}</div>
+      ${count && !editing
+        ? html`<div class="refs-note" id="refs-note" role="button" tabindex="0">${this.note()}</div>`
+        : html`<div class="refs-note" id="refs-note" ?hidden=${count === 0}>${this.note()}</div>`}`;
   }
 }
 

@@ -324,8 +324,8 @@ function renderStageBar(entry) {
   }
   actions.append(more,
     rule, download, remove);
-  const zoom = iconButton('zoom', t('image.viewer.open'), () => openImageViewer(entry, zoom),
-    'image-zoom-toggle', t('image.viewer.zoom'));
+  const zoom = iconButton('zoom', t('image.viewer.zoom'), () => openImageViewer(entry, zoom),
+    'image-zoom-toggle');
   actions.append(zoom);
   if (page.region().onPrint()) page.region().tools(stageBar);
   stageBar.append(about, actions);

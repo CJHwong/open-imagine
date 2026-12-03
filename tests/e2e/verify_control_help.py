@@ -127,7 +127,7 @@ def check_result_actions(actions, case, failures):
 
 
 def check_image_actions(actions, case, failures):
-    expect(actions.get_by_role("button", name="Open the image viewer", exact=True)).to_be_visible()
+    expect(actions.get_by_role("button", name="Zoom", exact=True)).to_be_visible()
     compare = actions.get_by_role("button", name="Compare", exact=True)
     if compare.count():
         record(

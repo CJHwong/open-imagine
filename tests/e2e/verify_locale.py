@@ -48,7 +48,7 @@ def main() -> None:
         expect(page.locator("#media-video-mode")).to_have_text("影片")
         expect(page.locator("#media-voice-mode")).to_have_text("語音")
         expect(page.locator("#media-music-mode")).to_have_text("音樂")
-        expect(page.locator("#guide-toggle")).to_have_attribute("aria-label", "使用說明")
+        expect(page.locator("#guide-toggle")).to_have_accessible_name("說明")
         expect(page.locator("#theme-toggle")).to_have_attribute("aria-label", "設定")
         open_settings(page, "appearance")
         expect(page.locator("#settings-dialog")).to_contain_text("語言")

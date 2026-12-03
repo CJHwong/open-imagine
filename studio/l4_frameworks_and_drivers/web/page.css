@@ -98,6 +98,11 @@
     background-blend-mode: normal, soft-light; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
+  /* Out of sight until the keyboard reaches it, as the first stop on the page. */
+  .skip-link { position: fixed; z-index: 100; top: 8px; left: 8px; padding: 10px 14px; border-radius: 6px;
+    background: var(--chrome); color: var(--text); border: 1px solid var(--line-strong); transform: translateY(-200%); }
+  .skip-link:focus-visible { transform: none; }
+  #controls-panel:focus { outline: none; }
   .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important;
     padding: 0 !important; margin: -1px !important; overflow: hidden !important;
     clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
@@ -685,7 +690,7 @@
 
   /* The contact sheet: a strip of film in both themes. The sprocket holes are
      35 mm proportions and scroll with the frames. */
-  .strip-wrap { background: var(--film); padding: 8px 18px 6px; --text: #f4f4ef; --text-2: #a3a3a3; --text-3: #7a7a7a;
+  .strip-wrap { background: var(--film); padding: 8px 18px 6px; --text: #f4f4ef; --text-2: #a3a3a3; --text-3: #858585;
     --line-strong: #3a3a3a; --accent: #ededed; }
   .strip-wrap[hidden] { display: none; }
   .video-studio-shell { display: grid; grid-template-rows: minmax(0, 1fr) auto;
@@ -991,9 +996,9 @@
   .frame .no { font: 9px/11px var(--mono); letter-spacing: .14em; color: #a8b0b3; }
   .frame.selected .no { color: #d4d4d4; }
   .frame:focus-visible { outline: none; }
-  /* The marker already shows the selected frame, so the focus ring shows
-     only on a frame Tab reached without selecting it. */
-  .frame:focus-visible:not(.selected) .still { outline: 1.5px solid #ededed; outline-offset: 3px; }
+  /* The ring shows on the selected frame too: its marker says which frame is shown,
+     not where the keyboard is. */
+  .frame:focus-visible .still { outline: 1.5px solid #ededed; outline-offset: 3px; }
   /* The marker loop circles the picture, clear of the number, and is drawn
      once, when a frame is picked, not on every redraw. */
   .mark { position: absolute; top: -6px; left: -9px; width: calc(100% + 18px); height: 71px;
@@ -1269,7 +1274,9 @@
   .run-button:active:not(:disabled) { transform: scale(.995); }
   .run-button:disabled { background: var(--chrome-3); color: var(--text-3); cursor: not-allowed; }
   .run-button .main { font-size: 14px; font-weight: 600; letter-spacing: -.005em; }
-  .run-button .sub { font-size: 11px; font-variant-numeric: tabular-nums; opacity: .7; }
+  /* No fade on the sub line: the hover fade is on the whole button, and the two together took white
+     on the leica red below 4.5:1. Size and weight already set it below the main label. */
+  .run-button .sub { font-size: 11px; font-variant-numeric: tabular-nums; }
   /* Which label the run button shows is the DOM's, not the cascade's: the page
      sets `hidden` on the three it is not using. A stylesheet that fails to load
      must leave one label in the name, so no rule here sets `display` on them. */
@@ -1495,7 +1502,7 @@
   .music-song-title .music-title-input { font: inherit; letter-spacing: inherit; width: 100%; box-sizing: border-box; }
   .music-title-button[hidden], .music-title-input[hidden] { display: none; }
   .music-stub-note { margin: 0 0 12px; }
-  .music-song h3 { margin: 0 0 12px; font: 500 clamp(22px, 2.6vw, 34px)/1.2 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .music-song .music-song-title { margin: 0 0 12px; font: 500 clamp(22px, 2.6vw, 34px)/1.2 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere; }
   .music-song-style { margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
   .music-artwork { max-width: min(360px, calc(100cqh - 142px)); min-width: 0; min-height: 0; justify-self: center; position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; align-self: start;
     overflow: hidden; border: 1px solid var(--line-strong); border-radius: 8px; background: linear-gradient(145deg, #7b6153, #302b35 75%); box-shadow: 0 16px 36px #0003; }
@@ -1574,7 +1581,7 @@
     .music-preview-pane { padding: 12px 18px; }
     .music-sheet-page, .music-sheet-page .music-abc-notation {
       max-height: clamp(64px, calc(100dvh - 560px), 240px); }
-    .music-song h3 { font-size: clamp(18px, 3vh, 26px); }
+    .music-song .music-song-title { font-size: clamp(18px, 3vh, 26px); }
   }
   .music-details-score .music-abc-notation { max-height: 420px; }
   .music-abc-dialog { box-sizing: border-box; width: min(1000px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; margin: auto; padding: 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); color: var(--text); box-shadow: 0 16px 80px #0005; }
@@ -1651,7 +1658,7 @@
     .music-song:not(.is-score) .music-track-body { grid-column: 2; grid-row: 1; }
     .music-song:not(.is-score) .music-player { grid-column: 1 / -1; grid-row: 2; }
     .music-song.shows-lyrics .music-track-body { grid-column: 1 / -1; }
-    .music-song h3 { font-size: 22px; margin-bottom: 6px; }
+    .music-song .music-song-title { font-size: 22px; margin-bottom: 6px; }
     .music-artwork:not(.has-cover) .music-turntable { transform: scale(.5); }
     .music-playback-label { display: none; }
   }
@@ -1782,7 +1789,7 @@
     .music-studio-shell { height: 100%; min-height: 0; }
     #music-studio .music-preview-pane { padding: clamp(16px, 3dvh, 28px) 18px 12px; }
     .music-song { gap: 8px; }
-    .music-song h3 { margin-bottom: 6px; font-size: 22px; }
+    .music-song .music-song-title { margin-bottom: 6px; font-size: 22px; }
     .music-song-style { margin-bottom: 6px; line-height: 1.4; }
     /* The small view shows the artwork, the name and the style by default. The words
        switch swaps that block for the lyrics, and the lyrics center in the same room. */

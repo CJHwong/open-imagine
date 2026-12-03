@@ -118,9 +118,9 @@ def check_case(browser, base, locale, width, height, failures):
     record(failures, not overlaps, case + "/player-no-overlap", overlaps)
     record(
         failures,
-        all(control.get_attribute("aria-label") for control in controls),
+        all((control.get_attribute("aria-label") or control.inner_text().strip()) for control in controls),
         case + "/player-accessible-names",
-        [control.get_attribute("aria-label") for control in controls],
+        [(control.get_attribute("aria-label") or control.inner_text().strip()) for control in controls],
     )
     player.evaluate("""player => {
         window.musicPlayback = [];

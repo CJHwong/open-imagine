@@ -452,7 +452,7 @@ class MusicStudio extends HTMLElement {
             <button type="button" class="text-btn" id="music-reference-replace" hidden>${t('music.common.replace')}</button></span></div>
         <input id="music-reference" type="file" hidden accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aiff,.aif">
         <div class="music-reference-drop" id="music-reference-drop">
-          <button type="button" class="refs" id="music-reference-choose" aria-label="${t('music.reference.add')}">
+          <button type="button" class="refs" id="music-reference-choose">
             <span class="refs-empty"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
               <span><strong>${t('music.reference.add')}</strong><span id="music-reference-note"></span></span></span></button>
           <div class="music-reference-preview video-audios" hidden>
@@ -1140,7 +1140,7 @@ class MusicStudio extends HTMLElement {
     closeMenus();
     navigate('controls');
     this.setReference(song.blob, `music-${song.seed}.wav`).catch(error => this.options.notify('error', error.message));
-    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   }
   // The recording the song was made from, not the rendered song. It is one stored record,
   // and several songs can point at it.
@@ -1157,7 +1157,7 @@ class MusicStudio extends HTMLElement {
     // that touched the same bytes, so it is only the fallback.
     await this.setReference(source.blob, song.settings?.reference_name || source.name || 'reference.wav', song.sourceId);
     navigate('controls');
-    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   }
   // The item's whole job: the song's score becomes the form's score, and the form shows
   // where it landed. The editor stays behind the form's own Edit score link.
@@ -1170,7 +1170,7 @@ class MusicStudio extends HTMLElement {
     this.epoch++; this.sync();
     navigate('controls');
     const field = this.controls.querySelector('#music-abc-preview').closest('.field');
-    field?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    field?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     if (this.keeping) this.store(() => saveMusicDraft(this.savedDraft())).catch(() => {});
   }
   openAbcEditor() {
@@ -2060,7 +2060,6 @@ class MusicStudio extends HTMLElement {
       for (const card of this.querySelectorAll('.music-song')) {
         if (card.dataset.songId !== id) continue;
         card.querySelector('.music-title-name').textContent = this.songTitle(current);
-        card.querySelector('.music-title-button').setAttribute('aria-label', t('music.title.edit') + ': ' + this.songTitle(current));
         card.querySelector('audio')?.setAttribute('aria-label', this.songTitle(current));
       }
       this.syncGallery();
@@ -2068,9 +2067,8 @@ class MusicStudio extends HTMLElement {
     } catch (_) { /* The storage queue reports a failed save; retain the previous title. */ }
   }
   renderTitle(song) {
-    const heading = document.createElement('h3'); heading.className = 'music-song-title';
+    const heading = document.createElement('h2'); heading.className = 'music-song-title';
     const button = document.createElement('button'); button.type = 'button'; button.className = 'text-btn music-title-button labeled-action';
-    button.setAttribute('aria-label', t('music.title.edit') + ': ' + this.songTitle(song));
     const name = document.createElement('span'); name.className = 'music-title-name'; name.textContent = this.songTitle(song);
     const caption = document.createElement('span'); caption.className = 'control-label'; caption.textContent = t('ui.action.rename');
     button.append(name, caption);
@@ -2323,7 +2321,7 @@ class MusicStudio extends HTMLElement {
     const hasLyrics = !song.settings?.instrumental && Boolean(song.settings?.lyrics?.trim());
     const lyricsShown = hasLyrics && showingLyrics;
     const lyrics = document.createElement('button'); lyrics.type = 'button'; lyrics.className = 'icon-btn music-lyrics-toggle labeled-action';
-    lyrics.setAttribute('aria-label', t('music.field.lyrics')); lyrics.dataset.musicTextMode = 'lyrics'; lyrics.disabled = !hasLyrics;
+    lyrics.dataset.musicTextMode = 'lyrics'; lyrics.disabled = !hasLyrics;
     lyrics.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-text"/></svg><span class="control-label"></span>';
     lyrics.querySelector('.control-label').textContent = lyricsTitle(lyricsShown);
     lyrics.setAttribute('aria-pressed', String(Boolean(lyricsShown))); lyrics.setAttribute('aria-controls', 'music-text-' + song.id);
@@ -2503,7 +2501,7 @@ class MusicStudio extends HTMLElement {
       const artworkButton = document.createElement('button'); artworkButton.type = 'button'; artworkButton.className = 'btn quiet labeled-action';
       artworkButton.dataset.musicCover = '';
       artworkButton.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span class="control-label">${t('ui.action.artwork')}</span>`;
-      artworkButton.setAttribute('aria-label', artworkLabel);
+      artworkButton.title = artworkLabel;
       artworkButton.setAttribute('aria-keyshortcuts', 'Alt+C');
       artworkButton.addEventListener('click', () => this.generateCover(song));
       const facts = document.createElement('div'); facts.className = 'facts num'; facts.setAttribute('aria-label', t('music.meta.label'));
