@@ -156,7 +156,6 @@ const MUSIC_STYLE_ROWS_EN = [
     ["Falsetto", "Use a light falsetto vocal register with controlled breath and smooth transitions through the supplied lyrics.", "falsetto"],
     ["Whispered", "Deliver the supplied lyrics in a close whispered vocal with soft consonants and audible breath.", "whispered vocals"],
     ["Rap", "Deliver the supplied lyrics as rhythmic rap with clear consonants and precise placement against the beat.", "rap"],
-    ["Wordless vocals", "Use wordless vocal sounds as a melodic instrument with sustained vowels and no intelligible words.", "wordless vocals"],
   ]},
   {name: "Tempo", options: [
     ["Slow", "Keep a slow tempo with a spacious pulse and enough time for each phrase to breathe.", "slow tempo"],
@@ -184,6 +183,14 @@ const MUSIC_STYLE_ROWS_EN = [
     ["French", "Sing the supplied lyrics in French with clear vowel shaping and natural phrasing across each musical line.", "french lyrics"],
   ]},
 ];
+
+// Presets whose sentences ask for opposite things. Both stay in Style; the form says so.
+// A pair names its presets by the English keyword, which does not change with the language.
+const STYLE_CLASHES = [
+  ['plainchant', 'drums'],
+  ['ambient', 'driving rhythm'],
+];
+const LANGUAGE_PRESETS = MUSIC_STYLE_ROWS_EN.find(row => row.name === 'Language').options.map(([, , legacy]) => legacy);
 
 const MUSIC_STYLE_ROWS = MUSIC_STYLE_ROWS_EN.map(row => ({
   name: t('music.row.' + STYLE_ROW_SLUGS[row.name]),
@@ -434,7 +441,8 @@ class MusicStudio extends HTMLElement {
       <input type="hidden" id="music-mode" value="generate">
       <section class="music-generation-fields field prompt-field">
         <div class="field-head"><label for="music-style">${t('music.field.style')}</label></div>
-        <textarea id="music-style" rows="4" placeholder="${t('music.style.placeholder')}" required></textarea>
+        <textarea id="music-style" rows="4" placeholder="${t('music.style.placeholder')}" required aria-describedby="music-style-warning"></textarea>
+        <p class="caption music-note" id="music-style-warning" aria-live="polite"></p>
       </section>
       <section class="music-reference-fields field">
         <div class="field-head">
@@ -616,8 +624,9 @@ class MusicStudio extends HTMLElement {
       closeMenus();
       const trigger = this.controls.querySelector('#music-genre-toggle');
       if (trigger.matches(':disabled') || trigger.closest('[inert]')) return;
+      // The active genre, chosen again, clears itself, as None does.
       const current = this.stylePicks()[MUSIC_STYLE_ROWS[0].name][0] || '';
-      if (button.dataset.musicGenre !== current) this.pickStyle(MUSIC_STYLE_ROWS[0], button.dataset.musicGenre || current);
+      this.pickStyle(MUSIC_STYLE_ROWS[0], button.dataset.musicGenre || current);
       trigger.focus();
     });
     this.controls.querySelector('.music-tag-guide').addEventListener('click', event => {
@@ -755,8 +764,21 @@ class MusicStudio extends HTMLElement {
     });
   }
   stylePicks() {
+    return Object.fromEntries(Object.entries(this.styleMatches()).map(([name, options]) => [name, options.map(([label]) => label)]));
+  }
+  styleMatches() {
     const phrases = this.controls.querySelector('#music-style').value.split(/[,\n]/).map(phrase => phrase.trim().toLowerCase());
-    return Object.fromEntries(MUSIC_STYLE_ROWS.map(row => [row.name, row.options.filter(([, sentence, legacy]) => phrases.includes(sentence.toLowerCase()) || phrases.includes(legacy.toLowerCase())).slice(0, 1).map(([label]) => label)]));
+    return Object.fromEntries(MUSIC_STYLE_ROWS.map(row => [row.name, row.options.filter(([, sentence, legacy]) => phrases.includes(sentence.toLowerCase()) || phrases.includes(legacy.toLowerCase())).slice(0, 1)]));
+  }
+  // Says what in Style the run cannot honour, and changes none of it.
+  syncStyleWarning(draft) {
+    const picked = new Map(Object.values(this.styleMatches()).flat().map(([label, , legacy]) => [legacy, label]));
+    const notes = STYLE_CLASHES.filter(([first, second]) => picked.has(first) && picked.has(second))
+      .map(([first, second]) => t('music.style.warning.clash', {first: picked.get(first), second: picked.get(second)}));
+    if (draft.instrumental && LANGUAGE_PRESETS.some(legacy => picked.has(legacy))) notes.unshift(t('music.style.warning.language'));
+    const warning = this.controls.querySelector('#music-style-warning');
+    const text = notes.join('\n');
+    if (warning.textContent !== text) warning.textContent = text;
   }
   pickStyle(row, label) {
     row = MUSIC_STYLE_ROWS.find(candidate => candidate.name === row.name);
@@ -1330,6 +1352,7 @@ class MusicStudio extends HTMLElement {
     this.controls.querySelector('#music-style-presets').hidden = transcribe;
     this.controls.querySelector('#music-genre-presets').hidden = transcribe;
     this.syncGenre();
+    this.syncStyleWarning(draft);
     this.controls.querySelector('#music-style').disabled = transcribe;
     this.controls.querySelector('#music-style').required = !transcribe;
     this.controls.querySelector('#music-lyrics').disabled = transcribe;

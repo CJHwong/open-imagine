@@ -6,7 +6,7 @@ uv run --with playwright python tests/e2e/verify_music_styles.py <port>
 import sys
 
 from playwright.sync_api import expect, sync_playwright
-from style_controls import open_style_section, show_controls, style_menu
+from style_controls import open_style_section, pick_style, show_controls, style_menu
 
 
 def verify_descriptions(page, rows, style):
@@ -30,6 +30,60 @@ def verify_descriptions(page, rows, style):
         style_menu(page, row).get_by_role("menuitemradio").first.click()
         expect(style).to_have_value("My own warm piano")
     return descriptions
+
+
+def look_row(page, name):
+    return page.locator(f'#music-style-presets .look-row:has([data-row="{name}"])')
+
+
+def verify_warnings(page, style):
+    """Wordless is gone, and the form names what Style cannot honour without changing it."""
+    lyrics = page.locator("#music-lyrics")
+    warning = page.locator("#music-style-warning")
+    genre = page.locator("#music-genre-presets")
+    assert "music-style-warning" in style.get_attribute("aria-describedby").split()
+    expect(warning).to_have_attribute("aria-live", "polite")
+    vocals = look_row(page, "Vocals")
+    vocals.locator(".look-row-toggle").click()
+    names = style_menu(page, vocals).get_by_role("menuitemradio").all_inner_texts()
+    style_menu(page, vocals).get_by_role("menuitemradio").first.click()
+    assert len(names) == 8 and "Wordless vocals" not in names, names
+    old_draft = "My own warm piano, wordless vocals"
+    style.fill(old_draft)
+    expect(vocals.locator(".look-pick")).to_have_text("none")
+    # A Vocals pick once removed the old preset's words as a phrase of its own row.
+    pick_style(page, vocals, "Falsetto")
+    expect(vocals.locator(".look-pick")).to_have_text("Falsetto")
+    assert style.input_value().startswith(old_draft + ", "), style.input_value()
+    pick_style(page, vocals, "none")
+    expect(style).to_have_value(old_draft)
+
+    lyrics.fill("")
+    style.fill("My own warm piano")
+    pick_style(page, look_row(page, "Language"), "English")
+    with_language = style.input_value()
+    expect(warning).to_have_text("The language preset has no effect without lyrics.")
+    lyrics.fill("[Verse]\nMorning melody")
+    expect(warning).to_have_text("")
+    lyrics.fill("")
+    expect(warning).to_have_text("The language preset has no effect without lyrics.")
+    expect(style).to_have_value(with_language)
+
+    style.fill("My own warm piano")
+    lyrics.fill("[Verse]\nMorning melody")
+    pick_style(page, genre, "Pop")
+    pick_style(page, look_row(page, "Instruments"), "Drums")
+    expect(warning).to_have_text("")
+    pick_style(page, genre, "Plainchant")
+    clash = style.input_value()
+    expect(warning).to_have_text("Plainchant and Drums ask for opposite things. Style keeps both.")
+    assert "without a drum groove" in clash and "kick and snare" in clash, clash
+    pick_style(page, genre, "Ambient")
+    pick_style(page, look_row(page, "Tempo"), "Driving")
+    expect(warning).to_have_text("Ambient and Driving ask for opposite things. Style keeps both.")
+    lyrics.fill("")
+    style.fill("My own warm piano")
+    expect(warning).to_have_text("")
 
 
 def main():
@@ -146,6 +200,7 @@ def main():
             look = page.locator('#music-controls details:has(look-rows[data-form="music"])')
             open_style_section(page, "#music-style-presets")
             expect(look.locator(".look-pick.picked")).to_have_count(0)
+            verify_warnings(page, style)
             page.locator('label[for="music-mode-plan"]').click()
             expect(page.locator("#music-empty-hint")).to_have_text(
                 "Describe the style to create a score. Add lyrics if the score includes vocals."
@@ -158,7 +213,7 @@ def main():
             page.close()
         browser.close()
     print(
-        "PASS all preset descriptions, single selection, legacy drafts, mixed sentences, length limit, editing, keyboard and persistence at desktop/mobile"
+        "PASS all preset descriptions, single selection, legacy drafts, mixed sentences, length limit, editing, keyboard, persistence, no wordless preset and style warnings at desktop/mobile"
     )
 
 

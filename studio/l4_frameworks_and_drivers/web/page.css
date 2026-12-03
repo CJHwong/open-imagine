@@ -1803,6 +1803,9 @@
   }
   .music-song pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
   .music-note { color: var(--text-2); font-size: 12px; line-height: 1.5; margin-top: 8px; }
+  /* The Style warning stays in the page while empty, so a screen reader hears it when it fills. */
+  #music-style-warning { white-space: pre-line; }
+  #music-style-warning:empty { margin: 0; }
   .music-metadata dl { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 8px 16px; padding: 12px 0; }
   .music-metadata dt { color: var(--text-3); }
   .music-metadata dd { margin: 0; overflow-wrap: anywhere; }
