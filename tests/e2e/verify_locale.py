@@ -19,6 +19,9 @@ def main() -> None:
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
 
+        # The voice strings checked below are the ones Drama-3 declares. The server keeps
+        # the choice, so every page this run opens shows that model.
+        context.request.post(URL + "/api/v1/voice/backend", data={"backend": "drama_3"})
         page.goto(URL + "/?lang=en")
         page.wait_for_function("Boolean(window.STUDIO_STRINGS)")
         expect(page.locator("html")).to_have_attribute("lang", "en")
@@ -65,6 +68,7 @@ def main() -> None:
         expect(page.locator(".guide-api")).to_contain_text("列出所有 JSON 路由。從 /api/v1/studio 開始。")
         page.keyboard.press("Escape")
         page.locator("#media-voice-mode").click()
+        page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
         page.locator(".voice-advanced").evaluate("element => { element.open = true; }")
         panel = page.locator(".voice-advanced")
         expect(panel).to_contain_text("溫度")

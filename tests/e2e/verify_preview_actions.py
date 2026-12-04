@@ -31,7 +31,12 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
         "localStorage.setItem('studio-keep','off');localStorage.setItem('studio-autoplay','off');localStorage.setItem('studio-compare','on')"
     )
     page = context.new_page()
+    if workspace == "voice":
+        # Generate with a script alone needs Drama-3; AuK Flash opens in Design.
+        context.request.post(base + "/api/v1/voice/backend", data={"backend": "drama_3"})
     page.goto(base + f"/?workspace={workspace}&lang={locale}")
+    if workspace == "voice":
+        page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     if workspace == "image":
         seed_edit(page, (768, 512))
     else:

@@ -207,7 +207,13 @@ def check_details(page, actions, case, failures):
     sheet = page.locator("dialog[open]")
     expect(sheet.locator("dl")).to_be_visible()
     text = sheet.inner_text()
-    record(failures, "A visible control help preview." in text and "Seed" in text, case + "/metadata-preserved", text)
+    # The sheets label it "Random seed"; any wording that names the seed keeps the metadata.
+    record(
+        failures,
+        "A visible control help preview." in text and re.search(r"\bseed\b", text, re.I) is not None,
+        case + "/metadata-preserved",
+        text,
+    )
     check_titles(page, case + "/details", failures)
     sheet.get_by_role("button", name=re.compile("close", re.I)).first.click()
 
@@ -320,7 +326,13 @@ def check_workspace(browser, base, width, spec, failures):
     )
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
     page = context.new_page()
+    if workspace == "voice":
+        # These checks press Generate with a script alone, which Drama-3 accepts. AuK Flash,
+        # the default, opens in Design and also needs a voice described.
+        context.request.post(base + "/api/v1/voice/backend", data={"backend": "drama_3"})
     page.goto(base + "/?workspace=" + workspace)
+    if workspace == "voice":
+        page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     show_controls(page)
     case = workspace + "/" + str(width)

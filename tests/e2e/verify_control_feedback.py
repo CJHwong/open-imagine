@@ -9,7 +9,7 @@ import re
 import sys
 
 from playwright.sync_api import expect, sync_playwright
-from style_controls import show_controls
+from style_controls import open_style_section, show_controls
 
 
 def record(failures, condition, case, detail):
@@ -23,7 +23,11 @@ def check_choices(page, width, failures):
     page.goto(BASE + "/?workspace=video")
     show_controls(page)
     page.locator("#video-advanced > summary").click()
-    page.add_style_tag(content="#video-controls button {font-size:24px !important}")
+    # Twice the text, as a text zoom gives it: the groups grow with their buttons, because each
+    # group sizes its columns in ch of its own font.
+    page.add_style_tag(
+        content="#video-controls button, #video-controls .video-ratios, #video-resolutions {font-size:24px !important}"
+    )
     check_choice_groups(page, str(width), failures)
     ratios = page.locator(".video-ratios button")
     for index in range(ratios.count()):
@@ -69,8 +73,10 @@ def row_style(control):
 def check_style(page, workspace, failures):
     page.goto(BASE + "/?workspace=" + workspace)
     show_controls(page)
-    panel = page.locator({"image": "#look", "video": "#video-look", "music": "#music-style-presets"}[workspace])
-    panel.locator("summary").click()
+    selector = {"image": "#look", "video": "#video-look", "music": "#music-style-presets"}[workspace]
+    panel = page.locator(selector)
+    # The section may start open, and a press on its summary would close it.
+    open_style_section(page, selector)
     trigger = panel.locator(".look-row-toggle").first
     style = row_style(trigger)
     plain = style["radius"] == style["left"] == style["right"] == 0

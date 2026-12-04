@@ -2501,7 +2501,12 @@ class MusicStudio extends HTMLElement {
       const artworkButton = document.createElement('button'); artworkButton.type = 'button'; artworkButton.className = 'btn quiet labeled-action';
       artworkButton.dataset.musicCover = '';
       artworkButton.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span class="control-label">${t('ui.action.artwork')}</span>`;
-      artworkButton.title = artworkLabel;
+      // A native title draws the browser's own tooltip, so the explanation is a description
+      // that a screen reader says with the button's visible label.
+      const artworkHelp = document.createElement('span'); artworkHelp.className = 'visually-hidden';
+      artworkHelp.id = 'music-cover-help-' + this.songs.indexOf(song); artworkHelp.textContent = artworkLabel;
+      card.append(artworkHelp);
+      artworkButton.setAttribute('aria-describedby', artworkHelp.id);
       artworkButton.setAttribute('aria-keyshortcuts', 'Alt+C');
       artworkButton.addEventListener('click', () => this.generateCover(song));
       const facts = document.createElement('div'); facts.className = 'facts num'; facts.setAttribute('aria-label', t('music.meta.label'));
