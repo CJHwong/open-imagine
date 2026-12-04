@@ -1107,8 +1107,8 @@ measured but not shipped. "Still open" means no run covers the question.
 | Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 1.3 GiB more after an Edit rewrite. A run whose peak did not fit was refused while the rewriter held the room. The run now frees it when the peak does not fit. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom | Fixed |
 | Image cancel | A CUDA image cancel kills the child. The residency kept the entry, so the next run was credited 34 or 65 GiB it did not hold. The use case now releases the active model when the backend's cancel stops its worker. | Real cancel on a copied tree | Fixed |
 | Qwen compile cache | torch puts the inductor cache in `/tmp` (149 MB on this machine), so a reboot drops it. A fresh server with the cache took 25.59 s against 29.51 s with an empty cache, and the pixels matched. The Qwen image and LTX children now keep it under `~/.cache/open-imagine/torchinductor` unless the caller chose a path. | One pair; the LTX run created 71 MB there | Fixed |
-| LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reaches CUDA through the memory-mapped file slow path on every edit. | See the loader table below; tensor values equal | Proposed |
-| LTX Layout upsampler | The 0.95 GB upsampler is rebuilt on each Layout job, and `model.to(device)` moves memory-mapped weights. Staging through ordinary memory saved the transfer and the wall time. | Two edits each, four MP4 hashes equal | Proposed |
+| LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reached CUDA through the memory-mapped file slow path on every edit. The child now reads the file into ordinary memory and passes the state dict to diffusers. | Studio path, seed 7: Restore fell from 94.34 to 87.11 s warm and Day-to-night from 54.79 to 53.54 s, with byte-identical MP4s. All eight adapters ran, and a Generate after them returned the same pixels. | Fixed |
+| LTX Layout upsampler | The 0.95 GB upsampler is rebuilt on each Layout job, and `model.to(device)` moved memory-mapped weights. The move now stages through ordinary memory. | Studio path, 1280x704x65, seed 7: the warm Layout fell from 92.99 to 74.89 s, and the MP4s are byte-identical across four runs. | Fixed |
 | YuE2 audio decoder | The decoder loads on every song. Keeping it on CUDA after the first decode cut the warm decode. Cover reserved memory rose to 10.0 GiB against 8.7 GiB for a generate, so a shipped change must count the decoder in the cover estimate. | See the decoder table below; six songs, two instrumentals and two covers identical | Proposed |
 | AuK Flash and Base | The Qwen thinker is upcast to F32 with the DiT and runs under BF16 autocast, so every Linear and Conv1d kernel casts its weight down on each call. The child now stores those weights at BF16 after the load, on shared memory only. Embeddings, norms and biases stay F32, and a card with its own memory keeps every weight F32. | Studio path, design 4 s, seed 7: the resident child fell from 26,251 to 13,381 MiB in `nvidia-smi`, and the WAV and PCM were identical. Warm 3.45 s in both trees. | Fixed |
 | AuK Base | Base runs the same weights as Flash. Its measured allocated memory is 22.0 GiB and its reserved memory 25.7 GiB, against Flash's 22.0 and 25.4. The 29.4 GiB figure in the capability table is an estimate, not a measurement. Base is slower because its sampler runs 32 steps with CFG: 9.2 to 18.7 s per call against Flash's 0.9 to 1.8 s. | Three design calls, stage timings and allocator statistics | Measured |
@@ -1133,6 +1133,20 @@ Layout to Render, 1280x704, 65 frames, seed 7:
 
 The cold wall pair includes cache effects. The two staged runs and the two baseline runs had
 identical MP4 bytes.
+
+Studio A/B, 2026-12-05, the same source clip and seed 7, one studio per tree, production
+idle:
+
+| Request | Memory-mapped (main) | Ordinary memory (branch) | MP4 SHA-256 |
+| --- | ---: | ---: | --- |
+| Day-to-night, warm | 54.79 s | 53.54 s | `25400e41` both |
+| Restore, warm | 94.34 s | 87.11 s | `ac31df44` both |
+| Layout, warm | 92.99 s | 74.89 s | `67d266ad` both |
+
+The Layout row moves both the adapter and the upsampler. Five more adapters ran on the
+branch with non-empty outputs: Deblur, Decompression, Water simulation, Upscale 2x and Clean
+plate. A Generate after all eight edits returned the same SHA-256 as the Generate before
+them.
 
 YuE2 decode, one child, three songs:
 
