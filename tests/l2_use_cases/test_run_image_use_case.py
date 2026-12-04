@@ -204,6 +204,31 @@ def test_a_cancel_mid_run_stops_at_the_step(studio):
     assert progress.snapshot().running is False and progress.cancel_requested() is False
 
 
+@pytest.mark.parametrize("worker_stops", [False, True])
+def test_cancel_keeps_only_a_live_image_model(worker_stops, monkeypatch):
+    backend = FakeBackendGateway()
+    progress = InMemoryProgressGateway()
+    retained = FakeVideoBackendGateway()
+    residency = InMemoryModelResidencyGateway(
+        {"fake": backend, "video-fake": retained},
+        policy="boundary",
+        boundary_gib=50,
+        footprints={"fake": 10, "video-fake": 10},
+    )
+    residency.claim("video-fake")
+    catalog = InMemoryBackendCatalogGateway({"fake": backend}, "fake", ("fake",))
+    run = RunImageUseCase(catalog, progress, InMemoryReferenceStoreGateway(), residency=residency)
+    monkeypatch.setattr(backend, "cancel_stops_worker", lambda: worker_stops, raising=False)
+    backend.stop_check = lambda step: step == 2 and progress.request_cancel()
+
+    with pytest.raises(Cancelled):
+        run.execute(request())
+
+    assert residency.resident_gib("fake") == (0 if worker_stops else 10)
+    assert residency.resident_gib("video-fake") == 10
+    assert retained.releases == 0
+
+
 def test_a_failed_run_ends_the_batch(studio):
     use_case, backend, _, store = studio
     backend.fail_with = RuntimeError("out of memory")

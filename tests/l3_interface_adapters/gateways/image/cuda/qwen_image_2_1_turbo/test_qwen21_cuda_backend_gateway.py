@@ -168,3 +168,7 @@ def test_match_without_a_picture_renders_a_megapixel_square():
 
     assert (payload["width"], payload["height"]) == (1024, 1024)
     assert "start" not in payload and "strength" not in payload
+
+
+def test_cancel_stops_the_worker():
+    assert Qwen21CudaBackendGateway(Mock(), badge="bf16").cancel_stops_worker() is True

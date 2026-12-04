@@ -94,6 +94,9 @@ class Qwen21CudaBackendGateway(ImageBackendGateway):
         self._child = child
         self._badge = badge
 
+    def cancel_stops_worker(self) -> bool:
+        return True
+
     def capabilities(self):
         return qwen21_cuda_capabilities(self._badge)
 

@@ -95,6 +95,9 @@ class MinimaxH3ImageCudaBackendGateway(ImageBackendGateway):
         self._name = name
         self._badge = badge
 
+    def cancel_stops_worker(self) -> bool:
+        return True
+
     def capabilities(self):
         return minimax_h3_image_cuda_capabilities(self._backend_id, self._name, self._badge)
 

@@ -217,3 +217,7 @@ def test_a_gateway_with_no_prepare_child_prepares_by_loading():
     MinimaxH3ImageCudaBackendGateway(child).prepare()
 
     child.wait_ready.assert_called_once_with()
+
+
+def test_cancel_stops_the_worker():
+    assert MinimaxH3ImageCudaBackendGateway(Mock()).cancel_stops_worker() is True
