@@ -9,6 +9,10 @@ from studio.l2_use_cases.boundaries.model_lifecycle_gateway import ModelLifecycl
 class ImageBackendGateway(ModelLifecycleGateway, ABC):
     """One model backend. The core runs it; the adapter knows the engine."""
 
+    def cancel_stops_worker(self) -> bool:
+        """Whether cancellation stops the worker that holds the model."""
+        return False
+
     @abstractmethod
     def capabilities(self) -> Capabilities:
         """What this backend can do. Static data, cheap to call."""

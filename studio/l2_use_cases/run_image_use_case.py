@@ -305,6 +305,8 @@ class RunImageUseCase:
         try:
             return backend.run(job, self._progress.set_step, should_stop)
         except Cancelled:
+            if backend.cancel_stops_worker():
+                self._residency.release_active()
             # Only a cancel this run obeyed is spent. One that lands after the
             # engine's last look must still stop the next image of the batch.
             self._progress.clear_cancel()

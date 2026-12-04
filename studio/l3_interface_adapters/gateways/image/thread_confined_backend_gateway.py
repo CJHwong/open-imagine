@@ -12,6 +12,9 @@ class ThreadConfinedBackendGateway(ImageBackendGateway):
     def capabilities(self):
         return self._backend.capabilities()
 
+    def cancel_stops_worker(self) -> bool:
+        return self._backend.cancel_stops_worker()
+
     def load(self):
         self._thread.call(self._backend.load)
 
