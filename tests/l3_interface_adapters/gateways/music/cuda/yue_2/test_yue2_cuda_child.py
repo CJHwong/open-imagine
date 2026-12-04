@@ -88,6 +88,12 @@ class FakePipe:
     def _load_model(self, for_nar=False):
         return self._model
 
+    def decode(self, latents, **kwargs):
+        # The engine's own decode moves the generator to the CPU when it can see one.
+        if self._model is not None:
+            self._model.moved_to = "cpu"
+        return ("audio", latents, kwargs)
+
     def plan(self, **request):
         self.requests.append(("plan", request))
         return SimpleNamespace(abc="X:1")
@@ -583,6 +589,44 @@ def test_load_asks_the_engine_for_its_own_arithmetic(monkeypatch, name, expected
 
     assert child.load("me/model", name) is pipe
     assert calls == [("me/model", {"device": "cuda", "quantization": expected})]
+
+
+def test_decode_leaves_the_generator_where_it_is():
+    generator = SimpleNamespace(moved_to=None)
+    pipe = child.keep_generator(FakePipe(model=generator))
+
+    assert pipe.decode("latents", full=True) == ("audio", "latents", {"full": True})
+    assert generator.moved_to is None
+    assert pipe._model is generator
+
+
+def test_the_generator_comes_back_when_decode_fails():
+    generator = SimpleNamespace()
+    pipe = FakePipe(model=generator)
+    pipe.decode = Mock(side_effect=RuntimeError("vae"))
+    child.keep_generator(pipe)
+
+    with pytest.raises(RuntimeError, match="vae"):
+        pipe.decode("latents")
+    assert pipe._model is generator
+
+
+@pytest.mark.parametrize("name", ["bf16", "nvfp4"])
+def test_every_quantizer_keeps_the_generator_through_decode(monkeypatch, tmp_path, name):
+    generator = SimpleNamespace(moved_to=None)
+    pipe = FakePipe(model=generator)
+    fake_modules(monkeypatch, pipe=pipe)
+    monkeypatch.setattr(
+        sys.modules["yue2"],
+        "YuE2Pipeline",
+        SimpleNamespace(from_pretrained=lambda model, **kwargs: pipe),
+        raising=False,
+    )
+    monkeypatch.setattr(child, "load_packed", lambda model, root: pipe)
+
+    child.load("me/model", name, tmp_path).decode("latents")
+
+    assert generator.moved_to is None
 
 
 def job(**overrides):

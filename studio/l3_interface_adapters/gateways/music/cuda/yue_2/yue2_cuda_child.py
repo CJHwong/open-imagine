@@ -523,6 +523,28 @@ def attach_pack(model, tensors: dict, manifest: dict) -> None:
         )
 
 
+def keep_generator(pipe):
+    """Decode a song without moving the generator off the GPU.
+
+    The engine's decode moves the generator to the CPU to make room for the audio decoder.
+    On a GPU with its own memory that frees room. On a machine whose CPU and GPU share one
+    memory it frees nothing, and the copy into new host pages took 46 s of a 108 s song on
+    a DGX Spark. The next song then moved it back. Hiding the generator from decode skips
+    both moves; the audio decoder itself still loads and leaves as before.
+    """
+    decode = pipe.decode
+
+    def decode_in_place(*args, **kwargs):
+        generator, pipe._model = pipe._model, None
+        try:
+            return decode(*args, **kwargs)
+        finally:
+            pipe._model = generator
+
+    pipe.decode = decode_in_place
+    return pipe
+
+
 def load_packed(model_name: str, root: Path):
     """The fp4 path: a pack when it matches this host, a build when it does not."""
     from yue2 import YuE2Pipeline
@@ -593,12 +615,12 @@ def load(model: str, name: str = "bf16", root: Path | None = None):
     if name == "nvfp4":
         if root is None:
             raise SystemExit("nvfp4 needs --pack-dir, where the packed weights are kept")
-        return load_packed(model, root)
+        return keep_generator(load_packed(model, root))
     started = time.time()
     pipe = YuE2Pipeline.from_pretrained(model, device="cuda", quantization=ENGINE_QUANTIZATION[name])
     pipe.__enter__()
     say(f"loaded {model} as {name} in {time.time() - started:.1f}s")
-    return pipe
+    return keep_generator(pipe)
 
 
 class Worker:
