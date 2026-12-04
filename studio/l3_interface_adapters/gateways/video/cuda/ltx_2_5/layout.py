@@ -96,8 +96,13 @@ def virtual_look_coordinates(editor):
     editor._prepare_keyframe_coords = coordinates
 
 
-def layout_edit(pipe, edit, arguments, weight, frames):
-    """Render a Layout edit. The look is the sole item in arguments['conditions']."""
+def layout_edit(pipe, edit, arguments, weight, frames, install, move):
+    """Render a Layout edit. The look is the sole item in arguments['conditions'].
+
+    `install` loads the adapter through ordinary memory, and `move` stages the upsampler
+    the same way; the child passes both, so this module runs in the same process without
+    reading the script again.
+    """
     engine = runtime()
     source = engine.upsampler_source()
     engine.seed(arguments["generator"].initial_seed())
@@ -122,9 +127,7 @@ def layout_edit(pipe, edit, arguments, weight, frames):
         audio_guidance_rescale=0.0,
     )
     try:
-        editor.load_lora_weights(
-            str(weight.parent), weight_name=weight.name, adapter_name="layout", local_files_only=True
-        )
+        install(editor, weight, "layout")
         editor.set_adapters("layout", edit["strength"])
         video, audio = editor(
             **common,
@@ -138,7 +141,7 @@ def layout_edit(pipe, edit, arguments, weight, frames):
             return_dict=False,
         )
         model = engine.upsampler(source)
-        model.to(editor._execution_device)
+        move(model, editor._execution_device)
         upsample = engine.upsample(editor.vae, model)
         video = upsample(latents=video, latents_normalized=False, output_type="latent", return_dict=False)[0]
         del upsample, model

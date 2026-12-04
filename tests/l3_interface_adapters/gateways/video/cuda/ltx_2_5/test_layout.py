@@ -53,13 +53,18 @@ def test_layout_carries_look_and_source_through_both_stages(monkeypatch, with_pr
     }
     if not with_progress:
         del arguments["callback_on_step_end"]
-    result = layout.layout_edit(object(), {"strength": 0.8}, arguments, Path("/models/layout.safetensors"), ["frame"])
+    install, move = Mock(), Mock()
+    result = layout.layout_edit(
+        object(), {"strength": 0.8}, arguments, Path("/models/layout.safetensors"), ["frame"], install, move
+    )
     assert result == ("result", "sound")
     assert [(call["height"], call["width"]) for call in calls] == [(224, 384), (448, 768)]
     assert all(call["reference_conditions"][0].frames == ["frame"] for call in calls)
     assert all(call["conditions"][0].index == 1 and call["conditions"][0].crf == 0 for call in calls)
     assert calls[1]["latents"] == "upscaled" and calls[1]["audio_latents"] == "audio"
     runtime.upsampler.assert_called_once_with("/upsampler")
+    install.assert_called_once_with(editor, Path("/models/layout.safetensors"), "layout")
+    move.assert_called_once_with(upsampler, "cuda")
     assert calls[0]["sigmas"] == runtime.sigmas and calls[1]["sigmas"] == runtime.refine_sigmas
     editor.unload_lora_weights.assert_called_once_with()
     assert arguments["conditions"][0] is look
@@ -74,7 +79,7 @@ def test_layout_refuses_a_missing_upsampler_before_any_stage(monkeypatch):
     )
     monkeypatch.setattr(layout, "runtime", lambda: runtime)
     with pytest.raises(ValueError, match="Install the Layout to Render upsampler"):
-        layout.layout_edit(object(), {"strength": 1}, {}, Path("/layout"), ["frame"])
+        layout.layout_edit(object(), {"strength": 1}, {}, Path("/layout"), ["frame"], Mock(), Mock())
     editor.assert_not_called()
     editor.load_lora_weights.assert_not_called()
 
@@ -102,7 +107,7 @@ def test_layout_unloads_adapter_if_generation_fails(monkeypatch):
         "generator": SimpleNamespace(initial_seed=lambda: 7),
     }
     with pytest.raises(RuntimeError, match="generation failed"):
-        layout.layout_edit(object(), {"strength": 1}, arguments, Path("/layout"), ["frame"])
+        layout.layout_edit(object(), {"strength": 1}, arguments, Path("/layout"), ["frame"], Mock(), Mock())
     editor.unload_lora_weights.assert_called_once_with()
 
 
@@ -137,7 +142,7 @@ def test_layout_unloads_adapter_if_upsampler_load_fails(monkeypatch):
         "generator": SimpleNamespace(initial_seed=lambda: 7),
     }
     with pytest.raises(RuntimeError, match="upsampler unavailable"):
-        layout.layout_edit(object(), {"strength": 1}, arguments, Path("/layout"), ["frame"])
+        layout.layout_edit(object(), {"strength": 1}, arguments, Path("/layout"), ["frame"], Mock(), Mock())
     editor.unload_lora_weights.assert_called_once_with()
 
 
