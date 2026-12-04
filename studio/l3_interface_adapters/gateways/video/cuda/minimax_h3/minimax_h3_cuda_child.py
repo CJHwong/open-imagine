@@ -218,6 +218,8 @@ def split_decoder_bias(vae) -> None:
     expected = vae.config.decoder_num_layers
     if len(down) != expected:
         raise RuntimeError(f"The video decoder changed: found {len(down)} of {expected} down projections.")
+    if any(layer.bias is None for layer in down):
+        raise RuntimeError("The video decoder changed: its down projections have no bias.")
     for layer in down:
         layer.forward = functools.partial(_bias_after_multiply, layer)
 

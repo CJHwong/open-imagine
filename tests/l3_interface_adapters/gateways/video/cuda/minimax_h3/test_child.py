@@ -329,6 +329,15 @@ def test_the_split_reads_the_weight_at_call_time(monkeypatch):
     assert found["blocks.0.ff.net.2"].forward("x")[2] == "landed"
 
 
+def test_a_decoder_without_a_bias_is_refused_at_load(monkeypatch):
+    split_world(monkeypatch)
+    vae, found = decoder_vae(["blocks.0.ff.net.2"], layers=1)
+    found["blocks.0.ff.net.2"].bias = None
+
+    with pytest.raises(RuntimeError, match="no bias"):
+        child.split_decoder_bias(vae)
+
+
 def test_a_decoder_with_another_layout_is_refused(monkeypatch):
     split_world(monkeypatch)
     vae, _ = decoder_vae(["blocks.0.ff.net.2"], layers=36)
@@ -474,6 +483,12 @@ def test_flash_loads_its_own_transformers_and_keeps_its_small_layers_in_bf16(fla
         assert not [part for part in kept if model.layers[part] in quantized]
     assert f"loaded {child.FLASH_MODEL}" in capsys.readouterr().err
     assert (pipe.min_duration, pipe.max_duration) == (3.0, 15.0)
+
+
+def test_flash_splits_the_decoder_bias_too(flash, world):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
+
+    assert world.split == [pipe.components["vae"]]
 
 
 def test_flash_refuses_to_load_when_its_swap_no_longer_matches(flash):
