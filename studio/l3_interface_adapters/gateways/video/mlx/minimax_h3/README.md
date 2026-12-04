@@ -30,7 +30,7 @@ The built-in integration drives Phosphene's staged runner at commit
   grid, and the clip has no more pixels than 1280 x 704. The memory gate estimates such a size
   by its packed rows, as it does for the sizes on the menu.
 - The base schedule uses nine sigma points and eight transformer evaluations.
-- Fast mode runs four on the same weights, for clips up to the size of 1024 x 576 at 124 frames with one keyframe. See
+- Fast mode runs four on the same weights. It was measured up to 1024 x 576 at 124 frames with one keyframe. See
   "Fast mode" below.
 - LoRA files that your settings list. See "LoRAs" below.
 - Ordered batches use Studio's sequential fallback. One child renders one clip.
@@ -214,12 +214,12 @@ with one still, at 1024 x 576, 124 frames and seed 42:
 | Eight evaluations | not recorded | 754 s, through the Studio API | about 29.3 GiB |
 | Four evaluations, seven scenes | 344 to 347 s | 413 to 450 s | 29.2 GiB |
 
-The memory gate keeps the base figure, because the peak did not change. Fast mode refuses a clip
-with more packed video rows than the measured clip: 1024 x 576 at 124 frames with one keyframe,
-which is 21,888 rows. Each keyframe adds one latent frame of rows, so the same clip with three
-keyframes is refused. The engine's own campaign found that a shorter schedule fails first on long clips: eight evaluations duplicated a subject at
-about 25,000 rows. That figure counts the text and audio rows too, so the margin is smaller than
-the difference suggests. 1280 x 704 takes Fast mode only at 73 frames.
+The memory gate keeps the base figure, because the peak did not change. The measured clip,
+1024 x 576 at 124 frames with one keyframe, is 21,888 packed video rows. Fast mode takes a clip
+with more rows too: the measured size is a guide for the quality and no limit of the machine, so
+the note of the mode names it and the person judges the clip. The engine's own campaign found that a shorter schedule
+fails first on long clips: eight evaluations duplicated a subject at about 25,000 rows. That
+figure counts the text and audio rows too. No run here tried four evaluations on a larger clip.
 
 No blind test compared four evaluations against eight. The seven clips at four looked coherent,
 but generated details and motion can differ.

@@ -15,7 +15,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities imp
     BASE_FORWARDS,
     CAPABILITIES,
     FAST_FORWARDS,
-    FAST_MAX_ROWS,
+    FAST_MEASURED_ROWS,
     FLASH,
     FLASH_CAPABILITIES,
     FLASH_FORWARDS,
@@ -544,33 +544,24 @@ def test_gateway_runs_fast_mode_as_half_the_forwards_and_reports_its_steps(ready
     progress.assert_called_once_with(1, forwards, 7)
 
 
-def test_fast_mode_takes_the_measured_clip_and_its_rows_cap_matches_it():
+def test_the_measured_fast_clip_has_the_rows_its_note_names():
     # The measured clip came from one still, and each still adds one latent frame of rows.
-    assert video_rows(1024, 576, 124, 1) == FAST_MAX_ROWS
-    assert video_rows(1024, 576, 124, 0) < FAST_MAX_ROWS < video_rows(1024, 576, 124, 2)
-    assert video_rows(1280, 704, 73, 2) <= FAST_MAX_ROWS < video_rows(1024, 576, 141, 0)
+    assert video_rows(1024, 576, 124, 1) == FAST_MEASURED_ROWS == 21888
+    assert "1024 x 576 at 124 frames with one keyframe" in CAPABILITIES.fast_mode_note
 
 
 @pytest.mark.parametrize(
-    "width,height,frames,stills,taken",
+    "width,height,frames,stills",
     [
-        (512, 288, 175, 3, True),
-        (512, 512, 175, 0, True),
-        (1024, 576, 124, 0, True),
-        (1024, 576, 124, 1, True),
-        (576, 1024, 124, 1, True),
-        (1280, 704, 73, 2, True),
-        (1024, 576, 124, 2, False),
-        (1024, 576, 124, 3, False),
-        (1280, 704, 73, 3, False),
-        (1024, 576, 141, 0, False),
-        (1280, 704, 90, 0, False),
-        (704, 1280, 175, 0, False),
+        (1024, 576, 124, 1),
+        (1024, 576, 124, 3),
+        (1280, 704, 90, 0),
+        (704, 1280, 175, 0),
     ],
 )
-def test_gateway_refuses_fast_mode_past_the_measured_clip_before_starting_a_child(
-    ready, width, height, frames, stills, taken
-):
+def test_fast_mode_runs_a_clip_past_the_measured_one(ready, width, height, frames, stills):
+    """The measured size is a note for the person, not a limit of the gateway."""
+
     def execute(_command, **options):
         options["consume_output"](b"\0\0\0\x18ftypisom")
 
@@ -578,15 +569,9 @@ def test_gateway_refuses_fast_mode_past_the_measured_clip_before_starting_a_chil
     references = tuple(still(frame) for frame in (0, frames // 2, frames - 1)[:stills])
     clip = job(fast_mode=True, width=width, height=height, num_frames=frames, references=references)
 
-    if taken:
-        MinimaxH3BackendGateway(ready).run(clip)
-        ready.run_process.assert_called_once()
-    else:
-        with pytest.raises(InvalidJob, match="up to the size of 1024 x 576 at 124 frames with one keyframe"):
-            MinimaxH3BackendGateway(ready).run(clip)
-        ready.run_process.assert_not_called()
-        # The same clip at the base schedule runs.
-        MinimaxH3BackendGateway(ready).run(replace(clip, fast_mode=False))
+    MinimaxH3BackendGateway(ready).run(clip)
+
+    ready.run_process.assert_called_once()
 
 
 def write_flash_pack(models, pack, dropped):
@@ -795,9 +780,8 @@ def test_gateway_refuses_pictures_the_engine_cannot_take_before_starting_a_child
         MinimaxH3BackendGateway(ready).run(job(pictures=pictures))
 
 
-def test_fast_mode_counts_each_picture_as_its_most_rows():
-    assert video_rows(1024, 576, 124, 1, 0) == FAST_MAX_ROWS
-    assert video_rows(1024, 576, 124, 1, 1) == FAST_MAX_ROWS + 1024
+def test_each_picture_counts_as_its_most_rows():
+    assert video_rows(1024, 576, 124, 1, 1) == video_rows(1024, 576, 124, 1, 0) + 1024
 
 
 def test_flash_offers_pictures_only_from_a_folder_that_holds_its_picture_pack(flash_ready):

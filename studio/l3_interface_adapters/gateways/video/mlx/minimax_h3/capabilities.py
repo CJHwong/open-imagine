@@ -36,11 +36,13 @@ GENERATE = VideoMode(
 # four on the same weights. On 2026-11-09, on an M5 Pro with 64 GiB, seven 1024 x 576 clips of
 # 124 frames, each from one still, took about 417 s at four against 754 s at eight, with the
 # same 29.2 GiB worker peak. The engine's authors found that a shorter schedule fails first on
-# long clips, so Fast mode takes no clip with more video rows than the ones measured. A still
-# adds one latent frame of rows, the same count as the memory gate's `_h3_rows`.
+# long clips. That is a risk to the quality and no limit of the machine, so Fast mode takes a
+# larger clip too: the note of the mode names the size that was measured, FAST_MEASURED_ROWS,
+# and the person judges the clip. The memory gate still refuses what the machine cannot hold.
+# A still adds one latent frame of rows.
 BASE_FORWARDS = 8
 FAST_FORWARDS = 4
-FAST_MAX_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
+FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
 
 
 def video_rows(width, height, frames, stills, pictures=0):
@@ -60,6 +62,7 @@ SHAPES = (
     VideoShape("9:16", 704, 1280),
     VideoShape("1:1", 512, 512),
 )
+
 
 # 175 frames is 7.3 s at 24 fps. Measured on 2026-11-07 on the same machine through the Studio API,
 # at 512 x 288: text took 187 s, and a first frame, a last frame and a voice track took 209 s.
@@ -96,7 +99,8 @@ CAPABILITIES = VideoCapabilities(
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3. Change both.
     fast_mode_note=(
         "Runs half the denoise steps on the same weights. Faster; generated details and motion "
-        "may differ. Takes clips up to the size of 1024 x 576 at 124 frames with one keyframe."
+        "may differ. Tested up to 1024 x 576 at 124 frames with one keyframe: a larger clip runs, "
+        "and it can repeat a subject or break the motion."
     ),
 )
 

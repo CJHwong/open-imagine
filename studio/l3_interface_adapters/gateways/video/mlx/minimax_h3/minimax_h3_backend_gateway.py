@@ -16,7 +16,7 @@ from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 
-from .capabilities import BASE, CAPABILITIES, FAST_FORWARDS, FAST_MAX_ROWS, PICTURE_SIZE, video_rows
+from .capabilities import BASE, CAPABILITIES, FAST_FORWARDS, PICTURE_SIZE
 from .launcher import uv_launcher
 from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, weights_ready
 
@@ -113,12 +113,6 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob(f"{self._variant.name} takes at most {max_pictures} pictures.")
         for picture in job.pictures:
             _check_picture_shape(picture.png)
-        rows = video_rows(job.width, job.height, job.num_frames, len(job.references), len(job.pictures))
-        if job.fast_mode and rows > FAST_MAX_ROWS:
-            raise InvalidJob(
-                "H3 Fast mode takes clips up to the size of 1024 x 576 at 124 frames with one keyframe. "
-                "Shorten the clip, place fewer keyframes or pictures, or turn Fast mode off."
-            )
         loras = self._lora_files(job)
         forwards = FAST_FORWARDS if job.fast_mode else self._variant.forwards
         settings = self._context.settings
