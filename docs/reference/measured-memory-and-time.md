@@ -627,6 +627,19 @@ base H3, under `[memory] policy = "boundary"` at 84%. The two did not stay loade
 | generate, one repeated line, 463 characters, 84.9 s of decoded audio at 48000 Hz | 6.54 | 9.96 | 144.3 | Decoded | 1 |
 | generate, style and no lyrics, 187.5 s of decoded audio at 48000 Hz | 6.70 | 10.16 | 231.5 | Decoded | 1 |
 
+The rows above predate 2026-12-04. Before then, each song moved the generator to the CPU before the
+audio decode, and on the Spark that copy took about 46 s with the GPU idle. Since then the generator
+stays on the GPU. The same style and short lyric, 57.2 s of audio for bf16 and 61.4 s for nvfp4, ran
+through the studio on port 8770 with no other GPU job:
+
+| Backend | Before, warm (s) | After, warm (s) | Lowest MemAvailable, before and after (GiB) |
+| --- | --- | --- | --- |
+| `yue_2` (bf16) | 110.9, 103.7 | 61.9, 62.5 | 99.2, 98.8 (both backends in one run) |
+| `yue_2_nvfp4` | 70.9, 49.3 | 36.3, 36.1 | |
+
+The audio samples were identical before and after. A hash of the WAV file still changes on every
+run, because the file's `PEAK` chunk holds the time it was written, so compare the samples instead.
+
 #### BF16 lyric lengths
 
 The first and warm short requests use the same worker. The other cases use their recorded model states.
