@@ -1114,6 +1114,28 @@ measured but not shipped. "Still open" means no run covers the question.
 | AuK Base | Base runs the same weights as Flash. Its measured allocated memory is 22.0 GiB and its reserved memory 25.7 GiB, against Flash's 22.0 and 25.4. The 29.4 GiB figure in the capability table is an estimate, not a measurement. Base is slower because its sampler runs 32 steps with CFG: 9.2 to 18.7 s per call against Flash's 0.9 to 1.8 s. | Three design calls, stage timings and allocator statistics | Measured |
 | LTX export | After the pipeline returns, the uint8 conversion and the MP4 write take 1.01 s at 768x448x97. The historical 2.7 s for the same size includes the pipeline's float32 numpy copy. | One clip, instrumented `encode` | Measured |
 | H3 export | The clip is a PIL list and the MP4 encoder stacks it again. After the pipeline returns, the stack and the write take 1.00 s at 640x384x124. | One clip, instrumented `encode` | Measured |
+| Drama 3 | The lifecycle audit left two questions: whether the CUDA graph path runs in the child, and what the stages cost. The child log answers both. It captures four KV buckets (1024, 2048, 4096, 10240) in 5.8 s at load, after a 32-frame warm-up. The request then prefilled 60 rows in 0.14 s, decoded 273 frames in 14.73 s (18.54 frames/s) and peaked at 41.3 GiB on the device. No lifecycle change is warranted. | Child log for one 12.7 s generate, seed 7 | Measured |
+
+### Mixed sequence, 2026-12-05
+
+One studio on `3fead12`, seed 7, after a first pass left AuK, Qwen and YuE2 resident. Each row
+gives the whole request, load included when the model was not resident, and the resident set
+after it.
+
+| Step | Wall | Resident after |
+| --- | ---: | --- |
+| Image generate, 512 square | 2.3 s | `qwen_image_2_1_turbo` |
+| Image cancel, then generate | 15.8 s | `qwen_image_2_1_turbo` |
+| LTX generate, 768x448x97 | 103.9 s | `ltx_2_5` |
+| AuK Flash design, 4 s | 28.0 s | `auk_flash`, `ltx_2_5` |
+| AuK Flash clone, 4 s reference | 1.7 s | `auk_flash`, `ltx_2_5` |
+| YuE2 instrumental | 125.2 s | `auk_flash`, `yue_2` |
+| Image generate again | 23.9 s | `auk_flash`, `qwen_image_2_1_turbo`, `yue_2` |
+
+The cancel removed the image model from the resident list, and the next image run reloaded it.
+The LTX clip matched the earlier Generate SHA-256, and the AuK WAV matched the A/B, so the
+mixed loads do not change the output. Three models stayed resident at the end, under the
+102 GiB boundary.
 
 ### Loader and decoder pairs
 
