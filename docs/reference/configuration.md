@@ -170,6 +170,13 @@ LTX-2.5 78.6, base MiniMax H3 62.3, H3 Flash 43.8, Drama-3 45.2, AuK base 29.4, 
 bf16 build and needs 36 at nvfp4. H3-Image's figure is for its fp8 default; its nvfp4 path
 peaks near 105 GiB and should not share the pool.
 
+Under `boundary`, a prompt rewriter that declares its own figure stays loaded between Rewrite
+presses, beside the image model. Qwen Turbo's rewriter declares 22, its load included. It is
+the first model freed when a run needs room. A rewrite never frees a model to make room for
+itself. When the rewriter fits neither the boundary nor the memory free on the machine, less an
+8 GiB reserve, the rewrite is refused with a 503 and frees nothing. Under `immediate`, a rewrite
+frees the loaded models first and frees its rewriter when it ends, as before.
+
 The Settings menu's Generation section applies to every workspace and API caller.
 “Check memory before generation” is off by default. When off, Studio skips all
 memory admission checks, including checks against known estimates.

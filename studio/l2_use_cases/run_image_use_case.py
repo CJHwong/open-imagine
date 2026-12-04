@@ -89,6 +89,7 @@ class RunImageUseCase:
         rewriter: PromptRewriterGateway | None = None,
         *,
         residency: ModelResidencyGateway,
+        rewriter_slots: tuple[str, ...] = (),
     ):
         self._catalog = catalog
         self._progress = progress
@@ -97,6 +98,8 @@ class RunImageUseCase:
         self._clock = clock
         self._rewriter = rewriter
         self._residency = residency
+        # The residency's names for the rewriters it can keep beside an engine.
+        self._rewriter_slots = rewriter_slots
         # One run at a time: the GPU is saturated by one, and two only slow each other.
         # A switch takes the same lock, so the backend cannot change under a run.
         self._engine_lock = engine_lock or threading.Lock()
@@ -130,6 +133,20 @@ class RunImageUseCase:
             self._progress.finish()
             self._engine_lock.release()
 
+    def _release_rewriter(self) -> None:
+        """Free the rewriter before the engine loads, unless the residency keeps it.
+
+        The rewriter is a second model and does not fit beside an engine on a 64 GB machine,
+        so there it goes first, at the cost of an engine rebuild after a rewrite, 3.8s for
+        mflux. A rewriter the residency keeps is counted against its boundary, and the claim
+        that follows frees it first when the engine needs the room.
+        """
+        if self._rewriter is None:
+            return
+        if any(self._residency.holds(slot) for slot in self._rewriter_slots):
+            return
+        self._rewriter.release()
+
     def _execute_batch(self, requests, completed, started, cancelled) -> list[RunImageResponse]:
         if not requests:
             raise InvalidJob("A batch needs at least one image.")
@@ -141,8 +158,7 @@ class RunImageUseCase:
         if any(len({job.loras for job in jobs if job.mode == mode}) > 1 for mode in {job.mode for job in jobs}):
             raise InvalidJob("Each image batch item in one mode must use the same LoRAs.")
         self._check_batch_cancel(cancelled)
-        if self._rewriter is not None:
-            self._rewriter.release()
+        self._release_rewriter()
         self._residency.claim(backend_id)
         self._progress.begin("Preparing batch")
         try:
@@ -276,11 +292,7 @@ class RunImageUseCase:
     ) -> ImageResult:
         if self._progress.consume_cancel():
             raise Cancelled("stopped before this image started")
-        # The rewriter is a second model and does not fit beside an engine on a
-        # 64 GB machine, so it goes before this one loads. It costs an engine
-        # rebuild after a rewrite, 3.8s for mflux.
-        if self._rewriter is not None:
-            self._rewriter.release()
+        self._release_rewriter()
         self._residency.claim(backend_id)
         self._progress.begin(label)
         should_stop = (

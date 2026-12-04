@@ -30,6 +30,10 @@ class ModelProvider:
     ready_assets: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """Files a prepare builds and a run reads, such as a pack of quantized weights. The
     model is not ready without them. They stay out of the storage cleanup's scope."""
+    rewriter_resident_gib: float | None = None
+    """The most memory this model's prompt rewriter takes, its load included. A boundary
+    policy keeps the rewriter beside the loaded models only with this figure, and refuses a
+    rewrite that does not fit rather than freeing a model for it."""
     environments: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """The engine scripts a run starts through uv, each with the Python the run asks for.
     A prepare builds their environments and the model is not ready without them. Storage

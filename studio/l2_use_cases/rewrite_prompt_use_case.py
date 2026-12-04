@@ -1,10 +1,14 @@
-"""Lengthen what is in the prompt box, and free the image engines while it runs.
+"""Lengthen what is in the prompt box, beside the loaded models when memory allows.
 
 The rewriter is a second model and it does not fit beside an image engine on a
-64 GB machine, so the engines go first and the run that follows loads one back.
-That is the rule the qwen21 backend already applies to its own two engines, one
-level up: never hold two models. The cost is one engine rebuild after a rewrite,
-3.8s for mflux.
+64 GB machine, so there the engines go first and the run that follows loads one
+back. The cost is one engine rebuild after a rewrite, 3.8s for mflux.
+
+A boundary policy with a measured rewriter keeps both instead. On a DGX Spark the
+rebuild cost 14.6 s on the Generate after each Rewrite, with 78 GiB still free. The
+rewriter then stays loaded for the next press, and it is the first model a run frees
+for room. A rewrite matters less than a run, so it never frees a model to get in: when
+it does not fit beside the loaded ones, it is refused.
 
 This use case also publishes the rewrite's phase, because the page draws its
 button from it: a rewrite is worth cancelling, and the page can only offer that
@@ -18,7 +22,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from studio.l1_entities.capabilities import Capabilities
-from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob
+from studio.l1_entities.errors import BackendBusy, Cancelled, InsufficientMemory, InvalidJob
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l2_use_cases.boundaries.backend_catalog_gateway import BackendCatalogGateway
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
@@ -98,6 +102,7 @@ class RewritePromptUseCase:
         engine_lock: threading.Lock,
         residency: ModelResidencyGateway,
         video_rewriter: PromptRewriterGateway | None = None,
+        rewriter_slot: Callable[[str], str | None] = lambda workspace: None,
     ):
         self._rewriter = rewriter
         self._video_rewriter = video_rewriter
@@ -106,11 +111,34 @@ class RewritePromptUseCase:
         self._clock = clock
         self._engine_lock = engine_lock
         self._residency = residency
+        # The residency's name for the rewriter a workspace would run now, or None when
+        # the residency does not count it.
+        self._rewriter_slot = rewriter_slot
 
-    def _free_host(self, host: str | None) -> None:
+    def _free_host(self, host: str | None, kept: str | None) -> None:
         """Free the model a failed rewrite ran inside, as a failed run frees its model."""
         if host is not None:
             self._residency.release_active()
+        if kept is not None:
+            self._residency.free(kept)
+
+    def _make_room(self, host: str | None, slot: str | None) -> str | None:
+        """Claim the host, keep the rewriter beside the loaded models, or free them all.
+
+        Returns the slot when the residency keeps the rewriter, and None otherwise.
+        """
+        if host is not None:
+            self._residency.claim(host)
+            return None
+        if slot is None or not self._residency.can_keep(slot):
+            self._residency.release()
+            return None
+        if not self._residency.admit(slot):
+            raise InsufficientMemory(
+                "The prompt rewriter does not fit beside the loaded models. Release memory in "
+                "Settings, or run without rewriting."
+            )
+        return slot
 
     def execute(self, request: RewriteRequest) -> RewriteResponse:
         rewriter = (
@@ -127,13 +155,11 @@ class RewritePromptUseCase:
         started = 0.0
         progress_started = False
         host = None
+        kept = None
         try:
             host = rewriter.resident_in()
             started = self._clock()
-            if host is None:
-                self._residency.release()
-            else:
-                self._residency.claim(host)
+            kept = self._make_room(host, self._rewriter_slot(request.workspace))
             # A cancel from an earlier request must not stop this rewrite.
             self._progress.clear_cancel()
             self._progress.begin()
@@ -148,7 +174,7 @@ class RewritePromptUseCase:
                 )
             except Cancelled:
                 # A cancel stops the child the rewrite ran in, so a host model is gone.
-                self._free_host(host)
+                self._free_host(host, kept)
                 return RewriteResponse(
                     prompt=request.prompt,
                     size=None,
@@ -156,7 +182,7 @@ class RewritePromptUseCase:
                     cancelled=True,
                 )
             except Exception:
-                self._free_host(host)
+                self._free_host(host, kept)
                 raise
             # A video's shape comes from its own controls, and its form has no size
             # list for a ratio to match. Looking one up there would name an image size
@@ -170,6 +196,7 @@ class RewritePromptUseCase:
             try:
                 if progress_started:
                     self._progress.finish()
-                rewriter.release()
+                if kept is None:
+                    rewriter.release()
             finally:
                 self._engine_lock.release()

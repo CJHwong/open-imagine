@@ -1618,6 +1618,7 @@
   "settings.memoryNote": "When enabled, Studio blocks a measured request that does not fit in the available memory. A setup with no measurement runs unchecked, and its Details say so.",
   "settings.release.title": "Model memory",
   "settings.release.loaded": "Loaded: {names}. Release frees this memory now, and the next run loads its model again.",
+  "settings.release.rewriter": "{name} prompt rewriter",
   "settings.release.none": "No model is loaded.",
   "settings.release.action": "Release",
   "settings.release.done": "Released the model memory.",

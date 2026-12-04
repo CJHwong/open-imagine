@@ -1381,6 +1381,13 @@ past `boundary_percent` of physical memory. A model with no measured footprint i
 never kept. The boundary controls retention. When memory checks are enabled,
 Studio checks a run's peak against free memory with the 8 GiB system reserve.
 
+Under `boundary`, an image rewriter with a measured footprint stays loaded between rewrites. It
+appears in `resident` as `<backend>:rewriter`, for example `qwen_image_2_1_turbo:rewriter`, and
+is the first model freed when a run needs room. A rewrite never frees a model for itself: when
+the rewriter fits neither the boundary nor the memory free on the machine less the 8 GiB
+reserve, `POST /api/v1/images/rewrite` and a `rewrite` operation answer `503` and free nothing.
+This check runs whether or not memory checks are enabled.
+
 `POST /api/v1/memory/release` frees every model under either policy. The page's
 workspace switch follows the policy. Settings > Generation lists the resident models by
 name and has a Release button that calls this route; during a run the route answers `409`

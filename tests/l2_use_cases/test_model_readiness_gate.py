@@ -50,6 +50,21 @@ class Residency(ModelResidencyGateway):
     def release(self):
         self.calls.append(("release",))
 
+    def can_keep(self, backend_id):
+        self.calls.append(("can_keep", backend_id))
+        return True
+
+    def admit(self, backend_id):
+        self.calls.append(("admit", backend_id))
+        return True
+
+    def holds(self, backend_id):
+        self.calls.append(("holds", backend_id))
+        return True
+
+    def free(self, backend_id):
+        self.calls.append(("free", backend_id))
+
 
 def test_a_run_on_a_prepared_model_claims_it():
     inner = Residency()
@@ -121,3 +136,14 @@ def test_the_model_a_rewriter_runs_inside_passes_through_the_gate():
     inner = Mock()
     inner.resident_in.return_value = "ltx_2_5"
     assert ReadyPromptRewriter(inner, Mock(), lambda: "ltx_2_5").resident_in() == "ltx_2_5"
+
+
+def test_the_gate_passes_the_keeping_calls_through():
+    inner = Residency()
+    gate = ReadyModelResidency(inner, Readiness(set()))
+
+    assert gate.can_keep("pen") and gate.admit("pen") and gate.holds("pen")
+    gate.free("pen")
+    assert gate.reclaimable_gib("pen") == 0.0
+
+    assert inner.calls == [("can_keep", "pen"), ("admit", "pen"), ("holds", "pen"), ("free", "pen")]

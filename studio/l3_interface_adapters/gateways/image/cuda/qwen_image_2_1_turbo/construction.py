@@ -26,6 +26,9 @@ QUANTIZERS = {"nvfp4", "bf16"}
 # A studio idle with the model loaded had 34.0 GiB less free memory than before its first
 # request, on the DGX Spark on 2026-11-28. The model runs at bf16.
 RESIDENT_GIB = 34.0
+# A Rewrite press with either card, in fp8, lowered free memory by 21.9 GiB at most, its load
+# included, on the DGX Spark on 2026-12-04. Both cards measured the same.
+REWRITER_RESIDENT_GIB = 22.0
 
 
 def rewriter_command(models: dict, quantize: str = "bf16") -> list[str]:
@@ -102,5 +105,6 @@ PROVIDER = ModelProvider(
     rewriter=build_rewriter,
     rewriter_cache=rewriter_cache,
     resident_gib=RESIDENT_GIB,
+    rewriter_resident_gib=REWRITER_RESIDENT_GIB,
     environments=environments,
 )

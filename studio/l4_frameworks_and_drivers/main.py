@@ -34,7 +34,7 @@ from studio.l2_use_cases.switch_music_backend_use_case import SwitchMusicBackend
 from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackendUseCase
 from studio.l2_use_cases.switch_voice_backend_use_case import SwitchVoiceBackendUseCase
 from studio.l3_interface_adapters.api.json_api import JsonApi
-from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+from studio.l3_interface_adapters.api.resource_admission import OS_RESERVE_GIB, ResourceAdmission
 from studio.l3_interface_adapters.controllers.form_controller import FormController
 from studio.l3_interface_adapters.controllers.music_controller import MusicController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController
@@ -75,6 +75,7 @@ from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions imp
 )
 from studio.l3_interface_adapters.gateways.model_registration.installed_model_catalog import InstalledModelCatalog
 from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
+from studio.l3_interface_adapters.gateways.rewriter_lifecycle_gateway import RewriterLifecycle
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
 from studio.l3_interface_adapters.gateways.stub.music_backend_gateway import StubMusicBackendGateway
 from studio.l3_interface_adapters.gateways.stub.video_backend_gateway import StubVideoBackendGateway
@@ -162,10 +163,22 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
 
 
 def resident_memory() -> dict[str, float]:
-    """The idle footprint of each built-in model that declares one."""
+    """The idle footprint of each built-in model that declares one, and of each rewriter that
+    declares one, under the rewriter's own slot."""
+    providers = host_providers()
     return {
-        provider.backend_id: provider.resident_gib for provider in host_providers() if provider.resident_gib is not None
+        **{provider.backend_id: provider.resident_gib for provider in providers if provider.resident_gib is not None},
+        **{
+            rewriter_slot(provider.backend_id): provider.rewriter_resident_gib
+            for provider in providers
+            if provider.rewriter_resident_gib is not None
+        },
     }
+
+
+def rewriter_slot(backend_id: str) -> str:
+    """The residency's name for a backend's prompt rewriter."""
+    return f"{backend_id}:rewriter"
 
 
 def build_image_backends(config: Config, plugins: InstalledModelCatalog | None = None, stub: bool = False) -> dict:
@@ -454,11 +467,20 @@ def assemble_studio(
     boundary_gib = None
     if memory_policy == "boundary" and total_memory_gib is not None:
         boundary_gib = total_memory_gib * memory_boundary_percent / 100
+    # A rewriter with a measured footprint gets a slot, so the residency counts it while it
+    # stays loaded between presses. Its release runs on the GPU thread, like its rewrite.
+    kept_rewriters = {
+        rewriter_slot(backend_id): RewriterLifecycle(ThreadConfinedPromptRewriter(one, gpu))
+        for backend_id, one in rewriters.items()
+        if rewriter_slot(backend_id) in (resident_memory or {})
+    }
     residency = InMemoryModelResidencyGateway(
-        runtimes,
+        {**runtimes, **kept_rewriters},
         policy=memory_policy,
         boundary_gib=boundary_gib,
         footprints=resident_memory,
+        expendable=tuple(kept_rewriters),
+        free_gib=(lambda: resource_memory_headroom()[1] / GIB - OS_RESERVE_GIB) if resource_memory_headroom else None,
     )
     # A run claims through the gate, so it never loads a model a prepare has not proved.
     gated = ReadyModelResidency(residency, readiness)
@@ -498,6 +520,7 @@ def assemble_studio(
             engine_lock=engine_lock,
             rewriter=rewriter,
             residency=gated,
+            rewriter_slots=tuple(kept_rewriters),
         ),
         read_progress=ReadProgressUseCase(progress),
         cancel=cancel,
@@ -509,6 +532,11 @@ def assemble_studio(
             video_rewriter=video_rewriter,
             engine_lock=engine_lock,
             residency=gated,
+            rewriter_slot=lambda workspace: (
+                rewriter_slot(catalog.active_id())
+                if workspace == "image" and rewriter_slot(catalog.active_id()) in kept_rewriters
+                else None
+            ),
         ),
         read_rewrite_progress=ReadRewriteProgressUseCase(rewrite_progress),
         cancel_rewrite=CancelRewriteUseCase(rewrite_progress),

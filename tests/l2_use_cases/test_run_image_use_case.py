@@ -675,3 +675,37 @@ def test_a_batch_refuses_two_lora_sets_in_one_mode_before_any_engine_work(studio
         use_case.execute_batch([warm, grain], lambda *_: None, lambda *_: None, lambda: False)
     assert backend.jobs == []
     assert not use_case._engine_lock.locked()
+
+
+class KeepingResidency(FakeModelResidencyGateway):
+    """A residency that keeps the rewriter, and so frees it itself when a claim needs room."""
+
+    def holds(self, backend_id: str) -> bool:
+        return backend_id == "fake:rewriter"
+
+
+def test_a_rewriter_the_residency_keeps_is_left_to_the_claim():
+    log: list[str] = []
+    backend = FakeBackendGateway()
+    backend.stop_check = lambda step: log.append(f"engine step {step}")
+    catalog = InMemoryBackendCatalogGateway({"fake": backend}, default_id="fake", visible_ids=("fake",))
+    use_case = RunImageUseCase(
+        catalog,
+        InMemoryProgressGateway(),
+        InMemoryReferenceStoreGateway(),
+        rewriter=RecordingRewriter(log),
+        residency=KeepingResidency(),
+        rewriter_slots=("fake:rewriter",),
+    )
+    use_case.execute(request(options={"steps": "1"}))
+    assert log == ["engine step 1"]
+
+
+def test_a_native_batch_leaves_a_kept_rewriter_to_the_claim(studio):
+    use_case, _, _, _ = studio
+    events = []
+    use_case._rewriter = RecordingRewriter(events)
+    use_case._residency = KeepingResidency()
+    use_case._rewriter_slots = ("fake:rewriter",)
+    use_case.execute_batch([request()], lambda *_: None, lambda *_: None, lambda: False)
+    assert "rewriter release" not in events
