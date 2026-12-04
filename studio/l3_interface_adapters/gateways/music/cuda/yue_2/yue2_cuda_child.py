@@ -549,6 +549,40 @@ def keep_generator(pipe):
     return pipe
 
 
+def keep_decoder(pipe):
+    """Keep the audio decoder on a GPU that shares the host's memory, after its first song.
+
+    Decode loads the decoder once, moves it to the device, and moves it back to the CPU in a
+    finally. Where the CPU and GPU share one memory the return move frees nothing and costs
+    about 1.9 s of every later decode. The decoder instance is created inside the first
+    decode, so this wrapper arms the skip after that call; the next decode still moves it in,
+    which is cheap, and the move out is gone from then on.
+    """
+    import torch
+
+    if not torch.cuda.get_device_properties("cuda").is_integrated:
+        return pipe
+    decode = pipe.decode
+
+    def decode_keeping_the_decoder(*args, **kwargs):
+        result = decode(*args, **kwargs)
+        model = getattr(pipe, "_vae", None)
+        if model is not None and not getattr(model, "_stays_on_device", False):
+            move = model.to
+
+            def to(device, *more, **options):
+                if str(device) == "cpu":
+                    return model
+                return move(device, *more, **options)
+
+            model.to = to
+            model._stays_on_device = True
+        return result
+
+    pipe.decode = decode_keeping_the_decoder
+    return pipe
+
+
 def load_packed(model_name: str, root: Path):
     """The fp4 path: a pack when it matches this host, a build when it does not."""
     from yue2 import YuE2Pipeline
@@ -619,12 +653,12 @@ def load(model: str, name: str = "bf16", root: Path | None = None):
     if name == "nvfp4":
         if root is None:
             raise SystemExit("nvfp4 needs --pack-dir, where the packed weights are kept")
-        return keep_generator(load_packed(model, root))
+        return keep_decoder(keep_generator(load_packed(model, root)))
     started = time.time()
     pipe = YuE2Pipeline.from_pretrained(model, device="cuda", quantization=ENGINE_QUANTIZATION[name])
     pipe.__enter__()
     say(f"loaded {model} as {name} in {time.time() - started:.1f}s")
-    return keep_generator(pipe)
+    return keep_decoder(keep_generator(pipe))
 
 
 class Worker:

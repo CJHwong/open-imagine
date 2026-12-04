@@ -615,6 +615,59 @@ def test_a_discrete_gpu_still_moves_the_generator_out_for_decode(monkeypatch):
     assert generator.moved_to == "cpu"
 
 
+class MovableDecoder:
+    def __init__(self):
+        self.device = None
+        self.moves = []
+
+    def to(self, device, *args, **kwargs):
+        self.moves.append(str(device))
+        self.device = str(device)
+        return self
+
+
+class DecodePipe:
+    """The upstream decode shape: load once, move in, move out in a finally."""
+
+    _vae = None
+
+    def __init__(self, decoder):
+        self.decoder = decoder
+
+    def decode(self, latents, **kwargs):
+        if self._vae is None:
+            self._vae = self.decoder
+        self._vae.to("cuda")
+        try:
+            return ("audio", latents, kwargs)
+        finally:
+            self._vae.to("cpu")
+
+
+def test_the_decoder_stays_on_a_gpu_that_shares_memory_after_the_first_song(monkeypatch):
+    fake_modules(monkeypatch)
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(DecodePipe(decoder))
+
+    pipe.decode("first")
+    assert decoder.moves == ["cuda", "cpu"]
+
+    pipe.decode("second")
+    assert decoder.moves == ["cuda", "cpu", "cuda"]
+    assert decoder.device == "cuda"
+
+
+def test_a_discrete_gpu_still_moves_the_decoder_out_after_every_song(monkeypatch):
+    fake_modules(monkeypatch, recorded={"integrated": False})
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(DecodePipe(decoder))
+
+    pipe.decode("first")
+    pipe.decode("second")
+
+    assert decoder.moves == ["cuda", "cpu", "cuda", "cpu"]
+
+
 def test_the_generator_is_hidden_during_a_failed_decode_and_comes_back(monkeypatch):
     fake_modules(monkeypatch)
     generator = SimpleNamespace()
