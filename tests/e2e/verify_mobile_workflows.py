@@ -10,6 +10,7 @@ import time
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
 from style_controls import open_style_section
+from voice_helpers import choose_voice_profile
 
 BASE = "http://127.0.0.1:" + sys.argv[1]
 
@@ -202,6 +203,13 @@ def check_prompt_aids(page):
     print("PASS focused prompt keeps the next tap, all", count, "templates and", picks, "Look options", flush=True)
 
 
+def describe_voice(page):
+    """Voice opens on its default model, whose design mode also needs a voice described."""
+    description = page.locator("#voice-description")
+    if description.count() and not description.input_value():
+        choose_voice_profile(page)
+
+
 def check_media_runs(page):
     for workspace, field, button, text in (
         ("video", "#video-prompt", "#video-generate", "A cup turns slowly."),
@@ -211,6 +219,8 @@ def check_media_runs(page):
         open_workspace(page, workspace)
         for attempt in range(2):
             controls(page)
+            if workspace == "voice":
+                describe_voice(page)
             page.locator(field).fill(text + str(attempt))
             page.locator(button).tap()
             pane(page, "preview")
@@ -303,6 +313,8 @@ def check_rejected_starts(page):
         controls(page)
         if workspace == "image":
             page.locator('label[for="mode-generate"]').tap()
+        if workspace == "voice":
+            describe_voice(page)
         page.locator(field).fill("Retain this input after a rejected request.")
         page.route("**" + endpoint, lambda route: route.fulfill(status=400, json={"error": "Rejected request."}))
         page.locator(button).tap()
@@ -368,11 +380,14 @@ def check_galleries(page):
                 const copy = shelf.querySelector('.gallery-card-text, .gallery-no-results');
                 const search = shelf.querySelector('input[type=search]');
                 const number = shelf.querySelector('.gallery-card .tile-words .no');
+                // A card always draws its number, so a card without one is a fault, not a skip.
+                if (shelf.querySelector('.gallery-card') && !number) return null;
                 const pairs = [[getComputedStyle(copy).color, getComputedStyle(shelf).backgroundColor],
                   [getComputedStyle(search, '::placeholder').color, getComputedStyle(search).backgroundColor]];
                 if (number) pairs.push([getComputedStyle(number).color, getComputedStyle(number.closest('.gallery-card')).backgroundColor]);
                 return pairs;
             }""")
+            assert pairs is not None, f"{workspace}/{theme}: a gallery card draws no number"
             check_contrast(workspace, theme, pairs)
         print("PASS", workspace, "gallery text contrast in all eight themes", flush=True)
 

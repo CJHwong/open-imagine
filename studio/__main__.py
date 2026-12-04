@@ -8,7 +8,7 @@ controls local gallery storage. The server binds 127.0.0.1 by default.
 USAGE:
     uv run studio                      # http://127.0.0.1:8765, official Qwen Turbo
     uv run studio --port 9000
-    uv run studio --backend qwen21 -q 8
+    uv run studio --backend qwen_image_2_1 -q 8
     uv run studio --memory-policy boundary --memory-boundary-percent 84 --queue-max-size 8
     uv run studio --stub --port 8832   # the page on fake engines, for page work
     uv run studio --allow-origin https://my-mac.example.ts.net:8765   # behind a proxy

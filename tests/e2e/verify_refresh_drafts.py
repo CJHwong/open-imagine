@@ -1,6 +1,6 @@
 """Check Image and Video drafts against a fresh all-backend stub.
 
-Run against `uv run studio --stub --all-backends --backend qwen21 --port <port>`. The
+Run against `uv run studio --stub --all-backends --backend qwen_image_2_1 --port <port>`. The
 Image draft names a step count, which only a backend with an editable step count accepts.
 """
 

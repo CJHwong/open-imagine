@@ -1,6 +1,6 @@
 """Check readable model names, workspace alignment, and full-width choice grids.
 
-Run against a fresh all-backend qwen21 stub. No model is loaded.
+Run against a fresh all-backend qwen_image_2_1 stub. No model is loaded.
 uv run --with playwright python tests/e2e/verify_mobile_header_choices.py <port> [chromium|webkit]
 """
 

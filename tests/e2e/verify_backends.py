@@ -1,12 +1,12 @@
 """Real-run check of two backends behind one page: flux2 first, then a switch to qwen21.
 
 studio.toml offers one model, and the page draws no picker for one, so both flags
-are needed here. `--backend flux2` opens on flux2, which the opening checks read.
+are needed here. `--backend flux_2_klein` opens on flux2, which the opening checks read.
 `--all-backends` puts the rest in the picker, which is the only way the switch to
-qwen21 has a row to click: `--backend flux2` alone would offer flux2 and the
+qwen21 has a row to click: `--backend flux_2_klein` alone would offer flux2 and the
 configured default (Turbo), and the check would have nothing to switch to.
 
-    uv run studio --port <port> --backend flux2 --all-backends
+    uv run studio --port <port> --backend flux_2_klein --all-backends
     uv run --with playwright python tests/e2e/verify_backends.py <port>
 
 It makes three small images and loads both models, so it takes a few minutes.

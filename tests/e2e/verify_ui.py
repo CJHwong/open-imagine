@@ -13,7 +13,7 @@ The stub is enough, since this checks the page and not a model. It keeps each
 backend's real form and fakes only the engine, so the controls here are the ones
 the real backend declares, and a run finishes in seconds instead of minutes:
 
-    uv run studio --stub --backend qwen21 --all-backends --port <port>
+    uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>
     uv run --with playwright python tests/e2e/verify_ui.py <port>
     uv run --with playwright python tests/e2e/verify_ui.py <port> --headed    # watch it run
     uv run --with playwright python tests/e2e/verify_ui.py <port> --coverage  # and measure

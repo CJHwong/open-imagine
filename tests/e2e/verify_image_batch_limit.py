@@ -1,4 +1,4 @@
-"""The Image count menu respects the same item limit as the API. Use a fresh qwen21 all-backends stub."""
+"""The Image count menu respects the same item limit as the API. Use a fresh qwen_image_2_1 all-backends stub."""
 
 import io
 import sys
