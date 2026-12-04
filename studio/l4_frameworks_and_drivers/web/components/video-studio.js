@@ -2937,7 +2937,8 @@ class VideoStudio extends LitElement {
                 .footer=${() => String(outputs.length + 1).padStart(2, '0')}
                 .mark=${() => pencilLoop()}
                 .onPick=${() => this.showRenderMonitor()}
-                .content=${() => html`<span class="video-pending-indicator" aria-hidden="true"></span><span>${t('video.gallery.rendering')}</span>`}></gallery-tile>
+                .content=${() => nothing}
+                .overlay=${() => html`<span class="video-pending-indicator"></span><span>${t('video.gallery.rendering')}</span>`}></gallery-tile>
             </div>` : ''}
           <gallery-window .items=${newestFirst} .selected=${this.selectedClipId} .renderItem=${(clip, position) => html`
             <div class="video-gallery-item">
@@ -2949,9 +2950,9 @@ class VideoStudio extends LitElement {
                 .mark=${() => pencilLoop(true)}
                 .onPick=${() => this.selectClip(clip.id)}
                 .content=${() => html`${!clip.stub ? html`<gallery-media .identity=${'video-' + clip.id} .video=${true}
-                    .blocked=${Boolean(this.pendingRender)} .load=${() => this.galleryMedia(clip)}></gallery-media>`
-                    : html`<span class="video-clip-placeholder">${t('video.mark.stub')}</span>`}
-                  ${clip.starred ? starMark() : ''}
+                    .blocked=${Boolean(this.pendingRender)} .load=${() => this.galleryMedia(clip)}></gallery-media>` : nothing}
+                  ${clip.starred ? starMark() : ''}`}
+                .overlay=${() => html`${clip.stub ? html`<span class="video-clip-placeholder">${t('video.mark.stub')}</span>` : nothing}
                   <span class="video-clip-duration">${formatTime(clip.duration || 0)}</span>`}></gallery-tile>
             </div>`}></gallery-window>
         </div>

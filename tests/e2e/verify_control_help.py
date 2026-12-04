@@ -18,6 +18,7 @@ from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
 from style_controls import show_controls
+from voice_helpers import pin_voice_backend
 
 WORKSPACES = (
     ("image", "#prompt", "#go", "#image-stage", ".pic img"),
@@ -207,7 +208,14 @@ def check_details(page, actions, case, failures):
     sheet = page.locator("dialog[open]")
     expect(sheet.locator("dl")).to_be_visible()
     text = sheet.inner_text()
-    record(failures, "A visible control help preview." in text and "Seed" in text, case + "/metadata-preserved", text)
+    # The voice sheet labels it "Random seed" and shows "Random" when it has none, so the
+    # check asks for the number itself.
+    record(
+        failures,
+        "A visible control help preview." in text and re.search(r"\bseed\b\s+\d", text, re.I) is not None,
+        case + "/metadata-preserved",
+        text,
+    )
     check_titles(page, case + "/details", failures)
     sheet.get_by_role("button", name=re.compile("close", re.I)).first.click()
 
@@ -321,6 +329,8 @@ def check_workspace(browser, base, width, spec, failures):
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
     page = context.new_page()
     page.goto(base + "/?workspace=" + workspace)
+    if workspace == "voice":
+        page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     show_controls(page)
     case = workspace + "/" + str(width)
@@ -392,6 +402,8 @@ def check_workspace(browser, base, width, spec, failures):
 
 def main():
     failures = []
+    # Generate with a script alone needs Drama-3; AuK Flash, the default, opens in Design.
+    pin_voice_backend("http://127.0.0.1:" + sys.argv[1], "drama_3")
     arguments = sys.argv[2:]
     widths = tuple(int(argument) for argument in arguments if argument != "--webkit") or (280, 390, 768, 1024, 1440)
     engine = "webkit" if "--webkit" in arguments else "chromium"

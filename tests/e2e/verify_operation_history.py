@@ -57,7 +57,7 @@ with sync_playwright() as tool:
     print("PASS another browser library follows status without importing UI output", flush=True)
     second.wait_for_function("gallery.length === 1")
     for page in (first, second):
-        assert page.locator("#strip .frame .no").all_inner_texts() == ["01"]
+        assert page.locator("#strip .tile-words .no").all_inner_texts() == ["01"]
     second.wait_for_function("Boolean(gallery[0].look?.labels?.includes('Watercolor'))")
     print("PASS shared identities retain ordinary display numbers", flush=True)
     first.evaluate(
@@ -117,7 +117,7 @@ with sync_playwright() as tool:
     isolated = browser.new_context(viewport={"width": 1440, "height": 1000})
     api_page = open_page(isolated)
     api_page.wait_for_function("gallery.length === 1")
-    assert api_page.locator("#strip .frame .no").all_inner_texts() == ["01"]
+    assert api_page.locator("#strip .tile-words .no").all_inner_texts() == ["01"]
     assert api_page.evaluate("gallery[0].prompt") == "an API pear"
     print("PASS a fresh browser imports historical API results", flush=True)
     pending = isolated.request.post(

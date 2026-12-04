@@ -1470,7 +1470,8 @@ class VoiceStudio extends LitElement {
           .footer=${() => String(this.takesCount + 1).padStart(2, '0')}
           .mark=${() => pencilLoop()}
           .onPick=${() => { this.pausePlayback(); this.showGeneration = true; this.detailsOpen = false; }}
-          .content=${() => html`<span class="video-pending-indicator" aria-hidden="true"></span><span>${t('voice.gallery.generating')}</span>`}></gallery-tile>` : html`
+          .content=${() => nothing}
+          .overlay=${() => html`<span class="video-pending-indicator"></span><span>${t('voice.gallery.generating')}</span>`}></gallery-tile>` : html`
           <gallery-tile extra="voice-clip" stillClass="voice-clip-thumb"
             ?selected=${item?.take?.id === take.id && !this.showingGeneration}
             label=${t('voice.preview.selectAria', {number: this.clipNumber(take)})}
@@ -1478,7 +1479,8 @@ class VoiceStudio extends LitElement {
             .footer=${() => String(this.clipNumber(take)).padStart(2, '0')}
             .mark=${() => pencilLoop(true)}
             .onPick=${() => this.selectTake(segment.id, take.id)}
-            .content=${() => html`${this.renderWaveform(take)}<span class="voice-clip-duration num">${durationLabel(take.duration)}</span>`}></gallery-tile>`}></gallery-window>
+            .content=${() => this.renderWaveform(take)}
+            .overlay=${() => html`<span class="voice-clip-duration num">${durationLabel(take.duration)}</span>`}></gallery-tile>`}></gallery-window>
       </div>
     </section>`;
   }

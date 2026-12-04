@@ -11,6 +11,7 @@ import wave
 
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
+from tile_words import tile_word_faults
 
 
 def stored_sources(page):
@@ -232,9 +233,10 @@ def verify_score_sheet(browser, base):
     expect(card.locator(".music-sheet-notes svg").first).to_be_visible(timeout=60000)
     expect(card.locator(".music-song-style")).to_have_count(0)
     assert page.evaluate(
-        "() => document.querySelector('.music-strip .music-thumb:not(.music-pending-thumb) .music-thumb-note')"
+        "() => document.querySelector('.music-strip .music-thumb:not(.music-pending-thumb) + .tile-words .music-thumb-note')"
         ".innerHTML.includes('i-score')"
     ), "A score tile must wear the staff, not the note glyph"
+    assert not tile_word_faults(page), tile_word_faults(page)
     assert page.evaluate(
         "() => document.querySelector('gallery-browser[workspace=\"music\"]').items.every(item => item.score)"
     )

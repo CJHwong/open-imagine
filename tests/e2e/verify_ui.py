@@ -703,7 +703,9 @@ with sync_playwright() as playwright:
     frame_nodes(page).first.wait_for(state="visible", timeout=10000)
     check(
         "a finished run keeps one image, numbered 01",
-        frames(page) == 1 and frame_nodes(page).first.locator(".no").inner_text().strip() == "01",
+        frames(page) == 1
+        and frame_nodes(page).first.locator("xpath=following-sibling::*[1]").locator(".no").inner_text().strip()
+        == "01",
     )
     check(
         "the submitted prompt carries the Look the chip picked",

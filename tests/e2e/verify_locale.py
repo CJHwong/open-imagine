@@ -7,11 +7,14 @@ import sys
 
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
+from voice_helpers import pin_voice_backend
 
 URL = "http://127.0.0.1:" + sys.argv[1]
 
 
 def main() -> None:
+    # The voice strings checked below are the ones Drama-3 declares.
+    pin_voice_backend(URL, "drama_3")
     with sync_playwright() as tool:
         browser = tool.chromium.launch()
         context = browser.new_context(viewport={"width": 1440, "height": 1000})
@@ -65,6 +68,7 @@ def main() -> None:
         expect(page.locator(".guide-api")).to_contain_text("列出所有 JSON 路由。從 /api/v1/studio 開始。")
         page.keyboard.press("Escape")
         page.locator("#media-voice-mode").click()
+        page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
         page.locator(".voice-advanced").evaluate("element => { element.open = true; }")
         panel = page.locator(".voice-advanced")
         expect(panel).to_contain_text("溫度")

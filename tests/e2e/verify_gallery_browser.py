@@ -367,7 +367,7 @@ with sync_playwright() as playwright:
     for _ in range(6):
         strip.evaluate("node => { node.scrollLeft = node.scrollWidth; }")
         page.wait_for_timeout(300)
-    expect(page.locator('#strip .frame .no:text-is("01")')).to_have_count(1)
+    expect(page.locator('#strip .tile-words .no:text-is("01")')).to_have_count(1)
     print("PASS the content-sized strip window reaches every frame", flush=True)
     # Storage refusal must not prevent any browsing operation. The descriptor is
     # put back because the Keep-off check below reads the same storage.

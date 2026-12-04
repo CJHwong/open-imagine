@@ -22,6 +22,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 from settings_controls import open_settings
 from style_controls import open_style_section
+from tile_words import tile_word_faults
 
 PORT = sys.argv[1]
 URL = f"http://127.0.0.1:{PORT}/"
@@ -2128,6 +2129,8 @@ with sync_playwright() as playwright:
         pending_state == {"monitor": True, "tile": "true", "selected": 0},
         str(pending_state),
     )
+    words = tile_word_faults(page)
+    check("every video tile, pending or kept, draws its words outside its button, in place", not words, str(words))
     picked = page.evaluate("""() => document.querySelector('#video-gallery .video-clip').dataset.clipId""")
     page.locator("#video-gallery .video-clip").first.click()
     switched = page.evaluate(
@@ -2445,7 +2448,7 @@ with sync_playwright() as playwright:
             hasPlaybackIcon: Boolean(previewStatus && previewStatus.querySelector('.video-render-mark')),
             hasPhaseLabels: Boolean(previewStatus && previewStatus.querySelector('.video-render-stages')),
             hasBrandLabel: Boolean(previewStatus && previewStatus.querySelector('.video-render-brand')),
-            pendingTile: Boolean(pendingTile && pendingTile.innerText.includes('Rendering')),
+            pendingTile: Boolean(pendingTile?.closest('gallery-tile').querySelector(':scope > .tile-words')?.innerText.includes('Rendering')),
             pendingGalleryCount: document.querySelectorAll('#video-gallery .video-gallery-pending').length,
             previewReplaced: !preview,
             statusIsThumbnail: Boolean(previewStatusStyle && previewStatusStyle.position !== 'absolute'
