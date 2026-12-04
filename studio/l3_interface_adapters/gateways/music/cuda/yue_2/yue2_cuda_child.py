@@ -524,14 +524,18 @@ def attach_pack(model, tensors: dict, manifest: dict) -> None:
 
 
 def keep_generator(pipe):
-    """Decode a song without moving the generator off the GPU.
+    """Decode a song without moving the generator off a GPU that shares the host's memory.
 
     The engine's decode moves the generator to the CPU to make room for the audio decoder.
-    On a GPU with its own memory that frees room. On a machine whose CPU and GPU share one
-    memory it frees nothing, and the copy into new host pages took 46 s of a 108 s song on
-    a DGX Spark. The next song then moved it back. Hiding the generator from decode skips
-    both moves; the audio decoder itself still loads and leaves as before.
+    On a card with its own memory that frees room, so the move stays. Where the CPU and GPU
+    share one memory it frees nothing, and on a DGX Spark the copy into new host pages took
+    46 s of a 108 s song. Hiding the generator from decode skips the move there; the audio
+    decoder itself still loads and leaves as before.
     """
+    import torch
+
+    if not torch.cuda.get_device_properties("cuda").is_integrated:
+        return pipe
     decode = pipe.decode
 
     def decode_in_place(*args, **kwargs):
