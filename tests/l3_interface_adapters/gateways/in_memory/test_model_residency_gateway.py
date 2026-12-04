@@ -432,3 +432,135 @@ def test_an_owned_model_that_a_failed_release_left_behind_is_credited(policy):
 
     credit, freed = credit_then_claim(residency, "voice", footprints)
     assert credit == freed == 30.0
+
+
+def keeping(events, footprints, boundary_gib=50.0, free_gib=100.0, expendable=("pen",)):
+    return InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in footprints},
+        policy="boundary",
+        boundary_gib=boundary_gib,
+        footprints=footprints,
+        expendable=expendable,
+        free_gib=lambda: free_gib,
+    )
+
+
+def test_a_model_is_admitted_beside_the_resident_ones_without_freeing_any():
+    events = []
+    residency = keeping(events, {"image": 30.0, "pen": 20.0})
+    residency.claim("image")
+
+    assert residency.admit("pen") is True
+
+    assert events == []
+    assert residency.resident_ids() == ("image", "pen")
+    assert residency.holds("pen") and residency.holds("image")
+
+
+def test_a_model_past_the_boundary_is_refused_and_frees_nothing():
+    events = []
+    residency = keeping(events, {"image": 31.0, "pen": 20.0})
+    residency.claim("image")
+
+    assert residency.admit("pen") is False
+
+    assert events == []
+    assert residency.resident_ids() == ("image",)
+    assert not residency.holds("pen")
+
+
+def test_a_model_the_machine_has_no_room_for_is_refused_inside_the_boundary():
+    """Another program on the machine takes memory the studio's own count cannot see."""
+    events = []
+    residency = keeping(events, {"image": 10.0, "pen": 20.0}, free_gib=19.0)
+    residency.claim("image")
+
+    assert residency.admit("pen") is False
+    assert residency.resident_ids() == ("image",)
+
+
+def test_a_resident_model_is_admitted_again_without_asking_for_memory():
+    events = []
+    residency = keeping(events, {"pen": 20.0}, free_gib=0.0)
+    residency._resident.append("pen")
+
+    assert residency.admit("pen") is True
+    assert residency.resident_ids() == ("pen",)
+
+
+def test_admitting_leaves_the_active_model_alone():
+    events = []
+    residency = keeping(events, {"image": 30.0, "pen": 20.0})
+    residency.claim("image")
+    residency.admit("pen")
+
+    residency.release_active()
+
+    assert events == ["release image"]
+    assert residency.resident_ids() == ("pen",)
+
+
+def test_only_a_boundary_with_a_footprint_can_keep_a_model():
+    events = []
+    assert keeping(events, {"pen": 20.0}).can_keep("pen") is True
+    assert keeping(events, {"image": 30.0}).can_keep("pen") is False
+    immediate = InMemoryModelResidencyGateway(
+        {"pen": Runtime("pen", events)}, footprints={"pen": 20.0}, free_gib=lambda: 100.0
+    )
+    assert immediate.can_keep("pen") is False
+    assert immediate.admit("pen") is False
+
+
+def test_a_claim_frees_an_expendable_model_before_an_older_one():
+    events = []
+    residency = keeping(events, {"image": 25.0, "pen": 20.0, "video": 20.0})
+    residency.claim("image")
+    residency.admit("pen")
+
+    residency.claim("video")
+
+    assert events == ["release pen"]
+    assert residency.resident_ids() == ("image", "video")
+
+
+def test_the_reclaimable_memory_counts_the_expendable_model_first():
+    events = []
+    residency = keeping(events, {"image": 25.0, "pen": 20.0, "video": 20.0})
+    residency.claim("image")
+    residency.admit("pen")
+
+    assert residency.reclaimable_gib("video") == 20.0
+    assert residency.resident_ids() == ("image", "pen")
+
+
+def test_free_releases_one_model_and_forgets_it():
+    events = []
+    residency = keeping(events, {"image": 25.0, "pen": 20.0})
+    residency.claim("image")
+    residency.admit("pen")
+
+    residency.free("pen")
+    residency.free("pen")
+
+    assert events == ["release pen"]
+    assert residency.resident_ids() == ("image",)
+    assert residency.active_id() == "image"
+
+
+def test_release_frees_an_admitted_model_too():
+    events = []
+    residency = keeping(events, {"image": 25.0, "pen": 20.0})
+    residency.claim("image")
+    residency.admit("pen")
+
+    residency.release()
+
+    assert sorted(events) == ["release image", "release pen"]
+    assert residency.resident_ids() == ()
+
+
+def test_an_admitted_model_that_cannot_be_checked_is_refused():
+    events = []
+    residency = keeping(events, {"pen": 20.0})
+    with pytest.raises(UnknownBackend):
+        residency.admit("ghost")

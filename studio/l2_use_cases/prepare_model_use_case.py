@@ -41,11 +41,14 @@ class PrepareModelUseCase:
         readiness: ModelReadinessGateway,
         interrupt: PrepareInterruptGateway,
         watch_seconds: float = WATCH_SECONDS,
+        rewriter_slot: Callable[[str], str | None] = lambda backend_id: None,
     ):
         self._engine_lock = engine_lock
         self._residency = residency
         self._models = models
         self._rewriters = rewriters
+        # The residency's name for a backend's kept rewriter, or None when it keeps none.
+        self._rewriter_slot = rewriter_slot
         self._readiness = readiness
         self._interrupt = interrupt
         self._watch_seconds = watch_seconds
@@ -104,6 +107,10 @@ class PrepareModelUseCase:
         if rewriter is not None:
             self._stop_if_asked(should_stop)
             on_stage(REWRITER)
+            # Preparing stops the rewriter's process, so a kept copy must leave the count first.
+            slot = self._rewriter_slot(backend_id)
+            if slot is not None:
+                self._residency.free(slot)
             rewriter.prepare()
 
     @staticmethod

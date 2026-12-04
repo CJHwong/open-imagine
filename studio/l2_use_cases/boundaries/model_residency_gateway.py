@@ -47,3 +47,22 @@ class ModelResidencyGateway(ABC):
     @abstractmethod
     def release(self) -> None:
         """Free every model now, whatever the policy."""
+
+    @abstractmethod
+    def can_keep(self, backend_id: str) -> bool:
+        """Whether this policy can keep this model beside others: a boundary policy, and a
+        measured footprint to count it by."""
+
+    @abstractmethod
+    def admit(self, backend_id: str) -> bool:
+        """Keep this model beside the loaded ones without freeing any, and leave the active
+        model as it is. False when the policy cannot keep it, or when it fits neither the
+        boundary nor the memory the machine has free now."""
+
+    @abstractmethod
+    def holds(self, backend_id: str) -> bool:
+        """Whether this model is kept now."""
+
+    @abstractmethod
+    def free(self, backend_id: str) -> None:
+        """Free this one model now and stop keeping it. A model that is not kept is left alone."""

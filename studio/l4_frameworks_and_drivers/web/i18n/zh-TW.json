@@ -1596,6 +1596,7 @@
   "settings.memoryNote": "開啟後，有實測資料的請求若可用記憶體不足，Studio 會拒絕執行。沒有實測資料的設定照常執行，詳細資料會註明沒有檢查。",
   "settings.release.title": "模型記憶體",
   "settings.release.loaded": "已載入：{names}。釋放後記憶體會立刻空出來，下次生成會重新載入模型。",
+  "settings.release.rewriter": "{name} 提示詞改寫模型",
   "settings.release.none": "目前沒有載入模型。",
   "settings.release.action": "釋放",
   "settings.release.done": "已釋放模型記憶體。",

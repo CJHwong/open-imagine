@@ -3101,6 +3101,28 @@ with sync_playwright() as playwright:
         and release_page.locator("#release-memory").is_enabled(),
         release_page.locator("#release-memory-state").inner_text(),
     )
+    rewriter_page = release_context.new_page()
+    rewriter_page.route(
+        "**/api/v1/studio",
+        lambda route: route.fulfill(
+            json={
+                **route.fetch().json(),
+                "memory": {"policy": "boundary", "resident": ["qwen_image_2_1", "qwen_image_2_1:rewriter"]},
+            }
+        ),
+    )
+    rewriter_page.goto(URL)
+    rewriter_page.locator("#go").wait_for(state="attached", timeout=60000)
+    rewriter_page.click("#theme-toggle")
+    rewriter_page.click("#settings-tab-generation")
+    rewriter_page.wait_for_function("() => document.getElementById('release-memory-state').textContent")
+    check(
+        "settings names a kept prompt rewriter after its model",
+        "Qwen-Image-2.1 prompt rewriter" in rewriter_page.locator("#release-memory-state").inner_text()
+        and ":rewriter" not in rewriter_page.locator("#release-memory-state").inner_text(),
+        rewriter_page.locator("#release-memory-state").inner_text(),
+    )
+    rewriter_page.close()
     released = []
     release_page.route(
         "**/api/v1/memory/release",

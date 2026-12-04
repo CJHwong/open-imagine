@@ -14,6 +14,7 @@ import pytest
 from studio.l1_entities.errors import StudioError
 from studio.l1_entities.video_job import VideoJob
 from studio.l2_use_cases.model_services import ModelServices
+from studio.l3_interface_adapters.api.resource_admission import GIB, OS_RESERVE_GIB
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.construction import PROVIDER as FLUX3_PROVIDER
 from studio.l3_interface_adapters.gateways.model_catalog.rewriters import build_rewriters as build_rewriters_of
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
@@ -429,6 +430,53 @@ def test_a_boundary_assembly_keeps_two_models_that_fit_and_frees_the_oldest_firs
 
     assert studio.residency.resident_ids() == ("first", "second")
     assert studio.residency.status()["boundary_gib"] == 30.0
+    studio.shutdown()
+
+
+class CountingRewriter(NoPromptRewriterGateway):
+    def __init__(self):
+        self.releases = 0
+
+    def release(self):
+        self.releases += 1
+
+
+def kept_rewriter_studio(free_gib):
+    """Three 10 GiB models and an 8 GiB rewriter under a 30 GiB boundary."""
+    rewriter = CountingRewriter()
+    studio = assemble_studio(
+        {"first": FakeBackendGateway(), "second": FakeBackendGateway(), "third": FakeBackendGateway()},
+        {"first": rewriter, "second": NoPromptRewriterGateway(), "third": NoPromptRewriterGateway()},
+        "first",
+        ("first", "second", "third"),
+        resident_memory={"first": 10.0, "second": 10.0, "third": 10.0, "first:rewriter": 8.0},
+        memory_policy="boundary",
+        memory_boundary_percent=75,
+        total_memory_gib=40.0,
+        resource_memory_headroom=lambda: (40 * GIB, int((free_gib + OS_RESERVE_GIB) * GIB)),
+    )
+    return studio, rewriter
+
+
+def test_a_boundary_assembly_keeps_a_measured_rewriter_and_frees_it_first():
+    studio, rewriter = kept_rewriter_studio(free_gib=8.0)
+    studio.residency.claim("first")
+    assert studio.residency.admit("first:rewriter")
+    assert not studio.residency.can_keep("second:rewriter")
+    studio.residency.claim("second")
+    assert studio.residency.resident_ids() == ("first", "first:rewriter", "second")
+
+    studio.residency.claim("third")
+
+    assert rewriter.releases == 1
+    assert studio.residency.resident_ids() == ("first", "second", "third")
+    studio.shutdown()
+
+
+def test_a_rewriter_the_machine_has_no_room_for_is_not_kept():
+    studio, _ = kept_rewriter_studio(free_gib=7.9)
+
+    assert not studio.residency.admit("first:rewriter")
     studio.shutdown()
 
 

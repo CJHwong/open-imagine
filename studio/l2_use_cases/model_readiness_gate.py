@@ -49,6 +49,23 @@ class ReadyModelResidency(ModelResidencyGateway):
     def release(self) -> None:
         self._residency.release()
 
+    def reclaimable_gib(self, backend_id: str) -> float:
+        return self._residency.reclaimable_gib(backend_id)
+
+    def can_keep(self, backend_id: str) -> bool:
+        return self._residency.can_keep(backend_id)
+
+    def admit(self, backend_id: str) -> bool:
+        # A kept rewriter is not a backend the readiness knows. Its rewrite checks the
+        # selected backend instead, through `ReadyPromptRewriter`.
+        return self._residency.admit(backend_id)
+
+    def holds(self, backend_id: str) -> bool:
+        return self._residency.holds(backend_id)
+
+    def free(self, backend_id: str) -> None:
+        self._residency.free(backend_id)
+
 
 class ReadyPromptRewriter(PromptRewriterGateway):
     """Refuse a rewrite for a model whose selection, its rewriter included, is not prepared."""

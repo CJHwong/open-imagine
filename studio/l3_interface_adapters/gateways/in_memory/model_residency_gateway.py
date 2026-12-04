@@ -1,5 +1,5 @@
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from studio.l1_entities.errors import UnknownBackend
 from studio.l2_use_cases.boundaries.model_lifecycle_gateway import ModelLifecycleGateway
@@ -16,6 +16,9 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
     model fits, and a model that is already resident keeps its place. A model with no
     measured footprint is never kept, because its cost cannot be counted; claiming one
     frees every resident model first.
+
+    An expendable model, such as a prompt rewriter, never frees another model to get in, and
+    is the first one freed when a claim needs room.
     """
 
     def __init__(
@@ -25,6 +28,8 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         policy: str = IMMEDIATE,
         boundary_gib: float | None = None,
         footprints: Mapping[str, float] | None = None,
+        expendable: Iterable[str] = (),
+        free_gib: Callable[[], float] | None = None,
     ):
         if policy not in (IMMEDIATE, BOUNDARY):
             raise ValueError(f"unknown memory policy {policy!r}")
@@ -34,6 +39,10 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         self._policy = policy
         self._boundary_gib = boundary_gib
         self._footprints = dict(footprints or {})
+        self._expendable = frozenset(expendable)
+        # The memory a new model may take now, from the machine, which also counts programs
+        # outside the studio that the footprints cannot see.
+        self._free_gib = free_gib
         self._resident: list[str] = []
         self._active_id: str | None = None
         self._owned_id: str | None = None
@@ -96,8 +105,12 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         boundary = self._boundary_gib
         assert boundary is not None  # the constructor refuses a boundary policy without one
         while self._resident and self._used() + footprint > boundary:
-            freed.append(self._detach(self._resident[0]))
+            freed.append(self._detach(self._eviction_order()[0]))
         return freed, True
+
+    def _eviction_order(self) -> list[str]:
+        """Expendable models first, then the rest oldest first."""
+        return sorted(self._resident, key=lambda name: name not in self._expendable)
 
     def release_active(self) -> None:
         with self._lock:
@@ -122,6 +135,34 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         with self._lock:
             freed = self._detach_all()
             self._active_id = None
+        self._free(freed)
+
+    def can_keep(self, backend_id: str) -> bool:
+        return self._policy == BOUNDARY and backend_id in self._footprints
+
+    def admit(self, backend_id: str) -> bool:
+        with self._lock:
+            self._check(backend_id)
+            if backend_id in self._resident:
+                return True
+            if not self.can_keep(backend_id):
+                return False
+            footprint = self._footprints[backend_id]
+            assert self._boundary_gib is not None  # can_keep holds only under a boundary
+            if self._used() + footprint > self._boundary_gib:
+                return False
+            if self._free_gib is not None and self._free_gib() < footprint:
+                return False
+            self._keep(backend_id)
+            return True
+
+    def holds(self, backend_id: str) -> bool:
+        with self._lock:
+            return backend_id in self._resident
+
+    def free(self, backend_id: str) -> None:
+        with self._lock:
+            freed = [self._detach(backend_id)] if backend_id in self._resident else []
         self._free(freed)
 
     def active_id(self) -> str | None:

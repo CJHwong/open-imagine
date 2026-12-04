@@ -166,7 +166,13 @@ async function refreshResident() {
     for (const workspace of ["image", "video", "voice", "music"]) {
       for (const backend of studio[workspace]?.backends || []) names.set(backend.id, backend.name);
     }
-    const resident = (studio.memory?.resident || []).map((id) => names.get(id) || id);
+    // A kept prompt rewriter is listed under its backend's id with a ":rewriter" suffix.
+    const named = (id) => {
+      const [backend, part] = id.split(":");
+      if (part === "rewriter" && names.has(backend)) return tr("release.rewriter", { name: names.get(backend) });
+      return names.get(id) || id;
+    };
+    const resident = (studio.memory?.resident || []).map(named);
     releaseState.textContent = resident.length
       ? tr("release.loaded", {
           names: new Intl.ListFormat(document.documentElement.lang || undefined).format(resident),
