@@ -18,6 +18,7 @@ import urllib.request
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
+from tile_words import tile_word_faults
 
 BASE = f"http://127.0.0.1:{sys.argv[1]}"
 THEMES = ("kodak", "leica", "polaroid", None)
@@ -270,6 +271,8 @@ with sync_playwright() as playwright:
     check_hold(page)
     check_names(page, "image after a run")
     check_selected_frame_ring(page)
+    words = tile_word_faults(page)
+    check("an image tile draws its words outside its button, in place", not words, str(words))
     # A disabled button is exempt from the contrast rule, and an emptied prompt disables
     # Generate, so the line is measured on a button that can run, with no pointer over it.
     page.fill("#prompt", "A second take.")

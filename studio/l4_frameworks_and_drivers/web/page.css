@@ -995,6 +995,20 @@
   .frame:hover .still, .frame.selected .still { opacity: 1; }
   .frame .no { font: 9px/11px var(--mono); letter-spacing: .14em; color: #a8b0b3; }
   .frame.selected .no { color: #d4d4d4; }
+  /* A tile draws its words outside its button (gallery-tile.js says why). The button keeps
+     an invisible foot line for its size, and the words sit over it and over the picture,
+     with the picture's own fade and entry slide. Presses pass through to the button. */
+  gallery-tile { position: relative; }
+  gallery-tile > .frame > .no, .tile-spot { visibility: hidden; }
+  .tile-spot { display: contents; }
+  .tile-words { position: absolute; inset: 0; pointer-events: none; }
+  .tile-words > * { position: absolute; }
+  .tile-words > .no { font: 9px/11px var(--mono); letter-spacing: .14em; color: #a8b0b3; white-space: nowrap; }
+  .frame.selected + .tile-words > .no { color: #d4d4d4; }
+  .tile-on-still { box-sizing: border-box; border-style: solid; border-color: transparent; overflow: hidden; opacity: .7; transition: opacity .2s; }
+  :is(.frame:hover, .frame.selected, .frame.pending, .music-thumb.is-playing) + .tile-words > .tile-on-still { opacity: 1; }
+  .frame.arrive + .tile-words { animation: join .4s cubic-bezier(.2, .7, .2, 1); }
+  :is(.video-gallery-pending, .voice-clip, .music-pending-thumb) + .tile-words > .tile-on-still { color: var(--text-2); }
   .frame:focus-visible { outline: none; }
   /* The ring shows on the selected frame too: its marker says which frame is shown,
      not where the keyboard is. */

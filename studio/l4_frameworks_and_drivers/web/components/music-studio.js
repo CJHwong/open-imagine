@@ -12,7 +12,7 @@ import {rememberGalleryView, preferredGalleryId, galleryBatch, neighbourOf} from
 import {openSheet, dismissSheet} from '../lib/sheet.js';
 import {openRunSheet} from '../lib/run-sheet.js';
 import {navigate, bindSwipe} from '../lib/navigation.js';
-import {html, render} from '/page/vendor/lit.js';
+import {html, nothing, render} from '/page/vendor/lit.js';
 import {encodeMp3} from '../lib/mp3.js';
 import {encodeFiles, filesName, saveBundle} from '../lib/gallery-bundle.js';
 import {pencilLoop, playingMark} from './gallery-marker.js';
@@ -1901,7 +1901,8 @@ class MusicStudio extends HTMLElement {
       tile.footer = () => 'NEW';
       tile.mark = () => pencilLoop(true);
       tile.selected = Boolean(gallery.pendingSelected);
-      tile.content = () => html`<span class="video-pending-indicator"></span><span>${t('music.common.generating')}</span>`;
+      tile.content = () => nothing;
+      tile.overlay = () => html`<span class="video-pending-indicator"></span><span>${t('music.common.generating')}</span>`;
       strip.prepend(tile);
       pending = tile.querySelector('.music-pending-thumb');
     }
@@ -2589,9 +2590,9 @@ class MusicStudio extends HTMLElement {
       thumb.onPick = () => this.selectSong(song.id);
       thumb.footer = () => t('music.thumb.meta', {number: String(number).padStart(2, '0'),
         value: hasAudio ? t('music.thumb.seconds', {value: song.seconds.toFixed(0)}) : t('music.thumb.score')});
-      thumb.content = () => html`${song.coverBlob
-          ? html`<img src=${this.coverUrls.get(song.id)} alt="">`
-          : html`<span class="music-thumb-note">${hasAudio ? '♫' : html`<svg class="icon" aria-hidden="true"><use href="#i-score"></use></svg>`}</span>`}<span class="music-playing-state" hidden>${playingMark()}</span>`;
+      thumb.content = () => html`${song.coverBlob ? html`<img src=${this.coverUrls.get(song.id)} alt="">` : nothing}<span class="music-playing-state" hidden>${playingMark()}</span>`;
+      thumb.overlay = song.coverBlob ? null
+        : () => html`<span class="music-thumb-note">${hasAudio ? '♫' : html`<svg class="icon"><use href="#i-score"></use></svg>`}</span>`;
       strip.append(thumb);
     }
     this.revealSong(this.selectedId);

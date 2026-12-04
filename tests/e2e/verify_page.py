@@ -652,7 +652,9 @@ with sync_playwright() as playwright:
     # Neither has a role, and the strip carries no aria-current.
     check(
         "image sits in a film frame with its number",
-        page.locator(".shot .edge").inner_text().endswith(page.locator("#strip .frame.selected .no").inner_text()),
+        page.locator(".shot .edge")
+        .inner_text()
+        .endswith(page.locator("#strip .frame.selected + .tile-words .no").inner_text()),
         page.locator(".shot .edge").inner_text(),
     )
     frames(page).nth(1).click()
