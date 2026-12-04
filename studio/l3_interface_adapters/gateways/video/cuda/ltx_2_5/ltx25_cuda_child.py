@@ -59,6 +59,13 @@ from fractions import Fraction
 from math import ceil
 from pathlib import Path
 
+# The compile cache holds generated kernels, never a request's prompt or references. torch
+# puts it under /tmp by default, and a reboot drops it, so the first clip pays the compile
+# again. Measured on the DGX Spark on the Qwen child: a fresh server with a warm cache took
+# 25.59 s against 29.51 s with an empty cache, and the decoded pixels were identical. Keep
+# it in the user's cache. TORCHINDUCTOR_CACHE_DIR keeps a value the caller already chose.
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path.home() / ".cache" / "open-imagine" / "torchinductor"))
+
 PTXAS = Path("/usr/local/cuda/bin/ptxas")
 DISTILLED_STEPS = 8
 """`LTX2DFRPipeline` runs `DISTILLED_SIGMA_VALUES`, which holds eight values. The count is
