@@ -5,13 +5,17 @@ The bf16 cold run moved MemAvailable by 18.35 GiB and then idled 12.74 GiB below
 Its warm runs moved it by 6.39 for an instrumental, 2.12 for a 10 s transcription and 7.40 for
 a cover, the largest 22.42 GiB from the baseline. The nvfp4 cold run moved it by 9.70 GiB and
 idled 5.98 below; its warm runs moved it by 2.94 to 3.83, the largest 12.58 GiB from the
-baseline. The base peaks are 22.0 and 12.0, so the default token term lands 0.5 GiB above each
+baseline. The base peaks are 23.0 and 13.0, so the default token term lands 1.5 GiB above each
 measured total. A longer lyric, score or token budget adds its own small term.
+
+From 2026-12-05 the child keeps the audio decoder on the device after the first song on a
+machine that shares memory, which adds about 1 GiB to each build's idle footprint and to the
+warm peak. The two constants carry that; the measured warm songs fell by about 2 s each.
 """
 
 from collections.abc import Mapping
 
-YUE2_CUDA_PEAK_GIB = {"bf16": 22.0, "nvfp4": 12.0}
+YUE2_CUDA_PEAK_GIB = {"bf16": 23.0, "nvfp4": 13.0}
 YUE2_CUDA_LYRIC_GIB_PER_CHARACTER = 0.002
 YUE2_CUDA_STYLE_GIB_PER_CHARACTER = 0.0001
 YUE2_CUDA_SCORE_GIB_PER_CHARACTER = 0.00005

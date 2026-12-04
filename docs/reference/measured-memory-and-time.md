@@ -695,8 +695,8 @@ past its largest measured clip.
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
 | AuK Flash CUDA bf16 | 27.51 | 0.26, 12 s design | 16.1 | 28 + 0.02 per second |
 | Base AuK CUDA bf16 | 25.88 | 0.02, 4 s design | 16.0 | 26.5 + 0.02 per second |
-| YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 12.8 | 22 + small input terms |
-| YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 6.0 | 12 + small input terms |
+| YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 13.8 | 23 + small input terms |
+| YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 7.0 | 13 + small input terms |
 
 The footprints are the whole-machine idle each model held after its first run. The AuK rows
 are the 2026-12-05 measurements with the weights at bf16; the earlier f32 figures were 30.29
@@ -1109,7 +1109,7 @@ measured but not shipped. "Still open" means no run covers the question.
 | Qwen compile cache | torch puts the inductor cache in `/tmp` (149 MB on this machine), so a reboot drops it. A fresh server with the cache took 25.59 s against 29.51 s with an empty cache, and the pixels matched. The Qwen image and LTX children now keep it under `~/.cache/open-imagine/torchinductor` unless the caller chose a path. | One pair; the LTX run created 71 MB there | Fixed |
 | LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reached CUDA through the memory-mapped file slow path on every edit. The child now reads the file into ordinary memory and passes the state dict to diffusers. | Studio path, seed 7: Restore fell from 94.34 to 87.11 s warm and Day-to-night from 54.79 to 53.54 s, with byte-identical MP4s. All eight adapters ran, and a Generate after them returned the same pixels. | Fixed |
 | LTX Layout upsampler | The 0.95 GB upsampler is rebuilt on each Layout job, and `model.to(device)` moved memory-mapped weights. The move now stages through ordinary memory. | Studio path, 1280x704x65, seed 7: the warm Layout fell from 92.99 to 74.89 s, and the MP4s are byte-identical across four runs. | Fixed |
-| YuE2 audio decoder | The decoder loads on every song. Keeping it on CUDA after the first decode cut the warm decode. Cover reserved memory rose to 10.0 GiB against 8.7 GiB for a generate, so a shipped change must count the decoder in the cover estimate. | See the decoder table below; six songs, two instrumentals and two covers identical | Proposed |
+| YuE2 audio decoder | The decoder loads on every song, and decode moved it back to the CPU in a finally. On a machine that shares memory the return move frees nothing. The child now keeps the decoder on the device after the first song. | Studio path, seed 7: warm instrumentals 59.0 and 59.0 s against 61.0 and 61.3, covers 22.2 and 20.9 s against 23.9 and 22.0, and every PCM hash identical. The process holds about 1 GiB more after the first song. | Fixed |
 | AuK Flash and Base | The Qwen thinker is upcast to F32 with the DiT and runs under BF16 autocast, so every Linear and Conv1d kernel casts its weight down on each call. The child now stores those weights at BF16 after the load, on shared memory only. Embeddings, norms and biases stay F32, and a card with its own memory keeps every weight F32. | Studio path, design 4 s, seed 7: the resident child fell from 26,251 to 13,381 MiB in `nvidia-smi`, and the WAV and PCM were identical. Warm 3.45 s in both trees. | Fixed |
 | AuK Base | Base runs the same weights as Flash. Its measured allocated memory is 22.0 GiB and its reserved memory 25.7 GiB, against Flash's 22.0 and 25.4. The 29.4 GiB figure in the capability table is an estimate, not a measurement. Base is slower because its sampler runs 32 steps with CFG: 9.2 to 18.7 s per call against Flash's 0.9 to 1.8 s. | Three design calls, stage timings and allocator statistics | Measured |
 | LTX export | After the pipeline returns, the uint8 conversion and the MP4 write take 1.01 s at 768x448x97. The historical 2.7 s for the same size includes the pipeline's float32 numpy copy. | One clip, instrumented `encode` | Measured |
@@ -1154,6 +1154,11 @@ YuE2 decode, one child, three songs:
 | --- | --- |
 | Baseline | 4.33, 3.49, 3.53 s |
 | Decoder kept after the first decode | 4.01, 1.62, 1.61 s |
+
+The shipped child keeps the decoder on the device after its first song. On the studio path
+with seed 7, the warm instrumental fell from 61.0 s to 59.0 s, the second cover from 22.0 to
+20.9 s, and every PCM hash was identical. The process held about 1 GiB more after the first
+song. The build footprints and the peak estimates carry that extra GiB.
 
 AuK Flash, four-second design, three calls, seed 7:
 

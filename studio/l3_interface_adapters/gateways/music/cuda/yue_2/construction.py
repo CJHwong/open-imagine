@@ -29,8 +29,8 @@ DEFAULT_PACK_DIR = "~/.cache/open-imagine/yue2-nvfp4"
 # bf16 is 12.8 GiB of machine memory while loaded and idle; nvfp4 is 6.0 because the pack
 # quarters the lyrics stages. Both measured on the DGX Spark, 2026-11-28.
 BUILDS = {
-    "yue_2": ("YuE2", "bf16", 12.8),
-    "yue_2_nvfp4": ("YuE2 NVFP4", "nvfp4", 6.0),
+    "yue_2": ("YuE2", "bf16", 13.8),
+    "yue_2_nvfp4": ("YuE2 NVFP4", "nvfp4", 7.0),
 }
 
 QUANTIZERS = {"bf16", "fp8", "nvfp4"}

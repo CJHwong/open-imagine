@@ -30,7 +30,7 @@ class Config:
 def test_the_provider_names_the_cuda_engine_and_the_music_kind():
     assert PROVIDER.engine == "cuda" and PROVIDER.kind == "music"
     assert PROVIDER.backend_id == "yue_2"
-    assert PROVIDER.resident_gib == 12.8
+    assert PROVIDER.resident_gib == 13.8
 
 
 def test_the_second_entry_runs_the_packed_build(monkeypatch):
@@ -39,7 +39,7 @@ def test_the_second_entry_runs_the_packed_build(monkeypatch):
     gateway = backend_factory("yue_2_nvfp4")(Config({}))
 
     assert NVFP4_PROVIDER.backend_id == "yue_2_nvfp4"
-    assert NVFP4_PROVIDER.engine == "cuda" and NVFP4_PROVIDER.resident_gib == 6.0
+    assert NVFP4_PROVIDER.engine == "cuda" and NVFP4_PROVIDER.resident_gib == 7.0
     assert gateway._child._command[-6:-2] == ["--model", DEFAULT_MODEL, "--quantize", "nvfp4"]
     assert gateway.capabilities().backend_id == "yue_2_nvfp4"
     assert gateway.capabilities().name == "YuE2 NVFP4"
@@ -131,8 +131,8 @@ def test_the_two_entries_declare_their_own_memory_estimator():
     assert bf16 is not None and nvfp4 is not None
     payload = {"mode": "generate", "lyrics": "[Verse]\nQuiet road", "style": "Warm acoustic piano."}
 
-    assert bf16(Config({}))(payload) == 22.9
-    assert nvfp4(Config({}))(payload) == 12.9
+    assert bf16(Config({}))(payload) == 23.9
+    assert nvfp4(Config({}))(payload) == 13.9
 
 
 def test_the_prepare_fetch_is_the_child_command_with_the_transcription_flag(monkeypatch):

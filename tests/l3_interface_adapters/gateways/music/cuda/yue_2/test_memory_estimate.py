@@ -8,18 +8,18 @@ from studio.l3_interface_adapters.gateways.music.cuda.yue_2.memory_estimate impo
 def test_each_build_keeps_its_own_peak():
     payload = {"mode": "generate", "lyrics": "[Verse]\nQuiet road", "style": "Warm acoustic piano."}
 
-    assert estimate_peak_gib(payload, quantize="bf16") == 22.9
-    assert estimate_peak_gib(payload, quantize="nvfp4") == 12.9
+    assert estimate_peak_gib(payload, quantize="bf16") == 23.9
+    assert estimate_peak_gib(payload, quantize="nvfp4") == 13.9
 
 
 def test_plan_and_transcribe_are_covered():
-    assert estimate_peak_gib({"mode": "plan", "lyrics": "la", "style": "piano"}, quantize="bf16") == 22.4
-    assert estimate_peak_gib({"mode": "transcribe"}, quantize="bf16") == 22.9
+    assert estimate_peak_gib({"mode": "plan", "lyrics": "la", "style": "piano"}, quantize="bf16") == 23.4
+    assert estimate_peak_gib({"mode": "transcribe"}, quantize="bf16") == 23.9
 
 
 def test_cover_and_instrumental_share_the_generate_peak():
     payload = {"mode": "cover", "lyrics": "la", "style": "piano", "instrumental": True}
-    assert estimate_peak_gib(payload, quantize="bf16") == 22.9
+    assert estimate_peak_gib(payload, quantize="bf16") == 23.9
 
 
 def test_a_longer_lyric_and_score_add_a_small_term():
