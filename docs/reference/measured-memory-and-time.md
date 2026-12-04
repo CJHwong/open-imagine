@@ -1069,6 +1069,84 @@ Both outputs are finite, non-silent stereo audio. This does not establish percep
 The request driver could not find `ffprobe` after it saved the audio. A separate decoder check verified the files and source hashes.
 The driver did not retain the full request time or its host memory samples. The table uses the saved decoder trials only.
 
+## GB10 lifecycle, 2026-12-04
+
+Every CUDA backend was read at c3f16975 and measured on the DGX Spark through a studio of its own
+on port 8770, with production idle and no other GPU job. The shared machine notes are in
+`~/Workspace/AGENTS.md` on Spark. This section records what each backend was found to do.
+
+"Measured" means a run on Spark with the request in the row. "Proposed" means the change is
+measured but not shipped. "Still open" means no run covers the question.
+
+### Findings and measured changes
+
+| Backend | Finding | Evidence | Status |
+| --- | --- | --- | --- |
+| YuE2 | Upstream `decode()` moves the generator to the CPU every song. GB10 shares one memory between CPU and GPU, so the move frees nothing: 629 copies, 7.26 GB, 46 s of a warm song. `keep_generator()` skips the move, and every song workflow uses it. | Warm 108.5 and 114.0 s against 62.0 and 61.9 s; samples identical | Shipped in #165 |
+| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 1.3 GiB more after an Edit rewrite. A run whose peak did not fit was refused while the rewriter held the room. The run now frees it when the peak does not fit. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom | Fixed |
+| Image cancel | A CUDA image cancel kills the child. The residency kept the entry, so the next run was credited 34 or 65 GiB it did not hold. The use case now releases the active model when the backend's cancel stops its worker. | Real cancel on a copied tree | Fixed |
+| Qwen compile cache | torch puts the inductor cache in `/tmp` (149 MB on this machine), so a reboot drops it. A fresh server with the cache took 25.59 s against 29.51 s with an empty cache, and the pixels matched. The Qwen image and LTX children now keep it under `~/.cache/open-imagine/torchinductor` unless the caller chose a path. | One pair; the LTX run created 71 MB there | Fixed |
+| LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reaches CUDA through the memory-mapped file slow path on every edit. | See the loader table below; tensor values equal | Proposed |
+| LTX Layout upsampler | The 0.95 GB upsampler is rebuilt on each Layout job, and `model.to(device)` moves memory-mapped weights. Staging through ordinary memory saved the transfer and the wall time. | Two edits each, four MP4 hashes equal | Proposed |
+| YuE2 audio decoder | The decoder loads on every song. Keeping it on CUDA after the first decode cut the warm decode. Cover reserved memory rose to 10.0 GiB against 8.7 GiB for a generate, so a shipped change must count the decoder in the cover estimate. | See the decoder table below; six songs, two instrumentals and two covers identical | Proposed |
+| AuK Flash and Base | The Qwen thinker is upcast to F32 with the DiT and runs under BF16 autocast, about 8 GiB more than needed. Casting only the Linear and Conv1d weights to BF16 kept the samples. | See the AuK table below; the child digest was bracketed around both runs | Proposed |
+| AuK Base | Base runs the same weights as Flash. Its measured allocated memory is 22.0 GiB and its reserved memory 25.7 GiB, against Flash's 22.0 and 25.4. The 29.4 GiB figure in the capability table is an estimate, not a measurement. Base is slower because its sampler runs 32 steps with CFG: 9.2 to 18.7 s per call against Flash's 0.9 to 1.8 s. | Three design calls, stage timings and allocator statistics | Measured |
+| LTX export | After the pipeline returns, the uint8 conversion and the MP4 write take 1.01 s at 768x448x97. The historical 2.7 s for the same size includes the pipeline's float32 numpy copy. | One clip, instrumented `encode` | Measured |
+| H3 export | The clip is a PIL list and the MP4 encoder stacks it again. After the pipeline returns, the stack and the write take 1.00 s at 640x384x124. | One clip, instrumented `encode` | Measured |
+
+### Loader and decoder pairs
+
+LTX IC-LoRA to CUDA, three repeats each, warm file cache:
+
+| Adapter | Memory-mapped to CUDA | Ordinary memory to CUDA | Direct safetensors to CUDA |
+| --- | ---: | ---: | ---: |
+| Day-to-night | 1.13 to 1.41 s | 0.12 to 0.17 s | 0.05 to 0.06 s |
+| Restore | 9.88 to 10.35 s | 0.60 to 0.91 s | 0.25 s |
+
+Layout to Render, 1280x704, 65 frames, seed 7:
+
+| Loader | Transfer | Wall, first | Wall, warm |
+| --- | ---: | ---: | ---: |
+| Rebuild from disk | 7.86 and 7.48 s | 175.85 s | 94.78 s |
+| Read through ordinary memory | 0.27 and 0.13 s | 132.79 s | 83.15 s |
+
+The cold wall pair includes cache effects. The two staged runs and the two baseline runs had
+identical MP4 bytes.
+
+YuE2 decode, one child, three songs:
+
+| Run | Decode time |
+| --- | --- |
+| Baseline | 4.33, 3.49, 3.53 s |
+| Decoder kept after the first decode | 4.01, 1.62, 1.61 s |
+
+AuK Flash, four-second design, three calls, seed 7:
+
+| Variant | Allocated at load | Reserved at load | Warm call |
+| --- | ---: | ---: | ---: |
+| As shipped | 21.44 GiB | 21.52 GiB | 3.36 s |
+| Linear and Conv1d in BF16 | 14.46 GiB | 22.23 GiB | 3.30 to 3.31 s |
+
+The reserved figure rose, so the allocator kept the freed blocks. A per-call
+`torch.cuda.empty_cache()` is the untested follow-up. A second bracketed pair repeated the
+result: baseline 23.93 s cold and 3.39 s warm against 19.31 s and 3.31 s, with the same sample
+digest and an unchanged child digest. The fixture is one four-second design, so treat the time
+as indicative and the sample equality as the gate.
+
+### Onboarding checklist for a CUDA model
+
+1. Read the upstream engine at the pinned revision, not only the local adapter.
+2. Look for device moves inside inference: `.cpu()`, `.to("cpu")`, offload hooks, `device_map`.
+3. Ask whether the move reduces memory pressure on an integrated GPU. On GB10 it usually does not.
+4. Measure the checkpoint load. A memory-mapped file reaches CUDA slowly; ordinary memory does not.
+5. List the components that persist across requests and the ones rebuilt per request.
+6. Profile each stage: load, encode, infer, decode, postprocess, export.
+7. Record peak allocated and reserved CUDA memory, and the lowest free system memory.
+8. Time a cold request and at least two warm repeats with one seed and one shape.
+9. Compare decoded samples or pixels, not file hashes alone.
+10. Keep discrete-GPU behaviour. Gate an integrated-only change on `is_integrated`.
+11. Re-run the same model after an unrelated model has run, to catch allocator and residency effects.
+
 ## Coverage and limits
 
 The 16 November campaign accounts for 183 planned case IDs. Of these, 178 reached their expected outcome.
