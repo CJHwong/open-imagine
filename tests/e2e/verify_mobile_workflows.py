@@ -367,7 +367,7 @@ def check_galleries(page):
             pairs = page.locator(".pane-gallery-shelf").evaluate("""shelf => {
                 const copy = shelf.querySelector('.gallery-card-text, .gallery-no-results');
                 const search = shelf.querySelector('input[type=search]');
-                const number = shelf.querySelector('.gallery-card .no');
+                const number = shelf.querySelector('.gallery-card .tile-words .no');
                 const pairs = [[getComputedStyle(copy).color, getComputedStyle(shelf).backgroundColor],
                   [getComputedStyle(search, '::placeholder').color, getComputedStyle(search).backgroundColor]];
                 if (number) pairs.push([getComputedStyle(number).color, getComputedStyle(number.closest('.gallery-card')).backgroundColor]);

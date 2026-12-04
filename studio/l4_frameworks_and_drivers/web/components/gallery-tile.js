@@ -19,6 +19,56 @@ const PICTURE_LAYOUT = ['display', 'flexDirection', 'alignItems', 'justifyItems'
   'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
   'fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'textAlign'];
 
+// Places a words layer over the invisible copies its button keeps. The gallery card and
+// the browser's pending card share it, so every gallery button draws its words one way.
+// `root` holds the button and, right after it, the layer. Each spot names a part of the
+// button and its copy in the layer; a `box` copy also takes the part's size and layout.
+export class TileWords {
+  constructor(spots) {
+    this.spots = spots;
+    this.resizes = new ResizeObserver(() => this.place());
+  }
+
+  // The parts can change size after a draw, as when an image loads, so the words follow.
+  watch(root) {
+    this.resizes.disconnect();
+    this.root = root;
+    const button = root?.querySelector(':scope > .frame');
+    if (!root?.isConnected || !button) return;
+    const parts = this.spots.map(({spot}) => button.querySelector(spot)).filter(Boolean);
+    for (const part of [button, ...parts]) this.resizes.observe(part);
+    this.place();
+  }
+
+  disconnect() {
+    this.resizes.disconnect();
+  }
+
+  // Offsets are taken from the button's own box, so the entry slide, a transform, moves
+  // nothing; the words take the same slide in the page's rules.
+  place() {
+    const button = this.root?.querySelector(':scope > .frame');
+    const words = this.root?.querySelector(':scope > .tile-words');
+    if (!button || !words) return;
+    const origin = button.getBoundingClientRect();
+    for (const {spot, shown, box} of this.spots) {
+      const part = button.querySelector(spot), copy = words.querySelector(shown);
+      if (!part || !copy) continue;
+      const rect = part.getBoundingClientRect();
+      copy.style.left = button.offsetLeft + rect.left - origin.left + 'px';
+      copy.style.top = button.offsetTop + rect.top - origin.top + 'px';
+      if (!box) continue;
+      const layout = getComputedStyle(part);
+      for (const name of PICTURE_LAYOUT) copy.style[name] = layout[name];
+      copy.style.width = rect.width + 'px';
+      copy.style.height = rect.height + 'px';
+    }
+  }
+}
+
+const TILE_SPOTS = [{spot: ':scope > .still', shown: ':scope > .tile-on-still', box: true},
+  {spot: ':scope > .no', shown: ':scope > .no', box: false}];
+
 class GalleryTile extends LitElement {
   static properties = {
     label: { type: String }, extra: { type: String },
@@ -37,55 +87,19 @@ class GalleryTile extends LitElement {
   // microtask by default; this one draws now.
   connectedCallback() {
     super.connectedCallback();
-    this.resizes ??= new ResizeObserver(() => this.placeWords());
+    this.words ??= new TileWords(TILE_SPOTS);
     if (!this.hasUpdated) this.performUpdate();
     // A strip may move a drawn tile; it renders nothing then, so the tile watches again here.
-    else this.watch();
+    else this.words.watch(this);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    this.resizes.disconnect();
+    this.words.disconnect();
   }
 
   updated() {
-    this.watch();
-  }
-
-  // The picture can change size after a draw, as when an image loads, so the words follow.
-  watch() {
-    this.resizes.disconnect();
-    const button = this.querySelector(':scope > .frame');
-    if (!this.isConnected || !button) return;
-    for (const part of [button, ...button.querySelectorAll(':scope > .still, :scope > .no')]) this.resizes.observe(part);
-    this.placeWords();
-  }
-
-  // Offsets are taken from the button's own box, so the entry slide, a transform, moves
-  // nothing; the words take the same slide in the page's rules.
-  placeWords() {
-    const button = this.querySelector(':scope > .frame');
-    const words = this.querySelector(':scope > .tile-words');
-    if (!button || !words) return;
-    const origin = button.getBoundingClientRect();
-    const place = (shown, spot) => {
-      const box = spot.getBoundingClientRect();
-      shown.style.left = button.offsetLeft + box.left - origin.left + 'px';
-      shown.style.top = button.offsetTop + box.top - origin.top + 'px';
-      return box;
-    };
-    const picture = button.querySelector(':scope > .still');
-    const onPicture = words.querySelector(':scope > .tile-on-still');
-    if (picture && onPicture) {
-      const box = place(onPicture, picture);
-      const layout = getComputedStyle(picture);
-      for (const name of PICTURE_LAYOUT) onPicture.style[name] = layout[name];
-      onPicture.style.width = box.width + 'px';
-      onPicture.style.height = box.height + 'px';
-    }
-    const number = button.querySelector(':scope > .no');
-    const shownNumber = words.querySelector(':scope > .no');
-    if (number && shownNumber) place(shownNumber, number);
+    this.words.watch(this);
   }
 
   render() {

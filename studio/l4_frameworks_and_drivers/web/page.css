@@ -1794,6 +1794,7 @@
     .pane-gallery-shelf .gallery-card.checked { border-color: var(--accent); background: var(--accent-soft); }
     .pane-gallery-shelf .gallery-card-text { color: var(--text); font-size: 12px; }
     body[data-pane="gallery"] .pane-gallery-shelf .gallery-card .frame .no,
+    body[data-pane="gallery"] .pane-gallery-shelf .gallery-card .tile-words .no,
     body[data-pane="gallery"] .pane-gallery-shelf .gallery-card-mode { color: var(--text-2); border-color: var(--line-strong); }
     .pane-gallery-shelf .gallery-browser-tools select { appearance: auto; -webkit-appearance: auto; background-image: none; }
     .pane-gallery-shelf .gallery-browser-tools select option { background: var(--chrome-2); color: var(--text); }

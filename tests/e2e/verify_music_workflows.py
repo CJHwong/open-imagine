@@ -506,7 +506,7 @@ def main():
         page.locator("#music-max-tokens").fill("4096")
         page.locator('label[for="music-mode-plan"]').click()
         expect(page.locator("#music-mode")).to_have_value("plan")
-        expect(page.locator("#music-go-sub")).to_have_text("Sheet music only")
+        expect(page.locator("#music-go-sub")).to_have_text("about 10s")
         expect(page.locator("#music-steps")).to_be_hidden()
         page.locator("#music-generate").click()
         expect(page.locator(".music-song.is-score")).to_have_count(1)
@@ -578,7 +578,7 @@ def main():
             page.locator("#music-reference-choose").click()
         chosen.value.set_files({"name": "reference.wav", "mimeType": "audio/wav", "buffer": audio.getvalue()})
         expect(page.locator("#music-mode")).to_have_value("cover")
-        expect(page.locator("#music-go-sub")).to_have_text("A new song from your recording")
+        expect(page.locator("#music-go-sub")).to_have_text("about 20s")
         expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
         expect(page.locator(".music-reference-preview.video-audios > .video-audio")).to_be_visible()
         expect(page.locator("#music-reference-remove.video-audio-remove")).to_be_visible()
@@ -622,7 +622,7 @@ def main():
         page.keyboard.press("ArrowRight")
         expect(page.locator("#music-mode-plan")).to_be_checked()
         expect(page.locator("#music-mode")).to_have_value("transcribe")
-        expect(page.locator("#music-go-sub")).to_have_text("A score from your recording")
+        expect(page.locator("#music-go-sub")).to_have_text("about 5s")
         expect(page.locator("#music-style")).to_be_hidden()
         expect(page.locator("#music-lyrics")).to_be_hidden()
         page.keyboard.press("ArrowLeft")
@@ -659,13 +659,13 @@ def main():
         details = page.get_by_role("dialog", name="Music details", exact=True)
         expect(details).to_be_visible()
         with page.expect_download() as downloaded:
-            details.get_by_role("link", name="Download MIDI · Composition", exact=True).click()
+            details.get_by_role("link", name="Download MIDI: Composition", exact=True).click()
         assert downloaded.value.path().read_bytes() == midi
         for label in [
-            "Download MIDI · Vocal melody",
-            "Download LAB · Chords",
-            "Download LAB · Key",
-            "Download LAB · Beat",
+            "Download MIDI: Vocal melody",
+            "Download LAB: Chords",
+            "Download LAB: Key",
+            "Download LAB: Beat",
         ]:
             expect(details.get_by_role("link", name=label, exact=True)).to_be_visible()
         page.get_by_role("button", name="Close music details", exact=True).click()
