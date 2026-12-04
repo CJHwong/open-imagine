@@ -4,6 +4,7 @@ import json
 import sys
 
 from playwright.sync_api import expect, sync_playwright
+from voice_helpers import pin_voice_backend
 
 
 def check_case(browser, base, locale, failures):
@@ -33,7 +34,6 @@ def check_case(browser, base, locale, failures):
     expected = "Test preview" if locale == "en" else "測試預覽"
     if any(value != expected for value in labels.values()):
         failures.append({"case": locale + "/music-test-badge", "labels": labels})
-    context.request.post(base + "/api/v1/voice/backend", data={"backend": "drama_3"})
     page.goto(base + "/?workspace=voice&lang=" + locale)
     page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     page.locator("#voice-templates-toggle").click()
@@ -58,6 +58,8 @@ def check_case(browser, base, locale, failures):
 
 def main():
     failures = []
+    # Generate with a script alone needs Drama-3; AuK Flash, the default, opens in Design.
+    pin_voice_backend("http://127.0.0.1:" + sys.argv[1], "drama_3")
     with sync_playwright() as tool:
         engine = tool.webkit if "--webkit" in sys.argv else tool.chromium
         browser = engine.launch()

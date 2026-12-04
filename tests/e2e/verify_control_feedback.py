@@ -23,8 +23,8 @@ def check_choices(page, width, failures):
     page.goto(BASE + "/?workspace=video")
     show_controls(page)
     page.locator("#video-advanced > summary").click()
-    # Twice the text, as a text zoom gives it: the groups grow with their buttons, because each
-    # group sizes its columns in ch of its own font.
+    # Twice the text size. The page gives each group and its buttons one font size, and a
+    # group sizes its columns in ch of that font, so the stress enlarges both together.
     page.add_style_tag(
         content="#video-controls button, #video-controls .video-ratios, #video-resolutions {font-size:24px !important}"
     )

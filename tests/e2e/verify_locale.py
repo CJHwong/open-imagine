@@ -7,11 +7,14 @@ import sys
 
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
+from voice_helpers import pin_voice_backend
 
 URL = "http://127.0.0.1:" + sys.argv[1]
 
 
 def main() -> None:
+    # The voice strings checked below are the ones Drama-3 declares.
+    pin_voice_backend(URL, "drama_3")
     with sync_playwright() as tool:
         browser = tool.chromium.launch()
         context = browser.new_context(viewport={"width": 1440, "height": 1000})
@@ -19,9 +22,6 @@ def main() -> None:
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
 
-        # The voice strings checked below are the ones Drama-3 declares. The server keeps
-        # the choice, so every page this run opens shows that model.
-        context.request.post(URL + "/api/v1/voice/backend", data={"backend": "drama_3"})
         page.goto(URL + "/?lang=en")
         page.wait_for_function("Boolean(window.STUDIO_STRINGS)")
         expect(page.locator("html")).to_have_attribute("lang", "en")

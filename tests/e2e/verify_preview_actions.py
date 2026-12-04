@@ -7,6 +7,7 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 from style_controls import show_controls
 from verify_image_inline_zoom import seed_edit
+from voice_helpers import pin_voice_backend
 
 WORKSPACES = (
     ("image", "#prompt", "#go", "#stage-bar .actions"),
@@ -31,9 +32,6 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
         "localStorage.setItem('studio-keep','off');localStorage.setItem('studio-autoplay','off');localStorage.setItem('studio-compare','on')"
     )
     page = context.new_page()
-    if workspace == "voice":
-        # Generate with a script alone needs Drama-3; AuK Flash opens in Design.
-        context.request.post(base + "/api/v1/voice/backend", data={"backend": "drama_3"})
     page.goto(base + f"/?workspace={workspace}&lang={locale}")
     if workspace == "voice":
         page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
@@ -178,6 +176,8 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
 
 def main():
     failures = []
+    # Generate with a script alone needs Drama-3; AuK Flash, the default, opens in Design.
+    pin_voice_backend("http://127.0.0.1:" + sys.argv[1], "drama_3")
     core = "--core" in sys.argv
     with sync_playwright() as playwright:
         browser = (playwright.webkit if "--webkit" in sys.argv else playwright.chromium).launch()
