@@ -475,3 +475,13 @@ def test_the_compile_cache_lives_in_the_users_cache(monkeypatch):
     assert reloaded.os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(
         pathlib.Path.home() / ".cache" / "open-imagine" / "torchinductor"
     )
+
+
+def test_a_caller_chosen_compile_cache_is_kept(monkeypatch, tmp_path):
+    import importlib
+
+    monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", str(tmp_path))
+
+    reloaded = importlib.reload(child)
+
+    assert reloaded.os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(tmp_path)
