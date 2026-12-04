@@ -1,5 +1,6 @@
 """The page's form, turned into use case calls."""
 
+import base64
 import binascii
 import io
 import json
@@ -57,6 +58,9 @@ class FormController:
 
     def run(self, form: Mapping[str, str]) -> RunImageResponse:
         return self._run.execute(run_request(form))
+
+    def continuation_references(self, token: str) -> list[str]:
+        return [base64.b64encode(image.png).decode("ascii") for image in self._run.continuation_references(token)]
 
     def plan(self, form: Mapping[str, str]) -> PlanImageResponse:
         return self._plan.execute(plan_request(form))

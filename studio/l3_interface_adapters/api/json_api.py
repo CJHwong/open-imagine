@@ -160,6 +160,7 @@ class JsonApi:
             operation = self.reserve({**form, "kind": "image"}, source="ui")
             operation_id = operation["id"]
         try:
+            self._prepare_resource(operation, form)
             response = self._controller.run(form)
             image = image_document(response)
             result = self._operations.append_image(operation_id, image)
@@ -192,7 +193,7 @@ class JsonApi:
         source: str = "api",
     ):
         operation = self.reserve({**payload, "kind": kind}, source=source)
-        return self.complete(operation["id"], action, serialize)
+        return self.complete(operation["id"], action, serialize, payload=payload)
 
     def _refuse_plaintext_engine(self, backend: str) -> None:
         """Refuse a private image run on a model whose engine reads its inputs from files."""
@@ -337,9 +338,37 @@ class JsonApi:
             "mode": operation["mode"],
         }
         if "items" in payload:
-            resource_payload["items"] = self._batches.execute({**payload, "backend": operation["backend"]})
+            resource_payload["items"] = self._batches.execute(
+                {**payload, "kind": operation["kind"], "backend": operation["backend"]}
+            )
         self._validate_resource_requests(operation["kind"], resource_payload)
         self._resource_admission(resource_payload)
+
+    def _prepare_resource(self, operation: Mapping[str, Any], payload: Mapping[str, object]) -> None:
+        if self._resource_admission is None or operation["kind"] in ("rewrite", "prepare"):
+            return
+        if self._operations.get(operation["id"])["status"] == "stopping":
+            raise Cancelled("The operation was cancelled before it started.")
+        resource_payload = {
+            **payload,
+            "kind": operation["kind"],
+            "workspace": operation["workspace"],
+            "backend": operation["backend"],
+            "mode": operation["mode"],
+        }
+        token = payload.get("reference_token")
+        if operation["kind"] == "image" and isinstance(token, str) and token:
+            references = self._controller.continuation_references(token)
+            mode = self._controller.capabilities(operation["backend"]).mode(operation["mode"])
+            if references and payload.get("each_reference") and mode.each_reference and not payload.get("mask"):
+                index = int(str(payload.get("index") or "1"))
+                references = [references[(index - 1) % len(references)]]
+            resource_payload["references"] = references
+        if "items" in payload:
+            resource_payload["items"] = self._batches.execute(
+                {**payload, "kind": operation["kind"], "backend": operation["backend"]}
+            )
+        self._resource_admission.prepare(resource_payload)
 
     def _validate_resource_requests(self, kind: str, payload: Mapping[str, object]) -> None:
         requests = payload.get("items")
@@ -365,10 +394,17 @@ class JsonApi:
                 self._voice_backend().validate(voice_request)
 
     def complete(
-        self, operation_id: str, action: Callable, serialize: Callable | None = None, observed: dict | None = None
+        self,
+        operation_id: str,
+        action: Callable,
+        serialize: Callable | None = None,
+        observed: dict | None = None,
+        payload: Mapping[str, object] | None = None,
     ):
         def adapted_action():
             try:
+                if payload is not None:
+                    self._prepare_resource(self._operations.get(operation_id), payload)
                 result = action()
             except ModelOutOfDate as error:
                 # The files are there, so only the engine could tell. Until a prepare
@@ -443,7 +479,7 @@ class JsonApi:
                 return self._run_prepare(operation["id"], str(body["backend"]))
             return rewrite_document(self._controller.rewrite(rewrite_form(body, operation["workspace"])))
 
-        return self.complete(operation["id"], action, observed=operation)
+        return self.complete(operation["id"], action, observed=operation, payload=payload)
 
     def operation(self, operation_id: str, viewer: str = "") -> dict[str, Any]:
         return self._operation_document(self._readable(operation_id, viewer), viewer)

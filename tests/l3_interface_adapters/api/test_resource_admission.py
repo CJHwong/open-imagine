@@ -216,3 +216,163 @@ def test_the_mac_checks_auk_flash_against_its_measured_peak():
     admission_for(lambda: (64 * GIB, 34 * GIB))(design)
     with pytest.raises(InsufficientMemory):
         admission_for(lambda: (64 * GIB, 30 * GIB))(design)
+
+
+def test_rewriter_can_make_room_for_a_run_when_memory_check_is_disabled():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    available = [20 * GIB]
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock(side_effect=lambda backend: available.__setitem__(0, 50 * GIB) or True)
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, available[0]),
+        estimates,
+        InMemoryStudioSettingsGateway(False),
+        expendable_gib=lambda backend: 22,
+        release_expendable=release,
+    )
+
+    admission.prepare({"backend": "model"})
+
+    release.assert_called_once_with("model")
+
+
+def test_check_counts_rewriter_that_will_be_freed_before_the_run():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 30 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        expendable_gib=lambda backend: 22,
+        release_expendable=Mock(),
+    )
+
+    admission.check({"backend": "model"})
+
+
+def test_a_rewriter_is_retained_when_the_run_has_room():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock()
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 60 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(False),
+        expendable_gib=lambda backend: 22,
+        release_expendable=release,
+    )
+
+    admission.prepare({"backend": "model"})
+
+    release.assert_not_called()
+
+
+def test_an_unmeasured_run_does_not_evict_a_rewriter():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = None
+    release = Mock()
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(False),
+        expendable_gib=lambda backend: 22,
+        release_expendable=release,
+    )
+
+    admission.prepare({"backend": "model"})
+
+    release.assert_not_called()
+
+
+def test_actual_memory_is_checked_after_the_rewriter_is_freed():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    available = [20 * GIB]
+
+    def release(backend):
+        if available[0] != 20 * GIB:
+            return False
+        available[0] = 30 * GIB
+        return True
+
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, available[0]),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        expendable_gib=lambda backend: 0,
+        release_expendable=release,
+    )
+
+    with pytest.raises(InsufficientMemory):
+        admission.prepare({"backend": "model"})
+
+
+def test_preparation_waits_for_released_memory(monkeypatch):
+    import studio.l3_interface_adapters.api.resource_admission as module
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    samples = iter([(128 * GIB, 20 * GIB), (128 * GIB, 20 * GIB), (128 * GIB, 50 * GIB)])
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock(return_value=True)
+    slept = Mock()
+    monkeypatch.setattr(module.time, "sleep", slept)
+    admission = module.ResourceAdmission(
+        lambda: next(samples),
+        estimates,
+        InMemoryStudioSettingsGateway(False),
+        expendable_gib=lambda backend: 22,
+        release_expendable=release,
+    )
+
+    admission.prepare({"backend": "model"})
+
+    release.assert_called_once_with("model")
+    slept.assert_called_once()
+
+
+def test_preparation_does_nothing_without_an_expendable_release():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    admission = ResourceAdmission(lambda: (128 * GIB, GIB), Mock(), InMemoryStudioSettingsGateway(True))
+
+    admission.prepare({"backend": "model"})
+
+
+def test_preparation_stops_when_a_release_returns_no_memory(monkeypatch):
+    import studio.l3_interface_adapters.api.resource_admission as module
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock(return_value=True)
+    ticks = iter(range(1000))
+    monkeypatch.setattr(module.time, "sleep", Mock())
+    monkeypatch.setattr(module.time, "monotonic", lambda: next(ticks) * 0.1)
+    admission = module.ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(False),
+        expendable_gib=lambda backend: 22,
+        release_expendable=release,
+    )
+
+    admission.prepare({"backend": "model"})
+
+    release.assert_called_once_with("model")

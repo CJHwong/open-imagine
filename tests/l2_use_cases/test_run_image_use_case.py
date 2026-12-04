@@ -709,3 +709,12 @@ def test_a_native_batch_leaves_a_kept_rewriter_to_the_claim(studio):
     use_case._rewriter_slots = ("fake:rewriter",)
     use_case.execute_batch([request()], lambda *_: None, lambda *_: None, lambda: False)
     assert "rewriter release" not in events
+
+
+def test_continuation_references_are_read_from_the_memory_store(studio):
+    use_case, _, _, store = studio
+    token = store.add((PHOTO, SECOND))
+
+    assert use_case.continuation_references(token) == (PHOTO, SECOND)
+    with pytest.raises(ReferenceExpired):
+        use_case.continuation_references("missing")

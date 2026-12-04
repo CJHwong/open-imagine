@@ -826,7 +826,7 @@ def make_handler(
                     assert api is not None
                     if mode is None:
                         result = api.complete(
-                            operation["id"], lambda: video_controller.run(payload), observed=operation
+                            operation["id"], lambda: video_controller.run(payload), observed=operation, payload=payload
                         )
                     else:
                         result = api.execute_operation(operation, payload)

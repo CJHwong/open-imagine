@@ -564,3 +564,29 @@ def test_an_admitted_model_that_cannot_be_checked_is_refused():
     residency = keeping(events, {"pen": 20.0})
     with pytest.raises(UnknownBackend):
         residency.admit("ghost")
+
+
+def test_rewriter_headroom_excludes_models_the_claim_already_frees():
+    events = []
+    residency = keeping(events, {"image": 25.0, "pen": 20.0, "video": 20.0}, boundary_gib=70)
+    residency.claim("image")
+    assert residency.admit("pen")
+
+    assert residency.expendable_gib("image") == 20
+    assert residency.expendable_gib("video") == 20
+    assert residency.release_expendable("image") is True
+    assert residency.resident_ids() == ("image",)
+    assert residency.release_expendable("image") is False
+    assert events == ["release pen"]
+
+
+def test_rewriter_headroom_does_not_count_a_pending_claim_twice():
+    events = []
+    residency = keeping(events, {"image": 25.0, "pen": 20.0, "video": 20.0}, boundary_gib=50)
+    residency.claim("image")
+    assert residency.admit("pen")
+
+    assert residency.reclaimable_gib("video") == 20
+    assert residency.expendable_gib("video") == 0
+    assert residency.release_expendable("video") is False
+    assert events == []

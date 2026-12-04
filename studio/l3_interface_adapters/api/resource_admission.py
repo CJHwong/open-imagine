@@ -1,5 +1,6 @@
 """Admission policy: compare an injected estimate with current memory headroom."""
 
+import time
 from collections.abc import Callable, Mapping
 
 from studio.l1_entities.errors import InsufficientMemory
@@ -8,6 +9,7 @@ from studio.l2_use_cases.boundaries.studio_settings_gateway import StudioSetting
 
 GIB = 1024**3
 OS_RESERVE_GIB = 8.0
+RECLAIM_WAIT_SECONDS = 3.0
 
 
 class ResourceAdmission:
@@ -18,12 +20,16 @@ class ResourceAdmission:
         settings: StudioSettingsGateway,
         resident_gib: Callable[[str], float] | None = None,
         reclaimable_gib: Callable[[str], float] | None = None,
+        expendable_gib: Callable[[str], float] | None = None,
+        release_expendable: Callable[[str], bool] | None = None,
     ):
         self._memory_headroom = memory_headroom
         self._estimates = estimates
         self._settings = settings
         self._resident_gib = resident_gib
         self._reclaimable_gib = reclaimable_gib
+        self._expendable_gib = expendable_gib
+        self._release_expendable = release_expendable
 
     def __call__(self, payload: Mapping[str, object]) -> None:
         self.check(payload)
@@ -44,13 +50,53 @@ class ResourceAdmission:
         available_gib = available_bytes / GIB
         needed_gib = self._needed(estimate_gib, payload)
         required_gib = needed_gib + OS_RESERVE_GIB
-        if required_gib > available_gib:
+        backend = str(payload.get("backend") or "")
+        expendable = (
+            self._expendable_gib(backend)
+            if self._expendable_gib is not None and self._release_expendable is not None
+            else 0.0
+        )
+        if required_gib > available_gib + expendable:
             raise InsufficientMemory(
                 f"Not enough memory to start this request. It needs about {needed_gib:.1f} GiB "
                 f"plus {OS_RESERVE_GIB:.0f} GiB reserved for the operating system; about {available_gib:.1f} GiB is available. "
                 "Close other memory-heavy apps or release the loaded model, then retry. "
                 "For images or video, try a smaller output or fewer references."
             )
+
+    def prepare(self, payload: Mapping[str, object]) -> None:
+        """Free expendable models when the run needs their memory.
+
+        Stops when a release returns no memory: another release cannot help then, and a
+        loop keyed only on a boolean answer would never end.
+        """
+        if self._release_expendable is None:
+            return
+        total, available = self._memory_headroom()
+        estimate = self._estimates.estimate(payload, total / GIB)
+        if estimate is None:
+            return
+        backend = str(payload.get("backend") or "")
+        while self._needed(estimate, payload) + OS_RESERVE_GIB > available / GIB:
+            before = available
+            if not self._release_expendable(backend):
+                break
+            available = self._wait_for_room(estimate, payload)
+            if available <= before:
+                break
+        if self._settings.require_memory_estimate():
+            self.check(payload)
+
+    def _wait_for_room(self, estimate_gib: float, payload: Mapping[str, object]) -> int:
+        """The free memory, sampled until the run fits or the wait runs out."""
+        deadline = time.monotonic() + RECLAIM_WAIT_SECONDS
+        while True:
+            _, available = self._memory_headroom()
+            if self._needed(estimate_gib, payload) + OS_RESERVE_GIB <= available / GIB:
+                return available
+            if time.monotonic() >= deadline:
+                return available
+            time.sleep(0.1)
 
     def coverage(self, payload: Mapping[str, object]) -> str | None:
         """Whether the memory check covers this request: `measured`, `unmeasured`, or None
