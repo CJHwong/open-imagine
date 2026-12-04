@@ -117,6 +117,9 @@ class Checking:
     def coverage(self, payload):
         return None
 
+    def prepare(self, payload):
+        return None
+
 
 def response(seed=1, next_run=None, reference=-1):
     return RunImageResponse(
@@ -130,7 +133,7 @@ def response(seed=1, next_run=None, reference=-1):
     )
 
 
-def batch_of(total, each_reference=False, mask=False):
+def batch_of(total, each_reference=False, mask=False, mode="generate"):
     """A controller whose every answer names the next image until `total` is reached."""
 
     def run(form):
@@ -140,7 +143,7 @@ def batch_of(total, each_reference=False, mask=False):
         return response(
             seed=index,
             next_run=NextRun(
-                mode="generate",
+                mode=mode,
                 prompt="a pear",
                 seed=index + 1,
                 options={"size": "512x512"},
@@ -1753,6 +1756,9 @@ def test_a_queued_reservation_waits_and_is_admitted_when_its_turn_comes():
         def __call__(self, payload):
             self.calls.append("check")
 
+        def prepare(self, payload):
+            return None
+
     admission = Admission()
     api = api_for(_planning_controller(), max_queue=1, resource_admission=admission)
     first = api.reserve({"kind": "image", "prompt": "pear"}, queued=True)
@@ -1876,6 +1882,9 @@ def test_a_queued_batch_is_admitted_with_its_items_when_its_turn_comes():
 
         def __call__(self, payload):
             self.payloads.append(payload)
+
+        def prepare(self, payload):
+            return None
 
     admission = Admission()
     api = api_for(_planning_controller(), max_queue=1, resource_admission=admission)
@@ -2160,3 +2169,132 @@ def test_a_queued_reservation_that_starts_at_once_checks_headroom(monkeypatch):
 
     assert calls and calls[0]["kind"] == "video" and calls[0]["mode"] == "generate"
     assert api.operation(operation["id"])["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("path", ["form", "direct", "operation"])
+def test_run_frees_expendable_models_only_after_it_owns_the_operation(path):
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(_planning_controller(), resource_admission=admission)
+    observations = []
+    admission.prepare.side_effect = lambda payload: observations.append((api._operations.active(), dict(payload)))
+    payload = {"prompt": "pear", "size": "512x512"}
+    if path == "form":
+        api.image_form_run(payload)
+    elif path == "direct":
+        api.image_run(payload, "generate")
+    else:
+        operation = api.reserve({**payload, "kind": "image"})
+        api.execute_operation(operation, payload)
+
+    assert len(observations) == 1
+    assert observations[0][0] is not None
+    assert observations[0][1]["backend"] == "fake"
+
+
+@pytest.mark.parametrize("path", ["form", "direct", "operation"])
+def test_headroom_failure_ends_the_reserved_operation(path):
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import InsufficientMemory
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    admission.prepare.side_effect = InsufficientMemory("not enough memory")
+    api = api_for(_planning_controller(), resource_admission=admission)
+    payload = {"prompt": "pear", "size": "512x512"}
+    with pytest.raises(InsufficientMemory):
+        if path == "form":
+            api.image_form_run(payload)
+        elif path == "direct":
+            api.image_run(payload, "generate")
+        else:
+            operation = api.reserve({**payload, "kind": "image"})
+            api.execute_operation(operation, payload)
+
+    assert api._operations.active() is None
+
+
+def test_direct_voice_batch_prepares_with_the_reserved_kind():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    voice = FakeVoice()
+    api = api_for(FakeController(), voice=voice, resource_admission=admission)
+    payload = {"mode": "design", "voice": "warm", "items": [{"text": "Hello."}]}
+    operation = api.reserve({**payload, "kind": "voice"})
+
+    api.execute_operation(operation, payload)
+
+    prepared = admission.prepare.call_args.args[0]
+    assert prepared["kind"] == "voice"
+    assert len(prepared["items"]) == 1
+
+
+def test_a_cancelled_operation_does_not_free_a_rewriter():
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import Cancelled
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(_planning_controller(), resource_admission=admission)
+    payload = {"kind": "image", "prompt": "pear"}
+    operation = api.reserve(payload)
+    api._operations.stopping(operation["id"])
+
+    with pytest.raises(Cancelled):
+        api.execute_operation(operation, payload)
+
+    admission.prepare.assert_not_called()
+
+
+def test_page_continuation_supplies_stored_references_to_the_estimate():
+    from unittest.mock import Mock
+
+    controller = batch_of(2)
+    controller.plan = Mock()
+    controller.continuation_references = Mock(return_value=["cGljdHVyZQ=="])
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(controller, resource_admission=admission)
+    first, _ = api.image_form_run({"prompt": "pear", "count": "2", "client_id": "tab"})
+    api.image_form_run({**next_form(first.next_run), "client_id": "tab"})
+
+    assert admission.prepare.call_args.args[0]["references"] == ["cGljdHVyZQ=="]
+    controller.continuation_references.assert_called_once_with("token-1")
+
+
+def test_continuation_estimates_the_reference_used_for_this_image():
+    from unittest.mock import Mock
+
+    controller = batch_of(2, each_reference=True, mode="edit")
+    controller.plan = Mock()
+    controller.continuation_references = Mock(return_value=["first", "second", "third"])
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(controller, resource_admission=admission)
+    first, _ = api.image_form_run({"prompt": "pear", "count": "2", "client_id": "tab", "mode": "edit"})
+    api.image_form_run({**next_form(first.next_run), "client_id": "tab"})
+
+    assert admission.prepare.call_args.args[0]["references"] == ["second"]
+
+
+def test_continuation_estimates_every_reference_the_mode_composes():
+    from unittest.mock import Mock
+
+    # The generate mode composes every reference into one picture, so a stray
+    # each_reference on the request must not shrink the estimate to one image.
+    controller = batch_of(2, each_reference=True)
+    controller.plan = Mock()
+    controller.continuation_references = Mock(return_value=["first", "second", "third"])
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(controller, resource_admission=admission)
+    first, _ = api.image_form_run({"prompt": "pear", "count": "2", "client_id": "tab"})
+    api.image_form_run({**next_form(first.next_run), "client_id": "tab"})
+
+    assert admission.prepare.call_args.args[0]["references"] == ["first", "second", "third"]

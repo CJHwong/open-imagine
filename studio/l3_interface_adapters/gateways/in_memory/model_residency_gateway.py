@@ -66,6 +66,25 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
                 self._resident, self._owned_id = resident, owned
             return sum(self._footprints.get(name, 0.0) for name in freed)
 
+    def _extra_expendable(self, backend_id: str) -> list[str]:
+        resident, owned = list(self._resident), self._owned_id
+        try:
+            freed, _ = self._plan_claim(backend_id)
+        finally:
+            self._resident, self._owned_id = resident, owned
+        return [name for name in resident if name in self._expendable and name not in freed and name != backend_id]
+
+    def expendable_gib(self, backend_id: str) -> float:
+        with self._lock:
+            return sum(self._footprints.get(name, 0.0) for name in self._extra_expendable(backend_id))
+
+    def release_expendable(self, backend_id: str) -> bool:
+        with self._lock:
+            candidates = self._extra_expendable(backend_id)
+            freed = [self._detach(candidates[0])] if candidates else []
+        self._free(freed)
+        return bool(freed)
+
     def select(self, backend_id: str) -> None:
         with self._lock:
             self._check(backend_id)

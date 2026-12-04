@@ -357,3 +357,12 @@ def test_image_reference_byte_limit_precedes_base64_decode(monkeypatch):
     monkeypatch.setattr(image_import_controller, "MAX_IMAGE_IMPORT_BYTES", 3)
     with pytest.raises(InvalidJob, match="64 MB"):
         reference_of("Zm91cg==")
+
+
+def test_continuation_references_feed_the_memory_estimate(controller, uses):
+    from studio.l1_entities.image_job import ReferenceImage
+
+    uses["run"].continuation_references.return_value = (ReferenceImage(b"picture", 20, 30),)
+
+    assert controller.continuation_references("token") == [base64.b64encode(b"picture").decode()]
+    uses["run"].continuation_references.assert_called_once_with("token")

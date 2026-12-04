@@ -267,11 +267,15 @@ class RunImageUseCase:
             loras=loras,
         )
 
+    def continuation_references(self, token: str) -> tuple[ReferenceImage, ...]:
+        images = self._references.get(token)
+        if images is None:
+            raise ReferenceExpired("The reference image expired. Pick it again.")
+        return images
+
     def _load_references(self, request: RunImageRequest, mode: ModeSpec) -> tuple[tuple[ReferenceImage, ...], str]:
         if request.reference_token:
-            images = self._references.get(request.reference_token)
-            if images is None:
-                raise ReferenceExpired("The reference image expired. Pick it again.")
+            images = self.continuation_references(request.reference_token)
             mode.check_references(len(images))
             return images, request.reference_token
         mode.check_references(len(request.references))
