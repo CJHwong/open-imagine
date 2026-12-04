@@ -588,6 +588,19 @@ reports, read once a second.
 The text clips' sound measured 6.8 dB quieter than base H3 at seed 7 through the same path; the
 picture clips were level. The child lifts a text-only clip's sound by 6.8 dB to match base H3.
 
+On 2026-12-04 the video decoder's down projections began adding their bias after the multiply. Fused,
+that one shape ran on an sm80 kernel at 13.6 TFLOP/s and took 26 of the 56 s a 1280 × 704 decode
+spent. A text clip at 1280 × 704, 124 frames, seed 7, through the studio on port 8770 with no other
+GPU job:
+
+| Build | First clip of the child (s) | Warm clip (s) |
+| --- | --- | --- |
+| Before | 346.5 | 251.9 |
+| After | 330.6 | 225.7 |
+
+Two runs of each build gave byte-identical files. Between the builds, the decoded frames measured
+42.4 dB PSNR on the worst frame and 44.2 dB median, and the differences sit on edges.
+
 A switch to `minimax_h3` released Flash before base H3 loaded, and a switch back released
 base H3, under `[memory] policy = "boundary"` at 84%. The two did not stay loaded together.
 

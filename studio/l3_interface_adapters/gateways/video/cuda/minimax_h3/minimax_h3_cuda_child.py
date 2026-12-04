@@ -53,6 +53,7 @@ a 16-wide input, which the NVFP4 kernel refused on the DGX Spark on 2026-11-24.
 
 import argparse
 import base64
+import functools
 import io
 import json
 import os
@@ -204,6 +205,32 @@ def drop_unread_encoder_parts(pipe) -> None:
     encoder.lm_head = torch.nn.Identity()
 
 
+def split_decoder_bias(vae) -> None:
+    """Add the bias after the multiply in each down projection of the video decoder.
+
+    With the bias fused, cuBLAS sends this one shape, 1797 tokens through 8192 to 2048, to an
+    sm80 kernel with 16x16 tiles: 4.45 ms a call at 13.6 TFLOP/s on the DGX Spark, 26 of the
+    56 s a 1280x704 decode takes. Without the bias it takes the native kernel at 0.87 ms, and
+    the separate add rounds the sum once more in bf16. The decoder's other projections already
+    run near 83 TFLOP/s, so they keep the fused bias.
+    """
+    down = [layer for name, layer in vae.decoder.named_modules() if name.endswith(".ff.net.2")]
+    expected = vae.config.decoder_num_layers
+    if len(down) != expected:
+        raise RuntimeError(f"The video decoder changed: found {len(down)} of {expected} down projections.")
+    if any(layer.bias is None for layer in down):
+        raise RuntimeError("The video decoder changed: its down projections have no bias.")
+    for layer in down:
+        layer.forward = functools.partial(_bias_after_multiply, layer)
+
+
+def _bias_after_multiply(layer, hidden):
+    from torch.nn import functional
+
+    # Read the weight at call time: `move_by_way_of_memory` replaces its storage.
+    return functional.linear(hidden, layer.weight).add_(layer.bias)
+
+
 def flash_pipeline(path: str):
     """The base workflows with Flash's two blocks in each, built before the pipeline: a swap on
     a built pipeline does not reach the blocks it runs. `_swap` is not Flash's public surface, so
@@ -261,6 +288,7 @@ def load(model: str, revision: str, flash: bool = False):
     pipe.load_components(names=small, dtype=torch.bfloat16, device_map="cpu")
     for name in ("vae", "audio_vae"):
         move_by_way_of_memory(component(pipe, name))
+    split_decoder_bias(component(pipe, "vae"))
     # One large component at a time, quantized as it lands, so the bf16 copy on the host is
     # one component and never two.
     pipe.load_components(names=["text_encoder"], dtype=torch.bfloat16, device_map="cpu")

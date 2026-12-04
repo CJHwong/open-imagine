@@ -163,6 +163,8 @@ def world(monkeypatch, tmp_path):
     )
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
     monkeypatch.setattr(child, "move_by_way_of_memory", lambda module, device="cuda": None)
+    record.split = []
+    monkeypatch.setattr(child, "split_decoder_bias", record.split.append)
     return record
 
 
@@ -263,6 +265,87 @@ def test_move_by_way_of_memory_lands_a_group_once_and_skips_what_is_there():
     assert third.data is landed
 
 
+class Projection:
+    """A linear layer as `split_decoder_bias` reads it: a weight, a bias and a forward."""
+
+    def __init__(self, name):
+        self.weight, self.bias = f"{name}.weight", f"{name}.bias"
+        self.forward = None
+
+
+class Product:
+    def __init__(self, terms):
+        self.terms = terms
+
+    def add_(self, bias):
+        return (*self.terms, "+", bias)
+
+
+def decoder_vae(names, layers=2):
+    found = {name: Projection(name) for name in names}
+    decoder = SimpleNamespace(named_modules=lambda: list(found.items()))
+    return SimpleNamespace(decoder=decoder, config=SimpleNamespace(decoder_num_layers=layers)), found
+
+
+def split_world(monkeypatch):
+    functional = fake_module("torch.nn.functional", linear=lambda hidden, weight: Product((hidden, "@", weight)))
+    monkeypatch.setitem(sys.modules, "torch", fake_module("torch", nn=fake_module("torch.nn", functional=functional)))
+    monkeypatch.setitem(sys.modules, "torch.nn", sys.modules["torch"].nn)
+    monkeypatch.setitem(sys.modules, "torch.nn.functional", functional)
+
+
+def test_each_decoder_down_projection_adds_its_bias_after_the_multiply(monkeypatch):
+    split_world(monkeypatch)
+    vae, found = decoder_vae(["blocks.0.ff.net.2", "blocks.1.ff.net.2", "blocks.0.ff.net.0.proj", "proj_out"])
+
+    child.split_decoder_bias(vae)
+
+    assert found["blocks.0.ff.net.2"].forward("x") == (
+        "x",
+        "@",
+        "blocks.0.ff.net.2.weight",
+        "+",
+        "blocks.0.ff.net.2.bias",
+    )
+    assert found["blocks.1.ff.net.2"].forward("y") == (
+        "y",
+        "@",
+        "blocks.1.ff.net.2.weight",
+        "+",
+        "blocks.1.ff.net.2.bias",
+    )
+    # The other projections already run on a fast kernel, so they keep their own forward.
+    assert found["blocks.0.ff.net.0.proj"].forward is None and found["proj_out"].forward is None
+
+
+def test_the_split_reads_the_weight_at_call_time(monkeypatch):
+    """`move_by_way_of_memory` replaces a weight's storage, so a captured tensor would be stale."""
+    split_world(monkeypatch)
+    vae, found = decoder_vae(["blocks.0.ff.net.2"], layers=1)
+    child.split_decoder_bias(vae)
+
+    found["blocks.0.ff.net.2"].weight = "landed"
+
+    assert found["blocks.0.ff.net.2"].forward("x")[2] == "landed"
+
+
+def test_a_decoder_without_a_bias_is_refused_at_load(monkeypatch):
+    split_world(monkeypatch)
+    vae, found = decoder_vae(["blocks.0.ff.net.2"], layers=1)
+    found["blocks.0.ff.net.2"].bias = None
+
+    with pytest.raises(RuntimeError, match="no bias"):
+        child.split_decoder_bias(vae)
+
+
+def test_a_decoder_with_another_layout_is_refused(monkeypatch):
+    split_world(monkeypatch)
+    vae, _ = decoder_vae(["blocks.0.ff.net.2"], layers=36)
+
+    with pytest.raises(RuntimeError, match="found 1 of 36"):
+        child.split_decoder_bias(vae)
+
+
 def test_land_in_nvfp4_quantizes_bf16_linears_and_keeps_the_named_ones(world):
     module = Module({"block.linear": Linear(), "visual.proj": Linear(), "norm": Linear("float32"), "act": object()})
     child.land_in_nvfp4(module, kept=("visual",))
@@ -289,6 +372,7 @@ def test_load_takes_one_large_component_at_a_time_and_hooks_both_transformers(wo
     assert {config for _, config in world.quantized} == {"nvfp4"}
     assert "loaded MiniMaxAI/MiniMax-H3" in capsys.readouterr().err
     assert (pipe.min_duration, pipe.max_duration) == (3.0, 15.0)
+    assert world.split == [pipe.components["vae"]]
     # The floor moves on this pipeline only, not on the class every pipeline shares.
     assert FakePipe().min_duration == 5.0
 
@@ -399,6 +483,12 @@ def test_flash_loads_its_own_transformers_and_keeps_its_small_layers_in_bf16(fla
         assert not [part for part in kept if model.layers[part] in quantized]
     assert f"loaded {child.FLASH_MODEL}" in capsys.readouterr().err
     assert (pipe.min_duration, pipe.max_duration) == (3.0, 15.0)
+
+
+def test_flash_splits_the_decoder_bias_too(flash, world):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
+
+    assert world.split == [pipe.components["vae"]]
 
 
 def test_flash_refuses_to_load_when_its_swap_no_longer_matches(flash):
