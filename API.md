@@ -1387,6 +1387,8 @@ is the first model freed when a run needs room. A rewrite never frees a model fo
 the rewriter fits neither the boundary nor the memory free on the machine less the 8 GiB
 reserve, `POST /api/v1/images/rewrite` and a `rewrite` operation answer `503` and free nothing.
 This check runs whether or not memory checks are enabled.
+A rewriter with no measured footprint cannot be checked, so its rewrite frees the loaded models
+first, as under `immediate`.
 
 `POST /api/v1/memory/release` frees every model under either policy. The page's
 workspace switch follows the policy. Settings > Generation lists the resident models by

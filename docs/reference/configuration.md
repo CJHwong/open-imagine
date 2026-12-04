@@ -174,7 +174,7 @@ Under `boundary`, a prompt rewriter that declares its own figure stays loaded be
 presses, beside the image model. Qwen Turbo's rewriter declares 22, its load included. It is
 the first model freed when a run needs room. A rewrite never frees a model to make room for
 itself. When the rewriter fits neither the boundary nor the memory free on the machine, less an
-8 GiB reserve, the rewrite is refused with a 503 and frees nothing. Under `immediate`, a rewrite
+8 GiB reserve, the rewrite is refused with a 503 and frees nothing. A rewriter with no measured figure frees the loaded models first, as before. Under `immediate`, a rewrite
 frees the loaded models first and frees its rewriter when it ends, as before.
 
 The Settings menu's Generation section applies to every workspace and API caller.

@@ -156,10 +156,15 @@ class RewritePromptUseCase:
         progress_started = False
         host = None
         kept = None
+        refused = False
         try:
             host = rewriter.resident_in()
             started = self._clock()
-            kept = self._make_room(host, self._rewriter_slot(request.workspace))
+            try:
+                kept = self._make_room(host, self._rewriter_slot(request.workspace))
+            except InsufficientMemory:
+                refused = True
+                raise
             # A cancel from an earlier request must not stop this rewrite.
             self._progress.clear_cancel()
             self._progress.begin()
@@ -196,7 +201,9 @@ class RewritePromptUseCase:
             try:
                 if progress_started:
                     self._progress.finish()
-                if kept is None:
+                # A refused rewrite loaded nothing, and the release would stop every
+                # backend's rewriter, a kept one too. A kept rewriter stays for the next press.
+                if kept is None and not refused:
                     rewriter.release()
             finally:
                 self._engine_lock.release()

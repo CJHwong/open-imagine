@@ -48,6 +48,9 @@ class Residency:
     def release_active(self):
         self._log.append("release_active")
 
+    def free(self, backend_id):
+        self._log.append(f"free {backend_id}")
+
 
 class Readiness(ModelReadinessGateway):
     def __init__(self, log):
@@ -84,7 +87,7 @@ class Interrupt(PrepareInterruptGateway):
         self._log.append("close")
 
 
-def build(log, model=None, rewriters=None, lock=None, interrupt=None, watch_seconds=60):
+def build(log, model=None, rewriters=None, lock=None, interrupt=None, watch_seconds=60, rewriter_slot=None):
     return PrepareModelUseCase(
         lock or threading.Lock(),
         cast(Any, Residency(log)),
@@ -93,6 +96,7 @@ def build(log, model=None, rewriters=None, lock=None, interrupt=None, watch_seco
         Readiness(log),
         interrupt or Interrupt(log),
         watch_seconds=watch_seconds,
+        **({"rewriter_slot": rewriter_slot} if rewriter_slot else {}),
     )
 
 
@@ -114,6 +118,14 @@ def test_the_engine_loads_and_goes_before_the_rewriter_and_the_model_is_recorded
     ]
     assert stages == [ENGINE, REWRITER]
     assert readiness == ModelReadiness("qwen", READY, 7)
+
+
+def test_a_kept_rewriter_leaves_the_residency_before_its_prepare_stops_it():
+    log = []
+
+    build(log, rewriter_slot=lambda backend_id: f"{backend_id}:rewriter").execute("qwen", lambda stage: None)
+
+    assert log.index("free qwen:rewriter") == log.index("rewriter") - 1
 
 
 def test_a_model_without_a_rewriter_is_recorded_after_its_engine():

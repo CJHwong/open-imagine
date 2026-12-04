@@ -522,7 +522,7 @@ def test_a_rewriter_that_does_not_fit_is_refused_and_frees_nothing():
     with pytest.raises(InsufficientMemory, match="Release memory"):
         case.execute(RewriteRequest(prompt="a cat", mode="generate"))
 
-    assert rewriter.seen is None
+    assert rewriter.seen is None and rewriter.releases == 0
     assert catalog.get("fake").releases == 0
     assert residency.resident_ids() == ("fake",)
     assert case._engine_lock.acquire(blocking=False)

@@ -592,6 +592,7 @@ def assemble_studio(
             },
             readiness,
             PREPARE_PROCESSES,
+            rewriter_slot=rewriter_slot,
         ),
         readiness=readiness,
     )
