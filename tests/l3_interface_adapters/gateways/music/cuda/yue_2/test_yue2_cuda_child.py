@@ -88,6 +88,12 @@ class FakePipe:
     def _load_model(self, for_nar=False):
         return self._model
 
+    def decode(self, latents, **kwargs):
+        # The engine's own decode moves the generator to the CPU when it can see one.
+        if self._model is not None:
+            self._model.moved_to = "cpu"
+        return ("audio", latents, kwargs)
+
     def plan(self, **request):
         self.requests.append(("plan", request))
         return SimpleNamespace(abc="X:1")
@@ -95,6 +101,8 @@ class FakePipe:
     def __call__(self, **request):
         self.requests.append(("generate", request))
         self.observed_steps.append(self.generation_config.ode_steps)
+        # The engine's song call decodes through the instance, as upstream does.
+        self.decode("latents")
         return SimpleNamespace(audio=[[0.0, 0.0]], abc="X:1", truncated={"semantic": False})
 
 
@@ -155,6 +163,7 @@ def fake_modules(monkeypatch, *, pipe=None, model=None, recorded=None, shards=No
             is_available=lambda: recorded.get("cuda", True),
             synchronize=Mock(),
             empty_cache=Mock(),
+            get_device_properties=lambda device: SimpleNamespace(is_integrated=recorded.get("integrated", True)),
         ),
         raising=False,
     )
@@ -583,6 +592,64 @@ def test_load_asks_the_engine_for_its_own_arithmetic(monkeypatch, name, expected
 
     assert child.load("me/model", name) is pipe
     assert calls == [("me/model", {"device": "cuda", "quantization": expected})]
+
+
+def test_decode_leaves_the_generator_where_it_is(monkeypatch):
+    fake_modules(monkeypatch)
+    generator = SimpleNamespace(moved_to=None)
+    pipe = child.keep_generator(FakePipe(model=generator))
+
+    assert pipe.decode("latents", full=True) == ("audio", "latents", {"full": True})
+    assert generator.moved_to is None
+    assert pipe._model is generator
+
+
+def test_a_discrete_gpu_still_moves_the_generator_out_for_decode(monkeypatch):
+    """A card with its own memory needs the room; only shared memory gains nothing."""
+    fake_modules(monkeypatch, recorded={"integrated": False})
+    generator = SimpleNamespace(moved_to=None)
+    pipe = child.keep_generator(FakePipe(model=generator))
+
+    pipe.decode("latents")
+
+    assert generator.moved_to == "cpu"
+
+
+def test_the_generator_is_hidden_during_a_failed_decode_and_comes_back(monkeypatch):
+    fake_modules(monkeypatch)
+    generator = SimpleNamespace()
+    pipe = FakePipe(model=generator)
+    seen = []
+
+    def fail(*args, **kwargs):
+        seen.append(pipe._model)
+        raise RuntimeError("vae")
+
+    monkeypatch.setattr(pipe, "decode", fail)
+    child.keep_generator(pipe)
+
+    with pytest.raises(RuntimeError, match="vae"):
+        pipe.decode("latents")
+    assert seen == [None]
+    assert pipe._model is generator
+
+
+@pytest.mark.parametrize("name", ["bf16", "nvfp4"])
+def test_a_song_keeps_the_generator_for_every_quantizer(monkeypatch, tmp_path, name):
+    generator = SimpleNamespace(moved_to=None)
+    pipe = FakePipe(model=generator)
+    fake_modules(monkeypatch, pipe=pipe)
+    monkeypatch.setattr(
+        sys.modules["yue2"],
+        "YuE2Pipeline",
+        SimpleNamespace(from_pretrained=lambda model, **kwargs: pipe),
+        raising=False,
+    )
+    monkeypatch.setattr(child, "load_packed", lambda model, root: pipe)
+
+    child.run(child.load("me/model", name, tmp_path), job(), tmp_path)
+
+    assert generator.moved_to is None
 
 
 def job(**overrides):

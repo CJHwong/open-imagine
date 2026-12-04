@@ -523,6 +523,32 @@ def attach_pack(model, tensors: dict, manifest: dict) -> None:
         )
 
 
+def keep_generator(pipe):
+    """Decode a song without moving the generator off a GPU that shares the host's memory.
+
+    The engine's decode moves the generator to the CPU to make room for the audio decoder.
+    On a card with its own memory that frees room, so the move stays. Where the CPU and GPU
+    share one memory it frees nothing, and on a DGX Spark the copy into new host pages took
+    46 s of a 108 s song. Hiding the generator from decode skips the move there; the audio
+    decoder itself still loads and leaves as before.
+    """
+    import torch
+
+    if not torch.cuda.get_device_properties("cuda").is_integrated:
+        return pipe
+    decode = pipe.decode
+
+    def decode_in_place(*args, **kwargs):
+        generator, pipe._model = pipe._model, None
+        try:
+            return decode(*args, **kwargs)
+        finally:
+            pipe._model = generator
+
+    pipe.decode = decode_in_place
+    return pipe
+
+
 def load_packed(model_name: str, root: Path):
     """The fp4 path: a pack when it matches this host, a build when it does not."""
     from yue2 import YuE2Pipeline
@@ -593,12 +619,12 @@ def load(model: str, name: str = "bf16", root: Path | None = None):
     if name == "nvfp4":
         if root is None:
             raise SystemExit("nvfp4 needs --pack-dir, where the packed weights are kept")
-        return load_packed(model, root)
+        return keep_generator(load_packed(model, root))
     started = time.time()
     pipe = YuE2Pipeline.from_pretrained(model, device="cuda", quantization=ENGINE_QUANTIZATION[name])
     pipe.__enter__()
     say(f"loaded {model} as {name} in {time.time() - started:.1f}s")
-    return pipe
+    return keep_generator(pipe)
 
 
 class Worker:
