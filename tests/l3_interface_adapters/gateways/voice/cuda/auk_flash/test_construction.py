@@ -20,7 +20,7 @@ class Config:
 
 def test_the_provider_names_the_cuda_engine_and_the_voice_kind():
     assert (PROVIDER.engine, PROVIDER.kind, PROVIDER.backend_id) == ("cuda", "voice", "auk_flash")
-    assert PROVIDER.resident_gib == 30.3
+    assert PROVIDER.resident_gib == 16.1
 
 
 def test_the_command_runs_the_shared_child_script_with_the_flash_variant(monkeypatch):
@@ -44,4 +44,4 @@ def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
 def test_the_provider_declares_the_memory_estimator():
     estimator = PROVIDER.estimator
     assert estimator is not None
-    assert estimator(Config())({"mode": "design", "seconds": 4}) == 31.1
+    assert estimator(Config())({"mode": "design", "seconds": 4}) == 28.1

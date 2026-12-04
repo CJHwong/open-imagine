@@ -693,16 +693,16 @@ past its largest measured clip.
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
-| AuK Flash CUDA | 30.29 | 0.26, 12 s design | 30.3 | 31 + 0.02 per second |
-| Base AuK CUDA | 29.45 | 0.02, 4 s design | 29.4 | 30 + 0.02 per second |
+| AuK Flash CUDA bf16 | 27.51 | 0.26, 12 s design | 16.1 | 28 + 0.02 per second |
+| Base AuK CUDA bf16 | 25.88 | 0.02, 4 s design | 16.0 | 26.5 + 0.02 per second |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 12.8 | 22 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 6.0 | 12 + small input terms |
 
-The footprints are the whole-machine idle each model held after its first run. The AuK Flash
-engine probe allocates 21.4 GiB of device memory; the machine figure here is 30.3 GiB. Base
-AuK idles 29.4 GiB below its pre-load baseline, and its warm transients were at most 0.02 GiB.
-The admission estimate keeps the whole-machine peak, so a run whose model is loaded pays the
-transient only. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
+The footprints are the whole-machine idle each model held after its first run. The AuK rows
+are the 2026-12-05 measurements with the weights at bf16; the earlier f32 figures were 30.29
+and 29.45 GiB. AuK still builds the model in f32 during the load, so the cold peak stays
+about 11 GiB above the idle footprint. The admission estimate keeps the whole-machine peak,
+so a run whose model is loaded pays that difference as the load transient. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
 took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
 
 #### LTX-2.5 Edit on CUDA
@@ -1000,6 +1000,27 @@ did not sample it. A cold studio on 2026-11-28 moved MemAvailable by 30.29 GiB f
 design, which is the whole-machine footprint that admission uses. The weights on disk are
 about 18 GB.
 
+#### The weights at BF16, 2026-12-05
+
+Upstream builds the model in F32 and runs it under BF16 autocast (`infer_auk.py:103` and
+`:201`), so the kernels already use BF16 values. The child now casts the Linear and Conv1d
+weights to BF16 after the load, on a machine that shares memory, and releases the F32 blocks.
+The checkpoint itself is F32 on disk, 5.7 GiB, and does not change; most of the saving is the
+Qwen encoder, which upstream upcasts from BF16 to F32 on every load.
+
+Same request in both trees: design, 4 s, seed 7, one studio on port 18766, with production
+idle and its models released. Each row is the second call of the process; `nvidia-smi` was
+read after it. The child digest was taken on both trees: `613bc130` baseline, `43d636d2` with
+the cast.
+
+| Child | Resident child | Cold | Warm | WAV SHA-256 | PCM SHA-256 |
+| --- | ---: | ---: | ---: | --- | --- |
+| F32 weights | 26,251 MiB | 23.89 s | 3.45 s | `8ad2e848` | `eebf923d` |
+| BF16 weights | 13,381 MiB | 22.88 s | 3.45 s | `8ad2e848` | `eebf923d` |
+
+The cold difference is noise. AuK Base shares the child and the cast; production offers Flash
+only, and Base stays hidden unless the studio starts with `--all-backends`.
+
 ### AuK CUDA (base)
 
 Measured on the DGX Spark on 2026-11-28 through the Studio API, with the child resident and
@@ -1089,7 +1110,7 @@ measured but not shipped. "Still open" means no run covers the question.
 | LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reaches CUDA through the memory-mapped file slow path on every edit. | See the loader table below; tensor values equal | Proposed |
 | LTX Layout upsampler | The 0.95 GB upsampler is rebuilt on each Layout job, and `model.to(device)` moves memory-mapped weights. Staging through ordinary memory saved the transfer and the wall time. | Two edits each, four MP4 hashes equal | Proposed |
 | YuE2 audio decoder | The decoder loads on every song. Keeping it on CUDA after the first decode cut the warm decode. Cover reserved memory rose to 10.0 GiB against 8.7 GiB for a generate, so a shipped change must count the decoder in the cover estimate. | See the decoder table below; six songs, two instrumentals and two covers identical | Proposed |
-| AuK Flash and Base | The Qwen thinker is upcast to F32 with the DiT and runs under BF16 autocast, about 8 GiB more than needed. Casting only the Linear and Conv1d weights to BF16 kept the samples. | See the AuK table below; the child digest was bracketed around both runs | Proposed |
+| AuK Flash and Base | The Qwen thinker is upcast to F32 with the DiT and runs under BF16 autocast, so every Linear and Conv1d kernel casts its weight down on each call. The child now stores those weights at BF16 after the load, on shared memory only. Embeddings, norms and biases stay F32, and a card with its own memory keeps every weight F32. | Studio path, design 4 s, seed 7: the resident child fell from 26,251 to 13,381 MiB in `nvidia-smi`, and the WAV and PCM were identical. Warm 3.45 s in both trees. | Fixed |
 | AuK Base | Base runs the same weights as Flash. Its measured allocated memory is 22.0 GiB and its reserved memory 25.7 GiB, against Flash's 22.0 and 25.4. The 29.4 GiB figure in the capability table is an estimate, not a measurement. Base is slower because its sampler runs 32 steps with CFG: 9.2 to 18.7 s per call against Flash's 0.9 to 1.8 s. | Three design calls, stage timings and allocator statistics | Measured |
 | LTX export | After the pipeline returns, the uint8 conversion and the MP4 write take 1.01 s at 768x448x97. The historical 2.7 s for the same size includes the pipeline's float32 numpy copy. | One clip, instrumented `encode` | Measured |
 | H3 export | The clip is a PIL list and the MP4 encoder stacks it again. After the pipeline returns, the stack and the write take 1.00 s at 640x384x124. | One clip, instrumented `encode` | Measured |
@@ -1124,11 +1145,13 @@ AuK Flash, four-second design, three calls, seed 7:
 
 | Variant | Allocated at load | Reserved at load | Warm call |
 | --- | ---: | ---: | ---: |
-| As shipped | 21.44 GiB | 21.52 GiB | 3.36 s |
+| F32 | 21.44 GiB | 21.52 GiB | 3.36 s |
 | Linear and Conv1d in BF16 | 14.46 GiB | 22.23 GiB | 3.30 to 3.31 s |
 
-The reserved figure rose, so the allocator kept the freed blocks. A per-call
-`torch.cuda.empty_cache()` is the untested follow-up. A second bracketed pair repeated the
+The reserved figure rose in that scratch pair, so the allocator kept the freed blocks. The
+shipped child calls `torch.cuda.empty_cache()` after the cast: a studio run then held 13.1 GiB
+in `nvidia-smi` and idled 16.1 GiB on the machine, against 26.3 and 30.3 before. A second
+bracketed pair repeated the
 result: baseline 23.93 s cold and 3.39 s warm against 19.31 s and 3.31 s, with the same sample
 digest and an unchanged child digest. The fixture is one four-second design, so treat the time
 as indicative and the sample equality as the gate.

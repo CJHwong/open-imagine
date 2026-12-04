@@ -4,18 +4,18 @@ from studio.l3_interface_adapters.gateways.voice.cuda.auk_flash.memory_estimate 
 
 
 def test_each_mode_keeps_the_measured_peak():
-    assert estimate_peak_gib({"mode": "design", "seconds": 4}) == 31.1
-    assert estimate_peak_gib({"mode": "design", "seconds": 12}) == 31.2
-    assert estimate_peak_gib({"mode": "clone", "seconds": 4}) == 31.1
-    assert estimate_peak_gib({"mode": "edit", "seconds": 4}) == 31.1
+    assert estimate_peak_gib({"mode": "design", "seconds": 4}) == 28.1
+    assert estimate_peak_gib({"mode": "design", "seconds": 12}) == 28.2
+    assert estimate_peak_gib({"mode": "clone", "seconds": 4}) == 28.1
+    assert estimate_peak_gib({"mode": "edit", "seconds": 4}) == 28.1
 
 
 def test_a_zero_seconds_keeps_the_base_peak():
-    assert estimate_peak_gib({"mode": "design", "seconds": 0}) == 31.0
+    assert estimate_peak_gib({"mode": "design", "seconds": 0}) == 28.0
 
 
 def test_the_mode_defaults_to_design():
-    assert estimate_peak_gib({}) == 31.0
+    assert estimate_peak_gib({}) == 28.0
 
 
 def test_other_modes_are_unmeasured():

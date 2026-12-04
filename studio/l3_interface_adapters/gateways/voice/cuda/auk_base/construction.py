@@ -24,8 +24,8 @@ PROVIDER = ModelProvider(
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="AuK",
-    # 29.39 GiB of machine memory while loaded and idle, measured on the DGX Spark,
-    # 2026-11-28.
-    resident_gib=29.4,
+    # 16.0 GiB of machine memory while loaded and idle, measured on the DGX Spark,
+    # 2026-12-05 with the weights at bf16. Before the cast it was 29.39 GiB.
+    resident_gib=16.0,
     environments=cuda_environments,
 )

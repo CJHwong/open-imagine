@@ -124,6 +124,26 @@ def load_engine(variant: Variant):
         qwen_path=str(encoder),
     )
     engine.steps = StepCounter(engine.model.transformer, variant.steps)
+    return store_the_weights_at_bf16(engine)
+
+
+def store_the_weights_at_bf16(engine):
+    """Hold the weights autocast casts on every call at bf16, not f32.
+
+    Upstream builds the whole model in f32 and runs it in a bf16 autocast context, so
+    every Linear and Conv1d kernel casts its f32 weight down on each call. The low 16
+    bits are stored, moved and never used: 7 GiB on a DGX Spark. Embeddings, norms and
+    biases stay f32, because autocast keeps them. A card with its own memory keeps its
+    f32 storage, because the change is not measured there.
+    """
+    import torch
+
+    if not torch.cuda.get_device_properties("cuda").is_integrated:
+        return engine
+    for module in engine.model.modules():
+        if isinstance(module, (torch.nn.Linear, torch.nn.Conv1d)):
+            module.weight.data = module.weight.data.to(torch.bfloat16)
+    torch.cuda.empty_cache()  # without this the f32 blocks stay in the allocator's pool
     return engine
 
 

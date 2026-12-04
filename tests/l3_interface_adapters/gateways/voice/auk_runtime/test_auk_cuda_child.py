@@ -34,6 +34,54 @@ def load_child():
     return module
 
 
+class FakeTensor:
+    def __init__(self, dtype):
+        self.dtype = dtype
+
+    def to(self, dtype):
+        return FakeTensor(dtype)
+
+
+class FakeParameter:
+    def __init__(self, dtype="f32"):
+        self.data = FakeTensor(dtype)
+
+
+class FakeLinear:
+    def __init__(self):
+        self.weight = FakeParameter()
+        self.bias = FakeParameter()
+
+
+class FakeConv1d(FakeLinear):
+    pass
+
+
+class FakeEmbedding:
+    def __init__(self):
+        self.weight = FakeParameter()
+
+
+class FakeNorm:
+    def __init__(self):
+        self.weight = FakeParameter()
+        self.bias = FakeParameter()
+
+
+class FakeModel:
+    """The module tree the cast walks. Only the types matter, not the shapes."""
+
+    def __init__(self, transformer):
+        self.transformer = transformer
+        self.linear = FakeLinear()
+        self.conv = FakeConv1d()
+        self.embedding = FakeEmbedding()
+        self.norm = FakeNorm()
+
+    def modules(self):
+        return [self.linear, self.conv, self.embedding, self.norm]
+
+
 class FakeAuk:
     """The engine. generate() calls the DiT as the sampler would, and records its arguments."""
 
@@ -45,7 +93,7 @@ class FakeAuk:
         self.fail = None
         self.steps = SimpleNamespace(total=0, done=0)
         self.transformer = SimpleNamespace(forward=lambda *args, **kwargs: None, clear_cache=lambda: None)
-        self.model = SimpleNamespace(transformer=self.transformer)
+        self.model = FakeModel(self.transformer)
 
     def generate(self, messages, *, audio=None, gen_seconds=None, seed=None):
         if self.fail:
@@ -73,18 +121,31 @@ def engines(tmp_path):
     FakeAuk.built = []
     FakeConverter.built = 0
     downloads = []
+    settings = SimpleNamespace(integrated=True, emptied=0)
 
     def download(repo, revision=None):
         downloads.append((repo, revision))
         return str(tmp_path / repo.replace("/", "--"))
 
+    def empty_cache():
+        settings.emptied += 1
+
     stubs = {
         "huggingface_hub": {"snapshot_download": download},
         "auk.infer.infer_auk": {"AukInfer": FakeAuk},
         "opencc": {"OpenCC": FakeConverter},
+        "torch": {
+            "nn": SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d),
+            "bfloat16": "bf16",
+            "float32": "f32",
+            "cuda": SimpleNamespace(
+                get_device_properties=lambda device: SimpleNamespace(is_integrated=settings.integrated),
+                empty_cache=empty_cache,
+            ),
+        },
     }
     with heavy_modules(stubs):
-        yield SimpleNamespace(downloads=downloads, weights=tmp_path)
+        yield SimpleNamespace(downloads=downloads, weights=tmp_path, settings=settings)
 
 
 def drive(monkeypatch, child, variant, lines):
@@ -213,6 +274,26 @@ def test_an_engine_error_is_answered_and_the_loop_goes_on(engines, monkeypatch):
         # than taking it as its answer.
         {"error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)", "request_id": ""},
     ]
+
+
+def test_shared_memory_holds_the_cast_weights_at_bf16_and_the_rest_at_f32(engines):
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["flash"])
+    model = engine.model
+
+    assert (model.linear.weight.data.dtype, model.conv.weight.data.dtype) == ("bf16", "bf16")
+    assert (model.linear.bias.data.dtype, model.conv.bias.data.dtype) == ("f32", "f32")
+    assert (model.embedding.weight.data.dtype, model.norm.weight.data.dtype) == ("f32", "f32")
+    assert engines.settings.emptied == 1
+
+
+def test_a_card_with_its_own_memory_keeps_every_weight_at_f32(engines):
+    engines.settings.integrated = False
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["base"])
+
+    assert {module.weight.data.dtype for module in engine.model.modules()} == {"f32"}
+    assert engines.settings.emptied == 0
 
 
 def test_the_step_wrapper_leaves_the_module_clear_cache_alone(engines):
