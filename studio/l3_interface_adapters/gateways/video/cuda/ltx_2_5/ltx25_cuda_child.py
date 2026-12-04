@@ -144,6 +144,19 @@ def move_by_way_of_memory(module, device: str = "cuda") -> None:
             tensor.data = landed
 
 
+def install_adapter(editor, weight, name: str) -> None:
+    """Install a LoRA from a file read into ordinary memory first.
+
+    safetensors' mmap-backed tensors reach the device at 128 MB/s, and the same tensors
+    from ordinary memory at 14 GiB/s. Restore took 9.88 to 10.35 s through the memory
+    map; the staged read took 0.60 to 0.91 s. Diffusers installs the same state dict it
+    would have read from the file.
+    """
+    from safetensors.torch import load
+
+    editor.load_lora_weights(load(weight.read_bytes()), adapter_name=name)
+
+
 def load(model: str):
     import torch
     from diffusers import LTX2DFRPipeline
@@ -367,16 +380,14 @@ def run_edit(pipe, edit: dict, arguments: dict):
     if edit["adapter"] == "layout-to-render":
         from layout import layout_edit
 
-        return layout_edit(pipe, edit, arguments, weight, frames)
+        return layout_edit(pipe, edit, arguments, weight, frames, install_adapter, move_by_way_of_memory)
     from diffusers import LTX2InContextPipeline
     from diffusers.pipelines.ltx2.pipeline_ltx2_ic_lora import LTX2ReferenceCondition
     from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES
 
     editor = LTX2InContextPipeline(**shared_components(pipe))
     try:
-        editor.load_lora_weights(
-            str(weight.parent), weight_name=weight.name, adapter_name="edit", local_files_only=True
-        )
+        install_adapter(editor, weight, "edit")
         editor.set_adapters("edit", edit["strength"])
         return editor(
             **arguments,

@@ -150,6 +150,21 @@ def test_move_by_way_of_memory_clones_a_group_once_and_lands_it():
     assert a.data.device == "cuda"
 
 
+def test_install_adapter_reads_the_file_through_memory_and_installs_the_state_dict(monkeypatch, tmp_path):
+    weight = tmp_path / "adapter.safetensors"
+    weight.write_bytes(b"tensor bytes")
+    read = []
+    torch_stub = SimpleNamespace(load=lambda data: read.append(data) or {"transformer.lora_A": "tensor"})
+    monkeypatch.setitem(sys.modules, "safetensors", types.ModuleType("safetensors"))
+    monkeypatch.setitem(sys.modules, "safetensors.torch", torch_stub)
+    editor = Mock()
+
+    child.install_adapter(editor, weight, "edit")
+
+    assert read == [b"tensor bytes"]
+    editor.load_lora_weights.assert_called_once_with({"transformer.lora_A": "tensor"}, adapter_name="edit")
+
+
 def test_load_materializes_and_moves_to_the_device(monkeypatch, capsys):
     pipe = FakePipe()
     fake_world(monkeypatch, pipe)
@@ -1003,6 +1018,11 @@ def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monke
         sys.modules, "diffusers.pipelines.ltx2.utils", SimpleNamespace(DISTILLED_SIGMA_VALUES=list(range(8)))
     )
     monkeypatch.setattr(child, "edit_weights", lambda edit: pathlib.Path("/weights/effect.safetensors"))
+
+    def install(editor, weight, name):
+        editor.load_lora_weights({"staged": True}, adapter_name=name)
+
+    monkeypatch.setattr(child, "install_adapter", install)
     frames = Mock(return_value=["frame"])
     monkeypatch.setattr(child, "edit_frames", frames)
     job = {"prompt": "a street at night", "width": 768, "height": 448, "frames": 97, "seed": 7}
@@ -1035,9 +1055,7 @@ def test_run_uses_shared_edit_weights_and_unloads_after_success_or_failure(monke
     factory.assert_called_once_with(**shared)
     view.to.assert_not_called()
     frames.assert_called_once_with("bXA0", 768 // factor, 448 // factor, 97, 24.0)
-    view.load_lora_weights.assert_called_once_with(
-        "/weights", weight_name="effect.safetensors", adapter_name="edit", local_files_only=True
-    )
+    view.load_lora_weights.assert_called_once_with({"staged": True}, adapter_name="edit")
     view.unload_lora_weights.assert_called_once_with()
     child.run(pipe, job)
     assert len(pipe.calls) == 1 and "reference_conditions" not in pipe.calls[0]
@@ -1105,7 +1123,15 @@ def test_layout_receives_the_look_and_clip_without_a_single_stage_editor(monkeyp
     arguments = {"width": 1920, "height": 1088, "num_frames": 65, "frame_rate": 24, "conditions": ["look"]}
 
     assert child.run_edit(pipe, edit, arguments) == ("video", "audio")
-    layout.assert_called_once_with(pipe, edit, arguments, pathlib.Path("/weights/layout.safetensors"), ["frame"])
+    layout.assert_called_once_with(
+        pipe,
+        edit,
+        arguments,
+        pathlib.Path("/weights/layout.safetensors"),
+        ["frame"],
+        child.install_adapter,
+        child.move_by_way_of_memory,
+    )
 
 
 def test_layout_progress_includes_the_refinement_steps(monkeypatch):
@@ -1117,7 +1143,7 @@ def test_layout_progress_includes_the_refinement_steps(monkeypatch):
     monkeypatch.setattr(child, "edit_frames", lambda *args: ["frame"])
     monkeypatch.setattr(child, "encode", lambda *args: b"mp4")
 
-    def run_layout(pipe, edit, arguments, weight, frames):
+    def run_layout(pipe, edit, arguments, weight, frames, install, move):
         arguments["callback_on_step_end"](pipe, 10, None, {})
         return ([[np.zeros((2, 2, 3), dtype=np.uint8)]], np.zeros((1, 2, 2000)))
 
