@@ -1,6 +1,6 @@
 """Check the shared paste control on desktop and phone widths without a GPU.
 
-Run against a fresh `uv run studio --stub --backend qwen21 --all-backends --port <port>`:
+Run against a fresh `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`:
     uv run --with playwright python tests/e2e/verify_clipboard.py <port>
 """
 

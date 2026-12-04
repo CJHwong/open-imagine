@@ -1,6 +1,6 @@
 """Check operation history, display numbers, and native image metadata.
 
-Run against a fresh `uv run studio --stub --all-backends --backend qwen21 --port <port>`.
+Run against a fresh `uv run studio --stub --all-backends --backend qwen_image_2_1 --port <port>`.
 """
 
 import sys

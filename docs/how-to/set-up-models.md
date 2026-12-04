@@ -180,7 +180,7 @@ uv run --with huggingface-hub hf download Qwen/Qwen2.5-Omni-3B \
 
 ## Optional Image: Qwen and Viggle Turbo
 
-Use `uv run studio --backend qwen21` to open on full Qwen-Image-2.1. Its approximately 33 GB weights download when you prepare it into the default Hugging Face cache (`HF_HOME` changes the cache root).
+Use `uv run studio --backend qwen_image_2_1` to open on full Qwen-Image-2.1. Its approximately 33 GB weights download when you prepare it into the default Hugging Face cache (`HF_HOME` changes the cache root).
 Viggle Turbo shares that base and needs its separate adapter. Download the file to `[viggle_turbo].lora_path`:
 
 ```sh
@@ -230,7 +230,7 @@ uv run hf download black-forest-labs/flux-3-image-klein \
   --revision 337337621b8526e120f2275d250242f4a6bedd75 \
   --include 'transformer/*' --include 'text_encoder/*' --include 'vae/*' \
   --local-dir ~/Library/Caches/models/flux3-image-klein
-uv run studio --backend flux3
+uv run studio --backend flux_3_klein
 ```
 
 Set `[flux_3_klein].model_dir` if you install elsewhere. The defaults are eight-bit weights and 16 steps. Write a full scene caption, including for edits.
@@ -249,7 +249,7 @@ uv run hf download ausboss/FLUX-3-Image-Klein-Restore-LoRA \
 ## Image: Krea 2 Turbo
 
 Krea 2 Turbo is optional. Add `krea_2` to `visible_backends` in `studio.toml`, select it with
-`--backend krea2`, or use `--all-backends` to expose it alongside the other optional models.
+`--backend krea_2`, or use `--all-backends` to expose it alongside the other optional models.
 Krea 2 runs on the mflux the studio already pins, so it needs no runtime of its own.
 Download the eight-bit weights (about 22 GB):
 
@@ -257,7 +257,7 @@ Download the eight-bit weights (about 22 GB):
 uv run hf download mflux-community/krea-2-turbo-mflux-q8 \
   --exclude .DS_Store \
   --local-dir ~/Library/Caches/models/krea-2-turbo-mflux-q8
-uv run studio --backend krea2
+uv run studio --backend krea_2
 ```
 
 Set `[krea_2].model_dir` if you install elsewhere. The weights are stored at eight bits, so the

@@ -82,7 +82,7 @@ def test_python_path_keeps_a_virtual_environment_symlink(tmp_path: Path):
 
 
 def test_a_flag_opens_the_page_on_a_backend_the_file_left_out(tmp_path: Path):
-    """`--backend flux2` has to add flux2 to the offered list as well. Otherwise
+    """`--backend flux_2_klein` has to add it to the offered list as well. Otherwise
     the page opens on a backend its own picker cannot name."""
     config = load_config(write(tmp_path, SETTINGS), backend="flux_2_klein", quantize=8)
     assert config.default_backend == "flux_2_klein" and config.visible_backends == ("flux_2_klein", "qwen_image_2_1")

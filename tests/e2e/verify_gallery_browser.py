@@ -16,13 +16,28 @@ import wave
 import zipfile
 from pathlib import Path
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
+from tile_words import FAULTS, tile_word_faults
 
 URL = f"http://127.0.0.1:{sys.argv[1]}"
 SHOTS = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 if SHOTS:
     SHOTS.mkdir(parents=True, exist_ok=True)
+
+
+def check_words_in_place(page, where):
+    """Fail if a card draws a word inside its button, or not over its spot."""
+    # A card places its words after a resize, so give it a moment; the faults name the rest.
+    try:
+        page.wait_for_function(f"() => ({FAULTS})().length === 0", timeout=5000)
+    except PlaywrightTimeoutError:
+        print("words still out of place after 5 s at", where, flush=True)
+    faults = tile_word_faults(page)
+    assert not faults, f"{where}: {faults}"
+    print("PASS", where, "draws its card words outside the buttons, in place", flush=True)
+
 
 with tempfile.TemporaryDirectory(prefix="gallery-fixture-") as scratch:
     video = Path(scratch) / "clip.mp4"
@@ -88,9 +103,11 @@ with sync_playwright() as playwright:
     native = page.locator("#image-gallery-browser")
     native.locator(".gallery-browse-toggle").click()
     expect(native.get_by_role("button", name="Show generation in progress", exact=True)).to_be_visible()
+    check_words_in_place(page, "the pending card")
     page.wait_for_function("!busy() && gallery.length === 2", timeout=60000)
     native.get_by_label("Group batches").check()
     expect(native.get_by_role("button", name="Open batch of 2 results", exact=True)).to_be_visible()
+    check_words_in_place(page, "a batch card")
     native.get_by_label("Group batches").uncheck()
     native.get_by_role("button", name="Select", exact=True).click()
     native.locator(".gallery-check input").nth(0).check()
@@ -178,9 +195,9 @@ with sync_playwright() as playwright:
         gallery.get_by_role("button", name="Clear filters", exact=True).click()
         expect(gallery.locator(".gallery-card")).to_have_count(16)
         gallery.get_by_label("Gallery order").select_option("oldest")
-        expect(gallery.locator(".gallery-card-pick").first.locator(".no")).to_have_text("01")
+        expect(gallery.locator(".gallery-card").first.locator(".tile-words .no")).to_have_text("01")
         gallery.get_by_label("Gallery order").select_option("newest")
-        expect(gallery.locator(".gallery-card-pick").first.locator(".no")).to_have_text("16")
+        expect(gallery.locator(".gallery-card").first.locator(".tile-words .no")).to_have_text("16")
         # Only explicit operation-item IDs form batches.
         gallery.get_by_label("Group batches").check()
         expect(gallery.locator(".gallery-card")).to_have_count(13)
@@ -209,6 +226,7 @@ with sync_playwright() as playwright:
         grid = gallery.locator(".gallery-browser-grid")
         grid.evaluate("element => { element.scrollTop = 120; element.dispatchEvent(new Event('scroll')); }")
         saved_scroll = grid.evaluate("element => element.scrollTop")
+        check_words_in_place(page, f"the scrolled {workspace} gallery")
         # Reload restores view preferences without writing new fields to any media record.
         page.reload()
         page.locator(f"#media-{workspace}-mode").click()

@@ -82,6 +82,14 @@ gallery-browser { display: contents; color-scheme: dark; }
 .gallery-pending { align-self: start; padding: 8px; }
 .gallery-pending .still { width: 100%; height: 80px; min-width: 100px; display: grid; place-items: center;
   gap: 8px; padding: 12px; color: #ddd; font-size: 11px; }
+/* A card draws its words outside its button, as a strip tile does (gallery-tile.js says
+   why). The button keeps an invisible copy of each word for its size. */
+.gallery-card .frame > .gallery-card-foot { visibility: hidden; }
+.gallery-pending-cell { position: relative; display: grid; align-self: start; }
+.tile-words > .gallery-card-foot .no { font: 9px/11px var(--mono); letter-spacing: .14em; }
+.gallery-card .selected + .tile-words .no { color: #fff; }
+.gallery-pending + .tile-words > .tile-on-still { color: #ddd; }
+gallery-browser[workspace="music"] .gallery-card.is-playing .tile-words > .tile-on-still { opacity: 1; }
 @media (max-width: 600px) {
   .gallery-browser-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
   .gallery-browser-tools input[type=search] { flex-basis: 100%; }

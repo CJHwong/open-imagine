@@ -1,6 +1,6 @@
 """Check external operations lock the generation form with the active workspace selected.
 
-Run against a fresh `uv run studio --stub --all-backends --backend qwen21 --port <port>`.
+Run against a fresh `uv run studio --stub --all-backends --backend qwen_image_2_1 --port <port>`.
 The payloads name step counts, which only a backend with an editable step count accepts.
 """
 

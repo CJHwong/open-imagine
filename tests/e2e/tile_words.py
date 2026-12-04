@@ -1,8 +1,8 @@
-"""Find gallery tile words that sit inside the button, or that are not drawn in place.
+"""Find gallery words that sit inside a button, or that are not drawn in place.
 
-A tile's button is named for what a press selects, such as "Select audio 2". A speech user
-says the words they see, so the tile draws its words outside the button, over invisible
-copies the button keeps in place (gallery-tile.js).
+A strip tile's button and a gallery card's button are named for what a press does, such as
+"Select audio 2". A speech user says the words they see, so each draws its words outside the
+button, in the layer right after it, over invisible copies the button keeps (gallery-tile.js).
 """
 
 FAULTS = """() => {
@@ -18,8 +18,11 @@ FAULTS = """() => {
     return found;
   };
   const near = (one, two) => ['left', 'top', 'width', 'height'].every(side => Math.abs(one[side] - two[side]) <= 1);
-  return [...document.querySelectorAll('gallery-tile')].filter(tile => tile.checkVisibility()).flatMap(tile => {
-    const button = tile.querySelector(':scope > button'), drawn = tile.querySelector(':scope > .tile-words');
+  // Start from the buttons, so a button with no layer after it still reports its words.
+  const buttons = document.querySelectorAll('gallery-tile > button, .gallery-card-pick');
+  return [...buttons].filter(button => button.checkVisibility()).flatMap(button => {
+    const next = button.nextElementSibling;
+    const drawn = next?.matches('.tile-words') ? next : null;
     const name = button.getAttribute('aria-label') + ': ';
     const inside = words(button, true).map(word => name + 'inside the button: ' + word.text);
     const shown = drawn ? words(drawn, true) : [];
@@ -31,5 +34,5 @@ FAULTS = """() => {
 
 
 def tile_word_faults(page):
-    """Return one line per word inside a tile's button, or kept but not drawn over its spot."""
+    """Return one line per word inside a gallery button, or kept but not drawn over its spot."""
     return page.evaluate(FAULTS)
