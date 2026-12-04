@@ -366,14 +366,19 @@ def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
     Flash, through the API, warm: design 4s in 3.3s, and clone and edit 3s in 1.4 and 1.3s.
     Direct engine calls, warm: design 4s in 1.6s, 7s in 1.3s and 12s in 1.9s; clone 4s in
     1.9s and 12s in 3.2s. The first audio call of a process adds about 7s. Loading takes
-    9.8s; the model holds 21.4 GiB idle and a 4s run peaks at 25.3 GiB. The estimate
+    9.8s; the model held 21.4 GiB idle and a 4s run peaked at 25.3 GiB. The estimate
     allows rtf 0.3 and 2s overhead, which covers the API figures with room.
 
     Base, through the API, warm: design 4s of audio in 28.5s, and clone and edit 4s in 12.0
     and 11.6s. The first design of a process took 55.5s with the load; the load alone took
-    12.7s. The model holds 29.4 GiB and the cold run moved the machine by 29.45 GiB. Design
+    12.7s. The model held 29.4 GiB and the cold run moved the machine by 29.45 GiB. Design
     spends one extra call on its voice sample, so its estimate uses a higher rate: 6.5
     against 2.5.
+
+    From 2026-12-05 the child stores the Linear and Conv1d weights at bf16 on a machine that
+    shares memory. A cold 4s design then moved the machine by 27.5 GiB for Flash and 25.9 for
+    Base, and each idled at about 16 GiB. The f32 weights still exist during the load, so the
+    peak stays above the idle figure. The estimates carry the new pegs.
     """
     if variant == "base":
         return _base_cuda_capabilities()

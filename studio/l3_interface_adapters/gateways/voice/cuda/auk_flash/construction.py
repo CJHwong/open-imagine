@@ -26,8 +26,8 @@ PROVIDER = ModelProvider(
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="AuK Flash",
-    # 30.3 GiB of machine memory while loaded and idle, measured on the DGX Spark,
-    # 2026-11-28. The device allocation is about 21.5 GiB of that.
-    resident_gib=30.3,
+    # 16.1 GiB of machine memory while loaded and idle, measured on the DGX Spark,
+    # 2026-12-05 with the weights at bf16. Before the cast it was 30.3 GiB.
+    resident_gib=16.1,
     environments=cuda_environments,
 )
