@@ -462,3 +462,16 @@ def test_generate_without_a_starting_image_leaves_the_schedule_to_the_pipeline(m
 
     call = pipe.calls[0]
     assert "sigmas" not in call and "latents" not in call and call["height"] == 480
+
+
+def test_the_compile_cache_lives_in_the_users_cache(monkeypatch):
+    import importlib
+    import pathlib
+
+    monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
+
+    reloaded = importlib.reload(child)
+
+    assert reloaded.os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(
+        pathlib.Path.home() / ".cache" / "open-imagine" / "torchinductor"
+    )

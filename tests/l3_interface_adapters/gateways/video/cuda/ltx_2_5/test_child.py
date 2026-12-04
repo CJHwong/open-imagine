@@ -1170,3 +1170,15 @@ def test_main_fetches_the_edit_weights_and_exits_before_loading_a_model(monkeypa
 
     assert child.main() == 0
     assert fetched == ["fetched"]
+
+
+def test_the_compile_cache_lives_in_the_users_cache(monkeypatch):
+    import importlib
+
+    monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
+
+    reloaded = importlib.reload(child)
+
+    assert reloaded.os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(
+        pathlib.Path.home() / ".cache" / "open-imagine" / "torchinductor"
+    )

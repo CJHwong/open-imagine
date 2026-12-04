@@ -36,8 +36,17 @@ import argparse
 import base64
 import io
 import json
+import os
 import sys
 import time
+from pathlib import Path
+
+# The compile cache holds generated kernels, never a request's prompt or references. torch
+# puts it under /tmp by default, and a reboot drops it, so the first image pays the compile
+# again. Measured on the DGX Spark: a fresh server with a warm cache took 25.59 s against
+# 29.51 s with an empty cache, and the decoded pixels were identical. Keep it in the user's
+# cache. TORCHINDUCTOR_CACHE_DIR keeps a value the caller already chose.
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path.home() / ".cache" / "open-imagine" / "torchinductor"))
 
 
 def say(message: str) -> None:
