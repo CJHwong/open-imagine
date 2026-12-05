@@ -178,3 +178,16 @@ def test_an_unmeasured_fp8_override_keeps_the_budget_and_loses_the_credit():
     assert PROVIDER.resident_credit_gib_for_config(Config({})) == 11.8
     assert NVFP4_PROVIDER.resident_credit_gib_for_config is not None
     assert NVFP4_PROVIDER.resident_credit_gib_for_config(Config({"quantize": "fp8"})) is None
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/my-weights"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None
+    assert NVFP4_PROVIDER.resident_gib_for_config is not None
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config is not None
+    assert NVFP4_PROVIDER.resident_gib_for_config(custom) is None
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config(custom) is None

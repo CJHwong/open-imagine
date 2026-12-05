@@ -445,6 +445,8 @@ def test_a_static_credit_supplies_the_credit_and_a_footprint_alone_does_not(monk
             resident_credit_gib_for_config=None,
             rewriter_resident_gib=None,
             rewriter_credit_gib=None,
+            rewriter_resident_gib_for_config=None,
+            rewriter_credit_gib_for_config=None,
         ),
         SimpleNamespace(
             backend_id="configured",
@@ -454,6 +456,8 @@ def test_a_static_credit_supplies_the_credit_and_a_footprint_alone_does_not(monk
             resident_credit_gib_for_config=None,
             rewriter_resident_gib=None,
             rewriter_credit_gib=None,
+            rewriter_resident_gib_for_config=None,
+            rewriter_credit_gib_for_config=None,
         ),
     )
     monkeypatch.setattr(main_module, "host_providers", lambda: providers)
@@ -493,6 +497,8 @@ def test_the_boundary_figures_follow_a_configured_quantization(monkeypatch):
         resident_credit_gib_for_config=lambda config: 7.2,
         rewriter_resident_gib=None,
         rewriter_credit_gib=None,
+        rewriter_resident_gib_for_config=None,
+        rewriter_credit_gib_for_config=None,
     )
     monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
 
@@ -510,6 +516,8 @@ def test_the_rewriter_credit_is_the_idle_not_the_load(monkeypatch):
         resident_credit_gib_for_config=None,
         rewriter_resident_gib=22.5,
         rewriter_credit_gib=21.1,
+        rewriter_resident_gib_for_config=None,
+        rewriter_credit_gib_for_config=None,
     )
     monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
 
@@ -519,6 +527,25 @@ def test_the_rewriter_credit_is_the_idle_not_the_load(monkeypatch):
         "qwen_image_2_1_turbo:rewriter": 22.5,
     }
     assert main_module.resident_credits(config) == {"qwen_image_2_1_turbo:rewriter": 21.1}
+
+
+def test_an_unmeasured_rewriter_build_gets_no_slot(monkeypatch):
+    provider = SimpleNamespace(
+        backend_id="qwen_image_2_1_turbo",
+        resident_gib=34.0,
+        resident_credit_gib=34.0,
+        resident_gib_for_config=None,
+        resident_credit_gib_for_config=None,
+        rewriter_resident_gib=22.5,
+        rewriter_credit_gib=21.1,
+        rewriter_resident_gib_for_config=lambda config: None,
+        rewriter_credit_gib_for_config=lambda config: None,
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
+
+    config = cast(Config, object())
+    assert main_module.resident_memory(config) == {"qwen_image_2_1_turbo": 34.0}
+    assert main_module.resident_credits(config) == {"qwen_image_2_1_turbo": 34.0}
 
 
 class CountingRewriter(NoPromptRewriterGateway):

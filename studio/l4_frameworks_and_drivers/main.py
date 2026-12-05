@@ -181,9 +181,14 @@ def resident_memory(config: Config) -> dict[str, float]:
             is not None
         },
         **{
-            rewriter_slot(provider.backend_id): provider.rewriter_resident_gib
+            rewriter_slot(provider.backend_id): footprint
             for provider in providers
-            if provider.rewriter_resident_gib is not None
+            if (
+                footprint := _rewriter_footprint(
+                    provider.rewriter_resident_gib_for_config, config, provider.rewriter_resident_gib
+                )
+            )
+            is not None
         },
     }
 
@@ -208,7 +213,12 @@ def resident_credits(config: Config) -> dict[str, float]:
         **{
             rewriter_slot(provider.backend_id): credit
             for provider in providers
-            if (credit := provider.rewriter_credit_gib) is not None
+            if (
+                credit := _rewriter_footprint(
+                    provider.rewriter_credit_gib_for_config, config, provider.rewriter_credit_gib
+                )
+            )
+            is not None
         },
     }
 
@@ -217,6 +227,14 @@ def _declared_footprint(declared: float | Callable[[], float | None] | None) -> 
     if callable(declared):
         return cast(Callable[[], float | None], declared)()
     return declared
+
+
+def _rewriter_footprint(
+    for_config: Callable[[Config], float | None] | None, config: Config, static: float | None
+) -> float | None:
+    """The rewriter figure for this configuration, or the static figure when the build
+    does not change it."""
+    return for_config(config) if for_config is not None else static
 
 
 def rewriter_slot(backend_id: str) -> str:

@@ -58,6 +58,23 @@ def base_memory_estimator(config):
     return base_estimate_peak_gib
 
 
+def _shared_model_is_measured(config: ModelConfigurationGateway) -> bool:
+    """Both entries read the encoder and the VAEs of the [minimax_h3] model at the revision
+    the child pins. Another model or an explicit revision has no measurement."""
+    settings = config.backend("minimax_h3")
+    return str(settings.get("model", DEFAULT_MODEL)) == DEFAULT_MODEL and not settings.get("revision")
+
+
+def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    # A studio idle with both transformers loaded had 62.3 GiB less free memory than before its
+    # first clip, on the DGX Spark on 2026-11-28. The weights alone are 56.3 GiB.
+    return 62.3 if _shared_model_is_measured(config) else None
+
+
+def credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    return 62.3 if _shared_model_is_measured(config) else None
+
+
 def environments(config: ModelConfigurationGateway):
     return (engine_environment(Path(__file__).with_name("minimax_h3_cuda_child.py"), "3.12"),)
 
@@ -70,10 +87,10 @@ PROVIDER = ModelProvider(
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="MiniMax H3",
-    # A studio idle with both transformers loaded had 62.3 GiB less free memory than before its
-    # first clip, on the DGX Spark on 2026-11-28. The weights alone are 56.3 GiB.
     resident_gib=62.3,
     resident_credit_gib=62.3,
+    resident_gib_for_config=footprint_for_config,
+    resident_credit_gib_for_config=credit_for_config,
     environments=environments,
 )
 
@@ -86,6 +103,14 @@ def flash_memory_estimator(config):
     return estimate_peak_gib
 
 
+def flash_footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    return FLASH_RESIDENT_GIB if _shared_model_is_measured(config) else None
+
+
+def flash_credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    return FLASH_RESIDENT_GIB if _shared_model_is_measured(config) else None
+
+
 FLASH_PROVIDER = ModelProvider(
     "minimax_h3_flash",
     "video",
@@ -96,5 +121,7 @@ FLASH_PROVIDER = ModelProvider(
     storage_name="HyperFlow H3 Flash",
     resident_gib=FLASH_RESIDENT_GIB,
     resident_credit_gib=FLASH_RESIDENT_GIB,
+    resident_gib_for_config=flash_footprint_for_config,
+    resident_credit_gib_for_config=flash_credit_for_config,
     environments=environments,
 )

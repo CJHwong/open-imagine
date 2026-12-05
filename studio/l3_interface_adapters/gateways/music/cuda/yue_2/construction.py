@@ -52,8 +52,16 @@ def configured_quantize(config: ModelConfigurationGateway, backend_id: str, defa
     return str(config.backend(backend_id).get("quantize", default))
 
 
+def _measured_model(config: ModelConfigurationGateway, backend_id: str) -> bool:
+    """The figures below are for this checkpoint at its pinned revision. Another one has no
+    measurement, and its idle size is not known."""
+    return str(config.backend(backend_id).get("model", DEFAULT_MODEL)) == DEFAULT_MODEL
+
+
 def footprint_for(backend_id: str, default: str):
-    def footprint(config: ModelConfigurationGateway) -> float:
+    def footprint(config: ModelConfigurationGateway) -> float | None:
+        if not _measured_model(config, backend_id):
+            return None
         return FOOTPRINTS.get(configured_quantize(config, backend_id, default), FOOTPRINTS[default])[0]
 
     return footprint
@@ -61,6 +69,8 @@ def footprint_for(backend_id: str, default: str):
 
 def credit_for(backend_id: str, default: str):
     def credit(config: ModelConfigurationGateway) -> float | None:
+        if not _measured_model(config, backend_id):
+            return None
         return FOOTPRINTS.get(configured_quantize(config, backend_id, default), FOOTPRINTS[default])[1]
 
     return credit

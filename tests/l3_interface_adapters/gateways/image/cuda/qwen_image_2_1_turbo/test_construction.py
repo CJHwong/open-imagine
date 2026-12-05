@@ -101,3 +101,59 @@ def test_an_unmeasured_nvfp4_override_keeps_the_budget_and_loses_the_credit():
     assert PROVIDER.resident_credit_gib_for_config(bf16) == 34.0
     assert PROVIDER.resident_gib_for_config(nvfp4) == 34.0
     assert PROVIDER.resident_credit_gib_for_config(nvfp4) is None
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/my-pack"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None
+    assert PROVIDER.resident_gib_for_config(Config({})) == 34.0
+    assert PROVIDER.resident_credit_gib_for_config(Config({})) == 34.0
+
+
+def test_the_rewriter_slot_holds_the_measured_fp8_cards():
+    measured = Config(
+        {
+            "rewrite_generate_model": "Qwen/Qwen-Image-2.1-PE-T2I",
+            "rewrite_edit_model": "Qwen/Qwen-Image-2.1-PE-I2I",
+            "rewrite_quantize": 8,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(measured) == 22.5
+    assert PROVIDER.rewriter_credit_gib_for_config(measured) == 21.1
+
+
+def test_a_bf16_rewriter_has_no_measured_slot():
+    bf16 = Config(
+        {
+            "rewrite_generate_model": "Qwen/Qwen-Image-2.1-PE-T2I",
+            "rewrite_edit_model": "Qwen/Qwen-Image-2.1-PE-I2I",
+            "rewrite_quantize": 0,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(bf16) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(bf16) is None
+
+
+def test_another_rewriter_card_has_no_measured_slot():
+    custom = Config(
+        {
+            "rewrite_generate_model": "me/card",
+            "rewrite_edit_model": "me/edit",
+            "rewrite_quantize": 8,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(custom) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(custom) is None

@@ -14,14 +14,24 @@ from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.qwen2
 )
 from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.rewriter import (
     build_rewriter,
+    rewrite_models,
     rewriter_cache,
 )
 from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.storage_assets import storage_assets_for
+from studio.l3_interface_adapters.gateways.image.shared.rewrite_precision import rewrite_precision
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
 QUANTIZERS = {"nvfp4", "bf16"}
+
+# The cards the rewriter's 22.5 GiB budget and 21.1 GiB credit were measured with. A section
+# can name other cards, and a converted local card replaces the repo id; neither has a
+# measurement, so neither gets a slot figure.
+MEASURED_REWRITE_MODELS = {
+    "generate": "Qwen/Qwen-Image-2.1-PE-T2I",
+    "edit": "Qwen/Qwen-Image-2.1-PE-I2I",
+}
 
 # A studio idle with the model loaded had 34.0 GiB less free memory than before its first
 # request, on the DGX Spark on 2026-11-28. The model runs at bf16.
@@ -88,15 +98,45 @@ def memory_estimator(config):
     return partial(estimate_peak_gib, quantize=config.backend("qwen_image_2_1_turbo").get("quantize", "bf16"))
 
 
-def footprint_for_config(config: ModelConfigurationGateway) -> float:
-    """The bf16 idle is the larger build, so it is an upper bound for the nvfp4 pack too."""
+def _model(config: ModelConfigurationGateway) -> str:
+    return str(config.backend("qwen_image_2_1_turbo").get("model", DEFAULT_MODEL))
+
+
+def _quantize(config: ModelConfigurationGateway) -> str:
+    return str(config.backend("qwen_image_2_1_turbo").get("quantize", "bf16"))
+
+
+def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    """The bf16 idle is the larger build, so it is an upper bound for the nvfp4 pack too.
+    Another checkpoint has no measurement, and its size is not known."""
+    if _model(config) != DEFAULT_MODEL:
+        return None
     return RESIDENT_GIB
 
 
 def credit_for_config(config: ModelConfigurationGateway) -> float | None:
-    """Only the measured bf16 build has a credit. An nvfp4 override has no measurement."""
-    quantize = str(config.backend("qwen_image_2_1_turbo").get("quantize", "bf16"))
-    return RESIDENT_GIB if quantize == "bf16" else None
+    """Only the measured bf16 build has a credit. An nvfp4 override has no measurement,
+    and neither has another checkpoint."""
+    if _model(config) != DEFAULT_MODEL:
+        return None
+    return RESIDENT_GIB if _quantize(config) == "bf16" else None
+
+
+def rewriter_is_measured(config: ModelConfigurationGateway) -> bool:
+    """The two cards at fp8 are the measured rewriter. A bf16 card or another checkpoint
+    changes the build, so its slot figure is unknown."""
+    return (
+        rewrite_precision(config, "qwen_image_2_1_turbo") == "fp8"
+        and rewrite_models(config, "qwen_image_2_1_turbo") == MEASURED_REWRITE_MODELS
+    )
+
+
+def rewriter_footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    return REWRITER_RESIDENT_GIB if rewriter_is_measured(config) else None
+
+
+def rewriter_credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    return REWRITER_CREDIT_GIB if rewriter_is_measured(config) else None
 
 
 def environments(config: ModelConfigurationGateway):
@@ -123,5 +163,7 @@ PROVIDER = ModelProvider(
     resident_credit_gib_for_config=credit_for_config,
     rewriter_resident_gib=REWRITER_RESIDENT_GIB,
     rewriter_credit_gib=REWRITER_CREDIT_GIB,
+    rewriter_resident_gib_for_config=rewriter_footprint_for_config,
+    rewriter_credit_gib_for_config=rewriter_credit_for_config,
     environments=environments,
 )

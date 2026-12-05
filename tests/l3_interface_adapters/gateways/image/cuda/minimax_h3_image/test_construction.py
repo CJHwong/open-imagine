@@ -137,3 +137,24 @@ def test_the_pack_is_a_file_a_run_needs_unless_the_entry_runs_bf16():
     folder = os.path.join(os.path.expanduser("~/packs"), DEFAULT_MODEL.replace("/", "--"))
     assert PROVIDER.ready_assets(Config({"pack_dir": "~/packs"})) == (ModelAsset("Pack", folder, "pack"),)
     assert PROVIDER.ready_assets(Config({"quantize": "bf16"})) == ()
+
+
+def test_the_budget_and_credit_follow_the_configured_precision():
+    fp8 = Config({})
+    nvfp4 = Config({"quantize": "nvfp4"})
+    bf16 = Config({"quantize": "bf16"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert (PROVIDER.resident_gib_for_config(fp8), PROVIDER.resident_credit_gib_for_config(fp8)) == (65.0, 60.4)
+    assert (PROVIDER.resident_gib_for_config(nvfp4), PROVIDER.resident_credit_gib_for_config(nvfp4)) == (65.0, None)
+    assert (PROVIDER.resident_gib_for_config(bf16), PROVIDER.resident_credit_gib_for_config(bf16)) == (None, None)
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/h3-image"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None

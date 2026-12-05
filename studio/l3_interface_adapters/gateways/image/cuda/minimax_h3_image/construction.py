@@ -83,6 +83,33 @@ BUILDS = {
 H3_IMAGE_IDLE_GIB = 60.4
 
 
+def _settings(config: ModelConfigurationGateway):
+    return config.backend("minimax_h3_image")
+
+
+def _model(config: ModelConfigurationGateway) -> str:
+    return str(_settings(config).get("model", DEFAULT_MODEL))
+
+
+def _quantize(config: ModelConfigurationGateway) -> str:
+    return str(_settings(config).get("quantize", BUILDS["minimax_h3_image"][1]))
+
+
+def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    """The fp8 build is the measured one. The nvfp4 pack is smaller, so the fp8 budget is
+    an upper bound for it. A bf16 build is larger, and another checkpoint is unknown."""
+    if _model(config) != DEFAULT_MODEL:
+        return None
+    return BUILDS["minimax_h3_image"][2] if _quantize(config) in {"fp8", "nvfp4"} else None
+
+
+def credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    """Only the measured fp8 build has a credit. The nvfp4 and bf16 builds do not."""
+    if _model(config) != DEFAULT_MODEL or _quantize(config) != "fp8":
+        return None
+    return H3_IMAGE_IDLE_GIB
+
+
 def pack_assets_for(backend_id: str):
     """The pack a run reads, where the child writes it: the pack root, then the model's
     folder, with the manifest the child will check. A bf16 run quantizes nothing, so it
@@ -166,5 +193,7 @@ PROVIDER = ModelProvider(
     rewriter=build_rewriter,
     resident_gib=BUILDS["minimax_h3_image"][2],
     resident_credit_gib=H3_IMAGE_IDLE_GIB,
+    resident_gib_for_config=footprint_for_config,
+    resident_credit_gib_for_config=credit_for_config,
     environments=environments,
 )
