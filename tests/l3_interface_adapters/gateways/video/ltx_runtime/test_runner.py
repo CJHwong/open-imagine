@@ -914,7 +914,9 @@ def test_batch_timeout_resets_per_validated_item_not_per_process(tmp_path, monke
 
     runner = cpu_batch_environment(tmp_path, monkeypatch)
     clock = [100.0]
-    fake_time = SimpleNamespace(monotonic=lambda: clock[0])
+    # The runner sleeps while a child with no open pipes is still running, so the stand-in
+    # keeps the real sleep: only the clock that drives the timeout is fake.
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
     monkeypatch.setattr(subprocess_runner, "time", fake_time)
     monkeypatch.setattr(batch, "time", fake_time)
     completed = []
