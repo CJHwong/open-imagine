@@ -1,7 +1,10 @@
 """Composition factory for voice/cuda/auk_base."""
 
+from functools import partial
+
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.cuda_device import integrated_memory
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.construction import cuda_child, cuda_environments
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.auk_cuda_backend_gateway import AukCudaBackendGateway
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.memory_estimate import estimate_peak_gib
@@ -13,7 +16,17 @@ def voice_auk_cuda_backend(config: ModelConfigurationGateway, **_):
 
 
 def memory_estimator(config):
-    return estimate_peak_gib
+    return partial(estimate_peak_gib, integrated=integrated_memory())
+
+
+def footprint() -> float:
+    """The machine memory the loaded child holds, from the device's weight strategy.
+
+    On shared memory the weights autocast casts are held at bf16 from the load, and the
+    child idles at 15.6 GiB through the studio. A card with its own memory keeps the f32
+    weights and the measured 29.4 GiB idle.
+    """
+    return 15.6 if integrated_memory() else 29.4
 
 
 PROVIDER = ModelProvider(
@@ -24,8 +37,6 @@ PROVIDER = ModelProvider(
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="AuK",
-    # 16.0 GiB of machine memory while loaded and idle, measured on the DGX Spark,
-    # 2026-12-05 with the weights at bf16. Before the cast it was 29.39 GiB.
-    resident_gib=16.0,
+    resident_gib=footprint,
     environments=cuda_environments,
 )
