@@ -79,14 +79,44 @@ def compare(heads: int, seq: int, head_dim: int = 128) -> None:
             print(f"  {name:10} skipped (would materialise {score_gib:.1f} GiB)")
             continue
         try:
+            # Time and profile inside the same scoped choice: a kernel read outside it
+            # names the default backend, not the one that was timed.
             if backend is None:
                 seconds = timed(attention, repeats=5 if seq >= 8192 else 10)
+                ran = kernels(attention)
             else:
                 with sdpa_kernel([backend]):
                     seconds = timed(attention, repeats=5 if seq >= 8192 else 10)
-            print(f"  {name:10} {flops / seconds / 1e12:7.1f} TFLOP/s | {kernels(attention)}")
+                    ran = kernels(attention)
+            print(f"  {name:10} {flops / seconds / 1e12:7.1f} TFLOP/s | {ran}")
         except Exception as error:  # a backend that refuses a shape is a result to record
             print(f"  {name:10} failed ({type(error).__name__}: {str(error)[:90]})")
+    del query, key, value
+    torch.cuda.empty_cache()
+
+
+def compare_numbers(heads: int = 8, seq: int = 2048, head_dim: int = 128) -> None:
+    """How far a backend's bf16 output is from the default backend's."""
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    query = torch.randn(1, heads, seq, head_dim, device="cuda", dtype=torch.bfloat16)
+    key = torch.randn_like(query)
+    value = torch.randn_like(query)
+    with torch.no_grad():
+        reference = functional.scaled_dot_product_attention(query, key, value)
+        scale = reference.float().abs().mean().item()
+        for name, backend in [
+            ("flash", SDPBackend.FLASH_ATTENTION),
+            ("cudnn", SDPBackend.CUDNN_ATTENTION),
+            ("efficient", SDPBackend.EFFICIENT_ATTENTION),
+        ]:
+            with sdpa_kernel([backend]):
+                out = functional.scaled_dot_product_attention(query, key, value)
+            difference = (out.float() - reference.float()).abs()
+            print(
+                f"  {name:10} max abs diff {difference.max().item():.3e} "
+                f"mean {difference.mean().item():.3e} against a mean magnitude of {scale:.3e}"
+            )
     del query, key, value
     torch.cuda.empty_cache()
 
@@ -95,6 +125,8 @@ def main() -> None:
     from device_profile import profile
 
     print(profile())
+    print("numerical difference from the default backend")
+    compare_numbers()
     for heads, seq in [(56, 4096), (56, 8192), (32, 4096), (32, 8192), (32, 16384)]:
         compare(heads, seq)
 
