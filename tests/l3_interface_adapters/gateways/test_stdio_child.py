@@ -1,10 +1,10 @@
-import io
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -32,6 +32,23 @@ def child():
 
 def never():
     return False
+
+
+@pytest.fixture
+def stderr_of():
+    """A pipe that holds the given bytes and then ends, as a child's stderr does when it exits."""
+    opened = []
+
+    def make(written: bytes) -> SimpleNamespace:
+        read_end, write_end = os.pipe()
+        os.write(write_end, written)
+        os.close(write_end)
+        opened.append(os.fdopen(read_end, "rb"))
+        return SimpleNamespace(stderr=opened[-1])
+
+    yield make
+    for pipe in opened:
+        pipe.close()
 
 
 def test_a_silent_load_has_a_deadline_and_reaps_its_child():
@@ -227,6 +244,64 @@ def test_a_dead_child_does_not_report_the_previous_jobs_log(child):
     assert "all good" not in str(raised.value)
 
 
+class _FiledLate(deque):
+    """A `_said` whose reader files one line only once the next job has sent its request.
+
+    The child writes that line on stderr before its stdout answer, but the two pipes
+    are read by two threads. This holds the stderr side back, so the order that lost
+    a line to the next job once in CI happens on every run.
+    """
+
+    def __init__(self, held: str, sent: threading.Event):
+        super().__init__(maxlen=stdio_child.SAID_LINES)
+        self._held = held
+        self._sent = sent
+
+    def append(self, item):
+        if self._held in str(item):
+            assert self._sent.wait(5), "the next job never sent its request"
+        super().append(item)
+
+
+def _hold_the_reader_until_the_second_job(child, held: str) -> threading.Event:
+    """Make the reader file `held` only after the second request reached the child."""
+    sent = threading.Event()
+    exchange = child._exchange
+    calls = []
+
+    def exchange_and_mark(payload):
+        calls.append(payload)
+        if len(calls) == 2:
+            sent.set()
+        return exchange(payload)
+
+    child._exchange = exchange_and_mark
+    child._said = _FiledLate(held, sent)
+    return sent
+
+
+def test_a_line_filed_after_the_next_job_began_stays_out_of_its_message(child):
+    """A private job's stderr must not become the reason another caller's job failed.
+
+    The failure message is the operation's error, and the status route and the page
+    show it to whoever can see that operation.
+    """
+    _hold_the_reader_until_the_second_job(child, "say all good")
+    child.request({"say": "all good"}, lambda *_: None, never)
+    with pytest.raises(RuntimeError) as raised:
+        child.request({"crash": True}, lambda *_: None, never)
+    assert "all good" not in str(raised.value)
+
+
+def test_a_step_filed_after_the_next_job_began_is_not_its_progress(child):
+    """The earlier job's steps went to the earlier job; the next one counts its own."""
+    _hold_the_reader_until_the_second_job(child, "say all good")
+    child.request({"say": "all good", "steps": 5}, lambda *_: None, never)
+    totals = []
+    child.request({"steps": 2}, lambda step, total: totals.append(total), never)
+    assert totals and set(totals) == {2}
+
+
 def test_a_group_that_is_gone_is_not_a_live_engine():
     """The group is probed after the leader is reaped, so an empty group reads as dead.
 
@@ -288,16 +363,18 @@ def test_killing_a_child_that_never_started_has_nothing_to_kill():
     assert not runner.running()
 
 
-def test_a_step_line_read_before_a_handler_is_installed_is_dropped():
+def test_a_step_line_read_before_a_handler_is_installed_is_dropped(stderr_of):
     """ensure() starts the stderr reader, and request() installs the handler after it.
 
     A step line that lands in that gap has nobody to tell, so the reader skips it
     rather than calling None. The prose is kept, because a failure message needs it.
     """
     runner = StdioChild([sys.executable, str(FAKE)])
-    runner._watch_steps(Mock(stderr=[b"step 1/4\n", b"env: uv: No such file or directory\n"]), threading.Event())
+    runner._watch_steps(stderr_of(b"step 1/4\nenv: uv: No such file or directory\n"), threading.Event())
     assert runner._last_step == 0
-    assert list(runner._said) == ["env: uv: No such file or directory"]
+    assert list(runner._said) == [
+        (len(b"step 1/4\nenv: uv: No such file or directory\n"), "env: uv: No such file or directory")
+    ]
 
 
 def test_draining_a_child_that_never_started_waits_for_no_thread():
@@ -346,7 +423,7 @@ def test_a_line_that_only_looks_like_a_reply_is_not_taken_as_one(child):
     # The fake child prints its pid on stderr, and that reader appends to the same
     # deque from another thread. The noise line may be followed by the pid line, so
     # keep the line itself as the check, not its position.
-    assert "{half a reply" in list(child._said)
+    assert "{half a reply" in [line for _end, line in child._said]
     assert child.request({"echo": 2}, lambda s, t: None, lambda: False)["echo"] == 2
 
 
@@ -439,7 +516,7 @@ def test_a_child_that_will_not_be_reaped_still_loses_its_scratch_folder(tmp_path
     assert not folder.exists()
 
 
-def test_the_stderr_reader_keeps_draining_and_keeps_the_first_callback_error():
+def test_the_stderr_reader_keeps_draining_and_keeps_the_first_callback_error(stderr_of):
     """A second raising callback must not replace the first error, which is the cause, and
     the reader has to reach the end of the pipe either way."""
 
@@ -456,9 +533,9 @@ def test_the_stderr_reader_keeps_draining_and_keeps_the_first_callback_error():
         reported.append(step)
         raise ValueError(f"progress {step}")
 
-    runner._on_step = explode
+    runner._job = (0, explode)
 
-    runner._watch_steps(SimpleNamespace(stderr=[b"step 1/2\n", b"step 2/2\n"]), threading.Event())
+    runner._watch_steps(stderr_of(b"step 1/2\nstep 2/2\n"), threading.Event())
 
     assert reported == [1, 2]  # the reader kept reading after the first raise
     assert str(runner._step_error) == "progress 1"
@@ -499,15 +576,16 @@ def test_a_late_cleanup_removes_only_its_own_child_folder(tmp_path):
     assert runner._scratch == str(new)
 
 
-def test_the_reader_of_a_replaced_child_reports_nothing_to_the_next_job():
+@pytest.mark.parametrize("written", [b"step 7/9\n", b"step 7/9"], ids=["ended line", "unended last line"])
+def test_the_reader_of_a_replaced_child_reports_nothing_to_the_next_job(stderr_of, written):
     """A step reader outlives its child by a moment. Its lines belong to the job that
     started it, and must not reach the handler the next job installed."""
     runner = StdioChild(["engine"])
     runner._generation = 2
     seen = []
-    runner._on_step = lambda step, total: seen.append(step)
+    runner._job = (0, lambda step, total: seen.append(step))
 
-    runner._watch_steps(SimpleNamespace(stderr=io.BytesIO(b"step 7/9\n")), threading.Event(), 1)
+    runner._watch_steps(stderr_of(written), threading.Event(), 1)
 
     assert seen == []
 
@@ -710,3 +788,39 @@ def test_the_survivor_list_says_when_ps_cannot_answer(monkeypatch):
 
 def test_the_survivor_list_says_when_nobody_is_left():
     assert stdio_child._group_members(2**30) == "none listed"
+
+
+def test_a_job_begins_after_every_byte_already_written(stderr_of):
+    """Bytes still in the pipe were written before the job began, so they are not its."""
+    cursor = stdio_child._StderrCursor(stderr_of(b"step 1/2\n").stderr)
+    assert cursor.position() == len(b"step 1/2\n")
+    assert cursor.take() == (0, b"step 1/2\n")
+    assert cursor.position() == len(b"step 1/2\n")
+
+
+def test_a_pipe_closed_under_the_reader_reads_as_its_end(stderr_of):
+    """A closed pipe ends the reader the way an exited child does, and holds nothing more."""
+    stderr = stderr_of(b"step 1/2\n").stderr
+    cursor = stdio_child._StderrCursor(stderr)
+    stderr.close()
+    assert cursor.take() == (0, b"")
+    assert cursor.position() == 0
+
+
+def test_a_child_that_replaces_a_dead_one_reports_only_its_own_load(child):
+    """A new child's load failure names what that child said, and nothing the old one said.
+
+    Its stderr counts from zero, so the old job's place on the old pipe must not hide it,
+    and the old job's lines must not become the reason the new one failed to load.
+    """
+    child.request({"say": "all good " + "x" * 500}, lambda *_: None, never)
+    child.stop()
+    child._command = [
+        sys.executable,
+        "-c",
+        "import sys; print('env: uv: No such file or directory', file=sys.stderr); sys.exit(127)",
+    ]
+    with pytest.raises(EngineExited) as raised:
+        child.wait_ready()
+    assert "No such file or directory" in str(raised.value)
+    assert "all good" not in str(raised.value)
