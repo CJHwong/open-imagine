@@ -25,7 +25,7 @@ class Config:
 def test_the_provider_names_the_cuda_engine():
     assert PROVIDER.engine == "cuda"
     assert PROVIDER.backend_id == "minimax_h3_image"
-    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (65.0, 65.0)
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (65.0, 60.4)
 
 
 def test_the_default_entry_runs_fp8(monkeypatch):

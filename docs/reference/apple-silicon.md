@@ -1,0 +1,150 @@
+# Apple Silicon notes
+
+How an MLX backend uses unified memory, how the studio measures it, and what the measurements
+cover. The numbers are in [measured memory and time](measured-memory-and-time.md). This page
+holds the method, so a new MLX backend starts from it rather than from a copied table.
+
+## Scope
+
+The Mac figures come from one office Apple M5 Pro with 64 GiB, macOS 27.2.1, mlx 0.32.2 and
+mflux 0.23.0. They do not establish performance or memory safety on another Apple Silicon Mac,
+even one with 64 GiB. The estimate catalog enforces the scope. It answers only when
+`sysctl -n machdep.cpu.brand_string` reports `Apple M5 Pro` and the host holds 64 GiB. On any
+other host the estimate is absent, the request is `unmeasured`, and admission runs it unchecked.
+
+The discrete GPU path is unverified. No measurement in this repository covers an Apple Silicon
+Mac with a discrete GPU.
+
+## What unified memory changes
+
+- The CPU and the GPU share one pool. A model load, an activation and the operating system all
+  allocate from it.
+- MLX maps weight files. RSS counts mapped pages, and macOS can reclaim clean file pages. A
+  resident reading is therefore not a promise of reclaimable memory.
+- MLX evaluates lazily. The peak arrives during evaluation, not at load. Sample the process tree
+  for the whole request.
+- Swap lets a request finish on a machine with no free pages. A finished request does not prove
+  that it fit. The 2026-12-05 YuE2 run finished with 21.0 GiB in swap.
+
+## Headroom on macOS
+
+Admission needs the memory a large allocation can take now. The `memory_pressure -Q`
+"System-wide memory free percentage" is not that number. It counts file-backed pages as free.
+On 2026-12-05 it read 90 percent before and after a run whose driver sum of free and
+speculative pages fell to 2.56 GiB while swap held 21.0 GiB.
+
+The studio reads `vm_stat` and counts `Pages free` and `Pages inactive` at the page size
+`vm_stat` reports. `Pages free` already includes speculative pages, and purgeable pages sit on
+the resident lists, so adding either counts pages twice. Wired and active pages stay out.
+`sysctl -n hw.memsize` gives the total. The Linux path reads `MemTotal` and `MemAvailable` from
+`/proc/meminfo`; do not compare the two figures directly.
+
+## Accounting: a budget is not a credit
+
+Two numbers describe a resident model.
+
+- The **budget** is an upper bound. It answers "how much can this model hold?" Admission uses it
+  to plan the peak.
+- The **credit** is a lower bound. It answers "how much does this model certainly hold?" When
+  another request needs room, only the credit is free memory.
+
+A declared footprint is not a credit. Grant a credit only from a measured resident reading, and
+do not round it up. When no measurement exists, declare `0.0`. The four MLX backends that
+declare a resident budget declare `0.0`, because their weight-file floors are budgets and their
+RSS includes reclaimable mapped pages. The CUDA backends carry the low end of a measured idle as
+their credit; a discrete card with no measurement declares `0.0`.
+
+An engine that runs per call holds nothing between requests and declares no residency. A child
+that stays warm between calls declares a budget. A child that loads per call keeps loading per
+call; never make a warm path cold.
+
+## Measuring a lifecycle
+
+1. Run the studio path, not a direct engine command. The studio writes the child wrapper and
+   holds the transformer; a scratch invocation measures a different path.
+2. Use an isolated studio on its own port. Check port 8765 before a GPU run. If a server runs
+   there, ask the user to stop it; never stop it yourself.
+3. Run one GPU job at a time. Discard a timing that ran next to another GPU job and measure
+   again.
+4. Sample the studio's process tree, not one process. Record RSS or footprint, the lowest free
+   pages, swap, and whether another model was resident.
+5. Separate the first request from a repeat. A repeat can reuse a worker, a transcription cache,
+   or a warm filesystem cache. State which one.
+6. Exercise release and cancel, and check that the child exits and the resident list empties.
+7. Kill by the process id you started. Never kill by a command pattern: the pipeline module name
+   appears in every video child, including another caller's render.
+
+## Lifecycle evidence: YuE2, 2026-12-05
+
+The MLX YuE2 worker shows the pattern on this platform. The first generate took 45.11 s and the
+process tree peaked at 7.70 GiB RSS. Plan then dropped the child to 3.49 GiB: the generator was
+released. A first transcription peaked at 3.83 GiB, and the child idled at 1.24 GiB because the
+transcriber releases its model after the call. A repeat on the same worker took 0.53 s. A release
+returned the resident list to empty and left no child. Covers then peaked at 8.59 to 8.70 GiB. A
+cancel returned 204, and the child exited.
+
+The table is in [measured memory and time](measured-memory-and-time.md#mlx-lifecycle-2026-12-05).
+The MLX YuE2 budget is the 10.0 GiB weight floor, and the credit is `0.0`. The transcription
+estimate is 4.8 GiB, rounded up from the 4.69 GiB highest measured transcription footprint (a
+15-second reference); the 10-second RSS peaks were 3.83 and 3.87 GiB. The CUDA child keeps its
+transcriber for its life and the MLX worker does not, so the two platforms do not share a
+footprint.
+
+## Checklist for a new MLX backend
+
+1. Test the engine primitives at the pinned commit: load time, whether the step callback fires,
+   and whether a reference arrives as a PIL image so no image goes to disk.
+2. Declare the capabilities from the model's own defaults. Keep sizes on the 16-pixel grid and
+   each named ratio within 1 percent. An edit defaults to the reference's size.
+3. Measure seconds per step at about 0.25, 0.6 and 1 megapixel, and with the maximum reference
+   count for an edit. Fit the estimate and record the table with the machine and quantization.
+4. Spike a feature such as batching on the real engine. Build it only if it wins.
+5. Test the prompt aids on this model with one seed and a contact sheet per Look row. Keep only
+   the options that visibly work. Test an avoid part against a neutral negative, not a blank one.
+6. Wire the provider and its estimator. Add the package to the import contract, and prove the
+   contract can fail.
+7. Unit-test the form-to-argument mapping with a mocked engine. Add one live test that loads the
+   weights. Give each fix a test and watch that test fail when the fix is removed.
+8. Pass `prek run --all-files` and `uv run pytest`. The suite holds 100 percent statement and
+   branch coverage of `studio/`.
+9. Run the real checks: `verify_capabilities`, `verify_backends`, and the page or batch check the
+   change touches. A green unit test is a gate, not proof.
+10. Record the model, revision, license and size in the setup guide, and the measured memory and
+    time in the reference page.
+
+## Backend status, 2026-12-05
+
+Every registered MLX backend. `Estimate` says whether admission has a calibrated figure on the
+M5 Pro. `Campaign` says what changed after the accounting review.
+
+| Backend | Kind | Estimate | Measured on M5 Pro | Campaign | Open item |
+| --- | --- | --- | --- | --- | --- |
+| `qwen_image_2_1` | image | yes | yes, table | no change | Composition changes with four or more references |
+| `qwen_image_2_1_turbo` | image | yes | yes, table | Credit `0.0` | 1344 edit reaches its expected limit; ten-reference output lost the pear |
+| `flux_2_klein` | image | no | yes, table | no change | No estimate, runs unchecked |
+| `flux_3_klein` | image | no | yes, table | no change | No estimate, runs unchecked |
+| `krea_2` | image | yes | yes, table | Credit `0.0` | Reference outputs show haze |
+| `minimax_h3_image` | image | yes | yes, table | no change | |
+| `viggle_turbo` | image | no | yes, table | no change | No estimate, runs unchecked |
+| `ltx_2_3` | video | no | yes, table | no change | No estimate, runs unchecked; previews had dark last frames |
+| `ltx_2_5` | video | yes | yes, table | no change | |
+| `minimax_h3` | video | yes | yes, table | no change | |
+| `minimax_h3_flash` | video | yes | no reference table row | no change | Unverified in the current tables |
+| `auk_flash` | voice | yes | yes, table | no change | Edit, calls above 25 s, and references above 105 s have no estimate |
+| `auk_base` | voice | no | no | no change | No Mac measurement; runs unchecked |
+| `drama_3` | voice | yes | yes, table | Credit `0.0` | 800-word requests and the seed 11 case reach `max_tokens` |
+| `yue_2` | music | yes | yes, lifecycle table | Credit `0.0`; transcription estimate 16.0 to 4.8 | |
+
+`no change` means the backend kept its measured design and estimate. It does not claim that the
+campaign tested every option on it.
+
+## Changes in this campaign
+
+- The admission credit is the declared lower bound, never the declared footprint. The CUDA
+  backends carry the low end of a measured idle; the four MLX backends with a declared resident
+  budget declare `0.0`.
+- The Mac estimator answers only on the calibrated SoC and memory total.
+- macOS headroom comes from `vm_stat` free and inactive page counts, not the `memory_pressure`
+  percentage.
+- The MLX YuE2 transcription estimate is 4.8 GiB, from the 4.69 GiB highest measured
+  transcription footprint.

@@ -78,6 +78,10 @@ BUILDS = {
     "minimax_h3_image": ("MiniMax H3-Image", "fp8", 65.0),
 }
 
+# The measured studio idle with the layer-dropped pack loaded is 60.4 GiB. The 65.0 budget
+# stays above it; the credit uses the measured idle.
+H3_IMAGE_IDLE_GIB = 60.4
+
 
 def pack_assets_for(backend_id: str):
     """The pack a run reads, where the child writes it: the pack root, then the model's
@@ -161,6 +165,6 @@ PROVIDER = ModelProvider(
     storage_roots=tuple(os.path.expanduser(folder) for folder in DEFAULT_PACK_DIRS.values()),
     rewriter=build_rewriter,
     resident_gib=BUILDS["minimax_h3_image"][2],
-    resident_credit_gib=BUILDS["minimax_h3_image"][2],
+    resident_credit_gib=H3_IMAGE_IDLE_GIB,
     environments=environments,
 )
