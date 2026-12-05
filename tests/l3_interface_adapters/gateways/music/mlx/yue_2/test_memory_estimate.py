@@ -63,6 +63,15 @@ def test_yue_fails_closed_for_unknown_or_oversized_inputs(payload):
     assert estimate("music", "yue_2", **payload) is None
 
 
+def test_yue_cover_uses_the_transcription_gate_for_its_reference():
+    plain_cover = estimate("music", "yue_2", "cover")
+
+    assert estimate("music", "yue_2", "cover", reference_audio=transcription_reference(4.5)) == plain_cover
+    assert estimate("music", "yue_2", "cover", reference_audio=transcription_reference(115)) == plain_cover
+    assert estimate("music", "yue_2", "cover", reference_audio=transcription_reference(115.1)) is None
+    assert estimate("music", "yue_2", "cover", reference_audio="bm90IGF1ZGlv") is None
+
+
 def test_yue_counts_text_sampling_instrumental_and_cover_work():
     regular = estimate("music", "yue_2", "generate", style="piano", sampling={"max_tokens": 100})
     instrumental = estimate(
