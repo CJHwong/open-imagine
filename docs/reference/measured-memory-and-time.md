@@ -376,10 +376,14 @@ length set the peak; the number of calls does not.
 | design | 24.4 | | 41, 39, 39 | up to 515,388 |
 | design, five calls | 23.3 | | 39 | 0 |
 
-The estimate in `gateways/voice/auk_runtime/memory_estimate.py` stays above every row. A single
-call longer than 25 seconds is refused by the adapter; a longer script is split at sentence ends,
-and the longest call bounds the peak. References run to the adapter's 120 seconds. Edit and AuK
-Base share the bound.
+The estimate in `gateways/voice/auk_runtime/memory_estimate.py` stays above every row. Clone and
+design split a script into calls of at most 25 seconds, and the adapter refuses a seconds value
+that would span more than one call. A clone reference runs to the adapter's 120 seconds. AuK Base
+shares the clone and design bound.
+
+Edit is not split. The engine runs one call, with the requested seconds or the reference length.
+Only the 4.4-second edit with a 4.5-second reference is measured, at 15.6 GiB. A longer edit has no
+estimate until it is measured.
 
 ##### AuK confirmation, 2026-12-05
 

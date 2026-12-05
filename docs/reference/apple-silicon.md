@@ -130,7 +130,7 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | `ltx_2_5` | video | yes | yes, table | no change | |
 | `minimax_h3` | video | yes | yes, table | no change | |
 | `minimax_h3_flash` | video | yes | yes, 2026-12-05 row | no change | |
-| `auk_flash` | voice | yes | yes, table | Edit and 120 s references | A single call above 25 s is refused by the adapter |
+| `auk_flash` | voice | yes | yes, table | 4.4 s edit; clone refs to 120 s | Longer edits are one call and have no estimate |
 | `auk_base` | voice | yes | yes, 2026-12-05 | Estimator added | |
 | `drama_3` | voice | yes | yes, table | Credit `0.0` | 800-word requests and the seed 11 case reach `max_tokens` |
 | `yue_2` | music | yes | yes, lifecycle table | Credit `0.0`; transcription estimate 16.0 to 4.8 | |
@@ -148,5 +148,6 @@ campaign tested every option on it.
   percentage.
 - The MLX YuE2 transcription estimate is 4.8 GiB, from the 4.69 GiB highest measured
   transcription footprint.
-- The AuK estimator covers Edit and references to 120 seconds, and AuK Base shares it.
+- The AuK estimator covers the measured 4.4 s edit and clone references to 120 seconds. AuK Base
+  shares the clone bound. Longer edits have no estimate.
 - H3 Flash has a measured row at 1024 × 576 × 175, which the 35.6 GiB estimate covers.

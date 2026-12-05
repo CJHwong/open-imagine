@@ -27,12 +27,13 @@ DEFAULT_PACK_DIR = "~/.cache/open-imagine/yue2-nvfp4"
 
 # build -> (post-transcription idle, pre-transcription idle) in GiB. The upper is the
 # residence budget; the lower is the memory a resident credit and a reclaim can count.
-# The fp8 build is not measured and takes the larger bf16 figures. Measured on the DGX
-# Spark, 2026-12-05.
+# The fp8 build is not measured. Its budget takes the larger bf16 figure as an upper bound;
+# it gets no credit, because the bf16 idle is not a lower bound for a smaller build. Measured
+# on the DGX Spark, 2026-12-05.
 FOOTPRINTS = {
     "bf16": (14.8, 11.8),
     "nvfp4": (10.3, 7.2),
-    "fp8": (14.8, 11.8),
+    "fp8": (14.8, None),
 }
 
 # backend id -> (name in the picker, the build this entry runs, its resident memory in GiB).
@@ -59,7 +60,7 @@ def footprint_for(backend_id: str, default: str):
 
 
 def credit_for(backend_id: str, default: str):
-    def credit(config: ModelConfigurationGateway) -> float:
+    def credit(config: ModelConfigurationGateway) -> float | None:
         return FOOTPRINTS.get(configured_quantize(config, backend_id, default), FOOTPRINTS[default])[1]
 
     return credit

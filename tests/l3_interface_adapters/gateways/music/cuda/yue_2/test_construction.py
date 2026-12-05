@@ -166,3 +166,15 @@ def test_the_prepare_fetch_is_the_child_command_with_the_transcription_flag(monk
     monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
     gateway = yue2_cuda_backend(Config({}))
     assert gateway._fetch_transcription == [*gateway._child._command, "--fetch-transcription"]
+
+
+def test_an_unmeasured_fp8_override_keeps_the_budget_and_loses_the_credit():
+    fp8 = Config({"quantize": "fp8"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(fp8) == 14.8
+    assert PROVIDER.resident_credit_gib_for_config(fp8) is None
+    assert PROVIDER.resident_credit_gib_for_config(Config({})) == 11.8
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config is not None
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config(Config({"quantize": "fp8"})) is None

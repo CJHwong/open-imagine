@@ -89,3 +89,15 @@ def test_the_storage_names_the_pipeline_files_a_partial_cache_can_lose():
     assert "transformer/*.safetensors" in asset.required
     assert "text_encoder/*.safetensors" in asset.required
     assert "vae/*.safetensors" in asset.required
+
+
+def test_an_unmeasured_nvfp4_override_keeps_the_budget_and_loses_the_credit():
+    bf16 = Config({"quantize": "bf16"})
+    nvfp4 = Config({"quantize": "nvfp4"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(bf16) == 34.0
+    assert PROVIDER.resident_credit_gib_for_config(bf16) == 34.0
+    assert PROVIDER.resident_gib_for_config(nvfp4) == 34.0
+    assert PROVIDER.resident_credit_gib_for_config(nvfp4) is None
