@@ -1,6 +1,11 @@
 """Memory estimation and admission regression coverage, without engines."""
 
+import base64
+import io
+
+import numpy as np
 import pytest
+import soundfile
 
 from tests.support.memory_estimates import admission_for as admission_for
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
@@ -24,8 +29,17 @@ def test_yue2_uses_the_engine_default_token_budget_for_each_mode():
     assert generate == pytest.approx(10.9)
 
 
+def transcription_reference(seconds=4.5, rate=16000):
+    buffer = io.BytesIO()
+    soundfile.write(buffer, np.zeros(int(seconds * rate), dtype=np.float32), rate, format="WAV")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
 def test_yue_transcription_uses_its_measured_limit():
-    assert estimate("music", "yue_2", "transcribe") == 4.8
+    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(4.5)) == 4.8
+    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(115)) == 4.8
+    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(115.1)) is None
+    assert estimate("music", "yue_2", "transcribe") is None
 
 
 @pytest.mark.parametrize(
@@ -38,6 +52,7 @@ def test_yue_transcription_uses_its_measured_limit():
         {"lyrics": "x" * 20_001},
         {"style": "x" * 4_001},
         {"abc": "x" * 100_001},
+        {"mode": "transcribe", "reference_audio": "bm90IGF1ZGlv"},
         {"sampling": "bad"},
         {"sampling": {"max_tokens": True}},
         {"sampling": {"max_tokens": 0}},

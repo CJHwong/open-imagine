@@ -85,8 +85,9 @@ cancel returned 204, and the child exited.
 
 The table is in [measured memory and time](measured-memory-and-time.md#mlx-lifecycle-2026-12-05).
 The MLX YuE2 budget is the 10.0 GiB weight floor, and the credit is `0.0`. The transcription
-estimate is 4.8 GiB, rounded up from the 4.69 GiB highest measured transcription footprint (a
-15-second reference); the RSS peaks in that run were 3.82 and 3.89 GiB. The CUDA child keeps its
+estimate is 4.8 GiB. The 2026-12-05 matrix measured 4.5 to 115-second references across full,
+melody-full and melody-vocal: the highest system drop was 4.74 GiB and the child's MLX peak
+4.14 GiB. A longer reference has no estimate. The RSS peak is not the admission figure. The CUDA child keeps its
 transcriber for its life and the MLX worker does not, so the two platforms do not share a
 footprint.
 
@@ -133,7 +134,7 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | `auk_flash` | voice | yes | yes, table | Edit and 120 s references | A single call above 25 s is refused by the adapter |
 | `auk_base` | voice | yes | yes, 2026-12-05 | Estimator added | |
 | `drama_3` | voice | yes | yes, table | Credit `0.0` | 800-word requests and the seed 11 case reach `max_tokens` |
-| `yue_2` | music | yes | yes, lifecycle table | Credit `0.0`; transcription estimate 16.0 to 4.8 | |
+| `yue_2` | music | yes | yes, lifecycle and transcription tables | Credit `0.0`; transcription estimate 16.0 to 4.8 | |
 
 `no change` means the backend kept its measured design and estimate. It does not claim that the
 campaign tested every option on it.
@@ -146,7 +147,8 @@ campaign tested every option on it.
 - The Mac estimator answers only on the calibrated SoC and memory total.
 - macOS headroom comes from `vm_stat` free and inactive page counts, not the `memory_pressure`
   percentage.
-- The MLX YuE2 transcription estimate is 4.8 GiB, from the 4.69 GiB highest measured
-  transcription footprint.
+- The MLX YuE2 transcription estimate is 4.8 GiB. The 2026-12-05 matrix measured 4.5 to
+  115-second references across all three tasks; the highest system drop was 4.74 GiB. A longer
+  reference has no estimate.
 - The AuK estimator covers Edit and references to 120 seconds, and AuK Base shares it.
 - H3 Flash has a measured row at 1024 × 576 × 175, which the 35.6 GiB estimate covers.
