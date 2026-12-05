@@ -68,5 +68,9 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="YuE2",
     resident_gib=YUE2_WEIGHT_FLOOR_GIB,
+    # The worker releases the generator before a transcription cache miss, and the
+    # transcriber releases its model. A live worker may hold no model, so the file
+    # floor is a budget and not a credit.
+    resident_credit_gib=0.0,
     environments=environments,
 )

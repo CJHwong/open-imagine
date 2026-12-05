@@ -43,5 +43,7 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="Drama-3",
     resident_gib=DRAMA_WEIGHTS_GIB,
+    # The weight-file floor is not a measured resident upper, so it grants no credit.
+    resident_credit_gib=0.0,
     environments=environments,
 )

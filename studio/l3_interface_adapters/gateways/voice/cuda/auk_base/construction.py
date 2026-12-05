@@ -38,5 +38,6 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="AuK",
     resident_gib=footprint,
+    resident_credit_gib=footprint,
     environments=cuda_environments,
 )

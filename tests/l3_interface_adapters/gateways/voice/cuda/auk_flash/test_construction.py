@@ -21,7 +21,7 @@ class Config:
 
 def test_the_provider_names_the_cuda_engine_and_the_voice_kind():
     assert (PROVIDER.engine, PROVIDER.kind, PROVIDER.backend_id) == ("cuda", "voice", "auk_flash")
-    assert callable(PROVIDER.resident_gib)
+    assert callable(PROVIDER.resident_gib) and callable(PROVIDER.resident_credit_gib)
 
 
 @pytest.mark.parametrize(("integrated", "footprint", "peak"), [(True, 15.6, 20.6), (False, 30.3, 31.1)])

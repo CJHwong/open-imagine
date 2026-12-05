@@ -90,6 +90,29 @@ def test_yue2_admission_credits_only_the_pre_transcription_idle(mode):
     assert upper(payload) is None
 
 
+def test_the_mlx_yue2_worker_is_not_credited_with_released_weights():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    payload = {"kind": "music", "backend": "yue_2", "mode": "transcribe"}
+    admission = ResourceAdmission(
+        lambda: (64 * GIB, 20 * GIB),
+        FixedEstimate(16.0),
+        InMemoryStudioSettingsGateway(True),
+        resident_gib=lambda backend_id: 0.0,
+    )
+    with pytest.raises(InsufficientMemory, match=r"about 16\.0 GiB"):
+        admission(payload)
+
+    old = ResourceAdmission(
+        lambda: (64 * GIB, 20 * GIB),
+        FixedEstimate(16.0),
+        InMemoryStudioSettingsGateway(True),
+        resident_gib=lambda backend_id: 10.0,
+    )
+    assert old(payload) is None
+
+
 def test_a_claim_credits_only_the_lower_bound_it_can_reclaim():
     from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway

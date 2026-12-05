@@ -53,5 +53,6 @@ PROVIDER = ModelProvider(
     # 45.2 GiB of machine memory while loaded and idle, measured on the DGX Spark,
     # 2026-11-28. The FP8 weights are about 40 GiB of that.
     resident_gib=45.2,
+    resident_credit_gib=45.2,
     environments=environments,
 )

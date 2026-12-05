@@ -25,6 +25,7 @@ class Config:
 def test_the_provider_names_the_cuda_engine_and_the_video_kind():
     assert PROVIDER.engine == "cuda" and PROVIDER.kind == "video"
     assert PROVIDER.backend_id == "ltx_2_5"
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (78.6, 78.6)
 
 
 def test_the_command_runs_the_child_on_312_with_the_model(monkeypatch):

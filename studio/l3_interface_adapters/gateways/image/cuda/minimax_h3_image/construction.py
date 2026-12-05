@@ -161,5 +161,6 @@ PROVIDER = ModelProvider(
     storage_roots=tuple(os.path.expanduser(folder) for folder in DEFAULT_PACK_DIRS.values()),
     rewriter=build_rewriter,
     resident_gib=BUILDS["minimax_h3_image"][2],
+    resident_credit_gib=BUILDS["minimax_h3_image"][2],
     environments=environments,
 )

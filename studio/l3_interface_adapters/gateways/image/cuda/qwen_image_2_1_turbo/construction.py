@@ -107,6 +107,7 @@ PROVIDER = ModelProvider(
     rewriter=build_rewriter,
     rewriter_cache=rewriter_cache,
     resident_gib=RESIDENT_GIB,
+    resident_credit_gib=RESIDENT_GIB,
     rewriter_resident_gib=REWRITER_RESIDENT_GIB,
     rewriter_credit_gib=REWRITER_CREDIT_GIB,
     environments=environments,
