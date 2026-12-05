@@ -624,3 +624,89 @@ def test_a_child_that_died_alone_leaves_the_prepare_window_when_it_is_replaced(m
         assert joined == [first, runner._pgid]
     finally:
         runner.stop()
+
+
+def tear_down_slowly(monkeypatch, seconds: float) -> list[float]:
+    """The group probe answers alive for `seconds` after the SIGKILL, as a CUDA engine does.
+
+    SIGKILL ends the wrapper at once, but the engine's exit unmaps tens of GiB first, and
+    until then its group is still there. Only the probe is slowed; the kill is real.
+    """
+    killed_at: list[float] = []
+    real = os.killpg
+
+    def killpg(pgid: int, sig: int) -> None:
+        if sig == signal.SIGKILL:
+            killed_at.append(time.monotonic())
+        elif sig == 0 and killed_at and time.monotonic() - killed_at[0] < seconds:
+            return
+        real(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return killed_at
+
+
+def test_a_cancel_ends_only_once_the_engine_group_is_gone(monkeypatch):
+    """The next request is admitted on the memory it measures, so the old engine must be out."""
+    runner = StdioChild([sys.executable, str(FAKE)])
+    try:
+        runner.request({"echo": "one"}, lambda *_: None, never)
+        # Longer than the second the request used to give its cancel watcher.
+        killed_at = tear_down_slowly(monkeypatch, 1.5)
+        began = time.monotonic()
+        with pytest.raises(Cancelled):
+            runner.request({"steps": 50, "pause": 0.1}, lambda *_: None, lambda: time.monotonic() - began > 0.3)
+        assert time.monotonic() - killed_at[0] >= 1.5
+        assert time.monotonic() - began < 4
+    finally:
+        runner.stop()
+
+
+def test_a_release_ends_only_once_the_engine_group_is_gone(monkeypatch):
+    runner = StdioChild([sys.executable, str(FAKE)])
+    runner.request({"echo": "one"}, lambda *_: None, never)
+    killed_at = tear_down_slowly(monkeypatch, 0.6)
+
+    runner.stop()
+
+    assert time.monotonic() - killed_at[0] >= 0.6
+
+
+def test_a_group_that_outlives_the_bound_is_named_and_not_called_free(monkeypatch, capsys):
+    """At the bound the release gives up waiting, names who is left, and says the memory is not back."""
+    runner = StdioChild(["/bin/sh", "-c", f'"{sys.executable}" "{FAKE}"; exit $?'])
+    runner.request({"echo": "one"}, lambda *_: None, never)
+    pgid = runner._pgid
+    assert pgid is not None
+    real = os.killpg
+    monkeypatch.setattr(stdio_child, "GROUP_EXIT_BOUND", 0.3)
+    monkeypatch.setattr(os, "killpg", lambda group, sig: None if sig == signal.SIGKILL else real(group, sig))
+    try:
+        began = time.monotonic()
+        runner.stop()
+        assert time.monotonic() - began < 6
+        said = capsys.readouterr().err
+        assert f"group {pgid}" in said
+        assert str(pgid) in said.split("left:")[1]
+        assert "memory is not free" in said
+    finally:
+        real(pgid, signal.SIGKILL)
+
+
+def test_a_group_we_may_not_signal_is_waited_for_as_present(monkeypatch, capsys):
+    monkeypatch.setattr(stdio_child, "GROUP_EXIT_BOUND", 0.1)
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError("not mine to signal")))
+
+    stdio_child._await_group_exit(424242)
+
+    assert "group 424242" in capsys.readouterr().err
+
+
+def test_the_survivor_list_says_when_ps_cannot_answer(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", Mock(side_effect=OSError("no ps")))
+
+    assert stdio_child._group_members(424242) == "unknown (OSError)"
+
+
+def test_the_survivor_list_says_when_nobody_is_left():
+    assert stdio_child._group_members(2**30) == "none listed"
