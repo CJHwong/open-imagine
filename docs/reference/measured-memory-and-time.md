@@ -382,8 +382,36 @@ that would span more than one call. A clone reference runs to the adapter's 120 
 uses the same estimator for clone, design and the measured 4.4-second edit.
 
 Edit is not split. The engine runs one call, with the requested seconds or the reference length.
-Only the 4.4-second edit with a 4.5-second reference and a short instruction is measured, at
-15.6 GiB. A longer edit or instruction has no estimate until it is measured.
+The 4.4-second edit with a 4.5-second reference and a short instruction measured 15.6 GiB, and
+a 4-second edit 16.68 to 16.95 at the headroom drop (below). A longer edit or instruction has no
+estimate until it is measured.
+
+##### AuK clone and edit refit, 2026-12-06
+
+At `295438ba` on port 18766, with the memory check off, every model released before each case.
+The figure is the drop in headroom, `vm_stat` free plus inactive pages, which is what admission
+reads. The script is "The next train leaves from platform three. Please keep your ticket ready."
+for the 4.4-second call; the references are cuts of one real AuK speech recording.
+
+| Call | Reference (s) | Drops (GiB) | Compression growth (GiB) |
+| --- | ---: | --- | ---: |
+| 4.4 s | 4.5 | 17.51, 17.62 | 0 |
+| 4.4 s | 24.5 | 23.78, 22.51 | 0 |
+| 4.4 s | 44.5 | 27.48, 27.13, 27.74, 27.88 | 0 |
+| 4.4 s | 64.5 | 25.12, 23.67 | 0 |
+| 4.4 s | 84.5 | 22.2, 21.75 | 0 |
+| 4.4 s | 104.5 | 22.81, 21.98, 22.52, 21.49 | 0 |
+| 24.4 s | 4.5 | 30.65, 39.28 | 6.6, 2.4 |
+| 24.4 s | 24.5 | 32.19, 39.32 | 15.6, 8.9 |
+| 24.4 s | 104.5 | 29.99, 30.94 | 10.7, 9.9 |
+| five calls | 104.5 | 34.23, 33.57 | 0, 0.3 |
+
+The 24-second rows compressed memory, so their drops read low; the bound also covers their
+2026-12-03 footprint peaks above. A 4-second edit dropped 16.68 to 16.95 GiB and a 4-second
+clone reference with a 13-word script 17.92 to 19.01, both above the old bound. The reference
+term is now a knot table that rises to 9.4 GiB at 44.5 seconds, holds to 64.5 and falls to 4.3
+at 84.5; the base is 18.5 GiB and the call slope stays 1.45 GiB per second. Without its margin
+the bound stays above every clean row, and it keeps the 24-second estimates it had.
 
 ##### AuK confirmation, 2026-12-05
 
