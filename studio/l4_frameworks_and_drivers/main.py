@@ -99,7 +99,7 @@ from studio.l4_frameworks_and_drivers.model_readiness_gateway import (
 from studio.l4_frameworks_and_drivers.python_entry_points import entry_points
 from studio.l4_frameworks_and_drivers.studio import Studio as Studio
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
-from studio.l4_frameworks_and_drivers.system_memory import memory_headroom
+from studio.l4_frameworks_and_drivers.system_memory import memory_headroom, mlx_allocation
 
 IMAGE_BACKEND_FACTORIES = backend_factories("image", SubprocessRunner().execute)
 VIDEO_BACKEND_FACTORIES = backend_factories("video", SubprocessRunner().execute)
@@ -629,6 +629,7 @@ def assemble_studio(
         inspect_storage=InspectModelStorageUseCase(model_storage) if model_storage else None,
         remove_assets=RemoveModelAssetsUseCase(model_storage, engine_lock, residency) if model_storage else None,
         memory_status=residency.status,
+        mlx_status=mlx_allocation,
         build=build_identity(),
         prepare=PrepareModelUseCase(
             engine_lock,

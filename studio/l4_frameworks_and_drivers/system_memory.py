@@ -67,3 +67,21 @@ def _sysconf_memory_headroom() -> tuple[int, int]:
     except (OSError, ValueError):
         raise StudioError("The studio could not read system memory headroom.") from None
     return total_pages * page_size, free_pages * page_size
+
+
+def mlx_allocation() -> dict[str, int] | None:
+    """The studio process's MLX allocator counters, when MLX is importable.
+
+    The counters belong to the process that holds the model. An in-process MLX backend
+    reports them here; a child engine reports its own in its result metadata. A CUDA
+    studio has no mlx package and returns None.
+    """
+    try:
+        import mlx.core as mx
+    except ImportError:
+        return None
+    return {
+        "active_bytes": int(mx.get_active_memory()),
+        "cache_bytes": int(mx.get_cache_memory()),
+        "peak_bytes": int(mx.get_peak_memory()),
+    }

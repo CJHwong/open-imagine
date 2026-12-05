@@ -234,6 +234,18 @@ def test_the_studio_document_carries_the_memory_policy_when_the_studio_reports_o
     assert document["memory"] == memory
 
 
+def test_the_studio_document_carries_the_mlx_allocator_when_available():
+    mlx = {"active_bytes": 1, "cache_bytes": 2, "peak_bytes": 3}
+
+    document = api_for(
+        FakeController(),
+        memory_status=lambda: {"policy": "immediate", "boundary_gib": None, "resident": []},
+        mlx_status=lambda: mlx,
+    ).studio()
+
+    assert document["memory"]["mlx"] == mlx
+
+
 def test_workspaces_names_the_optional_workspaces_the_studio_offers():
     """The page draws its tabs from this before the first state poll."""
     assert api_for(FakeController()).workspaces() == {"voice": False, "music": False}
