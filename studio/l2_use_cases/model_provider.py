@@ -29,6 +29,17 @@ class ModelProvider:
     the cost of one without it. A run's transient peak still goes through admission.
     A callable is read when the residency is built, for a model whose strategy, and so
     its footprint, depends on the device."""
+    resident_credit_gib: float | Callable[[], float | None] | None = None
+    """The memory this model certainly holds while it is loaded, for an admission credit
+    and for memory that a claim frees. None means resident_gib. A model whose idle
+    footprint depends on a mode declares its lower bound here and its maximum in
+    resident_gib: the boundary budgets the maximum, and the credit counts the minimum."""
+    resident_gib_for_config: Callable[[ModelConfigurationGateway], float | None] | None = None
+    """The footprint for one configuration, when a section can change the build, such as a
+    quantization. The static resident_gib is the default build's figure."""
+    resident_credit_gib_for_config: Callable[[ModelConfigurationGateway], float | None] | None = None
+    """The lower-bound footprint for one configuration, with the same rule as
+    resident_gib_for_config."""
     ready_assets: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """Files a prepare builds and a run reads, such as a pack of quantized weights. The
     model is not ready without them. They stay out of the storage cleanup's scope."""
@@ -36,6 +47,10 @@ class ModelProvider:
     """The most memory this model's prompt rewriter takes, its load included. A boundary
     policy keeps the rewriter beside the loaded models only with this figure, and refuses a
     rewrite that does not fit rather than freeing a model for it."""
+    rewriter_credit_gib: float | None = None
+    """The memory the prompt rewriter certainly holds while it is loaded, for a reclaimable
+    credit. None means rewriter_resident_gib. The resident figure is a load-included maximum,
+    which is the right budget for the slot but not the amount a release returns."""
     environments: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """The engine scripts a run starts through uv, each with the Python the run asks for.
     A prepare builds their environments and the model is not ready without them. Storage

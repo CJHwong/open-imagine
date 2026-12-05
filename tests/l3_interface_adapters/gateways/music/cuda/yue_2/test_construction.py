@@ -135,6 +135,33 @@ def test_the_two_entries_declare_their_own_memory_estimator():
     assert nvfp4(Config({}))(payload) == 13.9
 
 
+def test_the_budget_is_the_post_transcription_idle_and_the_credit_is_the_pre():
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (14.8, 11.8)
+    assert (NVFP4_PROVIDER.resident_gib, NVFP4_PROVIDER.resident_credit_gib) == (10.3, 7.2)
+
+
+def test_a_configured_quantize_moves_the_budget_the_credit_and_the_estimate():
+    nvfp4 = Config({"quantize": "nvfp4"})
+    bf16 = Config({"quantize": "bf16"})
+    payload = {"mode": "generate", "lyrics": "[Verse]\nQuiet road", "style": "Warm acoustic piano."}
+
+    budget = PROVIDER.resident_gib_for_config
+    credit = PROVIDER.resident_credit_gib_for_config
+    nvfp4_budget = NVFP4_PROVIDER.resident_gib_for_config
+    nvfp4_credit = NVFP4_PROVIDER.resident_credit_gib_for_config
+    estimator = PROVIDER.estimator
+    nvfp4_estimator = NVFP4_PROVIDER.estimator
+    assert budget is not None and credit is not None
+    assert nvfp4_budget is not None and nvfp4_credit is not None
+    assert estimator is not None and nvfp4_estimator is not None
+    assert budget(nvfp4) == 10.3
+    assert credit(nvfp4) == 7.2
+    assert estimator(nvfp4)(payload) == 13.9
+    assert nvfp4_budget(bf16) == 14.8
+    assert nvfp4_credit(bf16) == 11.8
+    assert nvfp4_estimator(bf16)(payload) == 23.9
+
+
 def test_the_prepare_fetch_is_the_child_command_with_the_transcription_flag(monkeypatch):
     monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
     gateway = yue2_cuda_backend(Config({}))

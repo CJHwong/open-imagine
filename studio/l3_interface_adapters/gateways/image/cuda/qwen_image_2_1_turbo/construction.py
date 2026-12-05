@@ -27,8 +27,10 @@ QUANTIZERS = {"nvfp4", "bf16"}
 # request, on the DGX Spark on 2026-11-28. The model runs at bf16.
 RESIDENT_GIB = 34.0
 # A Rewrite press with either card, in fp8, lowered free memory by 21.9 GiB at most, its load
-# included, on the DGX Spark on 2026-12-04. Both cards measured the same.
-REWRITER_RESIDENT_GIB = 22.0
+# included, on the DGX Spark on 2026-12-04. The Edit card later idled at 22.4 GiB, so the
+# budget is 22.5. The idle after a Generate rewrite was 21.1; that is the guaranteed credit.
+REWRITER_RESIDENT_GIB = 22.5
+REWRITER_CREDIT_GIB = 21.1
 
 
 def rewriter_command(models: dict, quantize: str = "bf16") -> list[str]:
@@ -106,5 +108,6 @@ PROVIDER = ModelProvider(
     rewriter_cache=rewriter_cache,
     resident_gib=RESIDENT_GIB,
     rewriter_resident_gib=REWRITER_RESIDENT_GIB,
+    rewriter_credit_gib=REWRITER_CREDIT_GIB,
     environments=environments,
 )

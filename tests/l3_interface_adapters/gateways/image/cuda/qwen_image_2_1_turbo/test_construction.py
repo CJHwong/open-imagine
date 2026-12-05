@@ -35,6 +35,7 @@ def test_the_entry_runs_bf16(monkeypatch):
     assert gateway.capabilities().badge == "bf16"
     assert gateway.capabilities().name == "Qwen-Image-2.1-Turbo"
     assert PROVIDER.resident_gib == 34.0
+    assert (PROVIDER.rewriter_resident_gib, PROVIDER.rewriter_credit_gib) == (22.5, 21.1)
 
 
 def test_the_section_can_name_another_checkpoint_and_bf16(monkeypatch):

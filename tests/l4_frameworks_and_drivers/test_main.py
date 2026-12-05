@@ -6,6 +6,7 @@ import urllib.request
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
 
@@ -19,6 +20,7 @@ from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.construction i
 from studio.l3_interface_adapters.gateways.model_catalog.rewriters import build_rewriters as build_rewriters_of
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
+from studio.l4_frameworks_and_drivers import main as main_module
 from studio.l4_frameworks_and_drivers.config import Config, ConfigError, load_config
 from studio.l4_frameworks_and_drivers.main import (
     assemble_studio,
@@ -431,6 +433,95 @@ def test_a_boundary_assembly_keeps_two_models_that_fit_and_frees_the_oldest_firs
     assert studio.residency.resident_ids() == ("first", "second")
     assert studio.residency.status()["boundary_gib"] == 30.0
     studio.shutdown()
+
+
+def test_a_static_credit_and_a_configured_footprint_both_supply_the_credit(monkeypatch):
+    providers = (
+        SimpleNamespace(
+            backend_id="static",
+            resident_gib=10.0,
+            resident_credit_gib=7.0,
+            resident_gib_for_config=None,
+            resident_credit_gib_for_config=None,
+            rewriter_resident_gib=None,
+            rewriter_credit_gib=None,
+        ),
+        SimpleNamespace(
+            backend_id="configured",
+            resident_gib=10.0,
+            resident_credit_gib=None,
+            resident_gib_for_config=lambda config: 9.0,
+            resident_credit_gib_for_config=None,
+            rewriter_resident_gib=None,
+            rewriter_credit_gib=None,
+        ),
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: providers)
+    config = cast(Config, object())
+
+    assert main_module.resident_memory(config) == {"static": 10.0, "configured": 9.0}
+    assert main_module.resident_credits(config) == {"static": 7.0, "configured": 9.0}
+
+
+def test_a_boundary_assembly_credits_the_lower_bound_and_budgets_the_footprint():
+    studio = assemble_studio(
+        {"first": FakeBackendGateway(), "second": FakeBackendGateway()},
+        {"fake": NoPromptRewriterGateway()},
+        "first",
+        ("first", "second"),
+        resident_memory={"first": 10.0, "second": 10.0},
+        resident_credits={"first": 7.0, "second": 7.0},
+        memory_policy="boundary",
+        memory_boundary_percent=75,
+        total_memory_gib=20.0,
+    )
+    studio.residency.claim("first")
+
+    assert studio.residency.resident_gib("first") == 7.0
+    assert studio.residency.reclaimable_gib("second") == 7.0
+    studio.residency.claim("second")
+    assert studio.residency.resident_ids() == ("second",)
+    studio.shutdown()
+
+
+def test_the_boundary_figures_follow_a_configured_quantization(monkeypatch):
+    provider = SimpleNamespace(
+        backend_id="yue_2",
+        resident_gib=14.8,
+        resident_credit_gib=11.8,
+        resident_gib_for_config=lambda config: 10.3,
+        resident_credit_gib_for_config=lambda config: 7.2,
+        rewriter_resident_gib=None,
+        rewriter_credit_gib=None,
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
+
+    config = cast(Config, object())
+    assert main_module.resident_memory(config) == {"yue_2": 10.3}
+    assert main_module.resident_credits(config) == {"yue_2": 7.2}
+
+
+def test_the_rewriter_credit_is_the_idle_not_the_load(monkeypatch):
+    provider = SimpleNamespace(
+        backend_id="qwen_image_2_1_turbo",
+        resident_gib=34.0,
+        resident_credit_gib=None,
+        resident_gib_for_config=None,
+        resident_credit_gib_for_config=None,
+        rewriter_resident_gib=22.5,
+        rewriter_credit_gib=21.1,
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
+
+    config = cast(Config, object())
+    assert main_module.resident_memory(config) == {
+        "qwen_image_2_1_turbo": 34.0,
+        "qwen_image_2_1_turbo:rewriter": 22.5,
+    }
+    assert main_module.resident_credits(config) == {
+        "qwen_image_2_1_turbo": 34.0,
+        "qwen_image_2_1_turbo:rewriter": 21.1,
+    }
 
 
 class CountingRewriter(NoPromptRewriterGateway):

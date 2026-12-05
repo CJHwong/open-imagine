@@ -163,20 +163,61 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
     return PrepareModelsUseCase(model_readiness(config)).execute(targets, on_start)
 
 
-def resident_memory() -> dict[str, float]:
-    """The idle footprint of each built-in model that declares one, and of each rewriter that
-    declares one, under the rewriter's own slot."""
+def resident_memory(config: Config) -> dict[str, float]:
+    """The boundary budget of each built-in model that declares one, and of each rewriter
+    that declares one, under the rewriter's own slot. This is the most a model can hold."""
     providers = host_providers()
     return {
         **{
             provider.backend_id: footprint
             for provider in providers
-            if (footprint := _declared_footprint(provider.resident_gib)) is not None
+            if (
+                footprint := _declared_footprint(
+                    provider.resident_gib_for_config(config)
+                    if provider.resident_gib_for_config is not None
+                    else provider.resident_gib
+                )
+            )
+            is not None
         },
         **{
             rewriter_slot(provider.backend_id): provider.rewriter_resident_gib
             for provider in providers
             if provider.rewriter_resident_gib is not None
+        },
+    }
+
+
+def resident_credits(config: Config) -> dict[str, float]:
+    """The memory each built-in model certainly holds while loaded, for an admission credit
+    and a reclaim, under the rewriter's own slot. A provider without a lower bound uses its
+    boundary budget."""
+    providers = host_providers()
+
+    def declared(provider):
+        if provider.resident_credit_gib_for_config is not None:
+            return provider.resident_credit_gib_for_config(config)
+        if provider.resident_credit_gib is not None:
+            return provider.resident_credit_gib
+        if provider.resident_gib_for_config is not None:
+            return provider.resident_gib_for_config(config)
+        return provider.resident_gib
+
+    return {
+        **{
+            provider.backend_id: credit
+            for provider in providers
+            if (credit := _declared_footprint(declared(provider))) is not None
+        },
+        **{
+            rewriter_slot(provider.backend_id): credit
+            for provider in providers
+            if (
+                credit := provider.rewriter_credit_gib
+                if provider.rewriter_credit_gib is not None
+                else provider.rewriter_resident_gib
+            )
+            is not None
         },
     }
 
@@ -393,7 +434,8 @@ def create_studio(
             if config.settings_path is not None and not stub
             else InMemoryStudioSettingsGateway(config.require_memory_estimate)
         ),
-        resident_memory=resident_memory(),
+        resident_memory=resident_memory(config),
+        resident_credits=resident_credits(config),
         readiness=None if stub else model_readiness(config),
         memory_policy=config.memory_policy,
         memory_boundary_percent=config.memory_boundary_percent,
@@ -429,6 +471,7 @@ def assemble_studio(
     settings: StudioSettingsGateway | None = None,
     model_storage=None,
     resident_memory: dict[str, float] | None = None,
+    resident_credits: dict[str, float] | None = None,
     memory_policy: str = "immediate",
     memory_boundary_percent: int = 84,
     total_memory_gib: float | None = None,
@@ -490,6 +533,7 @@ def assemble_studio(
         policy=memory_policy,
         boundary_gib=boundary_gib,
         footprints=resident_memory,
+        credits=resident_credits,
         expendable=tuple(kept_rewriters),
         free_gib=(lambda: resource_memory_headroom()[1] / GIB - OS_RESERVE_GIB) if resource_memory_headroom else None,
     )
