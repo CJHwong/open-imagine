@@ -380,7 +380,14 @@ def studio_memory(state: object) -> dict | None:
         return None
     nested = state.get("studio")
     studio = nested if isinstance(nested, dict) else state
-    return studio.get("memory") or {}
+    memory = studio.get("memory")
+    return memory if isinstance(memory, dict) else {}
+
+
+def mlx_counters(memory: dict | None) -> dict:
+    """The MLX block of a memory block, or nothing when the studio sent something else."""
+    mlx = (memory or {}).get("mlx")
+    return mlx if isinstance(mlx, dict) else {}
 
 
 def result_metadata(body: bytes) -> dict | None:
@@ -460,8 +467,9 @@ class MemorySampler(threading.Thread):
         self._mlx = {"active_bytes": None, "cache_bytes": None, "peak_bytes": None}
         self._resident = None
         memory = studio_memory(studio_state(base)) if base else None
-        self._resident_start = memory.get("resident") if memory is not None else None
-        mlx_start = (memory or {}).get("mlx") or {}
+        resident = (memory or {}).get("resident")
+        self._resident_start = resident if isinstance(resident, list) else None
+        mlx_start = mlx_counters(memory)
         self._mlx_peak_start = mlx_start.get("peak_bytes") if isinstance(mlx_start.get("peak_bytes"), int) else None
 
     def _sample(self) -> None:
@@ -494,7 +502,7 @@ class MemorySampler(threading.Thread):
         if self._base:
             memory = studio_memory(studio_state(self._base))
             if memory is not None:
-                mlx = memory.get("mlx") or {}
+                mlx = mlx_counters(memory)
                 for key in ("active_bytes", "cache_bytes", "peak_bytes"):
                     value = mlx.get(key)
                     if isinstance(value, int):
@@ -638,8 +646,10 @@ def live_configuration(state: dict, capabilities) -> dict:
     accepts and the precision its weights were built at, which a model id does not. The
     resident list is left out too, since it changes with every job.
     """
-    studio = json.loads(json.dumps(state.get("studio") or {}))
-    memory = studio.pop("memory", None) or {}
+    nested = state.get("studio")
+    studio = json.loads(json.dumps(nested)) if isinstance(nested, dict) else {}
+    memory = studio.pop("memory", None)
+    memory = memory if isinstance(memory, dict) else {}
     offered = {}
     for workspace, section in studio.items():
         if not isinstance(section, dict) or "backends" not in section:
