@@ -1081,10 +1081,20 @@ includes the uv step. Idle is the MemAvailable drop after the call.
 | Base | branch, skip | 19.77 | 14.5 | 11.70 | 6.36 | `7bacb5efe15e79f0` |
 
 The studio holds the child and its pipes, so its idle is 15.3 to 15.6 GiB, which is the
-provider footprint. The same sequence ran through both children: design 4 s, clone 5 s, edit
-5 s, a Chinese design, and a 12 s design, at seeds 7 and 11. Flash and Base produced
-byte-identical WAV files between the two children in all ten cases. Unit tests cover the
-dtype split and the discrete gate; a card with its own memory keeps the upstream load.
+provider footprint. The child's own allocator counters for the same pair, in GiB. Peak is the
+maximum allocated since the last reset, so the load row includes its transient.
+
+| Variant | Load allocated | Load reserved | Load peak | Call allocated | Call reserved | Call peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Flash, main | 11.60 | 11.92 | 21.45 | 12.04 | 12.45 | 12.13 |
+| Flash, skip | 11.69 | 12.19 | 14.55 | 11.55 | 12.05 | 11.63 |
+| Base, main | 11.59 | 11.91 | 21.45 | 12.04 | 12.48 | 12.13 |
+| Base, skip | 11.69 | 12.19 | 14.55 | 12.13 | 12.62 | 12.22 |
+
+The same sequence ran through both children: design 4 s, clone 5 s, edit 5 s, a Chinese
+design, and a 12 s design, at seeds 7 and 11. Flash and Base produced byte-identical WAV
+files between the two children in all ten cases. Unit tests cover the dtype split and the
+discrete gate; a card with its own memory keeps the upstream load.
 
 ### AuK CUDA (base)
 
@@ -1214,8 +1224,8 @@ mixed loads do not change the output. Three models stayed resident at the end, u
 
 ### Mixed sequence follow-up, 2026-12-05
 
-One studio on the follow-up tree, port 8770, `--all-backends`, seed 7. Each row gives the whole
-request, load included when the model was not resident, and the resident set after it.
+One studio on the 2026-12-05 build, port 8770, `--all-backends`, seed 7. Each row gives the
+whole request, load included when the model was not resident, and the resident set after it.
 
 | Step | Wall (s) | Peak (GiB) | Resident after |
 | --- | ---: | ---: | --- |
@@ -1230,9 +1240,9 @@ request, load included when the model was not resident, and the resident set aft
 The rewrite loaded the rewriter at 21.2 GiB. The LTX generate then loaded beside it: 22.0 and
 78.6 GiB of footprints put the boundary at 100.6 GiB, and 16.05 GiB of MemAvailable remained,
 above the 8 GiB reserve. The image generate from the rewritten prompt freed both and loaded
-Qwen, which idled 34.2 GiB below the pre-run baseline. The resident list and the memory both
-matched the credits. The image generate's own peak is 0 because the eviction freed more than
-the load took at the sampled moment.
+Qwen, which idled 34.2 GiB below the 118.5 GiB machine baseline before the sequence. The
+resident list and the memory both matched the credits. The image generate shows no peak of
+its own: the eviction freed more than the load took between samples.
 
 Before the day-to-night row, the edit was refused while the bf16 and NVFP4 YuE2 models were
 resident at 20.8 GiB of footprints. Admission charged 91.4 GiB plus the 8 GiB reserve against
