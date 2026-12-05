@@ -376,10 +376,14 @@ length set the peak; the number of calls does not.
 | design | 24.4 | | 41, 39, 39 | up to 515,388 |
 | design, five calls | 23.3 | | 39 | 0 |
 
-The estimate in `gateways/voice/auk_runtime/memory_estimate.py` stays above every row. A single
-call longer than 25 seconds is refused by the adapter; a longer script is split at sentence ends,
-and the longest call bounds the peak. References run to the adapter's 120 seconds. Edit and AuK
-Base share the bound.
+The estimate in `gateways/voice/auk_runtime/memory_estimate.py` stays above every row. Clone and
+design split a script into calls of at most 25 seconds, and the adapter refuses a seconds value
+that would span more than one call. A clone reference runs to the adapter's 120 seconds. AuK Base
+uses the same estimator for clone, design and the measured 4.4-second edit.
+
+Edit is not split. The engine runs one call, with the requested seconds or the reference length.
+Only the 4.4-second edit with a 4.5-second reference and a short instruction is measured, at
+15.6 GiB. A longer edit or instruction has no estimate until it is measured.
 
 ##### AuK confirmation, 2026-12-05
 
@@ -397,9 +401,10 @@ RSS sums the studio's tree. Each case ran one call unless it says otherwise.
 | `auk_flash` clone, 4.4 s, 115 s reference | 17.2 | 7.83 | 15.7 | Decoded, 4.42 s |
 | `auk_flash` design, 97-word text, two calls | 32.9 | 7.21 | 17.2 | Decoded, 36.16 s |
 
-The estimates are 25.5 GiB for the 4.4-second design, 40.0 for a two-call design, 16.6 for the
-clone and edit at the 4.5-second corner, and 24.3 for the 115-second reference. Each stays above
-its free drop. The two-call cases pushed free pages to 0.16 and 0.07 GiB; the system reclaimed
+The estimates are 25.5 GiB for the 4.4-second design, 40.0 for a two-call design, 16.5 for the
+clone and edit at the measured 4.4-second call and 4.5-second reference, and 24.3 for the
+115-second reference. An edit with no seconds, a longer instruction, or a longer reference has no
+estimate. Each bound stays above its free drop. The two-call cases pushed free pages to 0.16 and 0.07 GiB; the system reclaimed
 inactive pages, and swap stayed at 6.8 GiB. Base runs 32 steps and shares Flash's memory bound.
 
 ### Music

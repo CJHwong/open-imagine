@@ -3,7 +3,8 @@
 Measured on the DGX Spark GB10, 121.7 GiB unified, the bf16 base release and its Qwen
 encoder, through the studio API. A cold 4 s design loaded the model and moved MemAvailable
 by 29.45 GiB; the model then idled 29.39 GiB below the baseline before the load. A warm 4 s
-design moved it by 0.02 GiB, a clone by 0.01 and an edit by 0.0.
+design moved it by 0.02 GiB, a clone by 0.01 and an edit by 0.0. An edit with a reference
+or a call longer than 4 seconds is not measured and has no estimate.
 
 On a device that shares the host's memory the child now keeps the weights autocast casts at
 bf16 from the load, and skips upstream's upcast of the thinker to f32. Measured again on
@@ -17,11 +18,16 @@ A device with its own memory keeps the f32 weights and the f32 figures measured 
 provider footprint follows the same choice.
 """
 
+import math
 from collections.abc import Mapping
+
+from studio.l3_interface_adapters.gateways.memory.inputs import _reference_seconds
 
 AUK_CUDA_PEAK_GIB = 20.4
 AUK_CUDA_DISCRETE_PEAK_GIB = 30.0
 AUK_CUDA_SECONDS_GIB = 0.02
+AUK_CUDA_EDIT_MEASURED_SECONDS = 4.0
+"""The measured edit uses a 4-second call and reference; a longer one has no bound."""
 AUK_CUDA_MODES = ("clone", "design", "edit")
 
 
@@ -35,6 +41,13 @@ def estimate_peak_gib(payload: Mapping[str, object], *, integrated: bool) -> flo
     if mode not in AUK_CUDA_MODES:
         return None
     seconds = payload.get("seconds", 0)
-    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds < 0:
+    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or not math.isfinite(seconds) or seconds < 0:
         return None
+    if mode == "edit":
+        reference = _reference_seconds(payload.get("reference"))
+        if reference is None or reference > AUK_CUDA_EDIT_MEASURED_SECONDS:
+            return None
+        seconds = seconds or reference
+        if seconds > AUK_CUDA_EDIT_MEASURED_SECONDS:
+            return None
     return round(peak_gib(integrated) + AUK_CUDA_SECONDS_GIB * seconds, 1)
