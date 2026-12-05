@@ -366,23 +366,10 @@ def handler_box(handler: bytes) -> bytes:
     return box(b"hdlr", b"\x00" * 8 + handler + b"\x00" * 12)
 
 
-def test_a_result_is_checked_against_what_its_own_bytes_say():
-    """A succeeded status says the API answered. These facts say what it answered with."""
-    png = (
-        b"\x89PNG\r\n\x1a\n"
-        + b"\x00\x00\x00\rIHDR"
-        + (640).to_bytes(4, "big")
-        + (480).to_bytes(4, "big")
-        + b"\x00\x00\x00\x00IEND\x00\x00\x00\x00"
-    )
-    wrapped = json.dumps({"images": [{"png_base64": base64.b64encode(png).decode()}]}).encode()
-
-    facts = run_matrix.output_facts(wrapped, "image")
-    assert (facts["width"], facts["height"]) == (640, 480)
-    assert facts["bytes"] == len(png)
-
+def one_second_wav() -> bytes:
+    """Two channels of 16-bit PCM at 16 kHz: 64,000 bytes of frames make one second."""
     frames = b"\x00" * 64000
-    wav = (
+    return (
         b"RIFF"
         + (36 + len(frames)).to_bytes(4, "little")
         + b"WAVE"
@@ -398,8 +385,25 @@ def test_a_result_is_checked_against_what_its_own_bytes_say():
         + len(frames).to_bytes(4, "little")
         + frames
     )
-    spoken = run_matrix.output_facts(wav, "voice")
-    assert (spoken["sample_rate"], spoken["channels"], spoken["seconds"]) == (16000, 2, 1.0)
+
+
+def test_a_result_is_checked_against_what_its_own_bytes_say():
+    """A succeeded status says the API answered. These facts say what it answered with."""
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + b"\x00\x00\x00\rIHDR"
+        + (640).to_bytes(4, "big")
+        + (480).to_bytes(4, "big")
+        + b"\x00\x00\x00\x00IEND\x00\x00\x00\x00"
+    )
+    wrapped = json.dumps({"images": [{"png_base64": base64.b64encode(png).decode()}]}).encode()
+
+    facts = run_matrix.output_facts(wrapped, "image")
+    assert (facts["width"], facts["height"]) == (640, 480)
+    assert facts["bytes"] == len(png)
+
+    spoken = run_matrix.output_facts(one_second_wav(), "voice")
+    assert (spoken["sample_rate"], spoken["channels"], spoken["audio_seconds"]) == (16000, 2, 1.0)
 
     sound = box(b"moov", box(b"trak", box(b"mdia", handler_box(b"soun"))))
     silent = box(b"moov", box(b"trak", box(b"mdia", handler_box(b"vide"))))
@@ -445,7 +449,7 @@ def test_a_wav_with_a_metadata_chunk_before_the_audio_is_read_by_its_chunks():
 
     facts = run_matrix.output_facts(wav, "music")
 
-    assert (facts["sample_rate"], facts["channels"], facts["seconds"]) == (16000, 1, 1.0)
+    assert (facts["sample_rate"], facts["channels"], facts["audio_seconds"]) == (16000, 1, 1.0)
 
 
 def test_a_truncated_wav_reports_no_seconds_rather_than_the_size_it_claims():
@@ -465,7 +469,7 @@ def test_a_truncated_wav_reports_no_seconds_rather_than_the_size_it_claims():
         + (64000).to_bytes(4, "little")
     )
 
-    assert run_matrix.output_facts(wav, "voice")["seconds"] == 0
+    assert run_matrix.output_facts(wav, "voice")["audio_seconds"] == 0
 
 
 def test_a_truncated_png_reports_no_size():
@@ -637,6 +641,28 @@ def test_a_case_that_throws_stops_its_memory_sampler_and_becomes_a_failed_row(wo
 
     assert stopped == [True]
     assert record["status"] == "case_failed" and "the studio went away" in record["error"]
+
+
+def test_a_voice_row_keeps_the_audio_length_beside_the_wall_time(work, monkeypatch):
+    """The wall time is written last. Under one key it would replace the clip's length."""
+
+    class Sampler:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def finish(self):
+            return {}
+
+    monkeypatch.setattr(run_matrix, "MemorySampler", Sampler)
+    facts = run_matrix.output_facts(one_second_wav(), "voice")
+    monkeypatch.setattr(run_matrix, "_drive", lambda *_args, **_kwargs: {"status": "succeeded", **facts})
+    with served() as studio:
+        record = run(studio, work, one_case(), monkeypatch)
+
+    assert record["audio_seconds"] == 1.0
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-1"])
@@ -1114,18 +1140,15 @@ def test_the_sampler_reads_the_studio_memory_and_mlx_from_the_state(monkeypatch)
         lambda: {"available_gib": 50.0, "free_gib": 40.0, "compressed_gib": 1.0, "swap_used_gib": 2.0, "counters": {}},
     )
     monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
-    monkeypatch.setattr(
-        run_matrix,
-        "studio_state",
-        lambda base: {
-            "studio": {
-                "memory": {
-                    "resident": ["yue_2"],
-                    "mlx": {"active_bytes": 7, "cache_bytes": 8, "peak_bytes": 9},
-                }
-            }
-        },
+    states = iter(
+        [
+            {"studio": {"memory": {"resident": [], "mlx": {"active_bytes": 0, "cache_bytes": 0, "peak_bytes": 5}}}},
+        ]
     )
+    later = {
+        "studio": {"memory": {"resident": ["yue_2"], "mlx": {"active_bytes": 7, "cache_bytes": 8, "peak_bytes": 9}}}
+    }
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: next(states, later))
 
     sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
     sampler.start()
@@ -1135,4 +1158,49 @@ def test_the_sampler_reads_the_studio_memory_and_mlx_from_the_state(monkeypatch)
     assert result["mlx_active_max_bytes"] == 7
     assert result["mlx_cache_max_bytes"] == 8
     assert result["mlx_peak_max_bytes"] == 9
+    assert result["resident_start"] == []
     assert result["resident"] == ["yue_2"]
+
+
+def test_the_sampler_drops_an_mlx_peak_that_an_earlier_case_set(monkeypatch):
+    """The studio's peak is a high-water mark over its life. A warm case that never reaches
+    the cold case's peak would otherwise report the cold case's figure as its own."""
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    state = {
+        "memory": {"resident": ["qwen_image_2_1_turbo"], "mlx": {"active_bytes": 7, "cache_bytes": 0, "peak_bytes": 36}}
+    }
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: state)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["mlx_active_max_bytes"] == 7
+    assert result["mlx_peak_max_bytes"] is None
+    assert result["resident_start"] == ["qwen_image_2_1_turbo"]
+
+
+def test_the_sampler_credits_no_mlx_peak_when_it_could_not_read_the_start(monkeypatch):
+    """Without the start figure, a peak an earlier case set cannot be told from this one's."""
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    later = {"memory": {"resident": [], "mlx": {"active_bytes": 7, "cache_bytes": 0, "peak_bytes": 36}}}
+    states = iter([None])
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: next(states, later))
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["mlx_active_max_bytes"] == 7
+    assert result["mlx_peak_max_bytes"] is None
+
+
+def test_a_state_answer_that_is_not_an_object_has_no_memory_block():
+    assert run_matrix.studio_memory([]) is None
+    assert run_matrix.studio_memory(None) is None

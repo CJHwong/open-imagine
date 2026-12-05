@@ -31,9 +31,17 @@ in a scratch directory.
    physical footprint every fifth sample, and the MLX allocator counters the state route
    reports, so a Mac row says which process held what.
 5. Every successful result is recorded with its SHA-256 and with the facts its own bytes
-   carry: the width and height of a whole PNG, the sample rate, channels and seconds of a
-   WAV read from its chunks, and whether an MP4 holds a track whose handler names sound.
+   carry: the width and height of a whole PNG, the sample rate, channels and length
+   (`audio_seconds`) of a WAV read from its chunks, and whether an MP4 holds a track whose
+   handler names sound.
    A success says the API answered. These say what it answered with.
+6. The `mlx_*` fields are the studio process's own allocator. A child engine, such as AuK,
+   Drama-3 or YuE2, has its own allocator, which the `mlx_*` fields do not see; the `rss_*`
+   and footprint fields sum the whole process tree, children included. The studio's MLX peak
+   is a high-water mark over its life, so `mlx_peak_max_bytes` is null unless the peak rose
+   during the case. Null means the case did not raise it, which includes a case whose work ran
+   in a child, or that the start figure could not be read.
+   `resident_start` lists the models loaded when the case began, which marks a row cold or warm.
 
 ## A campaign
 
