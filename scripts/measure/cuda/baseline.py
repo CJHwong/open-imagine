@@ -107,11 +107,13 @@ def bias_gemm(m: int, n: int, k: int, label: str) -> None:
 def quantized_linears() -> None:
     try:
         from torchao.prototype.mx_formats import (  # ty: ignore[unresolved-import]
-            Float8DynamicActivationFloat8WeightConfig,
             NVFP4DynamicActivationNVFP4WeightConfig,
-            PerRow,
         )
-        from torchao.quantization import quantize_  # ty: ignore[unresolved-import]
+        from torchao.quantization import (  # ty: ignore[unresolved-import]
+            Float8DynamicActivationFloat8WeightConfig,
+            PerRow,
+            quantize_,
+        )
     except ImportError as error:
         print(f"torchao not available: {error}")
         return
@@ -145,6 +147,8 @@ def main() -> None:
         gemm(m, n, k, label)
     quantized_linears()
     bias_gemm(1797, 2048, 8192, "h3-down-proj")
+    # The same test on a wide shape: the fused bias wins there, so the H3 split is not a rule.
+    bias_gemm(8192, 4096, 4096, "ltx-attn")
     bias_gemm(4096, 12288, 3072, "dit-like")
     bias_gemm(16, 4096, 4096, "decode")
 
