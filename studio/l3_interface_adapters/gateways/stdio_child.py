@@ -44,7 +44,7 @@ back and gone one sample later: 1.20 and 1.31 s after a cancel of H3-Image at 20
 1.63 s for LTX 2.5, whose engine held 78 GiB. The operation had read cancelled at 0.3 s.
 Returning at the wrapper's exit let the next request measure the free memory while the
 old engine still held it: a 1024 image that fits was refused at 49.2 GiB free after a
-cancel, and at 39.9 GiB right after a workspace switch released LTX. GROUP_EXIT_BOUND
+cancel, and at 39.9 GiB right after a prepare released LTX 2.5. GROUP_EXIT_BOUND
 is about eight times the slowest exit measured. A group still there at the bound is
 named on stderr with a note that its memory is not free; admission measures the free
 memory itself, so nothing counts that memory as returned.
