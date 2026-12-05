@@ -68,11 +68,11 @@ class ResourceAdmission:
         required_gib = needed_gib + OS_RESERVE_GIB
         possible = self._possible_release_gib(backend)
         if possible is not None and required_gib > available_gib + possible:
-            raise self._refusal(needed_gib, available_gib)
+            raise self._refusal(needed_gib, available_gib, estimate_gib)
         if required_gib > total_bytes / GIB:
             # No release can free more than the machine holds, so an unbounded release
             # must not cost the warm models of a run that is refused anyway.
-            raise self._refusal(needed_gib, available_gib)
+            raise self._refusal(needed_gib, available_gib, estimate_gib)
 
     def prepare(self, payload: Mapping[str, object], should_stop: Callable[[], bool] = lambda: False) -> None:
         """Free loaded models until the run fits, then check the measured headroom.
@@ -115,7 +115,7 @@ class ResourceAdmission:
         needed_gib = self._needed(estimate_gib, payload)
         available_gib = available_bytes / GIB
         if needed_gib + OS_RESERVE_GIB > available_gib:
-            raise self._refusal(needed_gib, available_gib)
+            raise self._refusal(needed_gib, available_gib, estimate_gib)
 
     def _possible_release_gib(self, backend: str) -> float | None:
         """The most the loaded models a request may release could return now, or None
@@ -177,9 +177,18 @@ class ResourceAdmission:
         return any(self._estimates.estimate({**shared, **item}, total_bytes / GIB) is None for item in items)
 
     @staticmethod
-    def _refusal(needed_gib: float, available_gib: float) -> InsufficientMemory:
+    def _refusal(needed_gib: float, available_gib: float, estimate_gib: float) -> InsufficientMemory:
+        # A credit makes the figure the run's need on top of memory it already counts.
+        # Stating only that figure beside the free memory reads as a near fit.
+        held_gib = estimate_gib - needed_gib
+        held = (
+            f" on top of the {held_gib:.1f} GiB that loaded models already hold or will free, "
+            f"for a peak of about {estimate_gib:.1f} GiB,"
+            if held_gib >= 0.05
+            else ""
+        )
         return InsufficientMemory(
-            f"Not enough memory to start this request. It needs about {needed_gib:.1f} GiB "
+            f"Not enough memory to start this request. It needs about {needed_gib:.1f} GiB{held} "
             f"plus {OS_RESERVE_GIB:.0f} GiB reserved for the operating system; about {available_gib:.1f} GiB is available. "
             "Close other memory-heavy apps or release the loaded model, then retry. "
             "For images or video, try a smaller output or fewer references."
