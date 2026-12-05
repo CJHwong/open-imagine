@@ -16,6 +16,9 @@ from studio.l3_interface_adapters.gateways.voice.cuda.drama_3.memory_estimate im
 from studio.l3_interface_adapters.gateways.voice.cuda.drama_3.storage_assets import storage_assets
 
 DEFAULT_CHECKPOINT = "fishaudio/drama-3"
+# 45.2 GiB of machine memory while loaded and idle, measured on the DGX Spark, 2026-11-28.
+# The FP8 weights are about 40 GiB of that.
+RESIDENT_GIB = 45.2
 
 
 def uv_launcher() -> str:
@@ -38,6 +41,20 @@ def memory_estimator(config):
     return estimate_peak_gib
 
 
+def _checkpoint_is_measured(config: ModelConfigurationGateway) -> bool:
+    """The figures below are for the released checkpoint. Another one has no measurement,
+    and its idle size is not known."""
+    return str(config.backend("drama_3").get("checkpoint", DEFAULT_CHECKPOINT)) == DEFAULT_CHECKPOINT
+
+
+def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    return RESIDENT_GIB if _checkpoint_is_measured(config) else None
+
+
+def credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    return RESIDENT_GIB if _checkpoint_is_measured(config) else None
+
+
 def environments(config: ModelConfigurationGateway):
     return (engine_environment(Path(__file__).with_name("drama3_cuda_child.py"), "3.12"),)
 
@@ -50,9 +67,9 @@ PROVIDER = ModelProvider(
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="Drama-3",
-    # 45.2 GiB of machine memory while loaded and idle, measured on the DGX Spark,
-    # 2026-11-28. The FP8 weights are about 40 GiB of that.
-    resident_gib=45.2,
-    resident_credit_gib=45.2,
+    resident_gib=RESIDENT_GIB,
+    resident_credit_gib=RESIDENT_GIB,
+    resident_gib_for_config=footprint_for_config,
+    resident_credit_gib_for_config=credit_for_config,
     environments=environments,
 )

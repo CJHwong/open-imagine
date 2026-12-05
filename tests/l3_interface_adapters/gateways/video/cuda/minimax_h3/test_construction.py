@@ -92,3 +92,18 @@ def test_base_h3_requires_the_transformers_and_flash_requires_only_the_shared_fi
     assert "transformer/*.safetensors" not in shared.required
     assert "text_encoder/*.safetensors" in shared.required
     assert flash.revision == child.FLASH_REVISION and "fl2va_bf16/*.safetensors" in flash.required
+
+
+def test_another_model_or_revision_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/h3"})
+    revision = Config({"revision": "abc"})
+
+    for provider in (PROVIDER, FLASH_PROVIDER):
+        assert provider.resident_gib_for_config is not None
+        assert provider.resident_credit_gib_for_config is not None
+        assert provider.resident_gib_for_config(custom) is None
+        assert provider.resident_credit_gib_for_config(custom) is None
+        assert provider.resident_gib_for_config(revision) is None
+        assert provider.resident_credit_gib_for_config(revision) is None
+        assert provider.resident_gib_for_config(Config({})) == provider.resident_gib
+        assert provider.resident_credit_gib_for_config(Config({})) == provider.resident_credit_gib

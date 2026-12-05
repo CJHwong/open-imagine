@@ -16,6 +16,9 @@ from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.rewriter import Lt
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.storage_assets import storage_assets
 
 DEFAULT_MODEL = "Lightricks/LTX-2.5-Diffusers"
+# 78.6 GiB of machine memory while loaded and idle, measured on the DGX Spark, 2026-11-28.
+# The module weights are 80.3 GB on disk.
+RESIDENT_GIB = 78.6
 
 
 def uv_launcher() -> str:
@@ -68,6 +71,20 @@ def memory_estimator(config):
     return estimate_peak_gib
 
 
+def _model_is_measured(config: ModelConfigurationGateway) -> bool:
+    """The figures below are for the released checkpoint. Another one has no measurement,
+    and its idle size is not known."""
+    return str(config.backend("ltx_2_5").get("model", DEFAULT_MODEL)) == DEFAULT_MODEL
+
+
+def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    return RESIDENT_GIB if _model_is_measured(config) else None
+
+
+def credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    return RESIDENT_GIB if _model_is_measured(config) else None
+
+
 def environments(config: ModelConfigurationGateway):
     return (engine_environment(Path(__file__).with_name("ltx25_cuda_child.py"), "3.12"),)
 
@@ -81,9 +98,9 @@ PROVIDER = ModelProvider(
     rewriter=build_rewriter,
     storage_assets=storage_assets,
     storage_name="LTX-2.5",
-    # 78.6 GiB of machine memory while loaded and idle, measured on the DGX Spark,
-    # 2026-11-28. The module weights are 80.3 GB on disk.
-    resident_gib=78.6,
-    resident_credit_gib=78.6,
+    resident_gib=RESIDENT_GIB,
+    resident_credit_gib=RESIDENT_GIB,
+    resident_gib_for_config=footprint_for_config,
+    resident_credit_gib_for_config=credit_for_config,
     environments=environments,
 )

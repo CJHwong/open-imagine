@@ -46,3 +46,14 @@ def test_the_provider_declares_the_memory_estimator():
     estimator = PROVIDER.estimator
     assert estimator is not None
     assert estimator(Config({}))({"mode": "generate", "text": "hello"}) == 51.0
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"checkpoint": "me/drama-3"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None
+    assert PROVIDER.resident_gib_for_config(Config({})) == 45.2
+    assert PROVIDER.resident_credit_gib_for_config(Config({})) == 45.2

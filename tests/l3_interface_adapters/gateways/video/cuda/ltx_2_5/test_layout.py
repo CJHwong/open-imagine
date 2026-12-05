@@ -150,7 +150,9 @@ def test_runtime_scheduler_and_local_upsampler(monkeypatch, tmp_path):
     import sys
     import types
 
-    import torch
+    # torch lives in the engine child's environment, not the studio's. The CUDA host
+    # skips this test and omits the module in coverage.cuda.toml; the Mac suite covers it.
+    torch = pytest.importorskip("torch")
 
     class Scheduler:
         def __init__(self):

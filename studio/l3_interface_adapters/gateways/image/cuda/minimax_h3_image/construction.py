@@ -2,6 +2,7 @@
 
 import os
 import shutil
+from functools import partial
 from pathlib import Path
 
 from studio.l1_entities.model_asset import ModelAsset
@@ -9,6 +10,7 @@ from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image import h3_pack_spec
+from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.minimax_h3_image_cuda_backend_gateway import (
     MinimaxH3ImageCudaBackendGateway,
 )
@@ -83,6 +85,33 @@ BUILDS = {
 H3_IMAGE_IDLE_GIB = 60.4
 
 
+def _settings(config: ModelConfigurationGateway):
+    return config.backend("minimax_h3_image")
+
+
+def _model(config: ModelConfigurationGateway) -> str:
+    return str(_settings(config).get("model", DEFAULT_MODEL))
+
+
+def _quantize(config: ModelConfigurationGateway) -> str:
+    return str(_settings(config).get("quantize", BUILDS["minimax_h3_image"][1]))
+
+
+def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
+    """The fp8 build is the measured one. The nvfp4 pack is smaller, so the fp8 budget is
+    an upper bound for it. A bf16 build is larger, and another checkpoint is unknown."""
+    if _model(config) != DEFAULT_MODEL:
+        return None
+    return BUILDS["minimax_h3_image"][2] if _quantize(config) in {"fp8", "nvfp4"} else None
+
+
+def credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    """Only the measured fp8 build has a credit. The nvfp4 and bf16 builds do not."""
+    if _model(config) != DEFAULT_MODEL or _quantize(config) != "fp8":
+        return None
+    return H3_IMAGE_IDLE_GIB
+
+
 def pack_assets_for(backend_id: str):
     """The pack a run reads, where the child writes it: the pack root, then the model's
     folder, with the manifest the child will check. A bf16 run quantizes nothing, so it
@@ -145,6 +174,14 @@ def backend_factory(backend_id: str):
     return build
 
 
+def memory_estimator(config):
+    """The measured curve is for this checkpoint. Another one answers None, because its
+    size is not known, and it gets no estimate rather than this model's figure."""
+    if _model(config) != DEFAULT_MODEL:
+        return lambda payload: None
+    return partial(estimate_peak_gib, quantize=_quantize(config))
+
+
 def environments(config: ModelConfigurationGateway):
     """The run's child, and the rewriter's when the section names a rewrite model."""
     folder = Path(__file__).parent
@@ -158,6 +195,7 @@ PROVIDER = ModelProvider(
     "minimax_h3_image",
     "image",
     backend_factory("minimax_h3_image"),
+    estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets_for("minimax_h3_image"),
     ready_assets=pack_assets_for("minimax_h3_image"),
@@ -166,5 +204,7 @@ PROVIDER = ModelProvider(
     rewriter=build_rewriter,
     resident_gib=BUILDS["minimax_h3_image"][2],
     resident_credit_gib=H3_IMAGE_IDLE_GIB,
+    resident_gib_for_config=footprint_for_config,
+    resident_credit_gib_for_config=credit_for_config,
     environments=environments,
 )

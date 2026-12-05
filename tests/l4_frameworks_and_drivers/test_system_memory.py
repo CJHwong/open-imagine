@@ -116,13 +116,17 @@ def test_other_platforms_report_sysconf_failures(monkeypatch, failure):
         system_memory.memory_headroom()
 
 
-def test_mlx_allocation_reports_the_studio_process_counters():
-    result = system_memory.mlx_allocation()
+def test_mlx_allocation_reports_the_studio_process_counters(monkeypatch):
+    """Map the counters without the stack, so the CUDA gate covers this branch too."""
+    fake = SimpleNamespace(
+        get_active_memory=lambda: 11,
+        get_cache_memory=lambda: 22,
+        get_peak_memory=lambda: 33,
+    )
+    monkeypatch.setitem(system_memory.sys.modules, "mlx", SimpleNamespace(core=fake))
+    monkeypatch.setitem(system_memory.sys.modules, "mlx.core", fake)
 
-    if result is None:
-        pytest.skip("the MLX stack is not installed on this host")
-    assert set(result) == {"active_bytes", "cache_bytes", "peak_bytes"}
-    assert all(value >= 0 for value in result.values())
+    assert system_memory.mlx_allocation() == {"active_bytes": 11, "cache_bytes": 22, "peak_bytes": 33}
 
 
 def test_mlx_allocation_is_absent_without_the_stack(monkeypatch):

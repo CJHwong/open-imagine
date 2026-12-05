@@ -53,6 +53,13 @@ class ModelProvider:
     """The memory the prompt rewriter certainly holds while it is loaded, for a reclaimable
     credit. None grants no credit. The resident figure is a load-included maximum, which is
     the right budget for the slot but not the amount a release returns."""
+    rewriter_resident_gib_for_config: Callable[[ModelConfigurationGateway], float | None] | None = None
+    """The rewriter budget for one configuration, when a section can change its build,
+    such as its quantization or the card it loads. The static figure is the measured
+    default build's."""
+    rewriter_credit_gib_for_config: Callable[[ModelConfigurationGateway], float | None] | None = None
+    """The rewriter's lower-bound footprint for one configuration. Like
+    resident_credit_gib_for_config, it is a declared credit and never the budget."""
     environments: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """The engine scripts a run starts through uv, each with the Python the run asks for.
     A prepare builds their environments and the model is not ready without them. Storage

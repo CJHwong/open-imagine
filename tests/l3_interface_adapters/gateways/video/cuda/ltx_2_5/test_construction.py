@@ -84,3 +84,14 @@ def test_the_prepare_fetch_is_the_child_command_with_the_edit_flag(monkeypatch):
     monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
     gateway = ltx25_cuda_backend(Config({}))
     assert gateway._fetch_edit == [*gateway._child._command, "--fetch-edit"]
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/ltx-2.5"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None
+    assert PROVIDER.resident_gib_for_config(Config({})) == 78.6
+    assert PROVIDER.resident_credit_gib_for_config(Config({})) == 78.6
