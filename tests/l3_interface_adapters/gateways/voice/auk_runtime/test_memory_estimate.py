@@ -8,6 +8,7 @@ import soundfile
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.memory_estimate import estimate_peak_gib
 
 SHORT = "The next train leaves from platform three. Please keep your ticket ready."
+MEASURED_EDIT = "Make the voice sound calm, clear and close to the microphone."
 ONE_CALL = "The next train leaves from platform three. " * 9 + "Please keep ready."
 FIVE_CALLS = "The next train leaves from platform three. " * 40
 
@@ -59,6 +60,15 @@ def test_a_requested_length_sets_the_call():
         {"mode": "clone", "text": SHORT},
         {"mode": "clone", "text": SHORT, "reference": reference(121)},
         {"mode": "clone", "text": SHORT, "reference": {"name": "x.wav", "wav_base64": "bm90IGF1ZGlv"}},
+        {"mode": "edit", "text": SHORT, "reference": reference(4.5)},
+        {"mode": "edit", "text": SHORT, "seconds": 10, "reference": reference(4.5)},
+        {"mode": "edit", "text": SHORT, "seconds": 4.4, "reference": reference(10)},
+        {"mode": "edit", "text": SHORT, "seconds": -1, "reference": reference(4.5)},
+        {"mode": "edit", "text": SHORT, "seconds": True, "reference": reference(4.5)},
+        {"mode": "edit", "text": SHORT, "seconds": 4.4, "reference": reference(4.5)},
+        {"mode": "edit", "text": "word " * 2000, "seconds": 4.4, "reference": reference(4.5)},
+        {"mode": "edit", "text": MEASURED_EDIT, "seconds": float("nan"), "reference": reference(4.5)},
+        {"mode": "edit", "text": MEASURED_EDIT, "seconds": 10, "reference": reference(4.5)},
     ),
     ids=(
         "call past 25 s",
@@ -68,15 +78,24 @@ def test_a_requested_length_sets_the_call():
         "no reference",
         "reference past 120 s",
         "bad wav",
+        "edit without seconds",
+        "edit past 4.4 s",
+        "edit reference past 4.5 s",
+        "edit negative length",
+        "edit boolean length",
+        "edit long instruction",
+        "edit long instruction with valid inputs",
+        "edit NaN length",
+        "edit call past 4.4 s",
     ),
 )
 def test_a_setup_past_the_measurements_has_no_estimate(payload):
     assert estimate_peak_gib(payload) is None
 
 
-def test_an_edit_uses_the_clone_bound_at_the_reference_length():
-    edit = estimate_peak_gib({"mode": "edit", "text": SHORT, "reference": reference(4.5)})
-    clone = estimate_peak_gib({"mode": "clone", "text": SHORT, "reference": reference(4.5)})
+def test_an_edit_uses_the_clone_bound_at_the_measured_corner():
+    edit = estimate_peak_gib({"mode": "edit", "text": MEASURED_EDIT, "seconds": 4.4, "reference": reference(4.5)})
+    clone = estimate_peak_gib({"mode": "clone", "text": SHORT, "seconds": 4.4, "reference": reference(4.5)})
 
     assert edit is not None and clone is not None
     assert abs(edit - clone) < 1.0

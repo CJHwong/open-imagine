@@ -88,6 +88,17 @@ def memory_estimator(config):
     return partial(estimate_peak_gib, quantize=config.backend("qwen_image_2_1_turbo").get("quantize", "bf16"))
 
 
+def footprint_for_config(config: ModelConfigurationGateway) -> float:
+    """The bf16 idle is the larger build, so it is an upper bound for the nvfp4 pack too."""
+    return RESIDENT_GIB
+
+
+def credit_for_config(config: ModelConfigurationGateway) -> float | None:
+    """Only the measured bf16 build has a credit. An nvfp4 override has no measurement."""
+    quantize = str(config.backend("qwen_image_2_1_turbo").get("quantize", "bf16"))
+    return RESIDENT_GIB if quantize == "bf16" else None
+
+
 def environments(config: ModelConfigurationGateway):
     runtime = Path(__file__).parent.parent.parent / "qwen_cuda_runtime"
     return (
@@ -108,6 +119,8 @@ PROVIDER = ModelProvider(
     rewriter_cache=rewriter_cache,
     resident_gib=RESIDENT_GIB,
     resident_credit_gib=RESIDENT_GIB,
+    resident_gib_for_config=footprint_for_config,
+    resident_credit_gib_for_config=credit_for_config,
     rewriter_resident_gib=REWRITER_RESIDENT_GIB,
     rewriter_credit_gib=REWRITER_CREDIT_GIB,
     environments=environments,
