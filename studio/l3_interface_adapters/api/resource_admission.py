@@ -182,8 +182,8 @@ class ResourceAdmission:
         # Stating only that figure beside the free memory reads as a near fit.
         held_gib = estimate_gib - needed_gib
         held = (
-            f" on top of the {held_gib:.1f} GiB that loaded models already hold or will free, "
-            f"for a peak of about {estimate_gib:.1f} GiB,"
+            f" on top of the {held_gib:.1f} GiB of its {estimate_gib:.1f} GiB peak that loaded models "
+            "already hold or will free,"
             if held_gib >= 0.05
             else ""
         )
