@@ -12,6 +12,7 @@ def api_for(
     voice=None,
     music=None,
     memory_status=None,
+    mlx_status=None,
     max_queue=0,
     resource_admission=None,
     build=None,
@@ -26,6 +27,7 @@ def api_for(
         completion=CompleteOperationUseCase(operations),
         batches=PrepareBatchUseCase(),
         memory_status=memory_status,
+        mlx_status=mlx_status,
         resource_admission=resource_admission,
         build=build,
     )

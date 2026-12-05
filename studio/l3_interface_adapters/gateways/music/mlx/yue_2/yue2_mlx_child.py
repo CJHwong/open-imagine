@@ -263,7 +263,23 @@ def transcribe(job, cache_dir):
                 }
             )
         report = {key: value for key, value in result.items() if key not in {"abc", "midi", "midis"}}
-        return result["abc"], {"transcription": report, "artifacts": artifacts}
+        return result["abc"], {"transcription": report, "artifacts": artifacts, "mlx": mlx_allocation()}
+
+
+def mlx_allocation() -> dict[str, int]:
+    """The child process's MLX allocator counters, for the measurement row."""
+    try:
+        import mlx.core as mx
+    except ImportError:
+        return {}
+    try:
+        return {
+            "active_bytes": int(mx.get_active_memory()),
+            "cache_bytes": int(mx.get_cache_memory()),
+            "peak_bytes": int(mx.get_peak_memory()),
+        }
+    except AttributeError:
+        return {}
 
 
 def instrumental_header(score):
@@ -328,7 +344,7 @@ def answer(worker, job):
         score, transcription = worker.transcribe(job)
         extra.update(transcription)
         if mode == "transcribe":
-            return {"wav": "", "score": score, "metadata": {**extra, "engine": "mlx-q8"}}
+            return {"wav": "", "score": score, "metadata": {**extra, "engine": "mlx-q8", "mlx": mlx_allocation()}}
         cot = "full" if job.get("transcription_task", "melody-full") == "full" else "melody"
     engine = worker.generator() if isinstance(worker, Worker) else worker
     if "steps" in job:
@@ -376,6 +392,7 @@ def answer(worker, job):
             "metadata": {
                 **extra,
                 "engine": "mlx-q8",
+                "mlx": mlx_allocation(),
                 "config": engine.effective_config(plan.request, sampling or None, sampling or None),
                 "weights": engine.weights,
                 "timing": {"abc": plan.timing},
@@ -401,6 +418,7 @@ def answer(worker, job):
         "truncated": result.truncated,
         "metadata": {
             **extra,
+            "mlx": mlx_allocation(),
             "config": result.config,
             "weights": result.weights,
             "timing": result.timing,

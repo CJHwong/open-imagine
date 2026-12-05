@@ -114,3 +114,19 @@ def test_other_platforms_report_sysconf_failures(monkeypatch, failure):
 
     with pytest.raises(StudioError, match="could not read system memory headroom"):
         system_memory.memory_headroom()
+
+
+def test_mlx_allocation_reports_the_studio_process_counters():
+    result = system_memory.mlx_allocation()
+
+    if result is None:
+        pytest.skip("the MLX stack is not installed on this host")
+    assert set(result) == {"active_bytes", "cache_bytes", "peak_bytes"}
+    assert all(value >= 0 for value in result.values())
+
+
+def test_mlx_allocation_is_absent_without_the_stack(monkeypatch):
+    monkeypatch.setitem(system_memory.sys.modules, "mlx", None)
+    monkeypatch.setitem(system_memory.sys.modules, "mlx.core", None)
+
+    assert system_memory.mlx_allocation() is None

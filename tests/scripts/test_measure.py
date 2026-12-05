@@ -617,6 +617,9 @@ def test_a_case_that_throws_stops_its_memory_sampler_and_becomes_a_failed_row(wo
     stopped = []
 
     class Sampler:
+        def __init__(self, *args, **kwargs):
+            pass
+
         def start(self):
             pass
 
@@ -1046,3 +1049,90 @@ def test_the_campaign_records_every_engine_pin_and_the_studio_lock():
     assert "uv.lock" in pins
     assert any(name.endswith("qwen21_cuda_child.py") for name in pins), sorted(pins)
     assert all(len(digest) == 64 for digest in pins.values())
+
+
+def test_the_sampler_records_the_host_counters_and_page_deltas(monkeypatch):
+    values = [
+        {
+            "available_gib": 50.0,
+            "free_gib": 40.0,
+            "compressed_gib": 1.0,
+            "swap_used_gib": 2.0,
+            "counters": {"Swapouts": 10},
+        },
+        {
+            "available_gib": 30.0,
+            "free_gib": 20.0,
+            "compressed_gib": 3.0,
+            "swap_used_gib": 5.0,
+            "counters": {"Swapouts": 25},
+        },
+        {
+            "available_gib": 40.0,
+            "free_gib": 30.0,
+            "compressed_gib": 2.0,
+            "swap_used_gib": 4.0,
+            "counters": {"Swapouts": 20},
+        },
+    ]
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: values.pop(0) if values else None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["available_start_gib"] == 50.0
+    assert result["available_min_gib"] == 30.0
+    assert result["available_end_gib"] == 40.0
+    assert result["available_drop_gib"] == 20.0
+    assert result["compressed_max_gib"] == 3.0
+    assert result["swap_used_max_gib"] == 5.0
+    assert result["counters"] == {"Swapouts": 10}
+
+
+def test_the_stage_recorder_keeps_each_transition_once():
+    recorder = run_matrix.StageRecorder()
+    first = {"stage": "running", "phase": 1, "step": 0, "total": 4}
+
+    recorder.observe(first)
+    recorder.observe(dict(first))
+    recorder.observe({"stage": "running", "phase": 1, "step": 1, "total": 4})
+
+    stages = recorder.finish()
+    assert [(stage["stage"], stage["step"]) for stage in stages] == [("running", 0), ("running", 1)]
+
+
+def test_the_sampler_reads_the_studio_memory_and_mlx_from_the_state(monkeypatch):
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(
+        run_matrix,
+        "host_memory",
+        lambda: {"available_gib": 50.0, "free_gib": 40.0, "compressed_gib": 1.0, "swap_used_gib": 2.0, "counters": {}},
+    )
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    monkeypatch.setattr(
+        run_matrix,
+        "studio_state",
+        lambda base: {
+            "studio": {
+                "memory": {
+                    "resident": ["yue_2"],
+                    "mlx": {"active_bytes": 7, "cache_bytes": 8, "peak_bytes": 9},
+                }
+            }
+        },
+    )
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["mlx_active_max_bytes"] == 7
+    assert result["mlx_cache_max_bytes"] == 8
+    assert result["mlx_peak_max_bytes"] == 9
+    assert result["resident"] == ["yue_2"]

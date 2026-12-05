@@ -83,6 +83,7 @@ class JsonApi:
         remove_assets=None,
         resource_admission: ResourceAdmission | None = None,
         memory_status: Callable[[], dict[str, object]] | None = None,
+        mlx_status: Callable[[], dict[str, int] | None] | None = None,
         build: dict[str, object] | None = None,
         prepare: PrepareModelUseCase | None = None,
         readiness: ModelReadinessGateway | None = None,
@@ -99,6 +100,7 @@ class JsonApi:
         self._inspect_storage = inspect_storage
         self._remove_assets = remove_assets
         self._memory_status = memory_status
+        self._mlx_status = mlx_status
         self._build = build or {}
         self._prepare = prepare
         self._readiness = readiness
@@ -713,6 +715,9 @@ class JsonApi:
         document["settings"] = self.settings()
         if self._memory_status is not None:
             document["memory"] = self._memory_status()
+            mlx = self._mlx_status() if self._mlx_status is not None else None
+            if mlx is not None:
+                document["memory"]["mlx"] = mlx
         if self._voice is not None:
             document["voice"] = {
                 "active": self._voice.active_id(),
