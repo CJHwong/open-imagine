@@ -32,7 +32,24 @@ def test_the_command_runs_the_child_on_python_312_with_the_checkpoint(monkeypatc
     gateway = voice_drama_cuda_backend(Config({}))
 
     assert gateway._child._command[:5] == ["/bin/uv", "run", "--python", "3.12", "--script"]
-    assert gateway._child._command[-2:] == ["--checkpoint", DEFAULT_CHECKPOINT]
+    assert gateway._child._command[-4:] == [
+        "--checkpoint",
+        DEFAULT_CHECKPOINT,
+        "--revision",
+        "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216",
+    ]
+
+
+def test_a_configured_revision_reaches_the_child(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    gateway = voice_drama_cuda_backend(Config({"revision": "abc"}))
+    assert gateway._child._command[-2:] == ["--revision", "abc"]
+
+
+def test_a_local_checkpoint_carries_no_pin(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    gateway = voice_drama_cuda_backend(Config({"checkpoint": "/weights/drama"}))
+    assert gateway._child._command[-2:] == ["--checkpoint", "/weights/drama"]
 
 
 def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
@@ -59,3 +76,15 @@ def test_another_checkpoint_gets_no_budget_and_no_credit():
     assert PROVIDER.resident_credit_gib_for_config(custom) is None
     assert PROVIDER.resident_gib_for_config(Config({})) == 45.2
     assert PROVIDER.resident_credit_gib_for_config(Config({})) == 45.2
+
+
+def test_another_revision_gets_no_budget_no_credit_and_no_estimate():
+    revision = Config({"revision": "abc"})
+
+    assert PROVIDER.estimator is not None
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.estimator(revision)({"mode": "generate", "text": "hello"}) is None
+    assert PROVIDER.resident_gib_for_config(revision) is None
+    assert PROVIDER.resident_credit_gib_for_config(revision) is None
+    assert PROVIDER.resident_gib_for_config(Config({"revision": "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"})) == 45.2

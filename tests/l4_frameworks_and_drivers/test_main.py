@@ -1296,7 +1296,7 @@ def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp
 
     assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == ("Weights",)
     asset = storage_assets_for("qwen_image_2_1_turbo")(config)[0]
-    snapshot = tmp_path / f"models--{asset.location.replace('/', '--')}" / "snapshots" / "rev"
+    snapshot = tmp_path / f"models--{asset.location.replace('/', '--')}" / "snapshots" / asset.revision
     for pattern in asset.required:
         target = snapshot / pattern.replace("*", "model")
         target.parent.mkdir(parents=True, exist_ok=True)

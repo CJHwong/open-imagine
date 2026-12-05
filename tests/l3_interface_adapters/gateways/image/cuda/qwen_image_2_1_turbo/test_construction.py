@@ -31,7 +31,14 @@ def test_the_entry_runs_bf16(monkeypatch):
     gateway = qwen21_cuda_backend(Config({}))
 
     assert gateway._child._command[:5] == ["/bin/uv", "run", "--python", "3.12", "--script"]
-    assert gateway._child._command[-4:] == ["--model", DEFAULT_MODEL, "--quantize", "bf16"]
+    assert gateway._child._command[-6:] == [
+        "--model",
+        DEFAULT_MODEL,
+        "--quantize",
+        "bf16",
+        "--revision",
+        "fc13ba1986fcb905854dc8de2f52eee395f49b5b",
+    ]
     assert gateway.capabilities().badge == "bf16"
     assert gateway.capabilities().name == "Qwen-Image-2.1-Turbo"
     assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (34.0, 34.0)
@@ -183,3 +190,25 @@ def test_an_invalid_rewriter_width_gets_no_slot_rather_than_stopping_the_memory_
     assert PROVIDER.rewriter_credit_gib_for_config is not None
     assert PROVIDER.rewriter_resident_gib_for_config(section) is None
     assert PROVIDER.rewriter_credit_gib_for_config(section) is None
+
+
+def test_a_configured_revision_reaches_the_child(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+
+    gateway = qwen21_cuda_backend(Config({"revision": "abc"}))
+
+    assert gateway._child._command[-2:] == ["--revision", "abc"]
+
+
+def test_another_revision_or_checkpoint_gets_no_budget_no_credit_and_no_estimate():
+    payload = {"mode": "generate", "size": "512x512"}
+    assert PROVIDER.estimator is not None
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    for unmeasured in (Config({"revision": "abc", "quantize": "bf16"}), Config({"model": "me/my-pack"})):
+        assert PROVIDER.estimator(unmeasured)(payload) is None
+        assert PROVIDER.resident_gib_for_config(unmeasured) is None
+        assert PROVIDER.resident_credit_gib_for_config(unmeasured) is None
+    pinned = Config({"revision": "fc13ba1986fcb905854dc8de2f52eee395f49b5b", "quantize": "bf16"})
+    assert PROVIDER.estimator(pinned)(payload) == 44.9
+    assert PROVIDER.resident_credit_gib_for_config(pinned) == 34.0

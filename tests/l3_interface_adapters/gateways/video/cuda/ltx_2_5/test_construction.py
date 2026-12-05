@@ -32,7 +32,24 @@ def test_the_command_runs_the_child_on_312_with_the_model(monkeypatch):
     monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
     gateway = ltx25_cuda_backend(Config({}))
     assert gateway._child._command[:5] == ["/bin/uv", "run", "--python", "3.12", "--script"]
-    assert gateway._child._command[-2:] == ["--model", DEFAULT_MODEL]
+    assert gateway._child._command[-4:] == [
+        "--model",
+        DEFAULT_MODEL,
+        "--revision",
+        "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3",
+    ]
+
+
+def test_a_configured_revision_reaches_the_child(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    gateway = ltx25_cuda_backend(Config({"revision": "abc"}))
+    assert gateway._child._command[-2:] == ["--revision", "abc"]
+
+
+def test_another_model_carries_no_pin(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    gateway = ltx25_cuda_backend(Config({"model": "/weights/ltx"}))
+    assert gateway._child._command[-2:] == ["--model", "/weights/ltx"]
 
 
 def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
@@ -97,3 +114,16 @@ def test_another_checkpoint_gets_no_budget_and_no_credit():
     assert PROVIDER.resident_credit_gib_for_config(custom) is None
     assert PROVIDER.resident_gib_for_config(Config({})) == 78.6
     assert PROVIDER.resident_credit_gib_for_config(Config({})) == 78.6
+
+
+def test_another_revision_gets_no_budget_no_credit_and_no_estimate():
+    revision = Config({"revision": "abc"})
+    payload = {"mode": "generate", "width": 384, "height": 384, "num_frames": 25}
+
+    assert PROVIDER.estimator is not None
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.estimator(revision)(payload) is None
+    assert PROVIDER.resident_gib_for_config(revision) is None
+    assert PROVIDER.resident_credit_gib_for_config(revision) is None
+    assert PROVIDER.resident_gib_for_config(Config({"revision": "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"})) == 78.6

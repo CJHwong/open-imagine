@@ -34,6 +34,8 @@ visible_music_backends = ["yue_2", "yue_2_nvfp4"]
 # every answer parsed. 0 keeps bf16.
 [qwen_image_2_1_turbo]
 quantize = "bf16"
+# The child loads this snapshot of the default model; the memory figures were measured on it.
+# revision = "fc13ba1986fcb905854dc8de2f52eee395f49b5b"
 rewrite_generate_model = "Qwen/Qwen-Image-2.1-PE-T2I"
 rewrite_edit_model = "Qwen/Qwen-Image-2.1-PE-I2I"
 rewrite_quantize = 8
@@ -52,6 +54,11 @@ rewrite_quantize = 8
 
 [drama_3]
 checkpoint = "fishaudio/drama-3"
+# revision = "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"
+
+# LTX-2.5 needs no section. Its child loads this snapshot of the default model:
+# [ltx_2_5]
+# revision = "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
 
 # Two entries, because the build changes the song and the picker is the backend list. bf16
 # is the default: the song is the product, and the quantized builds rewrite it. NVFP4 is

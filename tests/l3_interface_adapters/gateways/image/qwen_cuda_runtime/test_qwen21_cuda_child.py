@@ -485,3 +485,61 @@ def test_a_caller_chosen_compile_cache_is_kept(monkeypatch, tmp_path):
     reloaded = importlib.reload(child)
 
     assert reloaded.os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(tmp_path)
+
+
+def test_local_snapshot_takes_the_pinned_snapshot_without_the_hub(monkeypatch, tmp_path):
+    hub = types.ModuleType("huggingface_hub")
+    monkeypatch.setattr(hub, "constants", SimpleNamespace(HF_HUB_CACHE=str(tmp_path)), raising=False)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    root = tmp_path / "models--Qwen--Qwen-Image-2.1-Turbo"
+    (root / "refs").mkdir(parents=True)
+    (root / "refs" / "main").write_text("newer")
+    (root / "snapshots" / "newer").mkdir(parents=True)
+    (root / "snapshots" / "fc13ba1986fcb905854dc8de2f52eee395f49b5b").mkdir(parents=True)
+
+    assert child.local_snapshot("Qwen/Qwen-Image-2.1-Turbo", "fc13ba1986fcb905854dc8de2f52eee395f49b5b") == str(
+        root / "snapshots" / "fc13ba1986fcb905854dc8de2f52eee395f49b5b"
+    )
+
+
+def test_load_downloads_at_the_pin_when_its_snapshot_is_missing(monkeypatch, tmp_path):
+    fake_torch(monkeypatch)
+    pipe = FakePipe()
+    fake_diffusers(monkeypatch, pipe)
+    hub = types.ModuleType("huggingface_hub")
+    monkeypatch.setattr(hub, "constants", SimpleNamespace(HF_HUB_CACHE=str(tmp_path)), raising=False)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    calls = []
+
+    def from_pretrained(model, **kwargs):
+        calls.append((model, kwargs.get("revision")))
+        return pipe
+
+    monkeypatch.setattr(
+        sys.modules["diffusers"], "QwenImage21Pipeline", SimpleNamespace(from_pretrained=from_pretrained)
+    )
+
+    child.load("Qwen/Qwen-Image-2.1-Turbo", "bf16", "fc13ba1986fcb905854dc8de2f52eee395f49b5b")
+
+    assert calls == [("Qwen/Qwen-Image-2.1-Turbo", "fc13ba1986fcb905854dc8de2f52eee395f49b5b")]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "revision"),
+    [
+        ([], "fc13ba1986fcb905854dc8de2f52eee395f49b5b"),
+        (["--model", "me/pack"], None),
+        (["--model", "me/pack", "--revision", "abc"], "abc"),
+    ],
+)
+def test_main_pins_only_the_released_model(monkeypatch, arguments, revision):
+    fake_torch(monkeypatch)
+    pipe = FakePipe()
+    fake_diffusers(monkeypatch, pipe)
+    loaded = []
+    monkeypatch.setattr(child, "load", lambda model, *rest: loaded.append((model, rest[-1])) or pipe)
+    monkeypatch.setattr(sys, "argv", ["child", *arguments])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    assert child.main() == 0
+    assert loaded[0][1] == revision

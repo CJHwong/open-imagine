@@ -340,6 +340,14 @@ does the same prepare for that one model, then runs.
 `uv` must be on the server's PATH, because each engine runs as a PEP 723 script child with
 its own pinned environment; YuE2 moves that environment's torch to 2.15 so `mslk` will load.
 
+Three CUDA models load a pinned snapshot, the one their memory figures were measured on:
+
+| Model | Repository | Revision |
+|---|---|---|
+| Qwen-Image-2.1-Turbo | `Qwen/Qwen-Image-2.1-Turbo` | `fc13ba1986fcb905854dc8de2f52eee395f49b5b` |
+| LTX-2.5 | `Lightricks/LTX-2.5-Diffusers` | `4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3` |
+| Drama-3 | `fishaudio/drama-3` | `78e5ab79e49aa9a25abe8799eff2c4d73a1c3216` |
+
 LTX-2.5 CUDA Edit needs the adapter for the selected effect in the Studio user's Hugging Face cache.
 Accept the terms on the effect's Hugging Face page. For example, download Day to night with:
 

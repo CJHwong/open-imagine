@@ -174,7 +174,10 @@ def test_ltx_on_cuda_declares_every_edit_adapter_and_the_upsampler_at_their_pins
 
     assets = ltx25(config({}))
 
-    assert (assets[0].location, assets[0].revision) == ("Lightricks/LTX-2.5-Diffusers", "")
+    assert (assets[0].location, assets[0].revision) == (
+        "Lightricks/LTX-2.5-Diffusers",
+        "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3",
+    )
     adapters = assets[1:-1]
     assert [(asset.label, asset.revision) for asset in adapters] == [
         (label, revision) for _, _, revision, label in EDIT_EFFECTS.values()

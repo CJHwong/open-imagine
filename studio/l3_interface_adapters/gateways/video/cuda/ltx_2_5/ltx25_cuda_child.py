@@ -97,6 +97,12 @@ def prepare_environment() -> None:
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 
+DEFAULT_MODEL = "Lightricks/LTX-2.5-Diffusers"
+# The snapshot every memory figure was measured on, read from the DGX Spark's cache on
+# 2026-12-06. The studio's storage_assets imports it.
+DEFAULT_REVISION = "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
+
+
 def say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
@@ -105,25 +111,33 @@ def answer(document: dict) -> None:
     print(json.dumps(document), flush=True)
 
 
-def local_snapshot(model: str) -> str:
+def local_snapshot(model: str, revision: str | None = None) -> str:
     """The cached directory of a model id, so the pipeline does not ask the Hub.
 
     Asking the Hub costs about 13 s per start on this machine even when every file is
     cached: the empty pipeline took 14.1 s to build from the id. The directory is found
     in the cache rather than through `snapshot_download(local_files_only=True)`, which
-    refuses a partial cache, and diffusers only fetches the files it needs.
+    refuses a partial cache, and diffusers only fetches the files it needs. A pinned
+    revision names its own snapshot; without one, the cache's main ref does.
     """
     from pathlib import Path
 
     from huggingface_hub import constants
 
     root = Path(constants.HF_HUB_CACHE) / f"models--{model.replace('/', '--')}"
-    reference = root / "refs" / "main"
-    if reference.is_file():
-        candidate = root / "snapshots" / reference.read_text().strip()
-        if candidate.is_dir():
-            return str(candidate)
-    return model
+    if not revision:
+        reference = root / "refs" / "main"
+        if not reference.is_file():
+            return model
+        revision = reference.read_text().strip()
+    candidate = root / "snapshots" / revision
+    return str(candidate) if candidate.is_dir() else model
+
+
+def resolved_revision(model: str, revision: str | None) -> str | None:
+    """The given revision, else the pin for the released repository. Another repository
+    has no pin."""
+    return revision or (DEFAULT_REVISION if model == DEFAULT_MODEL else None)
 
 
 def move_by_way_of_memory(module, device: str = "cuda") -> None:
@@ -157,12 +171,13 @@ def install_adapter(editor, weight, name: str) -> None:
     editor.load_lora_weights(load(weight.read_bytes()), adapter_name=name)
 
 
-def load(model: str):
+def load(model: str, revision: str | None = None):
     import torch
     from diffusers import LTX2DFRPipeline
 
     started = time.time()
-    pipe = LTX2DFRPipeline.from_pretrained(local_snapshot(model), torch_dtype=torch.bfloat16)
+    pinned = {"revision": revision} if revision else {}
+    pipe = LTX2DFRPipeline.from_pretrained(local_snapshot(model, revision), torch_dtype=torch.bfloat16, **pinned)
     for component in pipe.components.values():
         if hasattr(component, "parameters"):
             move_by_way_of_memory(component, "cuda")
@@ -553,7 +568,8 @@ def run(pipe, job: dict) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="Lightricks/LTX-2.5-Diffusers")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--revision", default=None)
     parser.add_argument("--fetch-edit", action="store_true", help="Download the Edit weights, then exit.")
     arguments = parser.parse_args()
     prepare_environment()
@@ -565,7 +581,7 @@ def main() -> int:
     if not torch.cuda.is_available():
         say("CUDA is not available in this environment")
         return 2
-    pipe = load(arguments.model)
+    pipe = load(arguments.model, resolved_revision(arguments.model, arguments.revision))
     say("ready")
     for line in sys.stdin:
         line = line.strip()
