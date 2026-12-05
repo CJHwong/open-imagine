@@ -30,7 +30,7 @@ class Config:
 def test_the_provider_names_the_cuda_engine_and_the_music_kind():
     assert PROVIDER.engine == "cuda" and PROVIDER.kind == "music"
     assert PROVIDER.backend_id == "yue_2"
-    assert PROVIDER.resident_gib == 13.8
+    assert PROVIDER.resident_gib == 14.8
 
 
 def test_the_second_entry_runs_the_packed_build(monkeypatch):
@@ -39,7 +39,7 @@ def test_the_second_entry_runs_the_packed_build(monkeypatch):
     gateway = backend_factory("yue_2_nvfp4")(Config({}))
 
     assert NVFP4_PROVIDER.backend_id == "yue_2_nvfp4"
-    assert NVFP4_PROVIDER.engine == "cuda" and NVFP4_PROVIDER.resident_gib == 7.0
+    assert NVFP4_PROVIDER.engine == "cuda" and NVFP4_PROVIDER.resident_gib == 10.3
     assert gateway._child._command[-6:-2] == ["--model", DEFAULT_MODEL, "--quantize", "nvfp4"]
     assert gateway.capabilities().backend_id == "yue_2_nvfp4"
     assert gateway.capabilities().name == "YuE2 NVFP4"

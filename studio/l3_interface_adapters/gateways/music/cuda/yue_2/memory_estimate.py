@@ -11,6 +11,13 @@ measured total. A longer lyric, score or token budget adds its own small term.
 From 2026-12-05 the child keeps the audio decoder on the device after the first song on a
 machine that shares memory, which adds about 1 GiB to each build's idle footprint and to the
 warm peak. The two constants carry that; the measured warm songs fell by about 2 s each.
+
+On 2026-12-05 an NVFP4 sequence measured the child's own counters. The generator held 2.73 GiB
+allocated after load. The first transcription took it to 5.25 allocated, of which 2.52 is the
+transcriber. A cached cover then held 5.50 allocated and 5.76 reserved, so 0.26 GiB was
+retained blocks. The transcriber stays for the child's life, and the post-transcription idle is
+10.3 GiB on nvfp4 and 14.8 on bf16. The provider footprints carry those. The 13.0 and 23.0
+peaks remain the measured worst-case admission bounds; this sequence stayed under both.
 """
 
 from collections.abc import Mapping
