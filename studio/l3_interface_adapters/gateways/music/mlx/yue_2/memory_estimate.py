@@ -1,6 +1,11 @@
 """Calibrated memory estimate for yue2. No engine is loaded."""
 
+import base64
+import binascii
+import io
 from collections.abc import Mapping
+
+import soundfile
 
 GIB = 1024**3
 
@@ -19,15 +24,33 @@ GIB = 1024**3
 # floor is the 9.7 GB of weight files, which a cold run must load.
 YUE2_WEIGHT_FLOOR_GIB = 10.0
 # The worker releases the generator before a transcription, so a transcribe peak is the
-# transcriber alone. The highest measured transcription is a 4.69 GiB footprint on a 15-second
-# reference; the 2026-12-05 RSS peaks were 3.83 and 3.87 GiB. 4.8 rounds the largest up. The
-# 16 GiB limit was the older worker's.
+# transcriber alone. The 2026-12-05 matrix measured 4.5, 24.5, 60 and 115-second references
+# across full, melody-full and melody-vocal. The highest system-headroom drop was 4.74 GiB on
+# the first case, the load included; the child's MLX peak was 4.14 GiB and the process-tree
+# RSS peak 5.63 GiB. 4.8 stays above the system drop for every case, and the peak did not grow
+# with the reference length in that range. A longer reference has no estimate. The RSS is not
+# the admission figure. The 16 GiB limit was the older worker's.
 YUE2_TRANSCRIPTION_LIMIT_GIB = 4.8
+MEASURED_TRANSCRIPTION_REFERENCE_SECONDS = 115.0
+
+
+def _transcription_reference_seconds(raw: object) -> float | None:
+    """The reference duration, from the base64 WAV the music API carries."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        data = base64.b64decode(raw.split(",")[-1], validate=True)
+        return soundfile.info(io.BytesIO(data)).duration
+    except (ValueError, binascii.Error, RuntimeError, soundfile.LibsndfileError):
+        return None
 
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "generate")
     if mode == "transcribe":
+        reference = _transcription_reference_seconds(payload.get("reference_audio"))
+        if reference is None or reference > MEASURED_TRANSCRIPTION_REFERENCE_SECONDS:
+            return None
         return YUE2_TRANSCRIPTION_LIMIT_GIB
     if mode not in ("generate", "plan", "cover"):
         return None

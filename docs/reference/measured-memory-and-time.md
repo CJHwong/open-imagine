@@ -449,6 +449,34 @@ The worker releases the generator before a transcription. The child fell from 7.
 
 The MLX budget is 10.0 GiB, the weight floor, and it stays above the largest measured peak of 8.70 GiB. The estimate charges 4.8 GiB for a transcription, 0.1 GiB above the highest measured transcription footprint of 4.69 GiB (a 15-second reference). The RSS peaks in this run were 3.82 and 3.89 GiB. Admission grants no credit for a resident MLX YuE2 worker. RSS includes mapped weight files, so the idle figure is not a guaranteed reclaimable amount. The CUDA child keeps its transcriber for its life; the MLX worker releases it, so the two platforms do not share a footprint.
 
+##### Transcription matrix, 2026-12-05
+
+The isolated studio on port 18765 served `yue_2` at build `797b0f7`. The references were synthetic
+speech at 4.5, 24.5, 60 and 115 seconds. Each reference ran the three transcription tasks, and
+every pair was a cache miss. The first case includes the load. The system drop is `available`
+before the case less its lowest sample; the child MLX peak is `mx.get_peak_memory` in the
+transcriber child; the RSS peak is the studio process tree.
+
+| Reference (s) | Task | System drop (GiB) | Child MLX peak (GiB) | Peak RSS (GiB) | Time (s) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 4.5 | full | 4.74 | 4.14 | 5.40 | 9.1 |
+| 4.5 | melody-full | 3.37 | 4.14 | 5.45 | 5.2 |
+| 4.5 | melody-vocal | 3.23 | 4.14 | 5.28 | 5.1 |
+| 24.5 | full | 3.13 | 4.14 | 4.97 | 5.1 |
+| 24.5 | melody-full | 3.17 | 4.14 | 4.59 | 5.1 |
+| 24.5 | melody-vocal | 3.26 | 4.14 | 4.97 | 5.1 |
+| 60 | full | 3.49 | 4.14 | 4.10 | 5.2 |
+| 60 | melody-full | 3.30 | 4.14 | 4.14 | 5.1 |
+| 60 | melody-vocal | 3.30 | 4.14 | 3.76 | 5.2 |
+| 115 | full | 3.85 | 4.14 | 3.74 | 6.3 |
+| 115 | melody-full | 3.87 | 4.14 | 3.76 | 6.2 |
+| 115 | melody-vocal | 3.79 | 4.14 | 5.63 | 6.2 |
+
+The 4.8 GiB transcription estimate stays above the highest system drop, 4.74 GiB on the first
+case with the load. The child's MLX peak did not grow with the reference length in this range.
+The estimate now returns no bound above 115 seconds, the longest measured reference. The RSS
+peak is not the admission figure.
+
 ### Mandarin
 
 | Request | Time (s) | Audio | Result | Source |
