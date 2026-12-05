@@ -95,7 +95,11 @@ def qwen21_cuda_backend(config: ModelConfigurationGateway, **_):
 
 
 def memory_estimator(config):
-    return partial(estimate_peak_gib, quantize=config.backend("qwen_image_2_1_turbo").get("quantize", "bf16"))
+    """The measured peaks are for the released checkpoint. Another one has no calibration,
+    so it answers None rather than inheriting this one's figures."""
+    if _model(config) != DEFAULT_MODEL:
+        return lambda payload: None
+    return partial(estimate_peak_gib, quantize=_quantize(config))
 
 
 def _model(config: ModelConfigurationGateway) -> str:

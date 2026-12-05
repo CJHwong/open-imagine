@@ -45,7 +45,9 @@ def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
 def test_the_provider_declares_the_memory_estimator():
     estimator = PROVIDER.estimator
     assert estimator is not None
-    assert estimator(Config({}))({"mode": "generate", "text": "hello"}) == 51.0
+    payload = {"mode": "generate", "text": "hello"}
+    assert estimator(Config({}))(payload) == 51.0
+    assert estimator(Config({"checkpoint": "me/drama-3"}))(payload) is None
 
 
 def test_another_checkpoint_gets_no_budget_and_no_credit():
