@@ -24,14 +24,14 @@ Mac with a discrete GPU.
 - MLX evaluates lazily. The peak arrives during evaluation, not at load. Sample the process tree
   for the whole request.
 - Swap lets a request finish on a machine with no free pages. A finished request does not prove
-  that it fit. The 2026-12-05 YuE2 run finished with 21.0 GiB in swap.
+  that it fit. The 2026-12-05 YuE2 run finished with 6.8 GiB in swap.
 
 ## Headroom on macOS
 
 Admission needs the memory a large allocation can take now. The `memory_pressure -Q`
 "System-wide memory free percentage" is not that number. It counts file-backed pages as free.
-On 2026-12-05 it read 90 percent before and after a run whose driver sum of free and
-speculative pages fell to 2.56 GiB while swap held 21.0 GiB.
+On 2026-12-05 it read 90 percent before and 91 after the run, while free pages fell to
+1.77 GiB and swap held 6.8 GiB.
 
 The studio reads `vm_stat` and counts `Pages free` and `Pages inactive` at the page size
 `vm_stat` reports. `Pages free` already includes speculative pages, and purgeable pages sit on
@@ -76,17 +76,17 @@ call; never make a warm path cold.
 
 ## Lifecycle evidence: YuE2, 2026-12-05
 
-The MLX YuE2 worker shows the pattern on this platform. The first generate took 45.11 s and the
-process tree peaked at 7.70 GiB RSS. Plan then dropped the child to 3.49 GiB: the generator was
-released. A first transcription peaked at 3.83 GiB, and the child idled at 1.24 GiB because the
-transcriber releases its model after the call. A repeat on the same worker took 0.53 s. A release
+The MLX YuE2 worker shows the pattern on this platform. The first generate took 43.10 s and the
+process tree peaked at 7.77 GiB RSS. Plan then dropped the child to 3.48 GiB: the generator was
+released. A first transcription peaked at 3.82 GiB, and the child idled at 1.23 GiB because the
+transcriber releases its model after the call. A repeat on the same worker took 0.51 s. A release
 returned the resident list to empty and left no child. Covers then peaked at 8.59 to 8.70 GiB. A
 cancel returned 204, and the child exited.
 
 The table is in [measured memory and time](measured-memory-and-time.md#mlx-lifecycle-2026-12-05).
 The MLX YuE2 budget is the 10.0 GiB weight floor, and the credit is `0.0`. The transcription
 estimate is 4.8 GiB, rounded up from the 4.69 GiB highest measured transcription footprint (a
-15-second reference); the 10-second RSS peaks were 3.83 and 3.87 GiB. The CUDA child keeps its
+15-second reference); the RSS peaks in that run were 3.82 and 3.89 GiB. The CUDA child keeps its
 transcriber for its life and the MLX worker does not, so the two platforms do not share a
 footprint.
 
@@ -129,9 +129,9 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | `ltx_2_3` | video | no | yes, table | no change | No estimate, runs unchecked; previews had dark last frames |
 | `ltx_2_5` | video | yes | yes, table | no change | |
 | `minimax_h3` | video | yes | yes, table | no change | |
-| `minimax_h3_flash` | video | yes | no reference table row | no change | Unverified in the current tables |
-| `auk_flash` | voice | yes | yes, table | no change | Edit, calls above 25 s, and references above 105 s have no estimate |
-| `auk_base` | voice | no | no | no change | No Mac measurement; runs unchecked |
+| `minimax_h3_flash` | video | yes | yes, 2026-12-05 row | no change | |
+| `auk_flash` | voice | yes | yes, table | Edit and 120 s references | A single call above 25 s is refused by the adapter |
+| `auk_base` | voice | yes | yes, 2026-12-05 | Estimator added | |
 | `drama_3` | voice | yes | yes, table | Credit `0.0` | 800-word requests and the seed 11 case reach `max_tokens` |
 | `yue_2` | music | yes | yes, lifecycle table | Credit `0.0`; transcription estimate 16.0 to 4.8 | |
 
@@ -148,3 +148,5 @@ campaign tested every option on it.
   percentage.
 - The MLX YuE2 transcription estimate is 4.8 GiB, from the 4.69 GiB highest measured
   transcription footprint.
+- The AuK estimator covers Edit and references to 120 seconds, and AuK Base shares it.
+- H3 Flash has a measured row at 1024 × 576 × 175, which the 35.6 GiB estimate covers.
