@@ -221,6 +221,40 @@ FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 L
 | generate, size 512 × 512, reported steps 8 | 26.03 | 31.01 | 5.2 | Decoded | 1 |
 | generate, size 768 × 768, reported steps 8 | 33.49 | 40.01 | 12.2 | Decoded | 1 |
 
+##### Qwen Turbo at the headroom drop, 2026-12-06
+
+`quantize = 8` quantizes the bf16 card as it loads; the bf16 rows are marked. Office M5 Pro, 64 GiB, main 40af6a05, a fresh
+studio per case, the memory check off. The drop is the fall in `vm_stat` free plus inactive pages,
+the figure admission reads. Two runs per case.
+
+| Request | Drop (GiB) | Lowest headroom (GiB) | Time (s) | Estimate (GiB) |
+| --- | --- | --- | --- | --- |
+| generate 512 | 21.81, 24.17 | 21.5 | 10.3 | 25.9 |
+| generate 768 | 29.84, 32.40 | 13.4 | 16.3 | 36.5 |
+| generate 960 x 640 | 34.46, 34.62, 34.84 (check on) | 11.7 | 17.0 | 36.5 |
+| bf16 generate 512 | 29.60, 29.63 | 18.3 | 9.8 | 31.2 (was 31.0) |
+| bf16 generate 768 | 37.06, 37.55 | 10.2 | 15.3 | 41.7 |
+| bf16 generate 960 x 640 | 38.83, 40.11 | 8.5 | 16.8 | 41.7 |
+| generate 1024 | 37.26, 45.50 | 5.5 | 28.0 | 52.0 (bf16) |
+| generate 1328 | 47.37, 48.55 | 1.6 | 50.6 | 52.0 (bf16) |
+| edit 512, 1 reference | 36.58, 36.15 | 16.0 | 12.3 | 38.3 |
+| edit 512, 3 references | 40.21, 39.60 | 12.2 | 15.5 | 41.94 |
+| edit 512, 6 references | 43.24, 43.79 | 7.1 | 20.3 | 47.4 |
+| edit 768, 1 reference | 47.15, 46.81 | 3.8 | 22.4 | 51.72 (bf16) |
+| edit 1024, 1 reference | 48.63, 49.25 | 1.8 | 41.1 | 52.02 (bf16) |
+| edit 1024, 3 references | 50.72, 50.64 | 2.0 | 62.9 | 55.86 (bf16) |
+| edit 1024, 6 references | 50.56, 51.05 | 2.1 | 98.0 | 61.62 (bf16) |
+| edit match, one 2048 x 1536 reference | 50.86, 49.92 | 2.4 | 75.6 | 56.0 (bf16) |
+
+From 1024 generate and 768 edit the run filled the machine and memory was compressed, so those
+drops read low. Those requests keep the bf16 bound, and so does a 512 edit with more than six
+references or a mask. A generate above the 0.6 MP tier, whose largest size is 960 x 640, takes
+the bf16 large step, 52.0 GiB. The bf16 generate used to take 31.0 GiB up to 1 MP; its 768 and
+960 x 640 rows read up to 40.11, so the 0.6 MP tier now takes 41.7 and the sizes above it 52.0.
+The 512 step rises to 31.2 GiB, so it stays more than 1.5 GiB above its 29.63 row.
+A LoRA or another quantization still has no estimate. At 512 the 8-bit images matched bf16 by eye: PSNR 44.75 dB for generate and 42.57 dB
+for an edit.
+
 #### Krea 2 Turbo (`krea_2`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |

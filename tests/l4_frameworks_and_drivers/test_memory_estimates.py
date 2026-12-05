@@ -34,7 +34,7 @@ def test_supported_default_workflows_keep_their_declared_bounds():
         64,
     )
 
-    assert image == pytest.approx(31.0, abs=0.1)
+    assert image == pytest.approx(31.2, abs=0.1)
     assert video == 25.0
 
 
@@ -48,7 +48,8 @@ def test_batch_estimate_uses_the_largest_item_and_output_reserve():
         64,
     )
 
-    assert result == pytest.approx(31.125, abs=0.01)
+    # 768 x 768 takes 41.7 GiB and 512 x 512 31.2, so the larger item decides.
+    assert result == pytest.approx(41.825, abs=0.01)
 
 
 def test_disabled_policy_allows_a_batch_that_exceeds_known_memory_limits():
