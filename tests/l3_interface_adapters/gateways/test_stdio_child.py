@@ -446,9 +446,8 @@ def test_the_stderr_reader_keeps_draining_and_keeps_the_first_callback_error():
     class CountingChild(StdioChild):
         kills = 0
 
-        def _kill(self, generation: int | None = None) -> bool:
+        def _kill(self, generation: int | None = None) -> None:
             self.kills += 1
-            return True
 
     runner = CountingChild([sys.executable, "-c", "pass"])
     reported = []
@@ -668,7 +667,7 @@ def test_a_release_ends_only_once_the_engine_group_is_gone(monkeypatch):
     runner.request({"echo": "one"}, lambda *_: None, never)
     killed_at = tear_down_slowly(monkeypatch, 0.6)
 
-    assert runner.stop() is True
+    runner.stop()
 
     assert time.monotonic() - killed_at[0] >= 0.6
 
@@ -684,7 +683,7 @@ def test_a_group_that_outlives_the_bound_is_named_and_not_called_free(monkeypatc
     monkeypatch.setattr(os, "killpg", lambda group, sig: None if sig == signal.SIGKILL else real(group, sig))
     try:
         began = time.monotonic()
-        assert runner.stop() is False
+        runner.stop()
         assert time.monotonic() - began < 6
         said = capsys.readouterr().err
         assert f"group {pgid}" in said
@@ -698,7 +697,8 @@ def test_a_group_we_may_not_signal_is_waited_for_as_present(monkeypatch, capsys)
     monkeypatch.setattr(stdio_child, "GROUP_EXIT_BOUND", 0.1)
     monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError("not mine to signal")))
 
-    assert stdio_child._await_group_exit(424242) is False
+    stdio_child._await_group_exit(424242)
+
     assert "group 424242" in capsys.readouterr().err
 
 

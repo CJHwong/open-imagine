@@ -46,7 +46,8 @@ Returning at the wrapper's exit let the next request measure the free memory whi
 old engine still held it: a 1024 image that fits was refused at 49.2 GiB free after a
 cancel, and at 39.9 GiB right after a workspace switch released LTX. GROUP_EXIT_BOUND
 is about eight times the slowest exit measured. A group still there at the bound is
-named on stderr, and the kill reports that its memory is not free.
+named on stderr with a note that its memory is not free; admission measures the free
+memory itself, so nothing counts that memory as returned.
 """
 
 import contextlib
@@ -194,13 +195,12 @@ class StdioChild:
             self.stop()
             raise EngineExited("the engine stopped while loading" + self._last_words(), exit_code)
 
-    def stop(self) -> bool:
-        """Kill the child. True once its whole group is gone, so its memory is free."""
+    def stop(self) -> None:
+        """Kill the child and wait, up to GROUP_EXIT_BOUND, for its memory to come back."""
         if self._proc is None:
-            return True
-        gone = self._kill()
+            return
+        self._kill()
         self._proc = None
-        return gone
 
     def request(
         self,
@@ -398,21 +398,19 @@ class StdioChild:
                 return
             answered.wait(min(0.4, remaining))
 
-    def _kill(self, generation: int | None = None) -> bool:
+    def _kill(self, generation: int | None = None) -> None:
         """Kill the child and anything it started, by the group id taken at spawn.
 
         A watcher can outlive the job that started it by up to a second. A kill that
         names an older generation is a no-op, so it can neither signal the engine that
         replaced its child nor remove that engine's scratch folder.
-
-        True once the group is gone. False when the group outlived GROUP_EXIT_BOUND.
         """
         with self._lifecycle:
             if generation is not None and generation != self._generation:
-                return True  # its own engine was already killed, by the kill that replaced it
+                return
             proc, pgid, scratch = self._proc, self._pgid, self._scratch
         if proc is None or pgid is None:
-            return True
+            return
         try:
             try:
                 os.killpg(pgid, signal.SIGKILL)
@@ -422,7 +420,7 @@ class StdioChild:
             # of its own, and its scratch folder has to go whether or not it is reaped.
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=5)
-            return _await_group_exit(pgid)
+            _await_group_exit(pgid)
         finally:
             PREPARE_PROCESSES.leave(pgid)
             self._remove_scratch(scratch)
@@ -442,14 +440,14 @@ class StdioChild:
             self._scratch = None
 
 
-def _await_group_exit(pgid: int) -> bool:
+def _await_group_exit(pgid: int) -> None:
     """Wait for every process of the group to leave, up to GROUP_EXIT_BOUND."""
     deadline = time.monotonic() + GROUP_EXIT_BOUND
     while True:
         try:
             os.killpg(pgid, 0)
         except ProcessLookupError:
-            return True
+            return
         except OSError:
             pass  # it is there, we just may not signal it
         if time.monotonic() >= deadline:
@@ -459,7 +457,7 @@ def _await_group_exit(pgid: int) -> bool:
                 file=sys.stderr,
                 flush=True,
             )
-            return False
+            return
         time.sleep(GROUP_EXIT_POLL)
 
 
