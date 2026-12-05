@@ -18,7 +18,11 @@ GIB = 1024**3
 # The drop is small because the server already held the weights. The 10 GiB
 # floor is the 9.7 GB of weight files, which a cold run must load.
 YUE2_WEIGHT_FLOOR_GIB = 10.0
-YUE2_TRANSCRIPTION_LIMIT_GIB = 16.0
+# The worker releases the generator before a transcription, so a transcribe peak is the
+# transcriber alone. The highest measured transcription is a 4.69 GiB footprint on a 15-second
+# reference; the 2026-12-05 RSS peaks were 3.83 and 3.87 GiB. 4.8 rounds the largest up. The
+# 16 GiB limit was the older worker's.
+YUE2_TRANSCRIPTION_LIMIT_GIB = 4.8
 
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:

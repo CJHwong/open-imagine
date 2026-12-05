@@ -113,7 +113,7 @@ def build_memory_estimates(config):
             total_memory_gib=SPARK_TOTAL_MEMORY_GIB,
             tolerance_gib=0.5,
         )
-    return CatalogMemoryEstimateGateway(_estimator_map(config))
+    return CatalogMemoryEstimateGateway(_estimator_map(config), machine="Apple M5 Pro")
 
 
 def provider_for(kind, name):

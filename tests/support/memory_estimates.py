@@ -36,6 +36,7 @@ def admission_for(headroom, qwen_turbo_quantize=None, resident_gib=None, *, enab
 @pytest.fixture(autouse=True)
 def calibrated_mac_estimate_platform(monkeypatch):
     monkeypatch.setattr(memory_catalog.sys, "platform", "darwin")
+    monkeypatch.setattr(memory_catalog, "_machine_name", lambda: "Apple M5 Pro")
 
 
 def encoded_png(width, height):

@@ -10,6 +10,66 @@ from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway imp
 from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import CatalogMemoryEstimateGateway
 
 
+def test_the_machine_probe_reads_the_soc_and_falls_back_empty(monkeypatch):
+    from types import SimpleNamespace
+
+    from studio.l3_interface_adapters.gateways.memory import catalog_memory_estimate_gateway as memory_catalog
+
+    monkeypatch.setattr(
+        memory_catalog.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="Apple M5 Pro\n")
+    )
+    assert memory_catalog._machine_name() == "Apple M5 Pro"
+
+    def missing(*args, **kwargs):
+        raise OSError("no sysctl")
+
+    monkeypatch.setattr(memory_catalog.subprocess, "run", missing)
+    assert memory_catalog._machine_name() == ""
+
+
+def test_the_machine_probe_uses_the_resolved_path_then_the_system_fallback(monkeypatch):
+    from types import SimpleNamespace
+
+    from studio.l3_interface_adapters.gateways.memory import catalog_memory_estimate_gateway as memory_catalog
+
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(stdout="Apple M5 Pro\n")
+
+    monkeypatch.setattr(memory_catalog.subprocess, "run", run)
+    monkeypatch.setattr(memory_catalog.shutil, "which", lambda name: "/opt/homebrew/bin/sysctl")
+    assert memory_catalog._machine_name() == "Apple M5 Pro"
+    assert commands[-1] == ["/opt/homebrew/bin/sysctl", "-n", "machdep.cpu.brand_string"]
+
+    monkeypatch.setattr(memory_catalog.shutil, "which", lambda name: None)
+    assert memory_catalog._machine_name() == "Apple M5 Pro"
+    assert commands[-1] == ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]
+
+
+def test_the_host_probe_runs_once_when_the_catalog_is_built(monkeypatch):
+    from studio.l3_interface_adapters.gateways.memory import catalog_memory_estimate_gateway as memory_catalog
+
+    monkeypatch.setattr(memory_catalog.sys, "platform", "darwin")
+    calls = []
+
+    def probe():
+        calls.append(1)
+        return "Apple M5 Pro"
+
+    catalog = CatalogMemoryEstimateGateway(
+        {("image", "new_model"): lambda payload: 12.0},
+        machine="Apple M5 Pro",
+        machine_name=probe,
+    )
+    assert calls == [1]
+
+    assert catalog.estimate({"kind": "image", "backend": "new_model", "mode": "generate"}, 64) == 12.0
+    assert catalog.estimate({"kind": "image", "backend": "new_model", "mode": "generate"}, 64) == 12.0
+    assert calls == [1]
+
+
 def test_custom_estimator_is_selected_without_importing_a_model(monkeypatch):
     monkeypatch.setattr(
         "studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway.sys.platform", "darwin"

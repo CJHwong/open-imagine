@@ -18,18 +18,23 @@ class Config:
 
 def test_the_provider_names_the_cuda_engine_and_the_voice_kind():
     assert (PROVIDER.engine, PROVIDER.kind, PROVIDER.backend_id) == ("cuda", "voice", "auk_base")
-    assert callable(PROVIDER.resident_gib)
+    assert callable(PROVIDER.resident_gib) and callable(PROVIDER.resident_credit_gib)
 
 
-@pytest.mark.parametrize(("integrated", "footprint", "peak"), [(True, 15.6, 20.5), (False, 29.4, 30.1)])
-def test_the_footprint_and_the_estimator_follow_the_device(monkeypatch, integrated, footprint, peak):
+@pytest.mark.parametrize(
+    ("integrated", "footprint", "credit", "peak"),
+    [(True, 15.6, 15.3, 20.5), (False, 29.4, 0.0, 30.1)],
+)
+def test_the_footprint_and_the_estimator_follow_the_device(monkeypatch, integrated, footprint, credit, peak):
     monkeypatch.setattr(construction, "integrated_memory", lambda: integrated)
     declared = PROVIDER.resident_gib
+    counted = PROVIDER.resident_credit_gib
     estimator = PROVIDER.estimator
-    assert callable(declared)
+    assert callable(declared) and callable(counted)
     assert estimator is not None
 
     assert declared() == footprint
+    assert counted() == credit
     assert estimator(Config())({"mode": "design", "seconds": 4}) == peak
 
 

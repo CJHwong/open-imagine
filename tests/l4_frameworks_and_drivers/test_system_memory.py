@@ -42,33 +42,46 @@ def test_linux_reports_an_unreadable_memory_probe(monkeypatch):
         system_memory.memory_headroom()
 
 
-def test_macos_memory_headroom_reads_total_and_free_percentage(monkeypatch):
-    monkeypatch.setattr(system_memory.sys, "platform", "darwin")
-    monkeypatch.setattr(
-        system_memory.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(
-            stdout=f"The system has {TOTAL} bytes\nSystem-wide memory free percentage: 92%\n"
-        ),
-    )
+VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free: 1000.
+Pages active: 3000.
+Pages inactive: 2000.
+Pages speculative: 100.
+Pages throttled: 0.
+Pages wired down: 500.
+Pages purgeable: 50.
+"""
 
-    assert system_memory.memory_headroom() == (TOTAL, TOTAL * 92 // 100)
+
+def macos_run(stats: str = VM_STAT, *, memsize: str | None = None):
+    def run(command, **kwargs):
+        if command == ["sysctl", "-n", "hw.memsize"]:
+            return SimpleNamespace(stdout=f"{TOTAL}\n" if memsize is None else memsize)
+        if command == ["vm_stat"]:
+            return SimpleNamespace(stdout=stats)
+        raise AssertionError(command)
+
+    return run
+
+
+def test_macos_memory_headroom_counts_the_pages_a_large_allocation_can_take(monkeypatch):
+    monkeypatch.setattr(system_memory.sys, "platform", "darwin")
+    monkeypatch.setattr(system_memory.subprocess, "run", macos_run())
+
+    assert system_memory.memory_headroom() == (TOTAL, (1000 + 2000) * 16384)
 
 
 @pytest.mark.parametrize(
-    "report",
+    ("stats", "memsize"),
     (
-        "System-wide memory free percentage: 92%\n",
-        f"The system has {TOTAL} bytes\n",
+        ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\n", None),
+        ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages active: 1.\n", None),
+        (VM_STAT, "not a number\n"),
     ),
 )
-def test_macos_memory_headroom_rejects_incomplete_reports(monkeypatch, report):
+def test_macos_memory_headroom_rejects_incomplete_reports(monkeypatch, stats, memsize):
     monkeypatch.setattr(system_memory.sys, "platform", "darwin")
-    monkeypatch.setattr(
-        system_memory.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(stdout=report),
-    )
+    monkeypatch.setattr(system_memory.subprocess, "run", macos_run(stats, memsize=memsize))
 
     with pytest.raises(StudioError, match="no system memory estimate"):
         system_memory.memory_headroom()
@@ -76,13 +89,13 @@ def test_macos_memory_headroom_rejects_incomplete_reports(monkeypatch, report):
 
 @pytest.mark.parametrize(
     "failure",
-    (OSError("missing command"), subprocess.TimeoutExpired("memory_pressure", 5)),
+    (OSError("missing command"), subprocess.TimeoutExpired("vm_stat", 5)),
 )
 def test_macos_memory_headroom_reports_command_failures(monkeypatch, failure):
     monkeypatch.setattr(system_memory.sys, "platform", "darwin")
     monkeypatch.setattr(system_memory.subprocess, "run", lambda *args, **kwargs: (_ for _ in ()).throw(failure))
 
-    with pytest.raises(StudioError, match="could not read macOS memory pressure"):
+    with pytest.raises(StudioError, match="could not read macOS memory headroom"):
         system_memory.memory_headroom()
 
 

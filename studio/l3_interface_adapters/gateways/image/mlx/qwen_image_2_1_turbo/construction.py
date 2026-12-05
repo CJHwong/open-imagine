@@ -75,4 +75,7 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="Qwen Turbo",
     resident_gib=QWEN_TURBO_WEIGHTS_GIB,
+    # The weight-file floor is not a measured resident upper, and the worker's
+    # retained memory is unmeasured. It grants no admission credit.
+    resident_credit_gib=0.0,
 )

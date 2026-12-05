@@ -34,7 +34,7 @@ def test_the_entry_runs_bf16(monkeypatch):
     assert gateway._child._command[-4:] == ["--model", DEFAULT_MODEL, "--quantize", "bf16"]
     assert gateway.capabilities().badge == "bf16"
     assert gateway.capabilities().name == "Qwen-Image-2.1-Turbo"
-    assert PROVIDER.resident_gib == 34.0
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (34.0, 34.0)
     assert (PROVIDER.rewriter_resident_gib, PROVIDER.rewriter_credit_gib) == (22.5, 21.1)
 
 

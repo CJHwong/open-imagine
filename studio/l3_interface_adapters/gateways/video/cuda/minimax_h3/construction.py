@@ -73,6 +73,7 @@ PROVIDER = ModelProvider(
     # A studio idle with both transformers loaded had 62.3 GiB less free memory than before its
     # first clip, on the DGX Spark on 2026-11-28. The weights alone are 56.3 GiB.
     resident_gib=62.3,
+    resident_credit_gib=62.3,
     environments=environments,
 )
 
@@ -94,5 +95,6 @@ FLASH_PROVIDER = ModelProvider(
     storage_assets=flash_storage_assets,
     storage_name="HyperFlow H3 Flash",
     resident_gib=FLASH_RESIDENT_GIB,
+    resident_credit_gib=FLASH_RESIDENT_GIB,
     environments=environments,
 )

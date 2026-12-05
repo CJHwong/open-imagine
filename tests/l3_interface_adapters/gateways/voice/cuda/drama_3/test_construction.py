@@ -23,6 +23,7 @@ class Config:
 def test_the_provider_names_the_cuda_engine_and_the_voice_kind():
     assert PROVIDER.engine == "cuda" and PROVIDER.kind == "voice"
     assert PROVIDER.backend_id == "drama_3"
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (45.2, 45.2)
 
 
 def test_the_command_runs_the_child_on_python_312_with_the_checkpoint(monkeypatch):

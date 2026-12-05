@@ -435,7 +435,7 @@ def test_a_boundary_assembly_keeps_two_models_that_fit_and_frees_the_oldest_firs
     studio.shutdown()
 
 
-def test_a_static_credit_and_a_configured_footprint_both_supply_the_credit(monkeypatch):
+def test_a_static_credit_supplies_the_credit_and_a_footprint_alone_does_not(monkeypatch):
     providers = (
         SimpleNamespace(
             backend_id="static",
@@ -460,7 +460,7 @@ def test_a_static_credit_and_a_configured_footprint_both_supply_the_credit(monke
     config = cast(Config, object())
 
     assert main_module.resident_memory(config) == {"static": 10.0, "configured": 9.0}
-    assert main_module.resident_credits(config) == {"static": 7.0, "configured": 9.0}
+    assert main_module.resident_credits(config) == {"static": 7.0}
 
 
 def test_a_boundary_assembly_credits_the_lower_bound_and_budgets_the_footprint():
@@ -518,10 +518,7 @@ def test_the_rewriter_credit_is_the_idle_not_the_load(monkeypatch):
         "qwen_image_2_1_turbo": 34.0,
         "qwen_image_2_1_turbo:rewriter": 22.5,
     }
-    assert main_module.resident_credits(config) == {
-        "qwen_image_2_1_turbo": 34.0,
-        "qwen_image_2_1_turbo:rewriter": 21.1,
-    }
+    assert main_module.resident_credits(config) == {"qwen_image_2_1_turbo:rewriter": 21.1}
 
 
 class CountingRewriter(NoPromptRewriterGateway):

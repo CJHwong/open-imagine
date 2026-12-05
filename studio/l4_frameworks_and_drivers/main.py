@@ -190,18 +190,14 @@ def resident_memory(config: Config) -> dict[str, float]:
 
 def resident_credits(config: Config) -> dict[str, float]:
     """The memory each built-in model certainly holds while loaded, for an admission credit
-    and a reclaim, under the rewriter's own slot. A provider without a lower bound uses its
-    boundary budget."""
+    and a reclaim, under the rewriter's own slot. Only a declared lower bound counts; a
+    boundary budget is never a credit by default."""
     providers = host_providers()
 
     def declared(provider):
         if provider.resident_credit_gib_for_config is not None:
             return provider.resident_credit_gib_for_config(config)
-        if provider.resident_credit_gib is not None:
-            return provider.resident_credit_gib
-        if provider.resident_gib_for_config is not None:
-            return provider.resident_gib_for_config(config)
-        return provider.resident_gib
+        return provider.resident_credit_gib
 
     return {
         **{
@@ -212,12 +208,7 @@ def resident_credits(config: Config) -> dict[str, float]:
         **{
             rewriter_slot(provider.backend_id): credit
             for provider in providers
-            if (
-                credit := provider.rewriter_credit_gib
-                if provider.rewriter_credit_gib is not None
-                else provider.rewriter_resident_gib
-            )
-            is not None
+            if (credit := provider.rewriter_credit_gib) is not None
         },
     }
 
