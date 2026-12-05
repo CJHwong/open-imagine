@@ -447,7 +447,7 @@ Reference B is the WAV from the first cover. A release exits the child, so refer
 
 The worker releases the generator before a transcription. The child fell from 7.77 GiB after the first generate to 3.48 GiB after plan. The first transcribe peaked at 3.82 GiB, and then the child idled at 1.23 GiB. The transcriber releases its model after the call, so a repeat on the same worker took 0.51 s and the worker held only the transcription cache.
 
-The MLX budget is 10.0 GiB, the weight floor, and it stays above the largest measured peak of 8.70 GiB. The estimate charges 4.8 GiB for a transcription, 0.1 GiB above the highest measured transcription footprint of 4.69 GiB (a 15-second reference). The RSS peaks in this run were 3.82 and 3.89 GiB. Admission grants no credit for a resident MLX YuE2 worker. RSS includes mapped weight files, so the idle figure is not a guaranteed reclaimable amount. The CUDA child keeps its transcriber for its life; the MLX worker releases it, so the two platforms do not share a footprint.
+The MLX budget is 10.0 GiB, the weight floor, and it stays above the largest measured peak of 8.70 GiB. The estimate charges 6.0 GiB for a transcription, above the highest measured system drop of 5.67 GiB (a 114-second song on a fresh child). The RSS peaks in this run were 3.82 and 3.89 GiB. Admission grants no credit for a resident MLX YuE2 worker. RSS includes mapped weight files, so the idle figure is not a guaranteed reclaimable amount. The CUDA child keeps its transcriber for its life; the MLX worker releases it, so the two platforms do not share a footprint.
 
 ##### Transcription matrix, 2026-12-05
 
@@ -472,9 +472,22 @@ transcriber child; the RSS peak is the studio process tree.
 | 115 | melody-full | 3.87 | 4.14 | 3.76 | 6.2 |
 | 115 | melody-vocal | 3.79 | 4.14 | 5.63 | 6.2 |
 
-The 4.8 GiB transcription estimate stays above the highest system drop, 4.74 GiB on the first
-case with the load. The child's MLX peak did not grow with the reference length in this range.
-The estimate now returns no bound above 115 seconds, the longest measured reference. A cover
+The first case with the load read 4.74 GiB. On 2026-12-06 a real song of 114 seconds (48 kHz
+stereo) read more on a fresh child. The first five fresh rows and the warm rows ran at
+`2869ada5`. The 5.66 row ran under a 5.5 bound, and the last three under the 6.0 bound of this
+change; the bound does not change the drop.
+
+| Child | Task | System drop (GiB) |
+| --- | --- | ---: |
+| Fresh | full | 5.14, 4.98, 5.24, 5.22, 5.66, 5.62, 5.67, 5.64 |
+| Warm | full | 3.80 |
+| Warm | melody-full | 4.02, 4.14 |
+| Warm | melody-vocal | 3.88, 3.85 |
+
+The transcription estimate is 6.0 GiB, above every row; it was 4.8. In the 2026-12-05 matrix the
+child's MLX peak did not grow with the reference length. The 2026-12-06 rise also changes the
+content and the format, so it is not credited to length; no fresh 115-second run is measured.
+The estimate returns no bound above 115 seconds, the longest measured reference. A cover
 uses the same bound: a cache miss runs the same transcriber, so a cover whose reference is
 longer than 115 seconds, or cannot be decoded, has no estimate. The RSS peak is not the
 admission figure.
