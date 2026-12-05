@@ -131,6 +131,16 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
     assert estimate_peak_gib(image, 64.0) is None
 
 
+def test_the_mac_catalog_answers_only_on_the_measured_machine(monkeypatch):
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
+
+    monkeypatch.setattr(memory_catalog, "_machine_name", lambda: "Apple M5 Pro")
+    assert estimate_peak_gib(payload, 64) is not None
+
+    monkeypatch.setattr(memory_catalog, "_machine_name", lambda: "Apple M1 Max")
+    assert estimate_peak_gib(payload, 64) is None
+
+
 def test_the_mac_catalog_does_not_answer_for_a_cuda_backend():
     payload = {"kind": "music", "backend": "yue_2_nvfp4", "mode": "generate"}
 

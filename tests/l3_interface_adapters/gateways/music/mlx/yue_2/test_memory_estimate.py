@@ -10,6 +10,12 @@ from tests.support.memory_estimates import estimate_peak_gib as estimate_peak_gi
 from tests.support.memory_estimates import json_list_reference as json_list_reference
 
 
+def test_the_worker_budget_is_not_a_resident_credit():
+    from studio.l3_interface_adapters.gateways.music.mlx.yue_2.construction import PROVIDER
+
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (10.0, 0.0)
+
+
 def test_yue2_uses_the_engine_default_token_budget_for_each_mode():
     plan = estimate("music", "yue_2", mode="plan")
     generate = estimate("music", "yue_2", mode="generate")
@@ -18,8 +24,8 @@ def test_yue2_uses_the_engine_default_token_budget_for_each_mode():
     assert generate == pytest.approx(10.9)
 
 
-def test_yue_transcription_uses_its_fixed_limit():
-    assert estimate("music", "yue_2", "transcribe") == 16.0
+def test_yue_transcription_uses_its_measured_limit():
+    assert estimate("music", "yue_2", "transcribe") == 4.8
 
 
 @pytest.mark.parametrize(
@@ -53,5 +59,5 @@ def test_yue_counts_text_sampling_instrumental_and_cover_work():
     )
 
     assert regular is not None and instrumental == pytest.approx(regular + 2.0)
-    assert cover == 16.0
-    assert long_cover is not None and long_cover > 16.0
+    assert cover == pytest.approx(regular)
+    assert long_cover is not None and long_cover > cover

@@ -45,6 +45,7 @@ def test_failed_image_runtime_loses_only_its_own_residency(stage, monkeypatch):
         policy="boundary",
         boundary_gib=50,
         footprints={"fake": 10, "video-fake": 10},
+        credits={"fake": 10, "video-fake": 10},
     )
     residency.claim("video-fake")
     catalog = InMemoryBackendCatalogGateway({"fake": backend}, "fake", ("fake",))
@@ -214,6 +215,7 @@ def test_cancel_keeps_only_a_live_image_model(worker_stops, monkeypatch):
         policy="boundary",
         boundary_gib=50,
         footprints={"fake": 10, "video-fake": 10},
+        credits={"fake": 10, "video-fake": 10},
     )
     residency.claim("video-fake")
     catalog = InMemoryBackendCatalogGateway({"fake": backend}, "fake", ("fake",))

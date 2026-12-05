@@ -31,6 +31,11 @@ def footprint() -> float:
     return 15.6 if integrated_memory() else 30.3
 
 
+def credit() -> float:
+    """The low end of the measured studio idle; a discrete card has no measurement."""
+    return 15.3 if integrated_memory() else 0.0
+
+
 PROVIDER = ModelProvider(
     "auk_flash",
     "voice",
@@ -40,5 +45,6 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="AuK Flash",
     resident_gib=footprint,
+    resident_credit_gib=credit,
     environments=cuda_environments,
 )

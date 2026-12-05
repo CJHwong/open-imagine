@@ -43,7 +43,7 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         # what it certainly holds now, which is what admission may subtract or a claim may
         # count as freed. They differ for a model whose idle grows after a mode is used.
         self._footprints = dict(footprints or {})
-        self._credits = {**self._footprints, **(credits or {})}
+        self._credits = dict(credits or {})
         self._expendable = frozenset(expendable)
         # The memory a new model may take now, from the machine, which also counts programs
         # outside the studio that the footprints cannot see.

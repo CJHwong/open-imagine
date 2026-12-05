@@ -156,6 +156,10 @@ FLUX.3 and H3-Image load their image engines per call. A warm filesystem cache d
 Mac Qwen Turbo at 1344 edit resolution hit its expected memory limit. The ten-reference Turbo output lost the pear; base Qwen changed composition with four, eight, and ten references.
 The LTX-2.3 previews had dark last frames. Krea reference outputs showed haze. FLUX.2 generation with a reference did not show a distinct pear.
 
+The figures below come from one office Apple M5 Pro with 64 GiB. The Mac estimate catalog answers only when the host reports `Apple M5 Pro` and 64 GiB. The catalog reads the SoC with `sysctl -n machdep.cpu.brand_string`. On another Apple Silicon Mac the estimate is absent, and admission marks the request `unmeasured` and runs it unchecked. The catalog does not apply the M5 Pro figures to different hardware.
+
+Admission headroom on macOS comes from `vm_stat`: free and inactive pages at the page size `vm_stat` reports. `Pages free` already includes speculative pages, and purgeable pages sit on the resident lists, so the probe adds neither. The former probe read the `memory_pressure -Q` free percentage. That percentage counts file-backed pages as free. On 2026-12-05 it read 90 percent before and 91 after the run, while free pages fell to 1.77 GiB and swap held 6.8 GiB. The method and the backend checklist are in [Apple Silicon notes](apple-silicon.md).
+
 ### Image
 
 Qwen uses BF16; FLUX.3 uses q8; H3-Image uses int8; Krea uses packed 8-bit weights.
@@ -311,6 +315,10 @@ above, and only up to 768 × 768 × 97.
 | generate, 512 × 288, 73 frames, 24 fps | 33.28 | 33.11 | 106.9 | Decoded | 3 |
 | generate, 1024 × 576, 175 frames, 24 fps | 32.00 | 33.05 | 1653.8 | Decoded | 3 |
 
+HyperFlow H3 Flash (`minimax_h3_flash`) ran on the clean host on 2026-12-05: generate 1024 × 576,
+175 frames, 24 fps, seed 7. Free drop 31.0 GiB, peak RSS 25.9 GiB, 823.4 s, and a decoded 7.29 s
+clip at 1024 × 576. The 35.6 GiB estimate covers it.
+
 Pictures were measured on 2026-11-24 through the Studio operations API, from commit `6a9f2a0`, warm:
 512 × 288, 73 frames, seed 7. Peak memory was not sampled on this path. A scratch copy of the worker
 on the same day read 33.1 GiB with two pictures, against 33.0 GiB for text.
@@ -368,9 +376,31 @@ length set the peak; the number of calls does not.
 | design | 24.4 | | 41, 39, 39 | up to 515,388 |
 | design, five calls | 23.3 | | 39 | 0 |
 
-The estimate in `gateways/voice/mlx/auk_flash/memory_estimate.py` stays above every row. A call
-longer than 25 seconds, a reference longer than 105 seconds, Edit and AuK Base have no estimate
-and run unchecked.
+The estimate in `gateways/voice/auk_runtime/memory_estimate.py` stays above every row. A single
+call longer than 25 seconds is refused by the adapter; a longer script is split at sentence ends,
+and the longest call bounds the peak. References run to the adapter's 120 seconds. Edit and AuK
+Base share the bound.
+
+##### AuK confirmation, 2026-12-05
+
+The isolated studio on port 18765 served `auk_base` and `auk_flash` on the clean host, one request
+at a time, with every model released before each case. The free drop is the `available` figure
+before the case less its lowest `available`, where available is free plus inactive pages. Peak
+RSS sums the studio's tree. Each case ran one call unless it says otherwise.
+
+| Request | Free drop (GiB) | Peak RSS (GiB) | Time (s) | Result |
+| --- | ---: | ---: | ---: | --- |
+| `auk_base` design, 4.4 s | 18.4 | 7.43 | 22.8 | Decoded, 4.42 s |
+| `auk_base` design, 71-word text, two calls | 24.0 | 7.19 | 41.1 | Decoded, 26.52 s |
+| `auk_base` clone, 4.4 s, 4.5 s reference | 15.2 | 7.30 | 9.6 | Decoded, 4.42 s |
+| `auk_flash` edit, 4.4 s, 4.5 s reference | 15.6 | 7.30 | 4.6 | Decoded, 4.42 s |
+| `auk_flash` clone, 4.4 s, 115 s reference | 17.2 | 7.83 | 15.7 | Decoded, 4.42 s |
+| `auk_flash` design, 97-word text, two calls | 32.9 | 7.21 | 17.2 | Decoded, 36.16 s |
+
+The estimates are 25.5 GiB for the 4.4-second design, 40.0 for a two-call design, 16.6 for the
+clone and edit at the 4.5-second corner, and 24.3 for the 115-second reference. Each stays above
+its free drop. The two-call cases pushed free pages to 0.16 and 0.07 GiB; the system reclaimed
+inactive pages, and swap stayed at 6.8 GiB. Base runs 32 steps and shares Flash's memory bound.
 
 ### Music
 
@@ -387,6 +417,32 @@ YuE2 uses a Q8 generator, BF16 acoustic weights, and an FP32 decoder. The 10-sec
 | cover, 10-second speech | 6.19 | 9.35 | 66.68 | Succeeded | 3 |
 | transcribe, 10-second speech, cache hit | 0.00 | 8.53 | 1.04 | Succeeded | 3 |
 | transcribe, 15-second speech, cache miss | 1.28 | 4.69 | 5.11 | Succeeded | 3 |
+
+#### MLX lifecycle, 2026-12-05
+
+The isolated studio on port 18765 served `yue_2` at build `dca30634`, one request at a time. The studio on port 8765 was stopped, so the baseline held no resident model. Peak and idle RSS sum the studio's process tree. Available is `Pages free` plus `Pages inactive`, the headroom probe's figure. The prompts were synthetic, and the reference audio came from the first generate. The run began with 6.83 GiB of swap in use and ended with 6.83 GiB.
+
+| Step | Wall (s) | Peak RSS (GiB) | Idle RSS (GiB) | Lowest available (GiB) | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| generate, first | 43.10 | 7.77 | 7.77 | 30.83 | Decoded, 43.6 s at 48000 Hz |
+| plan | 24.88 | 7.77 | 3.48 | 34.12 | Structured result, 2893 characters |
+| transcribe, first | 8.61 | 3.82 | 1.23 | 35.44 | Succeeded |
+| transcribe, repeat | 0.51 | 1.26 | 1.28 | 38.93 | Cache hit |
+| release | | | 0.28 | | 204, no child |
+| cover, reference A | 39.50 | 8.62 | 8.61 | 28.51 | Decoded, 43.4 s at 48000 Hz |
+| cover, reference B | 38.52 | 8.70 | 8.62 | 28.25 | Decoded, 43.0 s at 48000 Hz |
+| generate, warm | 29.37 | 8.62 | 8.52 | 30.40 | Decoded, 38.9 s at 48000 Hz |
+| release | | | 0.26 | | 204, no child |
+| transcribe, after release | 5.58 | 3.89 | 1.21 | 34.74 | Succeeded |
+| cover, reference A again | 34.48 | 8.59 | 8.53 | 28.09 | Decoded, 43.4 s at 48000 Hz |
+| cancel during generate | | | 0.26 | | 204, cancelled, no child |
+| release | | | 0.26 | | 204, resident list empty |
+
+Reference B is the WAV from the first cover. A release exits the child, so reference A is transcribed again in the rows after a release.
+
+The worker releases the generator before a transcription. The child fell from 7.77 GiB after the first generate to 3.48 GiB after plan. The first transcribe peaked at 3.82 GiB, and then the child idled at 1.23 GiB. The transcriber releases its model after the call, so a repeat on the same worker took 0.51 s and the worker held only the transcription cache.
+
+The MLX budget is 10.0 GiB, the weight floor, and it stays above the largest measured peak of 8.70 GiB. The estimate charges 4.8 GiB for a transcription, 0.1 GiB above the highest measured transcription footprint of 4.69 GiB (a 15-second reference). The RSS peaks in this run were 3.82 and 3.89 GiB. Admission grants no credit for a resident MLX YuE2 worker. RSS includes mapped weight files, so the idle figure is not a guaranteed reclaimable amount. The CUDA child keeps its transcriber for its life; the MLX worker releases it, so the two platforms do not share a footprint.
 
 ### Mandarin
 
@@ -753,10 +809,12 @@ took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this m
 The footprint is the boundary budget, the most a model can hold. Admission credits and
 reclaims use a lower bound: the memory a resident model certainly holds. The YuE2 credit is
 the pre-transcription idle, 11.8 GiB on bf16 and 7.2 on nvfp4; the budget stays the upper
-figure. The Qwen rewriter has a 22.5 GiB load-included budget and a 21.1 GiB credit. The other
-providers declare a measured idle, so their credit equals the footprint; the AuK 15.6 GiB is
-the 15.3 to 15.6 GiB studio idle rounded up. A declared footprint is not by itself a
-guaranteed amount of reclaimable memory.
+figure. The Qwen rewriter has a 22.5 GiB load-included budget and a 21.1 GiB credit. A credit is
+the low end of a measured idle, not the budget. The AuK credit is 15.3 GiB, the low end of
+the 15.3 to 15.6 GiB studio idle, while its 15.6 GiB budget stays. A discrete card has no
+AuK credit, because the 30.3 and 29.4 GiB figures are the Spark's f32 idle on shared memory.
+H3-Image's credit is 60.4 GiB, its idle after the layer drop; its 65.0 GiB budget stays above
+it. A declared footprint is not by itself a guaranteed amount of reclaimable memory.
 
 #### LTX-2.5 Edit on CUDA
 

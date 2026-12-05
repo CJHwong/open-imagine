@@ -80,12 +80,15 @@ def test_claiming_the_same_unknown_runtime_keeps_its_live_owner():
 
 
 def boundary(events, footprints, boundary_gib=50.0, credits=None):
+    # These tests compare a footprint with the memory it credits, so the footprint is the
+    # declared credit unless a test supplies a lower one. The separate no-credit case below
+    # covers the production default.
     return InMemoryModelResidencyGateway(
         {name: Runtime(name, events) for name in footprints},
         policy="boundary",
         boundary_gib=boundary_gib,
         footprints=footprints,
-        credits=credits,
+        credits=footprints if credits is None else credits,
     )
 
 
@@ -100,6 +103,21 @@ def test_claiming_a_different_model_releases_the_previous_model_without_loading_
     assert freed == ("image",)
     assert residency.active_id() == "video"
     assert residency.resident_ids() == ("video",)
+
+
+def test_a_footprint_alone_grants_no_memory_credit():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("first", "second")},
+        policy="boundary",
+        boundary_gib=15.0,
+        footprints={"first": 10.0, "second": 10.0},
+    )
+    residency.claim("first")
+
+    assert residency.resident_gib("first") == 0.0
+    assert residency.reclaimable_gib("second") == 0.0
+    assert residency.claim("second") == ("first",)
 
 
 def test_the_boundary_budgets_the_footprint_and_admission_credits_the_lower_bound():
@@ -402,7 +420,9 @@ def test_a_model_that_will_not_free_stays_recorded():
 
 def test_reclaimable_memory_under_immediate_is_every_other_loaded_model():
     residency = InMemoryModelResidencyGateway(
-        {name: Runtime(name, []) for name in ("ltx", "qwen")}, footprints={"ltx": 78.6, "qwen": 30.0}
+        {name: Runtime(name, []) for name in ("ltx", "qwen")},
+        footprints={"ltx": 78.6, "qwen": 30.0},
+        credits={"ltx": 78.6, "qwen": 30.0},
     )
     residency.claim("ltx")
 
@@ -475,7 +495,9 @@ def test_an_owned_model_that_a_failed_release_left_behind_is_credited(policy):
     footprints = {"image": 30.0, "voice": 10.0}
     runtimes = {"image": FailingRelease("image", []), "voice": Runtime("voice", [])}
     options = {"boundary_gib": 35.0} if policy == "boundary" else {}
-    residency = InMemoryModelResidencyGateway(runtimes, policy=policy, footprints=footprints, **options)
+    residency = InMemoryModelResidencyGateway(
+        runtimes, policy=policy, footprints=footprints, credits=footprints, **options
+    )
     residency.claim("image")
     with pytest.raises(RuntimeError):
         residency.release_active()
@@ -490,6 +512,7 @@ def keeping(events, footprints, boundary_gib=50.0, free_gib=100.0, expendable=("
         policy="boundary",
         boundary_gib=boundary_gib,
         footprints=footprints,
+        credits=footprints,
         expendable=expendable,
         free_gib=lambda: free_gib,
     )

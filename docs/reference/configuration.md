@@ -183,12 +183,13 @@ memory admission checks, including checks against known estimates.
 Turn it on to check a measured setup against the available memory.
 A setup with no measurement runs unchecked, and the run's Details sheet says so.
 When enabled, admission checks the model peak plus the operating system reserve.
-When the model is loaded already, the check subtracts its declared `resident_gib` from
-the peak, so a second run does not pay for the weights twice. A loaded model that the run
-frees before it loads counts as free memory too.
-The current measurements apply to a 64 GiB Mac and a DGX Spark with 121.7 GiB. Another host
-has no calibrated estimate, because a wrong figure is worse than none. A smaller output
-does not create an estimate for an unmeasured workflow.
+When the model is loaded already, the check subtracts its declared credit, a measured lower
+bound on what it holds, from the peak. A model that declares no credit is charged in full,
+even when it is loaded. A loaded model that the run frees before it loads counts as free
+memory too.
+The current measurements apply to an Apple M5 Pro with 64 GiB and a DGX Spark with 121.7 GiB.
+Another host has no calibrated estimate, because a wrong figure is worse than none. A smaller
+output does not create an estimate for an unmeasured workflow.
 
 Changes take effect on the next admission check and do not stop a running operation.
 Saved preferences take precedence over `require_memory_estimate` in TOML; remove

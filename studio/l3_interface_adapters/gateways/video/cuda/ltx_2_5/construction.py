@@ -84,5 +84,6 @@ PROVIDER = ModelProvider(
     # 78.6 GiB of machine memory while loaded and idle, measured on the DGX Spark,
     # 2026-11-28. The module weights are 80.3 GB on disk.
     resident_gib=78.6,
+    resident_credit_gib=78.6,
     environments=environments,
 )

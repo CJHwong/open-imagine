@@ -8,8 +8,8 @@ from pathlib import Path
 
 from studio.l1_entities.errors import StudioError
 
-_TOTAL = re.compile(r"The system has (\d+)")
-_FREE_PERCENT = re.compile(r"System-wide memory free percentage:\s*(\d+)%")
+_PAGE_SIZE = re.compile(r"page size of (\d+) bytes")
+_PAGE_LINE = re.compile(r"^(Pages [a-z ]+):\s+(\d+)\.", re.MULTILINE)
 
 
 def memory_headroom() -> tuple[int, int]:
@@ -35,17 +35,28 @@ def _linux_memory_headroom() -> tuple[int, int]:
 
 
 def _macos_memory_headroom() -> tuple[int, int]:
+    """Total and reclaimable memory from vm_stat, not memory_pressure's free percentage.
+
+    The free percentage counts file-backed and other reclaimable pages as free. On the
+    measured M5 Pro it read 90 percent while 2.5 GiB was free and 21.0 GiB was in swap.
+    Admission needs the pages a large allocation can take: free and inactive. macOS counts
+    speculative pages inside `Pages free`, and purgeable pages sit on the resident lists,
+    so adding either counts those pages twice. Wired and active pages stay out.
+    """
     try:
-        result = subprocess.run(["memory_pressure", "-Q"], capture_output=True, text=True, check=True, timeout=5)
+        total = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True, timeout=5)
+        stats = subprocess.run(["vm_stat"], capture_output=True, text=True, check=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
-        raise StudioError("The studio could not read macOS memory pressure.") from None
-    total = _TOTAL.search(result.stdout)
-    free_percent = _FREE_PERCENT.search(result.stdout)
-    if total is None or free_percent is None:
+        raise StudioError("The studio could not read macOS memory headroom.") from None
+    total_match = re.fullmatch(r"\s*(\d+)\s*", total.stdout)
+    page_match = _PAGE_SIZE.search(stats.stdout)
+    pages = {name: int(count) for name, count in _PAGE_LINE.findall(stats.stdout)}
+    if total_match is None or page_match is None or "Pages free" not in pages:
         raise StudioError("macOS returned no system memory estimate.")
-    total_bytes = int(total.group(1))
-    free_bytes = total_bytes * int(free_percent.group(1)) // 100
-    return total_bytes, free_bytes
+    total_bytes = int(total_match.group(1))
+    page_size = int(page_match.group(1))
+    available = sum(pages.get(name, 0) for name in ("Pages free", "Pages inactive"))
+    return total_bytes, min(total_bytes, available * page_size)
 
 
 def _sysconf_memory_headroom() -> tuple[int, int]:
