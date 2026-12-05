@@ -21,8 +21,9 @@ sets the peak: a five-call script peaked at the level of one 24-second call.
     design     24.4 s            -       41, 39, 39
     design     23.3 s x 4        -       39
 
-Clone is a plane in call and reference seconds through the 4.4-second, 4.5-second corner, with
-the steeper of the two slopes each way; design is a line. Both stay at or above every row.
+Design is a line through the rows above. Clone and edit were refitted on 2026-12-06 at the
+admission figure, the headroom drop: see the constants below. Without the margin, both stay
+above every clean row.
 
 Measured again on the clean host on 2026-12-05, as the free-memory drop from the headroom probe:
 AuK Base design 4.4 s took 18.4 GiB, a 71-word two-call design took 24.0, and clone 4.5 s took
@@ -33,12 +34,14 @@ Clone and design split a script into calls of at most 25 seconds, and the adapte
 seconds value that would span more than one call.
 
 Edit is not split. The engine runs one call, with the requested seconds or the reference length.
-Only the 4.4-second edit with a 4.5-second reference and a short instruction is measured, at
-15.6 GiB. A longer edit or instruction has no estimate until it is measured.
+The 4.4-second edit with a 4.5-second reference measured 15.6 GiB, and a 4-second edit 16.68 to
+16.95 at the headroom drop. A longer edit or instruction has no estimate until it is measured.
 """
 
 import math
 from collections.abc import Mapping
+
+import numpy
 
 from studio.l3_interface_adapters.gateways.memory.inputs import _reference_seconds
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import CHUNK_SECONDS, chunk_text, estimate_seconds
@@ -46,9 +49,26 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import CHUNK
 SHORTEST_CALL_SECONDS = 4.4
 SHORTEST_REFERENCE_SECONDS = 4.5
 LONGEST_REFERENCE_SECONDS = 120.0
-CLONE_BASE_GIB = 15.0
+# Clone and edit, refitted on 2026-12-06 at the figure admission reads: the drop in macOS
+# headroom, `vm_stat` free plus inactive pages, from the submit to the end of the case. The fit
+# without the margin stays above every clean row. The base covers a 13-word clone on a 4-second
+# reference (19.01 GiB). The call slope keeps its 2026-12-03 value: the 24-second calls swapped
+# or compressed memory at both metrics, so their rows (41 to 48 GiB) read low and the refit
+# does not lower their bound.
+CLONE_BASE_GIB = 18.5
 CLONE_GIB_PER_CALL_SECOND = 1.45
-CLONE_GIB_PER_REFERENCE_SECOND = 0.07
+# The reference adds memory up to a peak near 44.5 seconds and less after it: a 4.4-second call
+# dropped at most 17.62, 23.78, 27.88, 25.12, 22.2 and 22.81 GiB at 4.5, 24.5, 44.5, 64.5, 84.5
+# and 104.5 seconds. Each knot is that row less the base and the call, in (reference seconds,
+# GiB), interpolated between. The plateau to 64.5 covers a peak the samples may have missed.
+CLONE_REFERENCE_KNOTS = (
+    (SHORTEST_REFERENCE_SECONDS, 0.0),
+    (24.5, 5.2),
+    (44.5, 9.4),
+    (64.5, 9.4),
+    (84.5, 4.3),
+    (LONGEST_REFERENCE_SECONDS, 4.3),
+)
 DESIGN_BASE_GIB = 24.0
 DESIGN_GIB_PER_CALL_SECOND = 0.85
 MARGIN_GIB = 1.5
@@ -71,10 +91,7 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     reference = _reference_seconds(payload.get("reference"))
     if reference is None or reference > LONGEST_REFERENCE_SECONDS:
         return None
-    extra_call = max(call, SHORTEST_CALL_SECONDS) - SHORTEST_CALL_SECONDS
-    extra_reference = max(reference, SHORTEST_REFERENCE_SECONDS) - SHORTEST_REFERENCE_SECONDS
-    peak = CLONE_BASE_GIB + CLONE_GIB_PER_CALL_SECOND * extra_call + CLONE_GIB_PER_REFERENCE_SECOND * extra_reference
-    return round(peak + MARGIN_GIB, 1)
+    return _clone_peak(call, reference)
 
 
 def _edit_estimate(payload: Mapping[str, object]) -> float | None:
@@ -92,10 +109,7 @@ def _edit_estimate(payload: Mapping[str, object]) -> float | None:
     output = seconds or reference
     if output > EDIT_CALL_SECONDS:
         return None
-    extra_call = max(output, SHORTEST_CALL_SECONDS) - SHORTEST_CALL_SECONDS
-    extra_reference = max(reference, SHORTEST_REFERENCE_SECONDS) - SHORTEST_REFERENCE_SECONDS
-    peak = CLONE_BASE_GIB + CLONE_GIB_PER_CALL_SECOND * extra_call + CLONE_GIB_PER_REFERENCE_SECOND * extra_reference
-    return round(peak + MARGIN_GIB, 1)
+    return _clone_peak(output, reference)
 
 
 def _longest_call(payload: Mapping[str, object]) -> float | None:
@@ -108,3 +122,16 @@ def _longest_call(payload: Mapping[str, object]) -> float | None:
         return None
     longest = seconds or max(estimate_seconds(chunk) for chunk in chunk_text(text))
     return longest if longest <= CHUNK_SECONDS else None
+
+
+def _clone_peak(call: float, reference: float) -> float:
+    """Clone and edit share one bound: the call above the shortest, plus the reference term."""
+    extra_call = max(call, SHORTEST_CALL_SECONDS) - SHORTEST_CALL_SECONDS
+    peak = CLONE_BASE_GIB + CLONE_GIB_PER_CALL_SECOND * extra_call + _reference_term(reference)
+    return round(peak + MARGIN_GIB, 1)
+
+
+def _reference_term(reference: float) -> float:
+    """The knot table, interpolated and held flat past either end."""
+    seconds, gib = zip(*CLONE_REFERENCE_KNOTS, strict=True)
+    return float(numpy.interp(reference, seconds, gib))

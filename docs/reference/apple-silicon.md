@@ -159,5 +159,6 @@ campaign tested every option on it.
   115-second references across all three tasks. A 114-second song on a fresh child read up to
   5.67 GiB on 2026-12-06. A longer reference has no estimate.
 - The AuK estimator covers the measured 4.4 s edit with a short instruction and clone references
-  to 120 seconds. AuK Base uses the same estimator. A longer edit or instruction has no estimate.
+  to 120 seconds. Clone and edit were refitted on 2026-12-06 at the headroom drop; the
+  reference term rises to a plateau from 44.5 to 64.5 seconds and falls after it. AuK Base uses the same estimator. A longer edit or instruction has no estimate.
 - H3 Flash has a measured row at 1024 × 576 × 175, which the 35.6 GiB estimate covers.
