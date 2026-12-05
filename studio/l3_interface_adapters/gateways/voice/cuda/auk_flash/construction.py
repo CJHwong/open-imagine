@@ -26,7 +26,7 @@ def footprint() -> float:
 
     On shared memory the weights autocast casts are held at bf16 from the load, and the
     child idles at 15.6 GiB through the studio. A card with its own memory keeps the f32
-    weights and the measured 30.3 GiB idle.
+    weights; its 30.3 GiB idle is the f32 figure measured on Spark, not a discrete card.
     """
     return 15.6 if integrated_memory() else 30.3
 

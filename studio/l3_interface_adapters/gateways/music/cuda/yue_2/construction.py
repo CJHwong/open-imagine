@@ -26,11 +26,12 @@ DEFAULT_PACK_DIR = "~/.cache/open-imagine/yue2-nvfp4"
 """Where `quantize = "nvfp4"` keeps the packed weights it builds on first use."""
 
 # backend id -> (name in the picker, the build this entry runs, its resident memory in GiB).
-# bf16 is 12.8 GiB of machine memory while loaded and idle; nvfp4 is 6.0 because the pack
-# quarters the lyrics stages. Both measured on the DGX Spark, 2026-11-28.
+# The transcriber holds 2.52 GiB after the first transcription and stays for the child's
+# life. The post-transcription idle is 14.8 GiB on bf16 and 10.3 on nvfp4, retained
+# allocator blocks included. Measured on the DGX Spark, 2026-12-05.
 BUILDS = {
-    "yue_2": ("YuE2", "bf16", 13.8),
-    "yue_2_nvfp4": ("YuE2 NVFP4", "nvfp4", 7.0),
+    "yue_2": ("YuE2", "bf16", 14.8),
+    "yue_2_nvfp4": ("YuE2 NVFP4", "nvfp4", 10.3),
 }
 
 QUANTIZERS = {"bf16", "fp8", "nvfp4"}
