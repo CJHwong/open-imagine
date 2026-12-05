@@ -938,10 +938,11 @@ The CUDA figures that admission uses were measured on 2026-11-28 on this machine
 studio API, one job at a time, with a fresh studio for each backend. Free memory is MemAvailable,
 sampled five times a second from before the submit to the terminal status. A cold row includes
 the model load; a warm row is the peak above the idle model, read from the baseline before the
-load. Each estimate is the highest measured peak for its workflow, rounded up. A load spike and
-a warm transient do not overlap, so each is charged alone. LTX-2.5 moves on a straight line in
-latent tokens and the two H3 backends on a straight line in packed rows, and each line continues
-past its largest measured clip.
+load. Each estimate is the highest measured peak for its workflow, rounded up. The H3-Image
+reference cost is the exception: it is a fit, and a test checks that it covers every measured
+row. A load spike and a warm transient do not overlap, so each is charged alone. LTX-2.5 moves
+on a straight line in latent tokens and the two H3 backends on a straight line in packed rows,
+and each line continues past its largest measured clip.
 
 | Backend | Cold peak (GiB) | Largest warm transient (GiB) | Footprint (GiB) | Estimate (GiB) |
 | --- | ---: | ---: | ---: | --- |
@@ -959,9 +960,8 @@ past its largest measured clip.
 The H3-Image row is the first estimate for that backend, measured on 2026-12-05. A cold
 1024-square generate moved MemAvailable by 61.99 GiB, which includes the load. Warm
 generates stayed inside the resident pool, except the 2048-square run, which added 2.35 GiB.
-A warm edit at 2048 square with one 2048-square reference peaked at 67.3 GiB, and with four
-at 75.1. The 14.7 GiB warm transient is that four-reference whole-machine peak against the
-declared 60.4 GiB idle. The 8.36 GiB drop from the resident start was measured after the
+That day a warm edit at 2048 square with one 2048-square reference peaked at 67.3 GiB, and
+with four at 75.1; the refit below supersedes those two figures. The 8.36 GiB drop from the resident start was measured after the
 one-reference edit had already raised the retained pool, so it is not the figure the
 estimate uses. The line follows the 16-pixel output tokens.
 

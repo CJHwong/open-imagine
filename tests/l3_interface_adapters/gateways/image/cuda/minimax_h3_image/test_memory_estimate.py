@@ -60,8 +60,8 @@ def test_every_measured_edit_peak_is_covered(size, count, measured):
 
 
 def test_each_reference_carries_a_fixed_cost_beside_its_tokens():
-    # Four references at 1024 peaked 2.3 GiB above one at 2048, although they hold the same
-    # tokens: every reference also costs a fixed amount, whatever its size.
+    # Above the output's own peak, four references at 1024 added 3.3 GiB more than one at
+    # 2048, although they hold the same tokens: every reference also costs a fixed amount.
     four_small = estimate_peak_gib(
         {"mode": "edit", "size": "2048x2048", "references": [reference((1024, 1024))] * 4}, quantize="fp8"
     )
