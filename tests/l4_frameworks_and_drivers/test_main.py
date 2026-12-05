@@ -1284,6 +1284,14 @@ def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp
         pytest.skip("the CUDA readiness check")
     monkeypatch.setattr(main, "hub_cache", lambda: tmp_path)
     monkeypatch.setattr(main, "UNFINISHED_PREPARES", tmp_path / "unfinished")
+    # The engine environments are uv's, one per script path, so a fresh checkout has none
+    # built. This test is about the weights; it takes every environment as built.
+    built = main.FileModelReadinessGateway
+    monkeypatch.setattr(
+        main,
+        "FileModelReadinessGateway",
+        lambda *args, **kwargs: built(*args, environment_gap=lambda script, python: None, **kwargs),
+    )
     config = load_config(Path(__file__).resolve().parents[2] / "studio.cuda.toml")
 
     assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == ("Weights",)
