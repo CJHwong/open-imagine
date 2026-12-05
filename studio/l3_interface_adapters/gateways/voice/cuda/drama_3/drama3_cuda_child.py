@@ -61,6 +61,10 @@ from pathlib import Path
 
 REPO = "https://github.com/fishaudio/fish-speech"
 REVISION = "0f8a12e8a651062fdee9c33a894bdccd3a8513f1"
+DEFAULT_CHECKPOINT = "fishaudio/drama-3"
+# The checkpoint snapshot every memory figure was measured on, read from the DGX Spark's
+# cache on 2026-12-06. The studio's storage_assets imports it.
+DEFAULT_CHECKPOINT_REVISION = "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"
 
 
 PTXAS = Path("/usr/local/cuda/bin/ptxas")
@@ -173,14 +177,20 @@ def checkout(cache: Path) -> Path:
     return target
 
 
-def snapshot(repo: str) -> str:
-    """The cached copy of a repository, and a download only when there is none."""
+def snapshot(repo: str, revision: str | None = None) -> str:
+    """The cached copy of a repository at its revision, and a download only when there is none."""
     from huggingface_hub import snapshot_download
 
     try:
-        return snapshot_download(repo, local_files_only=True)
+        return snapshot_download(repo, revision=revision, local_files_only=True)
     except Exception:  # no complete cache; the download path below handles it
-        return snapshot_download(repo, local_files_only=False)
+        return snapshot_download(repo, revision=revision, local_files_only=False)
+
+
+def resolved_revision(checkpoint: str, revision: str | None) -> str | None:
+    """The given revision, else the pin for the released repository. Another repository
+    has no pin."""
+    return revision or (DEFAULT_CHECKPOINT_REVISION if checkpoint == DEFAULT_CHECKPOINT else None)
 
 
 def load(checkpoint: str, half: bool):
@@ -263,7 +273,8 @@ def run(manager, job: dict) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--checkpoint", default="fishaudio/drama-3")
+    parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT)
+    parser.add_argument("--revision", default=None)
     parser.add_argument("--cache", default=str(Path.home() / ".cache" / "open-imagine" / "fish-speech"))
     parser.add_argument("--half", action="store_true")
     arguments = parser.parse_args()
@@ -279,7 +290,7 @@ def main() -> int:
     sys.path.insert(0, str(root))
     checkpoint = arguments.checkpoint
     if not Path(checkpoint).is_dir():
-        checkpoint = snapshot(checkpoint)
+        checkpoint = snapshot(checkpoint, resolved_revision(checkpoint, arguments.revision))
     patch_triton()
     manager = load(checkpoint, arguments.half)
     say("ready")

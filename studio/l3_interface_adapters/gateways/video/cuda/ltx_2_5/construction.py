@@ -13,9 +13,13 @@ from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.ltx25_cuda_backend_gateway import Ltx25CudaBackendGateway
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.rewriter import Ltx25CudaRewriter, RewrittenPrompts
-from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.storage_assets import storage_assets
+from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.storage_assets import (
+    DEFAULT_MODEL,
+    DEFAULT_REVISION,
+    configured_revision,
+    storage_assets,
+)
 
-DEFAULT_MODEL = "Lightricks/LTX-2.5-Diffusers"
 # 78.6 GiB of machine memory while loaded and idle, measured on the DGX Spark, 2026-11-28.
 # The module weights are 80.3 GB on disk.
 RESIDENT_GIB = 78.6
@@ -39,9 +43,13 @@ class SharedChild:
 
 
 def _new_child(config: ModelConfigurationGateway) -> SharedChild:
-    model = str(config.backend("ltx_2_5").get("model", DEFAULT_MODEL))
+    settings = config.backend("ltx_2_5")
+    model = str(settings.get("model", DEFAULT_MODEL))
     script = Path(__file__).with_name("ltx25_cuda_child.py")
     command = [uv_launcher(), "run", "--python", "3.12", "--script", str(script), "--model", model]
+    revision = configured_revision(settings)
+    if revision:
+        command += ["--revision", revision]
     return SharedChild(StdioChild(command), fetch_edit=(*command, "--fetch-edit"))
 
 
@@ -76,9 +84,11 @@ def memory_estimator(config):
 
 
 def _model_is_measured(config: ModelConfigurationGateway) -> bool:
-    """The figures below are for the released checkpoint. Another one has no measurement,
-    and its idle size is not known."""
-    return str(config.backend("ltx_2_5").get("model", DEFAULT_MODEL)) == DEFAULT_MODEL
+    """The figures below are for the released checkpoint at the pinned snapshot. Another
+    checkpoint or revision has no measurement, and its idle size is not known."""
+    settings = config.backend("ltx_2_5")
+    model = str(settings.get("model", DEFAULT_MODEL))
+    return model == DEFAULT_MODEL and configured_revision(settings) == DEFAULT_REVISION
 
 
 def footprint_for_config(config: ModelConfigurationGateway) -> float | None:

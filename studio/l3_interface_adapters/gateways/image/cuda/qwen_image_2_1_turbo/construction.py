@@ -17,12 +17,16 @@ from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.rewri
     rewrite_models,
     rewriter_cache,
 )
-from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.storage_assets import storage_assets_for
+from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.storage_assets import (
+    DEFAULT_MODEL,
+    DEFAULT_REVISION,
+    configured_revision,
+    storage_assets_for,
+)
 from studio.l3_interface_adapters.gateways.image.shared.rewrite_precision import rewrite_precision
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
-DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
 QUANTIZERS = {"nvfp4", "bf16"}
 
 # The cards the rewriter's 22.5 GiB budget and 21.1 GiB credit were measured with. A section
@@ -91,19 +95,26 @@ def qwen21_cuda_backend(config: ModelConfigurationGateway, **_):
         "--quantize",
         quantize,
     ]
+    revision = configured_revision(settings)
+    if revision:
+        command += ["--revision", revision]
     return Qwen21CudaBackendGateway(StdioChild(command), badge=quantize)
 
 
 def memory_estimator(config):
     """The measured peaks are for the released checkpoint. Another one has no calibration,
     so it answers None rather than inheriting this one's figures."""
-    if _model(config) != DEFAULT_MODEL:
+    if not _model_is_measured(config):
         return lambda payload: None
     return partial(estimate_peak_gib, quantize=_quantize(config))
 
 
-def _model(config: ModelConfigurationGateway) -> str:
-    return str(config.backend("qwen_image_2_1_turbo").get("model", DEFAULT_MODEL))
+def _model_is_measured(config: ModelConfigurationGateway) -> bool:
+    """The figures are for the released checkpoint at the pinned snapshot. Another checkpoint
+    or another revision has no measurement."""
+    settings = config.backend("qwen_image_2_1_turbo")
+    model = str(settings.get("model", DEFAULT_MODEL))
+    return model == DEFAULT_MODEL and configured_revision(settings) == DEFAULT_REVISION
 
 
 def _quantize(config: ModelConfigurationGateway) -> str:
@@ -113,15 +124,13 @@ def _quantize(config: ModelConfigurationGateway) -> str:
 def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
     """The bf16 idle is the larger build, so it is an upper bound for the nvfp4 pack too.
     Another checkpoint has no measurement, and its size is not known."""
-    if _model(config) != DEFAULT_MODEL:
-        return None
-    return RESIDENT_GIB
+    return RESIDENT_GIB if _model_is_measured(config) else None
 
 
 def credit_for_config(config: ModelConfigurationGateway) -> float | None:
     """Only the measured bf16 build has a credit. An nvfp4 override has no measurement,
     and neither has another checkpoint."""
-    if _model(config) != DEFAULT_MODEL:
+    if not _model_is_measured(config):
         return None
     return RESIDENT_GIB if _quantize(config) == "bf16" else None
 

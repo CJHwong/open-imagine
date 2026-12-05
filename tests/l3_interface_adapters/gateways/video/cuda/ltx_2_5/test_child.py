@@ -1218,3 +1218,57 @@ def test_a_caller_chosen_compile_cache_is_kept(monkeypatch, tmp_path):
     reloaded = importlib.reload(child)
 
     assert reloaded.os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(tmp_path)
+
+
+def test_local_snapshot_takes_the_pinned_snapshot_without_the_hub(monkeypatch, tmp_path):
+    hub = types.ModuleType("huggingface_hub")
+    monkeypatch.setattr(hub, "constants", SimpleNamespace(HF_HUB_CACHE=str(tmp_path)), raising=False)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    root = tmp_path / "models--Lightricks--LTX-2.5-Diffusers"
+    (root / "refs").mkdir(parents=True)
+    (root / "refs" / "main").write_text("newer")
+    (root / "snapshots" / "newer").mkdir(parents=True)
+    (root / "snapshots" / "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3").mkdir(parents=True)
+
+    assert child.local_snapshot("Lightricks/LTX-2.5-Diffusers", "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3") == str(
+        root / "snapshots" / "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
+    )
+
+
+def test_load_downloads_at_the_pin_when_its_snapshot_is_missing(monkeypatch, tmp_path):
+    pipe = FakePipe()
+    fake_world(monkeypatch, pipe)
+    hub = types.ModuleType("huggingface_hub")
+    monkeypatch.setattr(hub, "constants", SimpleNamespace(HF_HUB_CACHE=str(tmp_path)), raising=False)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    calls = []
+
+    def from_pretrained(model, **kwargs):
+        calls.append((model, kwargs.get("revision")))
+        return pipe
+
+    monkeypatch.setattr(sys.modules["diffusers"], "LTX2DFRPipeline", SimpleNamespace(from_pretrained=from_pretrained))
+
+    child.load("Lightricks/LTX-2.5-Diffusers", "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3")
+
+    assert calls == [("Lightricks/LTX-2.5-Diffusers", "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3")]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "revision"),
+    [
+        ([], "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"),
+        (["--model", "me/pack"], None),
+        (["--model", "me/pack", "--revision", "abc"], "abc"),
+    ],
+)
+def test_main_pins_only_the_released_model(monkeypatch, arguments, revision):
+    pipe = FakePipe()
+    fake_world(monkeypatch, pipe)
+    loaded = []
+    monkeypatch.setattr(child, "load", lambda model, *rest: loaded.append((model, rest[-1])) or pipe)
+    monkeypatch.setattr(sys, "argv", ["child", *arguments])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    assert child.main() == 0
+    assert loaded[0][1] == revision
