@@ -91,6 +91,44 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         self._free(freed)
         return bool(freed)
 
+    def evictable_gib(self, backend_id: str) -> float | None:
+        """The most memory a release for this request could return, above the credits
+        admission already counts, or None when a model it may release has no budget.
+
+        A model the claim of this request will free is counted only above the credit the
+        claim plan already gives it, so one model is never counted twice. Every other
+        loaded model counts at its boundary budget, which is an upper bound: admission
+        uses the figure to avoid a refusal that no release could change, and each release
+        it makes is followed by a fresh headroom measurement. A model without a budget
+        cannot bound the room its release returns, so it makes the whole figure unknown.
+        """
+        with self._lock:
+            candidates = [name for name in self._resident if name != backend_id]
+            if any(name not in self._footprints for name in candidates):
+                return None
+            resident, owned = list(self._resident), self._owned_id
+            try:
+                freed, _ = self._plan_claim(backend_id)
+            finally:
+                self._resident, self._owned_id = resident, owned
+            claim_credit = {name: self._credits.get(name, 0.0) for name in freed}
+            return sum(max(0.0, self._footprints[name] - claim_credit.get(name, 0.0)) for name in candidates)
+
+    def release_evictable(self, backend_id: str) -> bool:
+        """Free the next model a request's peak may need, expendable ones first and then
+        the oldest, never the model the request will use.
+
+        The requested model stays because releasing it only reloads the same weights:
+        a warm request that does not fit is a credit question, not an eviction one.
+        """
+        with self._lock:
+            candidates = [name for name in self._eviction_order() if name != backend_id]
+            freed = [self._detach(candidates[0])] if candidates else []
+            if freed and self._active_id == freed[0]:
+                self._active_id = None
+        self._free(freed)
+        return bool(freed)
+
     def select(self, backend_id: str) -> None:
         with self._lock:
             self._check(backend_id)

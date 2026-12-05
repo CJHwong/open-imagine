@@ -52,6 +52,12 @@ class ReadyModelResidency(ModelResidencyGateway):
     def reclaimable_gib(self, backend_id: str) -> float:
         return self._residency.reclaimable_gib(backend_id)
 
+    def evictable_gib(self, backend_id: str) -> float | None:
+        return self._residency.evictable_gib(backend_id)
+
+    def release_evictable(self, backend_id: str) -> bool:
+        return self._residency.release_evictable(backend_id)
+
     def can_keep(self, backend_id: str) -> bool:
         return self._residency.can_keep(backend_id)
 
