@@ -72,7 +72,7 @@ def png_facts(media: bytes) -> dict:
 
 
 def wav_facts(media: bytes) -> dict:
-    """Rate, channels and seconds from the RIFF chunks themselves.
+    """Rate, channels and audio_seconds from the RIFF chunks themselves.
 
     A search for `data` finds the word in any metadata block before it, and a float file
     has a wider format block. Walking the chunks reads the header the file means.
@@ -100,7 +100,9 @@ def wav_facts(media: bytes) -> dict:
         return {}
     width = facts.pop("_width")
     stride = facts["sample_rate"] * facts["channels"] * width // 8
-    facts["seconds"] = round(frames / stride, 2) if stride else 0
+    # Not `seconds`: the row's `seconds` is the wall time of the case, and it is written
+    # after these facts, so a shared key would lose the length of the audio.
+    facts["audio_seconds"] = round(frames / stride, 2) if stride else 0
     return facts
 
 
@@ -372,6 +374,15 @@ def studio_state(base: str) -> dict | None:
         return None
 
 
+def studio_memory(state: object) -> dict | None:
+    """The `memory` block of a state answer, which nests under `studio` in a full state."""
+    if not isinstance(state, dict):
+        return None
+    nested = state.get("studio")
+    studio = nested if isinstance(nested, dict) else state
+    return studio.get("memory") or {}
+
+
 def result_metadata(body: bytes) -> dict | None:
     """The engine metadata in a JSON result, when the result carries one."""
     if body[:1] != b"{":
@@ -420,6 +431,10 @@ class MemorySampler(threading.Thread):
     frees inside one job shows nothing at the two ends of it, so the ends are not a peak.
     The host counters are cumulative, so their delta from the start is the run's page and
     swap activity. The process tree and the studio's MLX counters say what held the memory.
+
+    The MLX counters are the studio process's own. A child engine has its own allocator,
+    which these never see. The studio's peak is a high-water mark over its whole life, so
+    it belongs to this case only when it rose during the case.
     """
 
     def __init__(self, base: str | None = None, interval: float = SAMPLE_SECONDS):
@@ -444,6 +459,10 @@ class MemorySampler(threading.Thread):
         self._footprint_peak = None
         self._mlx = {"active_bytes": None, "cache_bytes": None, "peak_bytes": None}
         self._resident = None
+        memory = studio_memory(studio_state(base)) if base else None
+        self._resident_start = memory.get("resident") if memory is not None else None
+        mlx_start = (memory or {}).get("mlx") or {}
+        self._mlx_peak_start = mlx_start.get("peak_bytes") if isinstance(mlx_start.get("peak_bytes"), int) else None
 
     def _sample(self) -> None:
         host = host_memory()
@@ -473,11 +492,8 @@ class MemorySampler(threading.Thread):
                             footprint if self._footprint_peak is None else max(self._footprint_peak, footprint)
                         )
         if self._base:
-            state = studio_state(self._base)
-            if state is not None:
-                nested = state.get("studio")
-                studio = nested if isinstance(nested, dict) else state
-                memory = studio.get("memory") or {}
+            memory = studio_memory(studio_state(self._base))
+            if memory is not None:
                 mlx = memory.get("mlx") or {}
                 for key in ("active_bytes", "cache_bytes", "peak_bytes"):
                     value = mlx.get(key)
@@ -545,13 +561,17 @@ class MemorySampler(threading.Thread):
         if self._footprint_peak is not None:
             result["footprint_peak_gib"] = round(self._footprint_peak, 3)
         if any(value is not None for value in self._mlx.values()):
+            peak = self._mlx["peak_bytes"]
+            rose = peak is not None and self._mlx_peak_start is not None and peak > self._mlx_peak_start
             result.update(
                 {
                     "mlx_active_max_bytes": self._mlx["active_bytes"],
                     "mlx_cache_max_bytes": self._mlx["cache_bytes"],
-                    "mlx_peak_max_bytes": self._mlx["peak_bytes"],
+                    "mlx_peak_max_bytes": peak if rose else None,
                 }
             )
+        if self._resident_start is not None:
+            result["resident_start"] = self._resident_start
         if self._resident is not None:
             result["resident"] = self._resident
         result["samples"] = self.samples
