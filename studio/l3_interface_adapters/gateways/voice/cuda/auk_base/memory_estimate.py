@@ -12,8 +12,9 @@ model idling 13.9 GiB below the start in a direct child run, and 15.3 to 15.6 Gi
 the studio, which holds the child and its pipes. The 20.4 GiB peak keeps about 0.6 GiB
 above the cold run.
 
-A device with its own memory keeps the f32 weights and the measured f32 figures: a 30.0 GiB
-peak and a 29.4 GiB idle footprint. The provider footprint follows the same choice.
+A device with its own memory keeps the f32 weights and the f32 figures measured on Spark: a
+30.0 GiB peak and a 29.4 GiB idle. A discrete card's own memory is not calibrated; the
+provider footprint follows the same choice.
 """
 
 from collections.abc import Mapping
