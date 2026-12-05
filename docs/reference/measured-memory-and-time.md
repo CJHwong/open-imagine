@@ -579,9 +579,9 @@ The default is the bundled FlashAttention kernel, `pytorch_flash::flash_fwd_kern
 cuDNN choice runs `cudnn_generated_fort_native_sdpa_sm80_flash_fprop_wmma_f16`. It is 5 to
 12% faster, and its bf16 output differs from flash by a maximum of 9.8e-4 against a mean
 magnitude of 3.0e-2. Both kernels are sm80 code. This wheel has no native SM121 attention
-kernel. A scoped cuDNN choice is a candidate for an attention-bound edit. It is not
-implemented, because it changes a backend globally or needs a per-model wrapper, and the
-output is not identical.
+kernel. Rejected candidate: a scoped cuDNN choice is 5 to 12% faster on an attention-bound
+edit, but it forces a backend and its output is not identical. The shipped backends keep
+the default.
 
 The H3 decoder down-projection is the one confirmed bias GEMM fault. At 1797 × 2048 × 8192,
 a fused bias selected `cutlass_80_wmma_tensorop_bf16_s161616gemm` at 14.5 TFLOP/s and 4.15 ms.
