@@ -35,6 +35,9 @@ omit = [
     "studio/l3_interface_adapters/gateways/image/mlx/krea_2/krea2_model.py",
     "studio/l3_interface_adapters/gateways/image/mlx/minimax_h3_image/h3_image_pe_child.py",
     "studio/l3_interface_adapters/gateways/image/cuda/minimax_h3_image/h3_image_pe_nvfp4_weights.py",
+    # Layout's runtime builds diffusers classes and an ancestral scheduler with torch, which
+    # lives in the child's environment. Its test skips here; the Mac suite covers it.
+    "studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/layout.py",
     "studio/l3_interface_adapters/gateways/image/mlx/qwen_image_2_1_turbo/official_qwen_turbo_backend_gateway.py",
     "studio/l3_interface_adapters/gateways/image/qwen_runtime/edit.py",
     "studio/l3_interface_adapters/gateways/image/qwen_runtime/generator.py",
