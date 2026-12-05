@@ -1104,3 +1104,35 @@ def test_the_stage_recorder_keeps_each_transition_once():
 
     stages = recorder.finish()
     assert [(stage["stage"], stage["step"]) for stage in stages] == [("running", 0), ("running", 1)]
+
+
+def test_the_sampler_reads_the_studio_memory_and_mlx_from_the_state(monkeypatch):
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(
+        run_matrix,
+        "host_memory",
+        lambda: {"available_gib": 50.0, "free_gib": 40.0, "compressed_gib": 1.0, "swap_used_gib": 2.0, "counters": {}},
+    )
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    monkeypatch.setattr(
+        run_matrix,
+        "studio_state",
+        lambda base: {
+            "studio": {
+                "memory": {
+                    "resident": ["yue_2"],
+                    "mlx": {"active_bytes": 7, "cache_bytes": 8, "peak_bytes": 9},
+                }
+            }
+        },
+    )
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["mlx_active_max_bytes"] == 7
+    assert result["mlx_cache_max_bytes"] == 8
+    assert result["mlx_peak_max_bytes"] == 9
+    assert result["resident"] == ["yue_2"]

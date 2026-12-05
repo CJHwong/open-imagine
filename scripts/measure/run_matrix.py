@@ -366,7 +366,7 @@ def footprint_gib(pids: list[int]) -> float | None:
 
 def studio_state(base: str) -> dict | None:
     try:
-        with urllib.request.urlopen(base.rstrip("/") + "/api/v1/studio", timeout=3) as answer:
+        with urllib.request.urlopen(base.rstrip("/") + "/api/v1/state", timeout=3) as answer:
             return json.loads(answer.read())
     except (OSError, ValueError, urllib.error.URLError):
         return None
@@ -475,7 +475,9 @@ class MemorySampler(threading.Thread):
         if self._base:
             state = studio_state(self._base)
             if state is not None:
-                memory = (state.get("studio") or {}).get("memory") or {}
+                nested = state.get("studio")
+                studio = nested if isinstance(nested, dict) else state
+                memory = studio.get("memory") or {}
                 mlx = memory.get("mlx") or {}
                 for key in ("active_bytes", "cache_bytes", "peak_bytes"):
                     value = mlx.get(key)
