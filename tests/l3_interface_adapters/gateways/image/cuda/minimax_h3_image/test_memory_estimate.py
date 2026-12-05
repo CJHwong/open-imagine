@@ -35,8 +35,40 @@ def test_edit_adds_the_measured_reference_cost():
     one = estimate_peak_gib({"mode": "edit", "size": "match", "references": [reference()]}, quantize="fp8")
     four = estimate_peak_gib({"mode": "edit", "size": "match", "references": [reference()] * 4}, quantize="fp8")
 
-    assert one == 68.8
-    assert four == 76.6
+    assert one == 69.3
+    assert four == 78.6
+
+
+# Whole-machine peaks measured on the DGX Spark on 2026-12-06, fp8, each from a freshly loaded
+# model, and the highest of the same request inside a sequence. The estimate must cover each.
+MEASURED_EDIT_PEAKS = (
+    ((1024, 1024), 1, 63.61),
+    ((1024, 1024), 2, 65.91),
+    ((1024, 1024), 4, 69.95),
+    ((1536, 1536), 4, 71.65),
+    ((2048, 2048), 1, 66.35),
+    ((2048, 2048), 2, 71.68),
+    ((2048, 2048), 4, 76.74),
+)
+
+
+@pytest.mark.parametrize(("size", "count", "measured"), MEASURED_EDIT_PEAKS)
+def test_every_measured_edit_peak_is_covered(size, count, measured):
+    payload = {"mode": "edit", "size": "match", "references": [reference(size)] * count}
+
+    assert estimate_peak_gib(payload, quantize="fp8") >= measured
+
+
+def test_each_reference_carries_a_fixed_cost_beside_its_tokens():
+    # Above the output's own peak, four references at 1024 added 3.3 GiB more than one at
+    # 2048, although they hold the same tokens: every reference also costs a fixed amount.
+    four_small = estimate_peak_gib(
+        {"mode": "edit", "size": "2048x2048", "references": [reference((1024, 1024))] * 4}, quantize="fp8"
+    )
+    one_large = estimate_peak_gib({"mode": "edit", "size": "2048x2048", "references": [reference()]}, quantize="fp8")
+
+    assert four_small is not None and one_large is not None
+    assert four_small - one_large == pytest.approx(3.3, abs=0.05)
 
 
 def test_a_smaller_reference_costs_less_and_match_uses_it_as_the_canvas():
@@ -44,7 +76,7 @@ def test_a_smaller_reference_costs_less_and_match_uses_it_as_the_canvas():
         {"mode": "edit", "size": "match", "references": [reference((1024, 1024))]}, quantize="fp8"
     )
 
-    assert small == pytest.approx(64.6, abs=0.1)
+    assert small == pytest.approx(65.5, abs=0.1)
 
 
 def test_edit_fails_closed_without_or_with_too_many_references():
