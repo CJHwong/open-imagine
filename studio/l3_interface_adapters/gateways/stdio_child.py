@@ -36,6 +36,17 @@ those. The code is read before the group is killed, because the kill replaces it
 A child prints `ready` on stderr once its engine is loaded. Starting a child
 takes no time, but loading takes a minute, and a server that reported itself
 ready before that made its first request pay for the load.
+
+A kill returns only once the whole group is gone. SIGKILL ends the `uv` wrapper at
+once, but the engine under it stays in the group as a zombie while the kernel unmaps
+its model. On the DGX Spark on 2026-12-06 the group read present until the memory was
+back and gone one sample later: 1.20 and 1.31 s after a cancel of H3-Image at 2048,
+1.63 s for LTX 2.5, whose engine held 78 GiB. The operation had read cancelled at 0.3 s.
+Returning at the wrapper's exit let the next request measure the free memory while the
+old engine still held it: a 1024 image that fits was refused at 49.2 GiB free after a
+cancel, and at 39.9 GiB right after a workspace switch released LTX. GROUP_EXIT_BOUND
+is about eight times the slowest exit measured. A group still there at the bound is
+named on stderr, and the kill reports that its memory is not free.
 """
 
 import contextlib
@@ -46,6 +57,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -62,6 +74,8 @@ SAID_IN_MESSAGE = 3
 READY_LINE = b"ready"
 SCRATCH_ENV = "SPEECH_GEN_SCRATCH"
 EXIT_GRACE = 5  # seconds a child whose pipes closed gets to end, so its own exit code is read
+GROUP_EXIT_BOUND = 15.0  # seconds a killed group gets to leave; see the module note
+GROUP_EXIT_POLL = 0.05
 
 
 class EngineExited(RuntimeError):
@@ -180,12 +194,13 @@ class StdioChild:
             self.stop()
             raise EngineExited("the engine stopped while loading" + self._last_words(), exit_code)
 
-    def stop(self) -> None:
-        """Kill the child and free its memory."""
+    def stop(self) -> bool:
+        """Kill the child. True once its whole group is gone, so its memory is free."""
         if self._proc is None:
-            return
-        self._kill()
+            return True
+        gone = self._kill()
         self._proc = None
+        return gone
 
     def request(
         self,
@@ -244,6 +259,8 @@ class StdioChild:
         # Only a kill counts as a cancel. A cancel that lands after the answer
         # keeps the finished clip and the warm child.
         if killed.is_set():
+            # The watcher's kill may still be waiting for the group; the cancel ends after it.
+            watcher.join(GROUP_EXIT_BOUND + EXIT_GRACE + 1)
             self._proc = None  # the kill took the engine with it
             self._drain()  # so no reader is left to append to the next job's message
             raise Cancelled(f"stopped at step {self._last_step}")
@@ -381,19 +398,21 @@ class StdioChild:
                 return
             answered.wait(min(0.4, remaining))
 
-    def _kill(self, generation: int | None = None) -> None:
+    def _kill(self, generation: int | None = None) -> bool:
         """Kill the child and anything it started, by the group id taken at spawn.
 
         A watcher can outlive the job that started it by up to a second. A kill that
         names an older generation is a no-op, so it can neither signal the engine that
         replaced its child nor remove that engine's scratch folder.
+
+        True once the group is gone. False when the group outlived GROUP_EXIT_BOUND.
         """
         with self._lifecycle:
             if generation is not None and generation != self._generation:
-                return
+                return True  # its own engine was already killed, by the kill that replaced it
             proc, pgid, scratch = self._proc, self._pgid, self._scratch
         if proc is None or pgid is None:
-            return
+            return True
         try:
             try:
                 os.killpg(pgid, signal.SIGKILL)
@@ -403,6 +422,7 @@ class StdioChild:
             # of its own, and its scratch folder has to go whether or not it is reaped.
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=5)
+            return _await_group_exit(pgid)
         finally:
             PREPARE_PROCESSES.leave(pgid)
             self._remove_scratch(scratch)
@@ -420,3 +440,34 @@ class StdioChild:
             shutil.rmtree(folder)
         if self._scratch == folder:
             self._scratch = None
+
+
+def _await_group_exit(pgid: int) -> bool:
+    """Wait for every process of the group to leave, up to GROUP_EXIT_BOUND."""
+    deadline = time.monotonic() + GROUP_EXIT_BOUND
+    while True:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            pass  # it is there, we just may not signal it
+        if time.monotonic() >= deadline:
+            print(
+                f"[engine] process group {pgid} outlived its kill by {GROUP_EXIT_BOUND:g}s; "
+                f"left: {_group_members(pgid)}; its memory is not free",
+                file=sys.stderr,
+                flush=True,
+            )
+            return False
+        time.sleep(GROUP_EXIT_POLL)
+
+
+def _group_members(pgid: int) -> str:
+    """The pids still in the group, read from ps, which both macOS and Linux carry."""
+    try:
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,pgid="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"unknown ({type(error).__name__})"
+    members = [fields[0] for fields in (line.split() for line in listing.splitlines()) if fields[1:] == [str(pgid)]]
+    return " ".join(members) or "none listed"
