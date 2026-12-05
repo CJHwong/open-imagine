@@ -17,6 +17,14 @@ more, so each reference costs a fixed 1.1 GiB beside 2.0 GiB per 2048-square of 
 after the engine clamps its short edge to 1024 to 2048. The earlier fit charged tokens only
 and read four references at 1024 1.8 GiB below the measured 68.28. The constants below are
 whole-machine peaks, and the estimate adds one 1.5 GiB margin.
+
+The fp8-encoder build keeps the transformer at bf16. Measured the same way on 2026-12-06, two
+fresh-load repeats per case, it peaked at 92.92 GiB generating at 1024 square and 93.84 at 2048.
+In a sequence the studio keeps the pool that earlier requests grew, so later requests peaked
+higher: generates at 94.33 to 94.41 GiB at every size, and a cold reload right after a cancel
+at 93.6. One flat line at 94.5 covers them all. Its edits follow the fp8 reference cost on that
+line with a base of 0.7 instead of 0.4: two references at 2048 peaked at 101.31 in a sequence
+and four at 1024 at 100.65, so every measured row sits under its estimate by the full margin.
 """
 
 from collections.abc import Mapping
@@ -28,13 +36,11 @@ from studio.l3_interface_adapters.gateways.memory.inputs import (
     _reference_sizes,
 )
 
-MINIMAX_H3_IMAGE_CUDA_CALIBRATED_QUANTIZE = "fp8"
 MINIMAX_H3_IMAGE_CUDA_SMALL_TOKENS = (1024 // 16) * (1024 // 16)
 MINIMAX_H3_IMAGE_CUDA_LARGE_TOKENS = (2048 // 16) * (2048 // 16)
-MINIMAX_H3_IMAGE_CUDA_SMALL_PEAK_GIB = 62.0
-MINIMAX_H3_IMAGE_CUDA_LARGE_PEAK_GIB = 64.3
+# For each measured build: the generate peak at 1024 and at 2048 square, and the edit base.
+MINIMAX_H3_IMAGE_CUDA_BUILDS_GIB = {"fp8": (62.0, 64.3, 0.4), "fp8-encoder": (94.5, 94.5, 0.7)}
 MINIMAX_H3_IMAGE_CUDA_PEAK_MARGIN_GIB = 1.5
-MINIMAX_H3_IMAGE_CUDA_EDIT_BASE_GIB = 0.4
 MINIMAX_H3_IMAGE_CUDA_REFERENCE_TOKENS = (2048 // 16) * (2048 // 16)
 MINIMAX_H3_IMAGE_CUDA_REFERENCE_PEAK_GIB = 2.0
 MINIMAX_H3_IMAGE_CUDA_REFERENCE_FIXED_GIB = 1.1
@@ -44,16 +50,19 @@ MINIMAX_H3_IMAGE_CUDA_MAX_REFERENCES = 4
 
 
 def estimate_peak_gib(payload: Mapping[str, object], *, quantize: str | None = None) -> float | None:
-    if quantize != MINIMAX_H3_IMAGE_CUDA_CALIBRATED_QUANTIZE or _has_loras(payload.get("loras")):
+    build = MINIMAX_H3_IMAGE_CUDA_BUILDS_GIB.get(quantize or "")
+    if build is None or _has_loras(payload.get("loras")):
         return None
+    small, large, base = build
+    line = (small, large)
     mode = str(payload.get("mode") or "generate")
     references = _reference_sizes(payload.get("references"), payload.get("reference_sizes"))
     if references is None:
         return None
     if mode == "generate":
-        peak = _generate(payload, references)
+        peak = _generate(payload, references, line)
     elif mode == "edit":
-        peak = _edit(payload, references)
+        peak = _edit(payload, references, line, base)
     else:
         return None
     return None if peak is None else round(peak + MINIMAX_H3_IMAGE_CUDA_PEAK_MARGIN_GIB, 1)
@@ -64,25 +73,25 @@ def _tokens(width: int, height: int) -> int:
     return ceil(width / 16) * ceil(height / 16)
 
 
-def _generate_peak(tokens: int) -> float:
+def _generate_peak(tokens: int, line: tuple[float, float]) -> float:
+    small, large = line
     if tokens <= MINIMAX_H3_IMAGE_CUDA_SMALL_TOKENS:
-        return MINIMAX_H3_IMAGE_CUDA_SMALL_PEAK_GIB
+        return small
     fraction = (tokens - MINIMAX_H3_IMAGE_CUDA_SMALL_TOKENS) / (
         MINIMAX_H3_IMAGE_CUDA_LARGE_TOKENS - MINIMAX_H3_IMAGE_CUDA_SMALL_TOKENS
     )
-    return (
-        MINIMAX_H3_IMAGE_CUDA_SMALL_PEAK_GIB
-        + (MINIMAX_H3_IMAGE_CUDA_LARGE_PEAK_GIB - MINIMAX_H3_IMAGE_CUDA_SMALL_PEAK_GIB) * fraction
-    )
+    return small + (large - small) * fraction
 
 
-def _generate(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]) -> float | None:
+def _generate(
+    payload: Mapping[str, object], references: tuple[tuple[int, int], ...], line: tuple[float, float]
+) -> float | None:
     if references or payload.get("mask") or payload.get("each_reference"):
         return None
     width, height = _image_size(payload.get("size", "1024x1024"))
     if width is None or height is None or not _allowed(width, height):
         return None
-    return _generate_peak(_tokens(width, height))
+    return _generate_peak(_tokens(width, height), line)
 
 
 def _allowed(width: int, height: int) -> bool:
@@ -91,13 +100,18 @@ def _allowed(width: int, height: int) -> bool:
     return width * height <= MINIMAX_H3_IMAGE_CUDA_MAX_PIXELS
 
 
-def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]) -> float | None:
+def _edit(
+    payload: Mapping[str, object],
+    references: tuple[tuple[int, int], ...],
+    line: tuple[float, float],
+    base: float,
+) -> float | None:
     if not references or len(references) > MINIMAX_H3_IMAGE_CUDA_MAX_REFERENCES:
         return None
     width, height = _output_size(payload, references)
     if width is None or height is None or not _allowed(width, height):
         return None
-    peak = _generate_peak(_tokens(width, height))
+    peak = _generate_peak(_tokens(width, height), line)
     counts = []
     for size in references:
         tokens = _reference_tokens(*size)
@@ -108,7 +122,7 @@ def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]
         MINIMAX_H3_IMAGE_CUDA_REFERENCE_FIXED_GIB * len(counts)
         + MINIMAX_H3_IMAGE_CUDA_REFERENCE_PEAK_GIB * sum(counts) / MINIMAX_H3_IMAGE_CUDA_REFERENCE_TOKENS
     )
-    return peak + MINIMAX_H3_IMAGE_CUDA_EDIT_BASE_GIB + reference_peak
+    return peak + base + reference_peak
 
 
 def _output_size(

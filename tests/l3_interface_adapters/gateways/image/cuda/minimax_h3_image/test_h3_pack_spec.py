@@ -55,6 +55,16 @@ def test_the_studio_expects_the_manifest_the_child_checks_and_writes(monkeypatch
     }
 
 
+def test_the_fp8_encoder_pack_names_its_own_quantizer_and_recipe(monkeypatch):
+    monkeypatch.setattr(h3_pack_spec, "source_revision", lambda model: "5f90473")
+
+    (asset,) = pack_assets(construction.PROVIDER, {"pack_dir": "/packs", "quantize": "fp8-encoder"})
+
+    assert asset.expected is not None
+    assert asset.expected()["quantize"] == "fp8-encoder"
+    assert asset.expected()["recipe"] == "w8a8-encoder-bf16-transformer"
+
+
 def test_a_matching_environment_has_no_mismatch_and_another_names_each_package():
     assert h3_pack_spec.version_mismatch(dict(h3_pack_spec.RUNTIME_VERSIONS)) is None
     assert h3_pack_spec.version_mismatch({**h3_pack_spec.RUNTIME_VERSIONS, "torch": "2.14.1+cu130"}) == (

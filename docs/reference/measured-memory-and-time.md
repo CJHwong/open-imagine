@@ -818,9 +818,10 @@ still the default because the whole model at bf16 is about 127 GB, and this mach
 before activations. That build, an fp8 encoder with a bf16 transformer, was built and measured
 on 2026-12-06. It is faster on large outputs and edits: a 2048 square took 21 to 22 s against
 27 to 28 s, and a one-reference 2048 edit 57.9 s against 91.9 s. It is slower on small and cold
-runs. It idles at 92 to 96 GiB. A 2048 edit with four references peaked at 104.24 GiB warm and
-102.80 GiB from a fresh load, both over the 102.2 GiB boundary. The
-fp8 build stays the default, and the change waits on the user's quality decision.
+runs. It idles at 92.3 GiB after its first image and up to 103.9 after four references at 2048.
+A 2048 edit with four references peaked at 104.24 GiB warm and 102.80 GiB from a fresh load. The
+fp8 build stays the default; the user made this build opt-in on 2026-12-06, as
+`quantize = "fp8-encoder"`.
 
 Attention at head dimension 128, bf16, no mask, non-causal, on the H3 and LTX shapes:
 
@@ -1209,6 +1210,7 @@ and each line continues past its largest measured clip.
 | --- | ---: | ---: | ---: | --- |
 | Qwen Turbo CUDA bf16 | 37.01 | 38.71, 10 references | 34.0 | 44.9 small, 52.3 above 1.2 MP; 69.2 edit, 74.3 above 4 references, 98.8 above 4 at 1344 |
 | H3-Image CUDA fp8 | 61.99 | 16.3, four 2048-square references | 65.0 | 63.5 to 65.8 on the token line; 69.3 edit with one 2048-square reference, 78.6 with four, 70.3 with four at 1024 |
+| H3-Image CUDA fp8-encoder (opt-in) | 93.05 | 11.9, four 2048-square references in a sequence | 100.0 | 96.0 flat; 98.3 edit with one reference at 1024, 109.1 with four at 2048 |
 | LTX-2.5 CUDA | 82.46 | 15.31, 1920 by 1088 | 78.6 | 84 to 97 on the token line |
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
@@ -1246,6 +1248,32 @@ transient is the in-sequence four-reference peak against the declared 60.4 GiB i
 estimator fails closed for another quantize, another checkpoint, a reference larger than
 2048 square, and a canvas above 4.2 MP.
 
+The opt-in fp8-encoder build keeps the transformer at bf16. It was measured on 2026-12-06 the
+same way, with two fresh-load repeats per case, every request also run in a sequence, and a cold
+reload right after a cancel. The generate line is the highest generate row plus the 1.5 GiB
+margin. The edits use the fp8 reference fit on that line, and a test checks that every row sits
+under its estimate by at least the margin. A sequence keeps the pool earlier requests grew, so
+its rows set most cells:
+
+| Case | Highest whole-machine peak (GiB) | Estimate |
+| --- | ---: | ---: |
+| Generate, any measured size | 94.41, 1024 by 576 and 2304 by 1728 in a sequence | 96.0 |
+| One reference at 1024 | 96.2 in a sequence | 98.3 |
+| Two at 1024 | 96.79 in a sequence | 99.9 |
+| Four at 1024 | 100.65 in a sequence | 103.1 |
+| Four at 1536 | 101.48 in a sequence | 105.6 |
+| One at 2048 | 96.49 | 99.8 |
+| Two at 2048 | 101.31 in a sequence | 102.9 |
+| Four at 2048 | 104.24 in a sequence | 109.1 |
+
+So the generate line is flat at 94.5 GiB, and the edit base is 0.7 GiB instead of 0.4; the
+reference cost is the fp8 one. The credit is 92.3 GiB, the idle after its first image; the
+idle grew to 104 GiB after four references at 2048. Admission counts the estimate less that
+credit, plus the 8 GiB reserve, against the memory free now. The 84% residency boundary does
+not refuse a run. With the memory check on, after four at 1024, four at 1536 and two at 2048,
+four at 2048 was refused with 18.0 GiB free. That studio ran the estimate before this refit,
+108.2 GiB, so it asked for 15.9 + 8 GiB; the refit asks for 16.8 + 8.
+
 The footprints are the whole-machine idle each model held after its first run. The AuK rows
 are the 2026-12-05 measurements with the weights at bf16. The child now skips the thinker's
 f32 upcast on a shared-memory device, so the cold peak sits about 4 GiB above the idle
@@ -1265,7 +1293,7 @@ the 15.3 to 16.15 GiB studio idle, while its 16.2 GiB budget stays above the idl
 with cuBLAS 12.9. A discrete card has no
 AuK credit, because the 30.3 and 29.4 GiB figures are the Spark's f32 idle on shared memory.
 H3-Image's credit is 60.4 GiB, its idle after the layer drop; its 65.0 GiB budget stays above
-it. A declared footprint is not by itself a guaranteed amount of reclaimable memory.
+it. The opt-in fp8-encoder build's credit is 92.3 GiB, its idle after the first image. A declared footprint is not by itself a guaranteed amount of reclaimable memory.
 
 #### LTX-2.5 Edit on CUDA
 
