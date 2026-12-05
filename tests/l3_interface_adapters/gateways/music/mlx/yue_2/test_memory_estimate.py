@@ -36,10 +36,17 @@ def transcription_reference(seconds=4.5, rate=16000):
 
 
 def test_yue_transcription_uses_its_measured_limit():
-    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(4.5)) == 4.8
-    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(115)) == 4.8
+    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(4.5)) == 6.0
+    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(115)) == 6.0
     assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(115.1)) is None
     assert estimate("music", "yue_2", "transcribe") is None
+
+
+@pytest.mark.parametrize("measured", (4.74, 5.14, 4.98, 5.24, 5.22, 5.66, 5.62, 5.67, 5.64))
+def test_the_transcription_bound_stays_above_every_fresh_child_drop(measured):
+    """A transcription on a fresh child loads the transcriber, and a 114-second song read
+    up to 5.67 GiB of headroom. The bound is flat in length, so a silent reference stands in."""
+    assert estimate("music", "yue_2", "transcribe", reference_audio=transcription_reference(114)) > measured
 
 
 @pytest.mark.parametrize(

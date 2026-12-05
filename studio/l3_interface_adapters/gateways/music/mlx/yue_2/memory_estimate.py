@@ -27,11 +27,13 @@ YUE2_WEIGHT_FLOOR_GIB = 10.0
 # transcriber alone. The 2026-12-05 matrix measured 4.5, 24.5, 60 and 115-second references
 # across full, melody-full and melody-vocal. The highest system-headroom drop was 4.74 GiB on
 # the first case, the load included; the child's MLX peak was 4.14 GiB and the process-tree
-# RSS peak 5.63 GiB. 4.8 stays above the system drop for every case, and the peak did not grow
-# with the reference length in that range. A longer reference has no estimate, and a cover
-# with one has none either, because a cache miss runs the same transcriber. The RSS is not
-# the admission figure. The 16 GiB limit was the older worker's.
-YUE2_TRANSCRIPTION_LIMIT_GIB = 4.8
+# RSS peak 5.63 GiB. The peak did not grow with the reference length in that range. On
+# 2026-12-06 a 114-second song on a fresh child, the load included, read 4.98 to 5.67 GiB in
+# eight runs; the same song on a warm child read 3.80 to 4.14. 6.0 stays above every row. A
+# longer reference has no estimate, and a cover with one has none either, because a cache
+# miss runs the same transcriber. The RSS is not the admission figure. The 16 GiB limit was
+# the older worker's.
+YUE2_TRANSCRIPTION_LIMIT_GIB = 6.0
 MEASURED_TRANSCRIPTION_REFERENCE_SECONDS = 115.0
 
 
