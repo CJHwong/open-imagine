@@ -660,7 +660,7 @@ def test_a_voice_row_keeps_the_audio_length_beside_the_wall_time(work, monkeypat
     facts = run_matrix.output_facts(one_second_wav(), "voice")
     monkeypatch.setattr(run_matrix, "_drive", lambda *_args, **_kwargs: {"status": "succeeded", **facts})
     with served() as studio:
-        record = run(studio, work, one_case(), monkeypatch)
+        record = run(studio, work, one_case(kind="voice"), monkeypatch)
 
     assert record["audio_seconds"] == 1.0
 
@@ -1199,6 +1199,37 @@ def test_the_sampler_credits_no_mlx_peak_when_it_could_not_read_the_start(monkey
 
     assert result["mlx_active_max_bytes"] == 7
     assert result["mlx_peak_max_bytes"] is None
+
+
+@pytest.mark.parametrize(
+    "state",
+    (
+        {"memory": "x"},
+        {"memory": {"mlx": [1]}},
+        {"studio": {"memory": [1]}},
+        {"memory": {"resident": "abc", "mlx": {"peak_bytes": 5}}},
+    ),
+)
+def test_a_malformed_memory_block_does_not_stop_the_case(monkeypatch, state):
+    """The sampler starts outside the case's error handling, so a bad block would end the campaign."""
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: state)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert "resident_start" not in result
+    assert "resident" not in result
+    assert result.get("mlx_peak_max_bytes") is None
+
+
+@pytest.mark.parametrize("state", ({"studio": {"memory": "x"}}, {"studio": {"memory": [1]}}, {"studio": [1]}))
+def test_a_malformed_studio_block_leaves_the_live_configuration_empty(state):
+    assert run_matrix.live_configuration(state, lambda workspace, backend: {})["memory_policy"] is None
 
 
 def test_a_state_answer_that_is_not_an_object_has_no_memory_block():

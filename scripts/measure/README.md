@@ -26,8 +26,9 @@ in a scratch directory.
    download's own buffers are counted. The peak drop cannot go negative, because the minimum
    starts at the start value; the end value can sit above the start, which means the run
    evicted more page cache than it allocated. Linux reads `MemAvailable`. macOS has no
-   `/proc/meminfo`, so the runner reads `vm_stat` free and inactive pages, and records the
-   compressed and swap figures beside it. It also samples the studio's process tree, its
+   `/proc/meminfo`, so a Mac row has no `free_*` fields and no `peak_drop_gib`. It carries
+   `available_*` fields and `available_drop_gib` instead, from `vm_stat` free and inactive
+   pages, with the compressed and swap figures beside them. It also samples the studio's process tree, its
    physical footprint every fifth sample, and the MLX allocator counters the state route
    reports, so a Mac row says which process held what.
 5. Every successful result is recorded with its SHA-256 and with the facts its own bytes
