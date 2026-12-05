@@ -2,28 +2,38 @@
 
 Measured on the DGX Spark GB10, 121.7 GiB unified, the bf16 release and its Qwen encoder,
 through the studio API. A cold 4 s design loaded the model and moved MemAvailable by
-30.29 GiB; the model then idled at that figure. A warm 12 s design moved it by 0.26 GiB, and a
-4 s clone or edit by 0.01.
+30.29 GiB; the model then idled at that figure. A warm 12 s design moved it by 0.26 GiB, and
+a 4 s clone or edit by 0.01.
 
-The child now stores the Linear and Conv1d weights at bf16 on this machine. Measured again on
-2026-12-05, a cold 4 s design moved MemAvailable by 27.51 GiB at its lowest and left the
-model idling 16.12 GiB below the start. The load still passes through the f32 weights, so the
-peak stays near the old figure while the idle falls. The 28 GiB peak keeps about 0.5 GiB above
-the cold run. A loaded model is charged the difference, which is the load transient.
+On a device that shares the host's memory the child now keeps the weights autocast casts at
+bf16 from the load, and skips upstream's upcast of the thinker to f32. Measured again on
+2026-12-05, a cold 4 s design moved MemAvailable by 19.85 GiB at its lowest and left the
+model idling 13.8 GiB below the start in a direct child run, and 15.3 to 15.6 GiB through
+the studio, which holds the child and its pipes. The 20.5 GiB peak keeps about 0.6 GiB
+above the cold run.
+
+A device with its own memory keeps the f32 weights and the measured f32 figures: a 31.0 GiB
+peak and a 30.3 GiB idle footprint. The provider footprint follows the same choice.
 """
 
 from collections.abc import Mapping
 
-AUK_FLASH_CUDA_PEAK_GIB = 28.0
+AUK_FLASH_CUDA_PEAK_GIB = 20.5
+AUK_FLASH_CUDA_DISCRETE_PEAK_GIB = 31.0
 AUK_FLASH_CUDA_SECONDS_GIB = 0.02
 AUK_FLASH_CUDA_MODES = ("clone", "design", "edit")
 
 
-def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
+def peak_gib(integrated: bool) -> float:
+    """The measured cold peak for the strategy this device runs."""
+    return AUK_FLASH_CUDA_PEAK_GIB if integrated else AUK_FLASH_CUDA_DISCRETE_PEAK_GIB
+
+
+def estimate_peak_gib(payload: Mapping[str, object], *, integrated: bool) -> float | None:
     mode = str(payload.get("mode") or "design")
     if mode not in AUK_FLASH_CUDA_MODES:
         return None
     seconds = payload.get("seconds", 0)
     if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds < 0:
         return None
-    return round(AUK_FLASH_CUDA_PEAK_GIB + AUK_FLASH_CUDA_SECONDS_GIB * seconds, 1)
+    return round(peak_gib(integrated) + AUK_FLASH_CUDA_SECONDS_GIB * seconds, 1)

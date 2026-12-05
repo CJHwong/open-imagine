@@ -4,6 +4,7 @@ import pytest
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l3_interface_adapters.gateways.voice.auk_runtime import construction as runtime_construction
+from studio.l3_interface_adapters.gateways.voice.cuda.auk_base import construction
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.construction import PROVIDER, voice_auk_cuda_backend
 
 
@@ -17,7 +18,19 @@ class Config:
 
 def test_the_provider_names_the_cuda_engine_and_the_voice_kind():
     assert (PROVIDER.engine, PROVIDER.kind, PROVIDER.backend_id) == ("cuda", "voice", "auk_base")
-    assert PROVIDER.resident_gib == 16.0
+    assert callable(PROVIDER.resident_gib)
+
+
+@pytest.mark.parametrize(("integrated", "footprint", "peak"), [(True, 15.6, 20.5), (False, 29.4, 30.1)])
+def test_the_footprint_and_the_estimator_follow_the_device(monkeypatch, integrated, footprint, peak):
+    monkeypatch.setattr(construction, "integrated_memory", lambda: integrated)
+    declared = PROVIDER.resident_gib
+    estimator = PROVIDER.estimator
+    assert callable(declared)
+    assert estimator is not None
+
+    assert declared() == footprint
+    assert estimator(Config())({"mode": "design", "seconds": 4}) == peak
 
 
 def test_the_command_runs_the_shared_child_script_with_the_base_variant(monkeypatch):
@@ -36,9 +49,3 @@ def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
     monkeypatch.delenv("UV", raising=False)
     with pytest.raises(ModelConfigurationError, match="needs uv on PATH"):
         voice_auk_cuda_backend(Config())
-
-
-def test_the_provider_declares_the_memory_estimator():
-    estimator = PROVIDER.estimator
-    assert estimator is not None
-    assert estimator(Config())({"mode": "design", "seconds": 4}) == 26.6

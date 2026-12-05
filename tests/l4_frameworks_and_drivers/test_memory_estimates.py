@@ -110,8 +110,10 @@ def test_all_mode_estimates_fail_closed_outside_the_calibrated_mac_setup(
 
 def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch):
     from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB
+    from studio.l3_interface_adapters.gateways.voice.cuda.auk_base import construction as auk_base_construction
 
     monkeypatch.setattr(memory_catalog.sys, "platform", "linux")
+    monkeypatch.setattr(auk_base_construction, "integrated_memory", lambda: True)
     image = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
     video = {
         "kind": "video",
@@ -125,7 +127,7 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
 
     assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) == 44.9
     assert estimate_peak_gib(video, SPARK_TOTAL_MEMORY_GIB) == 71.8
-    assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 26.6
+    assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 20.5
     assert estimate_peak_gib(image, 64.0) is None
 
 

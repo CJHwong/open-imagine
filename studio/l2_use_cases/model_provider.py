@@ -23,10 +23,12 @@ class ModelProvider:
     storage_assets: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     storage_name: str = ""
     storage_roots: tuple[str, ...] = ()
-    resident_gib: float | None = None
+    resident_gib: float | Callable[[], float | None] | None = None
     """The memory this model holds while it is loaded and idle, from its weight size.
     A boundary policy can keep only a model with this figure, because it cannot count
-    the cost of one without it. A run's transient peak still goes through admission."""
+    the cost of one without it. A run's transient peak still goes through admission.
+    A callable is read when the residency is built, for a model whose strategy, and so
+    its footprint, depends on the device."""
     ready_assets: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """Files a prepare builds and a run reads, such as a pack of quantized weights. The
     model is not ready without them. They stay out of the storage cleanup's scope."""

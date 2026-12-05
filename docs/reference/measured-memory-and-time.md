@@ -675,6 +675,25 @@ These requests use a verified public 20-second reference. The repeat uses the sa
 | transcribe repeat | 1.068 | 0.07597 | -0.036 | 9.76 |
 | cover | 72.229 | 71.25909 | 6.615 | 9.86 |
 
+The 2026-12-05 follow-up ran Generate, Transcribe, Cover and Generate again on one studio,
+then two NVFP4 generates. Peak is the whole-machine drop from before the request. Idle is
+the drop after it.
+
+| Step | Wall (s) | Peak (GiB) | Idle (GiB) |
+| --- | ---: | ---: | ---: |
+| bf16 generate, first | 99.56 | 16.03 | 11.8 |
+| bf16 transcribe | 7.78 | 2.94 | 14.7 |
+| bf16 cover | 24.83 | 1.26 | 13.7 |
+| bf16 generate, warm | 39.28 | 2.57 | 13.4 |
+| nvfp4 generate, first | 54.89 | 9.52 | 6.9 |
+| nvfp4 generate, warm | 29.61 | 1.65 | 7.0 |
+
+The transcriber stays loaded after its first use, so the child idles at 14.7 GiB until the next
+cover releases its temporary blocks to 13.7 GiB. The 13.8 GiB footprint covers that settled
+state; the transcribe peak of 2.94 GiB is inside the 23.0 GiB estimate. The warm generate is
+40 s against 100 s cold, and the second NVFP4 generate is 30 s against 55 s, so the decoder
+retention holds on both builds. The NVFP4 transcribe and cover paths were not run.
+
 ### Memory estimates for admission
 
 The CUDA figures that admission uses were measured on 2026-11-28 on this machine, through the
@@ -693,16 +712,18 @@ past its largest measured clip.
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
-| AuK Flash CUDA bf16 | 27.51 | 0.26, 12 s design | 16.1 | 28 + 0.02 per second |
-| Base AuK CUDA bf16 | 25.88 | 0.02, 4 s design | 16.0 | 26.5 + 0.02 per second |
+| AuK Flash CUDA bf16 | 19.62 | 0.26, 12 s design | 15.6 | 20.5 + 0.02 per second |
+| Base AuK CUDA bf16 | 19.40 | 0.02, 4 s design | 15.6 | 20.4 + 0.02 per second |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 13.8 | 23 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 7.0 | 13 + small input terms |
 
 The footprints are the whole-machine idle each model held after its first run. The AuK rows
-are the 2026-12-05 measurements with the weights at bf16; the earlier f32 figures were 30.29
-and 29.45 GiB. AuK still builds the model in f32 during the load, so the cold peak stays
-about 11 GiB above the idle footprint. The admission estimate keeps the whole-machine peak,
-so a run whose model is loaded pays that difference as the load transient. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
+are the 2026-12-05 measurements with the weights at bf16. The child now skips the thinker's
+f32 upcast on a shared-memory device, so the cold peak sits about 4 GiB above the idle
+footprint. A card with its own memory keeps the f32 load and the earlier peaks, 31.0 and
+30.0 GiB, with footprints of 30.3 and 29.4 GiB. The admission estimate keeps the
+whole-machine peak, so a run whose model is loaded pays that difference as the load
+transient. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
 took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
 
 #### LTX-2.5 Edit on CUDA
@@ -736,6 +757,25 @@ its measured peak by at least 3.2 GiB.
 The landscape rows were measured for the first CUDA Edit release; their times were not kept.
 With admission set to require an estimate, the 704 × 1280 water edit was admitted and finished
 in 230.7 s.
+
+#### Layout shape sweep, 2026-12-05
+
+One 512x512x25 source clip was generated through the studio, and its first frame was the look
+image. The LTX-2.5 model stayed resident at 78.6 GiB for every row. Peak is the additional
+MemAvailable drop above that model. Each output was checked with PyAV for width, height and
+frame count.
+
+| Output | Wall (s) | Peak above resident (GiB) | Check |
+| --- | ---: | ---: | --- |
+| 384x384x17 | 23.80 | 4.27 | 384x384x17 |
+| 384x384x121 | 28.52 | 5.10 | 384x384x121 |
+| 448x768x65 | 35.67 | 5.03 | 448x768x65 |
+| 448x768x65, repeat | 26.06 | 4.82 | SHA-256 equal to the first |
+| 1920x1088x65 | 149.59 | 14.06 | 1920x1088x65; 92.7 GiB total against the 97.92 GiB estimate |
+
+The largest legal shape is the one nearest the boundary. It finished with 25.45 GiB of
+MemAvailable still free. The sweep found no implementation issue, so the Layout code did not
+change.
 
 #### Three-second H3 clips on CUDA
 
@@ -1021,6 +1061,41 @@ the cast.
 The cold difference is noise. AuK Base shares the child and the cast; production offers Flash
 only, and Base stays hidden unless the studio starts with `--all-backends`.
 
+#### The load no longer upcasts the thinker, 2026-12-05
+
+Upstream loads the Qwen thinker at bf16, upcasts the whole model to f32, loads the checkpoint,
+and moves it to the device. The thinker then runs under bf16 autocast, which casts each Linear
+and Conv1d weight back on every call. On shared memory the child now skips that upcast. It
+keeps those weights at bf16, upcasts every other thinker tensor to f32, and clones the
+memory-mapped bf16 weights into ordinary memory so the device move does not read through the
+map. The state before inference is the one the post-load cast leaves.
+
+Direct child run, seed 7, 4 s design, one process each. Ready is from the process start and
+includes the uv step. Idle is the MemAvailable drop after the call.
+
+| Variant | Child | Cold peak (GiB) | Idle after the call (GiB) | Ready (s) | Warm call (s) | WAV SHA-256 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Flash | main, f32 load | 27.22 | 16.8 | 19.85 | 0.95 | `eef57a7c5b9ccc3e` |
+| Flash | branch, skip | 19.85 | 14.6 | 17.35 | 0.95 | `eef57a7c5b9ccc3e` |
+| Base | main, f32 load | 26.16 | 15.3 | 14.28 | 6.32 | `7bacb5efe15e79f0` |
+| Base | branch, skip | 19.77 | 14.5 | 11.70 | 6.36 | `7bacb5efe15e79f0` |
+
+The studio holds the child and its pipes, so its idle is 15.3 to 15.6 GiB, which is the
+provider footprint. The child's own allocator counters for the same pair, in GiB. Peak is the
+maximum allocated since the last reset, so the load row includes its transient.
+
+| Variant | Load allocated | Load reserved | Load peak | Call allocated | Call reserved | Call peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Flash, main | 11.60 | 11.92 | 21.45 | 12.04 | 12.45 | 12.13 |
+| Flash, skip | 11.69 | 12.19 | 14.55 | 11.55 | 12.05 | 11.63 |
+| Base, main | 11.59 | 11.91 | 21.45 | 12.04 | 12.48 | 12.13 |
+| Base, skip | 11.69 | 12.19 | 14.55 | 12.13 | 12.62 | 12.22 |
+
+The same sequence ran through both children: design 4 s, clone 5 s, edit 5 s, a Chinese
+design, and a 12 s design, at seeds 7 and 11. Flash and Base produced byte-identical WAV
+files between the two children in all ten cases. Unit tests cover the dtype split and the
+discrete gate; a card with its own memory keeps the upstream load.
+
 ### AuK CUDA (base)
 
 Measured on the DGX Spark on 2026-11-28 through the Studio API, with the child resident and
@@ -1040,6 +1115,13 @@ studio moved MemAvailable by 29.45 GiB, and the idle model then sat 29.39 GiB be
 pre-load baseline. The warm runs moved it by 0.02, 0.01 and 0.0 GiB. The base release is
 6.3 GB; a machine that already has Flash's encoder adds about 6.3 GB, and a fresh machine
 downloads about 18 GB.
+
+The 2026-12-05 follow-up ran Base live through an isolated studio started with
+`--all-backends`, after `{"kind": "prepare", "backend": "auk_base"}`. The prepare took 17.6 s
+and moved MemAvailable by 20.32 GiB. A cold 4 s design then took 47.7 s, moved it by
+19.40 GiB, and left the model idling 15.3 GiB below the start. The WAV was 192,044 bytes.
+This run measured a 19.40 GiB peak and a 15.3 GiB idle, against the 20.4 GiB estimate and
+15.6 GiB footprint in the admission table.
 
 ### Drama-3 stage profile
 
@@ -1112,6 +1194,9 @@ measured but not shipped. "Still open" means no run covers the question.
 | YuE2 audio decoder | The decoder loads on every song, and decode moved it back to the CPU in a finally. On a machine that shares memory the return move frees nothing. The child now keeps the decoder on the device after the first song. | Studio path, seed 7: warm instrumentals 59.0 and 59.0 s against 61.0 and 61.3, covers 22.2 and 20.9 s against 23.9 and 22.0, and every PCM hash identical. The process holds about 1 GiB more after the first song. | Fixed |
 | AuK Flash and Base | The Qwen thinker is upcast to F32 with the DiT and runs under BF16 autocast, so every Linear and Conv1d kernel casts its weight down on each call. The child now stores those weights at BF16 after the load, on shared memory only. Embeddings, norms and biases stay F32, and a card with its own memory keeps every weight F32. | Studio path, design 4 s, seed 7: the resident child fell from 26,251 to 13,381 MiB in `nvidia-smi`, and the WAV and PCM were identical. Warm 3.45 s in both trees. | Fixed |
 | AuK Base | Base runs the same weights as Flash. Its measured allocated memory is 22.0 GiB and its reserved memory 25.7 GiB, against Flash's 22.0 and 25.4. The 29.4 GiB figure in the capability table is an estimate, not a measurement. Base is slower because its sampler runs 32 steps with CFG: 9.2 to 18.7 s per call against Flash's 0.9 to 1.8 s. | Three design calls, stage timings and allocator statistics | Measured |
+| AuK Flash and Base | The load upcast the Qwen thinker to f32 before the device move. On shared memory the child now skips that upcast, keeps the autocast weights at bf16, upcasts the rest, and clones the memory-mapped weights through ordinary memory. | Direct child A/B: Flash cold peak 27.22 to 19.85 GiB and idle 16.8 to 14.6; Base 26.16 to 19.77 and 15.3 to 14.5; same WAV. Ten cases across Flash and Base (design, clone, edit, two languages, two seeds) are byte-identical. | Fixed |
+| AuK CUDA | The reduced footprint and peak were applied to every CUDA host. The parent now reads CU_DEVICE_ATTRIBUTE_INTEGRATED and selects 15.6 GiB idle and 20.5/20.4 GiB peak on shared memory, or 30.3/29.4 GiB idle and 31.0/30.0 GiB peak otherwise. | `resident_memory()` on Spark returns 15.6; both profiles are unit-tested. | Fixed |
+| YuE2 | The decoder wrapper left the VAE's `to` patched after the first song. It is now installed for one decode and restored in a finally. | Repeat, failure, both quantizers and the discrete gate are unit-tested; the live move sequence is unchanged. | Fixed |
 | LTX export | After the pipeline returns, the uint8 conversion and the MP4 write take 1.01 s at 768x448x97. The historical 2.7 s for the same size includes the pipeline's float32 numpy copy. | One clip, instrumented `encode` | Measured |
 | H3 export | The clip is a PIL list and the MP4 encoder stacks it again. After the pipeline returns, the stack and the write take 1.00 s at 640x384x124. | One clip, instrumented `encode` | Measured |
 | Drama 3 | The lifecycle audit left two questions: whether the CUDA graph path runs in the child, and what the stages cost. The child log answers both. It captures four KV buckets (1024, 2048, 4096, 10240) in 5.8 s at load, after a 32-frame warm-up. The request then prefilled 60 rows in 0.14 s, decoded 273 frames in 14.73 s (18.54 frames/s) and peaked at 41.3 GiB on the device. No lifecycle change is warranted. | Child log for one 12.7 s generate, seed 7 | Measured |
@@ -1136,6 +1221,45 @@ The cancel removed the image model from the resident list, and the next image ru
 The LTX clip matched the earlier Generate SHA-256, and the AuK WAV matched the A/B, so the
 mixed loads do not change the output. Three models stayed resident at the end, under the
 102 GiB boundary.
+
+### Mixed sequence follow-up, 2026-12-05
+
+One studio on the 2026-12-05 build, port 8770, `--all-backends`, seed 7. Each row gives the
+whole request, load included when the model was not resident, and the resident set after it.
+
+| Step | Wall (s) | Peak (GiB) | Resident after |
+| --- | ---: | ---: | --- |
+| Prompt rewrite, image | 35.60 | 21.24 | `qwen_image_2_1_turbo:rewriter` |
+| LTX generate, 512 square, to make pressure | 72.50 | 81.61 | `qwen_image_2_1_turbo:rewriter`, `ltx_2_5` |
+| Image generate, 512 square, from the rewritten prompt | 25.36 | 0.00 | `qwen_image_2_1_turbo` |
+| LTX day-to-night, 768x448x97 | 85.12 | 86.80 | `ltx_2_5` |
+| LTX Layout, 768x448x97 | 51.18 | 8.02 | `ltx_2_5` |
+| LTX generate, 768x448x97 | 31.45 | 4.77 | `ltx_2_5` |
+| Cancel during a cold LTX load | 2.0 before the cancel | 0.00 | none |
+
+The rewrite loaded the rewriter at 21.2 GiB. The LTX generate then loaded beside it: 22.0 and
+78.6 GiB of footprints put the boundary at 100.6 GiB, and 16.05 GiB of MemAvailable remained,
+above the 8 GiB reserve. The image generate from the rewritten prompt freed both and loaded
+Qwen, which idled 34.2 GiB below the 118.5 GiB machine baseline before the sequence. The
+resident list and the memory both matched the credits. The image generate shows no peak of
+its own: the eviction freed more than the load took between samples.
+
+Before the day-to-night row, the edit was refused while the bf16 and NVFP4 YuE2 models were
+resident at 20.8 GiB of footprints. Admission charged 91.4 GiB plus the 8 GiB reserve against
+98.4 GiB free. The boundary kept the music models because their footprints fit, so the request
+was refused rather than evicting them. The error named the release route. After the release,
+the edit ran in 85.12 s. The refusal is safe: it leaks no memory and credits no absent model.
+
+A cold LTX run was cancelled 2 s after submit, during the load. The operation ended
+`cancelled` with `stopped at step 0`, the resident list was empty, no compute process remained,
+and MemAvailable returned to 118 GiB.
+
+#### Investigated and not implemented
+
+- Adapter cache: after the staged read the largest LTX adapter loads in under 1 s. A cache
+  adds resident memory and a lifecycle for no measured win.
+- Persistent Layout upsampler: the staged move takes under 0.3 s after the first load. Keeping
+  the 0.95 GB upsampler resident adds memory and a second lifecycle to the model.
 
 ### Loader and decoder pairs
 
@@ -1233,5 +1357,18 @@ The 17 November campaign ran all 46 case IDs that `parity_matrix.py` writes, on 
 
 The Spark broad-suite failures include unavailable Apple dependencies, a file-order assumption, and a macOS binary.
 These results do not establish full Linux test-suite support. The matrix does not measure output quality equivalence.
+
+### Remaining unverified cases
+
+- A live discrete-GPU run. The AuK cast and the provider profile are gated on
+  `CU_DEVICE_ATTRIBUTE_INTEGRATED`, and unit tests cover both profiles, but the campaign had no
+  card with its own memory. The f32 peak and footprint for that path come from the 2026-11-28
+  Spark measurements.
+- The NVFP4 transcribe and cover paths. The two NVFP4 generates exercise the decoder and the
+  generator; the transcriber is shared with bf16.
+- Layout to Render at shapes between the sweep rows, and with a source clip larger than
+  512x512x25. The sweep covers the smallest, largest, portrait and both temporal extremes.
+- The Base AuK backend stays hidden in production. Its validation used an isolated studio
+  started with `--all-backends`.
 
 Older experiments and full provenance remain available in [the previous revision](https://github.com/CJHwong/open-imagine/blob/6530af727d5d1e664593e426372d9c713f1536a5/docs/reference/measured-memory-and-time.md).

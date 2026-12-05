@@ -555,8 +555,9 @@ def keep_decoder(pipe):
     Decode loads the decoder once, moves it to the device, and moves it back to the CPU in a
     finally. Where the CPU and GPU share one memory the return move frees nothing and costs
     about 1.9 s of every later decode. The decoder instance is created inside the first
-    decode, so this wrapper arms the skip after that call; the next decode still moves it in,
-    which is cheap, and the move out is gone from then on.
+    decode, so that song still moves it out; every later decode has the instance before it
+    starts. The move to the CPU is skipped for the length of that call only, and the
+    decoder's own move is put back afterwards, so nothing else sees the substitution.
     """
     import torch
 
@@ -565,19 +566,21 @@ def keep_decoder(pipe):
     decode = pipe.decode
 
     def decode_keeping_the_decoder(*args, **kwargs):
-        result = decode(*args, **kwargs)
         model = getattr(pipe, "_vae", None)
-        if model is not None and not getattr(model, "_stays_on_device", False):
-            move = model.to
+        if model is None:
+            return decode(*args, **kwargs)
+        move = model.to
 
-            def to(device, *more, **options):
-                if str(device) == "cpu":
-                    return model
-                return move(device, *more, **options)
+        def to(device, *more, **options):
+            if str(device) == "cpu":
+                return model
+            return move(device, *more, **options)
 
-            model.to = to
-            model._stays_on_device = True
-        return result
+        model.to = to
+        try:
+            return decode(*args, **kwargs)
+        finally:
+            model.to = move
 
     pipe.decode = decode_keeping_the_decoder
     return pipe

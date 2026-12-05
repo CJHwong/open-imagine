@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """Run with STUDIO_LIVE_AUK_CUDA=1 on the CUDA host, after the shared GPU slot is free."""
 
 import io
@@ -39,9 +40,32 @@ def test_auk_flash_cuda_live_design_clone_edit_and_cancel(tmp_path):
         reference = ReferenceAudio(designed.wav, designed.seconds, designed.sample_rate)
         cloned = generate(SpeechJob("clone", "Please bring my blue bag to the front desk.", 8, options, (reference,)))
         edited = generate(SpeechJob("edit", "Increase the volume by 5 dB.", 9, options, (reference,)))
-        for name, result in (("design", designed), ("clone", cloned), ("edit", edited)):
+        longer = generate(
+            SpeechJob(
+                "design",
+                "The morning sun shines on the river and the birds sing. The harbour is quiet, the boats are still, and the day begins slowly.",
+                11,
+                {**options, "seconds": 12},
+            )
+        )
+        chinese = generate(
+            SpeechJob(
+                "design",
+                "今天天气很好，我们一起出去走走，顺便去市场买点水果和青菜，晚上再回家煮饭。",
+                11,
+                options,
+            )
+        )
+        cases = (
+            ("design", designed, 4),
+            ("clone", cloned, 4),
+            ("edit", edited, 4),
+            ("longer", longer, 12),
+            ("chinese", chinese, 4),
+        )
+        for name, result, seconds in cases:
             samples, rate = soundfile.read(io.BytesIO(result.wav))
-            assert result.seconds == pytest.approx(4, abs=0.2)
+            assert result.seconds == pytest.approx(seconds, abs=0.2)
             assert rate == result.sample_rate == 24000 and np.isfinite(samples).all()
             assert np.max(np.abs(samples)) > 0.001
             (tmp_path / (name + ".wav")).write_bytes(result.wav)

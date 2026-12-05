@@ -5,25 +5,35 @@ encoder, through the studio API. A cold 4 s design loaded the model and moved Me
 by 29.45 GiB; the model then idled 29.39 GiB below the baseline before the load. A warm 4 s
 design moved it by 0.02 GiB, a clone by 0.01 and an edit by 0.0.
 
-The child now stores the Linear and Conv1d weights at bf16 on this machine. Measured again on
-2026-12-05, the same cold design moved MemAvailable by 25.88 GiB at its lowest and left the
-model idling 16.01 GiB below the start. The load still passes through the f32 weights, so the
-peak stays above the idle figure. The 26.5 GiB peak keeps about 0.6 GiB above the cold run. A
-loaded model is charged the difference, which is the load transient.
+On a device that shares the host's memory the child now keeps the weights autocast casts at
+bf16 from the load, and skips upstream's upcast of the thinker to f32. Measured again on
+2026-12-05, a cold 4 s design moved MemAvailable by 19.77 GiB at its lowest and left the
+model idling 13.9 GiB below the start in a direct child run, and 15.3 to 15.6 GiB through
+the studio, which holds the child and its pipes. The 20.4 GiB peak keeps about 0.6 GiB
+above the cold run.
+
+A device with its own memory keeps the f32 weights and the measured f32 figures: a 30.0 GiB
+peak and a 29.4 GiB idle footprint. The provider footprint follows the same choice.
 """
 
 from collections.abc import Mapping
 
-AUK_CUDA_PEAK_GIB = 26.5
+AUK_CUDA_PEAK_GIB = 20.4
+AUK_CUDA_DISCRETE_PEAK_GIB = 30.0
 AUK_CUDA_SECONDS_GIB = 0.02
 AUK_CUDA_MODES = ("clone", "design", "edit")
 
 
-def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
+def peak_gib(integrated: bool) -> float:
+    """The measured cold peak for the strategy this device runs."""
+    return AUK_CUDA_PEAK_GIB if integrated else AUK_CUDA_DISCRETE_PEAK_GIB
+
+
+def estimate_peak_gib(payload: Mapping[str, object], *, integrated: bool) -> float | None:
     mode = str(payload.get("mode") or "design")
     if mode not in AUK_CUDA_MODES:
         return None
     seconds = payload.get("seconds", 0)
     if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds < 0:
         return None
-    return round(AUK_CUDA_PEAK_GIB + AUK_CUDA_SECONDS_GIB * seconds, 1)
+    return round(peak_gib(integrated) + AUK_CUDA_SECONDS_GIB * seconds, 1)

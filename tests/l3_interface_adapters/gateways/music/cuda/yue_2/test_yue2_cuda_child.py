@@ -644,6 +644,25 @@ class DecodePipe:
             self._vae.to("cpu")
 
 
+class FailingDecodePipe(DecodePipe):
+    def __init__(self, decoder, fail_after):
+        super().__init__(decoder)
+        self.calls = 0
+        self.fail_after = fail_after
+
+    def decode(self, latents, **kwargs):
+        self.calls += 1
+        if self._vae is None:
+            self._vae = self.decoder
+        self._vae.to("cuda")
+        if self.calls > self.fail_after:
+            raise RuntimeError("vae")
+        try:
+            return ("audio", latents, kwargs)
+        finally:
+            self._vae.to("cpu")
+
+
 def test_the_decoder_stays_on_a_gpu_that_shares_memory_after_the_first_song(monkeypatch):
     fake_modules(monkeypatch)
     decoder = MovableDecoder()
@@ -655,6 +674,33 @@ def test_the_decoder_stays_on_a_gpu_that_shares_memory_after_the_first_song(monk
     pipe.decode("second")
     assert decoder.moves == ["cuda", "cpu", "cuda"]
     assert decoder.device == "cuda"
+
+
+def test_the_decoder_move_is_put_back_after_the_song(monkeypatch):
+    fake_modules(monkeypatch)
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(DecodePipe(decoder))
+
+    pipe.decode("first")
+    pipe.decode("second")
+    decoder.to("cpu")
+
+    assert decoder.moves == ["cuda", "cpu", "cuda", "cpu"]
+    assert decoder.device == "cpu"
+
+
+def test_a_failed_song_puts_the_decoder_move_back(monkeypatch):
+    fake_modules(monkeypatch)
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(FailingDecodePipe(decoder, fail_after=1))
+
+    pipe.decode("first")
+    with pytest.raises(RuntimeError, match="vae"):
+        pipe.decode("second")
+    decoder.to("cpu")
+
+    assert decoder.moves == ["cuda", "cpu", "cuda", "cpu"]
+    assert decoder.device == "cpu"
 
 
 def test_a_discrete_gpu_still_moves_the_decoder_out_after_every_song(monkeypatch):

@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from studio.l2_use_cases.boundaries.model_readiness_gateway import ModelReadinessGateway
 from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewriterGateway
@@ -167,13 +168,23 @@ def resident_memory() -> dict[str, float]:
     declares one, under the rewriter's own slot."""
     providers = host_providers()
     return {
-        **{provider.backend_id: provider.resident_gib for provider in providers if provider.resident_gib is not None},
+        **{
+            provider.backend_id: footprint
+            for provider in providers
+            if (footprint := _declared_footprint(provider.resident_gib)) is not None
+        },
         **{
             rewriter_slot(provider.backend_id): provider.rewriter_resident_gib
             for provider in providers
             if provider.rewriter_resident_gib is not None
         },
     }
+
+
+def _declared_footprint(declared: float | Callable[[], float | None] | None) -> float | None:
+    if callable(declared):
+        return cast(Callable[[], float | None], declared)()
+    return declared
 
 
 def rewriter_slot(backend_id: str) -> str:

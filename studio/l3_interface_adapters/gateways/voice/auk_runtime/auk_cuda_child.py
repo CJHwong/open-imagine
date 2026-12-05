@@ -46,6 +46,7 @@ USAGE:
 
 import argparse
 import base64
+import contextlib
 import functools
 import io
 import json
@@ -107,6 +108,66 @@ class StepCounter:
         module.forward = counted
 
 
+def shares_memory(torch) -> bool:
+    """Whether the device shares the host's memory, so a cached copy frees nothing."""
+    return bool(torch.cuda.get_device_properties("cuda").is_integrated)
+
+
+def hold_the_thinker_at_bf16(cfm_edit, torch):
+    """Return a CFMEdit whose whole-model upcast to f32 keeps the autocast weights at bf16.
+
+    Upstream loads the thinker at bf16, upcasts the whole model to f32, loads the checkpoint,
+    and moves the model to the device. The thinker then runs under bf16 autocast, which casts
+    each Linear and Conv1d weight back on every call. The upcast holds about 7 GiB of f32 bits
+    that no kernel reads.
+
+    This subclass upcasts every other thinker tensor, so the model ends in the state the
+    post-load cast leaves and the audio is bit-identical. The bf16 weights stay bf16 from the
+    load. They arrive memory-mapped, where a device copy runs at about 128 MB/s, so they are
+    cloned into ordinary memory first; the device move then runs at full speed.
+    """
+
+    class CFMEditHoldingTheThinkerAtBf16(cfm_edit):
+        def to(self, *args, **kwargs):
+            if args == (torch.float32,) and not kwargs:
+                materialize_the_autocast_weights(self.text_encoder, torch)
+                return self
+            return super().to(*args, **kwargs)
+
+    return CFMEditHoldingTheThinkerAtBf16
+
+
+def materialize_the_autocast_weights(thinker, torch) -> None:
+    """Keep the weights autocast casts at their stored dtype, and hold the rest at f32."""
+    for module in thinker.modules():
+        if isinstance(module, (torch.nn.Linear, torch.nn.Conv1d)):
+            module.weight.data = module.weight.data.clone()
+            if module.bias is not None:
+                module.bias.data = module.bias.data.to(torch.float32)
+            continue
+        for parameter in module.parameters(recurse=False):
+            if parameter.is_floating_point():
+                parameter.data = parameter.data.to(torch.float32)
+        for buffer in module.buffers(recurse=False):
+            if buffer.is_floating_point():
+                buffer.data = buffer.data.to(torch.float32)
+
+
+def release_the_freed_host_pages() -> None:
+    """Return the host pages the skipped upcast and its materialized copy left behind.
+
+    A process that allocates several GiB and frees it does not always return the pages to
+    the kernel: glibc keeps them in its arena. The child runs on Linux only, and the pages
+    belong to no one after the move to the device.
+    """
+    import ctypes
+    import gc
+
+    gc.collect()
+    with contextlib.suppress(OSError):
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+
+
 def load_engine(variant: Variant):
     from huggingface_hub import snapshot_download
 
@@ -114,9 +175,12 @@ def load_engine(variant: Variant):
     release = Path(snapshot_download(variant.repository, revision=variant.revision))
     encoder = Path(snapshot_download(ENCODER_REPO, revision=ENCODER_REVISION))
     log("loading")
-    from auk.infer.infer_auk import AukInfer
+    import torch
+    from auk.infer import infer_auk
 
-    engine = AukInfer(
+    if shares_memory(torch):
+        infer_auk.CFMEdit = hold_the_thinker_at_bf16(infer_auk.CFMEdit, torch)
+    engine = infer_auk.AukInfer(
         config_path=str(release / "config.yaml"),
         ckpt_path=str(release / variant.checkpoint),
         device="cuda",
@@ -130,20 +194,22 @@ def load_engine(variant: Variant):
 def store_the_weights_at_bf16(engine):
     """Hold the weights autocast casts on every call at bf16, not f32.
 
-    Upstream builds the whole model in f32 and runs it in a bf16 autocast context, so
-    every Linear and Conv1d kernel casts its f32 weight down on each call. The low 16
-    bits are stored, moved and never used: 7 GiB on a DGX Spark. Embeddings, norms and
-    biases stay f32, because autocast keeps them. A card with its own memory keeps its
-    f32 storage, because the change is not measured there.
+    Upstream builds the DiT in f32 and runs the whole model in a bf16 autocast context, so
+    every Linear and Conv1d kernel casts its f32 weight down on each call. The low 16 bits
+    are stored, moved and never used: 7 GiB on a DGX Spark. The load already holds the
+    thinker at bf16; this casts the DiT weights after its checkpoint arrives. Embeddings,
+    norms and biases stay f32, because autocast keeps them. A card with its own memory keeps
+    its f32 storage, because the change is not measured there.
     """
     import torch
 
-    if not torch.cuda.get_device_properties("cuda").is_integrated:
+    if not shares_memory(torch):
         return engine
     for module in engine.model.modules():
         if isinstance(module, (torch.nn.Linear, torch.nn.Conv1d)):
             module.weight.data = module.weight.data.to(torch.bfloat16)
     torch.cuda.empty_cache()  # without this the f32 blocks stay in the allocator's pool
+    release_the_freed_host_pages()
     return engine
 
 
