@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import logging
+import socketserver
 import threading
 import time
 from collections.abc import Callable
@@ -201,6 +202,19 @@ def unexpected_answer(path: str) -> dict[str, str]:
 class StudioHTTPServer(ThreadingHTTPServer):
     expire: Callable[[], None]
     _next_expiry_check = 0.0
+
+    def server_bind(self) -> None:
+        """Bind without asking a resolver to name this address.
+
+        `HTTPServer.server_bind` stores `socket.getfqdn(host)` in `server_name`. That is
+        a reverse lookup with no timeout. It was in the sample of the stalled Mac suite on
+        2026-12-05. No route reads `server_name`: the Host check compares the request's
+        header with the bound address. The bound host serves the field instead.
+        """
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host.decode() if isinstance(host, (bytes, bytearray)) else host
+        self.server_port = port
 
     def service_actions(self) -> None:
         now = time.monotonic()
