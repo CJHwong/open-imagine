@@ -28,6 +28,7 @@ DEFAULT_MODEL = "MiniMaxAI/MiniMax-H3-Image"
 DEFAULT_PACK_DIRS = {
     "fp8": "~/.cache/open-imagine/h3-pack",
     "nvfp4": "~/.cache/open-imagine/h3-pack-nvfp4",
+    "fp8-encoder": "~/.cache/open-imagine/h3-pack-fp8-encoder",
 }
 
 
@@ -42,7 +43,7 @@ def pack_root(settings, quantize: str) -> Path:
 # local folder that already holds it; empty or absent hides the page's Rewrite toggle.
 DEFAULT_REWRITE_MODEL = "MiniMaxAI/MiniMax-H3-Image-PE"
 """Where the quantized weights are kept, built on the first run of each quantizer."""
-QUANTIZERS = {"nvfp4", "fp8", "bf16"}
+QUANTIZERS = {"nvfp4", "fp8", "bf16", "fp8-encoder"}
 
 
 def uv_launcher() -> str:
@@ -83,6 +84,10 @@ BUILDS = {
 # The measured studio idle with the layer-dropped pack loaded is 60.4 GiB. The 65.0 budget
 # stays above it; the credit uses the measured idle.
 H3_IMAGE_IDLE_GIB = 60.4
+# The mixed build keeps the encoder at fp8 and the transformer at bf16. Its weights are about
+# 96 GiB before activations, so this is a residency budget only. It has no credit until the
+# A/B measures its idle and peak. The shipped default stays fp8.
+H3_IMAGE_MIXED_BUDGET_GIB = 100.0
 
 
 def _settings(config: ModelConfigurationGateway):
@@ -102,7 +107,10 @@ def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
     an upper bound for it. A bf16 build is larger, and another checkpoint is unknown."""
     if _model(config) != DEFAULT_MODEL:
         return None
-    return BUILDS["minimax_h3_image"][2] if _quantize(config) in {"fp8", "nvfp4"} else None
+    quantize = _quantize(config)
+    if quantize == "fp8-encoder":
+        return H3_IMAGE_MIXED_BUDGET_GIB
+    return BUILDS["minimax_h3_image"][2] if quantize in {"fp8", "nvfp4"} else None
 
 
 def credit_for_config(config: ModelConfigurationGateway) -> float | None:
