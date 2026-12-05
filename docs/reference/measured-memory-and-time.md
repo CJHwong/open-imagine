@@ -507,6 +507,7 @@ profiler rows, which are separated from the uninstrumented timings.
 | Limits | 24 MiB L2, 1536 threads per SM, 65,536 registers per SM, 101,376 B shared memory per block |
 | Driver and toolkit | driver 580.196.07, CUDA driver API 13.0, toolkit 13.0.88, cuBLAS 13.4.1 in the torch 2.15 stack |
 | Profilers | Nsight Systems 2025.3.2, Nsight Compute 2025.3.1 |
+| Counter access | Nsight Compute knows the chip as GB20B, but the user cannot read GPU performance counters: `ERR_NVGPUCTRPERM`. No permission was changed. Use Nsight Systems timelines, kernel names and CUDA-event timings. |
 | torch 2.15.0+cu132 | Qwen Turbo and its rewriter, H3-Image and its enhancer, LTX-2.5, H3 and H3 Flash, YuE2. CUDA 13.2, cuDNN 9.26.0, Triton 3.9.0, torchao 0.18.0 |
 | torch 2.8.0+cu129 | Drama-3. Triton 3.4.0, no torchao. The wheel warns that 12.0 is its maximum capability. |
 | torch 2.7.1+cu128 | AuK Base and Flash. Triton 3.3.1, no torchao. The wheel warns that 12.0 is its maximum capability. |
