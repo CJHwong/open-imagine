@@ -557,6 +557,8 @@ def assemble_studio(
             residency.reclaimable_gib,
             residency.expendable_gib,
             residency.release_expendable,
+            residency.evictable_gib,
+            residency.release_evictable,
         )
         if resource_memory_headroom
         else None

@@ -146,6 +146,8 @@ def pack_assets_for(backend_id: str):
 
 def memory_estimator(backend_id: str, default_quantize: str):
     def estimator(config):
+        if not _measured_model(config, backend_id):
+            return lambda payload: None
         quantize = configured_quantize(config, backend_id, default_quantize)
         return partial(estimate_peak_gib, quantize=quantize)
 

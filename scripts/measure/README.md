@@ -19,13 +19,17 @@ in a scratch directory.
 3. Two runs of one case give a cold row and a warm row. The first case of a workspace carries
    that workspace's load, so the warm-up pass at the end repeats it and the warm figure is the
    one to compare.
-4. Free memory is `MemAvailable` sampled five times a second from the submit to the end of
-   the case, and the download is inside that window. The figure is the start minus the lowest
-   sample, in GiB, with the start and the end recorded beside it. Read it as end-to-end host
-   pressure, not model memory: other processes share the machine, and the download's own
-   buffers are counted. The peak drop cannot go negative, because the minimum starts at the
-   start value; the end value can sit above the start, which means the run evicted more page
-   cache than it allocated. A macOS host has no `/proc/meminfo`, so it reports no figure.
+4. Free memory is the host's available figure, sampled five times a second from the submit to
+   the end of the case, and the download is inside that window. The figure is the start minus
+   the lowest sample, in GiB, with the start and the end recorded beside it. Read it as
+   end-to-end host pressure, not model memory: other processes share the machine, and the
+   download's own buffers are counted. The peak drop cannot go negative, because the minimum
+   starts at the start value; the end value can sit above the start, which means the run
+   evicted more page cache than it allocated. Linux reads `MemAvailable`. macOS has no
+   `/proc/meminfo`, so the runner reads `vm_stat` free and inactive pages, and records the
+   compressed and swap figures beside it. It also samples the studio's process tree, its
+   physical footprint every fifth sample, and the MLX allocator counters the state route
+   reports, so a Mac row says which process held what.
 5. Every successful result is recorded with its SHA-256 and with the facts its own bytes
    carry: the width and height of a whole PNG, the sample rate, channels and seconds of a
    WAV read from its chunks, and whether an MP4 holds a track whose handler names sound.

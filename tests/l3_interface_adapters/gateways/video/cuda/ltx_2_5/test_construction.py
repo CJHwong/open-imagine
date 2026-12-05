@@ -77,7 +77,9 @@ def test_without_a_studio_each_build_gets_its_own_child(monkeypatch):
 def test_the_provider_declares_the_memory_estimator():
     estimator = PROVIDER.estimator
     assert estimator is not None
-    assert estimator(Config({}))({"mode": "generate", "width": 384, "height": 384, "num_frames": 25}) == 84.0
+    payload = {"mode": "generate", "width": 384, "height": 384, "num_frames": 25}
+    assert estimator(Config({}))(payload) == 84.0
+    assert estimator(Config({"model": "me/ltx-2.5"}))(payload) is None
 
 
 def test_the_prepare_fetch_is_the_child_command_with_the_edit_flag(monkeypatch):

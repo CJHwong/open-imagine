@@ -27,6 +27,27 @@ class ModelResidencyGateway(ABC):
         """
         return 0.0
 
+    def evictable_gib(self, backend_id: str) -> float | None:
+        """The most memory a release for this request's peak could return, above the
+        credits that admission already counts, or None when that cannot be bounded.
+
+        A budget is an upper bound, so admission uses this figure only to avoid a refusal
+        it knows cannot help: every release it makes is followed by a headroom measurement,
+        never by this estimate. None means a model this request may release has no budget,
+        so a release may still help and admission must try it. A gateway that releases
+        nothing for a request reports 0.
+        """
+        return 0.0
+
+    def release_evictable(self, backend_id: str) -> bool:
+        """Free one loaded model that is not the one this request will use, to make room
+        for the request's peak. True when one model was released, False when none is left.
+
+        The gateway picks the model, expendable ones first, in the same order its own
+        policy uses. The caller measures the headroom again after each release.
+        """
+        return False
+
     @abstractmethod
     def select(self, backend_id: str) -> None:
         """Record the model that the next run will use. Load nothing; free the old model

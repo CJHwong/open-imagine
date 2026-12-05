@@ -456,3 +456,221 @@ def test_preparation_stops_when_a_release_returns_no_memory(monkeypatch):
     admission.prepare({"backend": "model"})
 
     release.assert_called_once_with("model")
+
+
+def test_admission_refuses_before_a_release_when_no_release_could_make_room():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock()
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 10,
+        release_evictable=release,
+    )
+
+    with pytest.raises(InsufficientMemory, match=r"about 20\.0 GiB"):
+        admission.check({"backend": "model"})
+    release.assert_not_called()
+
+
+def test_admission_leaves_the_refusal_to_the_release_plan_when_a_release_could_help():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock()
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 30,
+        release_evictable=release,
+    )
+
+    admission.check({"backend": "model"})
+    release.assert_not_called()
+
+
+def test_a_release_bound_without_a_release_is_not_counted():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 30,
+    )
+
+    with pytest.raises(InsufficientMemory):
+        admission.check({"backend": "model"})
+
+
+def test_an_unbounded_release_defers_the_refusal_until_headroom_is_measured():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock()
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: None,
+        release_evictable=release,
+    )
+
+    admission.check({"backend": "model"})
+    release.assert_not_called()
+
+
+def test_preparation_admits_a_request_that_fits_only_after_another_model_is_freed():
+    import studio.l3_interface_adapters.api.resource_admission as module
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    available = [20 * GIB]
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    released = []
+    admission = module.ResourceAdmission(
+        lambda: (128 * GIB, available[0]),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 30,
+        release_evictable=lambda backend: released.append(backend) or available.__setitem__(0, 50 * GIB) or True,
+    )
+
+    admission.prepare({"backend": "model"})
+
+    assert released == ["model"]
+    assert available[0] == 50 * GIB
+
+
+def test_the_final_check_refuses_from_measured_headroom_when_a_release_returns_nothing(monkeypatch):
+    import studio.l3_interface_adapters.api.resource_admission as module
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock(return_value=True)
+    ticks = iter(range(1000))
+    monkeypatch.setattr(module.time, "sleep", Mock())
+    monkeypatch.setattr(module.time, "monotonic", lambda: next(ticks) * 0.1)
+    admission = module.ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 30,
+        release_evictable=release,
+    )
+
+    with pytest.raises(InsufficientMemory, match=r"about 20\.0 GiB"):
+        admission.prepare({"backend": "model"})
+    release.assert_called_once_with("model")
+
+
+def test_cancellation_ends_reclamation_before_the_next_release():
+    from studio.l1_entities.errors import Cancelled
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    release = Mock()
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 30,
+        release_evictable=release,
+    )
+
+    with pytest.raises(Cancelled):
+        admission.prepare({"backend": "model"}, should_stop=lambda: True)
+    release.assert_not_called()
+
+
+def test_cancellation_after_one_release_stops_before_the_next():
+    import studio.l3_interface_adapters.api.resource_admission as module
+    from studio.l1_entities.errors import Cancelled
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    available = [20 * GIB]
+    stopping = [False]
+
+    def release(backend):
+        available[0] += 5 * GIB
+        stopping[0] = True
+        return True
+
+    released = Mock(side_effect=release)
+    admission = module.ResourceAdmission(
+        lambda: (128 * GIB, available[0]),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 60,
+        release_evictable=released,
+    )
+
+    with pytest.raises(Cancelled):
+        admission.prepare({"backend": "model"}, should_stop=lambda: stopping[0])
+    assert released.call_count == 1
+
+
+def test_cancellation_ends_the_wait_for_released_memory():
+    import studio.l3_interface_adapters.api.resource_admission as module
+    from studio.l1_entities.errors import Cancelled
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    checks = []
+
+    def should_stop():
+        checks.append(True)
+        return len(checks) > 1
+
+    admission = module.ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 60,
+        release_evictable=lambda backend: True,
+    )
+
+    with pytest.raises(Cancelled):
+        admission.prepare({"backend": "model"}, should_stop=should_stop)
+    assert len(checks) == 2
+
+
+def test_a_request_larger_than_the_machine_is_refused_before_any_release():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 90
+    release = Mock()
+    admission = ResourceAdmission(
+        lambda: (64 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: None,
+        release_evictable=release,
+    )
+
+    with pytest.raises(InsufficientMemory):
+        admission.check({"backend": "model"})
+    with pytest.raises(InsufficientMemory):
+        admission.prepare({"backend": "model"})
+    release.assert_not_called()

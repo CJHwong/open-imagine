@@ -370,7 +370,10 @@ class JsonApi:
             resource_payload["items"] = self._batches.execute(
                 {**payload, "kind": operation["kind"], "backend": operation["backend"]}
             )
-        self._resource_admission.prepare(resource_payload)
+        self._resource_admission.prepare(
+            resource_payload,
+            should_stop=lambda: self._operations.get(operation["id"])["status"] == "stopping",
+        )
 
     def _validate_resource_requests(self, kind: str, payload: Mapping[str, object]) -> None:
         requests = payload.get("items")

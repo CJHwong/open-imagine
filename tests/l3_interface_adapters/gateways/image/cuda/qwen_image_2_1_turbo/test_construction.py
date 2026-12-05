@@ -81,6 +81,7 @@ def test_the_provider_declares_the_memory_estimator_for_its_shipped_build():
 
     assert estimator({"mode": "generate", "size": "512x512"}) == 44.9
     assert factory(Config({"quantize": "nvfp4"}))({"mode": "generate", "size": "512x512"}) is None
+    assert factory(Config({"model": "me/my-pack"}))({"mode": "generate", "size": "512x512"}) is None
 
 
 def test_the_storage_names_the_pipeline_files_a_partial_cache_can_lose():

@@ -38,6 +38,10 @@ def voice_drama_cuda_backend(config: ModelConfigurationGateway, **_):
 
 
 def memory_estimator(config):
+    """The measured peaks are for the released checkpoint. Another one has no calibration,
+    so it answers None rather than inheriting this one's figures."""
+    if not _checkpoint_is_measured(config):
+        return lambda payload: None
     return estimate_peak_gib
 
 

@@ -1983,6 +1983,19 @@ def test_the_server_checks_expiry_at_most_once_per_minute(monkeypatch):
         server.server_close()
 
 
+def test_the_studio_server_binds_without_a_reverse_dns_lookup(monkeypatch):
+    def refuse(host):
+        raise AssertionError(f"the server resolved {host}")
+
+    monkeypatch.setattr(socket, "getfqdn", refuse)
+    server = http_server.StudioHTTPServer(("127.0.0.1", 0), cast(Any, None))
+    try:
+        assert server.server_name == "127.0.0.1"
+        assert server.server_port == server.server_address[1]
+    finally:
+        server.server_close()
+
+
 def test_app_settings_apply_to_other_callers_and_discovery(served):
     server = served[1]
     assert json.loads(call(server, "/api/v1/settings")[2]) == {"require_memory_estimate": False}

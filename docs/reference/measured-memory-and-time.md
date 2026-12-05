@@ -474,8 +474,10 @@ transcriber child; the RSS peak is the studio process tree.
 
 The 4.8 GiB transcription estimate stays above the highest system drop, 4.74 GiB on the first
 case with the load. The child's MLX peak did not grow with the reference length in this range.
-The estimate now returns no bound above 115 seconds, the longest measured reference. The RSS
-peak is not the admission figure.
+The estimate now returns no bound above 115 seconds, the longest measured reference. A cover
+uses the same bound: a cache miss runs the same transcriber, so a cover whose reference is
+longer than 115 seconds, or cannot be decoded, has no estimate. The RSS peak is not the
+admission figure.
 
 ### Mandarin
 
@@ -596,8 +598,8 @@ The resident figures for Qwen Turbo, H3-Image, LTX-2.5, H3, Drama-3 and YuE2 wer
 on this integrated device. They are used unchanged on a discrete card, so discrete
 execution is unverified. AuK is the only provider that reads `is_integrated`; on Spark it
 declares 15.6 GiB idle and a 15.3 GiB credit. A budget is not a credit. A build that was
-not measured grants no credit, and another checkpoint or revision grants no budget either.
-The Qwen rewriter's 22.5 GiB budget and 21.1 GiB credit apply only to the two default cards
+not measured grants no credit, and another checkpoint grants no budget and no peak estimate
+either. The Qwen rewriter's 22.5 GiB budget and 21.1 GiB credit apply only to the two default cards
 at fp8.
 
 Source: branch `gb10-compute`, the commits that add the CUDA probes and this section.

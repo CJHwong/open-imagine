@@ -120,6 +120,106 @@ def test_a_footprint_alone_grants_no_memory_credit():
     assert residency.claim("second") == ("first",)
 
 
+def test_a_release_for_a_request_frees_expendables_first_and_then_the_oldest_model():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("first", "second", "rewriter", "next")},
+        policy="boundary",
+        boundary_gib=100.0,
+        footprints={"first": 10.0, "second": 10.0, "rewriter": 5.0, "next": 10.0},
+        expendable=("rewriter",),
+    )
+    residency.claim("first")
+    residency.claim("second")
+    residency.claim("rewriter")
+
+    assert residency.release_evictable("next") is True
+    assert events == ["release rewriter"]
+    assert residency.active_id() is None
+    assert residency.release_evictable("next") is True
+    assert events == ["release rewriter", "release first"]
+    assert residency.release_evictable("next") is True
+    assert events == ["release rewriter", "release first", "release second"]
+    assert residency.release_evictable("next") is False
+
+
+def test_a_model_released_for_a_request_is_no_longer_counted_as_reclaimable():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("first", "second", "next")},
+        policy="boundary",
+        boundary_gib=15.0,
+        footprints={"first": 5.0, "second": 5.0, "next": 10.0},
+        credits={"first": 4.0, "second": 4.0},
+    )
+    residency.claim("first")
+    residency.claim("second")
+    assert residency.reclaimable_gib("next") == 4.0
+    assert residency.evictable_gib("next") == 6.0
+
+    assert residency.release_evictable("next") is True
+
+    assert residency.resident_ids() == ("second",)
+    assert residency.reclaimable_gib("next") == 0.0
+    assert residency.evictable_gib("next") == 5.0
+
+
+def test_a_release_for_a_request_never_frees_the_model_that_request_will_use():
+    events = []
+    residency = boundary(events, {"model": 10.0})
+    residency.claim("model")
+
+    assert residency.release_evictable("model") is False
+    assert events == []
+
+
+def test_evictable_memory_counts_budgets_and_leaves_out_the_requests_own_model():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("first", "second", "model")},
+        policy="boundary",
+        boundary_gib=100.0,
+        footprints={"first": 10.0, "second": 20.0, "model": 5.0},
+        credits={"first": 1.0, "second": 2.0, "model": 3.0},
+    )
+    residency.claim("first")
+    residency.claim("second")
+    residency.claim("model")
+
+    assert residency.evictable_gib("model") == 30.0
+
+
+def test_evictable_memory_subtracts_the_credit_the_claim_plan_already_frees():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("first", "second", "next")},
+        policy="boundary",
+        boundary_gib=35.0,
+        footprints={"first": 10.0, "second": 20.0, "next": 10.0},
+        credits={"first": 1.0, "second": 2.0, "next": 3.0},
+    )
+    residency.claim("first")
+    residency.claim("second")
+
+    assert residency.reclaimable_gib("next") == 1.0
+    assert residency.evictable_gib("next") == 9.0 + 20.0
+    assert residency.resident_ids() == ("first", "second")
+
+
+def test_evictable_memory_is_unknown_when_a_release_cannot_be_bounded():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("known", "unknown", "next")},
+        policy="immediate",
+        footprints={"known": 10.0},
+    )
+    residency.claim("known")
+    residency.claim("unknown")
+
+    assert residency.resident_ids() == ("unknown",)
+    assert residency.evictable_gib("next") is None
+
+
 def test_the_boundary_budgets_the_footprint_and_admission_credits_the_lower_bound():
     events = []
     residency = boundary(
@@ -418,6 +518,34 @@ def test_a_model_that_will_not_free_stays_recorded():
     assert residency.active_id() is None
 
 
+def test_a_release_for_a_request_that_fails_keeps_the_model_recorded():
+    class StuckRuntime(ModelLifecycleGateway):
+        def load(self) -> None:
+            pass
+
+        def release(self) -> None:
+            raise RuntimeError("the runtime will not free")
+
+    residency = InMemoryModelResidencyGateway(
+        {"stuck": StuckRuntime(), "other": Runtime("other", []), "next": Runtime("next", [])},
+        policy="boundary",
+        boundary_gib=100.0,
+        footprints={"stuck": 10.0, "other": 10.0, "next": 10.0},
+        credits={"stuck": 10.0, "other": 10.0, "next": 10.0},
+    )
+    residency.claim("stuck")
+    residency.claim("other")
+
+    with pytest.raises(RuntimeError, match="will not free"):
+        residency.release_evictable("next")
+
+    assert residency.resident_ids() == ("stuck", "other")
+    assert residency.active_id() == "other"
+    with pytest.raises(RuntimeError, match="will not free"):
+        residency.release_evictable("next")
+    assert residency.resident_ids() == ("stuck", "other")
+
+
 def test_reclaimable_memory_under_immediate_is_every_other_loaded_model():
     residency = InMemoryModelResidencyGateway(
         {name: Runtime(name, []) for name in ("ltx", "qwen")},
@@ -453,7 +581,11 @@ def test_reclaimable_memory_under_boundary_is_what_the_claim_would_free(claimed,
 def test_a_residency_that_keeps_no_other_model_has_nothing_to_reclaim():
     from tests.support.fakes import FakeModelResidencyGateway
 
-    assert FakeModelResidencyGateway().reclaimable_gib("any") == 0.0
+    residency = FakeModelResidencyGateway()
+
+    assert residency.reclaimable_gib("any") == 0.0
+    assert residency.evictable_gib("any") == 0.0
+    assert residency.release_evictable("any") is False
 
 
 class FailingRelease(Runtime):

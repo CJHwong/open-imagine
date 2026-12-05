@@ -65,6 +65,14 @@ class Residency(ModelResidencyGateway):
     def free(self, backend_id):
         self.calls.append(("free", backend_id))
 
+    def evictable_gib(self, backend_id):
+        self.calls.append(("evictable_gib", backend_id))
+        return 7.5
+
+    def release_evictable(self, backend_id):
+        self.calls.append(("release_evictable", backend_id))
+        return True
+
 
 def test_a_run_on_a_prepared_model_claims_it():
     inner = Residency()
@@ -92,8 +100,18 @@ def test_everything_else_passes_straight_through():
     gated.release_active()
     gated.release_idle()
     gated.release()
+    assert gated.evictable_gib("a") == 7.5
+    assert gated.release_evictable("a") is True
 
-    assert inner.calls == [("resident_gib", "a"), ("select", "a"), ("release_active",), ("release_idle",), ("release",)]
+    assert inner.calls == [
+        ("resident_gib", "a"),
+        ("select", "a"),
+        ("release_active",),
+        ("release_idle",),
+        ("release",),
+        ("evictable_gib", "a"),
+        ("release_evictable", "a"),
+    ]
 
 
 def test_a_rewrite_for_a_prepared_model_reaches_its_rewriter():

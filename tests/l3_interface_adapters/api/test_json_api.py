@@ -117,7 +117,7 @@ class Checking:
     def coverage(self, payload):
         return None
 
-    def prepare(self, payload):
+    def prepare(self, payload, **kwargs):
         return None
 
 
@@ -1768,7 +1768,7 @@ def test_a_queued_reservation_waits_and_is_admitted_when_its_turn_comes():
         def __call__(self, payload):
             self.calls.append("check")
 
-        def prepare(self, payload):
+        def prepare(self, payload, **kwargs):
             return None
 
     admission = Admission()
@@ -1895,7 +1895,7 @@ def test_a_queued_batch_is_admitted_with_its_items_when_its_turn_comes():
         def __call__(self, payload):
             self.payloads.append(payload)
 
-        def prepare(self, payload):
+        def prepare(self, payload, **kwargs):
             return None
 
     admission = Admission()
@@ -2191,7 +2191,13 @@ def test_run_frees_expendable_models_only_after_it_owns_the_operation(path):
     admission.coverage.return_value = None
     api = api_for(_planning_controller(), resource_admission=admission)
     observations = []
-    admission.prepare.side_effect = lambda payload: observations.append((api._operations.active(), dict(payload)))
+    stopped = []
+
+    def prepare(payload, **kwargs):
+        stopped.append(kwargs["should_stop"]())
+        observations.append((api._operations.active(), dict(payload)))
+
+    admission.prepare.side_effect = prepare
     payload = {"prompt": "pear", "size": "512x512"}
     if path == "form":
         api.image_form_run(payload)
@@ -2202,8 +2208,30 @@ def test_run_frees_expendable_models_only_after_it_owns_the_operation(path):
         api.execute_operation(operation, payload)
 
     assert len(observations) == 1
+    assert stopped == [False]
     assert observations[0][0] is not None
     assert observations[0][1]["backend"] == "fake"
+
+
+def test_a_stopping_operation_ends_reclamation_as_a_cancellation():
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import Cancelled
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(_planning_controller(), resource_admission=admission)
+    operation = api.reserve({"prompt": "pear", "size": "512x512", "kind": "image"})
+
+    def prepare(payload, **kwargs):
+        api.cancel_operation(operation["id"])
+        if kwargs["should_stop"]():
+            raise Cancelled("The operation was cancelled before it started.")
+
+    admission.prepare.side_effect = prepare
+
+    with pytest.raises(Cancelled):
+        api.execute_operation(operation, {"prompt": "pear", "size": "512x512"})
 
 
 @pytest.mark.parametrize("path", ["form", "direct", "operation"])

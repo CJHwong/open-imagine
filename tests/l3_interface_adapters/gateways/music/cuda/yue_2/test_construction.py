@@ -133,6 +133,8 @@ def test_the_two_entries_declare_their_own_memory_estimator():
 
     assert bf16(Config({}))(payload) == 23.9
     assert nvfp4(Config({}))(payload) == 13.9
+    assert bf16(Config({"model": "me/yue2"}))(payload) is None
+    assert nvfp4(Config({"model": "me/yue2"}))(payload) is None
 
 
 def test_the_budget_is_the_post_transcription_idle_and_the_credit_is_the_pre():

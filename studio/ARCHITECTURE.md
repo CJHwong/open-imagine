@@ -467,7 +467,17 @@ never kept. The boundary covers retention only: `ResourceAdmission` still checks
 run's peak against free memory and keeps its 8 GiB system reserve. For a model that is
 loaded already, admission subtracts its `resident_gib` from the peak, because free
 memory excludes a loaded model and the measured peak counts it again; the run pays
-only for what it allocates on top of the weights it holds. `ReleaseModelUseCase`
+only for what it allocates on top of the weights it holds. With the memory check on, a run
+that does not fit may release another loaded model for its own peak, expendable components
+first and then the oldest, never the model it will use; it measures the headroom again
+after each release and stops when one returns no memory. With the check off, it frees only
+expendable components. A declared budget is an upper bound, so admission uses it only to
+refuse a run that no release could fit: a run is admitted by the measured headroom after
+the releases, never by a budget. A loaded model with no budget leaves that bound unknown,
+so admission tries its release rather than refusing the run, unless the run needs more
+than the machine holds. A request for a loaded model is not an eviction case: its warm
+state is an admission credit, and a model with no declared credit is charged its full
+peak. `ReleaseModelUseCase`
 takes the conditional path for a workspace leave and the unconditional one for
 `POST /api/v1/memory/release` and asset removal. `/api/v1/studio` reports the policy,
 the boundary, and the resident model IDs.
