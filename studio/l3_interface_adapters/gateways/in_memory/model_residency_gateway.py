@@ -123,11 +123,23 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         """
         with self._lock:
             candidates = [name for name in self._eviction_order() if name != backend_id]
-            freed = [self._detach(candidates[0])] if candidates else []
-            if freed and self._active_id == freed[0]:
+            if not candidates:
+                return False
+            name = candidates[0]
+            index, owned, active = self._resident.index(name), self._owned_id, self._active_id
+            self._detach(name)
+            if active == name:
                 self._active_id = None
-        self._free(freed)
-        return bool(freed)
+        try:
+            self._backends[name].release()
+        except Exception:
+            # A model that will not free still holds its memory: it goes back where it was
+            # in the eviction order, and the owner and active model stay as they were.
+            with self._lock:
+                self._resident.insert(index, name)
+                self._owned_id, self._active_id = owned, active
+            raise
+        return True
 
     def select(self, backend_id: str) -> None:
         with self._lock:

@@ -48,8 +48,8 @@ Two numbers describe a resident model.
   budgets would leave it short. A model with no budget leaves that bound unknown, so the release
   is tried. A budget never admits a run.
 - The **credit** is a lower bound. It answers "how much does this model certainly hold?" Another
-  request counts only the credit as free memory. A request that still does not fit may release a
-  loaded model, expendable models first and then the oldest, never the model it will use, and it
+  request counts only the credit as free memory. With the memory check on, a request that still
+  does not fit may release a loaded model, expendable models first and then the oldest, never the model it will use, and it
   measures the headroom again before it allocates.
 
 A declared footprint is not a credit. Grant a credit only from a measured resident reading, and
@@ -148,9 +148,10 @@ campaign tested every option on it.
 - The admission credit is the declared lower bound, never the declared footprint. The CUDA
   backends carry the low end of a measured idle; the four MLX backends with a declared resident
   budget declare `0.0`.
-- A request that does not fit may release another loaded model for its own peak, and is admitted
-  by the headroom measured after the release. It never releases the model it will use: a warm
-  request that still does not fit is a credit question, not an eviction one.
+- With the memory check on, a request that does not fit may release another loaded model for its
+  own peak, and is admitted by the headroom measured after the release. It never releases the
+  model it will use: a warm request that still does not fit is a credit question, not an
+  eviction one.
 - The Mac estimator answers only on the calibrated SoC and memory total.
 - macOS headroom comes from `vm_stat` free and inactive page counts, not the `memory_pressure`
   percentage.

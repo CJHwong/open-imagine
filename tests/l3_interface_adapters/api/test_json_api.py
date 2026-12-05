@@ -2213,6 +2213,27 @@ def test_run_frees_expendable_models_only_after_it_owns_the_operation(path):
     assert observations[0][1]["backend"] == "fake"
 
 
+def test_a_stopping_operation_ends_reclamation_as_a_cancellation():
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import Cancelled
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(_planning_controller(), resource_admission=admission)
+    operation = api.reserve({"prompt": "pear", "size": "512x512", "kind": "image"})
+
+    def prepare(payload, **kwargs):
+        api.cancel_operation(operation["id"])
+        if kwargs["should_stop"]():
+            raise Cancelled("The operation was cancelled before it started.")
+
+    admission.prepare.side_effect = prepare
+
+    with pytest.raises(Cancelled):
+        api.execute_operation(operation, {"prompt": "pear", "size": "512x512"})
+
+
 @pytest.mark.parametrize("path", ["form", "direct", "operation"])
 def test_headroom_failure_ends_the_reserved_operation(path):
     from unittest.mock import Mock

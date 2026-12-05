@@ -527,18 +527,23 @@ def test_a_release_for_a_request_that_fails_keeps_the_model_recorded():
             raise RuntimeError("the runtime will not free")
 
     residency = InMemoryModelResidencyGateway(
-        {"stuck": StuckRuntime(), "next": Runtime("next", [])},
-        policy="immediate",
-        footprints={"stuck": 10.0, "next": 10.0},
-        credits={"stuck": 10.0, "next": 10.0},
+        {"stuck": StuckRuntime(), "other": Runtime("other", []), "next": Runtime("next", [])},
+        policy="boundary",
+        boundary_gib=100.0,
+        footprints={"stuck": 10.0, "other": 10.0, "next": 10.0},
+        credits={"stuck": 10.0, "other": 10.0, "next": 10.0},
     )
     residency.claim("stuck")
+    residency.claim("other")
 
     with pytest.raises(RuntimeError, match="will not free"):
         residency.release_evictable("next")
 
-    assert residency.resident_ids() == ("stuck",)
-    assert residency.active_id() is None
+    assert residency.resident_ids() == ("stuck", "other")
+    assert residency.active_id() == "other"
+    with pytest.raises(RuntimeError, match="will not free"):
+        residency.release_evictable("next")
+    assert residency.resident_ids() == ("stuck", "other")
 
 
 def test_reclaimable_memory_under_immediate_is_every_other_loaded_model():

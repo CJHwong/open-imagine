@@ -69,6 +69,10 @@ class ResourceAdmission:
         possible = self._possible_release_gib(backend)
         if possible is not None and required_gib > available_gib + possible:
             raise self._refusal(needed_gib, available_gib)
+        if required_gib > total_bytes / GIB:
+            # No release can free more than the machine holds, so an unbounded release
+            # must not cost the warm models of a run that is refused anyway.
+            raise self._refusal(needed_gib, available_gib)
 
     def prepare(self, payload: Mapping[str, object], should_stop: Callable[[], bool] = lambda: False) -> None:
         """Free loaded models until the run fits, then check the measured headroom.
@@ -89,13 +93,15 @@ class ResourceAdmission:
         if estimate is None:
             return
         backend = str(payload.get("backend") or "")
+        if self._settings.require_memory_estimate() and self._needed(estimate, payload) + OS_RESERVE_GIB > total / GIB:
+            self._verify(payload, estimate)
         while self._needed(estimate, payload) + OS_RESERVE_GIB > available / GIB:
             if should_stop():
                 raise Cancelled("The operation was cancelled before it started.")
             before = available
             if not release(backend):
                 break
-            available = self._wait_for_room(estimate, payload)
+            available = self._wait_for_room(estimate, payload, should_stop)
             if available <= before:
                 break
         if self._settings.require_memory_estimate():
@@ -120,10 +126,15 @@ class ResourceAdmission:
             return self._expendable_gib(backend)
         return 0.0
 
-    def _wait_for_room(self, estimate_gib: float, payload: Mapping[str, object]) -> int:
-        """The free memory, sampled until the run fits or the wait runs out."""
+    def _wait_for_room(
+        self, estimate_gib: float, payload: Mapping[str, object], should_stop: Callable[[], bool]
+    ) -> int:
+        """The free memory, sampled until the run fits, the wait runs out, or the run is
+        cancelled."""
         deadline = time.monotonic() + RECLAIM_WAIT_SECONDS
         while True:
+            if should_stop():
+                raise Cancelled("The operation was cancelled before it started.")
             _, available = self._memory_headroom()
             if self._needed(estimate_gib, payload) + OS_RESERVE_GIB <= available / GIB:
                 return available
