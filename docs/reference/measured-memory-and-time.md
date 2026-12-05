@@ -600,10 +600,10 @@ not measured grants no credit, and another checkpoint or revision grants no budg
 The Qwen rewriter's 22.5 GiB budget and 21.1 GiB credit apply only to the two default cards
 at fp8.
 
-Source: branch `gb10-compute`, commits `1645a5ca`, `40400e01`, `699341aa`, `c2b81d6b`,
-`21bbd642` and `d453d1ac`. `scripts/measure/cuda/device_profile.py`, `baseline.py` and
-`attention.py` reproduce the figures. The previous trace evidence for Qwen Turbo and the
-video attention shares is in the 2026-12-04 rows of the Spark workspace notes.
+Source: branch `gb10-compute`, the commits that add the CUDA probes and this section.
+`scripts/measure/cuda/device_profile.py`, `baseline.py` and `attention.py` reproduce the
+figures. The previous trace evidence for Qwen Turbo and the video attention shares is in the
+2026-12-04 rows of the Spark workspace notes.
 
 ### Image
 
@@ -931,6 +931,7 @@ past its largest measured clip.
 | Backend | Cold peak (GiB) | Largest warm transient (GiB) | Footprint (GiB) | Estimate (GiB) |
 | --- | ---: | ---: | ---: | --- |
 | Qwen Turbo CUDA bf16 | 37.01 | 38.71, 10 references | 34.0 | 44.9 small, 52.3 above 1.2 MP; 69.2 edit, 74.3 above 4 references, 98.8 above 4 at 1344 |
+| H3-Image CUDA fp8 | 61.99 | 8.36, four 2048-square references | 65.0 | 63.5 to 65.8 on the token line; 68.8 edit with one 2048-square reference, 76.6 with four |
 | LTX-2.5 CUDA | 82.46 | 15.31, 1920 by 1088 | 78.6 | 84 to 97 on the token line |
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
@@ -939,6 +940,14 @@ past its largest measured clip.
 | Base AuK CUDA bf16 | 19.40 | 0.02, 4 s design | 15.6 | 20.4 + 0.02 per second |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
+
+The H3-Image row is the first estimate for that backend, measured on 2026-12-05. A cold
+1024-square generate moved MemAvailable by 61.99 GiB, which includes the load. Warm
+generates stayed inside the resident pool, except the 2048-square run, which added 2.35 GiB.
+A warm edit at 2048 square with one 2048-square reference peaked at 67.3 GiB, and with four
+at 75.1. The line follows the 16-pixel output tokens, and each 2048-square reference adds
+2.6 GiB. The estimator fails closed for another quantize, another checkpoint, a reference
+larger than 2048 square, and a canvas above 4.2 MP.
 
 The footprints are the whole-machine idle each model held after its first run. The AuK rows
 are the 2026-12-05 measurements with the weights at bf16. The child now skips the thinker's

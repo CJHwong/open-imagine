@@ -2,6 +2,7 @@
 
 import os
 import shutil
+from functools import partial
 from pathlib import Path
 
 from studio.l1_entities.model_asset import ModelAsset
@@ -9,6 +10,7 @@ from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image import h3_pack_spec
+from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.minimax_h3_image_cuda_backend_gateway import (
     MinimaxH3ImageCudaBackendGateway,
 )
@@ -172,6 +174,10 @@ def backend_factory(backend_id: str):
     return build
 
 
+def memory_estimator(config):
+    return partial(estimate_peak_gib, quantize=_quantize(config))
+
+
 def environments(config: ModelConfigurationGateway):
     """The run's child, and the rewriter's when the section names a rewrite model."""
     folder = Path(__file__).parent
@@ -185,6 +191,7 @@ PROVIDER = ModelProvider(
     "minimax_h3_image",
     "image",
     backend_factory("minimax_h3_image"),
+    estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets_for("minimax_h3_image"),
     ready_assets=pack_assets_for("minimax_h3_image"),
