@@ -711,7 +711,9 @@ stereo, finite and non-silent. Peak is the whole-machine drop from before the re
 The NVFP4 child held 2.73 GiB allocated after load. The first transcription took it to 5.25,
 of which 2.52 GiB is the transcriber. After a cover it held 5.50 allocated and 5.76 reserved,
 so 0.26 GiB was retained blocks. The transcriber stays for the child's life, so the NVFP4
-footprint is 10.3 GiB and the bf16 footprint is 14.8. The release emptied the resident list,
+footprint is 10.3 GiB and the bf16 footprint is 14.8. The admission credit is the
+pre-transcription idle, 7.2 GiB on nvfp4 and 11.8 on bf16. A section that picks the other
+quantization moves the budget, the credit and the estimate together. The release emptied the resident list,
 left no compute process, and returned MemAvailable to 118 GiB. The NVFP4 transcribe and cover
 paths are now measured.
 
@@ -747,6 +749,14 @@ whole-machine peak, so a run whose model is loaded pays that difference as the l
 transient. The YuE2 footprints are the post-transcription idle, because the transcriber stays
 loaded for the child's life: 14.8 GiB on bf16 and 10.3 on nvfp4. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
 took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
+
+The footprint is the boundary budget, the most a model can hold. Admission credits and
+reclaims use a lower bound: the memory a resident model certainly holds. The YuE2 credit is
+the pre-transcription idle, 11.8 GiB on bf16 and 7.2 on nvfp4; the budget stays the upper
+figure. The Qwen rewriter has a 22.5 GiB load-included budget and a 21.1 GiB credit. The other
+providers declare a measured idle, so their credit equals the footprint; the AuK 15.6 GiB is
+the 15.3 to 15.6 GiB studio idle rounded up. A declared footprint is not by itself a
+guaranteed amount of reclaimable memory.
 
 #### LTX-2.5 Edit on CUDA
 
@@ -1226,7 +1236,7 @@ measured but not shipped. "Still open" means no run covers the question.
 | Backend | Finding | Evidence | Status |
 | --- | --- | --- | --- |
 | YuE2 | Upstream `decode()` moves the generator to the CPU every song. GB10 shares one memory between CPU and GPU, so the move frees nothing: 629 copies, 7.26 GB, 46 s of a warm song. `keep_generator()` skips the move, and every song workflow uses it. | Warm 108.5 and 114.0 s against 62.0 and 61.9 s; samples identical | Shipped in #165 |
-| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 1.3 GiB more after an Edit rewrite. A run whose peak did not fit was refused while the rewriter held the room. The run now frees it when the peak does not fit. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom | Fixed |
+| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 22.4 after an Edit rewrite. The boundary keeps it with a 22.5 GiB load-included budget; admission counts a 21.1 GiB credit, and a run whose peak does not fit frees it and rechecks. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom | Fixed |
 | Image cancel | A CUDA image cancel kills the child. The residency kept the entry, so the next run was credited 34 or 65 GiB it did not hold. The use case now releases the active model when the backend's cancel stops its worker. | Real cancel on a copied tree | Fixed |
 | Qwen compile cache | torch puts the inductor cache in `/tmp` (149 MB on this machine), so a reboot drops it. A fresh server with the cache took 25.59 s against 29.51 s with an empty cache, and the pixels matched. The Qwen image and LTX children now keep it under `~/.cache/open-imagine/torchinductor` unless the caller chose a path. | One pair; the LTX run created 71 MB there | Fixed |
 | LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reached CUDA through the memory-mapped file slow path on every edit. The child now reads the file into ordinary memory and passes the state dict to diffusers. | Studio path, seed 7: Restore fell from 94.34 to 87.11 s warm and Day-to-night from 54.79 to 53.54 s, with byte-identical MP4s. All eight adapters ran, and a Generate after them returned the same pixels. | Fixed |

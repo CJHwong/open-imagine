@@ -28,6 +28,7 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         policy: str = IMMEDIATE,
         boundary_gib: float | None = None,
         footprints: Mapping[str, float] | None = None,
+        credits: Mapping[str, float] | None = None,
         expendable: Iterable[str] = (),
         free_gib: Callable[[], float] | None = None,
     ):
@@ -38,7 +39,11 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         self._backends = dict(backends)
         self._policy = policy
         self._boundary_gib = boundary_gib
+        # The footprint is the boundary budget: the most a model can hold. The credit is
+        # what it certainly holds now, which is what admission may subtract or a claim may
+        # count as freed. They differ for a model whose idle grows after a mode is used.
         self._footprints = dict(footprints or {})
+        self._credits = {**self._footprints, **(credits or {})}
         self._expendable = frozenset(expendable)
         # The memory a new model may take now, from the machine, which also counts programs
         # outside the studio that the footprints cannot see.
@@ -49,22 +54,23 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         self._lock = threading.RLock()
 
     def resident_gib(self, backend_id: str) -> float:
+        """The memory a resident model certainly holds, which admission may subtract."""
         with self._lock:
             if backend_id not in self._resident:
                 return 0.0
-            return self._footprints.get(backend_id, 0.0)
+            return self._credits.get(backend_id, 0.0)
 
     def reclaimable_gib(self, backend_id: str) -> float:
-        """What a claim of this model would free, from the claim's own plan, with the state
-        put back. A freed model with no measured footprint counts as 0, because its size is
-        not known."""
+        """What a claim of this model would certainly free, from the claim's own plan, with
+        the state put back. A freed model with no measured footprint counts as 0, because its
+        size is not known."""
         with self._lock:
             resident, owned = list(self._resident), self._owned_id
             try:
                 freed, _ = self._plan_claim(backend_id)
             finally:
                 self._resident, self._owned_id = resident, owned
-            return sum(self._footprints.get(name, 0.0) for name in freed)
+            return sum(self._credits.get(name, 0.0) for name in freed)
 
     def _extra_expendable(self, backend_id: str) -> list[str]:
         resident, owned = list(self._resident), self._owned_id
@@ -76,7 +82,7 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
 
     def expendable_gib(self, backend_id: str) -> float:
         with self._lock:
-            return sum(self._footprints.get(name, 0.0) for name in self._extra_expendable(backend_id))
+            return sum(self._credits.get(name, 0.0) for name in self._extra_expendable(backend_id))
 
     def release_expendable(self, backend_id: str) -> bool:
         with self._lock:

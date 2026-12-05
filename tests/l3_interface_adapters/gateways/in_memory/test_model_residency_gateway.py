@@ -79,12 +79,13 @@ def test_claiming_the_same_unknown_runtime_keeps_its_live_owner():
     assert events == ["release unknown"]
 
 
-def boundary(events, footprints, boundary_gib=50.0):
+def boundary(events, footprints, boundary_gib=50.0, credits=None):
     return InMemoryModelResidencyGateway(
         {name: Runtime(name, events) for name in footprints},
         policy="boundary",
         boundary_gib=boundary_gib,
         footprints=footprints,
+        credits=credits,
     )
 
 
@@ -99,6 +100,55 @@ def test_claiming_a_different_model_releases_the_previous_model_without_loading_
     assert freed == ("image",)
     assert residency.active_id() == "video"
     assert residency.resident_ids() == ("video",)
+
+
+def test_the_boundary_budgets_the_footprint_and_admission_credits_the_lower_bound():
+    events = []
+    residency = boundary(
+        events,
+        {"yue": 10.3, "other": 10.0},
+        boundary_gib=15.0,
+        credits={"yue": 7.2, "other": 10.0},
+    )
+    residency.claim("yue")
+
+    assert residency.resident_gib("yue") == 7.2
+    assert residency.reclaimable_gib("other") == 7.2
+    # The budget is 10.3, so 10.3 + 10.0 passes the 15 GiB boundary and the claim frees yue.
+    assert residency.claim("other") == ("yue",)
+    assert residency.resident_ids() == ("other",)
+
+
+def test_the_boundary_keeps_models_by_the_footprint_not_the_credit():
+    events = []
+    residency = boundary(
+        events,
+        {"a": 10.0, "b": 10.0, "c": 10.0},
+        boundary_gib=25.0,
+        credits={"a": 1.0, "b": 1.0, "c": 1.0},
+    )
+    residency.claim("a")
+    residency.claim("b")
+
+    assert residency.resident_ids() == ("a", "b")
+    # The credits sum to 2, but the 10 GiB bills put a + b + c over the 25 GiB boundary.
+    assert residency.claim("c") == ("a",)
+
+
+def test_an_expendable_model_credits_the_lower_bound():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("model", "rewriter", "other")},
+        policy="boundary",
+        boundary_gib=50.0,
+        footprints={"model": 10.0, "rewriter": 22.5, "other": 10.0},
+        credits={"model": 10.0, "rewriter": 21.1, "other": 10.0},
+        expendable=("rewriter",),
+    )
+    residency.claim("model")
+    residency.claim("rewriter")
+
+    assert residency.expendable_gib("other") == 21.1
 
 
 def test_claiming_the_same_model_keeps_it_resident():

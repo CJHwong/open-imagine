@@ -1,10 +1,12 @@
 """Memory estimation and admission regression coverage, without engines."""
 
+from collections.abc import Mapping
 from unittest.mock import Mock
 
 import pytest
 
 from studio.l1_entities.errors import InsufficientMemory
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
 from studio.l3_interface_adapters.api.resource_admission import GIB
 from tests.support.memory_estimates import admission_for as admission_for
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
@@ -54,6 +56,61 @@ def test_admission_accepts_a_request_that_fits_with_the_reserve():
     admission = admission_for(lambda: (64 * GIB, 50 * GIB))
 
     assert admission({"kind": "image", "backend": "qwen_image_2_1_turbo", "size": "512x512"}) is None
+
+
+class FixedEstimate(MemoryEstimateGateway):
+    def __init__(self, peak: float):
+        self._peak = peak
+
+    def estimate(self, payload: Mapping[str, object], total_memory_gib: float) -> float | None:
+        return self._peak
+
+
+@pytest.mark.parametrize("mode", ("generate", "plan", "transcribe", "cover"))
+def test_yue2_admission_credits_only_the_pre_transcription_idle(mode):
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    payload = {"kind": "music", "backend": "yue_2_nvfp4", "mode": mode, "style": "piano", "lyrics": "hello"}
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 14 * GIB),
+        FixedEstimate(13.9),
+        InMemoryStudioSettingsGateway(True),
+        resident_gib=lambda backend_id: 7.2 if backend_id == "yue_2_nvfp4" else 0.0,
+    )
+    with pytest.raises(InsufficientMemory, match=r"about 6\.7 GiB"):
+        admission(payload)
+
+    upper = ResourceAdmission(
+        lambda: (128 * GIB, 14 * GIB),
+        FixedEstimate(13.9),
+        InMemoryStudioSettingsGateway(True),
+        resident_gib=lambda backend_id: 10.3 if backend_id == "yue_2_nvfp4" else 0.0,
+    )
+    assert upper(payload) is None
+
+
+def test_a_claim_credits_only_the_lower_bound_it_can_reclaim():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        FixedEstimate(20.0),
+        InMemoryStudioSettingsGateway(True),
+        reclaimable_gib=lambda backend_id: 7.2,
+    )
+    with pytest.raises(InsufficientMemory, match=r"about 12\.8 GiB"):
+        admission(payload)
+
+    upper = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        FixedEstimate(20.0),
+        InMemoryStudioSettingsGateway(True),
+        reclaimable_gib=lambda backend_id: 10.3,
+    )
+    assert upper(payload) is None
 
 
 def test_queue_admission_defers_the_memory_comparison_until_execution():
