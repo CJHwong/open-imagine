@@ -688,11 +688,32 @@ the drop after it.
 | nvfp4 generate, first | 54.89 | 9.52 | 6.9 |
 | nvfp4 generate, warm | 29.61 | 1.65 | 7.0 |
 
-The transcriber stays loaded after its first use, so the child idles at 14.7 GiB until the next
-cover releases its temporary blocks to 13.7 GiB. The 13.8 GiB footprint covers that settled
-state; the transcribe peak of 2.94 GiB is inside the 23.0 GiB estimate. The warm generate is
-40 s against 100 s cold, and the second NVFP4 generate is 30 s against 55 s, so the decoder
-retention holds on both builds. The NVFP4 transcribe and cover paths were not run.
+The transcriber stays loaded after its first use. The bf16 child idles at 14.7 GiB after a
+transcription, and a later cover releases its temporary blocks to 13.7. The provider footprint
+is 14.8 GiB, the measured 14.7 rounded up. The transcribe peak of 2.94 GiB is inside the
+23.0 GiB estimate. The warm generate is 40 s against 100 s cold.
+
+The NVFP4 sequence on 2026-12-05 ran Generate, Transcribe, Cover with the cached reference,
+Cover with a new reference, Generate and Release on one child. The child's cache key is the
+reference hash and the transcription task. The cached cover hit it, and the new reference
+missed and re-transcribed. The ABC files were 568 to 685 characters. All WAV files were 48 kHz
+stereo, finite and non-silent. Peak is the whole-machine drop from before the request.
+
+| Step | Wall (s) | Peak (GiB) | Idle (GiB) | Cache |
+| --- | ---: | ---: | ---: | --- |
+| generate, first | 56.48 | 7.62 | 7.2 | |
+| transcribe | 6.21 | 3.11 | 10.3 | miss |
+| cover, cached reference | 22.00 | 1.87 | 9.6 | hit |
+| cover, new reference | 27.71 | 2.52 | 9.3 | miss |
+| generate, warm | 30.00 | 2.69 | 9.3 | |
+| release | | | 0 | |
+
+The NVFP4 child held 2.73 GiB allocated after load. The first transcription took it to 5.25,
+of which 2.52 GiB is the transcriber. After a cover it held 5.50 allocated and 5.76 reserved,
+so 0.26 GiB was retained blocks. The transcriber stays for the child's life, so the NVFP4
+footprint is 10.3 GiB and the bf16 footprint is 14.8. The release emptied the resident list,
+left no compute process, and returned MemAvailable to 118 GiB. The NVFP4 transcribe and cover
+paths are now measured.
 
 ### Memory estimates for admission
 
@@ -714,8 +735,8 @@ past its largest measured clip.
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
 | AuK Flash CUDA bf16 | 19.62 | 0.26, 12 s design | 15.6 | 20.5 + 0.02 per second |
 | Base AuK CUDA bf16 | 19.40 | 0.02, 4 s design | 15.6 | 20.4 + 0.02 per second |
-| YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 13.8 | 23 + small input terms |
-| YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 7.0 | 13 + small input terms |
+| YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
+| YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
 
 The footprints are the whole-machine idle each model held after its first run. The AuK rows
 are the 2026-12-05 measurements with the weights at bf16. The child now skips the thinker's
@@ -723,7 +744,8 @@ f32 upcast on a shared-memory device, so the cold peak sits about 4 GiB above th
 footprint. A card with its own memory keeps the f32 load and the earlier peaks, 31.0 and
 30.0 GiB, with footprints of 30.3 and 29.4 GiB. The admission estimate keeps the
 whole-machine peak, so a run whose model is loaded pays that difference as the load
-transient. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
+transient. The YuE2 footprints are the post-transcription idle, because the transcriber stays
+loaded for the child's life: 14.8 GiB on bf16 and 10.3 on nvfp4. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
 took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
 
 #### LTX-2.5 Edit on CUDA
@@ -771,11 +793,29 @@ frame count.
 | 384x384x121 | 28.52 | 5.10 | 384x384x121 |
 | 448x768x65 | 35.67 | 5.03 | 448x768x65 |
 | 448x768x65, repeat | 26.06 | 4.82 | SHA-256 equal to the first |
-| 1920x1088x65 | 149.59 | 14.06 | 1920x1088x65; 92.7 GiB total against the 97.92 GiB estimate |
+| 1920x1088x65 | 149.59 | 14.06 | 1920x1088x65; 92.7 GiB warm total, against the 97.92 GiB cold peak and the 101.4 GiB bound |
 
 The largest legal shape is the one nearest the boundary. It finished with 25.45 GiB of
-MemAvailable still free. The sweep found no implementation issue, so the Layout code did not
-change.
+MemAvailable still free. The 97.92 GiB figure from the isolation run is the measured cold
+peak; 101.4 GiB is the admission bound, not a measurement. The sweep found no implementation
+issue, so the Layout code did not change.
+
+#### Layout source-clip sweep, 2026-12-05
+
+The first sweep used one 512x512x25 source. These runs use longer and larger sources: a
+512x512x121 source at the same output, and a 1920x1088x65 source at the same output. Peak is
+the whole-machine total from the clean baseline before the source was generated. Bound is the
+admission estimate for the output shape.
+
+| Source | Output | Wall (s) | Total peak (GiB) | Bound (GiB) | Check |
+| --- | --- | ---: | ---: | ---: | --- |
+| 512x512x121 | 512x512x121 | 51.62 | 86.3 | 95.2 | 512x512x121 |
+| 1920x1088x65 | 1920x1088x65 | 245.95 | 98.0 | 101.4 | 1920x1088x65 |
+
+The 121-frame source generated in 93.54 s with an 86.24 GiB total peak. The large source
+generated in 143.60 s with 86.75 GiB. The large source adds 0.1 GiB to the 97.92 GiB cold peak
+measured with the smaller source, and the run stayed 3.4 GiB under the 101.4 GiB bound. The
+measurements do not justify a change to the estimator.
 
 #### Three-second H3 clips on CUDA
 
@@ -1254,6 +1294,14 @@ A cold LTX run was cancelled 2 s after submit, during the load. The operation en
 `cancelled` with `stopped at step 0`, the resident list was empty, no compute process remained,
 and MemAvailable returned to 118 GiB.
 
+#### Future improvement: request-peak-aware eviction
+
+Admission refuses a run whose transient peak does not fit beside ordinary resident models,
+even when evicting one would make it fit. The boundary keeps models by footprint, so the two
+decisions disagree at the peak. The refusal is safe and names the release route. A future
+policy could plan the eviction against the request's peak and the reclaimable set. It is not
+implemented here.
+
 #### Investigated and not implemented
 
 - Adapter cache: after the staged read the largest LTX adapter loads in under 1 s. A cache
@@ -1360,14 +1408,14 @@ These results do not establish full Linux test-suite support. The matrix does no
 
 ### Remaining unverified cases
 
-- A live discrete-GPU run. The AuK cast and the provider profile are gated on
-  `CU_DEVICE_ATTRIBUTE_INTEGRATED`, and unit tests cover both profiles, but the campaign had no
-  card with its own memory. The f32 peak and footprint for that path come from the 2026-11-28
-  Spark measurements.
-- The NVFP4 transcribe and cover paths. The two NVFP4 generates exercise the decoder and the
-  generator; the transcriber is shared with bf16.
-- Layout to Render at shapes between the sweep rows, and with a source clip larger than
-  512x512x25. The sweep covers the smallest, largest, portrait and both temporal extremes.
+- A live discrete-GPU run. The strategy selection is tested: the CUDA integrated attribute
+  chooses the profile, and unit tests cover both branches. There is no card with its own
+  memory here. The f32 figures of 30.3/29.4 GiB idle and 31.0/30.0 GiB peak are the Spark f32
+  measurements, not a discrete VRAM or host-memory calibration. Discrete execution stays
+  unverified until suitable hardware is available.
+- Layout to Render at shapes between the sweep rows, and with source clips other than
+  512x512x25, 512x512x121 and 1920x1088x65. The sweep covers the smallest, largest, portrait,
+  both temporal extremes, a full-length 121-frame source and a large source.
 - The Base AuK backend stays hidden in production. Its validation used an isolated studio
   started with `--all-backends`.
 
