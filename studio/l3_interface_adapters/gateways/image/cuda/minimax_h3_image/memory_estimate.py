@@ -7,10 +7,16 @@ idled 60.4 GiB below the baseline. Warm generates moved it by 0.01 GiB at 1024 s
 at 1024 by 576, 2.35 at 2048 square, 0.00 at 2560 by 1440 and 0.06 at 2304 by 1728. The peak
 is the drop from the fresh baseline, so the 2048-square run peaked at 64.3 GiB. A warm edit
 at 2048 square with one 2048-square reference peeked at 67.3 GiB, and with four at 75.1.
-The line between 1024 and 2048 follows the output token count of 16-pixel patches. Each
-reference adds 2.6 GiB at 2048 square, scaled by its token count after the engine clamps
-its short edge to 1024 to 2048. The constants below are the whole-machine peaks, and the
-estimate adds one 1.5 GiB margin.
+The line between 1024 and 2048 follows the output token count of 16-pixel patches.
+
+The reference cost was refit on 2026-12-06 from edits that each started on a freshly loaded
+model, with real pictures and the output matching the first reference. Above the output's
+own peak, one reference at 1024 added 1.60 GiB, two 3.90 and four 6.27; at 2048 one added
+2.98, two 6.48 and four 12.1. Four at 1024 hold the tokens of one at 2048 yet cost 3.3 GiB
+more, so each reference costs a fixed 1.1 GiB beside 2.0 GiB per 2048-square of tokens,
+after the engine clamps its short edge to 1024 to 2048. The earlier fit charged tokens only
+and read four references at 1024 1.8 GiB below the measured 68.28. The constants below are
+whole-machine peaks, and the estimate adds one 1.5 GiB margin.
 """
 
 from collections.abc import Mapping
@@ -30,7 +36,8 @@ MINIMAX_H3_IMAGE_CUDA_LARGE_PEAK_GIB = 64.3
 MINIMAX_H3_IMAGE_CUDA_PEAK_MARGIN_GIB = 1.5
 MINIMAX_H3_IMAGE_CUDA_EDIT_BASE_GIB = 0.4
 MINIMAX_H3_IMAGE_CUDA_REFERENCE_TOKENS = (2048 // 16) * (2048 // 16)
-MINIMAX_H3_IMAGE_CUDA_REFERENCE_PEAK_GIB = 2.6
+MINIMAX_H3_IMAGE_CUDA_REFERENCE_PEAK_GIB = 2.0
+MINIMAX_H3_IMAGE_CUDA_REFERENCE_FIXED_GIB = 1.1
 MINIMAX_H3_IMAGE_CUDA_MAX_SIDE = 4096
 MINIMAX_H3_IMAGE_CUDA_MAX_PIXELS = 2048 * 2048
 MINIMAX_H3_IMAGE_CUDA_MAX_REFERENCES = 4
@@ -97,7 +104,10 @@ def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]
         if tokens is None or tokens > MINIMAX_H3_IMAGE_CUDA_REFERENCE_TOKENS:
             return None
         counts.append(tokens)
-    reference_peak = MINIMAX_H3_IMAGE_CUDA_REFERENCE_PEAK_GIB * sum(counts) / MINIMAX_H3_IMAGE_CUDA_REFERENCE_TOKENS
+    reference_peak = (
+        MINIMAX_H3_IMAGE_CUDA_REFERENCE_FIXED_GIB * len(counts)
+        + MINIMAX_H3_IMAGE_CUDA_REFERENCE_PEAK_GIB * sum(counts) / MINIMAX_H3_IMAGE_CUDA_REFERENCE_TOKENS
+    )
     return peak + MINIMAX_H3_IMAGE_CUDA_EDIT_BASE_GIB + reference_peak
 
 

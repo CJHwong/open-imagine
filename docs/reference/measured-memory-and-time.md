@@ -946,7 +946,7 @@ past its largest measured clip.
 | Backend | Cold peak (GiB) | Largest warm transient (GiB) | Footprint (GiB) | Estimate (GiB) |
 | --- | ---: | ---: | ---: | --- |
 | Qwen Turbo CUDA bf16 | 37.01 | 38.71, 10 references | 34.0 | 44.9 small, 52.3 above 1.2 MP; 69.2 edit, 74.3 above 4 references, 98.8 above 4 at 1344 |
-| H3-Image CUDA fp8 | 61.99 | 14.7, four 2048-square references | 65.0 | 63.5 to 65.8 on the token line; 68.8 edit with one 2048-square reference, 76.6 with four |
+| H3-Image CUDA fp8 | 61.99 | 16.3, four 2048-square references | 65.0 | 63.5 to 65.8 on the token line; 69.3 edit with one 2048-square reference, 78.6 with four, 70.3 with four at 1024 |
 | LTX-2.5 CUDA | 82.46 | 15.31, 1920 by 1088 | 78.6 | 84 to 97 on the token line |
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
@@ -963,9 +963,27 @@ A warm edit at 2048 square with one 2048-square reference peaked at 67.3 GiB, an
 at 75.1. The 14.7 GiB warm transient is that four-reference whole-machine peak against the
 declared 60.4 GiB idle. The 8.36 GiB drop from the resident start was measured after the
 one-reference edit had already raised the retained pool, so it is not the figure the
-estimate uses. The line follows the 16-pixel output tokens, and each 2048-square reference
-adds 2.6 GiB. The estimator fails closed for another quantize, another checkpoint, a
-reference larger than 2048 square, and a canvas above 4.2 MP.
+estimate uses. The line follows the 16-pixel output tokens.
+
+The reference cost was refit on 2026-12-06. Each edit started on a freshly loaded model,
+with real pictures and the output matching the first reference:
+
+| References | Whole-machine peak (GiB) | Earlier estimate | Estimate |
+| --- | ---: | ---: | ---: |
+| One at 1024 | 63.61 | 64.5 | 65.5 |
+| Two at 1024 | 65.91 | 65.2 | 67.1 |
+| Four at 1024 | 68.28, 69.95 in a sequence | 66.5 | 70.3 |
+| Four at 1536 | 71.49, 71.65 in a sequence | 70.7 | 73.8 |
+| One at 2048 | 65.88, 66.35 in a sequence | 68.8 | 69.3 |
+| Two at 2048 | 69.38, 71.68 in a sequence | 71.4 | 72.4 |
+| Four at 2048 | 75.00, 76.74 in a sequence | 76.6 | 78.6 |
+
+Four references at 1024 hold the tokens of one at 2048, but they cost 3.3 GiB more. The
+earlier fit charged tokens only, so it read the 1024 and 1536 rows low. Each reference now
+costs a fixed 1.1 GiB beside 2.0 GiB per 2048-square of tokens. The 16.3 GiB warm
+transient is the in-sequence four-reference peak against the declared 60.4 GiB idle. The
+estimator fails closed for another quantize, another checkpoint, a reference larger than
+2048 square, and a canvas above 4.2 MP.
 
 The footprints are the whole-machine idle each model held after its first run. The AuK rows
 are the 2026-12-05 measurements with the weights at bf16. The child now skips the thinker's
