@@ -494,6 +494,116 @@ MP means megapixels. H3-Image CUDA uses the selected working canvas. A non-grid 
 Qwen CUDA requests at 1328 × 1328 decode to 1312 × 1312.
 The current CUDA LTX backend rejects Fast mode. The CUDA YuE2 backend rejects lyric requests above its 600-character limit.
 
+### Compute profile, 2026-12-05
+
+Measured on the DGX Spark with no other GPU job. The GPU clock rose from 208 MHz idle to
+2249 to 2346 MHz under a 32 s bf16 GEMM burn, at 93 to 95 W and 40 to 71 °C. No throttle
+reason was sampled. Kernel times use CUDA events and a median of 5 to 30 runs, except the
+profiler rows, which are separated from the uninstrumented timings.
+
+| Item | Value |
+| --- | --- |
+| Device | NVIDIA GB10, compute capability 12.1, 48 SMs, 121.7 GiB unified memory, integrated |
+| Limits | 24 MiB L2, 1536 threads per SM, 65,536 registers per SM, 101,376 B shared memory per block |
+| Driver and toolkit | driver 580.196.07, CUDA driver API 13.0, toolkit 13.0.88, cuBLAS 13.4.1 in the torch 2.15 stack |
+| Profilers | Nsight Systems 2025.3.2, Nsight Compute 2025.3.1 |
+| torch 2.15.0+cu132 | Qwen Turbo and its rewriter, H3-Image and its enhancer, LTX-2.5, H3 and H3 Flash, YuE2. CUDA 13.2, cuDNN 9.26.0, Triton 3.9.0, torchao 0.18.0 |
+| torch 2.8.0+cu129 | Drama-3. Triton 3.4.0, no torchao. The wheel warns that 12.0 is its maximum capability. |
+| torch 2.7.1+cu128 | AuK Base and Flash. Triton 3.3.1, no torchao. The wheel warns that 12.0 is its maximum capability. |
+| Compiled targets | `arch_list` is sm_80, sm_90, sm_100, sm_110, sm_120. The wheel has no sm_121 target. An sm_120 binary runs here. |
+
+Practical ceilings, not marketing peaks:
+
+| Test | Result | Kernel |
+| --- | ---: | --- |
+| Copy 4 GiB, read and write | 228 GB/s | |
+| Read 4 GiB, fp32 sum | 243 GB/s | |
+| bf16 GEMM 8192³ | 93 to 96 TFLOP/s | `nvjet_sm121_tst_mma_...` |
+| bf16 GEMM 4096 × 12288 × 3072 | 96 to 97 TFLOP/s | `nvjet_sm121_tst_mma_...` |
+| bf16 GEMM sustained 32 s | 95 TFLOP/s | `nvjet_sm121_tst_mma_...` |
+| FP8 tensorwise, operands already FP8, 8192³ | 199 to 210 TFLOP/s | |
+| NVFP4 W4A4, activation quantization included, 8192³ | 163 TFLOP/s | `cutlass3x_sm120_bstensorop_s16864gemm_block_scaled_ue4m3xe2m1_ue4m3xe2m1_f32` plus separate activation kernels |
+| NVFP4 W4A4, activation quantization included, 4096 × 12288 × 3072 | 122 TFLOP/s | same |
+| bf16 GEMM 16 × 4096 × 4096 | 3.6 TFLOP/s | `cutlass_80_wmma_tensorop_bf16_s161616gemm` |
+| NVFP4 W4A4 16 × 4096 × 4096 | 4.2 TFLOP/s | same CUTLASS FP4 kernel |
+
+The 273 GB/s memory specification is not reached. A copy reaches 83% and a read 89% of it.
+The two GEMM figures at 16 rows are at the bandwidth roof for bf16. The weight is 32 MiB,
+so 16 FLOP per byte at 228 GB/s gives 3.6 TFLOP/s. The kernel is not the fault. At 16 rows,
+NVFP4 should reach about four times bf16 from its quarter weight traffic, but the separate
+activation quantization and launch latency hold it to 1.14 times. Autoregressive decode is
+therefore limited by weight traffic and launch latency, not by the GEMM tile.
+
+Quantized dispatch, from the checkpoint to the kernel:
+
+| Backend | Stored | Computes | Kernel | Status |
+| --- | --- | --- | --- | --- |
+| Qwen Turbo bf16 | bf16 | bf16 | `nvjet_sm121_tst_mma_...` for GEMM, `pytorch_flash::flash_fwd_kernel` for attention | Already optimized |
+| Qwen Turbo NVFP4 | NVFP4 W4A4 | NVFP4 | `cutlass3x_sm120_bstensorop_..._ue4m3xe2m1` plus activation kernels | Measured, not implemented; dropped for grain |
+| H3-Image fp8 | FP8 W8A8 per row | FP8 | CUTLASS 3.x FP8 device kernel, with separate activation quantization | Implemented; used for memory |
+| H3-Image NVFP4 | encoder NVFP4 weight only, transformer NVFP4 W4A4 | encoder bf16, transformer NVFP4 | encoder `nvjet_sm121_tst_mma_...`, transformer `cutlass3x_sm120_...` | Dropped for grain |
+| H3 video | encoder and transformers NVFP4 W4A4 | NVFP4 | `cutlass3x_sm120_...` | Implemented |
+| LTX-2.5 enhancer | NVFP4 W4A4 with a static cache | NVFP4 | `cutlass3x_sm120_...` | Implemented |
+| Drama-3 experts | block FP8 W8A8, 128 block | FP8 | fused Triton `fused_moe_kernel`, block M 16, 32 or 64 by pair count | Already optimized |
+| YuE2 NVFP4 | NVFP4 W4A4 | NVFP4 | `cutlass3x_sm120_...` | Implemented |
+| AuK Base and Flash | f32 or bf16 weights | bf16 autocast | nvjet bf16 | Already optimized |
+
+A stored quantized weight is not proof of quantized compute. The H3-Image NVFP4 encoder is
+the counter-example: its pack is NVFP4 weight only, and each run widens the weights to bf16.
+The H3 video encoder is the other build, and it runs W4A4.
+
+torchao's automatic kernel choice for rowwise FP8 fails on this stack with `RuntimeError:
+cutlass cannot initialize`. `KernelPreference.TORCH` runs, and the H3-Image build sets it.
+
+On the measured H3-Image transformer shapes, rowwise FP8 W8A8 was slower than bf16 for
+every projection. At 4096 tokens: qkv 51.6 against 89.7 TFLOP/s, output 37.6 against 81.3,
+up projection 88.0 against 99.6, down projection 36.6 against 89.1. The FP8 path spends
+0.5 to 2.1 ms per layer in separate activation quantization kernels. The fp8 build is
+still the default because the whole model at bf16 is about 127 GB, and this machine has
+121.7 GiB. A build with an fp8 encoder and a bf16 transformer would need about 96 GiB
+before activations. It is a candidate, not an implemented change, because it needs a new
+pack, a measured peak, and a product A/B.
+
+Attention at head dimension 128, bf16, no mask, non-causal, on the H3 and LTX shapes:
+
+| Backend | 56 heads, 4096 | 56 heads, 8192 | 32 heads, 16384 |
+| --- | ---: | ---: | ---: |
+| Default, PyTorch SDPA | 87.2 TFLOP/s | 88.6 | 88.2 |
+| Forced flash | 87.8 | 86.3 | 87.0 |
+| Forced cuDNN | 95.6 | 94.0 | 93.9 |
+| Forced efficient | 35.4 | 36.1 | 36.1 |
+| Forced math | 2.4 | skipped, 14 GiB score matrix | skipped, 32 GiB |
+
+The default is the bundled FlashAttention kernel, `pytorch_flash::flash_fwd_kernel`. The
+cuDNN choice runs `cudnn_generated_fort_native_sdpa_sm80_flash_fprop_wmma_f16`. It is 5 to
+12% faster, and its bf16 output differs from flash by a maximum of 9.8e-4 against a mean
+magnitude of 3.0e-2. Both kernels are sm80 code. This wheel has no native SM121 attention
+kernel. A scoped cuDNN choice is a candidate for an attention-bound edit. It is not
+implemented, because it changes a backend globally or needs a per-model wrapper, and the
+output is not identical.
+
+The H3 decoder down-projection is the one confirmed bias GEMM fault. At 1797 × 2048 × 8192,
+a fused bias selected `cutlass_80_wmma_tensorop_bf16_s161616gemm` at 14.5 TFLOP/s and 4.15 ms.
+A separate multiply and add selected `nvjet_sm121_tst_mma_128x224x64` at 70.5 TFLOP/s and
+0.81 plus 0.04 ms. H3 video splits that projection. The fault is shape-specific. On the
+LTX attention shapes, 8192 × 4096 × 4096 and 8192 × 12288 × 4096, the fused bias ran at 91.9
+and 94.3 TFLOP/s. The split ran at 85.0 and 84.4, because the separate bias add cost more
+than the better GEMM saved. The decode shape at 16 rows does not move. Do not apply the
+split as a rule.
+
+The resident figures for Qwen Turbo, H3-Image, LTX-2.5, H3, Drama-3 and YuE2 were measured
+on this integrated device. They are used unchanged on a discrete card, so discrete
+execution is unverified. AuK is the only provider that reads `is_integrated`; on Spark it
+declares 15.6 GiB idle and a 15.3 GiB credit. A budget is not a credit. A build that was
+not measured grants no credit, and another checkpoint or revision grants no budget either.
+The Qwen rewriter's 22.5 GiB budget and 21.1 GiB credit apply only to the two default cards
+at fp8.
+
+Source: branch `gb10-compute`, commits `1645a5ca`, `40400e01`, `699341aa`, `c2b81d6b`,
+`21bbd642` and `d453d1ac`. `scripts/measure/cuda/device_profile.py`, `baseline.py` and
+`attention.py` reproduce the figures. The previous trace evidence for Qwen Turbo and the
+video attention shares is in the 2026-12-04 rows of the Spark workspace notes.
+
 ### Image
 
 #### Qwen-Image-2.1 Turbo CUDA (`qwen_image_2_1_turbo`)
