@@ -85,6 +85,11 @@ def kernel_totals(fn, *, warmup: int = 1, repeats: int = 1, record_shapes: bool 
         torch.cuda.synchronize()
     rows = []
     for row in prof.key_averages():
+        # Operator rows carry the device time of the kernels they launched. Only a row
+        # whose own device type is CUDA is a kernel: adding an operator and its children
+        # would count the same time twice.
+        if row.device_type != torch.autograd.DeviceType.CUDA:
+            continue
         if row.device_time_total <= 0:
             continue
         rows.append(
