@@ -157,3 +157,28 @@ def test_another_rewriter_card_has_no_measured_slot():
     assert PROVIDER.rewriter_credit_gib_for_config is not None
     assert PROVIDER.rewriter_resident_gib_for_config(custom) is None
     assert PROVIDER.rewriter_credit_gib_for_config(custom) is None
+
+
+def test_a_section_without_rewriter_cards_gets_no_slot_before_the_precision():
+    """A hidden section with an old rewrite_quantize must not stop the studio at start."""
+    section = Config({"rewrite_quantize": 4})
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(section) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(section) is None
+
+
+def test_an_invalid_rewriter_width_gets_no_slot_rather_than_stopping_the_memory_map():
+    section = Config(
+        {
+            "rewrite_generate_model": "Qwen/Qwen-Image-2.1-PE-T2I",
+            "rewrite_edit_model": "Qwen/Qwen-Image-2.1-PE-I2I",
+            "rewrite_quantize": 4,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(section) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(section) is None

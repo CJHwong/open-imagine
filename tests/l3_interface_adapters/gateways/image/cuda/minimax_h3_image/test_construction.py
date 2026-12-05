@@ -158,3 +158,14 @@ def test_another_checkpoint_gets_no_budget_and_no_credit():
     assert PROVIDER.resident_credit_gib_for_config is not None
     assert PROVIDER.resident_gib_for_config(custom) is None
     assert PROVIDER.resident_credit_gib_for_config(custom) is None
+
+
+def test_the_provider_declares_the_memory_estimator_for_its_shipped_build():
+    factory = PROVIDER.estimator
+    assert factory is not None
+    estimator = factory(Config({}))
+    payload = {"mode": "generate", "size": "1024x1024"}
+
+    assert estimator(payload) == 63.5
+    assert factory(Config({"quantize": "nvfp4"}))(payload) is None
+    assert factory(Config({"model": "me/h3-image"}))(payload) is None

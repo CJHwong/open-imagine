@@ -175,6 +175,10 @@ def backend_factory(backend_id: str):
 
 
 def memory_estimator(config):
+    """The measured curve is for this checkpoint. Another one answers None, because its
+    size is not known, and it gets no estimate rather than this model's figure."""
+    if _model(config) != DEFAULT_MODEL:
+        return lambda payload: None
     return partial(estimate_peak_gib, quantize=_quantize(config))
 
 

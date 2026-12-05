@@ -10,6 +10,7 @@ ceilings, and the stage and kernel probes. It does not change a backend.
 |---|---|
 | `device_profile.py` | Prints one JSON document: host, driver, device properties, the wheel's `arch_list`, and the library versions. Run it with the interpreter under test. |
 | `baseline.py` | Measures streaming bandwidth, bf16 and fp8 GEMM, torchao FP8 and NVFP4 linears, and the bias-versus-split GEMM. Each row names the kernel that ran. |
+| `attention.py` | Compares the PyTorch SDPA backends at the model attention shapes and names the kernel that ran. |
 | `kernel_profile.py` | `StageProfiler` records NVTX ranges plus CUDA event and wall time per stage. `kernel_totals` aggregates CUDA time by kernel name around one callable. |
 
 ## Rules

@@ -124,11 +124,20 @@ def credit_for_config(config: ModelConfigurationGateway) -> float | None:
 
 def rewriter_is_measured(config: ModelConfigurationGateway) -> bool:
     """The two cards at fp8 are the measured rewriter. A bf16 card or another checkpoint
-    changes the build, so its slot figure is unknown."""
-    return (
-        rewrite_precision(config, "qwen_image_2_1_turbo") == "fp8"
-        and rewrite_models(config, "qwen_image_2_1_turbo") == MEASURED_REWRITE_MODELS
-    )
+    changes the build, so its slot figure is unknown.
+
+    Read the cards first. A hidden section with no cards and an old rewrite_quantize must
+    not stop the studio when the memory map is built. A visible section with an invalid
+    width is still refused by build_rewriter when its rewriter is built.
+    """
+    models = rewrite_models(config, "qwen_image_2_1_turbo")
+    if not models:
+        return False
+    try:
+        precision = rewrite_precision(config, "qwen_image_2_1_turbo")
+    except ModelConfigurationError:
+        return False
+    return precision == "fp8" and models == MEASURED_REWRITE_MODELS
 
 
 def rewriter_footprint_for_config(config: ModelConfigurationGateway) -> float | None:

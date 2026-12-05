@@ -931,7 +931,7 @@ past its largest measured clip.
 | Backend | Cold peak (GiB) | Largest warm transient (GiB) | Footprint (GiB) | Estimate (GiB) |
 | --- | ---: | ---: | ---: | --- |
 | Qwen Turbo CUDA bf16 | 37.01 | 38.71, 10 references | 34.0 | 44.9 small, 52.3 above 1.2 MP; 69.2 edit, 74.3 above 4 references, 98.8 above 4 at 1344 |
-| H3-Image CUDA fp8 | 61.99 | 8.36, four 2048-square references | 65.0 | 63.5 to 65.8 on the token line; 68.8 edit with one 2048-square reference, 76.6 with four |
+| H3-Image CUDA fp8 | 61.99 | 14.7, four 2048-square references | 65.0 | 63.5 to 65.8 on the token line; 68.8 edit with one 2048-square reference, 76.6 with four |
 | LTX-2.5 CUDA | 82.46 | 15.31, 1920 by 1088 | 78.6 | 84 to 97 on the token line |
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
@@ -945,9 +945,12 @@ The H3-Image row is the first estimate for that backend, measured on 2026-12-05.
 1024-square generate moved MemAvailable by 61.99 GiB, which includes the load. Warm
 generates stayed inside the resident pool, except the 2048-square run, which added 2.35 GiB.
 A warm edit at 2048 square with one 2048-square reference peaked at 67.3 GiB, and with four
-at 75.1. The line follows the 16-pixel output tokens, and each 2048-square reference adds
-2.6 GiB. The estimator fails closed for another quantize, another checkpoint, a reference
-larger than 2048 square, and a canvas above 4.2 MP.
+at 75.1. The 14.7 GiB warm transient is that four-reference whole-machine peak against the
+declared 60.4 GiB idle. The 8.36 GiB drop from the resident start was measured after the
+one-reference edit had already raised the retained pool, so it is not the figure the
+estimate uses. The line follows the 16-pixel output tokens, and each 2048-square reference
+adds 2.6 GiB. The estimator fails closed for another quantize, another checkpoint, a
+reference larger than 2048 square, and a canvas above 4.2 MP.
 
 The footprints are the whole-machine idle each model held after its first run. The AuK rows
 are the 2026-12-05 measurements with the weights at bf16. The child now skips the thinker's

@@ -28,9 +28,19 @@ def versions() -> dict[str, str]:
     return found
 
 
+DRIVER_FIELDS = (
+    ("driver_version", "driver_version"),
+    ("clocks.max.sm", "max_sm_clock"),
+    ("clocks.current.sm", "current_sm_clock"),
+    ("power.draw", "power_draw"),
+    ("temperature.gpu", "temperature"),
+    ("utilization.gpu", "utilization"),
+)
+
+
 def driver_state() -> dict:
     """The driver version, clocks, power and temperature that nvidia-smi reports."""
-    fields = "driver_version,clocks.max.sm,clocks.current.sm,power.draw,temperature.gpu,utilization.gpu"
+    fields = ",".join(field for field, _ in DRIVER_FIELDS)
     try:
         output = subprocess.run(
             ["nvidia-smi", f"--query-gpu={fields}", "--format=csv,noheader"],
@@ -40,8 +50,8 @@ def driver_state() -> dict:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return {"available": False}
-    keys = [field.split(".")[-1] for field in fields.split(",")]
-    return {"available": True, **dict(zip(keys, (value.strip() for value in output.split(",")), strict=True))}
+    values = (value.strip() for value in output.split(","))
+    return {"available": True, **{key: value for (_, key), value in zip(DRIVER_FIELDS, values, strict=True)}}
 
 
 def cublas_version(library: str) -> str:
