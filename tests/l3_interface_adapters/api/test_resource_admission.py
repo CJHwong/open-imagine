@@ -36,6 +36,50 @@ def test_qwen_generation_blocks_when_free_memory_cannot_hold_the_peak_and_reserv
         )
 
 
+def test_a_refusal_after_credits_states_the_held_memory_and_the_whole_peak():
+    """Spark, 2026-12-06: an LTX 116.6 GiB run beside a 60.4 GiB H3 credit read
+    "needs about 56.2 GiB ... about 57.0 GiB is available", which looks like a near fit."""
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 116.6
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 57 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        reclaimable_gib=lambda backend: 60.4,
+    )
+
+    with pytest.raises(InsufficientMemory) as rejected:
+        admission.check({"backend": "ltx_2_5"})
+
+    message = str(rejected.value)
+    assert "needs about 56.2 GiB on top of the 60.4 GiB of its 116.6 GiB peak that loaded models" in message
+    assert "8 GiB reserved" in message and "57.0 GiB is available" in message
+
+
+def test_a_refusal_whose_peak_is_all_held_blames_only_the_reserve():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 5.0
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 3 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        reclaimable_gib=lambda backend: 60.0,
+    )
+
+    with pytest.raises(InsufficientMemory) as rejected:
+        admission.check({"backend": "model"})
+
+    message = str(rejected.value)
+    assert "needs about 0.0 GiB on top of the 5.0 GiB of its 5.0 GiB peak" in message
+    assert "8 GiB reserved" in message and "3.0 GiB is available" in message
+
+
 def test_memory_rejection_explains_the_shortfall_and_how_to_retry():
     admission = admission_for(lambda: (64 * GIB, 59 * GIB))
 
@@ -50,6 +94,7 @@ def test_memory_rejection_explains_the_shortfall_and_how_to_retry():
     assert "release the loaded model" in message
     assert "smaller output or fewer references" in message
     assert "reserved for the operating system" in message
+    assert "on top of" not in message
 
 
 def test_admission_accepts_a_request_that_fits_with_the_reserve():
