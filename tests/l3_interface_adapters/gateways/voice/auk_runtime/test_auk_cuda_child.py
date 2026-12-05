@@ -35,22 +35,38 @@ def load_child():
 
 
 class FakeTensor:
-    def __init__(self, dtype):
+    def __init__(self, dtype, cloned=False):
         self.dtype = dtype
+        self.cloned = cloned
 
     def to(self, dtype):
         return FakeTensor(dtype)
+
+    def clone(self):
+        return FakeTensor(self.dtype, cloned=True)
+
+    def is_floating_point(self):
+        return self.dtype != "int64"
 
 
 class FakeParameter:
     def __init__(self, dtype="f32"):
         self.data = FakeTensor(dtype)
 
+    def is_floating_point(self):
+        return self.data.is_floating_point()
+
 
 class FakeLinear:
-    def __init__(self):
-        self.weight = FakeParameter()
-        self.bias = FakeParameter()
+    def __init__(self, bias=True, dtype="f32"):
+        self.weight = FakeParameter(dtype)
+        self.bias = FakeParameter("f32") if bias else None
+
+    def parameters(self, recurse=False):
+        return [self.weight] + ([self.bias] if self.bias is not None else [])
+
+    def buffers(self, recurse=False):
+        return []
 
 
 class FakeConv1d(FakeLinear):
@@ -58,14 +74,87 @@ class FakeConv1d(FakeLinear):
 
 
 class FakeEmbedding:
-    def __init__(self):
-        self.weight = FakeParameter()
+    def __init__(self, dtype="f32"):
+        self.weight = FakeParameter(dtype)
+
+    def parameters(self, recurse=False):
+        return [self.weight]
+
+    def buffers(self, recurse=False):
+        return []
 
 
 class FakeNorm:
+    def __init__(self, dtype="f32"):
+        self.weight = FakeParameter(dtype)
+        self.bias = FakeParameter(dtype)
+
+    def parameters(self, recurse=False):
+        return [self.weight, self.bias]
+
+    def buffers(self, recurse=False):
+        return []
+
+
+class FakeBuffer:
+    def __init__(self, dtype="int64"):
+        self.data = FakeTensor(dtype)
+
+    def is_floating_point(self):
+        return self.data.is_floating_point()
+
+
+class FakeBufferModule:
+    def __init__(self, dtype="int64"):
+        self.buffer = FakeBuffer(dtype)
+
+    def parameters(self, recurse=False):
+        return []
+
+    def buffers(self, recurse=False):
+        return [self.buffer]
+
+
+class FakeParameterModule:
+    def __init__(self, dtype="int64"):
+        self.weight = FakeParameter(dtype)
+
+    def parameters(self, recurse=False):
+        return [self.weight]
+
+    def buffers(self, recurse=False):
+        return []
+
+
+class FakeThinker:
+    """The thinker's module tree: the two autocast types, an embedding, a norm, and the edges."""
+
     def __init__(self):
-        self.weight = FakeParameter()
-        self.bias = FakeParameter()
+        self.linear = FakeLinear(dtype="bf16")
+        self.conv = FakeConv1d(dtype="bf16")
+        self.embedding = FakeEmbedding(dtype="bf16")
+        self.norm = FakeNorm(dtype="bf16")
+        self.biasless = FakeLinear(bias=False, dtype="bf16")
+        self.integer_parameter = FakeParameterModule("int64")
+        self.integer_buffer = FakeBufferModule("int64")
+        self.float_buffer = FakeBufferModule("f32")
+
+    def modules(self):
+        return [
+            self.linear,
+            self.conv,
+            self.embedding,
+            self.norm,
+            self.biasless,
+            self.integer_parameter,
+            self.integer_buffer,
+            self.float_buffer,
+        ]
+
+
+class FakeCFMEdit:
+    def __init__(self, *args, **kwargs):
+        self.text_encoder = FakeThinker()
 
 
 class FakeModel:
@@ -132,7 +221,7 @@ def engines(tmp_path):
 
     stubs = {
         "huggingface_hub": {"snapshot_download": download},
-        "auk.infer.infer_auk": {"AukInfer": FakeAuk},
+        "auk.infer.infer_auk": {"AukInfer": FakeAuk, "CFMEdit": FakeCFMEdit},
         "opencc": {"OpenCC": FakeConverter},
         "torch": {
             "nn": SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d),
@@ -145,7 +234,12 @@ def engines(tmp_path):
         },
     }
     with heavy_modules(stubs):
-        yield SimpleNamespace(downloads=downloads, weights=tmp_path, settings=settings)
+        yield SimpleNamespace(
+            downloads=downloads,
+            weights=tmp_path,
+            settings=settings,
+            engine_module=sys.modules["auk.infer.infer_auk"],
+        )
 
 
 def drive(monkeypatch, child, variant, lines):
@@ -294,6 +388,65 @@ def test_a_card_with_its_own_memory_keeps_every_weight_at_f32(engines):
 
     assert {module.weight.data.dtype for module in engine.model.modules()} == {"f32"}
     assert engines.settings.emptied == 0
+
+
+def test_shared_memory_skips_the_whole_model_upcast(engines):
+    child = load_child()
+    child.load_engine(child.VARIANTS["flash"])
+
+    assert issubclass(engines.engine_module.CFMEdit, FakeCFMEdit)
+    assert engines.engine_module.CFMEdit is not FakeCFMEdit
+
+
+def test_a_card_with_its_own_memory_keeps_the_upstream_upcast(engines):
+    engines.settings.integrated = False
+    child = load_child()
+    child.load_engine(child.VARIANTS["base"])
+
+    assert engines.engine_module.CFMEdit is FakeCFMEdit
+
+
+def test_the_upcast_override_keeps_the_autocast_weights_and_upcasts_the_rest():
+    child = load_child()
+    torch = SimpleNamespace(nn=SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d), float32="f32")
+    thinker = FakeThinker()
+
+    child.materialize_the_autocast_weights(thinker, torch)
+
+    assert (thinker.linear.weight.data.dtype, thinker.conv.weight.data.dtype) == ("bf16", "bf16")
+    assert thinker.linear.weight.data.cloned and thinker.conv.weight.data.cloned
+    assert thinker.linear.bias is not None and thinker.conv.bias is not None
+    assert (thinker.linear.bias.data.dtype, thinker.conv.bias.data.dtype) == ("f32", "f32")
+    assert (thinker.embedding.weight.data.dtype, thinker.norm.weight.data.dtype) == ("f32", "f32")
+    assert thinker.biasless.bias is None and thinker.biasless.weight.data.cloned
+    assert thinker.integer_parameter.weight.data.dtype == "int64"
+    assert thinker.integer_buffer.buffer.data.dtype == "int64"
+    assert thinker.float_buffer.buffer.data.dtype == "f32"
+
+
+def test_the_upcast_override_skips_only_a_dtype_only_conversion():
+    child = load_child()
+    torch = SimpleNamespace(nn=SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d), float32="f32")
+    seen = []
+
+    class Base:
+        def to(self, *args, **kwargs):
+            seen.append((args, kwargs))
+            return self
+
+    thinker = FakeThinker()
+    CFMEdit = child.hold_the_thinker_at_bf16(Base, torch)
+    model = CFMEdit()
+    model.text_encoder = thinker
+
+    assert model.to(torch.float32) is model
+    assert thinker.linear.weight.data.cloned
+    assert seen == []
+
+    model.to("cuda")
+    assert seen == [(("cuda",), {})]
+    model.to(dtype=torch.float32)
+    assert seen[-1] == ((), {"dtype": "f32"})
 
 
 def test_the_step_wrapper_leaves_the_module_clear_cache_alone(engines):
