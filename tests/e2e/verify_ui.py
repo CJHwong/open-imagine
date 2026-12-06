@@ -301,6 +301,12 @@ def image_transfer(page, name):
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=not HEADED)
     page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
+    # Playwright catches a file dialog only while a listener is registered, and it switches
+    # that on and off for each `expect_file_chooser` without waiting for the browser. On a
+    # slow runner the switch-off from one wait can land after the switch-on for the next,
+    # so the keyboard's dialog opens uncaught and the wait times out. One listener for the
+    # whole page keeps the catch on; each wait still needs its own dialog.
+    page.on("filechooser", lambda chooser: None)
     # Coverage starts before the navigation, or the page's whole startup is missed.
     session = js_coverage.start(page) if MEASURE else None
     errors = []
