@@ -44,6 +44,25 @@ QWEN_TURBO_EDIT_MATCH_CAP = 1344
 QWEN_TURBO_EDIT_LARGE_FLOOR_GIB = 56.0
 QWEN_TURBO_MAX_REFERENCES = 10
 
+# bf16 edit since the edit drops its text encoder before the loop, measured at the headroom drop
+# on a fresh studio, 2026-12-06, two runs per case. Clean rows, headroom above 7 GiB:
+#
+#   case                          drop GiB
+#   edit 512, 1 reference         25.79, 27.12
+#   edit 512, 3 references        27.50, 27.07
+#   edit 512, 6 references        28.15, 28.75
+#   edit 768, 1 reference         33.65, 34.02
+#
+# Edit 1024 with one reference read 44.57 with 3.96 GiB left and memory compressed, so it reads
+# low; 1024 with three references read 49.05 with 2.80 GiB left, and the grid stopped there. Larger edits, a mask, or more than six
+# images keep the line above, which was fitted before the change and stays above every row.
+# Each figure below sits just above its highest clean row, before the margin.
+QWEN_TURBO_EDIT_MARGIN_AFTER_ENCODER_GIB = 1.5
+QWEN_TURBO_EDIT_512_BASE_GIB = 27.2
+QWEN_TURBO_EDIT_512_PER_EXTRA_REFERENCE_GIB = 0.32
+QWEN_TURBO_EDIT_512_MAX_REFERENCES = 6
+QWEN_TURBO_EDIT_768_ONE_REFERENCE_GIB = 34.1
+
 # 8-bit weights, measured on the office M5 Pro, 64 GiB, 2026-12-06, at the figure admission reads:
 # the drop in macOS headroom, `vm_stat` free plus inactive pages, from the submit to the end of
 # the case, on a fresh studio, two runs per case. Clean rows, headroom above 7 GiB:
@@ -81,7 +100,9 @@ def estimate_peak_gib(payload: Mapping[str, object], *, quantize: int | None = N
         return _q8_generate(payload, peak) if quantize == QWEN_TURBO_Q8 else peak
     if mode == "edit":
         peak = _edit(payload, references)
-        return _q8_edit(payload, references, peak) if quantize == QWEN_TURBO_Q8 else peak
+        if quantize == QWEN_TURBO_Q8:
+            return _q8_edit(payload, references, peak)
+        return _bf16_small_edit(payload, references, peak)
     return None
 
 
@@ -112,6 +133,26 @@ def _q8_edit(
         return bf16_peak
     peak = QWEN_TURBO_Q8_EDIT_BASE_GIB + QWEN_TURBO_Q8_EDIT_PER_EXTRA_REFERENCE_GIB * (count - 1)
     return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
+
+
+def _bf16_small_edit(
+    payload: Mapping[str, object], references: tuple[tuple[int, int], ...], line_peak: float | None
+) -> float | None:
+    """The measured bf16 tiers: a 512 output with up to six images, or a 768 output with one.
+
+    Anything else keeps the line, and so does a mask.
+    """
+    if line_peak is None or payload.get("mask"):
+        return line_peak
+    count = 1 if payload.get("each_reference") else len(references)
+    megapixels = cast(float, _edit_megapixels(payload.get("resolution"), references, QWEN_TURBO_EDIT_MATCH_CAP))
+    if megapixels <= 512**2 / 1_000_000 and count <= QWEN_TURBO_EDIT_512_MAX_REFERENCES:
+        peak = QWEN_TURBO_EDIT_512_BASE_GIB + QWEN_TURBO_EDIT_512_PER_EXTRA_REFERENCE_GIB * (count - 1)
+    elif megapixels <= 768**2 / 1_000_000 and count == 1:
+        peak = QWEN_TURBO_EDIT_768_ONE_REFERENCE_GIB
+    else:
+        return line_peak
+    return round(peak + QWEN_TURBO_EDIT_MARGIN_AFTER_ENCODER_GIB, 2)
 
 
 def _generate(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]) -> float | None:

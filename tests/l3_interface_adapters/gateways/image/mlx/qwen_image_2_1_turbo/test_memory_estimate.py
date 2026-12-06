@@ -55,7 +55,7 @@ def test_edit_output_size_moves_the_peak():
     small = estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="512")
     large = estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="1024")
 
-    assert small == pytest.approx(51.51, abs=0.01)
+    assert small == pytest.approx(28.7, abs=0.01)
     assert large > small
 
 
@@ -100,9 +100,9 @@ def test_a_mask_needs_a_picture_beside_it():
 def test_edit_accepts_a_numeric_side_and_refuses_an_unknown_one():
     assert estimate(
         "image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="768"
-    ) == pytest.approx(51.72, abs=0.01)
+    ) == pytest.approx(35.6, abs=0.01)
     assert estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution=768) == pytest.approx(
-        51.72, abs=0.01
+        35.6, abs=0.01
     )
     assert estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="bad") is None
 
@@ -153,8 +153,11 @@ def test_an_8_bit_estimate_covers_every_clean_row(mode, options, measured):
 def test_a_larger_8_bit_request_keeps_the_bf16_bound(mode, options, measured):
     payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": mode, **options}
     estimate = q8(mode, **options)
+    bf16 = estimate_peak_gib(payload, 64)
 
-    assert estimate is not None and measured < estimate == estimate_peak_gib(payload, 64)
+    # The 8-bit rows predate the edit dropping its encoder, so an 8-bit edit keeps the
+    # line fitted then, never the lower bf16 tiers measured after.
+    assert estimate is not None and bf16 is not None and measured < estimate and estimate >= bf16
 
 
 def test_an_8_bit_edit_past_six_images_keeps_the_bf16_bound():
@@ -227,3 +230,58 @@ def test_an_edit_that_needs_an_unreadable_reference_is_refused():
 
     with pytest.raises(InvalidJob, match="not readable"):
         estimate("image", "qwen_image_2_1_turbo", "edit", references=[{"png_base64": "bad"}], resolution="1024")
+
+
+# The highest headroom drop of each clean bf16 edit case after the edit drops its text encoder.
+# The estimate covers it before the 1.5 GiB margin and stays within 6 GiB of it.
+@pytest.mark.parametrize(
+    ("options", "measured"),
+    (
+        ({"resolution": "512", "references": [reference()]}, 27.12),
+        ({"resolution": "512", "references": [reference()] * 3}, 27.50),
+        ({"resolution": "512", "references": [reference()] * 6}, 28.75),
+        ({"resolution": "768", "references": [reference()]}, 34.02),
+    ),
+)
+def test_a_bf16_edit_covers_every_clean_row(options, measured):
+    peak = estimate("image", "qwen_image_2_1_turbo", "edit", **options)
+
+    assert peak is not None and measured < peak - 1.5 and peak < measured + 6
+
+
+def test_a_512_edit_fits_a_64_gib_mac_with_the_reserve():
+    """About 46 GiB is free on the idle office Mac; the check adds 8 for the system."""
+    assert estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="512") + 8 < 46
+
+
+@pytest.mark.parametrize(
+    "options",
+    (
+        {"resolution": "512", "references": [reference()] * 7},
+        {"resolution": "512", "references": [reference(), reference()], "mask": True},
+        {"resolution": "768", "references": [reference()] * 2},
+        {"resolution": "1024", "references": [reference()]},
+        {"resolution": "match", "references": [reference((2048, 1536))]},
+    ),
+)
+def test_an_unmeasured_bf16_edit_keeps_the_line(options):
+    line = (
+        48.22
+        + 0.65 * (0.2621 if options["resolution"] == "512" else 0.5898 if options["resolution"] == "768" else 1.0)
+        + 1.92 * len(options["references"])
+        + 1.2
+    )
+    peak = estimate("image", "qwen_image_2_1_turbo", "edit", **options)
+
+    assert peak is not None and peak >= 50.0
+    if options["resolution"] != "match":
+        assert peak == pytest.approx(line, abs=0.05)
+
+
+def test_a_bf16_edit_of_each_image_on_its_own_holds_one_image():
+    one = estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="512")
+    each = estimate(
+        "image", "qwen_image_2_1_turbo", "edit", references=[reference()] * 8, resolution="512", each_reference=True
+    )
+
+    assert each == one
