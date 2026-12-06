@@ -92,6 +92,20 @@ up to 4.7 s above it once the compile ran in one thread, so the compile does not
 compile still ran inside the first request after the load warm-up: the pipeline passes cos and
 sin in float32, and the warm-up passed bf16. A warm-up in float32 is untested.
 
+Each NVFP4 activation reads its amax in one pass. torchao 0.18 takes the per-tensor amax as
+`torch.max(torch.abs(x))`, which writes the whole absolute value and reads it back, before
+every quantized linear. The infinity norm is the same exact maximum in one read: 4.72 ms
+against 1.58 ms for 12,950 rows by 14,336, inside a 15.1 ms NVFP4 linear, byte-equal on NaN,
+infinity, -0 and subnormals. The child registers its own linear, mm and addmm handlers that
+quantize the input that way and hand it to torchao's handlers, and it refuses to start if
+those handlers no longer compute the amax as above. On 2026-12-06, base H3 at
+512 × 288 × 73, seed 7, one studio at a time, every clip was byte-identical:
+
+| Clip | torchao amax (s) | One-pass amax (s) |
+|---|---:|---:|
+| Base, 512 × 288 × 73, cold | 235.9 | 232.43 |
+| Base, 512 × 288 × 73, warm | 102.21, 101.35 | 96.27, 94.7 |
+
 ## HyperFlow H3 Flash
 
 `minimax_h3_flash` runs [HyperFlow H3 Flash](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash),
