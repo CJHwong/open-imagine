@@ -186,6 +186,90 @@ def test_generate_sends_the_images_and_reads_only_the_new_tokens(monkeypatch):
     assert model.kwargs["eos_token_id"] == [248044, 248046]
 
 
+def recording_random(monkeypatch, torch, events):
+    """torch's fork and seed calls, written down in the order the child makes them."""
+
+    @contextlib.contextmanager
+    def fork_rng(devices):
+        events.append(("fork", tuple(devices)))
+        try:
+            yield
+        finally:
+            events.append(("restore",))
+
+    monkeypatch.setattr(torch, "random", SimpleNamespace(fork_rng=fork_rng), raising=False)
+    monkeypatch.setattr(torch, "manual_seed", lambda seed: events.append(("every device", seed)), raising=False)
+    monkeypatch.setattr(torch.cuda, "manual_seed", lambda seed: events.append(("seed", seed)), raising=False)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0, raising=False)
+
+
+class RecordingModel(FakeModel):
+    def __init__(self, events, failure=None):
+        super().__init__()
+        self.events, self.failure = events, failure
+
+    def generate(self, **kwargs):
+        self.events.append(("generate",))
+        if self.failure:
+            raise self.failure
+        return super().generate(**kwargs)
+
+
+def test_a_seeded_job_samples_inside_a_fork_of_the_random_state(monkeypatch):
+    """The draws read the device's global state, and this child outlives the job, so the
+    seed is set inside a fork that puts the state back once the job is done."""
+    torch = fake_torch(monkeypatch)
+    events = []
+    recording_random(monkeypatch, torch, events)
+
+    child.generate(
+        {"processor": FakeProcessor(), "model": RecordingModel(events)},
+        {"role": "generate", "system": "s", "user": "a pear", "seed": 7},
+    )
+
+    assert events == [("fork", (0,)), ("seed", 7), ("generate",), ("restore",)]
+
+
+def test_seed_zero_is_a_seed(monkeypatch):
+    torch = fake_torch(monkeypatch)
+    events = []
+    recording_random(monkeypatch, torch, events)
+
+    child.generate(
+        {"processor": FakeProcessor(), "model": RecordingModel(events)},
+        {"role": "generate", "system": "s", "user": "a pear", "seed": 0},
+    )
+
+    assert ("seed", 0) in events
+
+
+def test_an_unseeded_job_leaves_the_random_state_alone(monkeypatch):
+    torch = fake_torch(monkeypatch)
+    events = []
+    recording_random(monkeypatch, torch, events)
+
+    child.generate(
+        {"processor": FakeProcessor(), "model": RecordingModel(events)},
+        {"role": "generate", "system": "s", "user": "a pear"},
+    )
+
+    assert events == [("generate",)]
+
+
+def test_a_seeded_job_that_fails_still_puts_the_random_state_back(monkeypatch):
+    torch = fake_torch(monkeypatch)
+    events = []
+    recording_random(monkeypatch, torch, events)
+
+    with pytest.raises(RuntimeError, match="no room"):
+        child.generate(
+            {"processor": FakeProcessor(), "model": RecordingModel(events, RuntimeError("no room"))},
+            {"role": "generate", "system": "s", "user": "a pear", "seed": 7},
+        )
+
+    assert events[-1] == ("restore",)
+
+
 def test_a_thinking_turn_is_not_given_the_answer_opening(monkeypatch):
     """A thinking turn opens with its thinking block, so the JSON opening would skip it."""
     fake_torch(monkeypatch)

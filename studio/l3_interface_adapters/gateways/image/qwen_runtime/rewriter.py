@@ -141,11 +141,50 @@ def _quantize(model, config: dict, bits: int) -> None:
     mx.eval(model.parameters())
 
 
+@contextlib.contextmanager
+def _sampling_seed(seed: int | None):
+    """Draw one rewrite from `seed`, then put the global random state back.
+
+    The seed goes to mx.random rather than to mlx-vlm's own `seed` argument. That argument
+    switches mlx-vlm 0.7.3 to a keyed sampler that applies top-k before top-p, so a seeded
+    rewrite would draw from fewer words than the sampler every other rewrite uses. Here
+    the sampler stays the same, and only where its draws start is fixed.
+
+    The state is copied before and restored after, also on a cancel or an error, the way
+    mlx-vlm's own speculative decoder does it, so a later unseeded rewrite continues as if
+    this one never ran. mlx 0.32.2 keeps one state per thread, and every model call runs on
+    the one GPU thread, so the state seeded here is the one each later model call reads.
+    Without a seed nothing is touched.
+    """
+    if seed is None:
+        yield
+        return
+    import mlx.core as mx
+
+    # mlx types the state as a plain object. It indexes like a list of the key arrays a draw
+    # replaces, and each key is written back in place.
+    state = cast(list, mx.random.state)
+    saved = [mx.array(key) for key in state]
+    mx.random.seed(seed)
+    try:
+        yield
+    finally:
+        for index, key in enumerate(saved):
+            state[index][:] = key
+
+
 class Qwen21Rewriter(PromptRewriterGateway):
-    def __init__(self, models: Mapping[str, str], quantize: int = 0, fetch: Callable = fetch_repository):
+    def __init__(
+        self,
+        models: Mapping[str, str],
+        quantize: int = 0,
+        fetch: Callable = fetch_repository,
+        seed: int | None = None,
+    ):
         self._models = dict(models)
         self._fetch = fetch
         self._quantize = quantize
+        self._seed = seed
         self._resident: tuple | None = None
 
     def modes(self) -> tuple[str, ...]:
@@ -178,32 +217,33 @@ class Qwen21Rewriter(PromptRewriterGateway):
         # at a time, and this loop is studio's own, so this is where a stop is seen.
         on_writing()
         written: list[str] = []
-        for segment in stream_generate(
-            model,
-            processor,
-            formatted,
-            # mlx-vlm's hint for this parameter says str or list[str], and its own
-            # process_image only calls load_image for a str: a PIL image is passed
-            # straight through. Verified against the installed source, 2026-09-27.
-            image=images or None,  # ty: ignore[invalid-argument-type]
-            max_tokens=MAX_TOKENS,
-            temperature=1.0,
-            top_p=0.95,
-            top_k=20,
-            # The card answers directly. Its thinking block ran to hundreds of tokens
-            # and took a 40 second rewrite to 15; see the rewriter load table.
-            enable_thinking=False,
-            verbose=False,
-        ):
-            if should_stop():
-                raise Cancelled("stopped while rewriting the prompt")
-            # A segment, not the text so far: this field is what the tokenizer
-            # printed since the last read, and the last segment carries only the
-            # flushed tail. So the answer is assembled here and parsed once, at the
-            # end, which is how mlx-vlm's own `generate` reads the same stream. The
-            # draft filter that call applies belongs to the diffusion streamer,
-            # which this call never reaches: this model writes tokens.
-            written.append(segment.text)
+        with _sampling_seed(self._seed):
+            for segment in stream_generate(
+                model,
+                processor,
+                formatted,
+                # mlx-vlm's hint for this parameter says str or list[str], and its own
+                # process_image only calls load_image for a str: a PIL image is passed
+                # straight through. Verified against the installed source, 2026-09-27.
+                image=images or None,  # ty: ignore[invalid-argument-type]
+                max_tokens=MAX_TOKENS,
+                temperature=1.0,
+                top_p=0.95,
+                top_k=20,
+                # The card answers directly. Its thinking block ran to hundreds of tokens
+                # and took a 40 second rewrite to 15; see the rewriter load table.
+                enable_thinking=False,
+                verbose=False,
+            ):
+                if should_stop():
+                    raise Cancelled("stopped while rewriting the prompt")
+                # A segment, not the text so far: this field is what the tokenizer
+                # printed since the last read, and the last segment carries only the
+                # flushed tail. So the answer is assembled here and parsed once, at the
+                # end, which is how mlx-vlm's own `generate` reads the same stream. The
+                # draft filter that call applies belongs to the diffusion streamer,
+                # which this call never reaches: this model writes tokens.
+                written.append(segment.text)
         return _as_rewrite("".join(written))
 
     def release(self) -> None:

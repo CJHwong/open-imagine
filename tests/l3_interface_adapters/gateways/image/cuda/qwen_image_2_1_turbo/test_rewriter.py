@@ -76,6 +76,28 @@ def test_the_rewrite_sends_the_instructions_the_nudge_and_the_sampling():
     assert result.prompt == "a pear, at golden hour"
 
 
+def test_an_unseeded_rewrite_sends_no_seed():
+    child = Mock()
+    child.request.return_value = {"text": "a longer instruction"}
+    gateway = rewriter.Qwen21CudaRewriter(child, {"generate": "me/t2i"})
+
+    gateway.rewrite("a pear", "generate", (), lambda: None, lambda: False)
+
+    assert "seed" not in child.request.call_args[0][0]
+
+
+@pytest.mark.parametrize("seed", [0, 7])
+def test_a_seeded_rewrite_sends_its_seed_with_the_same_sampling(seed):
+    child = Mock()
+    child.request.return_value = {"text": "a longer instruction"}
+    gateway = rewriter.Qwen21CudaRewriter(child, {"generate": "me/t2i"}, seed)
+
+    gateway.rewrite("a pear", "generate", (), lambda: None, lambda: False)
+
+    payload = child.request.call_args[0][0]
+    assert (payload["seed"], payload["temperature"], payload["top_p"], payload["top_k"]) == (seed, 1.0, 0.95, 20)
+
+
 def test_a_reference_reaches_the_card_as_base64():
     child = Mock()
     child.request.return_value = {"text": "a longer instruction"}
@@ -168,6 +190,21 @@ def test_the_builder_refuses_a_rewrite_width_the_child_cannot_hold(width):
     with pytest.raises(
         ModelConfigurationError, match=r"rewrite_quantize under \[qwen_image_2_1_turbo\] must be 0 or 8"
     ):
+        rewriter.build_rewriter(Config(settings), "qwen_image_2_1_turbo")
+
+
+def test_the_builder_passes_the_seed_the_section_names(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    cards = {"rewrite_generate_model": "me/t2i", "rewrite_edit_model": "me/i2i"}
+
+    assert rewriter.build_rewriter(Config(cards), "qwen_image_2_1_turbo")._seed is None
+    assert rewriter.build_rewriter(Config({**cards, "rewrite_seed": 7}), "qwen_image_2_1_turbo")._seed == 7
+
+
+def test_the_builder_refuses_a_seed_the_samplers_cannot_take():
+    settings = {"rewrite_generate_model": "me/t2i", "rewrite_edit_model": "me/i2i", "rewrite_seed": -1}
+
+    with pytest.raises(ModelConfigurationError, match=r"rewrite_seed under \[qwen_image_2_1_turbo\]"):
         rewriter.build_rewriter(Config(settings), "qwen_image_2_1_turbo")
 
 
