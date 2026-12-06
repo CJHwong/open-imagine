@@ -126,7 +126,12 @@ rewrite_quantize = 8
 [qwen_image_2_1_turbo]
 # Active Generate/Edit/batch work uses a wired limit bounded by MLX and 75% of RAM.
 # The previous process limit is restored while idle; precision is unchanged.
-quantize = 0                              # bf16, for the reason above
+# 8-bit by default, unlike [qwen_image_2_1]. A 64 GB Mac had 43 to 53 GiB free on 2026-12-06, and
+# admission adds an 8 GiB reserve. A 768 or 960 x 640 generate then needs 43.2 GiB at 8-bit, which
+# fits, and 49.7 at bf16, which is refused below about 50 free. An 8-bit generate takes up to 10%
+# longer and an edit the same time, and at 512 its images matched bf16 by eye (PSNR 44.75 dB).
+# 0 keeps bf16 on a Mac with memory to spare, such as 128 GB.
+quantize = 8
 model_dir = "~/Library/Caches/models/qwen-image-2.1-turbo"
 # The checkpoint ships its own eight-node sampling schedule and this backend samples
 # it, so 8 steps is the count rather than a setting. `gateways/image/shared/qwen21_turbo_schedule.py`
@@ -193,7 +198,7 @@ model_dir = "~/Library/Caches/models/minimax-h3-image"
 # rewrite_prompt_dir = "~/Library/Caches/models/minimax-h3-image-pe/mlx-q4/prompt"
 
 [viggle_turbo]
-quantize = 0                              # bf16, for the reason above; the LoRA is passed unmerged
+quantize = 0                              # bf16, for the reason in [qwen_image_2_1]; the LoRA is passed unmerged
 # Viggle's distilled 6-step adapter for Qwen-Image-2.1, 1.3 GB. The base weights
 # are the ones [qwen_image_2_1] already downloads. docs/how-to/set-up-models.md has the download recipe.
 lora_path = "~/Library/Caches/models/viggle-turbo/Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r256.safetensors"
