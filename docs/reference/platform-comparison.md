@@ -131,8 +131,10 @@ The recorded times describe the earlier implementation.
 The Mac finishes each successful Drama request faster in this sample. The engines use different
 weight formats and generation paths. The measurements do not isolate the cause of the difference.
 The CUDA engine has a graph decode path even though it refuses `compile=True`. The retained logs
-do not establish whether the measured requests used that path. The Spark finishes the 800-word
-script that reaches the Mac token cap, in 477.4 s.
+do not establish whether the measured requests used that path. Later checks show that today's
+child does: on 2026-12-04 it captured four KV buckets at load, and on 2026-12-06 turning the
+graphs off took warm generates from 1.35 to 1.41 s per audio second to 1.66 to 1.71.
+The Spark finishes the 800-word script that reaches the Mac token cap, in 477.4 s.
 
 The clone is much closer than the older rows suggested, 5.1 against 7.1 s, once both are warm.
 The earlier 9.1 s row carried a load.
@@ -235,7 +237,8 @@ The manifest covers every case both engines can express. What it leaves out, and
 | LTX source audio, Edit and Fast mode | Unsupported on CUDA |
 | Qwen Turbo and H3-Image at other builds | The NVFP4 entries are measured in [Measured memory and time](https://github.com/CJHwong/open-imagine/blob/6530af727d5d1e664593e426372d9c713f1536a5/docs/reference/measured-memory-and-time.md#the-nvfp4-builds-2026-11-15); the manifest runs the shipped default |
 | Drama at 800 words on the Mac | The engine's token cap refuses it, so there is no time to compare. The Spark finishes in 477.4 s |
-| flux2, krea2, viggle_turbo, Qwen-Image-2.1, MiniMax H3, LTX-2.3, Auk | No CUDA backend, and some Mac weights are not installed |
+| flux2, krea2, viggle_turbo, Qwen-Image-2.1, LTX-2.3 | No CUDA backend, and some Mac weights are not installed |
+| MiniMax H3 and AuK | Their CUDA backends came after this manifest. Their Spark figures are in [Measured memory and time](measured-memory-and-time.md) |
 
 Two rows in the tables above carry a load, marked `load`. Their warm figures exist for the
 same case elsewhere on this page only where the older campaigns measured it; the harness can

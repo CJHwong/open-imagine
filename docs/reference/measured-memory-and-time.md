@@ -667,7 +667,7 @@ profiler rows, which are separated from the uninstrumented timings.
 | Counter access | Nsight Compute knows the chip as GB20B, but the user cannot read GPU performance counters: `ERR_NVGPUCTRPERM`. No permission was changed. Use Nsight Systems timelines, kernel names and CUDA-event timings. |
 | torch 2.15.0+cu132 | Qwen Turbo and its rewriter, H3-Image and its enhancer, LTX-2.5, H3 and H3 Flash, YuE2. CUDA 13.2, cuDNN 9.26.0, Triton 3.9.0, torchao 0.18.0 |
 | torch 2.8.0+cu129 | Drama-3. Triton 3.4.0, no torchao. The wheel warns that 12.0 is its maximum capability. |
-| torch 2.7.1+cu128 | AuK Base and Flash. Triton 3.3.1, no torchao. The wheel warns that 12.0 is its maximum capability. |
+| torch 2.7.1+cu128 | AuK Base and Flash. Triton 3.3.1, no torchao. The wheel warns that 12.0 is its maximum capability. The child loads cuBLAS 12.9.1.4 from `nvidia-cublas-cu12` before torch, in place of the bundled 12.8.3 (#202). |
 | Compiled targets | `arch_list` is sm_80, sm_90, sm_100, sm_110, sm_120. The wheel has no sm_121 target. An sm_120 binary runs here. |
 
 Practical ceilings, not marketing peaks:
@@ -738,7 +738,10 @@ cuDNN choice runs `cudnn_generated_fort_native_sdpa_sm80_flash_fprop_wmma_f16`. 
 magnitude of 3.0e-2. Both kernels are sm80 code. This wheel has no native SM121 attention
 kernel. Rejected candidate: a scoped cuDNN choice is 5 to 12% faster on an attention-bound
 edit, but it forces a backend and its output is not identical. The shipped backends keep
-the default.
+the default. A product A/B on H3-Image on 2026-12-06 agrees. Attention was 7.3% of the fp8
+build's kernel time in an Nsight Systems timeline, and 8.8% of the fp8-encoder build's. Over
+24 review cases, the forced cuDNN choice moved the warm request by -3 to +2%, inside the
+run-to-run spread; four 1024 edits took 93.51 s against 93.70.
 
 The H3 decoder down-projection is the one confirmed bias GEMM fault. At 1797 × 2048 × 8192,
 a fused bias selected `cutlass_80_wmma_tensorop_bf16_s161616gemm` at 14.5 TFLOP/s and 4.15 ms.
@@ -761,6 +764,22 @@ Source: branch `gb10-compute`, the commits that add the CUDA probes and this sec
 `scripts/measure/cuda/device_profile.py`, `baseline.py` and `attention.py` reproduce the
 figures. The previous trace evidence for Qwen Turbo and the video attention shares is in the
 2026-12-04 rows of the Spark workspace notes.
+
+### Optimization outcomes, 2026-12-06
+
+Each kernel-time share below comes from an Nsight Systems timeline of one request. No hardware
+counter was read: Nsight Compute still stops at `ERR_NVGPUCTRPERM`. Kernel times come from CUDA
+events. Studio times run through the studio on a port of their own, seed 7, with no other GPU job.
+
+| Item | Evidence | Status |
+| --- | --- | --- |
+| AuK GEMMs | The bundled cuBLAS 12.8.3 ran every bf16 GEMM as the SIMT kernel `magma_sgemmEx`, 37 to 39% of a design's kernel time. cuBLAS 12.9 picks a tensor-core kernel. Warm requests took 23 to 41% less time. See [cuBLAS 12.9](#cublas-129-2026-12-06). | Shipped in #202 |
+| H3 video rotary embedding | diffusers applies it to 96 of 128 channels with broadcast cos and sin, so eager PyTorch runs strided bf16 kernels. In an H3 Flash 1024 × 576 × 73 timeline its strided multiplies took 4% of kernel time. One 12,950-row chunk took 9.09 ms eager and 1.70 ms compiled, so the whole function is an estimated 13%, about 6 s of a 60 s generate. A `torch.compile` of that one function gave byte-identical clips. The base model's warm clip was faster in every round, the Flash warm clip not in every round, and the base cold clip landed up to 4.7 s above the eager range, 8.3 s in the first round. See the [H3 CUDA README](../../studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/README.md#why-it-looks-like-this). | Rejected |
+| LTX-2.5 projection on an sm80 kernel | `cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x256` took 22% of the kernel time of a cold LTX-2.5 clip, 768 wide and 97 frames. It is the 9216 × 4096 × 4096 projection with its bias fused: 3.22 ms, 95.9 TFLOP/s in a CUDA-event bench. Without the bias the same GEMM runs `nvjet_sm121` in 2.96 ms. A separate bias add is estimated at about 0.66 ms, from its traffic at the 228 GB/s copy ceiling, more than the 0.27 ms gap. The measured split on the LTX attention shapes ran at 85.0 against 91.9 TFLOP/s fused. The feed-forward GEMMs already run `nvjet_sm121`. | Rejected |
+| H3-Image attention backend | See the cuDNN paragraph above. | Rejected |
+| Drama-3 decode | The CUDA graphs already ship. Warm generates took 1.35 to 1.41 s per audio second with them and 1.66 to 1.71 with `FISH_DRAMA3_CUDA_GRAPH=0`. In a timeline, `gemv` took 62% of kernel time and the fused MoE kernel 11%. | Already optimized |
+| YuE2 decode | CUDA graphs and a static KV cache already ship. Warm decode with graphs: bf16 40.8 tokens/s against 36.6 eager, NVFP4 91 to 94 against 40.9. A compile in place of the graphs gained 1 to 2% and cost a 16 s first request. | Already optimized; compile rejected |
+| H3 video NVFP4 activations | Each NVFP4 GEMM first takes the activation's absolute maximum for its per-tensor scale: the abs kernel 2.9 to 4.9%, the reduce 2.5% and the quantize kernel 2.9% of kernel time. The code is torchao 0.18's. | Investigated; upstream-owned |
 
 ### Image
 
@@ -1675,7 +1694,7 @@ measured but not shipped. "Still open" means no run covers the question.
 | AuK Flash and Base | The Qwen thinker is upcast to F32 with the DiT and runs under BF16 autocast, so every Linear and Conv1d kernel casts its weight down on each call. The child now stores those weights at BF16 after the load, on shared memory only. Embeddings, norms and biases stay F32, and a card with its own memory keeps every weight F32. | Studio path, design 4 s, seed 7: the resident child fell from 26,251 to 13,381 MiB in `nvidia-smi`, and the WAV and PCM were identical. Warm 3.45 s in both trees. | Fixed |
 | AuK Base | Base runs the same weights as Flash. Its measured allocated memory is 22.0 GiB and its reserved memory 25.7 GiB, against Flash's 22.0 and 25.4. The 29.4 GiB figure in the capability table is an estimate, not a measurement. Base is slower because its sampler runs 32 steps with CFG: 9.2 to 18.7 s per call against Flash's 0.9 to 1.8 s. | Three design calls, stage timings and allocator statistics | Measured |
 | AuK Flash and Base | The load upcast the Qwen thinker to f32 before the device move. On shared memory the child now skips that upcast, keeps the autocast weights at bf16, upcasts the rest, and clones the memory-mapped weights through ordinary memory. | Direct child A/B: Flash cold peak 27.22 to 19.85 GiB and idle 16.8 to 14.6; Base 26.16 to 19.77 and 15.3 to 14.5; same WAV. Ten cases across Flash and Base (design, clone, edit, two languages, two seeds) are byte-identical. | Fixed |
-| AuK CUDA | The reduced footprint and peak were applied to every CUDA host. The parent now reads CU_DEVICE_ATTRIBUTE_INTEGRATED and selects 15.6 GiB idle and 20.5/20.4 GiB peak on shared memory, or 30.3/29.4 GiB idle and 31.0/30.0 GiB peak otherwise. | `resident_memory()` on Spark returns 15.6; both profiles are unit-tested. | Fixed |
+| AuK CUDA | The reduced footprint and peak were applied to every CUDA host. The parent now reads CU_DEVICE_ATTRIBUTE_INTEGRATED and selects 15.6 GiB idle (16.2 since #202) and 20.5/20.4 GiB peak on shared memory, or 30.3/29.4 GiB idle and 31.0/30.0 GiB peak otherwise. | `resident_memory()` on Spark returned 15.6 on 2026-12-04; both profiles are unit-tested. | Fixed |
 | YuE2 | The decoder wrapper left the VAE's `to` patched after the first song. It is now installed for one decode and restored in a finally. | Repeat, failure, both quantizers and the discrete gate are unit-tested; the live move sequence is unchanged. | Fixed |
 | LTX export | After the pipeline returns, the uint8 conversion and the MP4 write take 1.01 s at 768x448x97. The historical 2.7 s for the same size includes the pipeline's float32 numpy copy. | One clip, instrumented `encode` | Measured |
 | H3 export | The clip is a PIL list and the MP4 encoder stacks it again. After the pipeline returns, the stack and the write take 1.00 s at 640x384x124. | One clip, instrumented `encode` | Measured |
@@ -1729,18 +1748,24 @@ resident at 20.8 GiB of footprints. Admission charged 91.4 GiB plus the 8 GiB re
 98.4 GiB free. The boundary kept the music models because their footprints fit, so the request
 was refused rather than evicting them. The error named the release route. After the release,
 the edit ran in 85.12 s. The refusal is safe: it leaks no memory and credits no absent model.
+Since #187 the run releases a loaded model for its own peak instead; see the next section.
 
 A cold LTX run was cancelled 2 s after submit, during the load. The operation ended
 `cancelled` with `stopped at step 0`, the resident list was empty, no compute process remained,
 and MemAvailable returned to 118 GiB.
 
-#### Future improvement: request-peak-aware eviction
+#### Fixes measured on 2026-12-06
 
-Admission refuses a run whose transient peak does not fit beside ordinary resident models,
-even when evicting one would make it fit. The boundary keeps models by footprint, so the two
-decisions disagree at the peak. The refusal is safe and names the release route. A future
-policy could plan the eviction against the request's peak and the reclaimable set. It is not
-implemented here.
+Each row was measured on the DGX Spark through a studio on a port of its own, with no other
+GPU job.
+
+| Area | Finding | Evidence | Status |
+| --- | --- | --- | --- |
+| Release for a request's peak | Admission refused a run whose peak did not fit beside loaded models, even when a release would make it fit. With the memory check on, a run that does not fit now releases another loaded model for its own peak, never the model it will use, and a declared budget only refuses a run that no release could fit. | LTX-2.5 loaded after a 768-wide 97-frame clip, 39.78 GiB free: an H3-Image 1024 generate released LTX-2.5 and ran in 44.26 s; a warm repeat took 5.63 s with no release. An LTX-2.5 1920 × 1088 × 361 run that no release could fit was refused, and H3-Image stayed loaded. | Shipped in #187 |
+| Cancel, then generate | A kill ends the uv wrapper at once, but the engine stays in its process group while the kernel unmaps its model: 1.20 to 1.63 s after the cancel, while the operation read `cancelled` at 0.27 to 0.37 s. The next request measured memory the old engine still held. A kill now waits until the group is gone, up to 15 s. | Before: a 1024 H3-Image generate right after a cancelled 2048 was refused at 49.2 GiB free, and one right after a prepare released LTX-2.5 at 39.9 GiB. After, three trials: 118.58 to 119.15 GiB free at submit, each ran in 47 to 48 s with the reload. | Shipped in #193 |
+| Engine stderr between jobs | The child writes stderr before its stdout answer, and two threads read the two pipes. One job's stderr line could become the next job's error, which the status route and the page show. The reader now places each line by its byte offset against the job's start. | CI caught it once. Each fix fails a unit test when it is removed. The CUDA gate passed at the branch. | Shipped in #203 |
+| Checkpoint pins | Qwen Turbo, LTX-2.5 and Drama-3 loaded whatever snapshot `refs/main` named. They now default to the revision every Spark measurement ran on, and another revision gets no budget, credit or estimate. | The same requests before and after: the Qwen 1024 image, the LTX-2.5 clip and the Drama-3 audio were identical. | Shipped in #190 |
+| H3-Image references | The fp8 edit estimate charged references by token count only. Four references at 1024 peaked 3.3 GiB above one at 2048, which holds the same tokens. Each reference now adds a fixed cost. | See [Memory estimates for admission](#memory-estimates-for-admission). | Shipped in #188 |
 
 #### Investigated and not implemented
 
@@ -1842,9 +1867,12 @@ The 17 November campaign ran all 46 case IDs that `parity_matrix.py` writes, on 
 | H3 MLX video | Both real model tests passed. |
 | Spark targeted suite | 690 tests passed. Real CUDA checks covered generation, edit, cancellation, and a backend switch. |
 | Spark broad suite | 3,496 passed and 45 failed. Two Apple-only test modules could not load. |
+| CUDA gate, 2026-12-06 | `uv run pytest --cov-config coverage.cuda.toml` on the Spark at the final #203 branch: 4,937 passed, with 100% coverage over the lines this host can load. The coverage omits the eight engine modules this host cannot import. |
 
 The Spark broad-suite failures include unavailable Apple dependencies, a file-order assumption, and a macOS binary.
-These results do not establish full Linux test-suite support. The matrix does not measure output quality equivalence.
+The November results do not establish full Linux test-suite support. The CUDA gate runs the
+suite on Linux, apart from its skipped tests and the omitted engine modules.
+The matrix does not measure output quality equivalence.
 
 ### Remaining unverified cases
 

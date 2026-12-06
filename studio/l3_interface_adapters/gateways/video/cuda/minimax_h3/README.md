@@ -72,6 +72,26 @@ size. A clip with a track keeps the measured 4.4 factor instead.
 The slow figure counts the 49 forwards of a full run; `fast_forwards` counts Fast's 19, so a
 Fast clip is planned at its own size.
 
+The rotary embedding stays eager. diffusers applies it to 96 of each head's 128 channels with
+cos and sin broadcast over the heads, so PyTorch runs it through strided bf16 kernels. One
+12,950-row chunk took 9.09 ms eager and 1.70 ms compiled, an estimated 13% of an H3 Flash
+1024 × 576 × 73 generate. On 2026-12-06 a `torch.compile` of
+that one function, with emulated precision casts so each bf16 rounding matched, made every clip
+byte-identical, in four studio rounds at seed 7. Eager ran beside the first two:
+
+| Clip | Eager (s) | Compiled (s) |
+|---|---:|---:|
+| Base, 512 × 288 × 73, warm | 101.58 | 91.52 to 94.72 |
+| Base, 512 × 288 × 73, cold | 232.25 to 241.2 | 234.29 to 249.51 |
+| Flash, 1024 × 576 × 73, warm | 60.17 | 55.98 to 61.87 |
+| Flash, 1024 × 576 × 73, cold | 143.6 to 153.49 | 140.2 to 156.33 |
+
+The base warm clip won every round. The Flash warm clip did not, and eager has one warm sample.
+The cold clips overlap. Base landed up to 8.3 s above the eager range in the first round, and
+up to 4.7 s above it once the compile ran in one thread, so the compile does not ship. A third
+compile still ran inside the first request after the load warm-up: the pipeline passes cos and
+sin in float32, and the warm-up passed bf16. A warm-up in float32 is untested.
+
 ## HyperFlow H3 Flash
 
 `minimax_h3_flash` runs [HyperFlow H3 Flash](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash),
