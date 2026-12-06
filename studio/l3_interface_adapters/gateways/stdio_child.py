@@ -122,24 +122,31 @@ class _StderrCursor:
         self._taken = 0
 
     def take(self) -> tuple[int, bytes]:
-        """The next bytes the child wrote, and their offset. Empty once the pipe has closed."""
+        """The next bytes the child wrote, and their offset. Empty once the pipe has closed.
+
+        poll, not select: select refuses a descriptor at 1024 or above, and a server that
+        holds that many files would read every child's stderr as already closed.
+        """
+        if self._stderr.closed:
+            return self._taken, b""
+        waiting = select.poll()
+        waiting.register(self._stderr.fileno(), select.POLLIN)
         try:
-            select.select([self._stderr], [], [])
+            waiting.poll()
             with self._lock:
                 start = self._taken
                 chunk = os.read(self._stderr.fileno(), READ_SIZE)
                 self._taken += len(chunk)
-        except (OSError, ValueError):
+        except OSError:
             return self._taken, b""  # the pipe was closed under the reader: the same as its end
         return start, chunk
 
     def position(self) -> int:
         """The offset of the next byte the child writes. Every byte before it was written by now."""
         with self._lock:
-            try:
-                raw = fcntl.ioctl(self._stderr.fileno(), termios.FIONREAD, b"\0\0\0\0")
-            except (OSError, ValueError):
+            if self._stderr.closed:
                 return self._taken  # a closed pipe holds nothing more
+            raw = fcntl.ioctl(self._stderr.fileno(), termios.FIONREAD, b"\0\0\0\0")
         return self._taken + int.from_bytes(raw, sys.byteorder)
 
 
@@ -157,7 +164,7 @@ class StdioChild:
         self._job: tuple[int, Callable[[int, int], None] | None] = (0, None)
         self._last_step = 0
         self._step_error = None
-        self._said: deque[tuple[float, str]] = deque(maxlen=SAID_LINES)  # (end offset, line)
+        self._said: deque[str] = deque(maxlen=SAID_LINES)
         self._cursor: _StderrCursor | None = None
         self._steps = None
         self._ready = threading.Event()
@@ -268,16 +275,20 @@ class StdioChild:
         Raises Cancelled when should_stop() turned true and the child was killed,
         and RuntimeError when the child reports an error or dies.
         """
-        self._said.clear()  # a job's reason is what the child says about that job
         self._step_error = None
         cursor, generation = self._cursor, self._generation
         start = cursor.position() if cursor is not None else 0
         self.ensure()
-        if self._generation != generation:
-            start = 0  # a child started for this job: all it says, its load included, is this job's
-        generation = self._generation
+        # One step against the reader's filing, so no line it read before the job began
+        # lands after the clear.
+        with self._lifecycle:
+            if self._generation != generation:
+                start = 0  # a child started for this job: all it says, its load included, is this job's
+            else:
+                self._said.clear()  # a job's reason is what the child says about that job
+            generation = self._generation
+            self._job = (start, on_step)
         self._last_step = 0
-        self._job = (start, on_step)
         killed = threading.Event()
         answered = threading.Event()
         timed_out = threading.Event()
@@ -376,8 +387,7 @@ class StdioChild:
                 return line
             if _answers(line, request_id):
                 return line
-            # Read in this job's exchange, so it is this job's whatever its offset.
-            self._said.append((math.inf, line.decode("utf-8", "replace").strip()))
+            self._said.append(line.decode("utf-8", "replace").strip())
 
     def _watch_steps(self, proc, ready: threading.Event, generation: int | None = None, cursor=None) -> None:
         """Turn the child's step lines into progress, for the child's whole life.
@@ -386,13 +396,17 @@ class StdioChild:
         because that is where the child says what went wrong.
         """
         cursor = cursor if cursor is not None else _StderrCursor(proc.stderr)
-        pending, offset = b"", 0  # a line not yet ended, and the offset of its first byte
+        pending, offset = bytearray(), 0  # a line not yet ended, and the offset of its first byte
         while True:
             start, chunk = cursor.take()
             if not chunk:
                 break
             offset = start - len(pending)
-            *lines, pending = (pending + chunk).split(b"\n")
+            pending += chunk
+            if b"\n" not in chunk:
+                continue  # a long line grows in place rather than being copied per read
+            *lines, rest = pending.split(b"\n")
+            pending = bytearray(rest)
             for line in lines:
                 offset += len(line) + 1
                 if not self._hear(line, offset, ready, generation):
@@ -401,21 +415,26 @@ class StdioChild:
             return
         ready.set()  # the child has gone: a wait for it to load ends here
 
-    def _hear(self, line: bytes, end: int, ready: threading.Event, generation: int | None) -> bool:
+    def _hear(self, line: bytes | bytearray, end: int, ready: threading.Event, generation: int | None) -> bool:
         """File one stderr line that ends at byte `end`. False once its child was replaced."""
-        if generation is not None and generation != self._generation:
-            return False
-        if line.strip() == READY_LINE:
-            self._loaded = True
-            ready.set()
-            return True
-        job_start, on_step = self._job
-        if end <= job_start:
-            return True  # written before this job began: an earlier job's, whoever reads it now
-        match = STEP_LINE.search(line)
-        if match is None:
-            self._said.append((end, line.decode("utf-8", "replace").strip()))
-            return True
+        # One step with ensure(), which replaces the child, so a line read from the old
+        # child is filed before the new one clears the kept lines, or not at all.
+        with self._lifecycle:
+            if generation is not None and generation != self._generation:
+                return False
+            if line.strip() == READY_LINE:
+                self._loaded = True
+                ready.set()
+                return True
+            job_start, on_step = self._job
+            if end <= job_start:
+                return True  # written before this job began: an earlier job's, whoever reads it now
+            match = STEP_LINE.search(line)
+            if match is None:
+                self._said.append(line.decode("utf-8", "replace").strip())
+                return True
+        # The handler runs outside the lock: it is the caller's code. It was taken with the
+        # check, so it is this line's job's handler even if the next job has begun.
         if on_step is None:
             return True
         self._last_step = int(match.group(1))
@@ -445,9 +464,7 @@ class StdioChild:
 
     def _last_words(self) -> str:
         """What the child said before it went quiet, for the failure message."""
-        # The reader can file a line after the next job began; its offset says whose it is.
-        job_start = self._job[0]
-        said = [line for end, line in self._said if line and end > job_start]
+        said = [line for line in list(self._said) if line]  # a copy: the reader may still file a line
         if not said:
             return ""
         return ". It last said: " + " | ".join(said[-SAID_IN_MESSAGE:])

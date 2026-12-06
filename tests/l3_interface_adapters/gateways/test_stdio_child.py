@@ -1,10 +1,10 @@
 import os
+import resource
 import signal
 import subprocess
 import sys
 import threading
 import time
-from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -32,6 +32,13 @@ def child():
 
 def never():
     return False
+
+
+NO_UV = [
+    sys.executable,
+    "-c",
+    "import sys; print('env: uv: No such file or directory', file=sys.stderr); sys.exit(127)",
+]
 
 
 @pytest.fixture
@@ -244,29 +251,16 @@ def test_a_dead_child_does_not_report_the_previous_jobs_log(child):
     assert "all good" not in str(raised.value)
 
 
-class _FiledLate(deque):
-    """A `_said` whose reader files one line only once the next job has sent its request.
+def _hold_the_reader_until_the_second_job(child, held: str) -> None:
+    """Make the reader file `held`, and every line after it, only once the second request
+    has reached the child.
 
-    The child writes that line on stderr before its stdout answer, but the two pipes
-    are read by two threads. This holds the stderr side back, so the order that lost
-    a line to the next job once in CI happens on every run.
+    The child writes that line on stderr before its stdout answer, but two threads read
+    the two pipes. Holding the stderr side back makes the order that lost a line to the
+    next job once in CI happen on every run.
     """
-
-    def __init__(self, held: str, sent: threading.Event):
-        super().__init__(maxlen=stdio_child.SAID_LINES)
-        self._held = held
-        self._sent = sent
-
-    def append(self, item):
-        if self._held in str(item):
-            assert self._sent.wait(5), "the next job never sent its request"
-        super().append(item)
-
-
-def _hold_the_reader_until_the_second_job(child, held: str) -> threading.Event:
-    """Make the reader file `held` only after the second request reached the child."""
     sent = threading.Event()
-    exchange = child._exchange
+    exchange, hear = child._exchange, child._hear
     calls = []
 
     def exchange_and_mark(payload):
@@ -275,9 +269,12 @@ def _hold_the_reader_until_the_second_job(child, held: str) -> threading.Event:
             sent.set()
         return exchange(payload)
 
-    child._exchange = exchange_and_mark
-    child._said = _FiledLate(held, sent)
-    return sent
+    def hear_late(line, *rest):
+        if held.encode() in line:
+            assert sent.wait(5), "the next job never sent its request"
+        return hear(line, *rest)
+
+    child._exchange, child._hear = exchange_and_mark, hear_late
 
 
 def test_a_line_filed_after_the_next_job_began_stays_out_of_its_message(child):
@@ -298,8 +295,18 @@ def test_a_step_filed_after_the_next_job_began_is_not_its_progress(child):
     _hold_the_reader_until_the_second_job(child, "say all good")
     child.request({"say": "all good", "steps": 5}, lambda *_: None, never)
     totals = []
-    child.request({"steps": 2}, lambda step, total: totals.append(total), never)
-    assert totals and set(totals) == {2}
+    last = threading.Event()
+
+    def heard(step, total):
+        totals.append(total)
+        if (step, total) == (2, 2):
+            last.set()
+
+    child.request({"steps": 2}, heard, never)
+    # Every earlier line sits before this job's last step on the pipe, so once that
+    # step is heard, every late step of the earlier job has been read too.
+    assert last.wait(5)
+    assert set(totals) == {2}
 
 
 def test_a_group_that_is_gone_is_not_a_live_engine():
@@ -372,9 +379,7 @@ def test_a_step_line_read_before_a_handler_is_installed_is_dropped(stderr_of):
     runner = StdioChild([sys.executable, str(FAKE)])
     runner._watch_steps(stderr_of(b"step 1/4\nenv: uv: No such file or directory\n"), threading.Event())
     assert runner._last_step == 0
-    assert list(runner._said) == [
-        (len(b"step 1/4\nenv: uv: No such file or directory\n"), "env: uv: No such file or directory")
-    ]
+    assert list(runner._said) == ["env: uv: No such file or directory"]
 
 
 def test_draining_a_child_that_never_started_waits_for_no_thread():
@@ -423,7 +428,7 @@ def test_a_line_that_only_looks_like_a_reply_is_not_taken_as_one(child):
     # The fake child prints its pid on stderr, and that reader appends to the same
     # deque from another thread. The noise line may be followed by the pid line, so
     # keep the line itself as the check, not its position.
-    assert "{half a reply" in [line for _end, line in child._said]
+    assert "{half a reply" in list(child._said)
     assert child.request({"echo": 2}, lambda s, t: None, lambda: False)["echo"] == 2
 
 
@@ -814,13 +819,49 @@ def test_a_child_that_replaces_a_dead_one_reports_only_its_own_load(child):
     and the old job's lines must not become the reason the new one failed to load.
     """
     child.request({"say": "all good " + "x" * 500}, lambda *_: None, never)
+    child.request({"echo": "the second job begins far along the old pipe"}, lambda *_: None, never)
     child.stop()
-    child._command = [
-        sys.executable,
-        "-c",
-        "import sys; print('env: uv: No such file or directory', file=sys.stderr); sys.exit(127)",
-    ]
+    child._command = NO_UV
     with pytest.raises(EngineExited) as raised:
         child.wait_ready()
     assert "No such file or directory" in str(raised.value)
     assert "all good" not in str(raised.value)
+
+
+def test_a_job_that_starts_a_new_child_keeps_all_that_child_said(child):
+    """The job began on the old pipe's count, but the new child's words are all this job's."""
+    child.request({"say": "all good " + "x" * 500}, lambda *_: None, never)
+    child.stop()
+    child._command = NO_UV
+    with pytest.raises(EngineExited) as raised:
+        child.request({"echo": "one"}, lambda *_: None, never)
+    assert "No such file or directory" in str(raised.value)
+
+
+def test_a_read_that_fails_ends_the_reader_like_a_closed_pipe(stderr_of, monkeypatch):
+    cursor = stdio_child._StderrCursor(stderr_of(b"step 1/2\n").stderr)
+
+    def refuse(*_args):
+        raise OSError("the descriptor went away")
+
+    monkeypatch.setattr(stdio_child.os, "read", refuse)
+    assert cursor.take() == (0, b"")
+
+
+def test_a_pipe_at_a_descriptor_past_1024_is_still_read():
+    """select refuses a descriptor at 1024 or above, and read a busy server's child as closed."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    high = 1100
+    if hard != resource.RLIM_INFINITY and hard <= high:
+        pytest.skip(f"this host allows only {hard} open files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, high + 1), hard))
+    read_end, write_end = os.pipe()
+    try:
+        os.dup2(read_end, high)
+        os.write(write_end, b"step 1/2\n")
+        with os.fdopen(high, "rb") as stderr:
+            assert stdio_child._StderrCursor(stderr).take() == (0, b"step 1/2\n")
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
