@@ -39,6 +39,16 @@ class ModelResidencyGateway(ABC):
         """
         return 0.0
 
+    def warm_release_gib(self, backend_id: str) -> float:
+        """The most a release of this loaded model could return above its credit, or 0
+        when it is not loaded or has no budget.
+
+        Admission frees the model a run will use only when this bound says the run could
+        then fit cold, and measures the headroom again before it decides. A gateway that
+        keeps no model loaded reports 0.
+        """
+        return 0.0
+
     def release_evictable(self, backend_id: str) -> bool:
         """Free one loaded model that is not the one this request will use, to make room
         for the request's peak. True when one model was released, False when none is left.

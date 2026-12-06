@@ -24,6 +24,8 @@ class ResourceAdmission:
         release_expendable: Callable[[str], bool] | None = None,
         evictable_gib: Callable[[str], float | None] | None = None,
         release_evictable: Callable[[str], bool] | None = None,
+        warm_release_gib: Callable[[str], float] | None = None,
+        release_warm: Callable[[str], None] | None = None,
     ):
         self._memory_headroom = memory_headroom
         self._estimates = estimates
@@ -34,6 +36,8 @@ class ResourceAdmission:
         self._release_expendable = release_expendable
         self._evictable_gib = evictable_gib
         self._release_evictable = release_evictable
+        self._warm_release_gib = warm_release_gib
+        self._release_warm = release_warm
 
     def __call__(self, payload: Mapping[str, object]) -> None:
         self.check(payload)
@@ -67,6 +71,8 @@ class ResourceAdmission:
         # through on predicted memory alone.
         required_gib = needed_gib + OS_RESERVE_GIB
         possible = self._possible_release_gib(backend)
+        if possible is not None:
+            possible += self._warm_bound(backend)
         if possible is not None and required_gib > available_gib + possible:
             raise self._refusal(needed_gib, available_gib, estimate_gib)
         if required_gib > total_bytes / GIB:
@@ -77,15 +83,14 @@ class ResourceAdmission:
     def prepare(self, payload: Mapping[str, object], should_stop: Callable[[], bool] = lambda: False) -> None:
         """Free loaded models until the run fits, then check the measured headroom.
 
-        With the memory check on, a run may release any loaded model except the one it
-        will use, expendable components first. With the check off, it frees only the
-        expendables, as before. Stops when a release returns no memory: another release
-        cannot help then, and a loop keyed only on a boolean answer would never end.
+        With the memory check on, a run may release any other loaded model, expendable
+        components first, and last the model it will use, when only a cold load can fit.
+        With the check off, it frees only the expendables, as before. Stops once the bound
+        on what the models still loaded could return cannot make room. One model may return nothing while the next one
+        holds enough, so a release that returns nothing ends the loop only when there is
+        no bound to judge by.
         """
-        if self._settings.require_memory_estimate():
-            release = self._release_evictable or self._release_expendable
-        else:
-            release = self._release_expendable
+        release, bound = self._reclaimer()
         if release is None:
             return
         total, available = self._memory_headroom()
@@ -102,10 +107,76 @@ class ResourceAdmission:
             if not release(backend):
                 break
             available = self._wait_for_room(estimate, payload, should_stop)
-            if available <= before:
+            if self._reclaim_is_spent(bound, backend, estimate, payload, available, before):
                 break
         if self._settings.require_memory_estimate():
+            available = self._release_the_warm_model(backend, estimate, payload, available, should_stop)
             self._verify(payload, estimate)
+
+    def _release_the_warm_model(
+        self,
+        backend: str,
+        estimate_gib: float,
+        payload: Mapping[str, object],
+        available: int,
+        should_stop: Callable[[], bool],
+    ) -> int:
+        """Free the model the run will use, so it reloads cold, when that alone can make room.
+
+        A warm model with no credit is charged its whole peak on top of the memory it
+        holds, so a run it could do cold may be refused warm. It is released only when
+        the run does not fit as it is, no other model is left to release, and its budget
+        says a full release could cover the shortfall. The headroom is measured again
+        afterwards, and that measurement decides. The budget is an upper bound, so the
+        other models released before this one, and this one, can still end in a refusal.
+        A cancel that arrives during the release leaves the model released.
+        """
+        warm = self._warm_bound(backend)
+        required = self._needed(estimate_gib, payload) + OS_RESERVE_GIB
+        if warm <= 0 or required <= available / GIB or required > available / GIB + warm:
+            return available
+        if self._possible_release_gib(backend) != 0:
+            return available
+        if should_stop():
+            raise Cancelled("The operation was cancelled before it started.")
+        assert self._release_warm is not None  # a warm bound exists only beside its release
+        self._release_warm(backend)
+        return self._wait_for_room(estimate_gib, payload, should_stop)
+
+    def _warm_bound(self, backend: str) -> float:
+        """The most a release of the model the run will use could return, above its credit:
+        0 when it is not loaded, has no budget, or the check cannot release it."""
+        if self._warm_release_gib is None or self._release_warm is None:
+            return 0.0
+        return self._warm_release_gib(backend)
+
+    def _reclaimer(self) -> tuple[Callable[[str], bool] | None, Callable[[str], float | None] | None]:
+        """The release a request may make under the current setting, and the bound on what
+        the models it may release could still return. An expendable release has no bound:
+        its figure is the credits, a floor on what it returns, not a ceiling."""
+        if self._settings.require_memory_estimate() and self._release_evictable is not None:
+            return self._release_evictable, self._evictable_gib
+        return self._release_expendable, None
+
+    def _reclaim_is_spent(
+        self,
+        bound: Callable[[str], float | None] | None,
+        backend: str,
+        estimate_gib: float,
+        payload: Mapping[str, object],
+        available: int,
+        before: int,
+    ) -> bool:
+        """Whether no further release can make room. With a bound, the loop ends once the
+        models still loaded could not cover the shortfall; each release removes one model,
+        so the bound shrinks and the loop ends. With none, a release that returned nothing
+        ends it, because then nothing says another one would do better."""
+        possible = bound(backend) if bound is not None else None
+        if possible is None:
+            return available <= before
+        # Only the check's own release has a bound, so the warm model is in reach here.
+        possible += self._warm_bound(backend)
+        return self._needed(estimate_gib, payload) + OS_RESERVE_GIB > available / GIB + possible
 
     def _verify(self, payload: Mapping[str, object], estimate_gib: float) -> None:
         """Refuse from the headroom measured now, counting no release that has not

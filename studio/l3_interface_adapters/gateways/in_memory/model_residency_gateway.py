@@ -87,9 +87,12 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
     def release_expendable(self, backend_id: str) -> bool:
         with self._lock:
             candidates = self._extra_expendable(backend_id)
-            freed = [self._detach(candidates[0])] if candidates else []
-        self._free(freed)
-        return bool(freed)
+            if not candidates:
+                return False
+            active = self._active_id
+            restore = self._detach_in_place(candidates[0])
+        self._release_in_place(candidates[0], restore, active)
+        return True
 
     def evictable_gib(self, backend_id: str) -> float | None:
         """The most memory a release for this request could return, above the credits
@@ -114,32 +117,49 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
             claim_credit = {name: self._credits.get(name, 0.0) for name in freed}
             return sum(max(0.0, self._footprints[name] - claim_credit.get(name, 0.0)) for name in candidates)
 
+    def warm_release_gib(self, backend_id: str) -> float:
+        """The budget of this resident model above its credit, the most its own release
+        could add to the memory admission already counts for it."""
+        with self._lock:
+            if backend_id not in self._resident or backend_id not in self._footprints:
+                return 0.0
+            return max(0.0, self._footprints[backend_id] - self._credits.get(backend_id, 0.0))
+
     def release_evictable(self, backend_id: str) -> bool:
         """Free the next model a request's peak may need, expendable ones first and then
-        the oldest, never the model the request will use.
-
-        The requested model stays because releasing it only reloads the same weights:
-        a warm request that does not fit is a credit question, not an eviction one.
+        the oldest, never the model the request will use. Admission frees that one on its
+        own, through `free`, and only when no model is left here.
         """
         with self._lock:
             candidates = [name for name in self._eviction_order() if name != backend_id]
             if not candidates:
                 return False
             name = candidates[0]
-            index, owned, active = self._resident.index(name), self._owned_id, self._active_id
-            self._detach(name)
+            active = self._active_id
+            restore = self._detach_in_place(name)
             if active == name:
                 self._active_id = None
+        self._release_in_place(name, restore, active)
+        return True
+
+    def _detach_in_place(self, name: str) -> tuple[int, str | None]:
+        """Detach a resident model under the lock, and return where it was and who owned."""
+        index, owned = self._resident.index(name), self._owned_id
+        self._detach(name)
+        return index, owned
+
+    def _release_in_place(self, name: str, restore: tuple[int, str | None], active: str | None) -> None:
+        """Free one detached model outside the lock. A model that will not free still holds
+        its memory: it goes back where it was in the eviction order, and the owner and the
+        active model stay as they were."""
         try:
             self._backends[name].release()
         except Exception:
-            # A model that will not free still holds its memory: it goes back where it was
-            # in the eviction order, and the owner and active model stay as they were.
             with self._lock:
+                index, owned = restore
                 self._resident.insert(index, name)
                 self._owned_id, self._active_id = owned, active
             raise
-        return True
 
     def select(self, backend_id: str) -> None:
         with self._lock:
@@ -237,8 +257,11 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
 
     def free(self, backend_id: str) -> None:
         with self._lock:
-            freed = [self._detach(backend_id)] if backend_id in self._resident else []
-        self._free(freed)
+            if backend_id not in self._resident:
+                return
+            active = self._active_id
+            restore = self._detach_in_place(backend_id)
+        self._release_in_place(backend_id, restore, active)
 
     def active_id(self) -> str | None:
         with self._lock:

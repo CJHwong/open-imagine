@@ -102,6 +102,7 @@ def test_everything_else_passes_straight_through():
     gated.release()
     assert gated.evictable_gib("a") == 7.5
     assert gated.release_evictable("a") is True
+    assert gated.warm_release_gib("a") == 0.0
 
     assert inner.calls == [
         ("resident_gib", "a"),
