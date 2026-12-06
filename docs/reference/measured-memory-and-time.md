@@ -719,8 +719,10 @@ up projection 88.0 against 99.6, down projection 36.6 against 89.1. The FP8 path
 0.5 to 2.1 ms per layer in separate activation quantization kernels. The fp8 build is
 still the default because the whole model at bf16 is about 127 GB, and this machine has
 121.7 GiB. A build with an fp8 encoder and a bf16 transformer would need about 96 GiB
-before activations. It is a candidate, not an implemented change, because it needs a new
-pack, a measured peak, and a product A/B.
+before activations. On 2026-12-06 that build ran on the Spark from a branch, not from main.
+Its pack exists. Its whole-machine peak, each request from a fresh load, measured 92.9 to
+102.8 GiB. A product A/B against the fp8 build ran on the same review cases. Whether it
+replaces the fp8 build waits on the user's quality review of that A/B.
 
 Attention at head dimension 128, bf16, no mask, non-causal, on the H3 and LTX shapes:
 
