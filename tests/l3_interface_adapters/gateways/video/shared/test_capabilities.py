@@ -270,3 +270,81 @@ def test_a_checkpoint_pack_keeps_the_edit_fit_for_layout():
     pack = ltx_checkpoint_capabilities("pack", "Pack", "ltx25", edit=True)
 
     assert pack.adapters and all(adapter.seconds is None for adapter in pack.adapters)
+
+
+@pytest.mark.parametrize(
+    ("shape", "audio", "measured"),
+    (
+        # Held out of the fit, 2026-12-07, office M5 Pro, q8, a plain Generate in a fresh studio.
+        ((768, 768, 49), False, 58.9),
+        ((1920, 1088, 49), False, 244.4),
+        # The audio track, measured on the same tree and the same day.
+        ((768, 768, 97), True, 579.3),
+    ),
+)
+def test_the_2_5_generate_on_the_mac_reads_its_measured_runs(shape, audio, measured):
+    from studio.l1_entities.video_estimate import estimate_clip
+
+    clip = estimate_clip(ltx25_mlx_capabilities().estimate, *shape, audio=audio, enhance=False)
+
+    assert clip.total_seconds is not None and abs(clip.total_seconds - measured) <= 0.1 * measured
+
+
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (
+        # The fitted runs, 2026-12-07, office M5 Pro, q8, the prompt pass off.
+        ((384, 384, 25), (17.5, 17.9)),
+        ((768, 448, 49), (38.1,)),
+        ((768, 768, 97), (105.4,)),
+        ((768, 768, 121), (132.3,)),
+        ((1280, 704, 97), (184.0, 187.6)),
+    ),
+)
+def test_the_2_5_generate_fit_holds_its_runs_before_rounding(shape, measured):
+    from studio.l1_entities.video_estimate import run_seconds
+
+    estimate = ltx25_mlx_capabilities().estimate
+    assert estimate is not None
+    seconds = estimate.fixed_seconds - estimate.enhance_seconds
+    seconds += estimate.scale * estimate.pack_factor * run_seconds(estimate, *shape)
+
+    assert abs(seconds - sum(measured) / len(measured)) <= 10
+
+
+def test_no_edit_figure_moves_with_the_2_5_generate_fit():
+    from studio.l1_entities.video_estimate import estimate_clip
+    from studio.l3_interface_adapters.gateways.video.shared.capabilities import video_estimate
+
+    capabilities = ltx25_mlx_capabilities()
+    before = video_estimate("ltx25", "int8")
+    after = capabilities.estimate
+    figures = 0
+    for adapter in capabilities.adapters:
+        if adapter.seconds is not None:
+            continue
+        for shape in capabilities.shapes:
+            for frames in (capabilities.min_frames, capabilities.default_frames, capabilities.max_frames):
+                for loras in (0, 1):
+                    old = estimate_clip(before, shape.width, shape.height, frames, loras=loras, adapter=adapter)
+                    new = estimate_clip(after, shape.width, shape.height, frames, loras=loras, adapter=adapter)
+                    assert (new.setup_seconds, new.total_seconds) == (old.setup_seconds, old.total_seconds)
+                    figures += 1
+    assert figures > 100
+
+
+def test_only_the_2_5_backend_takes_the_mac_generate_fit():
+    from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.capabilities import ltx25_cuda_capabilities
+    from studio.l3_interface_adapters.gateways.video.shared.capabilities import video_estimate
+
+    ltx25 = ltx25_mlx_capabilities().estimate
+    assert ltx25 is not None
+    assert (ltx25.scale, ltx25.fixed_seconds, ltx25.guided_factor) == (0.8143, 23.0, 5.5)
+    assert ltx23_mlx_capabilities().estimate == video_estimate("ltx23", "int8")
+    pack = ltx_checkpoint_capabilities("pack", "Pack", "ltx25", edit=True).estimate
+    assert pack == video_estimate("ltx25", "int8")
+    # The old fit, which these packs and 2.3 keep until a run of their own moves it.
+    assert pack is not None and (pack.scale, pack.fixed_seconds, pack.guided_factor) == (1.46, 87.0, 2.5)
+    cuda = ltx25_cuda_capabilities().estimate
+    assert cuda is not None and cuda.guided_factor == 2.5
+    assert cuda.edit_setup_seconds is None
