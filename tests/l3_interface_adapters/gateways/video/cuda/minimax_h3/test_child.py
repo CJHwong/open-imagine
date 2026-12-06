@@ -692,5 +692,5 @@ def test_the_rotary_embedding_compiles_once_for_every_shape_to_the_eager_bytes(m
 
     child.compile_rotary()
 
-    assert compiled == [(eager, {"dynamic": True, "options": {"emulate_precision_casts": True}})]
+    assert compiled == [(eager, {"dynamic": True, "options": {"emulate_precision_casts": True, "compile_threads": 1}})]
     assert module._apply_rotary_emb == "compiled"

@@ -233,13 +233,17 @@ def compile_rotary() -> None:
     was 11% of the kernel time. On the DGX Spark, one 12,950-row chunk took 9.06 ms eager
     and 1.89 ms compiled. Emulating the bf16 rounding of each step keeps the output equal to
     eager, bit for bit; without it the sum differs by one bf16 step. Dynamic shapes compile
-    once, 1.6 s in the first request, and no clip size or chunk compiles again.
+    once, about 1.3 s in the first request, and no clip size or chunk compiles again. One
+    compile thread: a worker pool held 0.65 to 1.1 GiB of this machine's shared memory for
+    the life of the child, and made the first compile slower.
     """
     import torch
     from diffusers.models.transformers import transformer_minimax_h3
 
     transformer_minimax_h3._apply_rotary_emb = torch.compile(
-        transformer_minimax_h3._apply_rotary_emb, dynamic=True, options={"emulate_precision_casts": True}
+        transformer_minimax_h3._apply_rotary_emb,
+        dynamic=True,
+        options={"emulate_precision_casts": True, "compile_threads": 1},
     )
 
 
