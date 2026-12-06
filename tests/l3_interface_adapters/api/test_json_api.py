@@ -2338,3 +2338,46 @@ def test_continuation_estimates_every_reference_the_mode_composes():
     api.image_form_run({**next_form(first.next_run), "client_id": "tab"})
 
     assert admission.prepare.call_args.args[0]["references"] == ["first", "second", "third"]
+
+
+class UncheckedFormVideo(FakeVideo):
+    """A video model whose form is not under test: its plan accepts every body."""
+
+    def plan(self, payload):
+        return None
+
+
+@pytest.mark.parametrize(("width", "height", "admitted"), ((1280, 704, True), (1920, 1088, False)))
+def test_a_layout_edit_meets_its_memory_charge_through_reserve(width, height, admitted):
+    """A route that loses the edit mode or the effect on the way to admission would let the
+    1920 x 1088 Layout, which ran a 64 GiB Mac out of memory, start unchecked."""
+    import sys
+
+    from studio.l1_entities.errors import InsufficientMemory
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+    from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import (
+        CatalogMemoryEstimateGateway,
+    )
+    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.memory_estimate import estimate_peak_gib
+
+    gib = 1024**3
+    estimates = CatalogMemoryEstimateGateway({("video", "ltx_2_5"): estimate_peak_gib}, platform=sys.platform)
+    admission = ResourceAdmission(lambda: (64 * gib, 54 * gib), estimates, InMemoryStudioSettingsGateway(True))
+    api = api_for(FakeController(), UncheckedFormVideo(), resource_admission=admission)
+    payload = {
+        "kind": "video",
+        "backend": "ltx_2_5",
+        "mode": "edit",
+        "adapter": "layout-to-render",
+        "width": width,
+        "height": height,
+        "num_frames": 49,
+        "references": [{"name": "look.png", "image": "cGljdHVyZQ==", "frame_index": 0, "strength": 1}],
+    }
+
+    if admitted:
+        assert api.reserve(payload)["mode"] == "edit"
+    else:
+        with pytest.raises(InsufficientMemory):
+            api.reserve(payload)

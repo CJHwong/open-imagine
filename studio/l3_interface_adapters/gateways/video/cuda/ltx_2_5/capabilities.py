@@ -7,7 +7,7 @@ actually run at, and the cost of a clip on this machine.
 
 from dataclasses import replace
 
-from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate
+from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoEstimate
 from studio.l3_interface_adapters.gateways.video.shared.capabilities import (
     ltx25_mlx_capabilities,
     video_estimate,
@@ -66,6 +66,14 @@ EDIT_SECONDS = (78.9, 11.72)
 UPSCALE_COST = 1.0
 
 
+def _on_cuda(adapter: VideoAdapter) -> VideoAdapter:
+    """The shared effect with the Mac's own timings taken off: upscale takes this machine's
+    factor, and Layout takes the edit fit, because its own fit was measured on the Mac."""
+    if adapter.id == "upscale-2x":
+        return replace(adapter, cost_factor=UPSCALE_COST)
+    return replace(adapter, seconds=None)
+
+
 def ltx25_cuda_estimate() -> VideoEstimate:
     shared = video_estimate("ltx25", "bf16")
     return replace(
@@ -89,7 +97,7 @@ def ltx25_cuda_capabilities() -> VideoCapabilities:
         precision="bf16",
         modes=(shared.mode("generate"), shared.mode("edit")),
         adapters=tuple(
-            replace(adapter, cost_factor=UPSCALE_COST) if adapter.id == "upscale-2x" else adapter
+            _on_cuda(adapter)
             for adapter in shared.adapters
             if adapter.id
             in {

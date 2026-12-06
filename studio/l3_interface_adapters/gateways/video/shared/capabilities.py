@@ -4,6 +4,8 @@ Both packs use the same engine at 8 bits on Apple Silicon. Each pack declares it
 measured prompt aids and modes here.
 """
 
+from dataclasses import replace
+
 from studio.l1_entities.capabilities import Template
 from studio.l1_entities.video_capabilities import (
     VideoAdapter,
@@ -54,7 +56,25 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import 
 #   Water            1280 x 704 x 97     958.8 s    1142 s
 #
 # Upscale 2x sits off that fit: 986.1 s for a 768 x 1280 x 121 output, 0.62 of the fit's
-# 1598 s. Layout to Render has no timed run, so it takes the fit as it is.
+# 1598 s.
+#
+# Layout to Render has its own fit, from 2026-12-07 on the office M5 Pro with the q8 pack, a
+# fresh studio per run, so every run pays its child's cold load. It was fitted on 10 runs over
+# three output sizes, so its exponent is loosely held, and checked on four runs in two held-out
+# cases. The page shows the fit to the nearest 10 s:
+#
+#   output                               measured                fit
+#   512 x 320 x 49                        40.3, 41.5, 42.8 s      41.5 s
+#   768 x 448 x 49                        71.8 to 79.9 s          75.5 s
+#   1280 x 704 x 49                       200.5, 202.2 s         201.3 s
+#   held out: 768 x 448 x 49, 1920 look   70.0, 71.6 s            75.5 s
+#   held out: 768 x 448 x 97              130.9, 136.8 s         139.1 s
+#
+# The edit fit read 83 s, 318 s and 527 s for 768 x 448 x 49, 768 x 448 x 97 and
+# 1280 x 704 x 49. A straight line in the tokens missed the held-out rows by more, 77.9 s and
+# 142.5 s. The fit takes no pack factor: it was measured on the 8-bit pack, so it reads a 4-bit
+# pack a little long. 1920 x 1088 never finished on a 64 GiB Mac, so a time above
+# 1280 x 704 x 49 is the fit carried past what was measured.
 #
 # The 2026-11-12 sweep through the studio's API measured these, one seed each, the prompt
 # pass on:
@@ -83,6 +103,7 @@ LORA_SECONDS = 10.0
 GUIDED_FACTOR = 2.5
 EDIT_SECONDS = (-190.5, 116.45)
 UPSCALE_COST = 0.62
+LAYOUT_SECONDS = (18.08, 20.458, 1.206)
 # The fit holds int4. An int8 pack, such as both base packs, takes 5.6% longer.
 PACK_FACTORS = {"int4": 1.0, "int8": 1.056}
 EXCLUDES = ("weight download", "queue wait")
@@ -390,7 +411,7 @@ def _capabilities(
 
 
 def ltx25_mlx_capabilities() -> VideoCapabilities:
-    return _capabilities(
+    capabilities = _capabilities(
         "ltx_2_5",
         "LTX-2.5",
         "ltx25",
@@ -398,6 +419,12 @@ def ltx25_mlx_capabilities() -> VideoCapabilities:
         fast_mode=True,
         description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio. Runs on MLX.",
     )
+    # Layout's own fit was measured on this backend only, so a checkpoint pack keeps the edit fit.
+    adapters = tuple(
+        replace(adapter, seconds=LAYOUT_SECONDS) if adapter.id == "layout-to-render" else adapter
+        for adapter in capabilities.adapters
+    )
+    return replace(capabilities, adapters=adapters)
 
 
 def ltx23_mlx_capabilities() -> VideoCapabilities:

@@ -297,6 +297,11 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "number",
                     "description": "How this effect's time compares with the edit fit of the model's estimate.",
                 },
+                "seconds": {
+                    "type": ["array", "null"],
+                    "items": number,
+                    "description": "This effect's own time fit, [overhead, step_cost, exponent] over thousands of output tokens, or null for the edit fit.",
+                },
             },
             "description": "Send id as adapter and strength as adapter_strength. Use the declared width, height and num_frames, including portrait swaps where supported. Zero geometry means derive it from the input clip. doubles_output requires twice the input dimensions.",
         },
