@@ -79,6 +79,10 @@ Run this flow when you add a backend. Also run it when you change one: its capab
    - Run a mutation proof against a copy of the tree, never the shared page directory. Another
      worker may be testing against that tree at the same moment, and a mutation running on it
      looks exactly like a flaky check in the report you read next.
+   - After you restore a mutated file, delete its `__pycache__` entry or touch the file. A `.pyc`
+     records its source's modification time in whole seconds and its size, so a restore within
+     the same second at the same size leaves the mutated bytecode valid, and the next run tests
+     the mutation. That cost one false red run on 2026-12-06.
    - Serve the copy from inside the copy. Start the studio with
      `cd <copy> && uv run --project <repo> python -c "from studio.__main__ import main; main()"`,
      and never with the `studio` console script. The console script puts its own `bin` directory
