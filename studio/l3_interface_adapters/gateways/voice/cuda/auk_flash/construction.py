@@ -25,10 +25,11 @@ def footprint() -> float:
     """The machine memory the loaded child holds, from the device's weight strategy.
 
     On shared memory the weights autocast casts are held at bf16 from the load, and the
-    child idles at 15.6 GiB through the studio. A card with its own memory keeps the f32
-    weights; its 30.3 GiB idle is the f32 figure measured on Spark, not a discrete card.
+    child idles at 15.8 to 16.15 GiB through the studio with cuBLAS 12.9 (2026-12-06). A card
+    with its own memory keeps the f32 weights; its 30.3 GiB idle is the f32 figure measured
+    on Spark, not a discrete card.
     """
-    return 15.6 if integrated_memory() else 30.3
+    return 16.2 if integrated_memory() else 30.3
 
 
 def credit() -> float:
