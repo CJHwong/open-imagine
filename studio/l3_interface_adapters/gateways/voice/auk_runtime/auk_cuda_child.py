@@ -6,6 +6,8 @@
 #     "torch==2.7.1",
 #     "torchaudio==2.7.1",
 #     "torchvision==0.22.1",
+#     # the cuBLAS this machine's GEMMs need; see load_the_newer_cublas
+#     "nvidia-cublas-cu12==12.9.1.4; platform_machine == 'aarch64'",
 #     "transformers==4.57.6",
 #     "auk @ git+https://github.com/Tencent-Hunyuan/AuK.git@6943a1e967409e8c73139a7a345f2a611cfb3dd6",
 #     "qwen-omni-utils==0.0.9",
@@ -48,6 +50,7 @@ import argparse
 import base64
 import contextlib
 import functools
+import importlib.util
 import io
 import json
 import os
@@ -168,6 +171,32 @@ def release_the_freed_host_pages() -> None:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
 
 
+def load_the_newer_cublas() -> None:
+    """Load cuBLAS 12.9 before torch, so its bf16 GEMMs run on tensor cores.
+
+    The aarch64 torch 2.7.1 wheel bundles cuBLAS 12.8.3, and on the DGX Spark (compute
+    capability 12.1) that copy runs every bf16 GEMM as `magma_sgemmEx`, a SIMT kernel: 37.6%
+    of the kernel time in a Flash design. cuBLAS 12.9.1 picks a CUTLASS tensor-core kernel
+    for the same calls: the DiT's 652 x 6144 x 1536 projection fell from 1097 to 158 us.
+    AuK pins torch below 2.8, so the library is swapped, not torch. The two copies share a
+    soname, so the loader takes the one already loaded when torch asks for it.
+
+    The pin is aarch64 only. An x86_64 torch wheel depends on its own cuBLAS, and on that
+    platform this loads the copy torch would load anyway.
+    """
+    try:
+        spec = importlib.util.find_spec("nvidia.cublas")
+    except ModuleNotFoundError:
+        spec = None
+    if spec is None or not spec.submodule_search_locations:
+        return  # no cuBLAS wheel here: torch uses the copy it carries
+    folder = Path(next(iter(spec.submodule_search_locations))) / "lib"
+    import ctypes
+
+    for name in ("libcublasLt.so.12", "libcublas.so.12"):  # cuBLAS links against cuBLASLt
+        ctypes.CDLL(str(folder / name), mode=ctypes.RTLD_GLOBAL)
+
+
 def load_engine(variant: Variant):
     from huggingface_hub import snapshot_download
 
@@ -175,6 +204,7 @@ def load_engine(variant: Variant):
     release = Path(snapshot_download(variant.repository, revision=variant.revision))
     encoder = Path(snapshot_download(ENCODER_REPO, revision=ENCODER_REVISION))
     log("loading")
+    load_the_newer_cublas()
     import torch
     from auk.infer import infer_auk
 

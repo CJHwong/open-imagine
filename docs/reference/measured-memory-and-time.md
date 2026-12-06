@@ -704,7 +704,7 @@ Quantized dispatch, from the checkpoint to the kernel:
 | LTX-2.5 enhancer | NVFP4 W4A4 with a static cache | NVFP4 | `cutlass3x_sm120_...` | Implemented |
 | Drama-3 experts | block FP8 W8A8, 128 block | FP8 | fused Triton `fused_moe_kernel`, block M 16, 32 or 64 by pair count | Already optimized |
 | YuE2 NVFP4 | NVFP4 W4A4 | NVFP4 | `cutlass3x_sm120_...` | Implemented |
-| AuK Base and Flash | f32 or bf16 weights | bf16 autocast | nvjet bf16 | Already optimized |
+| AuK Base and Flash | f32 or bf16 weights | bf16 autocast | `cutlass_80_tensorop_bf16_s16816gemm` through cuBLAS 12.9; the bundled cuBLAS 12.8 ran `magma_sgemmEx` (SIMT) | Implemented, 2026-12-06 |
 
 A stored quantized weight is not proof of quantized compute. The H3-Image NVFP4 encoder is
 the counter-example: its pack is NVFP4 weight only, and each run widens the weights to bf16.
@@ -752,7 +752,7 @@ split as a rule.
 The resident figures for Qwen Turbo, H3-Image, LTX-2.5, H3, Drama-3 and YuE2 were measured
 on this integrated device. They are used unchanged on a discrete card, so discrete
 execution is unverified. AuK is the only provider that reads `is_integrated`; on Spark it
-declares 15.6 GiB idle and a 15.3 GiB credit. A budget is not a credit. A build that was
+declares 16.2 GiB idle and a 15.3 GiB credit. A budget is not a credit. A build that was
 not measured grants no credit, and another checkpoint grants no budget and no peak estimate
 either. The Qwen rewriter's 22.5 GiB budget and 21.1 GiB credit apply only to the two default cards
 at fp8.
@@ -1094,8 +1094,8 @@ and each line continues past its largest measured clip.
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
-| AuK Flash CUDA bf16 | 19.62 | 0.26, 12 s design | 15.6 | 20.5 + 0.02 per second |
-| Base AuK CUDA bf16 | 19.40 | 0.02, 4 s design | 15.6 | 20.4 + 0.02 per second |
+| AuK Flash CUDA bf16 | 19.86 | 0.32, 12 s design | 16.2 | 20.5 + 0.02 per second |
+| Base AuK CUDA bf16 | 19.83 | 0.18, 4 s design | 16.2 | 20.4 + 0.02 per second |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
 
@@ -1142,7 +1142,8 @@ reclaims use a lower bound: the memory a resident model certainly holds. The YuE
 the pre-transcription idle, 11.8 GiB on bf16 and 7.2 on nvfp4; the budget stays the upper
 figure. The Qwen rewriter has a 22.5 GiB load-included budget and a 21.1 GiB credit. A credit is
 the low end of a measured idle, not the budget. The AuK credit is 15.3 GiB, the low end of
-the 15.3 to 15.6 GiB studio idle, while its 15.6 GiB budget stays. A discrete card has no
+the 15.3 to 16.15 GiB studio idle, while its 16.2 GiB budget stays above the idle measured
+with cuBLAS 12.9. A discrete card has no
 AuK credit, because the 30.3 and 29.4 GiB figures are the Spark's f32 idle on shared memory.
 H3-Image's credit is 60.4 GiB, its idle after the layer drop; its 65.0 GiB budget stays above
 it. A declared footprint is not by itself a guaranteed amount of reclaimable memory.
@@ -1499,6 +1500,46 @@ the cast.
 
 The cold difference is noise. AuK Base shares the child and the cast; production offers Flash
 only, and Base stays hidden unless the studio starts with `--all-backends`.
+
+#### cuBLAS 12.9, 2026-12-06
+
+The aarch64 torch 2.7.1+cu128 wheel bundles cuBLAS 12.8.3 in `torch/lib`. On compute capability
+12.1 that copy ran every AuK bf16 GEMM, the DiT's and the thinker's, as
+`magma_sgemmEx_kernel<float, bf16, bf16>`, a SIMT kernel: 37.6% of the kernel time of a 12 s
+Flash design, read from an Nsight Systems trace with aten NVTX ranges. torch's own profiler
+records no kernel in this environment: its CUPTI reports `CUPTI_ERROR_INVALID_DEVICE`. cuBLAS
+12.9.1.4 from the `nvidia-cublas-cu12` wheel picks
+`cutlass_80_tensorop_bf16_s16816gemm` for the same calls, as torch 2.8+cu129 does. AuK pins
+torch below 2.8, so the child loads that cuBLAS before torch and keeps torch 2.7.1.
+
+| bf16 GEMM, M × N × K | cuBLAS 12.8.3 | cuBLAS 12.9.1 |
+| --- | ---: | ---: |
+| DiT 652 × 6144 × 1536 | 1,097 µs, 11.2 TFLOP/s | 158 µs, 78.1 TFLOP/s |
+| DiT 652 × 1536 × 3072 | 591 µs | 103 µs |
+| DiT 652 × 4608 × 1536 | 756 µs | 133 µs |
+| thinker 52 × 2048 × 11008 | 2,479 µs | 300 µs |
+| thinker 52 × 151936 × 2048 | 6,184 µs | 3,536 µs |
+
+Through the studio on port 18766, seed 7, the same requests from `main` and from the change.
+Each tree repeated its own bytes. MemAvailable drops are from a baseline with every model
+released.
+
+| Request | Before (s) | After (s) | Peak drop before / after (GiB) | Idle after (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Flash design 4 s, cold | 16.35 | 15.59 | 19.67 / 19.86 | 15.44 / 15.83 |
+| Flash design 12 s, warm | 4.74 | 3.19 | 15.82 / 16.18 | 15.77 / 16.15 |
+| Flash design 7 s, warm | 3.92 | 2.45 | | |
+| Flash design 22 s, warm | 6.95 | 5.19 | | |
+| Flash clone, 5.9 s reference, warm | 1.72 | 1.05 | 15.78 / 16.15 | 15.75 / 16.13 |
+| Base design 4 s, cold | 41.7 | 30.5 | 19.57 / 19.83 | 15.11 / 15.82 |
+| Base design 4 s, warm | 28.8 | 17.34 | 15.13 / 15.94 | 15.07 / 15.76 |
+
+The peak stays under the 20.5 GiB estimate. The idle grew by 0.4 to 0.7 GiB, past the 15.6 GiB
+budget, so both budgets are 16.2 GiB; the 15.3 GiB credit stays below the hold. The audio
+changes with the kernel. Against the old output: a clone correlates 0.999 (SNR 25.8 dB, log-mel
+distance 0.16 dB), a Base design 0.993 (18.7 dB, 0.31 dB), a 7 s Flash design 0.985 (15.3 dB,
+0.63 dB) and a 22 s Flash design 0.840 (4.9 dB, 2.46 dB) at the same level: the four-step model
+renders the long take differently, as H3-Image's six steps do after a kernel change.
 
 #### The load no longer upcasts the thinker, 2026-12-05
 
