@@ -57,9 +57,12 @@ QWEN_TURBO_MAX_REFERENCES = 10
 #   edit 512, 6 references        28.15, 28.75, 28.98
 #   edit 768, 1 reference         33.65, 34.02, 33.63
 #
+# The references were 1024 x 1024. The engine resizes each one to the output area before the
+# text encoder and the VAE read it, so a larger input changes only the decode on the CPU.
 # Edit 1024 with one reference read 44.57 with 3.96 GiB left and memory compressed, so it reads
-# low; 1024 with three references read 49.05 with 2.80 GiB left, and the grid stopped there. Larger edits, a mask, or more than six
-# images keep the line above, which was fitted before the change and stays above every row.
+# low; 1024 with three references read 49.05 with 2.80 GiB left, and the grid stopped there.
+# Larger edits, a mask, or more than six images keep the line above, which was fitted before
+# the change and stays above every row.
 # Each figure below sits just above its highest clean row, before the margin.
 QWEN_TURBO_EDIT_MARGIN_AFTER_ENCODER_GIB = 1.5
 QWEN_TURBO_EDIT_512_BASE_GIB = 27.2

@@ -205,8 +205,8 @@ class Qwen21Edit:
     def _with_encoder(self, model):
         """Put the text encoder back after MemorySaver dropped it at the last loop.
 
-        The edit input cache answers a repeated prompt and reference without it, but a
-        new one needs it. The restore is lazy: weights the run does not read stay on disk.
+        Every run that finds it dropped restores it. A repeated prompt and reference hit the
+        edit input cache and never read it; the restore is lazy, so those weights stay on disk.
         """
         if self._restore_encoder is not None and model.text_encoder is None:
             self._restore_encoder(model)
