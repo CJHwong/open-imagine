@@ -127,6 +127,19 @@ def build_model(
     return model
 
 
+def drop_encoder_before_loop(model) -> None:
+    """Register mflux's MemorySaver, which drops the text encoder before the denoising loop.
+
+    The encoder and its vision tower are dead weight once the prompt and references are
+    encoded, and without this they stay through the loop and the decode. Measured on the
+    office M5 Pro, Turbo bf16, a 512 edit with one reference: peak MLX active 31.92 GB
+    without, 17.19 GB with, the same image bytes and the same 11.6 s.
+    """
+    from mflux.callbacks.instances.memory_saver import MemorySaver
+
+    model.callbacks.register(MemorySaver(model=model, keep_transformer=True, cache_limit_bytes=None, num_seeds=1))
+
+
 class Qwen21Edit:
     def __init__(
         self,
@@ -137,8 +150,10 @@ class Qwen21Edit:
         prepare_model: Callable | None = None,
         lora_files: LoraFiles | None = None,
         scheduler: str | None = None,
+        restore_encoder: Callable | None = None,
     ):
         self._quantize = quantize
+        self._restore_encoder = restore_encoder
         self._scheduler = scheduler
         self._build = build
         self._lora_path = lora_path
@@ -164,6 +179,8 @@ class Qwen21Edit:
             with self._lora_files.hidden():  # an engine error may name a LoRA file
                 self._model = self._build(self._quantize, self._hook, self._lora_path, **extra)
             self._built_with = wanted
+            if self._restore_encoder is not None:
+                drop_encoder_before_loop(self._model)
             if self._prepare_model is not None:
                 self._prepare_model(self._model)
         return self._model
@@ -180,10 +197,20 @@ class Qwen21Edit:
             kwargs = edit_kwargs(job, paths)
             if self._scheduler is not None:
                 kwargs["scheduler"] = self._scheduler
-            model = self._loaded(self._lora_files.paths(job.loras))
+            model = self._with_encoder(self._loaded(self._lora_files.paths(job.loras)))
             on_step(0, steps)
             image = self._render(model, kwargs, on_step, should_stop, steps)
         return ImageResult(png=to_png(image), width=image.width, height=image.height, seed=job.seed, steps=steps)
+
+    def _with_encoder(self, model):
+        """Put the text encoder back after MemorySaver dropped it at the last loop.
+
+        The edit input cache answers a repeated prompt and reference without it, but a
+        new one needs it. The restore is lazy: weights the run does not read stay on disk.
+        """
+        if self._restore_encoder is not None and model.text_encoder is None:
+            self._restore_encoder(model)
+        return model
 
     def _render(self, model, kwargs: dict, on_step, should_stop, steps: int):
         """One pass through the engine, with the buffers handed back either way."""
