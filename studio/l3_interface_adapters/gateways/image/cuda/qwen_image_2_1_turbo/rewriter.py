@@ -16,6 +16,7 @@ from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewrite
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter import cache_line
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
     qwen21_rewrite_models,
+    rewrite_seed,
 )
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_text import (
     MAX_TOKENS,
@@ -44,9 +45,10 @@ def rewrite_models(config: ModelConfigurationGateway, backend_id: str) -> dict |
 class Qwen21CudaRewriter(PromptRewriterGateway):
     """The resident child, asked for one mode at a time."""
 
-    def __init__(self, child: StdioChild, models: Mapping[str, str]):
+    def __init__(self, child: StdioChild, models: Mapping[str, str], seed: int | None = None):
         self._child = child
         self._models = dict(models)
+        self._seed = seed
 
     def modes(self) -> tuple[str, ...]:
         return tuple(self._models)
@@ -73,6 +75,9 @@ class Qwen21CudaRewriter(PromptRewriterGateway):
             # Off: the thinking block cost 25 seconds and the rewrite is one sentence.
             "enable_thinking": False,
         }
+        # Only a configured seed is sent, so an unseeded rewrite sends what it always sent.
+        if self._seed is not None:
+            payload["seed"] = self._seed
         # The child loads the card before it answers, and the caller cannot see that
         # from here. Saying it now is the same contract the MLX adapter keeps.
         on_writing()
@@ -103,7 +108,7 @@ def build_rewriter(config: ModelConfigurationGateway, backend_id: str, **_):
     from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.construction import rewriter_command
 
     command = rewriter_command(models, rewrite_precision(config, backend_id))
-    return Qwen21CudaRewriter(StdioChild(command), models)
+    return Qwen21CudaRewriter(StdioChild(command), models, rewrite_seed(config, backend_id))
 
 
 def rewriter_cache(config: ModelConfigurationGateway, backend_id: str) -> str:

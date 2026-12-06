@@ -34,6 +34,7 @@ cannot initialize".
 
 import argparse
 import base64
+import contextlib
 import io
 import json
 import sys
@@ -118,6 +119,12 @@ def load(model: str, quantize: str = "bf16"):
     move_by_way_of_memory(weights, "cuda")
     if quantize == "fp8":
         to_fp8(weights)
+        # The quantize replaces each bf16 linear, and torch keeps the freed blocks for reuse.
+        # On the DGX Spark on 2026-12-07 a loaded fp8 card reserved 18.8 GiB against 11.1 in
+        # use, and still 18.8 while it wrote; emptied here, 12.3 while it wrote, and the same
+        # seeded rewrites wrote the same text at the same speed. Nothing else in this child
+        # needs those blocks back.
+        torch.cuda.empty_cache()
     torch.cuda.synchronize()
     say(f"loaded {model} as {quantize} in {time.time() - started:.1f}s")
     return processor, weights
@@ -170,6 +177,26 @@ parsed. A thinking turn opens with its thinking block instead, so it is left alo
 """
 
 
+@contextlib.contextmanager
+def sampling_seed(seed: int | None):
+    """Seed the draws of one job, then put the child's random state back.
+
+    transformers 5.24.1 samples with `torch.multinomial` and no generator, so a draw reads the
+    global random state of the device. This child stays resident between rewrites, so a
+    seed set and left behind would make every later unseeded rewrite follow from it. Only
+    the device the child samples on is seeded, and the fork restores that device's state
+    when the job ends, and when it raises. A job with no seed leaves the state alone.
+    """
+    import torch
+
+    if seed is None:
+        yield
+        return
+    with torch.random.fork_rng(devices=[torch.cuda.current_device()]):
+        torch.cuda.manual_seed(seed)
+        yield
+
+
 def generate(state: dict, job: dict) -> dict:
     import torch
 
@@ -190,7 +217,7 @@ def generate(state: dict, job: dict) -> dict:
     )
     text += opening
     inputs = processor(text=[text], images=images or None, return_tensors="pt").to("cuda")
-    with torch.inference_mode():
+    with torch.inference_mode(), sampling_seed(job.get("seed")):
         written = model.generate(
             **inputs,
             eos_token_id=stop_tokens(processor, model),

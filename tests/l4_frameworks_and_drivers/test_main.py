@@ -149,10 +149,13 @@ def test_the_rewriter_is_quantized_as_its_backend_section_says(tmp_path: Path, m
     head = 'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
 
     build_rewriters(settings(tmp_path, head + models + "rewrite_quantize = 8\n"))
-    assert factory.call_args == (({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"},), {"quantize": 8})
+    assert factory.call_args == (({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"},), {"quantize": 8, "seed": None})
 
     build_rewriters(settings(tmp_path, head + models))
-    assert factory.call_args.kwargs == {"quantize": 0}  # a section without the key keeps bf16
+    assert factory.call_args.kwargs == {"quantize": 0, "seed": None}  # a section without the key keeps bf16
+
+    build_rewriters(settings(tmp_path, head + models + "rewrite_seed = 7\n"))
+    assert factory.call_args.kwargs == {"quantize": 0, "seed": 7}  # a benchmark's seed, read from the file
 
 
 @pytest.mark.parametrize("value", ["7", "16", '"8"', "true", "false", "-4"])

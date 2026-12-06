@@ -890,7 +890,7 @@ on this integrated device. They are used unchanged on a discrete card, so discre
 execution is unverified. AuK is the only provider that reads `is_integrated`; on Spark it
 declares 16.2 GiB idle and a 15.3 GiB credit. A budget is not a credit. A build that was
 not measured grants no credit, and another checkpoint grants no budget and no peak estimate
-either. The Qwen rewriter's 22.5 GiB budget and 21.1 GiB credit apply only to the two default cards
+either. The Qwen rewriter's 20.7 GiB budget and 14.1 GiB credit apply only to the two default cards
 at fp8.
 
 Source: branch `gb10-compute`, the commits that add the CUDA probes and this section.
@@ -1319,7 +1319,7 @@ took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this m
 The footprint is the boundary budget, the most a model can hold. Admission credits and
 reclaims use a lower bound: the memory a resident model certainly holds. The YuE2 credit is
 the pre-transcription idle, 11.8 GiB on bf16 and 7.2 on nvfp4; the budget stays the upper
-figure. The Qwen rewriter has a 22.5 GiB load-included budget and a 21.1 GiB credit. A credit is
+figure. The Qwen rewriter at fp8, with its default cards, has a 20.7 GiB load-included budget and a 14.1 GiB credit. A credit is
 the low end of a measured idle, not the budget. The AuK credit is 15.3 GiB, the low end of
 the 15.3 to 16.15 GiB studio idle, while its 16.2 GiB budget stays above the idle measured
 with cuBLAS 12.9. A discrete card has no
@@ -1831,6 +1831,46 @@ Both outputs are finite, non-silent stereo audio. This does not establish percep
 The request driver could not find `ffprobe` after it saved the audio. A separate decoder check verified the files and source hashes.
 The driver did not retain the full request time or its host memory samples. The table uses the saved decoder trials only.
 
+### Qwen prompt rewriter, seeded, 2026-12-07
+
+Each row is a rewrite with `rewrite_seed` set, so a repeat writes the same tokens and two
+configurations can be compared on the same answers. The Mac rows ran through the studio's own
+rewriter adapter, the Spark rows through the rewriter child's own load and generate. Three
+generate requests and two edit requests, seeds 1 to 3, each twice; the edit carries one 1024 x
+1024 picture. Every repeat matched its first run in text and token count, on both machines, and
+every answer parsed as JSON. Time to first token includes the prefill; the system prompt is
+about 2,450 of the prompt tokens in both modes.
+
+| Machine, card | Mode | Load (s) | Prompt tokens | First token (s) | Tokens out | Decode (tokens/s) | Total (s) | Memory (GiB), engine's own count |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M5 Pro, converted 4-bit | generate | 0.86 | 2,462 | 1.44 to 1.66 | 331 to 881 | 52.8 | 7.6 to 18.3 | MLX peak 7.15, active after 5.55 |
+| M5 Pro, converted 4-bit | edit | 0.90 | 5,504 | 4.00 to 4.73 | 164 to 290 | 52.2 | 7.2 to 10.2 | MLX peak 7.22, active after 5.55 |
+| Spark, fp8 | generate | 7.06 | 2,468 | 1.43 to 1.93 | 307 to 580 | 15.9 | 20.7 to 37.9 | torch peak allocated 11.77 |
+| Spark, fp8 | edit | 4.96 | 5,510 | 3.62 to 4.26 | 126 to 274 | 15.6 | 11.6 to 21.2 | torch peak allocated 12.58 |
+| Spark, bf16, seed 1 | generate | 3.97 | 2,468 | 1.13 to 1.67 | 315 to 709 | 10.5 | 31.6 to 68.7 | torch peak allocated 18.22 |
+
+Releasing the Mac card returns MLX's active memory to 0.0 GiB. The total follows the tokens
+out: on the Mac, the cat request wrote 331 tokens at seed 1 and 385 at seed 2. Compare decode
+rates, not totals, across configurations. The same seed wrote other text on each machine:
+1,733 characters on the Mac and 1,469 on the Spark for the cat request at seed 7. The bf16
+row ran seed 1 only, once per request.
+
+- The Spark child's torch reserved 18.8 GiB against 11.1 in use once an fp8 card loaded: the
+  quantize left the bf16 blocks in torch's cache. The child now empties it after an fp8 load.
+  The same seeded rewrites then wrote the same text at the same speed, and torch reserves
+  12.3 GiB while the generate card writes and 13.6 for the edit, from 18.8 and 19.5. The
+  rewriter's budget and credit were then refit from free memory on the studio path, a fresh
+  studio per press: see [Memory estimates for admission](#memory-estimates-for-admission).
+- Keeping the Mac card loaded saves at most its 0.9 s load and holds 5.55 GiB, and the
+  shipped `immediate` policy frees it before the next model anyway, so the Mac declares no
+  rewriter footprint.
+- A prefix cache for the system prompt would save most of the generate prefill, 1.4 to 1.7 s
+  on the Mac. A
+  rewrite followed by a generate frees the rewriter under `immediate`, so the cache would
+  rarely survive to the next rewrite. Not built.
+- bf16 on the Spark reaches the first token sooner but decodes at 10.5 tokens/s against 15.9,
+  so fp8 stays the setting.
+
 ## GB10 lifecycle, 2026-12-04
 
 Every CUDA backend was read at c3f16975 and measured on the DGX Spark through a studio of its own
@@ -1845,7 +1885,7 @@ measured but not shipped. "Still open" means no run covers the question.
 | Backend | Finding | Evidence | Status |
 | --- | --- | --- | --- |
 | YuE2 | Upstream `decode()` moves the generator to the CPU every song. GB10 shares one memory between CPU and GPU, so the move frees nothing: 629 copies, 7.26 GB, 46 s of a warm song. `keep_generator()` skips the move, and every song workflow uses it. | Warm 108.5 and 114.0 s against 62.0 and 61.9 s; samples identical | Shipped in #165 |
-| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 22.4 after an Edit rewrite. The boundary keeps it with a 22.5 GiB load-included budget; admission counts a 21.1 GiB credit, and a run whose peak does not fit frees it and rechecks. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom | Fixed |
+| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 22.4 after an Edit rewrite, until the child freed the blocks its fp8 quantize left cached (2026-12-07): then 14.1 to 14.2 and 15.6 to 16.0, with a press drop of 19.7 to 20.6. The boundary keeps it with a 20.7 GiB load-included budget; admission counts a 14.1 GiB credit, and a run whose peak does not fit frees it and rechecks. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom. Refit 2026-12-07: studio path, a fresh studio per press, two presses per card and one more with the memory check on | Fixed |
 | Image cancel | A CUDA image cancel kills the child. The residency kept the entry, so the next run was credited 34 or 65 GiB it did not hold. The use case now releases the active model when the backend's cancel stops its worker. | Real cancel on a copied tree | Fixed |
 | Qwen compile cache | torch puts the inductor cache in `/tmp` (149 MB on this machine), so a reboot drops it. A fresh server with the cache took 25.59 s against 29.51 s with an empty cache, and the pixels matched. The Qwen image and LTX children now keep it under `~/.cache/open-imagine/torchinductor` unless the caller chose a path. | One pair; the LTX run created 71 MB there | Fixed |
 | LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reached CUDA through the memory-mapped file slow path on every edit. The child now reads the file into ordinary memory and passes the state dict to diffusers. | Studio path, seed 7: Restore fell from 94.34 to 87.11 s warm and Day-to-night from 54.79 to 53.54 s, with byte-identical MP4s. All eight adapters ran, and a Generate after them returned the same pixels. | Fixed |

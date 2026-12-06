@@ -29,7 +29,7 @@ from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 QUANTIZERS = {"nvfp4", "bf16"}
 
-# The cards the rewriter's 22.5 GiB budget and 21.1 GiB credit were measured with. A section
+# The cards the rewriter's 20.7 GiB budget and 14.1 GiB credit were measured with. A section
 # can name other cards, and a converted local card replaces the repo id; neither has a
 # measurement, so neither gets a slot figure.
 MEASURED_REWRITE_MODELS = {
@@ -40,11 +40,16 @@ MEASURED_REWRITE_MODELS = {
 # A studio idle with the model loaded had 34.0 GiB less free memory than before its first
 # request, on the DGX Spark on 2026-11-28. The model runs at bf16.
 RESIDENT_GIB = 34.0
-# A Rewrite press with either card, in fp8, lowered free memory by 21.9 GiB at most, its load
-# included, on the DGX Spark on 2026-12-04. The Edit card later idled at 22.4 GiB, so the
-# budget is 22.5. The idle after a Generate rewrite was 21.1; that is the guaranteed credit.
-REWRITER_RESIDENT_GIB = 22.5
-REWRITER_CREDIT_GIB = 21.1
+# A Rewrite press with either card, in fp8, lowered free memory by 20.6 GiB at most, its load
+# included, on the DGX Spark on 2026-12-07: a fresh studio per press, two of each card, 19.7 to
+# 20.6, and one more with the memory check on. The load holds the bf16 card, 17.5 GiB in use,
+# before it quantizes, so the load sets the budget: 20.6 and the same 0.1 margin as before,
+# 20.7. On 2026-12-04 the press peaked later, at 21.9, while the card wrote beside the 18.8 GiB
+# the quantize left in torch's cache. The child now frees that cache after an fp8 load, so the
+# card writes in 12.3, the Generate card idles at 14.1 to 14.2 GiB and the Edit card at 15.6 to
+# 16.0, against 21.1 and 22.4 before. 14.1 is the guaranteed credit.
+REWRITER_RESIDENT_GIB = 20.7
+REWRITER_CREDIT_GIB = 14.1
 
 
 def rewriter_command(models: dict, quantize: str = "bf16") -> list[str]:
