@@ -49,27 +49,42 @@ EDIT_SIZE = ParamSpec(
 # The engine takes 16. Do not advertise more than the measurement reached.
 MAX_REFERENCES = 4
 
-# DGX Spark, Studio API, resident child, six steps. One request per case. Reference edits use
-# one 512 x 512 image; the four-reference run repeats that image. Times include polling. fp8
-# was measured on 2026-11-19 with fp8 matrix multiplies (W8A8), NVFP4 on 2026-11-16. Each
-# estimate fits a cost, a growth with area and a fixed cost through the three areas.
-#                         1024 x 576  1024 x 1024  2048 x 2048  4 refs at 1024
-# FP8 generate               4.03 s        6.55 s       30.35 s       --
-# FP8 edit                  18.51 s       20.73 s       57.59 s     94.48 s
-# NVFP4 generate            19.36 s       21.15 s       34.30 s       --
-# NVFP4 edit                29.51 s       31.26 s       44.29 s     64.79 s
-# Reference size also affects encoding time; these estimates are only a starting point.
-# The fp8 edit was refit on 2026-11-19 as an average over twelve runs, adding: 2048 out with one
-# reference at 1024, 1536 and 2048 took 55.5, 68.8 and 88.5 s, four at 2048 349.2 s; 1024 out
-# with one at 2048 59.5 s and two at 2048 114.3 s. The engine reads each reference with its short
-# edge between 1024 and 2048, and that cost follows the reference, not the output, so a large
-# reference with a small output reads up to 58% low. The common cases read within about 25%.
-FP8_GENERATE_ESTIMATE = Estimate(0.756, 1.284, 1.73, overhead_per_image=True)
-FP8_EDIT_ESTIMATE = Estimate(2.067, 0.969, 12.133, overhead_per_image=True, per_reference=2.032)
+# The engine resizes each reference's short edge into 1024 to 2048 and attends to every one of
+# its pixels, so a step costs by the output's pixels plus the references'. Each reference also
+# pays a fixed encode. Measured on the DGX Spark on 2026-12-07 through the Studio API, resident
+# child, six steps, warm (a first run after a load adds 41 to 45 s on fp8, 57 to 61 s on the
+# mixed build). Each figure is the mean of two runs where two ran. "held" rows were named before
+# the fit and kept out of it.
+#                                   fp8 s  fit     mixed s  fit
+# generate 1024 x 576                 2.69   2.70     3.90   3.92
+# generate 1024 x 1024                4.50   4.27     6.12   6.34
+# generate 1152 x 864                 4.02   4.07     6.25   6.06
+# generate 864 x 1536 (held)          5.21   5.36     7.85   7.75
+# generate 1536 x 864 (held)          5.30   5.36     7.70   7.75
+# generate 2048 x 2048               21.20  20.40    21.97  21.14
+# generate 2560 x 1440               16.68  17.34    18.15  18.87
+# edit 1024, one ref at 1024         15.42  17.8     18.36  18.1
+# edit 1024, two at 1024 (held)      36.47  32.7     31.13  32.3
+# edit 1024, four at 1024            77.23  65.4     60.51  61.8
+# edit 1024, one at 2048             51.27  45.0     40.34  38.5
+# edit 1024 x 576, one at 2048       44.62  40.5     36.65  35.4
+# edit match 1536 x 864 (held)       33.32  26.3     28.83  24.8
+# edit 2048, one at 2048             76.36  79.1     58.43  61.6
+# edit 2048, four at 2048           249.50 278.5    202.85 191.1
+# NVFP4 keeps its 2026-11-16 fit through one 512 reference; no run measured it since.
+FP8_GENERATE_ESTIMATE = Estimate(0.451, 1.360, 1.38, overhead_per_image=True)
+FP8_EDIT_ESTIMATE = Estimate(
+    0.668, 1.360, 0.0, overhead_per_image=True, reference_short_edge=(1024, 2048), per_reference_seconds=6.80
+)
+MIXED_GENERATE_ESTIMATE = Estimate(0.957, 0.898, 0.35, overhead_per_image=True)
+MIXED_EDIT_ESTIMATE = Estimate(
+    0.715, 1.190, 0.0, overhead_per_image=True, reference_short_edge=(1024, 2048), per_reference_seconds=7.75
+)
 NVFP4_GENERATE_ESTIMATE = Estimate(0.693, 1.0, 16.86, overhead_per_image=True)
 NVFP4_EDIT_ESTIMATE = Estimate(0.686, 1.0, 27.02, overhead_per_image=True, per_reference=2.584)
 ESTIMATES = {
     "fp8": (FP8_GENERATE_ESTIMATE, FP8_EDIT_ESTIMATE),
+    "fp8-encoder": (MIXED_GENERATE_ESTIMATE, MIXED_EDIT_ESTIMATE),
     "nvfp4": (NVFP4_GENERATE_ESTIMATE, NVFP4_EDIT_ESTIMATE),
 }
 

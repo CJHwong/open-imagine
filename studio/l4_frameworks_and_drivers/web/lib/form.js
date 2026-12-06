@@ -614,6 +614,27 @@ function targetPixels() {
   return current ? current.width * current.height : 1024 * 1024;
 }
 
+// The reference pixels one image attends to, for an engine that resizes each reference's
+// short edge into the estimate's `reference_short_edge`. A batch of one result each carries
+// one picture a run, so it takes the mean. A picture that did not load yet adds nothing.
+function referencePixels(model) {
+  if (!model || !model.reference_short_edge) return 0;
+  const low = model.reference_short_edge[0];
+  const high = model.reference_short_edge[1];
+  const total = page.references().filter((entry) => entry.width && entry.height).reduce((sum, entry) => {
+    const short = Math.min(entry.width, entry.height);
+    const scale = Math.min(Math.max(short, low), high) / short;
+    return sum + entry.width * entry.height * scale * scale;
+  }, 0);
+  return chosenEach() && page.references().length ? total / page.references().length : total;
+}
+
+// The pixels the step cost reads: the output's, and the references' for an engine that
+// attends to them.
+function costPixels() {
+  return targetPixels() + referencePixels(estimateModel());
+}
+
 // Seconds per step for the form as it stands, from what this device has
 // shown so far or else from the backend's constants.
 function stepSeconds(estimate) {
@@ -625,7 +646,7 @@ function stepSeconds(estimate) {
   const learned = page.learnedCost[costKey()];
   const cost = learned === undefined
     ? costModel.step_cost * passes * referenceFactor(costModel) : learned;
-  return cost * Math.pow(targetPixels() / 1e6, costModel.exponent);
+  return cost * Math.pow((targetPixels() + referencePixels(costModel)) / 1e6, costModel.exponent);
 }
 
 function estimate() {
@@ -639,7 +660,9 @@ function estimate() {
   const measuredSteps = costModel.strength_scales_steps && page.references().length
     ? stepsToRun() : steps;
   const perStep = stepSeconds(costModel);
-  const overhead = costModel.overhead_per_image ? count * costModel.overhead : costModel.overhead;
+  // Each image pays the fixed cost of every reference it carries, such as its encode.
+  const encode = count * (costModel.per_reference_seconds || 0) * engineReferences();
+  const overhead = (costModel.overhead_per_image ? count * costModel.overhead : costModel.overhead) + encode;
   const time = t('form.estimate.about', {time: spell(count * measuredSteps * perStep + overhead)});
   return images ? t('form.estimate.both', {images: images, time: time}) : time;
 }
@@ -1568,7 +1591,7 @@ const handle = {
   followsReference: followsReference,
   editResolution: editResolution,
   targetRatio: targetRatio,
-  targetPixels: targetPixels,
+  costPixels: costPixels,
   costKey: costKey,
   estimateModel: estimateModel,
   stepSeconds: stepSeconds,

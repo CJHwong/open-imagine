@@ -115,7 +115,11 @@ class Estimate:
     of the step cost each reference adds for each unit of its aspect ratio past
     1:1, for an engine that reads a long reference at more pixels than a square
     one. `strength_scales_steps` says a starting image shortens the schedule
-    according to the selected strength. `fixed_parts` names the pieces of `overhead`, such
+    according to the selected strength. `reference_short_edge` is the (low, high) range an
+    engine resizes each reference's short edge into, for an engine that attends to every
+    reference pixel: the step cost then reads the output's pixels plus each reference's pixels
+    at that size. `per_reference_seconds` is the fixed cost of each reference an image carries,
+    such as its encode, paid once for each image. `fixed_parts` names the pieces of `overhead`, such
     as the text encode and the decode, in seconds that add up to it. A plan reports them
     as stages; an empty tuple reports one "fixed" stage.
     """
@@ -130,9 +134,18 @@ class Estimate:
     strength_scales_steps: bool = False
     per_reference_ratio: float = 0.0
     fixed_parts: tuple[Stage, ...] = ()
+    reference_short_edge: tuple[int, int] | None = None
+    per_reference_seconds: float = 0.0
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.overhead, "The overhead")
+        if self.reference_short_edge is not None:
+            low, high = self.reference_short_edge
+            if not 0 < low <= high:
+                raise ValueError(f"reference_short_edge needs 0 < low <= high, not {self.reference_short_edge}")
+        if self.per_reference_seconds and self.fixed_parts:
+            # The parts split the overhead alone, so a reference cost would land in one of them.
+            raise ValueError("per_reference_seconds cannot be split into fixed_parts")
 
 
 @dataclass(frozen=True)

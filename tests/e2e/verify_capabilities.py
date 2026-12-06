@@ -13,6 +13,7 @@ import io
 import re
 import sys
 import threading
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 
 from PIL import Image
@@ -513,6 +514,36 @@ def main():
             "Match estimate uses the first reference area",
             seconds(page.inner_text("#go-sub")) == 10,
             page.inner_text("#go-sub"),
+        )
+        # An engine that attends to every reference pixel: each reference joins the output at its
+        # short edge bounded into 1000 to 2000, and pays 2 s. The page and the plan must agree.
+        page.evaluate("""() => {
+          const model = STUDIO.modes.find(mode => mode.id === 'edit').estimate;
+          Object.assign(model, {reference_short_edge: [1000, 2000], per_reference_seconds: 2});
+          document.getElementById('steps').dispatchEvent(new Event('input', {bubbles: true}));
+        }""")
+        attending = replace(
+            mode,
+            estimate=replace(
+                mode.estimate,
+                step_cost=1,
+                exponent=1,
+                overhead=0,
+                per_reference=0,
+                per_reference_ratio=0,
+                fixed_parts=(),
+                reference_short_edge=(1000, 2000),
+                per_reference_seconds=2,
+            ),
+        )
+        expected = estimate_image(
+            attending, attending.parse_options({"size": "match", "steps": "6"}), ((1600, 900), (512, 512)), 1
+        )
+        shown = seconds(page.inner_text("#go-sub"))
+        check(
+            "reference pixels and encodes: browser and plan estimates agree",
+            expected.total_seconds is not None and abs(shown - expected.total_seconds) <= 1,
+            f"{shown}s and {expected.total_seconds}s",
         )
         # One host runs one build of a model, so a second H3-Image entry no longer exists.
         # Switch away and back to prove the form resets on a model change.
