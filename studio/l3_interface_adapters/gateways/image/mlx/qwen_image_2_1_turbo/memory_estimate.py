@@ -10,6 +10,9 @@ has a middle stair: see the constants below. Edit is linear in output megapixels
 edit did not finish: Metal ran out of memory at a 52.48 GiB drop, so every edit
 above 1.2 MP takes a 56 GiB floor. Input size does not move the peak: a 512 and a
 4032 by 3024 reference measured 51 and 52 GiB.
+
+The edit has dropped its text encoder before the loop since 2026-12-06, so a 512 or 768
+edit takes the lower tiers measured after that; see the constants below.
 """
 
 from collections.abc import Mapping
@@ -45,13 +48,14 @@ QWEN_TURBO_EDIT_LARGE_FLOOR_GIB = 56.0
 QWEN_TURBO_MAX_REFERENCES = 10
 
 # bf16 edit since the edit drops its text encoder before the loop, measured at the headroom drop
-# on a fresh studio, 2026-12-06, two runs per case. Clean rows, headroom above 7 GiB:
+# on a fresh studio, 2026-12-06, two runs per case and a third with the check on. Clean rows,
+# headroom above 7 GiB:
 #
 #   case                          drop GiB
-#   edit 512, 1 reference         25.79, 27.12
-#   edit 512, 3 references        27.50, 27.07
-#   edit 512, 6 references        28.15, 28.75
-#   edit 768, 1 reference         33.65, 34.02
+#   edit 512, 1 reference         25.79, 27.12, 26.34
+#   edit 512, 3 references        27.50, 27.07, 26.94
+#   edit 512, 6 references        28.15, 28.75, 28.98
+#   edit 768, 1 reference         33.65, 34.02, 33.63
 #
 # Edit 1024 with one reference read 44.57 with 3.96 GiB left and memory compressed, so it reads
 # low; 1024 with three references read 49.05 with 2.80 GiB left, and the grid stopped there. Larger edits, a mask, or more than six
@@ -59,7 +63,7 @@ QWEN_TURBO_MAX_REFERENCES = 10
 # Each figure below sits just above its highest clean row, before the margin.
 QWEN_TURBO_EDIT_MARGIN_AFTER_ENCODER_GIB = 1.5
 QWEN_TURBO_EDIT_512_BASE_GIB = 27.2
-QWEN_TURBO_EDIT_512_PER_EXTRA_REFERENCE_GIB = 0.32
+QWEN_TURBO_EDIT_512_PER_EXTRA_REFERENCE_GIB = 0.36
 QWEN_TURBO_EDIT_512_MAX_REFERENCES = 6
 QWEN_TURBO_EDIT_768_ONE_REFERENCE_GIB = 34.1
 

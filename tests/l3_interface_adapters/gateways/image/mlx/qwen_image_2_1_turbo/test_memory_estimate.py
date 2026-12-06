@@ -239,7 +239,7 @@ def test_an_edit_that_needs_an_unreadable_reference_is_refused():
     (
         ({"resolution": "512", "references": [reference()]}, 27.12),
         ({"resolution": "512", "references": [reference()] * 3}, 27.50),
-        ({"resolution": "512", "references": [reference()] * 6}, 28.75),
+        ({"resolution": "512", "references": [reference()] * 6}, 28.98),
         ({"resolution": "768", "references": [reference()]}, 34.02),
     ),
 )

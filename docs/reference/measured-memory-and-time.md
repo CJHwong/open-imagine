@@ -284,6 +284,34 @@ The 512 step rises to 31.2 GiB, so it stays more than 1.5 GiB above its 29.63 ro
 A LoRA or another quantization still has no estimate. At 512 the 8-bit images matched bf16 by eye: PSNR 44.75 dB for generate and 42.57 dB
 for an edit.
 
+##### Qwen Turbo edit without its text encoder, 2026-12-06
+
+The edit used to keep its Qwen3-VL text encoder, about 15 GB, through the loop and the decode. It
+now drops it before the loop, as the generate does, and loads it again for a new instruction or
+reference. A 512 edit with one reference, in process: peak MLX memory 31.92 GB before, 17.19 GB
+after, the same image bytes, 11.6 s both. Through the studio, check off, the same four edits on
+main and on the change gave the same image bytes and the same times (12.2 s cold, 7.1 to 8.2 s
+warm); a new instruction or reference costs no measurable time to load the encoder again.
+
+bf16, office M5 Pro, 64 GiB, a fresh studio per case. Two runs with the check off, then one with
+it on:
+
+| Request | Drop (GiB) | Lowest headroom (GiB) | Time (s) | Estimate (GiB) |
+| --- | --- | --- | --- | --- |
+| edit 512, 1 reference | 25.79, 27.12, 26.34 | 22.8 | 12.3 | 28.7 (was 51.51) |
+| edit 512, 3 references | 27.50, 27.07, 26.94 | 21.3 | 14.4 | 29.42 (was 55.35) |
+| edit 512, 6 references | 28.15, 28.75, 28.98 | 19.4 | 19.8 | 30.5 (was 61.11) |
+| edit 768, 1 reference | 33.65, 34.02, 33.63 | 14.6 | 22.4 | 35.6 (was 51.72) |
+| edit 1024, 1 reference | 44.57 | 3.96 | 40.6 | 52.02, unchanged |
+| edit 1024, 3 references | 49.05 | 2.80 | 61.0 | 55.86, unchanged |
+
+With the check on, the four smaller edits were admitted and the 1024 edit was refused before it
+loaded. A 512 edit now needs 28.7 + 8 GiB and fits beside the about 46 GiB an idle 64 GiB Mac has
+free; before, it needed 59.5 and never fitted. The 1024 rows filled the machine, with memory
+compressed and under 4 GiB left, so they read low; the grid stopped after the 2.80 GiB row, and
+the larger edits keep the earlier line. The 8-bit edit figures above predate the change and stay
+above it.
+
 #### Krea 2 Turbo (`krea_2`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
