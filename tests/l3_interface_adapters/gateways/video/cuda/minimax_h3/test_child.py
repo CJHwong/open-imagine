@@ -166,7 +166,7 @@ def world(monkeypatch, tmp_path):
     record.split = []
     monkeypatch.setattr(child, "split_decoder_bias", record.split.append)
     record.rotary = []
-    monkeypatch.setattr(child, "compile_rotary", lambda: record.rotary.append(len(record.split)))
+    monkeypatch.setattr(child, "compile_rotary", record.rotary.append)
     return record
 
 
@@ -367,7 +367,7 @@ def test_load_takes_one_large_component_at_a_time_and_hooks_both_transformers(wo
     encoder = pipe.components["text_encoder"]
     assert len(encoder.model.language_model.layers) == 51 and encoder.lm_head == "identity"
     assert all(len(pipe.components[name].hooks) == 1 for name in child.TRANSFORMERS)
-    assert world.rotary == [1]  # once, after the decoder split
+    assert world.rotary == [pipe.components["transformer"]]  # once, sized by the first transformer
     # The encoder keeps its vision tower in bf16; the transformers have none to keep.
     quantized = [layer for layer, _ in world.quantized]
     assert encoder.layers["visual.proj"] not in quantized and encoder.layers["block.linear"] in quantized
@@ -470,7 +470,7 @@ def test_flash_loads_its_own_transformers_and_keeps_its_small_layers_in_bf16(fla
     pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
 
     assert flash.built == "/MiniMaxAI/MiniMax-H3"
-    assert flash.rotary == [1]  # Flash calls the same rotary embedding
+    assert flash.rotary == [pipe.components["transformer"]]  # Flash calls the same rotary embedding
     assert flash.asked == [
         ("MiniMaxAI/MiniMax-H3", child.SHARED_FOLDERS),
         (child.FLASH_MODEL, ("fl2va_bf16", "ref2va_bf16")),
@@ -672,25 +672,61 @@ def test_the_script_enters_through_its_main_guard(monkeypatch):
     assert exited.value.code == 0
 
 
-def test_the_rotary_embedding_compiles_once_for_every_shape_to_the_eager_bytes(monkeypatch):
-    """Dynamic shapes, so no clip size compiles again; emulated casts, so the clip does not change."""
+class _Zeros:
+    def __init__(self, shape, device, dtype):
+        self.shape, self.device, self.dtype = shape, device, dtype
 
+
+def _rotary_world(monkeypatch, failure=None):
     def eager(hidden, cos, sin):
         return hidden
 
-    compiled = []
+    world = SimpleNamespace(eager=eager, compiled=[], calls=[])
+
+    def compiled(hidden, cos, sin):
+        world.calls.append((hidden.shape, cos.shape, sin is cos, hidden.device, hidden.dtype))
+        if failure is not None:
+            raise failure
 
     def compile(function, **settings):
-        compiled.append((function, settings))
-        return "compiled"
+        world.compiled.append((function, settings))
+        return compiled
 
-    module = fake_module("diffusers.models.transformers.transformer_minimax_h3", _apply_rotary_emb=eager)
-    transformers = fake_module("diffusers.models.transformers", transformer_minimax_h3=module)
+    world.module = fake_module("diffusers.models.transformers.transformer_minimax_h3", _apply_rotary_emb=eager)
+    transformers = fake_module("diffusers.models.transformers", transformer_minimax_h3=world.module)
     monkeypatch.setitem(sys.modules, "diffusers.models.transformers", transformers)
-    monkeypatch.setitem(sys.modules, "diffusers.models.transformers.transformer_minimax_h3", module)
-    monkeypatch.setitem(sys.modules, "torch", fake_module("torch", compile=compile))
+    monkeypatch.setitem(sys.modules, "diffusers.models.transformers.transformer_minimax_h3", world.module)
+    monkeypatch.setitem(sys.modules, "torch", fake_module("torch", compile=compile, zeros=_Zeros, bfloat16="bf16"))
+    world.transformer = SimpleNamespace(
+        config=SimpleNamespace(rope_freq_dim=16, num_attention_heads=56, attention_head_dim=128)
+    )
+    world.compiled_function = compiled
+    return world
 
-    child.compile_rotary()
 
-    assert compiled == [(eager, {"dynamic": True, "options": {"emulate_precision_casts": True, "compile_threads": 1}})]
-    assert module._apply_rotary_emb == "compiled"
+def test_the_rotary_embedding_compiles_at_load_with_dynamic_shapes_and_emulated_casts(monkeypatch):
+    """Dynamic shapes, so no clip size compiles again; emulated casts, so the clip does not
+    change; made-up rows of both batch sizes, so no request pays the compile or leaves its
+    size in the compiler's cache."""
+    world = _rotary_world(monkeypatch)
+
+    child.compile_rotary(world.transformer)
+
+    settings = {"dynamic": True, "options": {"emulate_precision_casts": True, "compile_threads": 1}}
+    assert world.compiled == [(world.eager, settings)]
+    rows = child.ROTARY_ROWS
+    assert world.calls == [
+        ((1, rows, 56, 128), (rows, 96), True, "cuda", "bf16"),
+        ((2, rows, 56, 128), (rows, 96), True, "cuda", "bf16"),
+    ]
+    assert world.module._apply_rotary_emb is world.compiled_function
+
+
+def test_a_rotary_compile_that_fails_keeps_the_eager_function_and_says_so(monkeypatch, capsys):
+    """The eager function gives the same bytes, so a missing compiler costs speed, not jobs."""
+    world = _rotary_world(monkeypatch, failure=RuntimeError("no compiler"))
+
+    child.compile_rotary(world.transformer)
+
+    assert world.module._apply_rotary_emb is world.eager
+    assert "the rotary embedding did not compile and stays eager: RuntimeError" in capsys.readouterr().err

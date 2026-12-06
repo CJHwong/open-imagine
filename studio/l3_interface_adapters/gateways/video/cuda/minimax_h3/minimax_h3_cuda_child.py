@@ -224,7 +224,7 @@ def split_decoder_bias(vae) -> None:
         layer.forward = functools.partial(_bias_after_multiply, layer)
 
 
-def compile_rotary() -> None:
+def compile_rotary(transformer) -> None:
     """Compile the rotary embedding both transformers call, to the same bytes.
 
     diffusers applies it to 96 of each head's 128 channels with cos and sin broadcast over
@@ -232,19 +232,32 @@ def compile_rotary() -> None:
     strided kernel. In an H3 Flash generate at 1024 x 576, 73 frames, that strided multiply
     was 11% of the kernel time. On the DGX Spark, one 12,950-row chunk took 9.06 ms eager
     and 1.89 ms compiled. Emulating the bf16 rounding of each step keeps the output equal to
-    eager, bit for bit; without it the sum differs by one bf16 step. Dynamic shapes compile
-    once, about 1.3 s in the first request, and no clip size or chunk compiles again. One
-    compile thread: a worker pool held 0.65 to 1.1 GiB of this machine's shared memory for
-    the life of the child, and made the first compile slower.
+    eager, bit for bit; without it the sum differs by one bf16 step.
+
+    The compile runs here, on made-up rows, so no request waits for it and the sizes the
+    compiler keeps in its cache are not a request's. Dynamic shapes cover every clip size;
+    a batch of one is specialized, so one and two are both compiled. One compile thread: a
+    worker pool held 0.65 to 1.1 GiB of this machine's shared memory for the life of the
+    child. A compile that fails leaves the eager function, which gives the same bytes.
     """
     import torch
     from diffusers.models.transformers import transformer_minimax_h3
 
-    transformer_minimax_h3._apply_rotary_emb = torch.compile(
+    config = transformer.config
+    compiled = torch.compile(
         transformer_minimax_h3._apply_rotary_emb,
         dynamic=True,
         options={"emulate_precision_casts": True, "compile_threads": 1},
     )
+    angles = torch.zeros((ROTARY_ROWS, 6 * config.rope_freq_dim), device="cuda", dtype=torch.bfloat16)
+    try:
+        for batch in (1, 2):
+            shape = (batch, ROTARY_ROWS, config.num_attention_heads, config.attention_head_dim)
+            compiled(torch.zeros(shape, device="cuda", dtype=torch.bfloat16), angles, angles)
+    except Exception as error:  # the eager function still runs, and gives the same bytes
+        say(f"the rotary embedding did not compile and stays eager: {type(error).__name__}")
+        return
+    transformer_minimax_h3._apply_rotary_emb = compiled
 
 
 def _bias_after_multiply(layer, hidden):
@@ -312,7 +325,6 @@ def load(model: str, revision: str, flash: bool = False):
     for name in ("vae", "audio_vae"):
         move_by_way_of_memory(component(pipe, name))
     split_decoder_bias(component(pipe, "vae"))
-    compile_rotary()
     # One large component at a time, quantized as it lands, so the bf16 copy on the host is
     # one component and never two.
     pipe.load_components(names=["text_encoder"], dtype=torch.bfloat16, device_map="cpu")
@@ -327,6 +339,7 @@ def load(model: str, revision: str, flash: bool = False):
             land_in_nvfp4(component(pipe, name))
         component(pipe, name).register_forward_pre_hook(count_step)
         say(f"{name} on the device in {time.time() - started:.1f}s")
+    compile_rotary(component(pipe, TRANSFORMERS[0]))
     torch.cuda.synchronize()
     say(f"loaded {FLASH_MODEL if flash else model} in {time.time() - started:.1f}s")
     return pipe
@@ -369,6 +382,8 @@ def decode_track(encoded: str, rate: int, limit: int):
     return np.concatenate(pieces, axis=1)[:, :limit].astype("float32")
 
 
+ROTARY_ROWS = 1024
+"""Made-up rows the rotary compile runs on at load. Any count above one compiles the same graph."""
 STEP = {"count": 0, "total": 0}
 """The run in progress. The modular blocks take no step callback, and a guidance-distilled
 step is one transformer call, so a hook on each transformer counts the steps. The job names
