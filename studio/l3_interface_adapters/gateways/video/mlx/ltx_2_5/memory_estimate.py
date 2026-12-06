@@ -54,9 +54,39 @@ LTX_MAX_KEYFRAMES = 8
 LTX_KEYFRAME_GIB = 8.0
 LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 
+# Layout to Render, measured on 2026-12-07, office M5 Pro, 64 GiB, the q8 pack, the check off,
+# a fresh studio per case. The drop is the fall in `vm_stat` free plus inactive pages from the
+# submit, the figure admission reads; the tree's footprint is beside it, as a record only.
+#
+#   output          source           look        drop GiB              footprint GiB   seconds
+#   512x320x49      768x448 2 s      768x448     31.59, 34.56, 36.65   n/a, 37.05, 37.07   42.8, 41.5, 40.3
+#   768x448x49      768x448 2 s      768x448     42.07, 38.42          48.08, 49.33    79.9, 76.5
+#   768x448x49      384x384 2 s      384x384     38.36                 47.85           71.8
+#   768x448x49      1920x1088 2 s    1920x1088   36.74                 50.30           72.0
+#   768x448x49      768x448 8 s      768x448     36.17                 50.18           77.1
+#   768x448x49      768x448 2 s      1920x1088   36.91, 36.09 (held)   48.01, 46.08    71.6, 70.0
+#   768x448x97      768x448 4 s      768x448     40.14, 37.91 (held)   50.09, 50.15    136.8, 130.9
+#   1280x704x49     768x448 2 s      768x448     44.58, 43.73          50.64, 50.39    202.2, 200.5
+#   1920x1088x49    768x448 2 s      768x448     52.54 at cancel       55.12           cancelled
+#
+# The drop is elastic: macOS compresses and swaps to give the run what is free, so the smallest
+# canvas dropped 31.59 GiB at 45.55 GiB free and 36.65 at 52.87, and every run that finished
+# kept at least 7.98 GiB free. A charge from these drops either refuses runs that finished, once
+# the 8 GiB reserve sits on top, or is not safe, so the canvases up to 1280x704x49 stay without
+# a figure. 1920x1088x49 did not finish: the watchdog cancelled it when free memory fell under
+# 3 GiB, and the probe's lowest sample was 1.36 GiB. Every larger canvas takes, by policy, that
+# run's drop at the cancel plus the 1.5 GiB margin, with or without a LoRA or Fast mode, neither
+# of which was measured. For 1920x1088x49 that is a lower bound; for the canvases between, no run
+# was made. No run was longer than 97 frames.
+LAYOUT_ADAPTER = "layout-to-render"
+LAYOUT_FINISHED_TOKENS = tokens(1280, 704, 49)
+LAYOUT_UNFINISHED_GIB = 52.54 + 1.5
+
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "generate")
+    if mode == "edit" and payload.get("adapter") == LAYOUT_ADAPTER:
+        return _layout_peak_gib(payload)
     if mode != "generate":
         return None
     if payload.get("audio") or payload.get("has_audio") or payload.get("loras") or payload.get("reference_count", 0):
@@ -93,3 +123,17 @@ def _keyframes(references: object) -> int | None:
     if not all(isinstance(item, Mapping) and item.get("kind", "keyframe") == "keyframe" for item in references):
         return None
     return len(references)
+
+
+def _layout_peak_gib(payload: Mapping[str, object]) -> float | None:
+    """The charge of a Layout to Render run: none for the canvases that finished, and the
+    unfinished run's lower bound above them. Only the output canvas counts, because the child
+    fits the source clip to it."""
+    width = _positive_integer(payload.get("width"))
+    height = _positive_integer(payload.get("height"))
+    frames = _positive_integer(payload.get("num_frames"))
+    if width is None or height is None or frames is None:
+        return None
+    if tokens(width, height, frames) <= LAYOUT_FINISHED_TOKENS:
+        return None
+    return round(LAYOUT_UNFINISHED_GIB, 2)

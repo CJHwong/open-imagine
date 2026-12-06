@@ -92,7 +92,12 @@ def estimate_clip(
         # An edit is never enhanced, so its floor is the loads alone. The effect's factor scales
         # the fit only: an effect that samples faster still loads the same weights.
         setup = model.fixed_seconds - model.enhance_seconds
-        clip = max(setup, (model.edit[0] + model.edit[1] * count) * adapter.cost_factor)
+        if adapter.seconds is not None:
+            overhead, step_cost, exponent = adapter.seconds
+            setup = overhead
+            clip = overhead + step_cost * count**exponent
+        else:
+            clip = max(setup, (model.edit[0] + model.edit[1] * count) * adapter.cost_factor)
     total = _tens(clip + loras * model.lora_seconds)
     fixed = min(_tens(setup), total)
     unmeasured = pictures and not model.picture_tokens

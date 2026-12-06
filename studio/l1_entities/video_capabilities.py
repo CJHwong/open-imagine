@@ -115,6 +115,10 @@ class VideoAdapter:
     cost_factor: float = 1.0
     """How this effect's time compares with the edit fit of `VideoEstimate`, which most of the
     effects follow. An effect whose measured runs sit off that fit says by how much here."""
+    seconds: tuple[float, float, float] | None = None
+    """This effect's own time fit, (overhead, step_cost, exponent): overhead + step_cost x
+    (thousands of output tokens) ^ exponent. None takes the model's edit fit and
+    `cost_factor`."""
 
     def __post_init__(self) -> None:
         if self.mode not in ("generate", "edit"):

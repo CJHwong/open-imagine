@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import VIDEO_LOOKS, VIDEO_TEMPLATES
@@ -106,7 +108,8 @@ def test_a_plugin_pack_offers_edit_audio_and_fast_mode_only_when_it_asks():
     assert (pack.description, pack.precision, pack.fast_mode) == ("A pack.", "int4", True)
     assert [mode.id for mode in pack.modes] == ["generate", "edit"]
     assert pack.modes[0].accepts_audio is True
-    assert pack.adapters == ltx25_mlx_capabilities().adapters
+    # The same effects; only LTX-2.5 on MLX carries Layout's own measured time fit.
+    assert pack.adapters == tuple(replace(adapter, seconds=None) for adapter in ltx25_mlx_capabilities().adapters)
 
 
 @pytest.mark.parametrize(
@@ -218,3 +221,52 @@ def test_only_the_upscaler_sits_off_the_edit_fit():
 
     assert factors.pop("upscale-2x") == pytest.approx(0.62)
     assert set(factors.values()) == {1.0}
+
+
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (
+        # Held out of the fit, 2026-12-07, office M5 Pro, a Layout edit in a fresh studio.
+        ((768, 448, 97), (130.9, 136.8)),
+        ((768, 448, 49), (70.0, 71.6)),
+    ),
+)
+def test_layout_takes_its_own_time_fit_on_the_mac(shape, measured):
+    from studio.l1_entities.video_estimate import estimate_clip
+
+    capabilities = ltx25_mlx_capabilities()
+    layout = next(adapter for adapter in capabilities.adapters if adapter.id == "layout-to-render")
+
+    clip = estimate_clip(capabilities.estimate, *shape, adapter=layout)
+
+    assert clip.total_seconds is not None and abs(clip.total_seconds - sum(measured) / 2) <= 10
+    # The fixed part is the fit's own overhead, not the edit fit's 72 s of loads.
+    assert clip.setup_seconds == 20
+    assert [adapter.id for adapter in capabilities.adapters if adapter.seconds] == ["layout-to-render"]
+
+
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (
+        # The fitted runs, 2026-12-07, office M5 Pro.
+        ((512, 320, 49), (42.8, 41.5, 40.3)),
+        ((768, 448, 49), (79.9, 76.5, 71.8, 72.0, 77.1)),
+        ((1280, 704, 49), (202.2, 200.5)),
+    ),
+)
+def test_the_layout_fit_holds_its_measured_runs_before_rounding(shape, measured):
+    from studio.l1_entities.video_estimate import tokens
+
+    seconds = next(adapter.seconds for adapter in ltx25_mlx_capabilities().adapters if adapter.id == "layout-to-render")
+    assert seconds is not None
+    overhead, step_cost, exponent = seconds
+
+    assert abs(overhead + step_cost * tokens(*shape) ** exponent - sum(measured) / len(measured)) <= 5
+
+
+def test_a_checkpoint_pack_keeps_the_edit_fit_for_layout():
+    from studio.l3_interface_adapters.gateways.video.shared.capabilities import ltx_checkpoint_capabilities
+
+    pack = ltx_checkpoint_capabilities("pack", "Pack", "ltx25", edit=True)
+
+    assert pack.adapters and all(adapter.seconds is None for adapter in pack.adapters)

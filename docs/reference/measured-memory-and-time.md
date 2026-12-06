@@ -709,8 +709,60 @@ through the operations API:
 
 A custom edit has no `mode`, so it takes the generate formula. Its drops were 22.88 at
 384 × 384 × 49 (estimate 25.48), 23.34 at 768 × 448 × 97 and 22.91 at 768 × 768 × 97 (estimate
-32.73). Layout to Render carries a look image and has no estimate; its one row, 1920 × 1088 × 49,
-dropped 24.19 GiB in 282.8 s.
+32.73). Layout to Render has its own estimate since 2026-12-07; see the next section.
+
+### LTX-2.5 Layout to Render, 2026-12-07
+
+Office M5 Pro, 64 GiB, the q8 pack, main 65d0e497 with the #211 change applied before its merge as bd105ed7, the memory check off, a fresh studio per run,
+each request sent with `mode: edit`. The source clips are synthetic layout animations with no
+audio. The drop is the fall in `vm_stat` free plus inactive pages from the submit, the figure
+admission reads. The footprint is the process tree's peak, recorded only. C and I were held out
+of both fits before any fit was made.
+
+| Output | Source | Look | Free at submit (GiB) | Drop (GiB) | Footprint (GiB) | Time (s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 512 × 320 × 49 | 768 × 448, 2 s | 768 × 448 | 45.55, 49.85, 52.87 | 31.59, 34.56, 36.65 | n/a, 37.05, 37.07 | 42.8, 41.5, 40.3 |
+| 768 × 448 × 49 | 768 × 448, 2 s | 768 × 448 | 50.05, 49.84 | 42.07, 38.42 | 48.08, 49.33 | 79.9, 76.5 |
+| 768 × 448 × 49 | 384 × 384, 2 s | 384 × 384 | 54.16 | 38.36 | 47.85 | 71.8 |
+| 768 × 448 × 49 | 1920 × 1088, 2 s | 1920 × 1088 | 54.28 | 36.74 | 50.30 | 72.0 |
+| 768 × 448 × 49 | 768 × 448, 8 s | 768 × 448 | 53.89 | 36.17 | 50.18 | 77.1 |
+| 768 × 448 × 49 (I) | 768 × 448, 2 s | 1920 × 1088 | 53.54, 53.87 | 36.91, 36.09 | 48.01, 46.08 | 71.6, 70.0 |
+| 768 × 448 × 97 (C) | 768 × 448, 4 s | 768 × 448 | 54.07, 53.89 | 40.14, 37.91 | 50.09, 50.15 | 136.8, 130.9 |
+| 1280 × 704 × 49 | 768 × 448, 2 s | 768 × 448 | 53.20, 54.32 | 44.58, 43.73 | 50.64, 50.39 | 202.2, 200.5 |
+| 1920 × 1088 × 49 | 768 × 448, 2 s | 768 × 448 | 53.90 | 52.54 at the cancel | 55.12 at the cancel | cancelled at 184.5 |
+
+The source and look sizes and the source length gave drops at or below the plain 768 × 448 × 49
+repeats. The drop is elastic: macOS compresses and swaps to give the run what is free. The
+smallest canvas dropped 31.59 GiB at 45.55 GiB free and 36.65 at 52.87, and every run that
+finished kept at least 7.98 GiB free. Admission adds an 8 GiB reserve to a charge. Two charges were
+tried and rejected:
+
+- The highest drop per canvas plus 1.5 GiB (38.15, 43.57 and 46.08 GiB). It refused 4 of the 14
+  runs that finished: 768 × 448 × 49 needs 51.57 GiB free and finished from 50.05 and 49.84.
+- The drop at the lowest free that finished, plus 1.5 GiB (33.09, 39.92 and 46.08 GiB). It
+  admits those runs, but a run that starts with more free memory drops more than it is charged.
+
+So the canvases up to 1280 × 704 × 49 tokens have no figure, as before. That leaves unchecked
+some clips that were never run: frames above 97 at those canvases, up to 137 frames at
+768 × 448 and 297 at 512 × 320. 1920 × 1088 × 49 never finished: a watchdog cancelled it when free
+memory fell under 3 GiB, and the probe's lowest sample was 1.36 GiB. Every canvas above
+1280 × 704 × 49 takes, by policy, that run's drop at the cancel plus the margin, 54.04 GiB, with
+or without a LoRA or Fast mode; neither was measured. For 1920 × 1088 × 49 this is a lower
+bound, because the run would have needed more. The canvases between, such as 1344 × 704 × 49,
+were not run. With the reserve, the check refuses them at the 50 to 54 GiB a 64 GiB M5 Pro has
+free. The estimate covers only that machine; on any other Mac every LTX run is unchecked. 1920 × 1088 × 97 was not run.
+
+The time fit is 18.08 + 20.458 × (thousands of output tokens)^1.206 s, on 10 runs over three
+sizes. It reads the held-out rows as 75.5 s (I, measured 70.0 and 71.6) and 139.1 s (C, 130.9 and
+136.8); the page rounds them to 80 s and 140 s. Three sizes hold the exponent loosely. A
+least-squares line on the same 10 runs missed both held-out rows by more. The fit's overhead,
+18 s, is the fixed part the API reports, so the child's cold load sits in the generation part,
+not in a 72 s load as for the other effects. Only the LTX-2.5 MLX backend takes this fit.
+
+Before this change a Layout request had no memory estimate at any size, because an edit had
+none. An earlier campaign on the same day sent Layout's fields without `mode`. The studio then
+ran a Generate with the look image as a keyframe, and dropped the clip and the effect without an
+error. Its rows measure that Generate, not Layout, and are not used here.
 
 The YuE2 required sequence (Generate, Plan, Transcribe, cached Cover, new-reference Cover,
 Generate, Release) ran once as shipped and once with the worker keeping the generator through a

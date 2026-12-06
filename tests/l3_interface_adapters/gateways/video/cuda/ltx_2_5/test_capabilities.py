@@ -39,3 +39,7 @@ def test_a_cuda_edit_reads_this_machines_timing_not_the_macs():
     seconds = estimate_clip(capabilities.estimate, 1536, 896, 345, adapter=upscale).total_seconds
 
     assert seconds is not None and 11 * 60 < seconds < 17 * 60
+
+
+def test_a_cuda_layout_does_not_read_the_macs_layout_fit():
+    assert all(adapter.seconds is None for adapter in ltx25_cuda_capabilities().adapters)

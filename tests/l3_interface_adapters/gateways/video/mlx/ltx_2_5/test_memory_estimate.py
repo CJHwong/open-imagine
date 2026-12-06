@@ -72,3 +72,62 @@ def test_ltx_keyframes_stop_at_the_largest_shape_measured_with_them():
     assert estimate("video", "ltx_2_5", width=768, height=768, num_frames=121, references=keyframe) is None
     plain = estimate("video", "ltx_2_5", width=768, height=448, num_frames=97)
     assert estimate("video", "ltx_2_5", width=768, height=448, num_frames=97, references=keyframe) == plain + 8.0
+
+
+LOOK = [{"name": "look.png", "image": "png", "frame_index": 0, "strength": 1}]
+
+
+def layout(width, height, frames, **changes):
+    request = {
+        "mode": "edit",
+        "adapter": "layout-to-render",
+        "width": width,
+        "height": height,
+        "num_frames": frames,
+        "references": LOOK,
+    }
+    return estimate("video", "ltx_2_5", **{**request, **changes})
+
+
+@pytest.mark.parametrize(
+    "shape",
+    (
+        # Every canvas that finished on 2026-12-07, and the unmeasured frames at those sizes.
+        (512, 320, 49),
+        (768, 448, 49),
+        (768, 448, 97),
+        (1280, 704, 49),
+        (512, 320, 193),
+    ),
+)
+def test_a_layout_that_finished_stays_unchecked(shape):
+    """The drop is elastic, so a charge either refused these runs, which finished, or was
+    not safe."""
+    assert layout(*shape) is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    (
+        {},
+        {"num_frames": 97},
+        {"loras": [{"id": "lora"}]},
+        {"fast_mode": True},
+    ),
+)
+def test_a_layout_above_what_finished_takes_the_unfinished_runs_lower_bound(changes):
+    """1920 x 1088 x 49 was cancelled at the 3 GiB floor after a 52.54 GiB drop. Charged that
+    plus the margin, it is refused at the 50 to 54 GiB a Mac has free."""
+    assert layout(1344, 768, 49) == layout(1920, 1088, 49, **changes) == 54.04
+
+
+def test_a_layout_pick_left_on_a_generate_run_keeps_the_generate_line():
+    stale = layout(1920, 1088, 49, mode="generate")
+
+    assert stale == estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=49, references=LOOK)
+    assert stale != 54.04
+
+
+@pytest.mark.parametrize("missing", ("width", "height", "frames"))
+def test_a_layout_without_its_canvas_is_unchecked(missing):
+    assert layout(**{"width": 1920, "height": 1088, "frames": 49, missing: None}) is None
