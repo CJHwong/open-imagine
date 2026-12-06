@@ -275,6 +275,8 @@ def test_official_turbo_backend_is_built_from_its_local_weight_directory(tmp_pat
         "quantize": None,
     }
     assert backend._edit._prepare_model.__name__ == "cache_edit_inputs"
+    assert backend._edit._restore_encoder.func.__name__ == "restore_edit_text_encoder"
+    assert backend._edit._restore_encoder.keywords == backend._generator._restore_encoder.keywords
     assert backend._memory_scope.__name__ == "active_mlx_memory"
 
 

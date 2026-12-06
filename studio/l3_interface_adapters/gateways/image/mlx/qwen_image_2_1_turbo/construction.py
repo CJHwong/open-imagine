@@ -36,7 +36,10 @@ def qwen21_turbo_backend(config: ModelConfigurationGateway, **_) -> OfficialQwen
     """
     settings = config.backend("qwen_image_2_1_turbo")
     from studio.l3_interface_adapters.gateways.image.qwen_runtime.edit_input_cache import cache_edit_inputs
-    from studio.l3_interface_adapters.gateways.image.qwen_runtime.encoder_restore import restore_text_encoder
+    from studio.l3_interface_adapters.gateways.image.qwen_runtime.encoder_restore import (
+        restore_edit_text_encoder,
+        restore_text_encoder,
+    )
     from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import active_mlx_memory
 
     model_dir = config.required("qwen_image_2_1_turbo", "model_dir")
@@ -51,7 +54,13 @@ def qwen21_turbo_backend(config: ModelConfigurationGateway, **_) -> OfficialQwen
                 restore_encoder=partial(restore_text_encoder, model_path=model_dir, quantize=quantize),
                 lora_files=loras,
             ),
-            Qwen21Edit(quantize, model_path=model_dir, prepare_model=cache_edit_inputs, lora_files=loras),
+            Qwen21Edit(
+                quantize,
+                model_path=model_dir,
+                prepare_model=cache_edit_inputs,
+                lora_files=loras,
+                restore_encoder=partial(restore_edit_text_encoder, model_path=model_dir, quantize=quantize),
+            ),
             badge=badge(quantize),
             model_dir=model_dir,
             memory_scope=active_mlx_memory,

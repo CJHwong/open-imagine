@@ -32,14 +32,14 @@ def test_reference_sizes_read_json_and_data_uri_inputs():
         "edit",
         references=json_list_reference(encoded),
         resolution="match",
-    ) == pytest.approx(51.51, abs=0.01)
+    ) == pytest.approx(28.7, abs=0.01)
     assert estimate(
         "image",
         "qwen_image_2_1_turbo",
         "edit",
         references=[{"data": "data:image/png;base64," + encoded}],
         resolution="match",
-    ) == pytest.approx(51.51, abs=0.01)
+    ) == pytest.approx(28.7, abs=0.01)
 
 
 def test_reference_sizes_reject_bad_json_and_non_list_shapes():

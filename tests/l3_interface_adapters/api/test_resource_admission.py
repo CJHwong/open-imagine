@@ -207,10 +207,12 @@ def test_admission_charges_qwen_edits_for_their_measured_peak(resolution, count)
         "references": [{"png_base64": encoded_png(512, 512)}] * count,
     }
 
-    assert estimate_peak_gib(payload, 64) is not None
+    peak = estimate_peak_gib(payload, 64)
+    assert peak is not None
+    # Half a GiB short of the peak and the 8 GiB reserve is refused; the whole of it is admitted.
     with pytest.raises(InsufficientMemory):
-        admission_for(lambda: (64 * GIB, 50 * GIB))(payload)
-    assert admission_for(lambda: (64 * GIB, 64 * GIB))(payload) is None
+        admission_for(lambda: (64 * GIB, int((peak + 7.5) * GIB)))(payload)
+    assert admission_for(lambda: (64 * GIB, int((peak + 8) * GIB) + 1))(payload) is None
 
 
 def test_a_loaded_model_is_subtracted_from_the_peak_of_the_run_that_uses_it():

@@ -402,3 +402,59 @@ def test_edit_passes_the_selected_scheduler_to_mflux():
     editor = Qwen21Edit(quantize=None, build=builder, scheduler="viggle_turbo")
     editor.run(job(references=(png(32, 32),)), no_steps, never_stop)
     assert builder.built[0].kwargs["scheduler"] == "viggle_turbo"
+
+
+class SavingEngine(FakeEngine):
+    """An edit model with the parts the memory saver path reads: callbacks and an encoder."""
+
+    def __init__(self, hook=None, text_encoder="encoder"):
+        super().__init__(hook)
+        self.text_encoder = text_encoder
+        self.registered = []
+        self.callbacks = SimpleNamespace(register=self.registered.append)
+
+
+def saver_modules(saver):
+    return heavy_modules({"mflux.callbacks.instances.memory_saver": {"MemorySaver": saver}})
+
+
+def test_an_edit_with_a_restore_drops_the_encoder_before_the_loop_once_per_build():
+    """Without the saver the 15 GB encoder stays through the loop and the decode:
+    a 512 edit peaked at 31.92 GB of MLX memory, and at 17.19 GB with it."""
+    builder = EngineBuilder([SavingEngine(), SavingEngine()])
+    saver = Mock(return_value="the memory saver")
+    edit = Qwen21Edit(None, build=builder, restore_encoder=Mock())
+    with saver_modules(saver):
+        edit.load()
+        edit.load()
+        edit.release()
+        edit.load()
+    assert [engine.registered for engine in builder.built] == [["the memory saver"], ["the memory saver"]]
+    assert saver.call_args.kwargs == {
+        "model": builder.built[1],
+        "keep_transformer": True,
+        "cache_limit_bytes": None,
+        "num_seeds": 1,
+    }
+
+
+def test_an_edit_without_a_restore_keeps_its_encoder():
+    """A backend with no way to restore the encoder must not lose it: its next new
+    prompt would have nothing to encode with."""
+    builder = EngineBuilder([SavingEngine()])
+    with saver_modules(Mock(side_effect=AssertionError("no saver without a restore"))):
+        Qwen21Edit(None, build=builder).load()
+    assert builder.built[0].registered == []
+
+
+def test_a_run_restores_a_dropped_encoder_on_the_model_it_has():
+    engine = SavingEngine(text_encoder=None)
+    builder = EngineBuilder([engine])
+    restore = Mock(side_effect=lambda model: setattr(model, "text_encoder", "restored"))
+    edit = Qwen21Edit(None, build=builder, restore_encoder=restore)
+    with saver_modules(Mock()):
+        edit.run(job(references=(png(32, 32),)), no_steps, never_stop)
+        edit.run(job(references=(png(32, 32),)), no_steps, never_stop)
+    restore.assert_called_once_with(engine)
+    assert builder.built == [engine]
+    assert engine.kwargs is not None and engine.kwargs["prompt"] == "a pear"

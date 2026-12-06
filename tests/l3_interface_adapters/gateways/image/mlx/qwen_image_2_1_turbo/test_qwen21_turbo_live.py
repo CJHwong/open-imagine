@@ -129,3 +129,52 @@ def test_live_turbo_generates_and_edits_on_the_shipped_table():
     assert isinstance(edited, ImageResult) and edited.steps == STEPS
     assert edited.width / edited.height == pytest.approx(512 / 384, rel=0.05)
     backend.release()
+
+
+@pytest.mark.live
+@pytest.mark.skipif(not local_weights(), reason="no official Turbo checkpoint")
+def test_live_turbo_edit_drops_its_encoder_and_restores_it_for_new_inputs():
+    """The edit drops its text encoder before the loop. A repeat edit, a new
+    instruction and a new reference each still run on the one model it built."""
+    from functools import partial
+
+    from studio.l3_interface_adapters.gateways.image.qwen_runtime.edit_input_cache import cache_edit_inputs
+    from studio.l3_interface_adapters.gateways.image.qwen_runtime.encoder_restore import restore_edit_text_encoder
+
+    edit = Qwen21Edit(
+        None,
+        model_path=str(MODEL_DIR),
+        prepare_model=cache_edit_inputs,
+        restore_encoder=partial(restore_edit_text_encoder, model_path=str(MODEL_DIR), quantize=None),
+    )
+    backend = OfficialQwenTurboBackendGateway(
+        Qwen21Generator(None, model_path=str(MODEL_DIR), scheduler=SCHEDULER_NAME),
+        edit,
+        badge="bf16",
+        model_dir=str(MODEL_DIR),
+        memory_scope=active_mlx_memory,
+    )
+    first = png(512, 512)
+    runs = [
+        job("edit", references=(first,), resolution="512"),
+        job("edit", references=(first,), resolution="512"),
+        ImageJob(
+            mode="edit",
+            prompt="a blue pear",
+            seed=5,
+            options={"resolution": "512", "steps": STEPS, "cfg": 1.0},
+            references=(first,),
+        ),
+        job("edit", references=(png(384, 512),), resolution="512"),
+    ]
+    results, models = [], []
+    for run in runs:
+        results.append(backend.run(run, lambda step, total: None, never_stop))
+        model = edit._model
+        assert model is not None and model.text_encoder is None
+        models.append(model)
+    backend.release()
+
+    assert all(result.png[:4] == b"\x89PNG" for result in results)
+    assert results[0].png == results[1].png
+    assert all(model is models[0] for model in models)
