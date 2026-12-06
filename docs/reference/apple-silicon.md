@@ -157,7 +157,7 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | `qwen_image_2_1` | image | yes | yes, table | no change | Composition changes with four or more references |
 | `qwen_image_2_1_turbo` | image | yes, bf16 and 8-bit | yes, table | Credit `0.0`; bf16 generate refitted at the headroom drop; 8-bit estimate added | 1344 edit reaches its expected limit; ten-reference output lost the pear |
 | `flux_2_klein` | image | no | yes, table | no change | No estimate, runs unchecked |
-| `flux_3_klein` | image | no | yes, table | no change | No estimate, runs unchecked; 1024 drops 35.95 GiB |
+| `flux_3_klein` | image | up to 768 × 768 | yes, table | Estimate added at the headroom drop | 1 MP, two references and inputs above 1 MP compress memory and have no estimate |
 | `krea_2` | image | yes | yes, table | Credit `0.0` | Reference outputs show haze |
 | `minimax_h3_image` | image | yes | yes, table | no change | |
 | `viggle_turbo` | image | no | yes, table | no change | No estimate, runs unchecked |
@@ -195,4 +195,7 @@ campaign tested every option on it.
   a 512 edit with up to six references and no mask, measured on 2026-12-06. A larger 8-bit
   request keeps the bf16 bound, because those runs filled a 64 GiB machine and read low. The bf16
   generate takes 31.2 GiB up to 512 x 512, 41.7 up to the 0.6 MP tier and 52.0 above it.
+- FLUX.3 Klein has an estimate from 2026-12-06 for generate up to 768 × 768 and for a 512 edit
+  with one reference of up to 1 MP. At 1 MP, with two references, or with a larger input, the
+  runs compressed memory heavily and the drop was not stable, so those have no estimate.
 - H3 Flash has a measured row at 1024 × 576 × 175, which the 35.6 GiB estimate covers.
