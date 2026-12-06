@@ -165,6 +165,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(child, "move_by_way_of_memory", lambda module, device="cuda": None)
     record.split = []
     monkeypatch.setattr(child, "split_decoder_bias", record.split.append)
+    record.rotary = []
+    monkeypatch.setattr(child, "compile_rotary", lambda: record.rotary.append(len(record.split)))
     return record
 
 
@@ -365,6 +367,7 @@ def test_load_takes_one_large_component_at_a_time_and_hooks_both_transformers(wo
     encoder = pipe.components["text_encoder"]
     assert len(encoder.model.language_model.layers) == 51 and encoder.lm_head == "identity"
     assert all(len(pipe.components[name].hooks) == 1 for name in child.TRANSFORMERS)
+    assert world.rotary == [1]  # once, after the decoder split
     # The encoder keeps its vision tower in bf16; the transformers have none to keep.
     quantized = [layer for layer, _ in world.quantized]
     assert encoder.layers["visual.proj"] not in quantized and encoder.layers["block.linear"] in quantized
@@ -467,6 +470,7 @@ def test_flash_loads_its_own_transformers_and_keeps_its_small_layers_in_bf16(fla
     pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
 
     assert flash.built == "/MiniMaxAI/MiniMax-H3"
+    assert flash.rotary == [1]  # Flash calls the same rotary embedding
     assert flash.asked == [
         ("MiniMaxAI/MiniMax-H3", child.SHARED_FOLDERS),
         (child.FLASH_MODEL, ("fl2va_bf16", "ref2va_bf16")),
@@ -666,3 +670,27 @@ def test_the_script_enters_through_its_main_guard(monkeypatch):
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(child.__file__, run_name="__main__")
     assert exited.value.code == 0
+
+
+def test_the_rotary_embedding_compiles_once_for_every_shape_to_the_eager_bytes(monkeypatch):
+    """Dynamic shapes, so no clip size compiles again; emulated casts, so the clip does not change."""
+
+    def eager(hidden, cos, sin):
+        return hidden
+
+    compiled = []
+
+    def compile(function, **settings):
+        compiled.append((function, settings))
+        return "compiled"
+
+    module = fake_module("diffusers.models.transformers.transformer_minimax_h3", _apply_rotary_emb=eager)
+    transformers = fake_module("diffusers.models.transformers", transformer_minimax_h3=module)
+    monkeypatch.setitem(sys.modules, "diffusers.models.transformers", transformers)
+    monkeypatch.setitem(sys.modules, "diffusers.models.transformers.transformer_minimax_h3", module)
+    monkeypatch.setitem(sys.modules, "torch", fake_module("torch", compile=compile))
+
+    child.compile_rotary()
+
+    assert compiled == [(eager, {"dynamic": True, "options": {"emulate_precision_casts": True}})]
+    assert module._apply_rotary_emb == "compiled"

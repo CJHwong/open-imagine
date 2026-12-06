@@ -224,6 +224,25 @@ def split_decoder_bias(vae) -> None:
         layer.forward = functools.partial(_bias_after_multiply, layer)
 
 
+def compile_rotary() -> None:
+    """Compile the rotary embedding both transformers call, to the same bytes.
+
+    diffusers applies it to 96 of each head's 128 channels with cos and sin broadcast over
+    the heads, so eager PyTorch runs a neg, two cats, two multiplies and an add through its
+    strided kernel. In an H3 Flash generate at 1024 x 576, 73 frames, that strided multiply
+    was 11% of the kernel time. On the DGX Spark, one 12,950-row chunk took 9.06 ms eager
+    and 1.89 ms compiled. Emulating the bf16 rounding of each step keeps the output equal to
+    eager, bit for bit; without it the sum differs by one bf16 step. Dynamic shapes compile
+    once, 1.6 s in the first request, and no clip size or chunk compiles again.
+    """
+    import torch
+    from diffusers.models.transformers import transformer_minimax_h3
+
+    transformer_minimax_h3._apply_rotary_emb = torch.compile(
+        transformer_minimax_h3._apply_rotary_emb, dynamic=True, options={"emulate_precision_casts": True}
+    )
+
+
 def _bias_after_multiply(layer, hidden):
     from torch.nn import functional
 
@@ -289,6 +308,7 @@ def load(model: str, revision: str, flash: bool = False):
     for name in ("vae", "audio_vae"):
         move_by_way_of_memory(component(pipe, name))
     split_decoder_bias(component(pipe, "vae"))
+    compile_rotary()
     # One large component at a time, quantized as it lands, so the bf16 copy on the host is
     # one component and never two.
     pipe.load_components(names=["text_encoder"], dtype=torch.bfloat16, device_map="cpu")
