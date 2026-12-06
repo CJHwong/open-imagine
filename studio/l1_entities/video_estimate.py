@@ -92,6 +92,8 @@ def estimate_clip(
         # An edit is never enhanced, so its floor is the loads alone. The effect's factor scales
         # the fit only: an effect that samples faster still loads the same weights.
         setup = model.fixed_seconds - model.enhance_seconds
+        if model.edit_setup_seconds is not None:
+            setup = model.edit_setup_seconds
         if adapter.seconds is not None:
             overhead, step_cost, exponent = adapter.seconds
             setup = overhead

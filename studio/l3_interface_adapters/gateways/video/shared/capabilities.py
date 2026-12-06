@@ -92,6 +92,34 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import 
 # The fit was not refit from these. The audio run took 6.3 times its clip, against the
 # 2.5 factor below, while the keyframes landed near their clip. One factor cannot hold
 # both, and a second seed is needed before either moves.
+#
+# LTX-2.5 on the Mac takes its own Generate figures, from 2026-12-07 on the office M5 Pro
+# with the q8 pack, a fresh studio per run and the prompt pass off. The shape terms stay;
+# a least-squares fit of the seconds against the shape terms gives the scale and one
+# intercept. One intercept, because the runner starts a pipeline per clip, so every run pays
+# the load and no run is warm: a second run in the same studio took 17.9 s against 17.5 s.
+#
+#   output                     measured           fit
+#   384 x 384 x 25             17.5, 17.9 s       16.2 s
+#   768 x 448 x 49             38.1 s             36.3 s
+#   768 x 768 x 97             105.4 s           111.2 s
+#   768 x 768 x 121            132.3 s           141.0 s
+#   1280 x 704 x 97            184.0, 187.6 s    181.0 s
+#   held out: 768 x 768 x 49   58.9 s             56.9 s
+#   held out: 1920 x 1088 x 49 244.4 s           234.1 s
+#   768 x 768 x 97, audio      579.3 s            611.5 s at 5.5 times the clip
+#
+# The audio factor rests on that one run, 5.5 times the plain clip on the same request.
+# The factor multiplies the whole clip, so with the prompt pass on it multiplies those 15 s
+# as well; no audio run with the prompt pass was measured on this base.
+#
+# The old tree 78be854e ran 768 x 768 x 97 in 109.9 s on the same day, one run each, so the
+# speedup since the sweep above is not in this repo's code. The prompt pass, a LoRA and Fast
+# mode were not measured again and keep their figures. No Edit was run, so an Edit keeps
+# the old loads as its floor and setup. LTX-2.3 and the checkpoint packs keep the old fit.
+LTX25_MAC_SCALE = 0.8143
+LTX25_MAC_FIXED_SECONDS = 8.0 + 15.0
+LTX25_MAC_GUIDED_FACTOR = 5.5
 GENERATE_LOAD = (2.33, 0.874)
 GENERATE_STAGE_1 = (2.037, 0.1260)
 GENERATE_STAGE_2 = (2.628, 0.08134)
@@ -424,7 +452,19 @@ def ltx25_mlx_capabilities() -> VideoCapabilities:
         replace(adapter, seconds=LAYOUT_SECONDS) if adapter.id == "layout-to-render" else adapter
         for adapter in capabilities.adapters
     )
-    return replace(capabilities, adapters=adapters)
+    assert capabilities.estimate is not None
+    return replace(capabilities, adapters=adapters, estimate=_ltx25_mac_estimate(capabilities.estimate))
+
+
+def _ltx25_mac_estimate(shared: VideoEstimate) -> VideoEstimate:
+    """The shared figures with this backend's own Generate fit. An Edit keeps the old loads."""
+    return replace(
+        shared,
+        scale=LTX25_MAC_SCALE,
+        fixed_seconds=LTX25_MAC_FIXED_SECONDS,
+        guided_factor=LTX25_MAC_GUIDED_FACTOR,
+        edit_setup_seconds=GENERATE_FIXED_SECONDS - ENHANCE_SECONDS,
+    )
 
 
 def ltx23_mlx_capabilities() -> VideoCapabilities:

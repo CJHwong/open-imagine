@@ -782,6 +782,28 @@ Keeping the generator saved 1 to 4 s a step, the size of the 2 s spread between 
 generates, and raised the transcription drop from 1.46 to 4.04 GiB. The songs and covers were
 identical. The shipped lifecycle stays.
 
+### LTX-2.5 Generate on the Mac, 2026-12-07
+
+Office M5 Pro, 64 GiB, the q8 pack, main 7c7ecfff, the memory check off, a fresh studio per case, the prompt pass off, seed 11. Time is the operation's active time, from its start to its end, so it includes the preparing stage (5.6 to 6.6 s on every row). The drop is the fall in `vm_stat` free + inactive from submit. fit3 and fit6 were named as held out before the fit.
+
+| Output | Time (s) | Free at submit (GiB) | Drop (GiB) | Use |
+| --- | --- | --- | --- | --- |
+| 384x384x25 | 17.5, 17.9 (second run in the same studio) | 44.39, 44.64 | 22.26, 22.45 | fit |
+| 768x448x49 | 38.1 | 44.70 | 22.86 | fit |
+| 768x768x49 | 58.9 | 44.70 | 22.70 | held out |
+| 768x768x97 | 105.4 | 46.64 | 22.94 | fit |
+| 768x768x121 | 132.3 | 44.35 | 22.12 | fit |
+| 1280x704x97 | 184.0, 187.6 (second run in the same studio) | 42.92, 42.86 | 20.26, 20.00 | fit |
+| 1920x1088x49 | 244.4 | 44.06 | 21.42 | held out |
+| 768x768x97, 4 s audio track | 579.3 | 48.14 | 27.06 | guided factor |
+
+The fit keeps the shape terms of the shared fit, and a least-squares fit over the seven fit rows gives a scale of 0.8143 (was 1.46) and an intercept of 8.0 s. The page adds the 15 s prompt pass, which was not measured again. It reads the held-out rows as 56.9 s (-3.4%) and 234.1 s (-4.2%). The audio row took 5.5 times the plain clip on the same request; 5.5 times the fit gives 611.5 s (+5.6%).
+
+- One intercept, no separate cold load: the runner starts a pipeline per clip, so a second run in the same studio was no faster.
+- The old tree 78be854e ran the 768x768x97 request in 109.9 s the same day, against 105.4 s here, one run each. The speedup from the 2026-11-12 sweep is not in this repo's code; it lies in the environment: the pack on disk, macOS or the machine load.
+- The drop stays at 20 to 23 GiB from 384x384x25 to 1920x1088x49, while the Mac generate charge is 25 to 54 GiB. The drop is elastic, and the charge was not refit.
+- Only the LTX-2.5 MLX backend takes this fit. No Edit was run, so an Edit keeps its old floor and setup of 72 s. LTX-2.3, the checkpoint packs and CUDA keep their figures. A LoRA and Fast mode were not measured again.
+
 ### Qwen Turbo warm admission, 2026-12-06
 
 Office M5 Pro, 64 GiB, main 65d0e497, the memory check off, a fresh studio per repeat, two

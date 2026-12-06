@@ -97,6 +97,18 @@ def test_a_short_edit_costs_the_loads_at_least():
     assert (estimate.setup_seconds, estimate.per_item_seconds, estimate.total_seconds) == (40.0, 0.0, 40.0)
 
 
+def test_an_edit_takes_its_own_setup_when_the_generate_fit_moved_without_it():
+    moved = replace(FLAT, fixed_seconds=30.0, edit_setup_seconds=40.0)
+
+    short = estimate_clip(moved, 256, 256, 9, adapter=EFFECT)
+    long = estimate_clip(moved, 960, 544, 121, adapter=EFFECT)
+
+    # The floor and the reported setup stay at 40 s, not the 10 s that 30 less 20 would give.
+    assert (short.setup_seconds, short.total_seconds) == (40.0, 40.0)
+    assert (long.setup_seconds, long.total_seconds) == (40.0, 820.0)
+    assert estimate_clip(moved, 960, 544, 121, enhance=False).setup_seconds == 10.0
+
+
 def test_an_effect_that_conditions_stage_2_refines_for_three_more_steps():
     refining = replace(EFFECT, stage_2_conditioning=True)
 

@@ -145,7 +145,9 @@ class VideoEstimate:
     `fixed_parts` names the pieces of `fixed_seconds` less `enhance_seconds`, in seconds that
     add up to it; a plan reports the prompt pass as one more stage when the clip pays for it.
     An Edit takes `edit`, a constant and a slope over the tokens of the output, with the
-    loads of a clip as its floor. `excludes` names the time that no figure holds.
+    loads of a clip as its floor. `edit_setup_seconds` is that floor and an Edit's reported
+    setup when the Generate fit moved without an Edit run; None takes `fixed_seconds` less
+    `enhance_seconds`. `excludes` names the time that no figure holds.
 
     A model with one stage sets `forwards` to the steps of its schedule. Its run then has no
     stage 1: it takes that many steps of `stage_2` on all the tokens.
@@ -174,6 +176,7 @@ class VideoEstimate:
     guided_with_references: bool = False
     picture_tokens: float = 0.0
     edit: tuple[float, float] = (0.0, 0.0)
+    edit_setup_seconds: float | None = None
     excludes: tuple[str, ...] = ()
     forwards: int = 0
     fast_forwards: int = 0

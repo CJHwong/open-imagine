@@ -146,6 +146,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "description": "Thousands of tokens one picture adds to each step of a clip without a track.",
                 },
                 "edit": {"type": "array", "items": number},
+                "edit_setup_seconds": {
+                    "type": ["number", "null"],
+                    "description": "An Edit's floor and reported setup. Null takes fixed_seconds less enhance_seconds.",
+                },
                 "excludes": {"type": "array", "items": string},
                 "forwards": {
                     "type": "integer",
