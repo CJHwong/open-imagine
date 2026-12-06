@@ -180,9 +180,10 @@ campaign tested every option on it.
   backends carry the low end of a measured idle; the four MLX backends with a declared resident
   budget declare `0.0`.
 - With the memory check on, a request that does not fit may release another loaded model for its
-  own peak, and is admitted by the headroom measured after the release. It never releases the
-  model it will use: a warm request that still does not fit is a credit question, not an
-  eviction one.
+  own peak, and is admitted by the headroom measured after the release. When no other model is
+  left and the request still does not fit, it releases the model it will use and loads it cold.
+  On the M5 Pro this admits a warm 8-bit 768 generate (37.2 GiB free against 43.2 needed, 45.3
+  after the release) and every warm bf16 repeat, for a reload of 1 to 2 seconds.
 - The Mac estimator answers only on the calibrated SoC and memory total.
 - macOS headroom comes from `vm_stat` free and inactive page counts, not the `memory_pressure`
   percentage.

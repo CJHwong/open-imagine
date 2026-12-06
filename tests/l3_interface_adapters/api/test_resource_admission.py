@@ -482,27 +482,69 @@ def test_preparation_does_nothing_without_an_expendable_release():
     admission.prepare({"backend": "model"})
 
 
-def test_preparation_stops_when_a_release_returns_no_memory(monkeypatch):
+class LoadedModels:
+    """Releases that each detach one loaded model and return no memory, with a bound of
+    `bound_each` per model still loaded, or no bound when it is None."""
+
+    def __init__(self, count: int, bound_each: float | None):
+        self.count = count
+        self.bound_each = bound_each
+        self.released = 0
+
+    def bound(self, backend: str) -> float | None:
+        return None if self.bound_each is None else self.count * self.bound_each
+
+    def release(self, backend: str) -> bool:
+        if not self.count:
+            return False
+        self.count -= 1
+        self.released += 1
+        return True
+
+
+def test_preparation_stops_when_a_release_of_an_unbudgeted_model_returns_no_memory(monkeypatch):
     import studio.l3_interface_adapters.api.resource_admission as module
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
     estimates.estimate.return_value = 40
-    release = Mock(return_value=True)
+    loaded = LoadedModels(3, None)
     ticks = iter(range(1000))
     monkeypatch.setattr(module.time, "sleep", Mock())
     monkeypatch.setattr(module.time, "monotonic", lambda: next(ticks) * 0.1)
     admission = module.ResourceAdmission(
         lambda: (128 * GIB, 20 * GIB),
         estimates,
-        InMemoryStudioSettingsGateway(False),
-        expendable_gib=lambda backend: 22,
-        release_expendable=release,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=loaded.bound,
+        release_evictable=loaded.release,
     )
 
-    admission.prepare({"backend": "model"})
+    with pytest.raises(InsufficientMemory):
+        admission.prepare({"backend": "model"})
 
-    release.assert_called_once_with("model")
+    assert loaded.released == 1
+
+
+def test_preparation_refuses_at_once_when_there_is_nothing_left_to_release():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    estimates = Mock()
+    estimates.estimate.return_value = 40
+    loaded = LoadedModels(0, None)
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, 20 * GIB),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=loaded.bound,
+        release_evictable=loaded.release,
+    )
+
+    with pytest.raises(InsufficientMemory):
+        admission.prepare({"backend": "model"})
+
+    assert loaded.released == 0
 
 
 def test_admission_refuses_before_a_release_when_no_release_could_make_room():
@@ -608,7 +650,7 @@ def test_the_final_check_refuses_from_measured_headroom_when_a_release_returns_n
 
     estimates = Mock()
     estimates.estimate.return_value = 40
-    release = Mock(return_value=True)
+    loaded = LoadedModels(1, 30)
     ticks = iter(range(1000))
     monkeypatch.setattr(module.time, "sleep", Mock())
     monkeypatch.setattr(module.time, "monotonic", lambda: next(ticks) * 0.1)
@@ -616,13 +658,13 @@ def test_the_final_check_refuses_from_measured_headroom_when_a_release_returns_n
         lambda: (128 * GIB, 20 * GIB),
         estimates,
         InMemoryStudioSettingsGateway(True),
-        evictable_gib=lambda backend: 30,
-        release_evictable=release,
+        evictable_gib=loaded.bound,
+        release_evictable=loaded.release,
     )
 
     with pytest.raises(InsufficientMemory, match=r"about 20\.0 GiB"):
         admission.prepare({"backend": "model"})
-    release.assert_called_once_with("model")
+    assert loaded.released == 1
 
 
 def test_cancellation_ends_reclamation_before_the_next_release():
@@ -684,6 +726,8 @@ def test_cancellation_ends_the_wait_for_released_memory():
     estimates.estimate.return_value = 40
     checks = []
 
+    loaded = LoadedModels(3, 20)
+
     def should_stop():
         checks.append(True)
         return len(checks) > 1
@@ -692,13 +736,14 @@ def test_cancellation_ends_the_wait_for_released_memory():
         lambda: (128 * GIB, 20 * GIB),
         estimates,
         InMemoryStudioSettingsGateway(True),
-        evictable_gib=lambda backend: 60,
-        release_evictable=lambda backend: True,
+        evictable_gib=loaded.bound,
+        release_evictable=loaded.release,
     )
 
     with pytest.raises(Cancelled):
         admission.prepare({"backend": "model"}, should_stop=should_stop)
     assert len(checks) == 2
+    assert loaded.released == 1
 
 
 def test_a_request_larger_than_the_machine_is_refused_before_any_release():
@@ -721,3 +766,502 @@ def test_a_request_larger_than_the_machine_is_refused_before_any_release():
     with pytest.raises(InsufficientMemory):
         admission.prepare({"backend": "model"})
     release.assert_not_called()
+
+
+class SimulatedMachine:
+    """Physical memory that the loaded models hold and give back when they are released."""
+
+    def __init__(self, total_gib: float, free_gib: float):
+        self.total_gib = total_gib
+        self.free_gib = free_gib
+
+    def headroom(self) -> tuple[int, int]:
+        return int(self.total_gib * GIB), int(self.free_gib * GIB)
+
+
+class SimulatedModel:
+    """A loaded model that returns `returns_gib` to the machine when it is released, or
+    raises when `fails` is set. Calling `release` twice returns nothing the second time."""
+
+    def __init__(self, machine: SimulatedMachine, returns_gib: float, *, fails: bool = False):
+        self.machine = machine
+        self.returns_gib = returns_gib
+        self.fails = fails
+        self.releases = 0
+
+    def load(self) -> None:
+        pass
+
+    def prepare(self) -> None:
+        pass
+
+    def release(self) -> None:
+        if self.fails:
+            raise RuntimeError("the engine would not free")
+        self.releases += 1
+        self.machine.free_gib += self.returns_gib
+        self.returns_gib = 0.0
+
+
+def simulated_studio(monkeypatch, machine, models, *, policy="boundary", footprints=None, credits=None, expendable=()):
+    """The real residency and admission over a simulated machine. Time is a counter, so
+    a wait for released memory that never comes ends at once and deterministically."""
+    import studio.l3_interface_adapters.api.resource_admission as module
+    from studio.l3_interface_adapters.gateways.in_memory.model_residency_gateway import (
+        InMemoryModelResidencyGateway,
+    )
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    ticks = iter(range(100_000))
+    monkeypatch.setattr(module.time, "sleep", Mock())
+    monkeypatch.setattr(module.time, "monotonic", lambda: next(ticks) * 0.1)
+    residency = InMemoryModelResidencyGateway(
+        models,
+        policy=policy,
+        boundary_gib=machine.total_gib * 0.84 if policy == "boundary" else None,
+        footprints=footprints,
+        credits=credits,
+        expendable=expendable,
+    )
+    estimates = Mock()
+    admission = module.ResourceAdmission(
+        machine.headroom,
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        residency.resident_gib,
+        residency.reclaimable_gib,
+        residency.expendable_gib,
+        residency.release_expendable,
+        residency.evictable_gib,
+        residency.release_evictable,
+        residency.warm_release_gib,
+        residency.free,
+    )
+    return residency, admission, estimates
+
+
+def admit_and_prepare(admission, backend):
+    admission.check({"backend": backend})
+    admission.prepare({"backend": backend})
+
+
+def test_simulated_a_run_releases_two_models_when_one_is_not_enough(monkeypatch):
+    machine = SimulatedMachine(64, 20)
+    models = {name: SimulatedModel(machine, 12) for name in ("older", "newer", "kept", "next")}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"older": 12, "newer": 12, "kept": 12, "next": 30}
+    )
+    for name in ("older", "newer", "kept"):
+        residency.claim(name)
+    estimates.estimate.return_value = 30
+
+    admit_and_prepare(admission, "next")
+
+    assert residency.resident_ids() == ("kept",)
+    assert machine.free_gib == 44
+    assert models["kept"].releases == 0
+
+
+def test_simulated_a_release_that_returns_nothing_does_not_end_the_reclaim_while_another_model_could_help(monkeypatch):
+    # The oldest model holds nothing it can give back now, for example a worker whose
+    # weights an earlier mode already freed. The next model holds enough for the run.
+    machine = SimulatedMachine(64, 20)
+    models = {
+        "empty": SimulatedModel(machine, 0),
+        "large": SimulatedModel(machine, 20),
+        "next": SimulatedModel(machine, 0),
+    }
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"empty": 9, "large": 20, "next": 30}
+    )
+    residency.claim("empty")
+    residency.claim("large")
+    estimates.estimate.return_value = 30
+
+    admit_and_prepare(admission, "next")
+
+    assert residency.resident_ids() == ()
+    assert machine.free_gib == 40
+
+
+def test_simulated_a_run_that_no_release_could_fit_keeps_the_warm_models(monkeypatch):
+    machine = SimulatedMachine(64, 20)
+    models = {name: SimulatedModel(machine, 10) for name in ("warm", "other", "next")}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"warm": 10, "other": 10, "next": 50}
+    )
+    residency.claim("warm")
+    residency.claim("other")
+    estimates.estimate.return_value = 50
+
+    with pytest.raises(InsufficientMemory):
+        admission.check({"backend": "next"})
+
+    assert residency.resident_ids() == ("warm", "other")
+    assert all(model.releases == 0 for model in models.values())
+
+
+def test_simulated_a_run_larger_than_the_machine_releases_nothing_even_beside_an_unbudgeted_model(monkeypatch):
+    machine = SimulatedMachine(64, 20)
+    models = {
+        "warm": SimulatedModel(machine, 10),
+        "unbudgeted": SimulatedModel(machine, 10),
+        "next": SimulatedModel(machine, 0),
+    }
+    residency, admission, estimates = simulated_studio(monkeypatch, machine, models, footprints={"warm": 10})
+    residency.claim("warm")
+    estimates.estimate.return_value = 60
+
+    with pytest.raises(InsufficientMemory):
+        admission.check({"backend": "next"})
+    with pytest.raises(InsufficientMemory):
+        admission.prepare({"backend": "next"})
+
+    assert residency.resident_ids() == ("warm",)
+    assert models["warm"].releases == 0
+
+
+def test_simulated_a_budget_that_overstates_the_release_is_refused_from_measured_headroom(monkeypatch):
+    # The budget says 30 GiB could come back, so the check lets the plan try; the
+    # release returns 4, and the final decision is the measured one.
+    machine = SimulatedMachine(64, 20)
+    models = {"warm": SimulatedModel(machine, 4), "next": SimulatedModel(machine, 0)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"warm": 30, "next": 40}
+    )
+    residency.claim("warm")
+    estimates.estimate.return_value = 40
+
+    admission.check({"backend": "next"})
+    with pytest.raises(InsufficientMemory, match=r"about 24\.0 GiB is available"):
+        admission.prepare({"backend": "next"})
+
+    assert residency.resident_ids() == ()
+
+
+def test_simulated_a_claim_credit_and_its_budget_are_counted_once(monkeypatch):
+    # Under immediate the claim frees the other model: its 10 GiB credit counts as free,
+    # and only the 5 GiB above it may count as a possible release.
+    machine = SimulatedMachine(64, 20)
+    models = {"warm": SimulatedModel(machine, 15), "next": SimulatedModel(machine, 0)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"warm": 15}, credits={"warm": 10}
+    )
+    residency.claim("warm")
+
+    assert residency.reclaimable_gib("next") == 10
+    assert residency.evictable_gib("next") == 5
+    models["warm"].returns_gib = 10  # the budget overstated it: only the credit comes back
+    estimates.estimate.return_value = 27
+    admission.check({"backend": "next"})
+    with pytest.raises(InsufficientMemory, match=r"about 30\.0 GiB is available"):
+        admission.prepare({"backend": "next"})
+
+
+def test_simulated_a_claim_credit_and_its_budget_are_counted_once_when_the_budget_holds(monkeypatch):
+    machine = SimulatedMachine(64, 20)
+    models = {"warm": SimulatedModel(machine, 15), "next": SimulatedModel(machine, 0)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"warm": 15}, credits={"warm": 10}
+    )
+    residency.claim("warm")
+
+    assert residency.reclaimable_gib("next") == 10
+    assert residency.evictable_gib("next") == 5
+    estimates.estimate.return_value = 33  # needs 23 + 8 after the credit: 31 > 20 + 5 + 10 - 10
+    with pytest.raises(InsufficientMemory):
+        admission.check({"backend": "next"})
+    estimates.estimate.return_value = 27  # needs 17 + 8 = 25 <= 20 + 5
+    admit_and_prepare(admission, "next")
+    assert residency.resident_ids() == ()
+    assert machine.free_gib == 35
+
+
+def test_simulated_a_failed_release_keeps_the_model_owned_and_resident_and_refuses(monkeypatch):
+    machine = SimulatedMachine(64, 20)
+    models = {
+        "stuck": SimulatedModel(machine, 20, fails=True),
+        "warm": SimulatedModel(machine, 20),
+        "next": SimulatedModel(machine, 0),
+    }
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"stuck": 20, "warm": 20, "next": 30}
+    )
+    residency.claim("stuck")
+    residency.claim("warm")
+    estimates.estimate.return_value = 30
+
+    with pytest.raises(RuntimeError):
+        admit_and_prepare(admission, "next")
+
+    assert residency.resident_ids() == ("stuck", "warm")
+    assert residency.active_id() == "warm"
+    assert machine.free_gib == 20
+
+
+def test_simulated_a_cancel_after_one_release_keeps_the_remaining_models(monkeypatch):
+    from studio.l1_entities.errors import Cancelled
+
+    machine = SimulatedMachine(64, 20)
+    models = {name: SimulatedModel(machine, 5) for name in ("first", "second", "third", "next")}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"first": 5, "second": 5, "third": 5, "next": 30}
+    )
+    for name in ("first", "second", "third"):
+        residency.claim(name)
+    estimates.estimate.return_value = 30
+
+    def stop_after_the_first_release():
+        return models["first"].releases > 0
+
+    with pytest.raises(Cancelled):
+        admission.prepare({"backend": "next"}, should_stop=stop_after_the_first_release)
+
+    assert residency.resident_ids() == ("second", "third")
+
+
+def test_simulated_a_warm_run_refused_for_the_weights_it_holds_releases_them_and_runs_cold(monkeypatch):
+    # The office's 8-bit Qwen, 2026-12-06: warm g768 after g512, 35.9 GiB free, the
+    # model holds 7.6, and the run needs 35.2 + 8.
+    machine = SimulatedMachine(64, 35.9)
+    models = {"qwen": SimulatedModel(machine, 7.6)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"qwen": 27.94}
+    )
+    residency.claim("qwen")
+    estimates.estimate.return_value = 35.2
+
+    admit_and_prepare(admission, "qwen")
+
+    assert models["qwen"].releases == 1
+    assert residency.resident_ids() == ()
+    assert residency.claim("qwen") == ()
+    assert residency.resident_ids() == ("qwen",)
+
+
+def test_simulated_a_warm_run_that_fits_keeps_its_model(monkeypatch):
+    machine = SimulatedMachine(64, 40)
+    models = {"qwen": SimulatedModel(machine, 7.6)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"qwen": 27.94}
+    )
+    residency.claim("qwen")
+    estimates.estimate.return_value = 26.3
+
+    admit_and_prepare(admission, "qwen")
+
+    assert models["qwen"].releases == 0
+    assert residency.resident_ids() == ("qwen",)
+
+
+def test_simulated_a_warm_run_that_cannot_fit_even_cold_keeps_its_model(monkeypatch):
+    machine = SimulatedMachine(64, 20)
+    models = {"warm": SimulatedModel(machine, 10)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"warm": 10}
+    )
+    residency.claim("warm")
+    estimates.estimate.return_value = 40
+
+    with pytest.raises(InsufficientMemory):
+        admission.check({"backend": "warm"})
+    with pytest.raises(InsufficientMemory):
+        admission.prepare({"backend": "warm"})
+
+    assert models["warm"].releases == 0
+    assert residency.resident_ids() == ("warm",)
+
+
+def test_simulated_a_warm_release_that_returns_too_little_is_refused_from_measured_headroom(monkeypatch):
+    machine = SimulatedMachine(64, 35.9)
+    models = {"qwen": SimulatedModel(machine, 3)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"qwen": 27.94}
+    )
+    residency.claim("qwen")
+    estimates.estimate.return_value = 35.2
+
+    admission.check({"backend": "qwen"})
+    with pytest.raises(InsufficientMemory, match=r"about 38\.9 GiB is available"):
+        admission.prepare({"backend": "qwen"})
+
+    assert models["qwen"].releases == 1
+
+
+def test_simulated_a_warm_model_is_released_only_after_the_other_models(monkeypatch):
+    machine = SimulatedMachine(64, 35)
+    models = {"other": SimulatedModel(machine, 2), "qwen": SimulatedModel(machine, 8)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"other": 2, "qwen": 27.94}
+    )
+    residency.claim("other")
+    residency.claim("qwen")
+    estimates.estimate.return_value = 35.2
+
+    admit_and_prepare(admission, "qwen")
+
+    assert (models["other"].releases, models["qwen"].releases) == (1, 1)
+    assert machine.free_gib == 45
+
+
+def test_simulated_a_warm_model_stays_while_an_unbudgeted_model_is_still_loaded(monkeypatch):
+    # The first unbudgeted release returns nothing, which ends the reclaim with the
+    # second still loaded, so the warm model is not the next to go.
+    machine = SimulatedMachine(64, 35.9)
+    models = {
+        "first": SimulatedModel(machine, 0),
+        "second": SimulatedModel(machine, 0),
+        "qwen": SimulatedModel(machine, 7.6),
+    }
+    residency, admission, estimates = simulated_studio(monkeypatch, machine, models, footprints={"qwen": 27.94})
+    residency.claim("qwen")
+    residency._resident[:0] = ["first", "second"]  # loaded without a budget
+    estimates.estimate.return_value = 35.2
+
+    with pytest.raises(InsufficientMemory):
+        admit_and_prepare(admission, "qwen")
+
+    assert (models["first"].releases, models["second"].releases, models["qwen"].releases) == (1, 0, 0)
+
+
+def test_simulated_a_warm_model_is_not_released_with_the_check_off(monkeypatch):
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    machine = SimulatedMachine(64, 35.9)
+    models = {"qwen": SimulatedModel(machine, 7.6)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"qwen": 27.94}
+    )
+    admission._settings = InMemoryStudioSettingsGateway(False)
+    residency.claim("qwen")
+    estimates.estimate.return_value = 35.2
+
+    admit_and_prepare(admission, "qwen")
+
+    assert models["qwen"].releases == 0
+
+
+def test_simulated_a_cancel_before_the_warm_release_keeps_the_model(monkeypatch):
+    from studio.l1_entities.errors import Cancelled
+
+    machine = SimulatedMachine(64, 35.9)
+    models = {"qwen": SimulatedModel(machine, 7.6)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"qwen": 27.94}
+    )
+    residency.claim("qwen")
+    estimates.estimate.return_value = 35.2
+
+    checks = []
+
+    def stop_at_the_warm_release():
+        checks.append(True)
+        return len(checks) > 1
+
+    with pytest.raises(Cancelled):
+        admission.prepare({"backend": "qwen"}, should_stop=stop_at_the_warm_release)
+
+    assert len(checks) == 2
+    assert models["qwen"].releases == 0
+    assert residency.resident_ids() == ("qwen",)
+
+
+def test_simulated_other_models_go_first_while_they_and_the_warm_model_together_could_fit(monkeypatch):
+    machine = SimulatedMachine(64, 10)
+    models = {
+        "first": SimulatedModel(machine, 5),
+        "second": SimulatedModel(machine, 5),
+        "warm": SimulatedModel(machine, 30),
+    }
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"first": 5, "second": 5, "warm": 30}
+    )
+    for name in ("first", "second", "warm"):
+        residency.claim(name)
+    estimates.estimate.return_value = 40
+
+    admit_and_prepare(admission, "warm")
+
+    assert [model.releases for model in models.values()] == [1, 1, 1]
+    assert machine.free_gib == 50
+
+
+def test_simulated_a_warm_model_without_a_budget_is_not_released(monkeypatch):
+    machine = SimulatedMachine(64, 35.9)
+    models = {"warm": SimulatedModel(machine, 7.6)}
+    residency, admission, estimates = simulated_studio(monkeypatch, machine, models, policy="immediate")
+    residency.claim("warm")
+    estimates.estimate.return_value = 35.2
+
+    with pytest.raises(InsufficientMemory):
+        admit_and_prepare(admission, "warm")
+
+    assert models["warm"].releases == 0
+
+
+def test_simulated_a_warm_release_that_fails_keeps_the_model_owned_and_resident(monkeypatch):
+    machine = SimulatedMachine(64, 35.9)
+    models = {"qwen": SimulatedModel(machine, 7.6, fails=True)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, policy="immediate", footprints={"qwen": 27.94}
+    )
+    residency.claim("qwen")
+    estimates.estimate.return_value = 35.2
+
+    with pytest.raises(RuntimeError):
+        admit_and_prepare(admission, "qwen")
+
+    assert residency.resident_ids() == ("qwen",)
+    assert residency.active_id() == "qwen"
+    models["qwen"].fails = False
+    residency.release_active()
+    assert residency.resident_ids() == ()
+
+
+def test_simulated_with_the_check_off_every_expendable_goes_while_each_returns_memory(monkeypatch):
+    # The expendables' figure is their credits, a floor: it may not stop the reclaim.
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    machine = SimulatedMachine(64, 10)
+    models = {"one": SimulatedModel(machine, 6), "two": SimulatedModel(machine, 6), "next": SimulatedModel(machine, 0)}
+    residency, admission, estimates = simulated_studio(
+        monkeypatch,
+        machine,
+        models,
+        footprints={"one": 6, "two": 6, "next": 20},
+        expendable=("one", "two"),
+    )
+    admission._settings = InMemoryStudioSettingsGateway(False)
+    residency.claim("one")
+    residency.claim("two")
+    estimates.estimate.return_value = 20
+
+    admission.prepare({"backend": "next"})
+
+    assert (models["one"].releases, models["two"].releases) == (1, 1)
+    assert machine.free_gib == 22
+
+
+def test_simulated_a_failed_expendable_release_restores_the_owner(monkeypatch):
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    machine = SimulatedMachine(64, 10)
+    models = {
+        "rewriter": SimulatedModel(machine, 6, fails=True),
+        "image": SimulatedModel(machine, 0),
+        "next": SimulatedModel(machine, 0),
+    }
+    residency, admission, estimates = simulated_studio(
+        monkeypatch, machine, models, footprints={"rewriter": 6, "image": 1, "next": 20}, expendable=("rewriter",)
+    )
+    admission._settings = InMemoryStudioSettingsGateway(False)
+    residency.claim("rewriter")
+    residency.claim("image")
+    estimates.estimate.return_value = 20
+
+    with pytest.raises(RuntimeError):
+        admission.prepare({"backend": "next"})
+
+    assert residency.resident_ids() == ("rewriter", "image")
+    residency.release_active()
+    assert residency.resident_ids() == ("rewriter",)

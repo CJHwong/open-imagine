@@ -469,15 +469,23 @@ loaded already, admission subtracts its `resident_gib` from the peak, because fr
 memory excludes a loaded model and the measured peak counts it again; the run pays
 only for what it allocates on top of the weights it holds. With the memory check on, a run
 that does not fit may release another loaded model for its own peak, expendable components
-first and then the oldest, never the model it will use; it measures the headroom again
-after each release and stops when one returns no memory. With the check off, it frees only
+first and then the oldest; it measures the headroom again after each release and stops
+once the budgets of the models still loaded could not cover the shortfall. One model can
+return nothing while the next holds enough, so a release that returns nothing ends the
+loop only when a loaded model without a budget leaves no bound. With the check off, it frees only
 expendable components. A declared budget is an upper bound, so admission uses it only to
-refuse a run that no release could fit: a run is admitted by the measured headroom after
-the releases, never by a budget. A loaded model with no budget leaves that bound unknown,
+decide whether a release could help: a run is admitted by the measured headroom after the
+releases, never by a budget. A loaded model with no budget leaves that bound unknown,
 so admission tries its release rather than refusing the run, unless the run needs more
-than the machine holds. A request for a loaded model is not an eviction case: its warm
-state is an admission credit, and a model with no declared credit is charged its full
-peak. `ReleaseModelUseCase`
+than the machine holds. A request for a loaded model pays its full peak when the model
+declares no credit, so it can be refused for the weights it holds. Then, and only when no
+other model is left to release and the model's budget above its credit could cover the
+shortfall, admission releases that model too and the run loads it cold. A run that fits
+warm keeps it, and a run that could not fit even cold is refused with it still loaded.
+The budget is an upper bound: an 8-bit Qwen Turbo returns about 7.5 GiB against its
+27.94 GiB budget, so a release can still end in a refusal on the measured headroom. That
+costs one reload of the model the next run loads anyway, and the other models released
+before it stay released. `ReleaseModelUseCase`
 takes the conditional path for a workspace leave and the unconditional one for
 `POST /api/v1/memory/release` and asset removal. `/api/v1/studio` reports the policy,
 the boundary, and the resident model IDs.

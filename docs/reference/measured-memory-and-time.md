@@ -730,6 +730,38 @@ Keeping the generator saved 1 to 4 s a step, the size of the 2 s spread between 
 generates, and raised the transcription drop from 1.46 to 4.04 GiB. The songs and covers were
 identical. The shipped lifecycle stays.
 
+### Qwen Turbo warm admission, 2026-12-06
+
+Office M5 Pro, 64 GiB, main 65d0e497, the memory check off, a fresh studio per repeat, two
+repeats, no release between steps. "Held" is the baseline free memory less the free memory at
+the step's submit: what the loaded model kept from the step before. The drop is measured from the
+submit, as above.
+
+| Step | 8-bit held (GiB) | 8-bit drop (GiB) | bf16 held (GiB) | bf16 drop (GiB) |
+| --- | --- | --- | --- | --- |
+| generate 512, cold | 0 | 22.65, 22.92 | 0 | 28.65, 28.93 |
+| generate 512, same prompt | 8.01, 7.34 | 16.87, 16.98 | 12.87, 13.19 | 16.71, 17.13 |
+| generate, new prompt (8-bit 768, bf16 512) | 8.06, 6.10 | 22.04, 23.94 | 12.47, 13.75 | 16.56, 16.82 |
+| edit 512, one reference | 3.03, 5.77 | 15.61, 13.12 | 12.91, 13.69 | 12.28, 11.46 |
+| edit 512, two new references | 7.76, 7.60 | 13.50, 12.99 | 10.56, 14.02 | 21.68, 20.40 |
+| generate 512 after the edits | 7.86, 7.27 | 14.27, 15.06 | 11.50, 13.55 | 15.20, 14.71 |
+| release returns | 7.60, 7.57 | | 11.06, 13.45 | |
+
+The model holds at most 8.06 GiB at 8-bit and 14.02 at bf16, under its 27.94 GiB budget. With no
+credit, the warm 8-bit 768 generate and every warm bf16 step need more than is free. A static
+credit cannot fix that: after the 768 generate the model held only 3.03 GiB, and a credit at the
+bf16 edit's bound, 8.15 GiB, still leaves the repeated bf16 generate short.
+
+With the check on, admission releases the loaded model in those cases and loads it cold:
+
+| Request | Needed with reserve (GiB) | Free at submit (GiB) | Free after the release (GiB) | Time, warm reference (s) |
+| --- | ---: | --- | --- | --- |
+| 8-bit generate 768 after a 512 | 43.2 | 37.19, 37.18 | 45.25, 45.73 | 15.3, 15.3 (14.2) |
+| bf16 generate 512 again | 40.5 | 31.43 | 45.81 | 8.2 (6.1) |
+
+The reload costs 1 to 2 s, because the weights stay in the file cache. A warm 8-bit 512 generate
+after the 768 fit without a release (37.5 free against 34.3).
+
 ### Mandarin
 
 | Request | Time (s) | Audio | Result | Source |
