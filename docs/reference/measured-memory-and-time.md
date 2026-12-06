@@ -309,8 +309,44 @@ With the check on, the four smaller edits were admitted and the 1024 edit was re
 loaded. A 512 edit now needs 28.7 + 8 GiB and fits beside the about 46 GiB an idle 64 GiB Mac has
 free; before, it needed 59.5 and never fitted. The 1024 rows filled the machine, with memory
 compressed and under 4 GiB left, so they read low; the grid stopped after the 2.80 GiB row, and
-the larger edits keep the earlier line. The 8-bit edit figures above predate the change and stay
-above it.
+the larger edits keep the earlier line. The 8-bit edit figures above predate the change; the
+next section replaces them.
+
+##### Qwen Turbo with compile off, 2026-12-06
+
+The generate loop now runs with MLX compile off. The compiled transformer kept MLX memory that a
+release never freed. On main, a release after each 512 generate or edit left 1.47 GiB of MLX
+memory active. With compile off it left under 1 KB. Earlier runs had kept up to 9.87 GiB, enough
+to refuse the next edit. The generated pixels change by a PSNR of 46 to 48 dB, and the edit's
+are unchanged. Office M5 Pro, 64 GiB, a fresh studio per case, the check off, two runs per case.
+The drop reads about 1 GiB higher with more memory free at the submit, which was 47 to 54 GiB
+here, so each estimate covers its higher row.
+
+| Request | Drop (GiB) | Lowest headroom (GiB) | Time (s) | Estimate (GiB) |
+| --- | --- | --- | --- | --- |
+| generate 512 | 23.24, 24.62 | 21.7 | 9.2, 11.2 | 26.3 (was 25.9) |
+| generate 768 | 31.63, 32.03 | 13.8 | 16.3, 17.4 | 35.2 (was 36.5) |
+| generate 960 x 640 | 33.09, 33.55 | 12.45 | 17.3, 18.3 | 35.2 (was 36.5) |
+| generate 1024 | 38.86, 41.16 | 6.6 | 29.5, 29.4 | 52.0 (bf16), unchanged |
+| edit 512, 1 reference | 22.44, 20.19 | 27.75 | 12.3, 12.3 | 24.5 (was 38.3) |
+| edit 512, 3 references | 21.09, 21.37 | 26.56 | 14.4, 14.4 | 24.5 (was 41.94) |
+| edit 512, 6 references | 22.79, 22.85 | 24.84 | 19.8, 19.8 | 24.5 (was 47.4) |
+| edit 768, 1 reference | 27.40, 27.11, 27.49 | 20.3 | 22.4 to 23.6 | 29.1 (was 51.72) |
+| edit 1024, 1 reference | 43.18, 42.32 | 10.2 | 40.6, 39.6 | 44.8 (was 52.02) |
+| edit 768, 3 references | 47.31 | 0.36 | 33.7 | 55.56 (bf16 line), unchanged |
+| bf16 generate 512 | 29.77, 30.95 | 20.5 | 10.2, 10.3 | 32.5 (was 31.2) |
+| bf16 generate 768 | 38.13, 38.26 | 12.1 | 15.3, 15.3 | 41.7 |
+| bf16 generate 960 x 640 | 40.04, 40.13 | 10.2 | 17.4, 17.4 | 41.7 |
+| bf16 generate 1024 | 45.52, 46.35 | 4.0 | 27.3, 27.4 | 52.0 |
+| bf16 edit 512, 1 reference | 28.06, 25.94 | 25.0 | 12.3, 12.4 | 29.6 (was 28.7) |
+| bf16 edit 512, 3 references | 27.11, 28.04 | 22.9 | 14.4, 14.4 | 30.06 (was 29.42) |
+| bf16 edit 512, 6 references | 28.77, 29.24 | 20.8 | 19.8, 19.6 | 30.75 (was 30.5) |
+| bf16 edit 768, 1 reference | 33.63, 33.87 | 16.7 | 21.4, 22.4 | 35.6 |
+
+The 8-bit edit estimates fell by 14 to 23 GiB: the edit drops its text encoder before the loop, as
+the bf16 edit does. The 1024 generate left 6.6 GiB, under the 7 GiB of a clean row, and an earlier
+run read 45.50, so it keeps the bf16 step. The 768 edit with three references filled the machine, so the grid stopped there, and it
+and every larger edit keep the bf16 line. The times stay within 7% of the rows above.
 
 #### Krea 2 Turbo (`krea_2`)
 
