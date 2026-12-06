@@ -1094,8 +1094,8 @@ and each line continues past its largest measured clip.
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
-| AuK Flash CUDA bf16 | 19.62 | 0.26, 12 s design | 15.6 | 20.5 + 0.02 per second |
-| Base AuK CUDA bf16 | 19.40 | 0.02, 4 s design | 15.6 | 20.4 + 0.02 per second |
+| AuK Flash CUDA bf16 | 19.86 | 0.32, 12 s design | 16.2 | 20.5 + 0.02 per second |
+| Base AuK CUDA bf16 | 19.83 | 0.18, 4 s design | 16.2 | 20.4 + 0.02 per second |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
 

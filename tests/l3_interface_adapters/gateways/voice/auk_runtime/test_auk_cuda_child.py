@@ -5,6 +5,7 @@ contract: the weights its variant fetches, the call it makes, and the JSON it an
 """
 
 import base64
+import builtins
 import ctypes
 import importlib.util
 import io
@@ -539,11 +540,26 @@ def test_without_the_cublas_wheel_torch_keeps_the_copy_it_carries(monkeypatch, m
     assert loaded == []
 
 
-def test_the_engine_load_swaps_cublas_first(engines, monkeypatch):
+def test_the_engine_load_swaps_cublas_before_it_imports_torch(engines, monkeypatch):
+    """Once torch is imported its bundled cuBLAS holds the soname, and a later load is a
+    second copy nobody calls: the GEMMs would fall back to the SIMT kernel without an error."""
     child = load_child()
-    swapped = []
-    monkeypatch.setattr(child, "load_the_newer_cublas", lambda: swapped.append(len(FakeAuk.built)))
+    events = []
+    monkeypatch.setattr(child, "load_the_newer_cublas", lambda: events.append("cublas"))
+    real_import = builtins.__import__
 
+    def recording_import(name, *args, **kwargs):
+        if name == "torch" or name.startswith("torch."):
+            events.append("torch")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", recording_import)
     child.load_engine(child.VARIANTS["flash"])
 
-    assert swapped == [0]  # before the engine was built
+    assert events[:2] == ["cublas", "torch"]
+
+
+def test_the_header_pins_the_cublas_wheel_on_aarch64_only():
+    """Without the pin the preload finds nothing and torch keeps cuBLAS 12.8; on x86_64 the
+    torch wheel pins its own cuBLAS, and a second pin would not resolve."""
+    assert "#     \"nvidia-cublas-cu12==12.9.1.4; platform_machine == 'aarch64'\"," in CHILD_SCRIPT.read_text()

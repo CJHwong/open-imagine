@@ -33,7 +33,7 @@ def footprint() -> float:
 
 
 def credit() -> float:
-    """The low end of the measured studio idle; a discrete card has no measurement."""
+    """A floor under every measured studio idle (15.3 to 16.15 GiB); a discrete card has none."""
     return 15.3 if integrated_memory() else 0.0
 
 
