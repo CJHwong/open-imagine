@@ -5,6 +5,7 @@ contract: the weights its variant fetches, the call it makes, and the JSON it an
 """
 
 import base64
+import ctypes
 import importlib.util
 import io
 import json
@@ -500,3 +501,49 @@ def test_what_the_engine_prints_goes_to_stderr_not_into_the_replies(engines, mon
     monkeypatch.setattr(child, "load_engine", noisy_load)
     answers, said = drive(monkeypatch, child, "flash", [job()])  # every stdout line must parse as a reply
     assert len(answers) == 1 and "Loading weights 100%" in said
+
+
+def test_the_cublas_wheel_loads_its_libraries_globally_lt_first(monkeypatch, tmp_path):
+    """The torch that loads after them finds both sonames taken and uses these copies."""
+    package = tmp_path / "nvidia" / "cublas"
+    (package / "lib").mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in [name for name in sys.modules if name == "nvidia" or name.startswith("nvidia.")]:
+        monkeypatch.delitem(sys.modules, name)
+    loaded = []
+    monkeypatch.setattr(ctypes, "CDLL", lambda path, mode: loaded.append((path, mode)))
+
+    load_child().load_the_newer_cublas()
+
+    assert loaded == [
+        (str(package / "lib" / "libcublasLt.so.12"), ctypes.RTLD_GLOBAL),
+        (str(package / "lib" / "libcublas.so.12"), ctypes.RTLD_GLOBAL),
+    ]
+
+
+@pytest.mark.parametrize("missing", ["no nvidia namespace", "no cublas package"])
+def test_without_the_cublas_wheel_torch_keeps_the_copy_it_carries(monkeypatch, missing):
+    def find_spec(name):
+        if missing == "no nvidia namespace":
+            raise ModuleNotFoundError(name)
+        return None
+
+    child = load_child()
+    monkeypatch.setattr(child.importlib.util, "find_spec", find_spec)
+    loaded = []
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: loaded.append(args))
+
+    child.load_the_newer_cublas()
+
+    assert loaded == []
+
+
+def test_the_engine_load_swaps_cublas_first(engines, monkeypatch):
+    child = load_child()
+    swapped = []
+    monkeypatch.setattr(child, "load_the_newer_cublas", lambda: swapped.append(len(FakeAuk.built)))
+
+    child.load_engine(child.VARIANTS["flash"])
+
+    assert swapped == [0]  # before the engine was built
