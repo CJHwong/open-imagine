@@ -11,6 +11,12 @@ in 3 of 8 runs. With 1.5 s it lost none in 8 runs, so no window is shorter than 
 
 One call holds about 25 seconds: a 24-second clone read 6 of 6 hard words. Longer
 text is split at sentence ends, and a sentence still too long at clause marks.
+
+The Mac splits at 15 seconds. A 224-word design at 25-second calls needs a 40.6 GiB estimate,
+48.6 with the reserve, and an idle 64 GiB M5 Pro has about 46 free, so the check refused it.
+At 15 seconds it needs 34.0, and it ran 0.8 s slower cold with no swap. CUDA keeps 25 seconds,
+the length of the output the user listened to and kept. A requested length still makes one call
+of up to 25 seconds on the Mac: only the automatic split moved.
 """
 
 import re
@@ -18,7 +24,10 @@ import re
 HAN_PER_SECOND = 5.3
 WORDS_PER_SECOND = 2.7
 MIN_SECONDS = 1.5
-CHUNK_SECONDS = 25.0
+CUDA_CHUNK_SECONDS = 25.0
+MLX_CHUNK_SECONDS = 15.0
+# A requested length is one call on every platform, so a text up to this length is not split.
+REQUESTED_CALL_SECONDS = 25.0
 
 HAN = re.compile(r"[㐀-䶿一-鿿]")
 WORD = re.compile(r"[A-Za-z0-9]+(?:['.][A-Za-z0-9]+)*")
@@ -30,20 +39,23 @@ def estimate_seconds(text: str) -> float:
     return max(MIN_SECONDS, len(HAN.findall(text)) / HAN_PER_SECOND + len(WORD.findall(text)) / WORDS_PER_SECOND)
 
 
-def _split_long(piece: str) -> list[str]:
-    if estimate_seconds(piece) <= CHUNK_SECONDS:
+def _split_long(piece: str, chunk_seconds: float) -> list[str]:
+    if estimate_seconds(piece) <= chunk_seconds:
         return [piece]
     return [part for part in CLAUSE_END.split(piece) if part.strip()]
 
 
-def chunk_text(text: str) -> list[str]:
-    """Group sentences into chunks of up to CHUNK_SECONDS of speech each."""
+def chunk_text(text: str, chunk_seconds: float) -> list[str]:
+    """Group sentences into chunks of up to chunk_seconds of speech each."""
     pieces = [
-        part for sentence in SENTENCE_END.split(text) if sentence.strip() for part in _split_long(sentence.strip())
+        part
+        for sentence in SENTENCE_END.split(text)
+        if sentence.strip()
+        for part in _split_long(sentence.strip(), chunk_seconds)
     ]
     chunks: list[str] = []
     for piece in pieces:
-        if chunks and estimate_seconds(chunks[-1] + piece) <= CHUNK_SECONDS:
+        if chunks and estimate_seconds(chunks[-1] + piece) <= chunk_seconds:
             chunks[-1] = chunks[-1] + (" " if WORD.match(piece) else "") + piece
         else:
             chunks.append(piece)

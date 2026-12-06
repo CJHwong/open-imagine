@@ -6,8 +6,9 @@ the summed `phys_footprint` of the studio's process tree, sampled once a second,
 before the case (13 GiB that the idle studio process held). Some long runs swapped, so they may
 read low; each line below covers them as measured.
 
-AuK splits a script into calls of at most 25 seconds and runs them in turn. The longest call
-sets the peak: a five-call script peaked at the level of one 24-second call.
+AuK splits a script into calls and runs them in turn. The rows below split at 25 seconds; the
+Mac now splits at 15 (see chunks.py). The longest call sets the peak: a five-call script peaked
+at the level of one 24-second call. A requested length is one call and still reaches 25 seconds.
 
     mode     longest call   reference   peak GiB
     clone       4.4 s          4.5 s     13, 15, 13
@@ -30,8 +31,8 @@ AuK Base design 4.4 s took 18.4 GiB, a 71-word two-call design took 24.0, and cl
 15.2. AuK Flash took 15.6 for a 4.4-second edit with a 4.5-second reference, 17.2 for a clone
 with a 115-second reference, and 32.9 for a 97-word two-call design. All stay below the bound
 above. AuK Base uses the same estimator. A clone reference runs to the adapter's 120 seconds.
-Clone and design split a script into calls of at most 25 seconds, and the adapter refuses a
-seconds value that would span more than one call.
+Clone and design split a script into calls of at most 15 seconds on the Mac. A seconds value
+makes one call of up to 25 seconds, and the adapter refuses it for a longer script.
 
 Edit is not split. The engine runs one call, with the requested seconds or the reference length.
 The 4.4-second edit with a 4.5-second reference measured 15.6 GiB, and a 4-second edit 16.68 to
@@ -44,7 +45,12 @@ from collections.abc import Mapping
 import numpy
 
 from studio.l3_interface_adapters.gateways.memory.inputs import _reference_seconds
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import CHUNK_SECONDS, chunk_text, estimate_seconds
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
+    MLX_CHUNK_SECONDS,
+    REQUESTED_CALL_SECONDS,
+    chunk_text,
+    estimate_seconds,
+)
 
 SHORTEST_CALL_SECONDS = 4.4
 SHORTEST_REFERENCE_SECONDS = 4.5
@@ -52,11 +58,21 @@ LONGEST_REFERENCE_SECONDS = 120.0
 # Clone and edit, refitted on 2026-12-06 at the figure admission reads: the drop in macOS
 # headroom, `vm_stat` free plus inactive pages, from the submit to the end of the case. The fit
 # without the margin stays above every clean row. The base covers a 13-word clone on a 4-second
-# reference (19.01 GiB). The call slope keeps its 2026-12-03 value: the 24-second calls swapped
-# or compressed memory at both metrics, so their rows (41 to 48 GiB) read low and the refit
-# does not lower their bound.
+# reference (19.01 GiB). The 24-second calls swapped or compressed memory at both metrics, so
+# their rows (41 to 48 GiB) read low and no refit lowers their bound.
+#
+# The call slope rose from 1.45 on 2026-12-06, when a 9.63-second call measured, as the higher
+# of two fresh-studio runs at about 51 GiB free: 26.60, 31.69, 33.78 and 30.81 GiB at references
+# of 4.5, 24.5, 44.5 and 104.5 seconds. At 1.45 the fit read 26.08, 31.28 and 30.38 at three
+# of them, below the drop. 1.56 is the lowest slope that covers all four after the rounding.
 CLONE_BASE_GIB = 18.5
-CLONE_GIB_PER_CALL_SECOND = 1.45
+CLONE_GIB_PER_CALL_SECOND = 1.56
+# Past a 9.63-second call the reference stops adding memory: a 14.82-second call measured 29.91,
+# 30.23 and 28.47 GiB at references of 4.5, 44.5 and 104.5 seconds, run at 45 to 48 GiB free,
+# where the same cases read 2 to 4 GiB lower than at 51. So a call up to the Mac chunk length
+# pays the larger of the 9.63-second bound at its reference and the call slope alone. That keeps
+# the bound from falling as the call grows. A longer call is a requested length and pays the sum.
+REFERENCE_TERM_LAST_CALL_SECONDS = 9.63
 # The reference adds memory up to a peak near 44.5 seconds and less after it: a 4.4-second call
 # dropped at most 17.62, 23.78, 27.88, 25.12, 22.2 and 22.81 GiB at 4.5, 24.5, 44.5, 64.5, 84.5
 # and 104.5 seconds. Each knot is that row less the base and the call, in (reference seconds,
@@ -120,15 +136,26 @@ def _longest_call(payload: Mapping[str, object]) -> float | None:
         return None
     if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds < 0:
         return None
-    longest = seconds or max(estimate_seconds(chunk) for chunk in chunk_text(text))
-    return longest if longest <= CHUNK_SECONDS else None
+    longest = seconds or max(estimate_seconds(chunk) for chunk in chunk_text(text, MLX_CHUNK_SECONDS))
+    return longest if longest <= REQUESTED_CALL_SECONDS else None
 
 
 def _clone_peak(call: float, reference: float) -> float:
-    """Clone and edit share one bound: the call above the shortest, plus the reference term."""
-    extra_call = max(call, SHORTEST_CALL_SECONDS) - SHORTEST_CALL_SECONDS
-    peak = CLONE_BASE_GIB + CLONE_GIB_PER_CALL_SECOND * extra_call + _reference_term(reference)
+    """Clone and edit share one bound. See REFERENCE_TERM_LAST_CALL_SECONDS for the flat part."""
+    if REFERENCE_TERM_LAST_CALL_SECONDS < call <= MLX_CHUNK_SECONDS:
+        peak = max(_call_and_reference(REFERENCE_TERM_LAST_CALL_SECONDS, reference), _call_term(call))
+    else:
+        peak = _call_and_reference(call, reference)
     return round(peak + MARGIN_GIB, 1)
+
+
+def _call_and_reference(call: float, reference: float) -> float:
+    return _call_term(call) + _reference_term(reference)
+
+
+def _call_term(call: float) -> float:
+    """The base, plus the call above the shortest one."""
+    return CLONE_BASE_GIB + CLONE_GIB_PER_CALL_SECOND * (max(call, SHORTEST_CALL_SECONDS) - SHORTEST_CALL_SECONDS)
 
 
 def _reference_term(reference: float) -> float:

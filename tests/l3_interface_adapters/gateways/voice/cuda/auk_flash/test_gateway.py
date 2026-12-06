@@ -26,6 +26,7 @@ def test_the_gateway_forwards_loading_batching_rendering_and_release(monkeypatch
 
     assert factory.call_args.args == (child, "flash")
     assert factory.call_args.kwargs["capabilities"].backend_id == "auk_flash"
+    assert factory.call_args.kwargs["chunk_seconds"] == 25.0  # Spark keeps the length of the output the user kept
     engine.load.assert_called_once_with()
     engine.prepare_batch.assert_called_once_with([job], cancelled)
     engine.run.assert_called_once_with(job, progress, cancelled)
