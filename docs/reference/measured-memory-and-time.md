@@ -175,6 +175,35 @@ FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 L
 | edit, one reference, output 1024, 16 steps | 23.04 | 62.03 | 104.9 | Decoded | 1 |
 | edit, two references, output 1024, 16 steps | 40.32 | 67.03 | 204.7 | Decoded | 1 |
 
+##### FLUX.3 Klein at the headroom drop, 2026-12-06
+
+Office M5 Pro, 64 GiB, main 11f5a11a, eight-bit weights, a fresh studio per run, the memory check
+off, 16 steps. The drop is the fall in `vm_stat` free plus inactive pages. "Compressed" is the
+growth of the compressor during the run. A reference is 1024 × 1024 unless the row says otherwise.
+
+| Request | Drop (GiB) | Lowest headroom (GiB) | Compressed (GiB) | Time (s) | Estimate (GiB) |
+| --- | --- | --- | --- | --- | --- |
+| generate 512 | 21.44, 21.89 | 25.1 | 0.0 | 10.8 | 23.5 |
+| generate 512, 50 steps | 21.02 | 28.1 | 0.0 | 24.4 | 23.5 |
+| generate 768 | 27.04, 28.59 | 19.8 | 0.1 | 19.3 | 30.2 |
+| generate 1024 | 34.99, 37.63 | 11.9 | 27.4, 0.6 | 36.6 | none |
+| generate 1024, memory check on | 37.66 | 14.5 | 23.1 | 34.5 | none |
+| edit 512, one reference | 26.63, 26.45 | 22.4 | 0.4 | 45.2 | 28.3 |
+| edit 1024, one reference | 33.61, 33.60 | 14.8 | 0.1 | 83.5 | none |
+| edit 1024, one reference, memory check on | 38.40 | 10.2 | 29.8 | 86.0 | none |
+| edit 512, two references | 28.72, 30.65 | 19.8 | 11.7, 5.2 | 94.2 | none |
+| edit 1024, two references | 42.51, 42.35 | 8.3 | 35.4 | 148.3 | none |
+| edit 1024, one 4032 × 3024 reference | 46.46, 46.68 | 7.4 | 36.6, 36.9 | 293.0 | none |
+
+A generate takes the stair of its output area: 23.5 GiB up to 512 × 512 and 30.2 up to
+768 × 768. One reference takes 28.3 GiB up to 512 × 512. A reference in Generate takes the same
+figure, because the engine then runs its edit variant. At 1 MP three of five runs compressed
+memory heavily, and an edit with the memory check on dropped 38.40 GiB, above its two clean
+33.6 GiB runs. That drop is not stable enough for a bound, so a larger output has no estimate
+and runs unmeasured, as before. The rows with two references or the large input also
+compressed heavily and read low, so those requests have no estimate. The steps did not move the
+peak.
+
 #### Qwen-Image-2.1 (`qwen_image_2_1`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |

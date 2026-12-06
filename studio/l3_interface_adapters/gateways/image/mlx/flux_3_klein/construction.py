@@ -6,6 +6,7 @@ from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConf
 from studio.l2_use_cases.boundaries.process_gateway import ProcessGateway
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.flux3_backend_gateway import Flux3BackendGateway
+from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.storage_assets import storage_assets
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
@@ -36,6 +37,7 @@ PROVIDER = ModelProvider(
     "flux_3_klein",
     "image",
     flux3_backend,
+    estimator=lambda config: estimate_peak_gib,
     storage_assets=storage_assets,
     storage_name="FLUX3",
     environments=lambda config: (engine_environment(CHILD),),
