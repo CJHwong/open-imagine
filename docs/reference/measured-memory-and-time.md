@@ -722,7 +722,8 @@ still the default because the whole model at bf16 is about 127 GB, and this mach
 before activations. That build, an fp8 encoder with a bf16 transformer, was built and measured
 on 2026-12-06. It is faster on large outputs and edits: a 2048 square took 21 to 22 s against
 27 to 28 s, and a one-reference 2048 edit 57.9 s against 91.9 s. It is slower on small and cold
-runs. It idles at 92 to 96 GiB and peaked at up to 104.2 GiB, over the 102.2 GiB boundary. The
+runs. It idles at 92 to 96 GiB. Its highest peaks, 104.24 GiB on a warm batch of four 2048
+images and 104.2 GiB on a 2048 edit with four references, both exceed the 102.2 GiB boundary. The
 fp8 build stays the default, and the change waits on the user's quality decision.
 
 Attention at head dimension 128, bf16, no mask, non-causal, on the H3 and LTX shapes:
