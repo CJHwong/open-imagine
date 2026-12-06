@@ -163,6 +163,7 @@ These copies stay on the studio machine. No HTTP answer to another caller contai
 | The prompt on the command line of an LTX video child | Until the clip is done. The process list shows it |
 | Music reference transcription score and exports in worker memory | Until another reference/task replaces them or the worker unloads |
 | The encoding of each prompt in the Qwen engines' `prompt_cache`, with the prompt text as its key | Until the model unloads |
+| The last lines an engine child wrote on stderr or stdout during the run, kept in server memory for a failure message. An engine library can log prompt text there | Until the next run on that child begins. A failure message holds only lines the child wrote during that run |
 
 The key keeps your work from other callers.
 It does not keep your work from a person who can read the memory, disk or process list of this machine.
