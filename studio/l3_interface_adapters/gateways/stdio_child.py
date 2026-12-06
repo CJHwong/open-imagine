@@ -48,18 +48,36 @@ cancel, and at 39.9 GiB right after a prepare released LTX 2.5. GROUP_EXIT_BOUND
 is about eight times the slowest exit measured. A group still there at the bound is
 named on stderr with a note that its memory is not free; admission measures the free
 memory itself, so nothing counts that memory as returned.
+
+A job's failure message holds only what the child wrote after that job began. The
+child writes its stderr lines before its stdout answer, but two threads read the two
+pipes, so the answer can arrive while the reader still holds lines from the same job.
+A request that cleared the kept lines and then let the reader file them put one
+job's stderr into the next job's error, and that error is the operation's, shown to
+whoever can see it: a private job's words in another caller's record. Each line is
+therefore placed by its byte offset on the pipe, and a job begins where the reader
+has read plus what still waits in the pipe, measured under the lock the reader reads
+with. stdout is read the same way, because an engine library may print there, and a
+line it printed after one job's answer was read by the next job's request. One case
+stays out of reach: a line a child writes about a job after the next one has begun.
+
+A progress handler that raises fails its own job and nothing else. Its error waits in
+that job's slot, and the child is killed for it only while that job is the current one.
 """
 
 import contextlib
+import fcntl
 import json
 import math
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import uuid
@@ -77,6 +95,7 @@ SCRATCH_ENV = "SPEECH_GEN_SCRATCH"
 EXIT_GRACE = 5  # seconds a child whose pipes closed gets to end, so its own exit code is read
 GROUP_EXIT_BOUND = 15.0  # seconds a killed group gets to leave; see the module note
 GROUP_EXIT_POLL = 0.05
+READ_SIZE = 65536
 
 
 class EngineExited(RuntimeError):
@@ -97,6 +116,81 @@ def _answers(line: bytes, request_id: str) -> bool:
     return isinstance(reply, dict) and reply.get("request_id") == request_id
 
 
+class _PipeCursor:
+    """How many bytes of one child's pipe, stderr or stdout, its reader has taken off it."""
+
+    def __init__(self, pipe):
+        self._stderr = pipe  # held, so its descriptor cannot close and be reused under the reader
+        self._lock = threading.Lock()
+        self._taken = 0
+
+    def take(self) -> tuple[int, bytes]:
+        """The next bytes the child wrote, and their offset. Empty once the pipe has closed.
+
+        poll, not select: select refuses a descriptor at 1024 or above, and a server that
+        holds that many files would read every child's stderr as already closed.
+        """
+        if self._stderr.closed:
+            return self._taken, b""
+        waiting = select.poll()
+        waiting.register(self._stderr.fileno(), select.POLLIN)
+        try:
+            waiting.poll()
+            with self._lock:
+                start = self._taken
+                chunk = os.read(self._stderr.fileno(), READ_SIZE)
+                self._taken += len(chunk)
+        except OSError:
+            return self._taken, b""  # the pipe was closed under the reader: the same as its end
+        return start, chunk
+
+    def position(self) -> int:
+        """The offset of the next byte the child writes. Every byte before it was written by now."""
+        with self._lock:
+            if self._stderr.closed:
+                return self._taken  # a closed pipe holds nothing more
+            try:
+                raw = fcntl.ioctl(self._stderr.fileno(), termios.FIONREAD, b"\0\0\0\0")
+            except OSError:
+                # The count is unknown, so the job begins after anything the pipe could
+                # still hold: a lost line is the safe side of a line in the wrong message.
+                return sys.maxsize
+        return self._taken + int.from_bytes(raw, sys.byteorder)
+
+
+class _Lines:
+    """The lines on one child's pipe, each with the offset just past its end.
+
+    A line not yet ended grows in place, and the search for its end resumes where the
+    last one stopped, so a long answer costs one pass, not one per read.
+    """
+
+    def __init__(self, cursor: _PipeCursor):
+        self.cursor = cursor
+        self._pending = bytearray()
+        self._searched = 0
+        self._end = 0  # the offset of the first pending byte
+
+    def next(self) -> tuple[bytes, int] | None:
+        """The next line and the offset just past it, or None once the pipe has ended."""
+        while True:
+            newline = self._pending.find(b"\n", self._searched)
+            if newline >= 0:
+                return self._cut(newline + 1, newline)
+            self._searched = len(self._pending)
+            _start, chunk = self.cursor.take()
+            if not chunk:
+                return self._cut(len(self._pending), len(self._pending)) if self._pending else None
+            self._pending += chunk
+
+    def _cut(self, used: int, length: int) -> tuple[bytes, int]:
+        line = bytes(self._pending[:length])
+        del self._pending[:used]
+        self._searched = 0
+        self._end += used
+        return line, self._end
+
+
 class StdioChild:
     def __init__(self, command: list[str], *, startup_timeout: float = 1800, request_timeout: float = 3600):
         if any(not math.isfinite(timeout) or timeout <= 0 for timeout in (startup_timeout, request_timeout)):
@@ -106,10 +200,15 @@ class StdioChild:
         self._request_timeout = request_timeout
         self._proc = None
         self._pgid = None
-        self._on_step = None
+        # Where the current job's stderr begins, who hears its steps, and where a handler
+        # error waits for it. One tuple, so the reader never pairs one job's start with
+        # another job's handler or slot.
+        self._job: tuple[int, Callable[[int, int], None] | None, list[BaseException]] = (0, None, [])
         self._last_step = 0
-        self._step_error = None
-        self._said = deque(maxlen=SAID_LINES)
+        self._said: deque[str] = deque(maxlen=SAID_LINES)
+        self._cursor: _PipeCursor | None = None
+        self._replies: _Lines | None = None
+        self._reply_start = 0  # where the current job's stdout begins
         self._steps = None
         self._ready = threading.Event()
         self._loaded = False
@@ -174,8 +273,15 @@ class StdioChild:
             PREPARE_PROCESSES.enlist(self._pgid)
             self._ready = threading.Event()
             self._loaded = False
+            # The new pipe counts from zero, and the old child's words are not this one's.
+            self._job = (0, None, [])
+            self._said.clear()
+            self._cursor = _PipeCursor(self._proc.stderr)
+            self._replies = _Lines(_PipeCursor(self._proc.stdout))
             self._steps = threading.Thread(
-                target=self._watch_steps, args=(self._proc, self._ready, self._generation), daemon=True
+                target=self._watch_steps,
+                args=(self._proc, self._ready, self._generation, self._cursor),
+                daemon=True,
             )
             self._steps.start()
 
@@ -213,11 +319,22 @@ class StdioChild:
         Raises Cancelled when should_stop() turned true and the child was killed,
         and RuntimeError when the child reports an error or dies.
         """
-        self._said.clear()  # a job's reason is what the child says about that job
-        self._step_error = None
+        cursor, replies, generation = self._cursor, self._replies, self._generation
+        start = cursor.position() if cursor is not None else 0
+        reply_start = replies.cursor.position() if replies is not None else 0
         self.ensure()
-        generation = self._generation
-        self._on_step = on_step
+        slot: list[BaseException] = []
+        # One step against the reader's filing, so no line it read before the job began
+        # lands after the clear.
+        with self._lifecycle:
+            if self._generation != generation:
+                # A child started for this job: all it says, its load included, is this job's.
+                start = reply_start = 0
+            else:
+                self._said.clear()  # a job's reason is what the child says about that job
+            generation = self._generation
+            self._job = (start, on_step, slot)
+            self._reply_start = reply_start
         self._last_step = 0
         killed = threading.Event()
         answered = threading.Event()
@@ -242,16 +359,15 @@ class StdioChild:
             self.stop()
             self._drain()
             raise watcher_errors[0]
-        if self._step_error is not None:
+        if slot:
             # The callback that reports progress raised. That is the request's failure,
             # not a dead engine: the kill it caused must not hide the original error. A
             # callback that raises after the child has answered cannot fail that answer,
             # because the two pipes are read by different threads and the answer is whole
             # by the time it is read.
-            error, self._step_error = self._step_error, None
             self.stop()
             self._drain()
-            raise error
+            raise slot[0]
         if timed_out.is_set():
             self.stop()
             self._drain()
@@ -291,64 +407,87 @@ class StdioChild:
             return None
 
     def _exchange(self, payload: dict) -> bytes:
-        proc = self._proc
-        if proc is None or proc.stdin is None or proc.stdout is None:
+        proc, replies = self._proc, self._replies
+        if proc is None or proc.stdin is None or replies is None:
             return b""  # the same answer as a dead child
         request_id = uuid.uuid4().hex
         try:
             proc.stdin.write(json.dumps({**payload, "request_id": request_id}).encode() + b"\n")
             proc.stdin.flush()
-            return self._read_reply(proc.stdout, request_id)
+            return self._read_reply(replies, request_id)
         except (BrokenPipeError, OSError):
             return b""
 
-    def _read_reply(self, stdout, request_id: str) -> bytes:
+    def _read_reply(self, replies: _Lines, request_id: str) -> bytes:
         """The line that answers this request, or b"" when the child is gone.
 
         A child echoes the id it was sent, and only that line is an answer. An engine
         library may print on stdout: mlx-audio prints its load notes there, and a log
         line that happened to be JSON was taken as the reply, which failed the job and
         put every later reply one job out of step. Anything else is kept for a failure
-        message instead.
+        message instead, if it was written after this job began.
         """
         while True:
-            line = stdout.readline()
-            if not line:
-                return line
+            read = replies.next()
+            if read is None:
+                return b""
+            line, end = read
             if _answers(line, request_id):
                 return line
-            self._said.append(line.decode("utf-8", "replace").strip())
+            if end > self._reply_start:
+                self._said.append(line.decode("utf-8", "replace").strip())
 
-    def _watch_steps(self, proc, ready: threading.Event, generation: int | None = None) -> None:
+    def _watch_steps(self, proc, ready: threading.Event, generation: int | None = None, cursor=None) -> None:
         """Turn the child's step lines into progress, for the child's whole life.
 
         Everything else it prints is kept for the moment a job goes unanswered,
         because that is where the child says what went wrong.
         """
-        for line in proc.stderr:
-            if generation is not None and generation != self._generation:
+        lines = _Lines(cursor if cursor is not None else _PipeCursor(proc.stderr))
+        while (read := lines.next()) is not None:
+            if not self._hear(*read, ready, generation):
                 return  # this child was replaced; its lines are not this job's
+        ready.set()  # the child has gone: a wait for it to load ends here
+
+    def _hear(self, line: bytes | bytearray, end: int, ready: threading.Event, generation: int | None) -> bool:
+        """File one stderr line that ends at byte `end`. False once its child was replaced."""
+        # One step with ensure(), which replaces the child, so a line read from the old
+        # child is filed before the new one clears the kept lines, or not at all.
+        with self._lifecycle:
+            if generation is not None and generation != self._generation:
+                return False
             if line.strip() == READY_LINE:
                 self._loaded = True
                 ready.set()
-                continue
+                return True
+            job = self._job
+            job_start, on_step, slot = job
+            if end <= job_start:
+                return True  # written before this job began: an earlier job's, whoever reads it now
             match = STEP_LINE.search(line)
-            if match:
-                if self._on_step is not None:
-                    self._last_step = int(match.group(1))
-                    try:
-                        self._on_step(self._last_step, int(match.group(2)))
-                    except BaseException as error:
-                        # A callback that raises must not take down the only reader of the
-                        # child's stderr. A chatty engine then fills that pipe and blocks,
-                        # and the job waits out its deadline with no reason to show. Keep
-                        # reading, stop the child, and let the request raise this error.
-                        if self._step_error is None:
-                            self._step_error = error
-                        self._kill(generation)
-                continue
-            self._said.append(line.decode("utf-8", "replace").strip())
-        ready.set()  # the child has gone: a wait for it to load ends here
+            if match is None:
+                self._said.append(line.decode("utf-8", "replace").strip())
+                return True
+        # The handler runs outside the lock: it is the caller's code. It was taken with the
+        # check, so it is this line's job's handler even if the next job has begun.
+        if on_step is None:
+            return True
+        self._last_step = int(match.group(1))
+        try:
+            on_step(self._last_step, int(match.group(2)))
+        except BaseException as error:
+            # A callback that raises must not take down the only reader of the
+            # child's stderr. A chatty engine then fills that pipe and blocks,
+            # and the job waits out its deadline with no reason to show. Keep
+            # reading, stop the child, and let the request raise this error. The error is
+            # its own job's; a job that has already ended keeps its answer and its child.
+            with self._lifecycle:
+                if not slot:
+                    slot.append(error)
+                current = self._job is job
+            if current:
+                self._kill(generation)
+        return True
 
     def _drain(self) -> None:
         """Read out what the child left in the pipe, after the kill closed it.
@@ -364,7 +503,7 @@ class StdioChild:
 
     def _last_words(self) -> str:
         """What the child said before it went quiet, for the failure message."""
-        said = [line for line in self._said if line]
+        said = [line for line in list(self._said) if line]  # a copy: the reader may still file a line
         if not said:
             return ""
         return ". It last said: " + " | ".join(said[-SAID_IN_MESSAGE:])
