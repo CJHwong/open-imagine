@@ -430,6 +430,28 @@ def test_load_at_fp8_quantizes_the_language_model_with_fp8_matrix_multiplies(mon
     assert "loaded me/i2i as fp8" in capsys.readouterr().err
 
 
+def test_load_hands_back_the_memory_the_quantize_freed(monkeypatch):
+    """The cache is emptied after the fp8 swap, or the bf16 blocks stay reserved beside it."""
+    torch = fake_torch(monkeypatch)
+    monkeypatch.setattr(torch, "nn", SimpleNamespace(Linear=FakeLinear), raising=False)
+    fake_transformers(monkeypatch, FakeProcessor(), FakeModel())
+    calls = fake_torchao(monkeypatch)
+    torch.cuda.empty_cache.side_effect = lambda: calls.append("empty")
+
+    child.load("me/t2i", "fp8")
+
+    assert calls[-1] == "empty" and len(calls) == 2
+
+
+def test_a_bf16_load_leaves_torchs_cache_as_it_was(monkeypatch):
+    torch = fake_torch(monkeypatch)
+    fake_transformers(monkeypatch, FakeProcessor(), FakeModel())
+
+    child.load("me/t2i", "bf16")
+
+    torch.cuda.empty_cache.assert_not_called()
+
+
 def test_load_at_bf16_leaves_the_weights_alone(monkeypatch):
     fake_torch(monkeypatch)
     fake_transformers(monkeypatch, FakeProcessor(), FakeModel())
