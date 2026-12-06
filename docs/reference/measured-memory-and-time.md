@@ -1016,6 +1016,51 @@ Free memory went no lower than 50.2 GiB. With the model loaded, four 1024 × 102
 finished image kept. Cancel stops the child, so the next generate reloaded the pack: 49.4 s against
 about 6 s warm.
 
+##### fp8 and fp8-encoder time, 2026-12-07
+
+Measured through the Studio API on port 18766, resident child, six steps, seed 7, memory check
+off, with 8766 stopped. Each figure is the request's elapsed time, warm, as the mean of two
+runs where two ran; a first request after a load is left out. The fit takes the other rows; the
+rows marked "held" were named before the fit and kept out of it. "fp8-encoder" is the mixed
+build: fp8 text encoder, bf16 transformer.
+
+| Request | fp8 (s) | fp8 estimate | fp8-encoder (s) | fp8-encoder estimate |
+| --- | ---: | ---: | ---: | ---: |
+| generate 1024 × 576 | 2.69 | 2.7 | 3.90 | 3.9 |
+| generate 1024 × 1024 | 4.50 | 4.3 | 6.12 | 6.3 |
+| generate 1152 × 864 | 4.02 | 4.1 | 6.25 | 6.1 |
+| generate 864 × 1536 (held) | 5.21 | 5.4 | 7.85 | 7.8 |
+| generate 1536 × 864 (held) | 5.30 | 5.4 | 7.70 | 7.8 |
+| generate 2048 × 2048 | 21.20 | 20.4 | 21.97 | 21.2 |
+| generate 2560 × 1440 | 16.68 | 17.3 | 18.15 | 18.9 |
+| four generates at 1024 (held), per image | 4.02 | 4.3 | 5.78 | 6.3 |
+| edit match, one reference at 1024 | 15.42 | 17.8 | 18.36 | 18.1 |
+| two edits, one reference at 1024 (held), per image | 14.57 | 17.8 | 17.50 | 18.1 |
+| edit 1024, two references at 1024 (held) | 36.47 | 32.6 | 31.13 | 32.3 |
+| edit match, four references at 1024 | 77.23 | 65.4 | 60.51 | 61.8 |
+| edit 1024, one reference at 2048 | 51.27 | 45.0 | 40.34 | 38.6 |
+| edit 1024 × 576, one reference at 2048 | 44.62 | 40.5 | 36.65 | 35.4 |
+| edit match, one reference at 1536 × 864 (held) | 33.32 | 26.2 | 28.83 | 24.8 |
+| edit match, one reference at 2048 | 76.36 | 79.1 | 58.43 | 61.7 |
+| edit match, four references at 2048 | 249.50 | 278.6 | 202.85 | 191.4 |
+
+The engine resizes each reference's short edge into 1024 to 2048 and attends to all of its
+pixels, so a reference costs by its own size, whatever the output's. One reference at 2048 with
+a 1024 × 576 output took 44.6 s on fp8, where the estimate before this fit read 19.6 s. Four
+references at 1024 took 77.2 s against 51.3 s for one at 2048, the same pixels, so each
+reference also pays a fixed cost, mostly its encode. The estimate reads the output's pixels plus
+each reference's pixels at its resized size, and charges each reference 6.80 s on fp8 and 7.75 s
+on fp8-encoder. The worst miss is a long reference: 1536 × 864 grows to 1824 × 1024, and that
+edit reads 21% low on fp8 and 14% low on fp8-encoder.
+
+The first request after a load took 41.2 s (empty Triton cache) and 45.1 s (warm cache) more
+than a warm one on fp8, and 57.0 and 60.5 s more on fp8-encoder. The compile cost is inside that
+spread, so it is not measured on its own.
+
+fp8 is faster for every generate and for an edit with one reference at 1024. fp8-encoder is
+faster for two or more references, by 15% at two and 22% at four at 1024, and for any reference
+of about 1536 or larger, by 13% to 23%.
+
 #### NVFP4 configurations
 
 These rows use the Qwen NVFP4 configuration or the H3 NVFP4 backend. The process footprint was not sampled in this table.

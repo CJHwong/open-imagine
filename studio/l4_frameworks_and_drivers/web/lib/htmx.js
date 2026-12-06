@@ -169,7 +169,7 @@ function startWork(element) {
   if (fresh) {
     page.el.go.dataset.started = String(Date.now());
     runKey = page.costKey();
-    runPixels = page.targetPixels();
+    runPixels = page.costPixels();
     runEstimate = page.estimateModel();
     page.setRunRatio(page.targetRatio());
     runStepSeconds = page.stepSeconds();

@@ -117,6 +117,14 @@ def discovery_schemas() -> dict[str, Any]:
                 "strength_scales_steps": boolean,
                 "per_reference_ratio": number,
                 "fixed_parts": fixed_parts,
+                "reference_short_edge": {
+                    "type": ["array", "null"],
+                    "items": integer,
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "The low and high bound an engine resizes each reference's short edge into.",
+                },
+                "per_reference_seconds": number,
             },
         },
         "VideoEstimate": {
