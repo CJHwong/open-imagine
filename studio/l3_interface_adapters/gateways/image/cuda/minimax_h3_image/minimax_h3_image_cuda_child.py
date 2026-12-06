@@ -646,6 +646,102 @@ def build(model: str, quantize: str):
     return pipe
 
 
+PTXAS = Path("/usr/local/cuda/bin/ptxas")
+"""Triton's bundled ptxas rejects `sm_121a` on the DGX Spark; the CUDA one knows it."""
+
+
+def row_quantize_kernel():
+    """The fp8 row quantize as one Triton kernel, one program per row.
+
+    It computes what torchao's own path computes, in the same roundings: the row's largest
+    magnitude, divided by 448 and rounded to bf16 as the eager bf16 division does, then each
+    value divided by that scale in IEEE fp32, clamped to plus or minus 448 and rounded to
+    nearest even in e4m3. Eager torch spends seven kernels and about 37 bytes per value on it.
+    """
+    import triton
+    import triton.language as tl
+
+    @triton.jit
+    def quantize(source, target, scales, width, BLOCK: tl.constexpr):
+        row = tl.program_id(0).to(tl.int64)
+        start = source + row * width
+        peak = tl.zeros([BLOCK], dtype=tl.float32)
+        for offset in range(0, width, BLOCK):
+            columns = offset + tl.arange(0, BLOCK)
+            values = tl.load(start + columns, mask=columns < width, other=0.0).to(tl.float32)
+            peak = tl.maximum(peak, tl.abs(values), propagate_nan=tl.PropagateNan.ALL)
+        # tl.max drops a NaN lane; torchao's amax keeps it, and a NaN scale turns the row NaN.
+        nan = tl.max((peak != peak).to(tl.int32), axis=0) > 0
+        largest = tl.where(nan, float("nan"), tl.max(peak, axis=0)).to(tl.bfloat16).to(tl.float32)
+        scale = tl.div_rn(largest, 448.0).to(tl.bfloat16).to(tl.float32)
+        tl.store(scales + row, scale)
+        for offset in range(0, width, BLOCK):
+            columns = offset + tl.arange(0, BLOCK)
+            values = tl.load(start + columns, mask=columns < width, other=0.0).to(tl.float32)
+            clamped = tl.clamp(tl.div_rn(values, scale), -448.0, 448.0, propagate_nan=tl.PropagateNan.ALL)
+            rounded = clamped.to(tl.float8e4nv, fp_downcast_rounding="rtne")
+            tl.store(target + row * width + columns, rounded, mask=columns < width)
+
+    return quantize
+
+
+def quantize_activations_in_one_kernel() -> None:
+    """Quantize each fp8 activation in one Triton kernel instead of torchao's seven.
+
+    The fp8 build spent about 19% of its kernel time on this quantize. One kernel reads each
+    value twice and writes one byte: 5515 rows by 14336 took 1.50 ms against 11.31 ms on the
+    DGX Spark, byte-equal in data and scale at ten sizes, zero, -0, subnormal and clamped rows
+    among them. Any input the kernel does not cover takes torchao's own path.
+    """
+    import inspect
+
+    import torch
+    from torchao.quantization import Float8Tensor, PerRow
+    from torchao.quantization.quantize_.common.kernel_preference import KernelPreference
+
+    if PTXAS.is_file():
+        os.environ.setdefault("TRITON_PTXAS_PATH", str(PTXAS))
+    kernel = row_quantize_kernel()
+    torchao_path = Float8Tensor.from_hp.__func__
+    signature = inspect.signature(torchao_path)
+
+    def covered(hidden, settings) -> bool:
+        granularity = settings["granularity"]
+        return (
+            settings["kernel_preference"] == KernelPreference.TORCH
+            and isinstance(granularity, PerRow)
+            and granularity.dim in (-1, hidden.dim() - 1)
+            and settings["float8_dtype"] == torch.float8_e4m3fn
+            and settings["hp_value_lb"] is None
+            and settings["hp_value_ub"] is None
+            and hidden.dtype == torch.bfloat16
+            and hidden.is_cuda
+            and hidden.numel() > 0
+        )
+
+    def from_hp(cls, hidden, *args, **kwargs):
+        bound = signature.bind(cls, hidden, *args, **kwargs)
+        bound.apply_defaults()
+        settings = bound.arguments
+        if not covered(hidden, settings):
+            return torchao_path(cls, hidden, *args, **kwargs)
+        rows = hidden.reshape(-1, hidden.shape[-1]).contiguous()
+        data = torch.empty(rows.shape, dtype=torch.float8_e4m3fn, device=rows.device)
+        scale = torch.empty((rows.shape[0], 1), dtype=torch.float32, device=rows.device)
+        kernel[(rows.shape[0],)](rows, data, scale, rows.shape[1], BLOCK=1024)
+        return Float8Tensor(
+            data.reshape(hidden.shape),
+            scale.reshape(*hidden.shape[:-1], 1),
+            block_size=[1] * (hidden.dim() - 1) + [hidden.shape[-1]],
+            mm_config=settings["mm_config"],
+            act_quant_kwargs=settings["act_quant_kwargs"],
+            kernel_preference=settings["kernel_preference"],
+            dtype=hidden.dtype,
+        )
+
+    Float8Tensor.from_hp = classmethod(from_hp)
+
+
 def land_in_fp8(module, kept: tuple[str, ...] = ()) -> None:
     """Move a module to the device one linear at a time, each quantized as it lands.
 
@@ -739,6 +835,8 @@ def main() -> int:
     except PackNotReady as error:
         say(str(error))
         return 3
+    if arguments.quantize == "fp8":
+        quantize_activations_in_one_kernel()
     say("ready")
     for line in sys.stdin:
         line = line.strip()

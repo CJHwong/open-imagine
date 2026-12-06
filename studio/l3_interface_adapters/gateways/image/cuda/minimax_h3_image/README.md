@@ -9,6 +9,41 @@ The measurements below use DGX Spark (NVIDIA GB10), Torch 2.15.0+cu132, TorchAO 
 The model revision is `5f90473023975e6271b0ed1dd84c4e88e4bbc6d3`.
 The FP8 pack contains an FP8 transformer and an NVFP4 text encoder.
 
+## FP8 activation quantize
+
+Each FP8 linear quantizes its input before the multiply. TorchAO's own path runs that in seven eager kernels: absolute value, row maximum, a bf16 division by 448, a cast to fp32, a division, a clamp and the cast to e4m3.
+In an Nsight trace of a 1024 generate, a 2048 generate and a 1024 edit, the clamp, the division and the e4m3 cast took 19% of the kernel time.
+After the model loads, the child quantizes each bf16 CUDA activation with one Triton kernel, one program per row, in the same roundings.
+Any other input takes TorchAO's path.
+
+| Rows by width | TorchAO (µs) | Triton (µs) |
+|---|---:|---:|
+| 532 by 5376 | 256 | 24.4 |
+| 2068 by 5376 | 1532 | 135 |
+| 5515 by 5376 | 4365 | 411 |
+| 532 by 14336 | 1075 | 52.8 |
+| 2068 by 14336 | 4354 | 552 |
+| 5515 by 14336 | 11314 | 1499 |
+
+The quantized data and scale match TorchAO byte for byte at ten sizes, up to 5515 rows.
+The inputs include zero, -0, subnormal, infinite and NaN rows, and a row whose rounded scale makes the clamp fire.
+Triton's `tl.max` drops a NaN lane, where TorchAO's row maximum keeps it, so the kernel reduces a NaN flag beside the maximum.
+An empty input takes TorchAO's path.
+`torch.compile` was 10 to 25 times faster, but its scales differed, with or without `emulate_precision_casts`.
+The mslk row quantize also differed, because it floors the row maximum at 1/512.
+
+Through the studio, seed 7, A/B on 2026-12-06, every decoded PNG matched:
+
+| Image | TorchAO (s) | Triton (s) |
+|---|---:|---:|
+| Generate 1024, cold | 48.29 | 48.61, 49.99 |
+| Generate 1024, warm | 6.06 to 6.53 | 4.10 to 5.13 |
+| Edit, one reference, warm | 35.43, 35.7 | 26.96 to 28.16 |
+
+A 2048 generate did not run through the studio. Its claim rests on the kernel byte test above and on a patched fp8 linear that matched TorchAO byte for byte at 4400 rows by 14336.
+
+The child points `TRITON_PTXAS_PATH` at `/usr/local/cuda/bin/ptxas` when that file exists, as the H3 video child does. Triton's bundled ptxas rejects `sm_121a` on the DGX Spark, so the kernel would not compile without it.
+
 ## Canvas experiment
 
 Six requests use the Studio HTTP operation path, a resident child, 1024×1024 output, six distilled steps, and seed 731.
