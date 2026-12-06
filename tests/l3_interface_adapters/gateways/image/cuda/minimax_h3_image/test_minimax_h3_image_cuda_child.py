@@ -423,6 +423,23 @@ def test_main_answers_each_line_and_survives_a_failed_job(monkeypatch, capsys):
     assert lines[1]["error"].startswith("KeyError")
 
 
+def test_main_frees_the_device_cache_after_each_answer_and_each_failure(monkeypatch):
+    monkeypatch.setattr(child, "versions", lambda: dict(RUNTIME_VERSIONS))
+    fake_torch(monkeypatch)
+    fake_diffusers(monkeypatch, NoCallbackPipe())
+    events = []
+    monkeypatch.setattr(child, "answer", lambda document: events.append("error" if "error" in document else "image"))
+    sys.modules["torch"].cuda.empty_cache.side_effect = lambda: events.append("free cache")
+    monkeypatch.setattr(sys, "argv", ["child", "--quantize", "bf16"])
+    good = json.dumps({"prompt": "a fox", "height": 8, "width": 8, "steps": 6, "seed": 1})
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join([good, "", json.dumps({"prompt": "no steps"})])))
+    monkeypatch.setattr(child, "say", lambda message: events.append("ready") if message == "ready" else None)
+
+    assert child.main() == 0
+
+    assert events[events.index("ready") + 1 :] == ["image", "free cache", "error", "free cache"]
+
+
 class ExplodingCall:
     @property
     def __call__(self):

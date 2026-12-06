@@ -403,6 +403,28 @@ def test_a_model_larger_than_the_boundary_evicts_the_others_and_still_runs():
     assert residency.resident_ids() == ("huge",)
 
 
+def test_a_large_mixed_h3_edit_then_another_model_frees_the_mixed_build():
+    # The DGX Spark's 84% boundary is 102.2 GiB. The mixed H3-Image build holds 92.1 to 93.6
+    # after any edit, four references at 2048 included; its budget is 95.2 and its credit 92.1.
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("qwen", "h3_mixed")},
+        policy="boundary",
+        boundary_gib=102.2,
+        footprints={"qwen": 34.0, "h3_mixed": 95.2},
+        credits={"qwen": 34.0, "h3_mixed": 92.1},
+    )
+    residency.claim("qwen")
+
+    assert residency.claim("h3_mixed") == ("qwen",)
+    assert residency.resident_ids() == ("h3_mixed",)
+    # The claim for qwen frees the mixed build, so only its budget above the credit is extra.
+    assert residency.evictable_gib("qwen") == pytest.approx(95.2 - 92.1)
+    assert residency.claim("qwen") == ("h3_mixed",)
+    assert events == ["release qwen", "release h3_mixed"]
+    assert residency.resident_ids() == ("qwen",)
+
+
 def test_select_keeps_every_model_under_a_boundary_policy():
     events = []
     residency = boundary(events, {"small": 10.0, "other": 20.0})
