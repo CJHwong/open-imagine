@@ -1,6 +1,7 @@
 import io
 import json
 import math
+import os
 import sys
 import types
 import weakref
@@ -9,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image import minimax_h3_image_cuda_child as child
@@ -1799,3 +1801,286 @@ def test_main_lets_a_prepare_build(monkeypatch):
     child.main()
 
     assert seen == [True]
+
+
+class Lane(np.ndarray):
+    """A Triton block as numpy holds it. A cast to bf16 rounds to nearest even; the others keep the values."""
+
+    def to(self, dtype, **rounding):
+        if dtype != "bfloat16":
+            return self
+        bits = np.asarray(self, dtype=np.float32).view(np.uint32).astype(np.uint64)
+        rounded = ((bits + 0x7FFF + ((bits >> 16) & 1)) & 0xFFFF0000).astype(np.uint32)
+        return np.asarray(rounded, dtype=np.uint32).view(np.float32).view(Lane)
+
+
+class Pointer:
+    """A Triton pointer into one flat numpy buffer."""
+
+    def __init__(self, buffer, offset=0):
+        self.buffer, self.offset = buffer, offset
+
+    def __add__(self, other):
+        return Pointer(self.buffer, self.offset + other)
+
+
+def fake_triton(monkeypatch):
+    """Triton run on numpy, one program per row, so the kernel body runs on any host."""
+    language = types.ModuleType("triton.language")
+    state = SimpleNamespace(program=0)
+
+    def lane(values):
+        return np.asarray(values, dtype=np.float32).view(Lane)
+
+    def load(pointer, mask, other):
+        index = np.where(mask, pointer.offset, 0)
+        return lane(np.where(mask, pointer.buffer[index], other))
+
+    def store(pointer, value, mask=None):
+        if mask is None:
+            pointer.buffer[pointer.offset] = value
+        else:
+            pointer.buffer[pointer.offset[mask]] = np.asarray(value)[mask]
+
+    for name, value in {
+        "constexpr": "constexpr",
+        "int64": "int64",
+        "int32": "int32",
+        "where": lambda condition, chosen, other: lane(np.where(condition, chosen, other)),
+        "float32": "float32",
+        "bfloat16": "bfloat16",
+        "float8e4nv": "float8e4nv",
+        "PropagateNan": SimpleNamespace(ALL="all"),
+        "program_id": lambda axis: SimpleNamespace(to=lambda dtype: state.program),
+        "zeros": lambda shape, dtype: lane(np.zeros(shape)),
+        "arange": lambda start, end: np.arange(start, end),
+        "load": load,
+        "store": store,
+        "abs": lambda values: lane(np.abs(values)),
+        "maximum": lambda left, right, propagate_nan: lane(np.maximum(left, right)),
+        # Triton 3.9's tl.max combines lanes without NaN propagation, so a NaN lane drops out.
+        "max": lambda values, axis: lane(np.nanmax(values, axis=axis)),
+        "div_rn": lambda left, right: lane(np.asarray(left) / np.asarray(right)),
+        "clamp": lambda values, low, high, propagate_nan: lane(np.clip(values, low, high)),
+    }.items():
+        setattr(language, name, value)
+
+    class Kernel:
+        def __init__(self, function):
+            self.function = function
+
+        def __getitem__(self, grid):
+            def launch(*args, **kwargs):
+                for program in range(grid[0]):
+                    state.program = program
+                    self.function(*args, **kwargs)
+
+            return launch
+
+    triton = fake_module_named("triton", jit=Kernel, language=language)
+    monkeypatch.setitem(sys.modules, "triton", triton)
+    monkeypatch.setitem(sys.modules, "triton.language", language)
+
+
+def fake_module_named(name, **attributes):
+    module = types.ModuleType(name)
+    for key, value in attributes.items():
+        setattr(module, key, value)
+    return module
+
+
+def test_the_row_kernel_scales_each_row_by_its_largest_magnitude_and_clamps(monkeypatch):
+    fake_triton(monkeypatch)
+    kernel = child.row_quantize_kernel()
+    # Four rows of five, read in blocks of four, so each row takes a full and a masked block.
+    rows = np.array(
+        [
+            [1.0, -896.0, 3.0, 0.5, 2.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0],
+            [452.0, 1.0, 0.0, 0.0, -2.0],
+            [1.0, np.nan, 3.0, 0.5, 2.0],
+        ],
+        dtype=np.float32,
+    )
+    target = np.zeros(20, dtype=np.float32)
+    scales = np.zeros(4, dtype=np.float32)
+
+    with np.errstate(invalid="ignore"):
+        kernel[(4,)](Pointer(rows.reshape(-1)), Pointer(target), Pointer(scales), 5, BLOCK=4)
+
+    # 452 / 448 rounds down to 1.0078125 in bf16, as torchao's bf16 division does, so 452
+    # lands past 448 and clamps.
+    scale = np.float32(1.0078125)
+    assert scales[:3].tolist() == [2.0, 0.0, scale]
+    assert target[:5].tolist() == [0.5, -448.0, 1.5, 0.25, 1.0]
+    assert target[10:15].tolist() == [448.0, np.float32(1.0) / scale, 0.0, 0.0, np.float32(-2.0) / scale]
+    # A zero row divides by a zero scale, as torchao's own path does, and one NaN makes its
+    # whole row NaN, as torchao's amax does.
+    assert np.isnan(target[5:10]).all()
+    assert np.isnan(scales[3]) and np.isnan(target[15:]).all()
+
+
+class Hidden:
+    """An activation as the fp8 quantize reads it."""
+
+    def __init__(self, shape, dtype="bfloat16", cuda=True):
+        self.shape, self.dtype, self.is_cuda, self.device = shape, dtype, cuda, "cuda"
+
+    def dim(self):
+        return len(self.shape)
+
+    def numel(self):
+        return math.prod(self.shape)
+
+    def reshape(self, *shape):
+        rows = math.prod(self.shape[:-1])
+        return Hidden((rows, self.shape[-1]), self.dtype, self.is_cuda)
+
+    def contiguous(self):
+        return self
+
+
+class PerRow:
+    """torchao's PerRow granularity."""
+
+    def __init__(self, dim=-1):
+        self.dim = dim
+
+
+ROW = PerRow()
+
+
+class Buffer:
+    def __init__(self, shape, dtype):
+        self.shape, self.dtype = tuple(shape), dtype
+
+    def reshape(self, *shape):
+        return Buffer(shape[0] if isinstance(shape[0], tuple) else shape, self.dtype)
+
+
+def fp8_activation_world(monkeypatch):
+    """torchao's Float8Tensor and the kernel, faked, with a record of what each was asked."""
+    record = SimpleNamespace(torchao=[], launches=[], built=[])
+    torch = fake_module_named(
+        "torch",
+        bfloat16="bfloat16",
+        float32="float32",
+        float8_e4m3fn="fp8",
+        empty=lambda shape, dtype, device: Buffer(shape, dtype),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    class Float8Tensor:
+        def __init__(self, data, scale, **settings):
+            record.built.append((data, scale, settings))
+
+        @classmethod
+        def from_hp(
+            cls,
+            hp_tensor,
+            float8_dtype="fp8",
+            granularity=ROW,
+            mm_config=None,
+            hp_value_lb=None,
+            hp_value_ub=None,
+            kernel_preference=AUTO,
+            act_quant_kwargs=None,
+        ):
+            record.torchao.append((hp_tensor, float8_dtype, granularity, hp_value_ub, kernel_preference))
+            return "torchao"
+
+    preference = fake_module_named(
+        "torchao.quantization.quantize_.common.kernel_preference", KernelPreference=Preference
+    )
+    for name, module in (
+        ("torchao", types.ModuleType("torchao")),
+        ("torchao.quantization", fake_module_named("torchao.quantization", Float8Tensor=Float8Tensor, PerRow=PerRow)),
+        ("torchao.quantization.quantize_", types.ModuleType("torchao.quantization.quantize_")),
+        ("torchao.quantization.quantize_.common", types.ModuleType("torchao.quantization.quantize_.common")),
+        ("torchao.quantization.quantize_.common.kernel_preference", preference),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+
+    def kernel_launch(grid):
+        return lambda *args, **kwargs: record.launches.append((grid, args, kwargs))
+
+    monkeypatch.setattr(child, "row_quantize_kernel", lambda: Launcher(kernel_launch))
+    record.Float8Tensor, record.PerRow = Float8Tensor, PerRow
+    return record
+
+
+class Launcher:
+    def __init__(self, launch):
+        self.launch = launch
+
+    def __getitem__(self, grid):
+        return self.launch(grid)
+
+
+def test_an_fp8_activation_is_quantized_by_the_row_kernel_in_its_own_shape(monkeypatch, tmp_path):
+    record = fp8_activation_world(monkeypatch)
+    monkeypatch.setattr(child, "PTXAS", tmp_path / "missing")
+    child.quantize_activations_in_one_kernel()
+    hidden = Hidden((2, 3, 8))
+
+    record.Float8Tensor.from_hp(hidden, "fp8", record.PerRow(), "mm", None, None, Preference.TORCH, "act")
+
+    assert record.torchao == []
+    [(grid, args, kwargs)] = record.launches
+    assert grid == (6,) and args[0].shape == (6, 8) and args[3] == 8 and kwargs == {"BLOCK": 1024}
+    [(data, scale, settings)] = record.built
+    assert (data.shape, data.dtype) == ((2, 3, 8), "fp8")
+    assert (scale.shape, scale.dtype) == ((2, 3, 1), "float32")
+    assert settings == {
+        "block_size": [1, 1, 8],
+        "mm_config": "mm",
+        "act_quant_kwargs": "act",
+        "kernel_preference": Preference.TORCH,
+        "dtype": "bfloat16",
+    }
+
+
+def test_what_the_row_kernel_does_not_cover_takes_torchaos_own_path(monkeypatch, tmp_path):
+    record = fp8_activation_world(monkeypatch)
+    monkeypatch.setattr(child, "PTXAS", tmp_path / "missing")
+    child.quantize_activations_in_one_kernel()
+    hidden = Hidden((4, 8))
+    cases = [
+        (hidden, {}),  # the automatic kernel, torchao's default
+        (hidden, {"kernel_preference": Preference.TORCH, "granularity": record.PerRow(0)}),
+        (hidden, {"kernel_preference": Preference.TORCH, "float8_dtype": "e5m2"}),
+        (hidden, {"kernel_preference": Preference.TORCH, "hp_value_ub": 1.0}),
+        (Hidden((4, 8), dtype="float32"), {"kernel_preference": Preference.TORCH}),
+        (Hidden((4, 8), cuda=False), {"kernel_preference": Preference.TORCH}),
+        (Hidden((0, 8)), {"kernel_preference": Preference.TORCH}),
+    ]
+    for tensor, settings in cases:
+        assert record.Float8Tensor.from_hp(tensor, **settings) == "torchao"
+
+    assert record.launches == [] and len(record.torchao) == len(cases)
+
+
+def test_the_cuda_ptxas_is_named_for_triton_when_it_exists(monkeypatch, tmp_path):
+    fp8_activation_world(monkeypatch)
+    ptxas = tmp_path / "ptxas"
+    ptxas.write_text("")
+    monkeypatch.setattr(child, "PTXAS", ptxas)
+    monkeypatch.delenv("TRITON_PTXAS_PATH", raising=False)
+
+    child.quantize_activations_in_one_kernel()
+
+    assert os.environ["TRITON_PTXAS_PATH"] == str(ptxas)
+
+
+@pytest.mark.parametrize(("quantize", "expected"), [("fp8", 1), ("bf16", 0)])
+def test_only_an_fp8_child_quantizes_its_activations_in_the_row_kernel(monkeypatch, quantize, expected):
+    monkeypatch.setattr(child, "versions", lambda: dict(RUNTIME_VERSIONS))
+    fake_torch(monkeypatch)
+    calls = []
+    monkeypatch.setattr(child, "load", lambda *args, **kwargs: "pipe")
+    monkeypatch.setattr(child, "quantize_activations_in_one_kernel", lambda: calls.append(quantize))
+    monkeypatch.setattr(sys, "argv", ["child", "--quantize", quantize])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    assert child.main() == 0
+    assert len(calls) == expected
