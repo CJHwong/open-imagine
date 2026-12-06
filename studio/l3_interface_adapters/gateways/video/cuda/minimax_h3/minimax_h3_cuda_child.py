@@ -251,9 +251,12 @@ def compile_rotary(transformer) -> None:
     )
     angles = torch.zeros((ROTARY_ROWS, 6 * config.rope_freq_dim), device="cuda", dtype=torch.bfloat16)
     try:
-        for batch in (1, 2):
-            shape = (batch, ROTARY_ROWS, config.num_attention_heads, config.attention_head_dim)
-            compiled(torch.zeros(shape, device="cuda", dtype=torch.bfloat16), angles, angles)
+        # Without gradients, as both pipelines' denoise blocks run: the grad mode is part of the
+        # graph's guard, and a warm-up with gradients made the first request compile a third time.
+        with torch.no_grad():
+            for batch in (1, 2):
+                shape = (batch, ROTARY_ROWS, config.num_attention_heads, config.attention_head_dim)
+                compiled(torch.zeros(shape, device="cuda", dtype=torch.bfloat16), angles, angles)
     except Exception as error:  # the eager function still runs, and gives the same bytes
         say(f"the rotary embedding did not compile and stays eager: {type(error).__name__}")
         return

@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import io
 import json
 import sys
@@ -681,10 +682,16 @@ def _rotary_world(monkeypatch, failure=None):
     def eager(hidden, cos, sin):
         return hidden
 
-    world = SimpleNamespace(eager=eager, compiled=[], calls=[])
+    world = SimpleNamespace(eager=eager, compiled=[], calls=[], grad=[True])
+
+    @contextlib.contextmanager
+    def no_grad():
+        world.grad.append(False)
+        yield
+        world.grad.pop()
 
     def compiled(hidden, cos, sin):
-        world.calls.append((hidden.shape, cos.shape, sin is cos, hidden.device, hidden.dtype))
+        world.calls.append((hidden.shape, cos.shape, sin is cos, hidden.device, hidden.dtype, world.grad[-1]))
         if failure is not None:
             raise failure
 
@@ -696,7 +703,9 @@ def _rotary_world(monkeypatch, failure=None):
     transformers = fake_module("diffusers.models.transformers", transformer_minimax_h3=world.module)
     monkeypatch.setitem(sys.modules, "diffusers.models.transformers", transformers)
     monkeypatch.setitem(sys.modules, "diffusers.models.transformers.transformer_minimax_h3", world.module)
-    monkeypatch.setitem(sys.modules, "torch", fake_module("torch", compile=compile, zeros=_Zeros, bfloat16="bf16"))
+    monkeypatch.setitem(
+        sys.modules, "torch", fake_module("torch", compile=compile, zeros=_Zeros, bfloat16="bf16", no_grad=no_grad)
+    )
     world.transformer = SimpleNamespace(
         config=SimpleNamespace(rope_freq_dim=16, num_attention_heads=56, attention_head_dim=128)
     )
@@ -707,7 +716,9 @@ def _rotary_world(monkeypatch, failure=None):
 def test_the_rotary_embedding_compiles_at_load_with_dynamic_shapes_and_emulated_casts(monkeypatch):
     """Dynamic shapes, so no clip size compiles again; emulated casts, so the clip does not
     change; made-up rows of both batch sizes, so no request pays the compile or leaves its
-    size in the compiler's cache."""
+    size in the compiler's cache; no gradients, as in both pipelines' denoise blocks, because
+    the grad mode is part of the compiled graph's guard and a mismatch compiles a third time
+    inside the first request."""
     world = _rotary_world(monkeypatch)
 
     child.compile_rotary(world.transformer)
@@ -716,8 +727,8 @@ def test_the_rotary_embedding_compiles_at_load_with_dynamic_shapes_and_emulated_
     assert world.compiled == [(world.eager, settings)]
     rows = child.ROTARY_ROWS
     assert world.calls == [
-        ((1, rows, 56, 128), (rows, 96), True, "cuda", "bf16"),
-        ((2, rows, 56, 128), (rows, 96), True, "cuda", "bf16"),
+        ((1, rows, 56, 128), (rows, 96), True, "cuda", "bf16", False),
+        ((2, rows, 56, 128), (rows, 96), True, "cuda", "bf16", False),
     ]
     assert world.module._apply_rotary_emb is world.compiled_function
 
