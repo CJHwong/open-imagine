@@ -1,6 +1,7 @@
 """The mflux half of qwen21: the form mapped to generate_image, and the model's life."""
 
 import weakref
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -257,6 +258,29 @@ def test_a_run_reports_every_step_and_returns_the_image():
     assert builder.built[0].kwargs["width"] == 640 and builder.built[0].kwargs["num_inference_steps"] == 3
     assert (result.width, result.height, result.seed, result.steps) == (640, 384, 5, 3)
     assert result.png[:4] == b"\x89PNG"
+
+
+def test_the_generate_loop_runs_with_compile_off(monkeypatch):
+    """The compiled transformer kept about 9.5 GB per 512 generate that no release freed."""
+    switched = []
+
+    @contextmanager
+    def compile_off():
+        switched.append("off")
+        yield
+        switched.append("on")
+
+    class RecordingEngine(FakeEngine):
+        def generate_image(self, **kwargs):
+            switched.append("generate")
+            return super().generate_image(**kwargs)
+
+    monkeypatch.setattr(generator_module, "compile_off", compile_off)
+    generator = Qwen21Generator(quantize=None, build=EngineBuilder([RecordingEngine()]))
+
+    generator.run(job(), no_steps, never_stop)
+
+    assert switched == ["off", "generate", "on"]
 
 
 def test_a_cancel_leaves_the_loop_and_still_frees_the_buffers(monkeypatch):

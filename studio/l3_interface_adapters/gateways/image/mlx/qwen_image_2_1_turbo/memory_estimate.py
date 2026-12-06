@@ -12,7 +12,11 @@ above 1.2 MP takes a 56 GiB floor. Input size does not move the peak: a 512 and 
 4032 by 3024 reference measured 51 and 52 GiB.
 
 The edit has dropped its text encoder before the loop since 2026-12-06, so a 512 or 768
-edit takes the lower tiers measured after that; see the constants below.
+edit takes the lower tiers measured after that; see the constants below. The generate loop has
+run with compile off since the same day; the tiers below were measured that way.
+
+A drop reads about 1 GiB higher when more memory is free at the submit, so each tier is fitted to
+its higher row.
 """
 
 from collections.abc import Mapping
@@ -29,11 +33,13 @@ GIB = 1024**3
 # The weight bytes that stay resident while the model is loaded, for a boundary policy.
 QWEN_TURBO_WEIGHTS_GIB = 30_000_000_000 / GIB
 QWEN_TURBO_CALIBRATED_QUANTIZE = None
-QWEN_TURBO_GENERATE_SMALL_GIB = 31.2
-# bf16 generate on a fresh studio, 2026-12-06, at the drop in `vm_stat` free plus inactive
-# pages: 512 x 512 read 29.60 and 29.63 GiB (the small step rises from 31.0 to keep its margin), 768 x 768 37.06 and 37.55, and 960 x 640, the
-# largest size of the 0.6 MP tier, 38.83 and 40.11. Up to that area a generate takes the
-# middle stair, just above the highest row before a 1.5 GiB margin; above it, the large step.
+QWEN_TURBO_GENERATE_SMALL_GIB = 32.5
+# bf16 generate on a fresh studio, 2026-12-06, compile off, at the drop in `vm_stat` free plus
+# inactive pages, with the free memory at the submit in brackets: 512 x 512 read 29.77 (50.3) and
+# 30.95 (53.4) GiB, 768 x 768 38.13 and 38.26, and 960 x 640, the largest size of the 0.6 MP
+# tier, 40.04 and 40.13 (50.2 to 51.1). 1024 x 1024 read 45.52 and 46.35 with 4 GiB left. Up to
+# that area a generate takes the middle stair, just above the highest row before a 1.5 GiB
+# margin; above it, the large step.
 QWEN_TURBO_GENERATE_MEDIUM_AREA = 960 * 640
 QWEN_TURBO_GENERATE_MEDIUM_GIB = 41.7
 QWEN_TURBO_GENERATE_SMALL_AREA = 512 * 512
@@ -49,13 +55,14 @@ QWEN_TURBO_MAX_REFERENCES = 10
 
 # bf16 edit since the edit drops its text encoder before the loop, measured at the headroom drop
 # on a fresh studio, 2026-12-06, two runs per case and a third with the check on. Clean rows,
-# headroom above 7 GiB:
+# headroom above 7 GiB. The last two columns are the remeasure with compile off, with 50 to 53 GiB
+# free at the submit:
 #
-#   case                          drop GiB
-#   edit 512, 1 reference         25.79, 27.12, 26.34
-#   edit 512, 3 references        27.50, 27.07, 26.94
-#   edit 512, 6 references        28.15, 28.75, 28.98
-#   edit 768, 1 reference         33.65, 34.02, 33.63
+#   case                          drop GiB              compile off
+#   edit 512, 1 reference         25.79, 27.12, 26.34   28.06, 25.94
+#   edit 512, 3 references        27.50, 27.07, 26.94   27.11, 28.04
+#   edit 512, 6 references        28.15, 28.75, 28.98   28.77, 29.24
+#   edit 768, 1 reference         33.65, 34.02, 33.63   33.63, 33.87
 #
 # The references were 1024 x 1024. The engine resizes each one to the output area before the
 # text encoder and the VAE read it, so a larger input changes only the decode on the CPU.
@@ -65,34 +72,38 @@ QWEN_TURBO_MAX_REFERENCES = 10
 # the change and stays above every row.
 # Each figure below sits just above its highest clean row, before the margin.
 QWEN_TURBO_EDIT_MARGIN_AFTER_ENCODER_GIB = 1.5
-QWEN_TURBO_EDIT_512_BASE_GIB = 27.2
-QWEN_TURBO_EDIT_512_PER_EXTRA_REFERENCE_GIB = 0.36
+QWEN_TURBO_EDIT_512_BASE_GIB = 28.1
+QWEN_TURBO_EDIT_512_PER_EXTRA_REFERENCE_GIB = 0.23
 QWEN_TURBO_EDIT_512_MAX_REFERENCES = 6
 QWEN_TURBO_EDIT_768_ONE_REFERENCE_GIB = 34.1
 
-# 8-bit weights, measured on the office M5 Pro, 64 GiB, 2026-12-06, at the figure admission reads:
-# the drop in macOS headroom, `vm_stat` free plus inactive pages, from the submit to the end of
-# the case, on a fresh studio, two runs per case. Clean rows, headroom above 7 GiB:
+# 8-bit weights, measured on the office M5 Pro, 64 GiB, 2026-12-06, with the generate loop's compile
+# off and the edit's text encoder dropped before the loop, at the figure admission reads: the drop
+# in macOS headroom, `vm_stat` free plus inactive pages, from the submit to the end of the case, on
+# a fresh studio, two runs per case:
 #
-#   case                          drop GiB
-#   generate 512                  21.81, 24.17
-#   generate 768                  29.84, 32.40
-#   generate 960 x 640            34.46, 34.62, 34.84 (memory check on)
-#   edit 512, 1 reference         36.58, 36.15
-#   edit 512, 3 references        40.21, 39.60
-#   edit 512, 6 references        43.24, 43.79
+#   case                          drop GiB         least headroom GiB
+#   generate 512                  23.24, 24.62     21.7
+#   generate 768                  31.63, 32.03     13.8
+#   generate 960 x 640            33.09, 33.55     12.45
+#   generate 1024                 38.86, 41.16     6.6
+#   edit 512, 1 reference         22.44, 20.19     27.75
+#   edit 512, 3 references        21.09, 21.37     26.56
+#   edit 512, 6 references        22.79, 22.85     24.84
+#   edit 768, 1 reference         27.40, 27.11,    20.3
+#                                 27.49
+#   edit 1024, 1 reference        43.18, 42.32     10.2
 #
-# Larger requests filled the machine: generate 1024 and 1328 read 37.26 to 48.55 and every edit
-# from 768 read 46.81 to 51.05, with the headroom down to 1.6 to 5.5 GiB and memory compressed.
-# Those rows read low, so a larger request keeps the bf16 bound, which stays above each of them.
-# Each figure below sits just above its highest clean row, before the margin.
+# Edit 768 with three references read 47.31 with 0.36 GiB left and memory compressed, so it reads
+# low, and the grid stopped there. Generate 1024 left 6.6 GiB, under the 7 GiB of a clean row, and
+# an earlier 8-bit run read 45.50 there. Any other request keeps the bf16 bound, which stays above
+# each of them.
+# Each figure below sits just above its highest row, before the margin.
 QWEN_TURBO_Q8 = 8
 QWEN_TURBO_Q8_MARGIN_GIB = 1.5
-QWEN_TURBO_Q8_GENERATE_GIB = ((512 * 512, 24.4), (960 * 640, 35.0))
-QWEN_TURBO_Q8_EDIT_SIDE = 512
-QWEN_TURBO_Q8_EDIT_BASE_GIB = 36.8
-QWEN_TURBO_Q8_EDIT_PER_EXTRA_REFERENCE_GIB = 1.82
-QWEN_TURBO_Q8_EDIT_MAX_REFERENCES = 6
+QWEN_TURBO_Q8_GENERATE_GIB = ((512 * 512, 24.8), (960 * 640, 33.7))
+# Output side, the most images, and the peak of each measured edit tier.
+QWEN_TURBO_Q8_EDIT_GIB = ((512, 6, 23.0), (768, 1, 27.6), (1024, 1, 43.3))
 
 
 def estimate_peak_gib(payload: Mapping[str, object], *, quantize: int | None = None) -> float | None:
@@ -128,18 +139,15 @@ def _q8_generate(payload: Mapping[str, object], bf16_peak: float | None) -> floa
 def _q8_edit(
     payload: Mapping[str, object], references: tuple[tuple[int, int], ...], bf16_peak: float | None
 ) -> float | None:
-    """The measured 8-bit line for a 512 output with up to six images and no mask, or the bf16
-    bound."""
-    if bf16_peak is None:
-        return None
+    """The measured 8-bit tier of an edit with no mask, or the bf16 bound."""
+    if bf16_peak is None or payload.get("mask"):
+        return bf16_peak
     count = 1 if payload.get("each_reference") else len(references)
-    megapixels = cast(float, _edit_megapixels(payload.get("resolution"), references, QWEN_TURBO_EDIT_MATCH_CAP))
-    if payload.get("mask") or count > QWEN_TURBO_Q8_EDIT_MAX_REFERENCES:
-        return bf16_peak
-    if megapixels > QWEN_TURBO_Q8_EDIT_SIDE**2 / 1_000_000:
-        return bf16_peak
-    peak = QWEN_TURBO_Q8_EDIT_BASE_GIB + QWEN_TURBO_Q8_EDIT_PER_EXTRA_REFERENCE_GIB * (count - 1)
-    return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
+    megapixels = cast(float, _largest_edit_megapixels(payload, references))
+    for side, most_images, peak in QWEN_TURBO_Q8_EDIT_GIB:
+        if megapixels <= side**2 / 1_000_000 and count <= most_images:
+            return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
+    return bf16_peak
 
 
 def _bf16_small_edit(
@@ -152,7 +160,7 @@ def _bf16_small_edit(
     if line_peak is None or payload.get("mask"):
         return line_peak
     count = 1 if payload.get("each_reference") else len(references)
-    megapixels = cast(float, _edit_megapixels(payload.get("resolution"), references, QWEN_TURBO_EDIT_MATCH_CAP))
+    megapixels = cast(float, _largest_edit_megapixels(payload, references))
     if megapixels <= 512**2 / 1_000_000 and count <= QWEN_TURBO_EDIT_512_MAX_REFERENCES:
         peak = QWEN_TURBO_EDIT_512_BASE_GIB + QWEN_TURBO_EDIT_512_PER_EXTRA_REFERENCE_GIB * (count - 1)
     elif megapixels <= 768**2 / 1_000_000 and count == 1:
@@ -185,7 +193,7 @@ def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]
         return None
     # One image per reference edits each on its own, so only one is in memory.
     count = 1 if payload.get("each_reference") else len(references)
-    megapixels = _edit_megapixels(payload.get("resolution"), references, QWEN_TURBO_EDIT_MATCH_CAP)
+    megapixels = _largest_edit_megapixels(payload, references)
     if megapixels is None:
         return None
     peak = (
@@ -197,3 +205,16 @@ def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]
     if megapixels > QWEN_TURBO_EDIT_LARGE_MP:
         peak = max(peak, QWEN_TURBO_EDIT_LARGE_FLOOR_GIB)
     return round(peak, 2)
+
+
+def _largest_edit_megapixels(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]) -> float | None:
+    """The output area of the largest run of an edit.
+
+    With one image per reference and a matched size, each run takes its own reference's area,
+    and the first run edits the first reference, so the last one alone can under-size it.
+    """
+    resolution = payload.get("resolution")
+    if not payload.get("each_reference") or resolution not in (None, "match"):
+        return _edit_megapixels(resolution, references, QWEN_TURBO_EDIT_MATCH_CAP)
+    areas = [_edit_megapixels(resolution, (reference,), QWEN_TURBO_EDIT_MATCH_CAP) for reference in references]
+    return max(cast(list[float], areas), default=None)

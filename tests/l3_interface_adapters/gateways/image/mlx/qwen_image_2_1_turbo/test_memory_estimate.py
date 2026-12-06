@@ -13,14 +13,14 @@ def reference(size=(1024, 1024)):
 
 
 def test_generate_uses_the_measured_steps():
-    assert estimate("image", "qwen_image_2_1_turbo", size="512x512") == 31.2
+    assert estimate("image", "qwen_image_2_1_turbo", size="512x512") == 32.5
     assert estimate("image", "qwen_image_2_1_turbo", size="768x768") == 41.7
     assert estimate("image", "qwen_image_2_1_turbo", size="1024x1024") == 52.0
     assert estimate("image", "qwen_image_2_1_turbo", size="1328x1328") == 52.0
 
 
-# The highest 2026-12-06 headroom drop of each bf16 generate on a fresh studio.
-@pytest.mark.parametrize(("size", "measured"), (("512x512", 29.63), ("768x768", 37.55), ("960x640", 40.11)))
+# The highest 2026-12-06 headroom drop of each bf16 generate on a fresh studio, compile off.
+@pytest.mark.parametrize(("size", "measured"), (("512x512", 30.95), ("768x768", 38.26), ("960x640", 40.13)))
 def test_a_bf16_generate_covers_every_measured_drop(size, measured):
     estimate_gib = estimate("image", "qwen_image_2_1_turbo", size=size)
 
@@ -55,7 +55,7 @@ def test_edit_output_size_moves_the_peak():
     small = estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="512")
     large = estimate("image", "qwen_image_2_1_turbo", "edit", references=[reference()], resolution="1024")
 
-    assert small == pytest.approx(28.7, abs=0.01)
+    assert small == pytest.approx(29.6, abs=0.01)
     assert large > small
 
 
@@ -118,17 +118,19 @@ def q8(mode="generate", **options):
     return estimate_peak_gib(payload, 64, qwen_turbo_quantize=8)
 
 
-# The highest 2026-12-06 headroom drop of each clean 8-bit case. The estimate covers it
-# before the 1.5 GiB margin and stays within 6 GiB of it.
+# The highest 2026-12-06 headroom drop of each 8-bit case with compile off. The estimate
+# covers it before the 1.5 GiB margin and stays within 6 GiB of it.
 @pytest.mark.parametrize(
     ("mode", "options", "measured"),
     (
-        ("generate", {"size": "512x512"}, 24.17),
-        ("generate", {"size": "768x768"}, 32.40),
-        ("generate", {"size": "960x640"}, 34.84),
-        ("edit", {"resolution": "512", "references": [reference()]}, 36.58),
-        ("edit", {"resolution": "512", "references": [reference()] * 3}, 40.21),
-        ("edit", {"resolution": "512", "references": [reference()] * 6}, 43.79),
+        ("generate", {"size": "512x512"}, 24.62),
+        ("generate", {"size": "768x768"}, 32.03),
+        ("generate", {"size": "960x640"}, 33.55),
+        ("edit", {"resolution": "512", "references": [reference()]}, 22.44),
+        ("edit", {"resolution": "512", "references": [reference()] * 3}, 21.37),
+        ("edit", {"resolution": "512", "references": [reference()] * 6}, 22.85),
+        ("edit", {"resolution": "768", "references": [reference()]}, 27.49),
+        ("edit", {"resolution": "1024", "references": [reference()]}, 43.18),
     ),
 )
 def test_an_8_bit_estimate_covers_every_clean_row(mode, options, measured):
@@ -137,14 +139,15 @@ def test_an_8_bit_estimate_covers_every_clean_row(mode, options, measured):
     assert estimate is not None and measured < estimate - 1.5 and estimate < measured + 6
 
 
-# These filled the machine, so they read low. The 8-bit request keeps the bf16 bound.
+# These filled the machine or were never run, so the 8-bit request keeps the bf16 bound.
 @pytest.mark.parametrize(
     ("mode", "options", "measured"),
     (
         ("generate", {"size": "1024x1024"}, 45.50),
         ("generate", {"size": "1328x1328"}, 48.55),
-        ("edit", {"resolution": "768", "references": [reference()]}, 47.15),
-        ("edit", {"resolution": "1024", "references": [reference()]}, 49.25),
+        ("edit", {"resolution": "768", "references": [reference()] * 3}, 47.31),
+        # Not run; six images need at least what three did.
+        ("edit", {"resolution": "768", "references": [reference()] * 6}, 47.31),
         ("edit", {"resolution": "1024", "references": [reference()] * 3}, 50.72),
         ("edit", {"resolution": "1024", "references": [reference()] * 6}, 51.05),
         ("edit", {"resolution": "match", "references": [reference((2048, 1536))]}, 50.86),
@@ -155,8 +158,7 @@ def test_a_larger_8_bit_request_keeps_the_bf16_bound(mode, options, measured):
     estimate = q8(mode, **options)
     bf16 = estimate_peak_gib(payload, 64)
 
-    # The 8-bit rows predate the edit dropping its encoder, so an 8-bit edit keeps the
-    # line fitted then, never the lower bf16 tiers measured after.
+    # An 8-bit request past the measured tiers keeps the line, never the lower bf16 tiers.
     assert estimate is not None and bf16 is not None and measured < estimate and estimate >= bf16
 
 
@@ -166,14 +168,27 @@ def test_an_8_bit_edit_past_six_images_keeps_the_bf16_bound():
     )
 
 
+@pytest.mark.parametrize("quantize", (None, 8))
+def test_a_matched_edit_of_each_image_on_its_own_is_sized_by_its_largest_image(quantize):
+    """The first run edits the first image, so a smaller last image must not size the run."""
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "edit", "resolution": "match"}
+    mixed = [reference((1024, 1024)), reference((768, 768))]
+
+    each = estimate_peak_gib({**payload, "references": mixed, "each_reference": True}, 64, qwen_turbo_quantize=quantize)
+    largest = estimate_peak_gib({**payload, "references": mixed[:1]}, 64, qwen_turbo_quantize=quantize)
+
+    assert each == largest
+
+
 def test_an_8_bit_edit_of_each_image_on_its_own_holds_one_image():
     one = q8("edit", resolution="512", references=[reference()])
 
     assert q8("edit", resolution="512", references=[reference()] * 8, each_reference=True) == one
 
 
-@pytest.mark.parametrize("size", ("800x800", "896x896", "1024x640", "1152x768"))
-def test_an_8_bit_generate_above_the_0_6_megapixel_tier_takes_the_large_step(size):
+@pytest.mark.parametrize("size", ("800x800", "896x896", "1024x640", "1152x768", "1024x1024", "1328x1328"))
+def test_an_8_bit_generate_above_the_0_6_megapixel_tier_takes_the_bf16_step(size):
+    """The 1024 rows left 6.6 GiB, under a clean row's 7, and an earlier run read 45.50."""
     assert q8(size=size) == 52.0
 
 
@@ -186,6 +201,15 @@ def test_an_8_bit_mask_edit_keeps_the_bf16_bound():
 
 def test_a_small_8_bit_generate_takes_the_512_step():
     assert q8(size="256x256") == q8(size="512x512") < q8(size="640x640") == q8(size="768x768") == q8(size="960x640")
+
+
+def test_an_8_bit_edit_takes_the_tier_of_its_size_and_image_count():
+    assert q8("edit", resolution="512", references=[reference()] * 6) == 24.5
+    assert q8("edit", resolution="768", references=[reference()]) == 29.1
+    assert q8("edit", resolution="1024", references=[reference()]) == 44.8
+    assert q8("edit", resolution="768", references=[reference()] * 2) == estimate(
+        "image", "qwen_image_2_1_turbo", "edit", resolution="768", references=[reference()] * 2
+    )
 
 
 def test_an_8_bit_request_fails_closed_where_bf16_does():
@@ -237,9 +261,9 @@ def test_an_edit_that_needs_an_unreadable_reference_is_refused():
 @pytest.mark.parametrize(
     ("options", "measured"),
     (
-        ({"resolution": "512", "references": [reference()]}, 27.12),
-        ({"resolution": "512", "references": [reference()] * 3}, 27.50),
-        ({"resolution": "512", "references": [reference()] * 6}, 28.98),
+        ({"resolution": "512", "references": [reference()]}, 28.06),
+        ({"resolution": "512", "references": [reference()] * 3}, 28.04),
+        ({"resolution": "512", "references": [reference()] * 6}, 29.24),
         ({"resolution": "768", "references": [reference()]}, 34.02),
     ),
 )

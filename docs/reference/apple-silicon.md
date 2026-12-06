@@ -115,10 +115,11 @@ These hold for MLX on this Mac. The figures are in
 - **Reloading from the file cache is cheap.** Once a model's files are in the page cache, a
   reload costs seconds: about 3 s for the YuE2 generator, and about 4 s of startup for FLUX.3 or
   H3-Image. Keeping a model resident to save that time rarely pays for the memory it holds.
-- **8-bit weights save memory at little cost in time.** Qwen Turbo quantized to 8 bits as it loads
-  dropped 21.81 to 24.17 GiB at 512 against 29.6 for bf16, and an 8-bit edit fit where the bf16
-  edit could not. A 512 generate took 1.7 s longer, and an edit took no longer. The images
-  matched by eye (PSNR 42.6 to 44.8 dB).
+- **8-bit weights save memory at little cost in time.** With compile off, Qwen Turbo quantized to
+  8 bits as it loads dropped 23.24 to 24.62 GiB at 512 against 29.77 to 30.95 for bf16, and its
+  768 generate needs 35.2 GiB against 41.7. A generate took up to 10% longer, and an edit took no
+  longer. The images matched by eye (PSNR 42.6 to 44.8 dB). So the shipped `studio.toml` loads Qwen Turbo at 8 bits
+  since 2026-12-06; `quantize = 0` keeps bf16 on a Mac with memory to spare.
 - **A cancel reclaims at once.** A cancel of an MLX child answered in 0.12 to 0.18 s, and the
   headroom read at the immediate retry matched the level before the first request.
 - **The progress feed is a stage profile.** Read `progress` from the operations API every
@@ -155,7 +156,7 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | Backend | Kind | Estimate | Measured on M5 Pro | Campaign | Open item |
 | --- | --- | --- | --- | --- | --- |
 | `qwen_image_2_1` | image | yes | yes, table | no change | Composition changes with four or more references |
-| `qwen_image_2_1_turbo` | image | yes, bf16 and 8-bit | yes, table | Credit `0.0`; bf16 generate refitted at the headroom drop; 8-bit estimate added | 1344 edit reaches its expected limit; ten-reference output lost the pear |
+| `qwen_image_2_1_turbo` | image | yes, 8-bit (default) and bf16 | yes, table | Credit `0.0`; refitted with compile off on 2026-12-06 | 1344 edit reaches its expected limit; ten-reference output lost the pear |
 | `flux_2_klein` | image | no | yes, table | no change | No estimate, runs unchecked |
 | `flux_3_klein` | image | up to 768 × 768 | yes, table | Estimate added at the headroom drop | 1 MP, two references and inputs above 1 MP compress memory and have no estimate |
 | `krea_2` | image | yes | yes, table | Credit `0.0` | Reference outputs show haze |
@@ -191,10 +192,11 @@ campaign tested every option on it.
 - The AuK estimator covers the measured 4.4 s edit with a short instruction and clone references
   to 120 seconds. Clone and edit were refitted on 2026-12-06 at the headroom drop; the
   reference term rises to a plateau from 44.5 to 64.5 seconds and falls after it. AuK Base uses the same estimator. A longer edit or instruction has no estimate.
-- Qwen Turbo with `quantize = 8` has its own estimate for generate up to the 0.6 MP tier and for
-  a 512 edit with up to six references and no mask, measured on 2026-12-06. A larger 8-bit
-  request keeps the bf16 bound, because those runs filled a 64 GiB machine and read low. The bf16
-  generate takes 31.2 GiB up to 512 x 512, 41.7 up to the 0.6 MP tier and 52.0 above it.
+- Qwen Turbo with `quantize = 8` has its own estimate for generate up to the 0.6 MP tier, and for an
+  edit with no mask at 512 with up to six references, or at 768 or 1024 with one, measured on
+  2026-12-06 with compile off. A larger 8-bit request keeps the bf16 bound, because those runs
+  filled a 64 GiB machine and read low. The bf16 generate takes 32.5 GiB up to 512 x 512, 41.7 up
+  to the 0.6 MP tier and 52.0 above it.
 - FLUX.3 Klein has an estimate from 2026-12-06 for generate up to 768 × 768 and for a 512 edit
   with one reference of up to 1 MP. At 1 MP, with two references, or with a larger input, the
   runs compressed memory heavily and the drop was not stable, so those have no estimate.

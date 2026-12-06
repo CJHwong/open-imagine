@@ -36,8 +36,16 @@ def test_the_shipping_config_loads_the_image_weights_at_full_precision():
     constraint."""
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
-    for backend_id in ("qwen_image_2_1", "qwen_image_2_1_turbo", "viggle_turbo", "flux_2_klein"):
+    for backend_id in ("qwen_image_2_1", "viggle_turbo", "flux_2_klein"):
         assert config.backend(backend_id)["quantize"] is None, backend_id
+
+
+def test_the_shipping_config_loads_qwen_turbo_at_8_bit():
+    """A 64 GB Mac had 43 to 53 GiB free. At 8-bit a 768 generate needs 35.2 GiB plus the 8 GiB
+    reserve, and at bf16 41.7, which the check refuses below about 50 free."""
+    config = load_config(Path(__file__).parents[2] / "studio.toml")
+
+    assert config.backend("qwen_image_2_1_turbo")["quantize"] == 8
 
 
 def test_a_quantize_of_zero_means_the_full_precision_weights(tmp_path: Path):

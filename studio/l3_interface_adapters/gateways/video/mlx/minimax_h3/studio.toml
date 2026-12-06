@@ -16,4 +16,7 @@ model_dir = "~/Library/Caches/models/minimax-h3"
 model_ltx25 = "~/Library/Caches/models/ltx-2.5-q8"
 
 [qwen_image_2_1_turbo]
+# 8-bit, as in the main studio.toml: a 768 generate needs 43.2 GiB with the reserve, against 49.7
+# at bf16. 0 keeps bf16.
+quantize = 8
 model_dir = "~/Library/Caches/models/qwen-image-2.1-turbo"

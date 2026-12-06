@@ -1,6 +1,7 @@
 """What every mflux model in this server shares: the step hook and the buffer release."""
 
 import gc
+import os
 from collections.abc import Callable
 from contextlib import contextmanager
 from copy import copy
@@ -78,6 +79,30 @@ def release_mlx_buffers() -> None:
 
     gc.collect()
     mx.clear_cache()
+
+
+@contextmanager
+def compile_off():
+    """Run the Qwen generate loop eager, because its compiled transformer holds memory.
+
+    With mflux aebe2615 and mlx 0.32.2, repeated 512 generates kept more MLX memory
+    active: 14.7 GB after the first, 24.2 GB after the second, 40.1 GB after the tenth, and
+    29.7 GB after a release with no array left in Python. Eager, ten runs stayed at 14.75 GB and each
+    release ended at 0.00 GB. The pixels moved by a PSNR of 46 to 48 dB, and a first 1024
+    run took 5.6% longer.
+
+    The switch is process-wide, but every model call runs on the one GPU thread, so no
+    other engine's call sees it. MLX disables compile when MLX_DISABLE_COMPILE exists with
+    any value, so an operator who set it keeps it.
+    """
+    import mlx.core as mx
+
+    mx.disable_compile()
+    try:
+        yield
+    finally:
+        if "MLX_DISABLE_COMPILE" not in os.environ:
+            mx.enable_compile()
 
 
 @contextmanager
