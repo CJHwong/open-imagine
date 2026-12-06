@@ -81,18 +81,21 @@ BUILDS = {
     "minimax_h3_image": ("MiniMax H3-Image", "fp8", 65.0),
 }
 
-# The measured studio idle with the layer-dropped pack loaded is 60.4 GiB. The 65.0 budget
-# stays above it; the credit uses the measured idle.
+# The budget is the most a loaded model holds, so it must cover the idle after any job. The
+# credit is the least it holds. Until 2026-12-07 the child kept the allocator pool of its
+# largest job, and the idle grew past the budget: fp8 from 60.6 to 71.6 GiB and the mixed build
+# from 92.2 to 103.1 over edits up to four references at 2048. The child now frees that pool
+# after each answer. On the DGX Spark the same sequence then idled at 62.3 GiB at most for fp8
+# and 93.6 for the mixed build, in two runs, with the warm times and the pictures unchanged.
+# The fp8 credit is its measured first idle, 60.4. NVFP4 takes the fp8 figures because its
+# pack is smaller; its idle after large edits was not measured.
 H3_IMAGE_IDLE_GIB = 60.4
-# The mixed build keeps the encoder at fp8 and the transformer at bf16. On the DGX Spark on
-# 2026-12-06 the studio idled 92.3 GiB below the baseline after its first image; the retained
-# pool grew it to 101.13 after two references at 2048 and 102.18, 102.56 and 103.9 after four.
-# The credit is the 92.3 floor. The budget, the most a release is counted to return, stays at
-# 100: below the grown idle it undercounts the release by up to 3.9 GiB, the safe side, while a
-# higher budget would overstate it whenever the idle is low and admit a run that the release
-# then cannot make room for. The shipped default stays fp8.
-H3_IMAGE_MIXED_BUDGET_GIB = 100.0
-H3_IMAGE_MIXED_IDLE_GIB = 92.3
+# The mixed build keeps the encoder at fp8 and the transformer at bf16. Its first idle was
+# 92.11 to 92.32 GiB in three runs, so the credit is 92.1. The budget is the 93.6 maximum
+# plus 1.5. A budget only lets admission refuse early; `prepare` measures the headroom after
+# each release before a run starts. The shipped default stays fp8.
+H3_IMAGE_MIXED_BUDGET_GIB = 95.2
+H3_IMAGE_MIXED_IDLE_GIB = 92.1
 
 
 def _settings(config: ModelConfigurationGateway):

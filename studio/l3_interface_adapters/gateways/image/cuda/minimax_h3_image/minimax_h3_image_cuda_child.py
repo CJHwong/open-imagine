@@ -852,6 +852,12 @@ def main() -> int:
             answer({**run(pipe, job), "request_id": job.get("request_id", "")})
         except Exception as error:  # the parent turns this into a failed job
             answer({"error": f"{type(error).__name__}: {error}", "request_id": job.get("request_id", "")})
+        # The allocator keeps the largest job's pool: over edits up to four references at 2048
+        # the idle grew from 92.2 to 103.1 GiB on the mixed build and from 60.6 to 71.6 on fp8,
+        # with the weights flat. Freeing it after the answer keeps the idle at 93.6 and 62.3 or
+        # less; the warm times and the pictures stayed the same, and the call takes at most
+        # 0.13 s once the answer is out.
+        torch.cuda.empty_cache()
     return 0
 
 
