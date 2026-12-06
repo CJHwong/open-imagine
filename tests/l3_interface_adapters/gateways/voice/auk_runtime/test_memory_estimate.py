@@ -5,6 +5,11 @@ import numpy as np
 import pytest
 import soundfile
 
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
+    MLX_CHUNK_SECONDS,
+    chunk_text,
+    estimate_seconds,
+)
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.memory_estimate import MARGIN_GIB, estimate_peak_gib
 
 SHORT = "The next train leaves from platform three. Please keep your ticket ready."
@@ -38,19 +43,65 @@ def test_a_clone_estimate_covers_every_measured_peak(text, reference_seconds, me
     assert estimate is not None and measured < estimate - MARGIN_GIB and estimate < measured + 6
 
 
-# The 24-second calls swapped or compressed memory at both metrics, so these 2026-12-03 footprint
-# peaks read low. The bound covers them before the margin and stays at the 2026-12-03 estimate.
+MID_CALL = "The next train leaves from platform three. " * 3 + "Please keep your ticket ready."
+CHUNK_CALL = "The next train leaves from platform three. " * 5 + "Please keep your ticket ready."
+
+
+# The higher of two fresh-studio runs per cell on 2026-12-06, at the headroom drop: a 9.63-second
+# call at about 51 GiB free, a 14.82-second call at 45 to 48 GiB free.
 @pytest.mark.parametrize(
-    ("text", "reference_seconds", "measured", "before"),
+    ("text", "reference_seconds", "measured"),
     (
-        (ONE_CALL, 4.5, 41, 45.6),
-        (ONE_CALL, 24.5, 44, 47.0),
-        (ONE_CALL, 104.5, 48, 52.6),
-        (FIVE_CALLS, 104.5, 47, 51.0),
+        (MID_CALL, 4.5, 26.60),
+        (MID_CALL, 24.5, 31.69),
+        (MID_CALL, 44.5, 33.78),
+        (MID_CALL, 104.5, 30.81),
+        (CHUNK_CALL, 4.5, 29.91),
+        (CHUNK_CALL, 44.5, 30.23),
+        (CHUNK_CALL, 104.5, 28.47),
     ),
 )
-def test_a_long_call_keeps_its_bound_above_the_rows_that_read_low(text, reference_seconds, measured, before):
+def test_a_clone_up_to_the_mac_chunk_covers_its_measured_drop(text, reference_seconds, measured):
     estimate = estimate_peak_gib({"mode": "clone", "text": text, "reference": reference(reference_seconds)})
+
+    assert estimate is not None and measured < estimate - MARGIN_GIB
+
+
+@pytest.mark.parametrize("reference_seconds", (4.5, 24.5, 44.5, 64.5, 104.5, 120))
+def test_the_clone_bound_never_falls_as_the_call_grows(reference_seconds):
+    calls = (4.4, 7.0, 9.63, 9.7, 12.0, 14.82, 15.0, 15.5, 20.0, 25.0)
+    bounds = [
+        estimate_peak_gib({"mode": "clone", "text": SHORT, "seconds": call, "reference": reference(reference_seconds)})
+        for call in calls
+    ]
+
+    known = [bound for bound in bounds if bound is not None]
+    assert known == bounds and known == sorted(known)
+
+
+def test_a_mac_chunk_with_a_long_reference_is_no_longer_charged_the_reference_on_top():
+    """A1 measured 30.23 GiB here; the sum of call and reference charged 44.5."""
+    estimate = estimate_peak_gib({"mode": "clone", "text": CHUNK_CALL, "reference": reference(44.5)})
+
+    assert estimate == 37.6
+
+
+# The 24-second calls swapped or compressed memory at both metrics, so these 2026-12-03 footprint
+# peaks read low. The bound covers them before the margin and stays at the 2026-12-03 estimate.
+# The Mac now splits a text at 15 seconds, so only a requested length reaches these calls.
+@pytest.mark.parametrize(
+    ("call_seconds", "reference_seconds", "measured", "before"),
+    (
+        (24.4, 4.5, 41, 45.6),
+        (24.4, 24.5, 44, 47.0),
+        (24.4, 104.5, 48, 52.6),
+        (23.3, 104.5, 47, 51.0),
+    ),
+)
+def test_a_long_call_keeps_its_bound_above_the_rows_that_read_low(call_seconds, reference_seconds, measured, before):
+    estimate = estimate_peak_gib(
+        {"mode": "clone", "text": SHORT, "seconds": call_seconds, "reference": reference(reference_seconds)}
+    )
 
     assert estimate is not None and measured < estimate - MARGIN_GIB and estimate >= before
 
@@ -68,9 +119,9 @@ def test_the_reference_term_holds_its_plateau_and_its_tail():
     assert at[120] == tail < plateau
 
 
-@pytest.mark.parametrize(("text", "measured"), ((SHORT, 24), (ONE_CALL, 41), (FIVE_CALLS, 39)))
-def test_a_design_estimate_covers_every_measured_peak(text, measured):
-    estimate = estimate_peak_gib({"mode": "design", "text": text, "voice": "calm"})
+@pytest.mark.parametrize(("call_seconds", "measured"), ((0, 24), (24.4, 41), (23.3, 39)))
+def test_a_design_estimate_covers_every_measured_peak(call_seconds, measured):
+    estimate = estimate_peak_gib({"mode": "design", "text": SHORT, "seconds": call_seconds, "voice": "calm"})
 
     assert estimate is not None and measured < estimate < measured + 6
 
@@ -88,10 +139,19 @@ def test_a_short_edit_and_clone_cover_their_measured_drops(mode, measured):
     assert estimate is not None and measured < estimate - MARGIN_GIB and estimate < measured + 6
 
 
-def test_a_requested_length_sets_the_call():
-    assert estimate_peak_gib({"mode": "design", "text": SHORT, "seconds": 24.4}) == estimate_peak_gib(
-        {"mode": "design", "text": ONE_CALL}
+@pytest.mark.parametrize("text", (ONE_CALL, FIVE_CALLS))
+def test_the_mac_estimate_charges_the_longest_15_second_chunk(text):
+    longest = max(estimate_seconds(chunk) for chunk in chunk_text(text, MLX_CHUNK_SECONDS))
+
+    assert longest <= MLX_CHUNK_SECONDS < estimate_seconds(text)
+    assert estimate_peak_gib({"mode": "design", "text": text}) == estimate_peak_gib(
+        {"mode": "design", "text": SHORT, "seconds": longest}
     )
+
+
+def test_a_requested_length_past_the_mac_chunk_is_one_call_up_to_the_longest_measured():
+    assert estimate_peak_gib({"mode": "design", "text": SHORT, "seconds": 24.4}) is not None
+    assert estimate_peak_gib({"mode": "design", "text": SHORT, "seconds": 25.5}) is None
 
 
 @pytest.mark.parametrize(

@@ -451,7 +451,8 @@ a time. Each case started with every model released. The peak is the summed `phy
 of the studio's process tree, sampled once a second, less the 13 GiB the idle studio process
 held before each case. Rows that swapped may read low.
 
-AuK splits a script into calls of at most 25 seconds. The longest call and the reference
+AuK split a script into calls of at most 25 seconds when these rows were taken. The Mac now splits
+at 15 seconds (see "AuK on 15-second calls, 2026-12-06" below). The longest call and the reference
 length set the peak; the number of calls does not.
 
 | Request | Longest call (s) | Reference (s) | Peak above idle (GiB) | Swap-outs |
@@ -468,8 +469,8 @@ length set the peak; the number of calls does not.
 | design, five calls | 23.3 | | 39 | 0 |
 
 The estimate in `gateways/voice/auk_runtime/memory_estimate.py` stays above every row. Clone and
-design split a script into calls of at most 25 seconds, and the adapter refuses a seconds value
-that would span more than one call. A clone reference runs to the adapter's 120 seconds. AuK Base
+design split a script into calls of at most 15 seconds on the Mac. A seconds value makes one call
+of up to 25 seconds, and the adapter refuses it for a longer script. A clone reference runs to the adapter's 120 seconds. AuK Base
 uses the same estimator for clone, design and the measured 4.4-second edit.
 
 Edit is not split. The engine runs one call, with the requested seconds or the reference length.
@@ -503,6 +504,37 @@ clone reference with a 13-word script 17.92 to 19.01, both above the old bound. 
 term is now a knot table that rises to 9.4 GiB at 44.5 seconds, holds to 64.5 and falls to 4.3
 at 84.5; the base is 18.5 GiB and the call slope stays 1.45 GiB per second. Without its margin
 the bound stays above every clean row, and it keeps the 24-second estimates it had.
+
+##### AuK on 15-second calls, 2026-12-06
+
+The Mac splits a script at 15 seconds instead of 25. A copy of the tree on port 18768, AuK Flash,
+memory check off, one fresh studio per case, seed 7, the headroom drop as above. Two runs per
+case; the run with more free memory read higher in every pair, so the free memory at submit is
+given.
+
+| Request | Longest call (s) | Reference (s) | Drops (GiB) | Free at submit (GiB) | Estimate (GiB) |
+| --- | ---: | ---: | --- | --- | ---: |
+| design, 224 words, 84.2 s of speech | 15.0 | | 25.14, 29.09 | 41.9, 48.4 | 34.0 |
+| design, one call | 14.82 | | 26.75, 30.45 | 44.5, 48.3 | 34.4 |
+| clone | 9.63 | 4.5 | 26.25, 26.60 | 51.8, 51.2 | 28.2 |
+| clone | 9.63 | 24.5 | 30.29, 31.69 | 51.3, 51.0 | 33.4 |
+| clone | 9.63 | 44.5 | 31.97, 33.78 | 51.1, 51.0 | 37.6 |
+| clone | 9.63 | 104.5 | 30.81, 28.67 | 51.3, 50.5 | 32.5 |
+| clone | 14.82 | 4.5 | 27.92, 29.91 | 45.2, 48.3 | 36.3 |
+| clone | 14.82 | 44.5 | 26.30, 30.23 | 45.1, 48.3 | 37.6 |
+| clone | 14.82 | 104.5 | 26.72, 28.47 | 47.2, 47.8 | 36.3 |
+
+No run swapped. The 224-word design also ran with the check on and was admitted (29.19 GiB).
+The design line holds unchanged. The clone line did not: at a 9.63-second call it read below the
+drop at three references, so the call slope rose from 1.45 to 1.56 GiB per second. At 14.82
+seconds the reference barely adds memory, so a call above 9.63 seconds and up to the Mac chunk
+pays the larger of the 9.63-second bound at its reference and the call slope alone. The clone at
+a 44.5-second reference with a 14.82-second call now reads 37.6 GiB instead of 44.5.
+
+The refit was then checked with the usual background load running, one run each. With the check
+off, the 14.82-second clone dropped 33.04 GiB at a 24.5-second reference (estimate 36.2) and 29.74
+at 64.5 seconds (37.6), the first rows at those references above a 4.4-second call. With the check
+on, the clone at 44.5 seconds was admitted at 47.5 GiB free, 45.6 needed, and dropped 29.98.
 
 ##### AuK confirmation, 2026-12-05
 

@@ -13,7 +13,7 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.auk_engine import (
     clone_instruction,
     design_instruction,
 )
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import MIN_SECONDS
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import CUDA_CHUNK_SECONDS, MIN_SECONDS, chunk_text
 from studio.l3_interface_adapters.gateways.voice.wav_audio import to_wav
 from tests.support.voice_audio import read
 
@@ -51,7 +51,7 @@ class FakeChild(StdioChild):
 
 
 def gateway(child=None):
-    return AukEngine(child or FakeChild(), "flash")
+    return AukEngine(child or FakeChild(), "flash", chunk_seconds=CUDA_CHUNK_SECONDS)
 
 
 def run(backend, job):
@@ -272,3 +272,24 @@ def test_release_discards_the_batch_voice_before_a_later_direct_run():
     run(backend, entry)
     assert len(child.payloads) == 4
     assert child.events == ["stop", "wait_ready"]
+
+
+def test_the_engine_splits_at_the_length_its_platform_gives_it():
+    sentence = " ".join(["word"] * 20) + "."  # about 7.4 seconds
+    text = " ".join([sentence] * 3)
+    calls = {}
+    for chunk_seconds in (15.0, 25.0):
+        child = FakeChild()
+        run(
+            AukEngine(child, "flash", chunk_seconds=chunk_seconds), SpeechJob("clone", text, 7, {"seconds": 0}, (CLIP,))
+        )
+        calls[chunk_seconds] = len(child.payloads)
+    assert calls == {15.0: 2, 25.0: 1}
+
+
+def test_a_requested_length_keeps_a_20_second_text_in_one_call_on_the_mac():
+    text = " ".join([" ".join(["word"] * 18) + "."] * 3)  # 20 seconds in three sentences
+    assert len(chunk_text(text, 15.0)) == 2
+    child = FakeChild()
+    run(AukEngine(child, "flash", chunk_seconds=15.0), SpeechJob("clone", text, 7, {"seconds": 20}, (CLIP,)))
+    assert [payload["seconds"] for payload in child.payloads] == [20]

@@ -28,7 +28,12 @@ from studio.l1_entities.voice_capabilities import Capabilities
 from studio.l1_entities.voice_job import SpeechJob, SpeechResult
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import HAN, chunk_text, estimate_seconds
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
+    HAN,
+    REQUESTED_CALL_SECONDS,
+    chunk_text,
+    estimate_seconds,
+)
 from studio.l3_interface_adapters.gateways.voice.wav_audio import to_wav
 
 GAP_SECONDS = 0.2  # the silence between two joined calls
@@ -63,8 +68,11 @@ def _join(clips: list[bytes]) -> tuple[bytes, float, int]:
 
 
 class AukEngine:
-    def __init__(self, child: StdioChild, variant: str, capabilities: Capabilities | None = None):
+    def __init__(
+        self, child: StdioChild, variant: str, *, chunk_seconds: float, capabilities: Capabilities | None = None
+    ):
         self._child = child
+        self._chunk_seconds = chunk_seconds
         self._capabilities = capabilities or auk_capabilities(variant)
         self._voice_samples: dict[tuple[str, bool, bool], bytes] | None = None
 
@@ -96,7 +104,7 @@ class AukEngine:
         voice = str(job.options.get("voice", "")).strip()
         if job.mode == "design" and not voice:
             raise InvalidJob("Describe the voice to build under voice.")
-        chunks = chunk_text(job.text)
+        chunks = chunk_text(job.text, self._chunk_seconds if seconds is None else REQUESTED_CALL_SECONDS)
         if seconds is not None and len(chunks) > 1:
             raise InvalidJob(
                 f"seconds sets the length of one call, but this text needs {len(chunks)}. Set it to 0, or shorten the text."
