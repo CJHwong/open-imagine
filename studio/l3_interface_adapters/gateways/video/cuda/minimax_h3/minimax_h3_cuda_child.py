@@ -231,6 +231,71 @@ def _bias_after_multiply(layer, hidden):
     return functional.linear(hidden, layer.weight).add_(layer.bias)
 
 
+UPSTREAM_AMAX = "tensor_amax = torch.max(torch.abs(input_tensor))"
+"""The two-pass amax in torchao 0.18's NVFP4 linear, mm and addmm handlers. `read_amax_once`
+replaces it, and refuses to start when a handler no longer carries it."""
+
+
+def read_amax_once() -> None:
+    """Quantize each NVFP4 activation with its per-tensor amax read in one pass.
+
+    torchao writes `abs(x)` whole and reads it back for the max. The infinity norm is the same
+    exact maximum in one read: 4.72 ms against 1.58 ms for 12950 rows by 14336 on the DGX Spark,
+    byte-equal on NaN, infinity, -0 and subnormals, inside a 15.1 ms NVFP4 linear. The input
+    then goes to torchao's own handler, which passes an NVFP4 input through as it is.
+    """
+    import inspect
+    import math
+
+    import torch
+    from torchao.prototype.mx_formats import nvfp4_tensor
+
+    tensor = nvfp4_tensor.NVFP4Tensor
+    handlers = (nvfp4_tensor.nvfp4_linear, nvfp4_tensor.nvfp4_mm, nvfp4_tensor.nvfp4_addmm)
+    if any(UPSTREAM_AMAX not in inspect.getsource(handler) for handler in handlers):
+        raise RuntimeError("torchao's NVFP4 handlers changed: the one-pass amax no longer matches them.")
+    linear, mm, addmm = handlers
+
+    def quantized(hidden, weight):
+        settings = weight.act_quant_kwargs
+        amax = torch.linalg.vector_norm(hidden, ord=math.inf)
+        return tensor.to_nvfp4(
+            hidden,
+            block_size=settings.block_size,
+            per_tensor_scale=nvfp4_tensor.per_tensor_amax_to_scale(amax),
+            is_swizzled_scales=settings.is_swizzled_scales,
+            use_triton_kernel=settings.use_triton_kernel,
+        )
+
+    def dynamic(hidden, weight) -> bool:
+        if isinstance(hidden, tensor) or not isinstance(weight, tensor):
+            return False
+        return weight.act_quant_kwargs is not None and weight.act_quant_kwargs.use_dynamic_per_tensor_scale
+
+    @tensor.implements([torch.nn.functional.linear, torch.ops.aten.linear.default])
+    def _linear(func, types, args, kwargs):
+        hidden, weight = args[0], args[1]
+        if not dynamic(hidden, weight):
+            return linear(func, types, args, kwargs)
+        rows = quantized(hidden.view(-1, hidden.shape[-1]), weight)
+        result = linear(func, types, (rows, *args[1:]), kwargs)
+        return result.reshape(*hidden.shape[:-1], result.shape[-1])
+
+    @tensor.implements([torch.ops.aten.mm.default, torch.ops.aten.matmul.default])
+    def _mm(func, types, args, kwargs):
+        hidden, weight = args[0], args[1]
+        if not dynamic(hidden, weight):
+            return mm(func, types, args, kwargs)
+        return mm(func, types, (quantized(hidden, weight), *args[1:]), kwargs)
+
+    @tensor.implements([torch.ops.aten.addmm.default])
+    def _addmm(func, types, args, kwargs):
+        bias, hidden, weight = args[0], args[1], args[2]
+        if not dynamic(hidden, weight):
+            return addmm(func, types, args, kwargs)
+        return addmm(func, types, (bias, quantized(hidden, weight), *args[2:]), kwargs)
+
+
 def flash_pipeline(path: str):
     """The base workflows with Flash's two blocks in each, built before the pipeline: a swap on
     a built pipeline does not reach the blocks it runs. `_swap` is not Flash's public surface, so
@@ -278,6 +343,7 @@ def load(model: str, revision: str, flash: bool = False):
     from diffusers import ModularPipeline
 
     started = time.time()
+    read_amax_once()
     if flash:
         pipe = flash_pipeline(snapshot(model, revision, SHARED, SHARED_FOLDERS))
         weights = snapshot(FLASH_MODEL, FLASH_REVISION, FLASH_WEIGHTS, tuple(FLASH_FOLDERS.values()))

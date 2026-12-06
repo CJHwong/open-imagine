@@ -165,6 +165,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(child, "move_by_way_of_memory", lambda module, device="cuda": None)
     record.split = []
     monkeypatch.setattr(child, "split_decoder_bias", record.split.append)
+    record.amax = []
+    monkeypatch.setattr(child, "read_amax_once", lambda: record.amax.append(len(record.quantized)))
     return record
 
 
@@ -373,6 +375,8 @@ def test_load_takes_one_large_component_at_a_time_and_hooks_both_transformers(wo
     assert "loaded MiniMaxAI/MiniMax-H3" in capsys.readouterr().err
     assert (pipe.min_duration, pipe.max_duration) == (3.0, 15.0)
     assert world.split == [pipe.components["vae"]]
+    # The one-pass amax is in place before the first linear lands.
+    assert world.amax == [0]
     # The floor moves on this pipeline only, not on the class every pipeline shares.
     assert FakePipe().min_duration == 5.0
 
@@ -666,3 +670,172 @@ def test_the_script_enters_through_its_main_guard(monkeypatch):
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(child.__file__, run_name="__main__")
     assert exited.value.code == 0
+
+
+class Rows:
+    """An activation, or a product, as the amax handlers read it: a shape, a view and a reshape."""
+
+    def __init__(self, shape, name="hidden"):
+        self.shape = shape
+        self.name = name
+
+    def view(self, *shape):
+        rows = 1
+        for size in self.shape[:-1]:
+            rows *= size
+        return Rows((rows, shape[-1]), f"{self.name} flat")
+
+    def reshape(self, *shape):
+        return Rows(shape, self.name)
+
+
+def amax_world(monkeypatch, upstream=child.UPSTREAM_AMAX):
+    """torchao's NVFP4 tensor with three handlers whose source carries `upstream`, faked."""
+    record = SimpleNamespace(calls=[], quantized=[], table={}, sources={})
+
+    class NVFP4Tensor:
+        def __init__(self, settings=None):
+            self.act_quant_kwargs = settings
+
+        @classmethod
+        def implements(cls, ops):
+            def register(function):
+                record.table.update(dict.fromkeys(ops, function))
+                return function
+
+            return register
+
+        @staticmethod
+        def to_nvfp4(hidden, **settings):
+            record.quantized.append((hidden.name, settings))
+            return NVFP4Tensor()
+
+    def handler(name):
+        def run(func, types, args, kwargs):
+            record.calls.append((name, args))
+            return Rows((args[0].shape[0] if isinstance(args[0], Rows) else 7, 9))
+
+        record.sources[run] = upstream
+        return run
+
+    module = fake_module(
+        "torchao.prototype.mx_formats.nvfp4_tensor",
+        NVFP4Tensor=NVFP4Tensor,
+        nvfp4_linear=handler("linear"),
+        nvfp4_mm=handler("mm"),
+        nvfp4_addmm=handler("addmm"),
+        per_tensor_amax_to_scale=lambda amax: ("scale", amax),
+    )
+    monkeypatch.setitem(sys.modules, "torchao", types.ModuleType("torchao"))
+    monkeypatch.setitem(sys.modules, "torchao.prototype", types.ModuleType("torchao.prototype"))
+    monkeypatch.setitem(
+        sys.modules, "torchao.prototype.mx_formats", fake_module("torchao.prototype.mx_formats", nvfp4_tensor=module)
+    )
+    monkeypatch.setitem(sys.modules, "torchao.prototype.mx_formats.nvfp4_tensor", module)
+    aten = SimpleNamespace(
+        linear=SimpleNamespace(default="aten.linear"),
+        mm=SimpleNamespace(default="aten.mm"),
+        matmul=SimpleNamespace(default="aten.matmul"),
+        addmm=SimpleNamespace(default="aten.addmm"),
+    )
+    norm = lambda hidden, ord: ("norm", hidden.name, ord)  # noqa: E731
+    torch = fake_module(
+        "torch",
+        linalg=SimpleNamespace(vector_norm=norm),
+        nn=SimpleNamespace(functional=SimpleNamespace(linear="F.linear")),
+        ops=SimpleNamespace(aten=aten),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    # The handlers are fakes, so their source is the text each one carries.
+    monkeypatch.setattr("inspect.getsource", record.sources.__getitem__)
+    record.tensor = NVFP4Tensor
+    return record
+
+
+def dynamic_weight(record, dynamic=True):
+    settings = SimpleNamespace(
+        block_size=16, is_swizzled_scales=True, use_triton_kernel=True, use_dynamic_per_tensor_scale=dynamic
+    )
+    return record.tensor(settings)
+
+
+def test_the_one_pass_amax_takes_every_nvfp4_matmul_handler(monkeypatch):
+    record = amax_world(monkeypatch)
+    child.read_amax_once()
+    assert set(record.table) == {"F.linear", "aten.linear", "aten.mm", "aten.matmul", "aten.addmm"}
+
+
+def test_a_linear_quantizes_its_flat_rows_with_the_infinity_norm_and_keeps_its_leading_shape(monkeypatch):
+    record = amax_world(monkeypatch)
+    child.read_amax_once()
+    weight = dynamic_weight(record)
+
+    result = record.table["aten.linear"]("func", (), (Rows((2, 5, 8)), weight, "bias"), {})
+
+    assert result.shape == (2, 5, 9)
+    [(name, settings)] = record.quantized
+    assert name == "hidden flat"
+    assert settings == {
+        "block_size": 16,
+        "per_tensor_scale": ("scale", ("norm", "hidden flat", float("inf"))),
+        "is_swizzled_scales": True,
+        "use_triton_kernel": True,
+    }
+    [(handler, args)] = record.calls
+    assert handler == "linear" and isinstance(args[0], record.tensor) and args[1:] == (weight, "bias")
+
+
+def test_a_two_dimensional_linear_without_a_bias_keeps_its_rows(monkeypatch):
+    record = amax_world(monkeypatch)
+    child.read_amax_once()
+    weight = dynamic_weight(record)
+
+    result = record.table["aten.linear"]("func", (), (Rows((6, 8)), weight), {})
+
+    assert result.shape == (6, 9)
+    [(handler, args)] = record.calls
+    assert handler == "linear" and len(args) == 2 and args[1] is weight
+
+
+def test_mm_and_addmm_hand_torchao_an_input_it_already_quantized(monkeypatch):
+    record = amax_world(monkeypatch)
+    child.read_amax_once()
+    weight = dynamic_weight(record)
+
+    record.table["aten.mm"]("func", (), (Rows((4, 8)), weight), {})
+    record.table["aten.addmm"]("func", (), ("bias", Rows((4, 8)), weight), {})
+
+    assert [name for name, _ in record.quantized] == ["hidden", "hidden"]
+    (mm, mm_args), (addmm, addmm_args) = record.calls
+    assert (mm, addmm) == ("mm", "addmm")
+    assert isinstance(mm_args[0], record.tensor) and mm_args[1] is weight
+    assert addmm_args[0] == "bias" and isinstance(addmm_args[1], record.tensor) and addmm_args[2] is weight
+
+
+def test_an_input_the_amax_does_not_concern_goes_to_torchao_as_it_is(monkeypatch):
+    """Weight-only, a static scale, an input already in NVFP4 and a plain weight all stay
+    torchao's own path, untouched."""
+    record = amax_world(monkeypatch)
+    child.read_amax_once()
+    hidden = Rows((4, 8))
+    cases = [
+        (hidden, record.tensor(None)),
+        (hidden, dynamic_weight(record, dynamic=False)),
+        (record.tensor(), dynamic_weight(record)),
+        (hidden, "plain weight"),
+    ]
+    for first, weight in cases:
+        record.table["aten.linear"]("func", (), (first, weight), {})
+        record.table["aten.mm"]("func", (), (first, weight), {})
+        record.table["aten.addmm"]("func", (), ("bias", first, weight), {})
+
+    assert record.quantized == []
+    assert len(record.calls) == 12
+    assert [args[-1] for _, args in record.calls] == [weight for _, weight in cases for _ in range(3)]
+
+
+def test_a_torchao_whose_handlers_changed_refuses_to_start(monkeypatch):
+    record = amax_world(monkeypatch, upstream="tensor_amax = torch.amax(input_tensor.abs())")
+    with pytest.raises(RuntimeError, match="NVFP4 handlers changed"):
+        child.read_amax_once()
+    assert record.table == {}
