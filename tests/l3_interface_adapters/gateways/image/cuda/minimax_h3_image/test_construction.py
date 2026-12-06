@@ -58,6 +58,7 @@ def test_each_precision_keeps_its_own_pack_unless_a_section_names_one(monkeypatc
     folder = DEFAULT_MODEL.replace("/", "--")
     fp8 = os.path.expanduser("~/.cache/open-imagine/h3-pack")
     nvfp4 = os.path.expanduser("~/.cache/open-imagine/h3-pack-nvfp4")
+    mixed = os.path.expanduser("~/.cache/open-imagine/h3-pack-fp8-encoder")
     assert PROVIDER.ready_assets is not None
 
     assert backend_factory("minimax_h3_image")(Config({}))._child._command[-1] == fp8
@@ -65,6 +66,10 @@ def test_each_precision_keeps_its_own_pack_unless_a_section_names_one(monkeypatc
     assert PROVIDER.ready_assets(Config({})) == (ModelAsset("Pack", os.path.join(fp8, folder), "pack"),)
     assert PROVIDER.ready_assets(Config({"quantize": "nvfp4"})) == (
         ModelAsset("Pack", os.path.join(nvfp4, folder), "pack"),
+    )
+    assert backend_factory("minimax_h3_image")(Config({"quantize": "fp8-encoder"}))._child._command[-1] == mixed
+    assert PROVIDER.ready_assets(Config({"quantize": "fp8-encoder"})) == (
+        ModelAsset("Pack", os.path.join(mixed, folder), "pack"),
     )
     # A bf16 entry reads no pack; its child still takes a folder for the argument.
     assert backend_factory("minimax_h3_image")(Config({"quantize": "bf16"}))._child._command[-1] == fp8
@@ -143,12 +148,15 @@ def test_the_budget_and_credit_follow_the_configured_precision():
     fp8 = Config({})
     nvfp4 = Config({"quantize": "nvfp4"})
     bf16 = Config({"quantize": "bf16"})
+    mixed = Config({"quantize": "fp8-encoder"})
 
     assert PROVIDER.resident_gib_for_config is not None
     assert PROVIDER.resident_credit_gib_for_config is not None
     assert (PROVIDER.resident_gib_for_config(fp8), PROVIDER.resident_credit_gib_for_config(fp8)) == (65.0, 60.4)
     assert (PROVIDER.resident_gib_for_config(nvfp4), PROVIDER.resident_credit_gib_for_config(nvfp4)) == (65.0, None)
     assert (PROVIDER.resident_gib_for_config(bf16), PROVIDER.resident_credit_gib_for_config(bf16)) == (None, None)
+    # The mixed build's credit is its idle measured after the first image.
+    assert (PROVIDER.resident_gib_for_config(mixed), PROVIDER.resident_credit_gib_for_config(mixed)) == (100.0, 92.3)
 
 
 def test_another_checkpoint_gets_no_budget_and_no_credit():

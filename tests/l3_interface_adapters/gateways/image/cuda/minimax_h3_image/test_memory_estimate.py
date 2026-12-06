@@ -125,3 +125,58 @@ def test_generate_fails_closed_when_a_reference_is_present():
         estimate_peak_gib({"mode": "generate", "size": "1024x1024", "references": [reference()]}, quantize="fp8")
         is None
     )
+
+
+# The fp8-encoder build on the DGX Spark on 2026-12-06, whole-machine peaks: the highest row of
+# each case across two fresh-load repeats, every request run in a sequence, and the cold reload
+# right after a cancel. A row in a sequence carries the pool earlier requests left behind.
+MIXED_GENERATE_PEAKS = (
+    ("1024x1024", 93.6),
+    ("1024x576", 94.41),
+    ("2304x1728", 94.41),
+    ("2048x2048", 94.33),
+    ("2560x1440", 94.32),
+)
+MIXED_EDIT_PEAKS = (
+    ((1024, 1024), 1, 96.2),
+    ((1024, 1024), 2, 96.79),
+    ((1024, 1024), 4, 100.65),
+    ((1536, 1536), 4, 101.48),
+    ((2048, 2048), 1, 96.49),
+    ((2048, 2048), 2, 101.31),
+    ((2048, 2048), 4, 104.24),
+)
+MARGIN_GIB = 1.5
+
+
+@pytest.mark.parametrize(("size", "measured"), MIXED_GENERATE_PEAKS)
+def test_every_measured_mixed_generate_peak_sits_inside_the_margin(size, measured):
+    estimate = estimate_peak_gib({"mode": "generate", "size": size}, quantize="fp8-encoder")
+
+    assert estimate is not None and estimate - MARGIN_GIB >= measured
+
+
+@pytest.mark.parametrize(("size", "count", "measured"), MIXED_EDIT_PEAKS)
+def test_every_measured_mixed_edit_peak_sits_inside_the_margin(size, count, measured):
+    payload = {"mode": "edit", "size": "match", "references": [reference(size)] * count}
+
+    estimate = estimate_peak_gib(payload, quantize="fp8-encoder")
+
+    assert estimate is not None and estimate - MARGIN_GIB >= measured
+
+
+def test_the_mixed_edit_values_are_pinned():
+    def edit(size, count):
+        payload = {"mode": "edit", "size": "match", "references": [reference(size)] * count}
+        return estimate_peak_gib(payload, quantize="fp8-encoder")
+
+    assert edit((1024, 1024), 1) == 98.3
+    assert edit((2048, 2048), 2) == 102.9
+    assert edit((2048, 2048), 4) == 109.1
+
+
+def test_the_mixed_build_sits_above_fp8_by_its_bf16_transformer():
+    fp8 = estimate_peak_gib({"mode": "generate", "size": "1024x1024"}, quantize="fp8")
+    mixed = estimate_peak_gib({"mode": "generate", "size": "1024x1024"}, quantize="fp8-encoder")
+
+    assert (fp8, mixed) == (63.5, 96.0)

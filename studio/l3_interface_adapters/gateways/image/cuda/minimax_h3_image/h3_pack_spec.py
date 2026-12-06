@@ -19,7 +19,10 @@ everything else. Rebuilding from those parts was checked bit-identical on 2026-1
 # A quantizer whose recipe changed names the new one here, so a pack built by the old
 # recipe is rebuilt instead of trusted. A quantizer missing here matches a pack that names
 # no recipe, which every pack built before this key did.
-RECIPES = {"fp8": "w8a8-per-row"}
+RECIPES = {
+    "fp8": "w8a8-per-row",
+    "fp8-encoder": "w8a8-encoder-bf16-transformer",
+}
 
 # package -> the `__version__` its pin in the child's header installs. A pin names the
 # release and the wheel names its build: torch==2.15.0 comes from PyPI, whose Linux wheels

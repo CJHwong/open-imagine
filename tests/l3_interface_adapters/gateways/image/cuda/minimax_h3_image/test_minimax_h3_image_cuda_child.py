@@ -305,6 +305,24 @@ def test_fp8_lands_the_encoder_and_the_transformer_in_fp8(monkeypatch):
     assert landed == [(pipe.text_encoder, ("visual", "lm_head")), (pipe.transformer, ())]
 
 
+def test_fp8_encoder_lands_only_the_encoder_in_fp8_and_moves_the_transformer_at_bf16(monkeypatch):
+    fake_torch(monkeypatch)
+    pipe = FakePipe()
+    fake_diffusers(monkeypatch, pipe)
+    landed = []
+    moved = []
+    monkeypatch.setattr(child, "land_in_fp8", lambda module, kept=(): landed.append((module, kept)))
+    monkeypatch.setattr(child, "move_by_way_of_memory", lambda module, device: moved.append(module))
+    quantized = []
+    fake_torchao(monkeypatch, quantized)
+
+    assert child.load("me/pack", "fp8-encoder") is pipe
+
+    assert landed == [(pipe.text_encoder, ("visual", "lm_head"))]
+    assert moved == [pipe.transformer, pipe.vae]
+    assert quantized == []
+
+
 class Linear:
     def __init__(self, dtype="bfloat16"):
         self.weight = SimpleNamespace(dtype=dtype)
@@ -357,7 +375,7 @@ def test_bf16_loads_everything_at_once_and_quantizes_nothing(monkeypatch):
 def test_an_unknown_quantizer_stops_the_child(monkeypatch):
     fake_torch(monkeypatch)
     fake_diffusers(monkeypatch, FakePipe())
-    with pytest.raises(SystemExit, match="nvfp4, fp8 or bf16"):
+    with pytest.raises(SystemExit, match="nvfp4, fp8, bf16 or fp8-encoder"):
         child.load("me/pack", "int4")
 
 
@@ -2072,7 +2090,7 @@ def test_the_cuda_ptxas_is_named_for_triton_when_it_exists(monkeypatch, tmp_path
     assert os.environ["TRITON_PTXAS_PATH"] == str(ptxas)
 
 
-@pytest.mark.parametrize(("quantize", "expected"), [("fp8", 1), ("bf16", 0)])
+@pytest.mark.parametrize(("quantize", "expected"), [("fp8", 1), ("bf16", 0), ("fp8-encoder", 0)])
 def test_only_an_fp8_child_quantizes_its_activations_in_the_row_kernel(monkeypatch, quantize, expected):
     monkeypatch.setattr(child, "versions", lambda: dict(RUNTIME_VERSIONS))
     fake_torch(monkeypatch)
