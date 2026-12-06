@@ -4,7 +4,8 @@ Measured on the office M5 Pro, 64 GiB, bf16, one seed per case, 2026-11-12.
 The peak is the process footprint from `footprint -p`, sampled once a second.
 
 Generate is a step, not a curve: 29 to 30 GiB up to 768, then 49 to 51 GiB from
-1024. Edit is linear in output megapixels and reference count:
+1024. At the headroom drop on 2026-12-06 the 0.6 MP sizes read up to 40.11 GiB, so the step
+has a middle stair: see the constants below. Edit is linear in output megapixels and reference count:
 `48.22 + 0.65 * MP + 1.92 * refs`, plus the 1.2 GiB largest residual. The 1344
 edit did not finish: Metal ran out of memory at a 52.48 GiB drop, so every edit
 above 1.2 MP takes a 56 GiB floor. Input size does not move the peak: a 512 and a
@@ -12,6 +13,7 @@ above 1.2 MP takes a 56 GiB floor. Input size does not move the peak: a 512 and 
 """
 
 from collections.abc import Mapping
+from typing import cast
 
 from studio.l3_interface_adapters.gateways.memory.inputs import (
     _edit_megapixels,
@@ -24,7 +26,14 @@ GIB = 1024**3
 # The weight bytes that stay resident while the model is loaded, for a boundary policy.
 QWEN_TURBO_WEIGHTS_GIB = 30_000_000_000 / GIB
 QWEN_TURBO_CALIBRATED_QUANTIZE = None
-QWEN_TURBO_GENERATE_SMALL_GIB = 31.0
+QWEN_TURBO_GENERATE_SMALL_GIB = 31.2
+# bf16 generate on a fresh studio, 2026-12-06, at the drop in `vm_stat` free plus inactive
+# pages: 512 x 512 read 29.60 and 29.63 GiB (the small step rises from 31.0 to keep its margin), 768 x 768 37.06 and 37.55, and 960 x 640, the
+# largest size of the 0.6 MP tier, 38.83 and 40.11. Up to that area a generate takes the
+# middle stair, just above the highest row before a 1.5 GiB margin; above it, the large step.
+QWEN_TURBO_GENERATE_MEDIUM_AREA = 960 * 640
+QWEN_TURBO_GENERATE_MEDIUM_GIB = 41.7
+QWEN_TURBO_GENERATE_SMALL_AREA = 512 * 512
 QWEN_TURBO_GENERATE_LARGE_GIB = 52.0
 QWEN_TURBO_EDIT_BASE_GIB = 48.22
 QWEN_TURBO_EDIT_PER_MP_GIB = 0.65
@@ -35,19 +44,74 @@ QWEN_TURBO_EDIT_MATCH_CAP = 1344
 QWEN_TURBO_EDIT_LARGE_FLOOR_GIB = 56.0
 QWEN_TURBO_MAX_REFERENCES = 10
 
+# 8-bit weights, measured on the office M5 Pro, 64 GiB, 2026-12-06, at the figure admission reads:
+# the drop in macOS headroom, `vm_stat` free plus inactive pages, from the submit to the end of
+# the case, on a fresh studio, two runs per case. Clean rows, headroom above 7 GiB:
+#
+#   case                          drop GiB
+#   generate 512                  21.81, 24.17
+#   generate 768                  29.84, 32.40
+#   generate 960 x 640            34.46, 34.62, 34.84 (memory check on)
+#   edit 512, 1 reference         36.58, 36.15
+#   edit 512, 3 references        40.21, 39.60
+#   edit 512, 6 references        43.24, 43.79
+#
+# Larger requests filled the machine: generate 1024 and 1328 read 37.26 to 48.55 and every edit
+# from 768 read 46.81 to 51.05, with the headroom down to 1.6 to 5.5 GiB and memory compressed.
+# Those rows read low, so a larger request keeps the bf16 bound, which stays above each of them.
+# Each figure below sits just above its highest clean row, before the margin.
+QWEN_TURBO_Q8 = 8
+QWEN_TURBO_Q8_MARGIN_GIB = 1.5
+QWEN_TURBO_Q8_GENERATE_GIB = ((512 * 512, 24.4), (960 * 640, 35.0))
+QWEN_TURBO_Q8_EDIT_SIDE = 512
+QWEN_TURBO_Q8_EDIT_BASE_GIB = 36.8
+QWEN_TURBO_Q8_EDIT_PER_EXTRA_REFERENCE_GIB = 1.82
+QWEN_TURBO_Q8_EDIT_MAX_REFERENCES = 6
+
 
 def estimate_peak_gib(payload: Mapping[str, object], *, quantize: int | None = None) -> float | None:
-    if quantize != QWEN_TURBO_CALIBRATED_QUANTIZE or _has_loras(payload.get("loras")):
+    if quantize not in (QWEN_TURBO_CALIBRATED_QUANTIZE, QWEN_TURBO_Q8) or _has_loras(payload.get("loras")):
         return None
     mode = str(payload.get("mode") or "generate")
     references = _reference_sizes(payload.get("references"), payload.get("reference_sizes"))
     if references is None:
         return None
     if mode == "generate":
-        return _generate(payload, references)
+        peak = _generate(payload, references)
+        return _q8_generate(payload, peak) if quantize == QWEN_TURBO_Q8 else peak
     if mode == "edit":
-        return _edit(payload, references)
+        peak = _edit(payload, references)
+        return _q8_edit(payload, references, peak) if quantize == QWEN_TURBO_Q8 else peak
     return None
+
+
+def _q8_generate(payload: Mapping[str, object], bf16_peak: float | None) -> float | None:
+    """The measured 8-bit step up to the 0.6 MP tier, or the bf16 step above it."""
+    if bf16_peak is None:
+        return None
+    width, height = _image_size(payload.get("size", "512x512"))
+    area = cast(int, width) * cast(int, height)
+    for measured_area, peak in QWEN_TURBO_Q8_GENERATE_GIB:
+        if area <= measured_area:
+            return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
+    return bf16_peak
+
+
+def _q8_edit(
+    payload: Mapping[str, object], references: tuple[tuple[int, int], ...], bf16_peak: float | None
+) -> float | None:
+    """The measured 8-bit line for a 512 output with up to six images and no mask, or the bf16
+    bound."""
+    if bf16_peak is None:
+        return None
+    count = 1 if payload.get("each_reference") else len(references)
+    megapixels = cast(float, _edit_megapixels(payload.get("resolution"), references, QWEN_TURBO_EDIT_MATCH_CAP))
+    if payload.get("mask") or count > QWEN_TURBO_Q8_EDIT_MAX_REFERENCES:
+        return bf16_peak
+    if megapixels > QWEN_TURBO_Q8_EDIT_SIDE**2 / 1_000_000:
+        return bf16_peak
+    peak = QWEN_TURBO_Q8_EDIT_BASE_GIB + QWEN_TURBO_Q8_EDIT_PER_EXTRA_REFERENCE_GIB * (count - 1)
+    return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
 
 
 def _generate(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]) -> float | None:
@@ -59,7 +123,11 @@ def _generate(payload: Mapping[str, object], references: tuple[tuple[int, int], 
     megapixels = width * height / 1_000_000
     if megapixels > 1328 * 1328 / 1_000_000:
         return None
-    return QWEN_TURBO_GENERATE_LARGE_GIB if megapixels >= 1.0 else QWEN_TURBO_GENERATE_SMALL_GIB
+    if width * height <= QWEN_TURBO_GENERATE_SMALL_AREA:
+        return QWEN_TURBO_GENERATE_SMALL_GIB
+    if width * height <= QWEN_TURBO_GENERATE_MEDIUM_AREA:
+        return QWEN_TURBO_GENERATE_MEDIUM_GIB
+    return QWEN_TURBO_GENERATE_LARGE_GIB
 
 
 def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]) -> float | None:

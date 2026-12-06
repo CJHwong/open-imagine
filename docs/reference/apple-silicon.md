@@ -161,4 +161,8 @@ campaign tested every option on it.
 - The AuK estimator covers the measured 4.4 s edit with a short instruction and clone references
   to 120 seconds. Clone and edit were refitted on 2026-12-06 at the headroom drop; the
   reference term rises to a plateau from 44.5 to 64.5 seconds and falls after it. AuK Base uses the same estimator. A longer edit or instruction has no estimate.
+- Qwen Turbo with `quantize = 8` has its own estimate for generate up to the 0.6 MP tier and for
+  a 512 edit with up to six references and no mask, measured on 2026-12-06. A larger 8-bit
+  request keeps the bf16 bound, because those runs filled a 64 GiB machine and read low. The bf16
+  generate takes 31.2 GiB up to 512 x 512, 41.7 up to the 0.6 MP tier and 52.0 above it.
 - H3 Flash has a measured row at 1024 × 576 × 175, which the 35.6 GiB estimate covers.
