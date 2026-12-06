@@ -194,3 +194,34 @@ def test_the_base_download_is_what_mflux_itself_fetches_for_qwen_image_2_1():
     assert repository == "Qwen/Qwen-Image-2.1"
     assert patterns == [*Qwen21WeightDefinition.get_download_patterns(), "processor/**"]
     assert revision == ModelRevisions.get("Qwen/Qwen-Image-2.1")
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError, Cancelled])
+@pytest.mark.parametrize("operator_disabled", [False, True])
+def test_compile_off_turns_compile_back_on_unless_the_operator_turned_it_off(monkeypatch, failure, operator_disabled):
+    """The switch is process-wide, so a run that leaves it off would make Klein, Krea and
+    the rewriters run eager too. MLX reads MLX_DISABLE_COMPILE by presence, "0" included."""
+    from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import compile_off
+
+    if operator_disabled:
+        monkeypatch.setenv("MLX_DISABLE_COMPILE", "0")
+    else:
+        monkeypatch.delenv("MLX_DISABLE_COMPILE", raising=False)
+    events = []
+
+    def run():
+        with compile_off():
+            events.append("engine")
+            if failure:
+                raise failure("engine stopped")
+
+    with heavy_modules(
+        {"mlx.core": {"disable_compile": lambda: events.append("off"), "enable_compile": lambda: events.append("on")}}
+    ):
+        if failure:
+            with pytest.raises(failure):
+                run()
+        else:
+            run()
+
+    assert events == (["off", "engine"] if operator_disabled else ["off", "engine", "on"])

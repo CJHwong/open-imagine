@@ -13,6 +13,7 @@ from studio.l3_interface_adapters.gateways.image.shared.image_sizes import match
 from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import (
     StepHook,
     base_download,
+    compile_off,
     lora_kwargs,
     release_mlx_buffers,
 )
@@ -189,7 +190,7 @@ class Qwen21Generator:
         steps = kwargs["num_inference_steps"]
         on_step(0, steps)
         try:
-            with self._hook.watch(on_step, should_stop, steps):
+            with self._hook.watch(on_step, should_stop, steps), compile_off():
                 image = model.generate_image(**kwargs).image
         finally:
             release_mlx_buffers()
