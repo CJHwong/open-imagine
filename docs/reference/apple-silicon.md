@@ -95,6 +95,36 @@ melody-full and melody-vocal: the highest system drop was 4.74 GiB and the child
 transcriber for its life and the MLX worker does not, so the two platforms do not share a
 footprint.
 
+## Measurement findings, 2026-12-06
+
+These hold for MLX on this Mac. The figures are in
+[measured memory and time](measured-memory-and-time.md#profiles-and-lifecycle-checks-2026-12-06).
+
+- **Calibrate at the figure admission reads.** Admission compares an estimate with the headroom,
+  so fit the estimate to the headroom drop, not to a process footprint. Two estimates fitted to
+  footprints were low at the drop: a Qwen Turbo 768 generate dropped 37.55 GiB against a
+  31.0 GiB estimate, and an AuK clone with a 44.5-second reference dropped up to 27.74 on a fresh studio against
+  19.4.
+- **A run that fills the machine reads low.** When the headroom falls below about 7 GiB and
+  macOS compresses memory, the drop stops at what was free. Such a row shows a floor, not the
+  peak. Never lower a bound from it; keep a bound that is already above it.
+- **One fresh run is not enough.** The same request on a fresh studio moved by up to 2.4 GiB
+  between runs, and twice a later run read above every earlier one: an AuK clone 27.88 after
+  27.74, and a Qwen 8-bit generate 34.84 after 34.62. Take two runs, fit above the
+  highest, add a margin, and check the result with the memory check on.
+- **Reloading from the file cache is cheap.** Once a model's files are in the page cache, a
+  reload costs seconds: about 3 s for the YuE2 generator, and about 4 s of startup for FLUX.3 or
+  H3-Image. Keeping a model resident to save that time rarely pays for the memory it holds.
+- **8-bit weights save memory at little cost in time.** Qwen Turbo quantized to 8 bits as it loads
+  dropped 21.81 to 24.17 GiB at 512 against 29.6 for bf16, and an 8-bit edit fit where the bf16
+  edit could not. A 512 generate took 1.7 s longer, and an edit took no longer. The images
+  matched by eye (PSNR 42.6 to 44.8 dB).
+- **A cancel reclaims at once.** A cancel of an MLX child answered in 0.12 to 0.18 s, and the
+  headroom read at the immediate retry matched the level before the first request.
+- **The progress feed is a stage profile.** Read `progress` from the operations API every
+  0.2 s. Each step and phase change gives the stage times on the product's own path, with no
+  instrumentation in the engine.
+
 ## Checklist for a new MLX backend
 
 1. Test the engine primitives at the pinned commit: load time, whether the step callback fires,
@@ -125,20 +155,20 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | Backend | Kind | Estimate | Measured on M5 Pro | Campaign | Open item |
 | --- | --- | --- | --- | --- | --- |
 | `qwen_image_2_1` | image | yes | yes, table | no change | Composition changes with four or more references |
-| `qwen_image_2_1_turbo` | image | yes | yes, table | Credit `0.0` | 1344 edit reaches its expected limit; ten-reference output lost the pear |
+| `qwen_image_2_1_turbo` | image | yes, bf16 and 8-bit | yes, table | Credit `0.0`; bf16 generate refitted at the headroom drop; 8-bit estimate added | 1344 edit reaches its expected limit; ten-reference output lost the pear |
 | `flux_2_klein` | image | no | yes, table | no change | No estimate, runs unchecked |
-| `flux_3_klein` | image | no | yes, table | no change | No estimate, runs unchecked |
+| `flux_3_klein` | image | no | yes, table | no change | No estimate, runs unchecked; 1024 drops 35.95 GiB |
 | `krea_2` | image | yes | yes, table | Credit `0.0` | Reference outputs show haze |
 | `minimax_h3_image` | image | yes | yes, table | no change | |
 | `viggle_turbo` | image | no | yes, table | no change | No estimate, runs unchecked |
 | `ltx_2_3` | video | no | yes, table | no change | No estimate, runs unchecked; previews had dark last frames |
-| `ltx_2_5` | video | yes | yes, table | no change | |
-| `minimax_h3` | video | yes | yes, table | no change | |
+| `ltx_2_5` | video | yes | yes, table | no change | A custom edit takes the generate figure, which covers its drops; layout has no estimate |
+| `minimax_h3` | video | yes | yes, table | no change | 512 × 288 × 73 dropped 33.69 GiB against 35.6 |
 | `minimax_h3_flash` | video | yes | yes, 2026-12-05 row | no change | |
 | `auk_flash` | voice | yes | yes, table | 4.4 s edit; clone refs to 120 s | A longer edit or instruction is one call and has no estimate |
 | `auk_base` | voice | yes | yes, 2026-12-05 | Estimator added | |
 | `drama_3` | voice | yes | yes, table | Credit `0.0` | 800-word requests and the seed 11 case reach `max_tokens` |
-| `yue_2` | music | yes | yes, lifecycle and transcription tables | Credit `0.0`; transcription estimate 16.0 to 6.0 | |
+| `yue_2` | music | yes | yes, lifecycle and transcription tables | Credit `0.0`; transcription estimate 16.0 to 6.0 | Keeping the generator through a transcription saved 1 to 4 s; not adopted |
 
 `no change` means the backend kept its measured design and estimate. It does not claim that the
 campaign tested every option on it.

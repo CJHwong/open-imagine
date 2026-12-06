@@ -554,6 +554,57 @@ uses the same bound: a cache miss runs the same transcriber, so a cover whose re
 longer than 115 seconds, or cannot be decoded, has no estimate. The RSS peak is not the
 admission figure.
 
+### Profiles and lifecycle checks, 2026-12-06
+
+Office M5 Pro, 64 GiB, main 40af6a05, the memory check off, a fresh studio per row set. The drop
+is the fall in `vm_stat` free plus inactive pages from the submit to the end of the request, the
+figure admission reads. "Again" is the same request next on the same studio.
+
+| Request | First (s) | Again (s) | Drop first, again (GiB) | Estimate (GiB) |
+| --- | ---: | ---: | --- | --- |
+| FLUX.3 Klein generate 1024, 16 steps | 43.6 | 39.5 | 34.98, 35.95 | none |
+| H3-Image generate 1024 | 21.4 | 17.3 | 19.26, 19.96 | 22.0 |
+| H3 Flash generate 512 × 288, 73 frames | 57.6 | 56.6 | 26.00, 25.88 | 35.6 |
+| H3 video generate 512 × 288, 73 frames | 76.8 | 77.8 | 33.69, 30.71 | 35.6 |
+| Qwen Turbo prompt rewrite | 16.5 | 14.2 | 8.03, 7.57 | none |
+| H3-Image prompt enhancement | 13.3 | 11.2 | 7.42, 7.51 | none |
+| LTX-2.5 prompt enhancement | 10.4 | 7.2 | 8.46, 8.28 | none |
+
+FLUX.3 starts a process per image and H3-Image one per stage, so "again" only reuses the file
+cache. Under the
+`immediate` policy each rewrite loads its model again, so its drop repeats.
+
+LTX-2.5 at 768 × 448 × 97 frames from released models, with the progress read every 0.2 s
+through the operations API:
+
+| Request | Setup to first step (s) | Stage 1, 8 steps (s) | Stage 2, 3 steps (s) | Decode and export (s) | Total (s) | Drop (GiB) | Estimate (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| generate | 12.1 | 20.6 | 29.3 | 7.1 | 69.6 | 22.18 | 29.24 |
+| custom edit of that clip | 15.1 | 20.7 | 29.4 | 6.7 | 72.4 | 23.34 | 29.24 |
+
+A custom edit has no `mode`, so it takes the generate formula. Its drops were 22.88 at
+384 × 384 × 49 (estimate 25.48), 23.34 at 768 × 448 × 97 and 22.91 at 768 × 768 × 97 (estimate
+32.73). Layout to Render carries a look image and has no estimate; its one row, 1920 × 1088 × 49,
+dropped 24.19 GiB in 282.8 s.
+
+The YuE2 required sequence (Generate, Plan, Transcribe, cached Cover, new-reference Cover,
+Generate, Release) ran once as shipped and once with the worker keeping the generator through a
+transcription miss:
+
+| Step | Shipped (s) | Generator kept (s) |
+| --- | ---: | ---: |
+| first generate | 86.0 | 84.9 |
+| generate again | 82.9 | 80.9 |
+| plan | 11.2 | 11.2 |
+| transcribe, 60 s reference | 7.2 | 6.2 |
+| cover, cached transcription | 49.6 | 46.6 |
+| cover, new 45 s reference | 82.9 | 78.9 |
+| generate | 81.9 | 81.9 |
+
+Keeping the generator saved 1 to 4 s a step, the size of the 2 s spread between the two plain
+generates, and raised the transcription drop from 1.46 to 4.04 GiB. The songs and covers were
+identical. The shipped lifecycle stays.
+
 ### Mandarin
 
 | Request | Time (s) | Audio | Result | Source |
