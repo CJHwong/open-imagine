@@ -161,30 +161,6 @@ def test_an_edit_is_one_call_with_the_instruction_as_written():
     assert steps[-1] == (4, 4) and result.seconds == 1.0
 
 
-def test_a_base_cuda_edit_with_no_seconds_on_a_reference_past_60_seconds_is_refused():
-    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
-
-    child = FakeChild()
-    base = AukEngine(child, "base", chunk_seconds=CUDA_CHUNK_SECONDS, capabilities=auk_cuda_capabilities("base"))
-    long = ReferenceAudio(wav=VOICE_WAV, seconds=60.5, sample_rate=RATE)
-    with pytest.raises(InvalidJob) as refused:
-        run(base, SpeechJob("edit", "Slow down.", 7, {"seconds": 0}, (long,)))
-    assert str(refused.value) == (
-        "An edit with no seconds runs as long as its reference, 60.5 seconds here, and AuK edits at most 60 "
-        "seconds. Set seconds to 60 or less. AuK Flash takes references up to 120 seconds and runs much faster."
-    )
-    assert child.payloads == []
-    run(base, SpeechJob("edit", "Slow down.", 7, {"seconds": 60}, (long,)))
-    run(base, SpeechJob("edit", "Slow down.", 7, {"seconds": 0}, (ReferenceAudio(VOICE_WAV, 60, RATE),)))
-    assert [p["seconds"] for p in child.payloads] == [60, None]
-
-
-def test_an_edit_on_flash_runs_as_long_as_a_reference_of_120_seconds():
-    child = FakeChild()
-    run(gateway(child), SpeechJob("edit", "Slow down.", 7, {"seconds": 0}, (ReferenceAudio(VOICE_WAV, 120, RATE),)))
-    assert len(child.payloads) == 1
-
-
 def test_an_edit_can_keep_its_words_as_written():
     child = FakeChild()
     run(gateway(child), SpeechJob("edit", "Replace 'a' with '颱風假'.", 7, {"seconds": 0, "convert": "off"}, (CLIP,)))

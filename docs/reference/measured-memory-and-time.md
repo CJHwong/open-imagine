@@ -1526,7 +1526,8 @@ reference. Each started on a fresh child:
 A 120-second reference at a 24.8-second call passed 74.90 GiB and had not finished after 900
 seconds. Flash made the 64.5-second clone in 34 seconds. So the Base capabilities refuse a
 reference past 64.5 seconds and a requested clone past 60 seconds, and the refusal names Flash.
-The rates were refit over these rows and the earlier ones.
+The rates were refit over the first three rows and the earlier ones. The 64.5-second reference
+with a 60-second call was measured after the refit, and it stays under the bound.
 
 An edit is one call, and until then it had no bound past 4 seconds. The same day cold edits
 measured:
@@ -1541,7 +1542,9 @@ measured:
 Each Flash edit stays under the clone bound at the same reference and call, so an edit takes
 that bound. The Base edit at a 120-second call had not finished after 600 seconds, so Base caps
 an edit call at 60 seconds, as it does a clone. An edit with no seconds runs as long as its
-reference, so Base refuses one on a reference past 60 seconds and names Flash.
+reference, so Base refuses one on a reference past 60 seconds and names Flash. A template such
+as Speed sets an edit's call from the reference after admission reads the request, so an edit
+that names a template and no seconds still has no bound.
 
 The H3-Image row is the first estimate for that backend, measured on 2026-12-05. A cold
 1024-square generate moved MemAvailable by 61.99 GiB, which includes the load. Warm

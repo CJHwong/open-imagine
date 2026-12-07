@@ -91,6 +91,14 @@ def test_an_edit_is_one_call_of_the_seconds_or_the_reference():
     assert shared_memory_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(30)}, BOUND) is not None
 
 
+def test_a_templated_edit_with_no_seconds_has_its_call_set_after_admission_so_no_bound():
+    # Speed at 0.5 turns a 20 s reference into a 40 s call after admission reads the payload.
+    templated = {"mode": "edit", "seconds": 0, "reference": reference(20), "template": "Speed", "speed": "0.5"}
+    assert shared_memory_peak_gib(templated, BOUND) is None
+    assert shared_memory_peak_gib({**templated, "seconds": 20}, BOUND) is not None
+    assert shared_memory_peak_gib({**templated, "template": ""}, BOUND) is not None
+
+
 def test_an_edit_past_the_longest_clone_call_or_reference_has_no_bound():
     assert shared_memory_peak_gib({"mode": "edit", "seconds": 31, "reference": reference(4)}, BOUND) is None
     assert shared_memory_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(31)}, BOUND) is None

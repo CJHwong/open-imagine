@@ -67,6 +67,10 @@ def _lengths(payload: Mapping[str, object]) -> tuple[float, float] | None:
     if reference is None:
         return None
     if mode == "edit":
+        if not seconds and payload.get("template"):
+            # A template such as Speed sets the call from the reference after admission reads
+            # this payload, so the call is not known here.
+            return None
         return reference, seconds or reference  # one call: the requested seconds, or the reference length
     call = seconds or _longest_chunk(payload.get("text"))
     return None if call is None else (reference, call)
