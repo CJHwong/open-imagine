@@ -1475,9 +1475,10 @@ On 2026-12-08 the child began to land the generator on the GPU itself, one tenso
 through ordinary memory. Before, the engine moved the model while its tensors were still mapped
 from the checkpoint, and a mapped tensor reaches the GPU at about 0.14 GB/s on the Spark. Each
 case ran a fresh studio on another port with no other GPU job. Cold means the weight files were
-evicted from the page cache first. The audio was identical before and after:
+evicted from the page cache first. The bf16 and nvfp4 audio was identical before and after, on
+12 bf16 songs and 6 nvfp4 songs:
 
-| Backend, first song | Before (s) | After (s) | Peak free drop, before and after (GiB) |
+| Backend, first song | Before (s) | After (s) | Peak free drop over every song, before and after (GiB) |
 | --- | --- | --- | --- |
 | `yue_2` (bf16), cold | 90.55, 95.24 | 44.02, 45.40 | 15.80-16.11, 11.53-11.91 |
 | `yue_2` (bf16), warm | 80.71 | 38.15 | |
@@ -1486,6 +1487,15 @@ evicted from the page cache first. The audio was identical before and after:
 
 The second song in the same studio did not change: 26.19 against 26.40 s for bf16, 31.80 against
 31.82 s for nvfp4.
+
+fp8 changed on purpose. The engine quantizes the AR layers before its own move, so the first song
+after a load used to quantize them on the CPU and every later song on the GPU, and the two round
+differently. The same short request, three times after one fresh load, before and after:
+
+| `yue_2` fp8 | First song (s) | Peak free drop, first song (GiB) | Audio of songs 1, 2 and 3 |
+| --- | --- | --- | --- |
+| Before | 128.36 | 19.32 | 68d88cd4, 91b7d448, 91b7d448 |
+| After | 118.62 | 18.54 | 91b7d448, 91b7d448, 91b7d448 |
 
 #### BF16 lyric lengths
 
