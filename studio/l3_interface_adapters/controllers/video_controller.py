@@ -148,7 +148,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         edit=_edit(payload, adapter, capabilities) if adapter else None,
         audio=audio,
         fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
-        include_audio=_include_audio(payload.get("include_audio", True), mode, audio, capabilities),
+        include_audio=_include_audio(payload.get("include_audio", True), mode, audio is not None, capabilities),
         loras=loras,
         pictures=pictures,
         audio_role=role,
@@ -427,7 +427,7 @@ def _fast_mode(value, capabilities: VideoCapabilities) -> bool:
     return value
 
 
-def _include_audio(value, mode: VideoMode, audio, capabilities: VideoCapabilities) -> bool:
+def _include_audio(value, mode: VideoMode, has_track: bool, capabilities: VideoCapabilities) -> bool:
     """Whether the output keeps its audio track. A clip that follows a track keeps it."""
     if type(value) is not bool:
         raise InvalidJob("include_audio must be a boolean")
@@ -436,7 +436,7 @@ def _include_audio(value, mode: VideoMode, audio, capabilities: VideoCapabilitie
             raise InvalidJob("A video-to-audio run writes the audio. It cannot leave it out.")
         if not capabilities.can_skip_audio or mode.needs_clip:
             raise InvalidJob("Only a Generate run on this video model can leave out its audio.")
-        if audio is not None:
+        if has_track:
             raise InvalidJob("A clip that follows an audio track keeps that track in its output.")
     return value
 

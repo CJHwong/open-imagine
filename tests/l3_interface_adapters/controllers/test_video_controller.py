@@ -765,6 +765,15 @@ def test_include_audio_is_refused_for_an_edit_and_for_a_track_driven_run():
         video_job(payload(audio=audio_payload(), include_audio=False), capabilities)
 
 
+@pytest.mark.parametrize("track", [{}, {"has_audio": False}])
+def test_a_plan_with_no_track_may_leave_out_the_audio(track):
+    capabilities = editing_capabilities(can_skip_audio=True)
+
+    assert plan_request(plan_payload(include_audio=False, **track), "video-fake", capabilities).include_audio is False
+    with pytest.raises(InvalidJob, match="keeps that track"):
+        plan_request(plan_payload(include_audio=False, has_audio=True), "video-fake", capabilities)
+
+
 def test_video_batch_rejects_mixed_fast_mode_before_running():
     from dataclasses import replace
 
