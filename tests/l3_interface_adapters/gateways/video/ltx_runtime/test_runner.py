@@ -1405,28 +1405,50 @@ def test_image_enhancement_uses_vision_child_without_an_audio_track(tmp_path, mo
     assert "--image" in command
 
 
-def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkeypatch):
-    commands = []
-    capture_execute(monkeypatch, commands)
-    executable = cli(tmp_path)
+def layout_job(clip=b"clip bytes", frames=49):
+    return VideoJob(
+        "Weathered stone in summer sunlight",
+        768,
+        448,
+        frames,
+        24,
+        42,
+        references=(VideoReference("look.png", b"look bytes", 0, 1.0),),
+        edit=VideoEdit("layout-to-render", 1.0, "layout.safetensors", clip, "clip.mp4", stage_2_conditioning=True),
+    )
+
+
+def layout_loras(tmp_path: Path) -> Path:
+    """The Layout adapter's file, and the `python` beside the CLI that runs its child."""
     (tmp_path / "python").touch()
     loras = tmp_path / "loras"
     loras.mkdir()
     (loras / "layout.safetensors").touch()
-    runner = make_runner({"cli_path": executable, "lora_dir": str(loras)}, "pack", False)
-    job = VideoJob(
-        "Weathered stone in summer sunlight",
-        768,
-        448,
-        49,
-        24,
-        42,
-        references=(VideoReference("look.png", b"look bytes", 0, 1.0),),
-        edit=VideoEdit(
-            "layout-to-render", 1.0, "layout.safetensors", b"clip bytes", "clip.mp4", stage_2_conditioning=True
-        ),
+    return loras
+
+
+def muxing_process(calls, returncode=0, stderr=b""):
+    def fake_process(command, **options):
+        calls.append((command, options))
+        if not returncode:
+            Path(command[-1]).write_bytes(b"clip with the source track")
+        return subprocess.CompletedProcess(command, returncode, stderr=stderr)
+
+    return fake_process
+
+
+def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    loras = layout_loras(tmp_path)
+    calls = []
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": cli(tmp_path)},
+        "pack",
+        False,
+        process_runner=muxing_process(calls),
     )
-    runner.run(job)
+    result = runner.run(layout_job())
     command = commands[0]
     assert command[1].endswith("mlx_layout_to_render_child.py")
     assert command[2] == "ic-lora"
@@ -1434,6 +1456,96 @@ def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkey
     assert command[command.index("--stage2-steps") + 1] == "3"
     assert command[command.index("--refine-steps") + 1] == "3"
     assert command[command.index("--image") + 2 :] == ["-1", "1", "0"]
+    # The engine writes no track; the source clip's own goes on, cut to 49 frames at 24 fps.
+    mux, options = calls[0]
+    assert mux[mux.index("-i") + 1] == command[command.index("-o") + 1]
+    assert mux[mux.index("-i", mux.index("-i") + 1) + 1] == command[command.index("--video-conditioning") + 1]
+    assert mux[mux.index("-map") + 1] == "0:v:0"
+    assert mux[mux.index("-map", mux.index("-map") + 1) + 1] == "1:a:0?"
+    assert mux[mux.index("-c:v") + 1] == "copy"
+    assert mux[mux.index("-t") + 1] == "2.042"
+    assert options["capture_output"] is True
+    assert result.mp4 == b"clip with the source track"
+
+
+def test_a_source_track_that_cannot_be_copied_is_named(tmp_path, monkeypatch):
+    capture_execute(monkeypatch, [])
+    loras = layout_loras(tmp_path)
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": cli(tmp_path)},
+        "pack",
+        False,
+        process_runner=muxing_process([], returncode=1, stderr=b"noise\nInvalid data found"),
+    )
+
+    with pytest.raises(StudioError, match="track could not be copied onto the result: Invalid data found"):
+        runner.run(layout_job())
+
+
+def test_an_effect_that_is_not_layout_keeps_the_engine_s_own_file(tmp_path, monkeypatch):
+    capture_execute(monkeypatch, [])
+    loras = tmp_path / "loras"
+    loras.mkdir()
+    (loras / "night.safetensors").touch()
+    calls = []
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras)}, "pack", False, process_runner=muxing_process(calls)
+    )
+    job = VideoJob(
+        "Night", 768, 448, 49, 24, 42, edit=VideoEdit("day-to-night", 1.0, "night.safetensors", b"clip", "clip.mp4")
+    )
+
+    assert runner.run(job).mp4 == b"mp4 bytes" and calls == []
+
+
+def make_clip(ffmpeg: str, path: Path, frames: int, tone_seconds: float | None) -> None:
+    command = [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=128x64:rate=24:duration={frames / 24}"]
+    if tone_seconds is not None:
+        command += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={tone_seconds}", "-c:a", "aac"]
+    subprocess.run([*command, "-pix_fmt", "yuv420p", str(path)], check=True, capture_output=True)
+
+
+def streams(ffmpeg: str, data: bytes, tmp_path: Path) -> dict[str, float]:
+    path = tmp_path / "probe.mp4"
+    path.write_bytes(data)
+    answer = subprocess.check_output(
+        [
+            str(Path(ffmpeg).with_name("ffprobe")),
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,duration",
+            "-of",
+            "json",
+            str(path),
+        ]
+    )
+    return {stream["codec_type"]: float(stream["duration"]) for stream in json.loads(answer)["streams"]}
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("tone_seconds", [3.0, None])
+def test_real_ffmpeg_puts_the_source_track_on_the_layout_result_cut_to_its_length(tmp_path, monkeypatch, tone_seconds):
+    ffmpeg = str(shutil.which("ffmpeg"))
+    rendered = tmp_path / "rendered.mp4"
+    make_clip(ffmpeg, rendered, 49, None)
+    source = tmp_path / "source.mp4"
+    make_clip(ffmpeg, source, 72, tone_seconds)
+
+    def engine(self, command, progress=None, cancelled=None, **options):
+        Path(command[command.index("-o") + 1]).write_bytes(rendered.read_bytes())
+
+    monkeypatch.setattr(MlxVideoRunner, "_execute", engine)
+    loras = layout_loras(tmp_path)
+    runner = make_runner({"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": ffmpeg}, "pack", False)
+
+    found = streams(ffmpeg, runner.run(layout_job(source.read_bytes())).mp4, tmp_path)
+
+    assert found["video"] == pytest.approx(49 / 24, abs=0.01)
+    if tone_seconds is None:
+        assert "audio" not in found
+    else:
+        assert 1.9 < found["audio"] <= 49 / 24 + 0.03
 
 
 def capture_with_options(monkeypatch, calls):

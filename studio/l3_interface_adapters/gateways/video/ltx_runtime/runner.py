@@ -35,6 +35,8 @@ from studio.l3_interface_adapters.gateways.video.shared.engine_paths import (
 from studio.l3_interface_adapters.gateways.video.shared.process_errors import crash_report as _crash_report
 
 RUN_TIMEOUT_SECONDS = 60 * 60
+# The source clip of an edit, in the run's scratch directory.
+CONDITIONING = "conditioning.mp4"
 # Weight loaders also print counters. Only the sampler's bar measures the render.
 BAR = re.compile(r"^Denoising(?: \([^\r\n]*\))?:[^\r\n]*?\|\s*(\d+)/(\d+)\s*\[")
 
@@ -163,6 +165,8 @@ class MlxVideoRunner:
                 self._execute(command, progress, cancelled, fast_mode=job.fast_mode, environment=environment)
             if not output.is_file() or output.stat().st_size == 0:
                 raise StudioError("The MLX video pipeline did not write an MP4 file.")
+            if job.edit is not None and job.edit.stage_2_conditioning:
+                output = self._with_source_audio(job, root, output)
             mp4 = output.read_bytes()
         return VideoResult(mp4, job.width, job.height, job.num_frames, job.frame_rate, job.seed)
 
@@ -329,7 +333,7 @@ class MlxVideoRunner:
         Layout to Render uses a dedicated two-stage child, which forwards the look image
         and requires trained upscaler weights instead of the pinned port's random fallback.
         """
-        clip = root / "conditioning.mp4"
+        clip = root / CONDITIONING
         clip.write_bytes(edit.clip)
         if edit.lora_file:
             lora = self._lora(edit, cancelled)
@@ -451,11 +455,45 @@ class MlxVideoRunner:
             "2",
             str(target),
         ]
+        self._run_ffmpeg(command, "The track could not be padded to the clip")
+        return target
+
+    def _with_source_audio(self, job: VideoJob, root: Path, rendered: Path) -> Path:
+        """The rendered clip with the source clip's own track, cut to the clip's length.
+
+        Layout renders no track of its own. A silent source gives a silent result. The engine
+        reads the source's first frames at the source's own rate, so a source that is not at
+        the output's frame rate drifts against its track.
+        """
+        ffmpeg = self._checked(self._ffmpeg, "Set ffmpeg_path under [mlx_video] to ffmpeg.")
+        target = root / "with-source-audio.mp4"
+        command = [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(rendered),
+            "-i",
+            str(root / CONDITIONING),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0?",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-t",
+            f"{job.num_frames / job.frame_rate:.3f}",
+            str(target),
+        ]
+        self._run_ffmpeg(command, "The source clip's track could not be copied onto the result")
+        return target
+
+    def _run_ffmpeg(self, command: list[str], failure: str) -> None:
         result = self._process_runner(command, capture_output=True)
         if result.returncode:
             detail = result.stderr.decode(errors="replace").strip().splitlines()[-1:] or [""]
-            raise StudioError(f"The track could not be padded to the clip: {detail[0]}")
-        return target
+            raise StudioError(f"{failure}: {detail[0]}")
 
     def prepare(self) -> None:
         """Build the engine's environment and fetch a hub model, so no clip does either.

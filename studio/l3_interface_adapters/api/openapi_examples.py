@@ -87,7 +87,7 @@ def video_examples(edit: bool = False) -> dict[str, Any]:
         return {
             "layout_to_render": {
                 "summary": "Render a layout animation using an art-directed first-frame image",
-                "description": "Replace both base64 placeholders. The clay/playblast clip supplies camera and object motion. Make the look image from its first frame, preserving geometry; describe the finished shot, not the clay source. Exactly one image is required with frame_index 0; Studio places it at virtual time -1 in both engine stages. Use 24 fps, 64-pixel dimensions and 8k+1 frames; 1920x1088 is the official known-good size. Install the Layout-To-Render LoRA first. Source audio is not preserved. See https://docs.ltx.io/open-source-model/vfx-post-production/layout-to-render .",
+                "description": "Replace both base64 placeholders. The clay/playblast clip supplies camera and object motion. Make the look image from its first frame, preserving geometry; describe the finished shot, not the clay source. Exactly one image is required with frame_index 0; Studio places it at virtual time -1 in both engine stages. Use 24 fps, 64-pixel dimensions and 8k+1 frames; 1920x1088 is the official known-good size. Install the Layout-To-Render LoRA first. On the Mac the result keeps the source clip's audio track, cut to its length; on CUDA it carries a newly generated track. See https://docs.ltx.io/open-source-model/vfx-post-production/layout-to-render .",
                 "value": {
                     "backend": "ltx_2_5",
                     "adapter": "layout-to-render",
