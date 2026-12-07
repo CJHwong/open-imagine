@@ -824,13 +824,14 @@ Office M5 Pro, 64 GiB, the q8 pack, main 964e6630 (enhance-off rows: 7c7ecfff), 
 | 768x448x49, 4.5 s track | 28.64 | 40.70 | 23.15 | 275.2 |
 | 1024x576x97, 4.5 s track | 33.52 | 41.26 | 28.71 | 686.8 |
 
-The charges, each with a 1.5 GiB margin (`gateways/video/mlx/ltx_2_5/memory_estimate.py`):
+The charges (`gateways/video/mlx/ltx_2_5/memory_estimate.py`). Each new line adds a 1.5 GiB margin; the older line with the prompt pass on has none:
 
 - Prompt pass off: 22.1 GiB plus 0.46 GiB per thousand tokens above 384x384x25, the upper hull of the six rows. A clip above 1920x1088x49 was not run this way, so it takes the charge with the prompt pass on.
-- Prompt pass on: the older line, 25 to 54 GiB, unchanged. Fast and the LoRA peaked at the prompt-pass-off line with the pass on, so the pass does not raise the peak, and this line stays the higher one.
-- Fast mode adds 0.1 GiB to either line.
+- Prompt pass on: the older line, 25 to 54 GiB, unchanged. Fast and the LoRA ran with the pass on and peaked at most 1.87 GiB above the prompt-pass-off line, so the pass does not raise the peak by itself, and this line stays the higher one.
+- Fast mode adds 0.1 GiB to either line. Neither Fast nor the LoRA ran with the pass off.
 - A LoRA adds 2.0 GiB to either line. The rows used the largest LTX-2.5 file on hand, `ltx-2.5-22b-ic-lora-restore-1.0.safetensors` (1.71 GB), as a LoRA table. The 2.0 GiB holds for a LoRA file up to that size; a larger file is charged the same and was not measured.
 - An audio track grows with the clip, so it has a line of its own: 27.5 GiB plus 0.88 per thousand tokens, up to 1024x576x97. A larger clip with a track, or a track with keyframes, has no figure and runs unchecked.
+- Keyframes keep their charge only with the prompt pass on and no Fast, LoRA or track, as measured. With any of those they have no figure and run unchecked, as before.
 
 At 40 GiB free, with the 8 GiB reserve, a charge above 32 GiB is refused. These requests ran unchecked before and are refused now (a portrait size behaves as its landscape twin):
 

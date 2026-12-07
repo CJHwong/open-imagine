@@ -28,6 +28,9 @@ from tests.support.memory_estimates import json_list_reference as json_list_refe
         {"width": 1920, "height": 1089},
         {"num_frames": 122},
         {"audio": "track", "references": [{"kind": "keyframe"}]},
+        {"enhance": False, "references": [{"kind": "keyframe"}]},
+        {"fast_mode": True, "references": [{"kind": "keyframe"}]},
+        {"loras": [{"id": "big"}], "references": [{"kind": "keyframe"}]},
         {"audio": "track", "width": 768, "height": 768, "num_frames": 121},
     ),
 )

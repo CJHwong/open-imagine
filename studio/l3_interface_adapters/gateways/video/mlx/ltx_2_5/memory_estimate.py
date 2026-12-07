@@ -72,13 +72,15 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 #   LoRA 1.71 GB 384x384x25 / 1280x704x97         23.97 / 27.72     +1.87 / +0.62
 #   track (a2v) 384x384x25 / 768x448x49 / 1024x576x97   27.47 / 28.64 / 33.52
 #
-# The line is the upper hull of the enhance-off rows. With the prompt pass on, Fast and the LoRA
-# peaked at that line, so the pass does not raise the peak; the request with the pass on keeps
-# the older line above, which is higher. Fast adds 0.1 GiB and a LoRA 2.0 GiB to either line.
-# The LoRA rows used the largest LTX-2.5 file on hand, 1.71 GB, so the 2.0 holds for a file up
-# to that size. A track grows with the clip, so it has a line of its own through its three
-# rows, and no figure above the largest. Past 1920x1088x49 the enhance-off line was not
-# measured, so a longer clip there takes the line with the pass on.
+# The line is the upper hull of the enhance-off rows. Fast and the LoRA ran with the prompt pass
+# on and peaked at most 1.87 GiB above that line, so the pass does not raise the peak by itself;
+# the request with the pass on keeps the older line above, which is higher. Fast adds 0.1 GiB and
+# a LoRA 2.0 GiB to either line; neither ran with the pass off. The LoRA rows used the largest
+# LTX-2.5 file on hand, 1.71 GB, so the 2.0 holds for a file up to that size. A track grows with
+# the clip, so it has a line of its own through its three rows, and no figure above the largest.
+# Past 1920x1088x49 the enhance-off line was not measured, so a longer clip there takes the line
+# with the pass on, which carries no margin. Keyframes were measured only without a variant, so
+# keyframes with the pass off, Fast or a LoRA keep no figure.
 NO_ENHANCE_BASE_GIB = 22.1
 NO_ENHANCE_GIB_PER_KTOKEN = 0.46
 NO_ENHANCE_LAST_TOKENS = tokens(1920, 1088, 49)
@@ -128,7 +130,8 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     token_count = _clip_tokens(payload)
     if keyframes is None or token_count is None:
         return None
-    if keyframes and token_count > LTX_KEYFRAME_TOKENS:
+    variant = payload.get("fast_mode") or payload.get("loras") or payload.get("enhance", True) is not True
+    if keyframes and (token_count > LTX_KEYFRAME_TOKENS or variant):
         return None
     fast = FAST_GIB if payload.get("fast_mode") else 0.0
     if payload.get("audio") or payload.get("has_audio"):
