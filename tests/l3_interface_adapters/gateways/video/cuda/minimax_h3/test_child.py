@@ -104,6 +104,55 @@ class FakePipe:
         return {"videos": [frames], "audio": [self.sound], "sampling_rate": 32000}
 
 
+class Steps(dict):
+    """diffusers' `InsertableDict`: a mapping that keeps an order and takes an insert at an index."""
+
+    def insert(self, key, value, index):
+        items = list(self.items())
+        items.insert(index, (key, value))
+        self.clear()
+        self.update(items)
+
+
+class Sequence:
+    def __init__(self, *names):
+        self.sub_blocks = Steps((name, object()) for name in names)
+
+
+def workflow_blocks():
+    """`MiniMaxH3Blocks`' shape: three denoise sequences under one conditional step, beside steps
+    that hold none."""
+    denoise = SimpleNamespace(
+        sub_blocks=Steps(
+            t2va=Sequence("prepare_layout", "prepare_latents", "set_timesteps", "denoise", "after_denoise"),
+            fl2va=Sequence("prepare_layout", "set_timesteps", "denoise", "after_denoise"),
+            ref2va=Sequence("prepare_layout", "prepare_latents_ref2va", "set_timesteps", "denoise", "after_denoise"),
+        )
+    )
+    return SimpleNamespace(sub_blocks=Steps(text_encoder=Sequence("encode"), denoise=denoise, decode=object()))
+
+
+class NoGrad:
+    def __call__(self, function):
+        return function
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+class BlockBase:
+    """`ModularPipelineBlocks`: a block reads and writes its state through these two calls."""
+
+    def get_block_state(self, state):
+        return state
+
+    def set_block_state(self, state, block_state):
+        state.saved = True
+
+
 @pytest.fixture
 def world(monkeypatch, tmp_path):
     """Every engine package the child imports, faked, and a record of what each was asked."""
@@ -116,6 +165,7 @@ def world(monkeypatch, tmp_path):
         cuda=SimpleNamespace(is_available=lambda: True, synchronize=Mock(), empty_cache=Mock()),
         Generator=lambda: SimpleNamespace(manual_seed=lambda seed: ("generator", seed)),
         from_numpy=lambda array: ("tensor", array.shape),
+        no_grad=NoGrad,
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
 
@@ -131,9 +181,26 @@ def world(monkeypatch, tmp_path):
     ):
         monkeypatch.setitem(sys.modules, name, module)
 
-    diffusers = fake_module("diffusers", ModularPipeline=SimpleNamespace(from_pretrained=lambda path: record.pipe))
+    class Blocks:
+        def __init__(self):
+            self.sub_blocks = workflow_blocks().sub_blocks
+            record.blocks = self
+
+        def init_pipeline(self, path):
+            record.built = path
+            return record.pipe
+
+    diffusers = fake_module("diffusers")
+    modular = fake_module(
+        "diffusers.modular_pipelines",
+        ComponentSpec=lambda name: ("component", name),
+        InputParam=lambda name, **settings: ("input", name),
+        OutputParam=lambda name: ("output", name),
+        ModularPipelineBlocks=BlockBase,
+    )
     references = fake_module(
         "diffusers.modular_pipelines.minimax_h3",
+        MiniMaxH3Blocks=Blocks,
         MiniMaxH3ImageReference=lambda image: ("picture", image.size),
         MiniMaxH3AudioReference=lambda audio, sample_rate: ("track", audio, sample_rate),
     )
@@ -145,7 +212,7 @@ def world(monkeypatch, tmp_path):
     exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
     for name, module in (
         ("diffusers", diffusers),
-        ("diffusers.modular_pipelines", types.ModuleType("diffusers.modular_pipelines")),
+        ("diffusers.modular_pipelines", modular),
         ("diffusers.modular_pipelines.minimax_h3", references),
         ("diffusers.utils", types.ModuleType("diffusers.utils")),
         ("diffusers.utils.export_utils", exporter),
@@ -409,11 +476,6 @@ def test_flash_reads_everything_but_the_base_transformers_and_its_own_pinned_pai
 def flash(world, monkeypatch):
     """Flash's package, faked: its block swap, its transformer and a record of what it loaded."""
 
-    class Blocks:
-        def init_pipeline(self, path):
-            world.built = path
-            return world.pipe
-
     world.swaps = dict(child.FLASH_SWAPS)
 
     def swap(blocks, counts):
@@ -444,7 +506,6 @@ def flash(world, monkeypatch):
     def pad(model, multiple):
         model.padded = multiple
 
-    monkeypatch.setattr(sys.modules["diffusers.modular_pipelines.minimax_h3"], "MiniMaxH3Blocks", Blocks, raising=False)
     for name, module in (
         ("hyperflow_h3_flash", types.ModuleType("hyperflow_h3_flash")),
         ("hyperflow_h3_flash.blocks", fake_module("hyperflow_h3_flash.blocks", _swap=swap)),
@@ -839,3 +900,211 @@ def test_a_torchao_whose_handlers_changed_refuses_to_start(monkeypatch):
     with pytest.raises(RuntimeError, match="NVFP4 handlers changed"):
         child.read_amax_once()
     assert record.table == {}
+
+
+def test_each_workflow_holds_the_drive_before_its_plan_and_releases_it_before_unpacking(world):
+    child.load("m", "/local")
+
+    assert world.built == "/downloaded"
+    for name in ("t2va", "fl2va", "ref2va"):
+        steps = list(world.blocks.sub_blocks["denoise"].sub_blocks[name].sub_blocks)
+        assert steps[steps.index("hold_drive") + 1] == "set_timesteps"
+        assert steps[steps.index("release_drive") + 1] == "after_denoise"
+        assert steps.index("release_drive") > steps.index("denoise")
+    assert list(world.blocks.sub_blocks["text_encoder"].sub_blocks) == ["encode"]
+
+
+def test_flash_takes_the_drive_steps_beside_its_own_blocks(flash):
+    child.load("m", "abc", flash=True)
+
+    assert flash.built == "/m"
+    assert "hold_drive" in flash.blocks.sub_blocks["denoise"].sub_blocks["ref2va"].sub_blocks
+
+
+def test_a_pipeline_with_another_count_of_denoise_sequences_is_refused(world):
+    blocks = SimpleNamespace(sub_blocks=Steps(denoise=Sequence("set_timesteps", "denoise", "after_denoise")))
+    with pytest.raises(RuntimeError, match="1 denoise sequences, where this child expects 3"):
+        child.insert_drive_steps(blocks, object, object)
+
+
+def drive_state(**fields):
+    state = {"drive_audio": None, "num_audio_latents": 3, "num_condition_audio_rows": 2, **fields}
+    return SimpleNamespace(**state)
+
+
+class AudioRows:
+    """The audio rows of the packed sequence, as far as the hold step writes them."""
+
+    def __init__(self, count):
+        self.shape = (count, 4)
+        self.written = None
+
+    def __setitem__(self, index, rows):
+        self.written = (index, rows)
+
+
+def test_without_a_drive_the_held_rows_are_the_references_own(world):
+    hold, _ = child.drive_steps()
+    rows = AudioRows(8)
+    state = drive_state(audio_latents=rows)
+
+    hold()(SimpleNamespace(audio_vae="vae"), state)
+
+    assert (state.num_reference_audio_rows, state.num_condition_audio_rows, rows.written) == (2, 2, None)
+    assert state.saved
+
+
+def test_a_drive_fills_the_clips_audio_rows_and_is_held_until_the_rows_are_unpacked(world, monkeypatch):
+    class Encoded:
+        def to(self, rows):
+            return ("encoded for", rows)
+
+    seen = []
+    monkeypatch.setattr(child, "drive_rows", lambda vae, wave, latents: seen.append((vae, wave, latents)) or Encoded())
+    hold, release = child.drive_steps()
+    rows = AudioRows(8)
+    state = drive_state(audio_latents=rows, drive_audio="wave")
+
+    hold()(SimpleNamespace(audio_vae="vae"), state)
+
+    assert seen == [("vae", "wave", 3)]
+    assert rows.written == (slice(2, None), ("encoded for", rows))
+    assert (state.num_reference_audio_rows, state.num_condition_audio_rows) == (2, 8)
+    release()(None, state)
+    assert state.num_condition_audio_rows == 2
+
+
+def test_the_drive_steps_declare_what_they_read_and_write(world):
+    hold, release = child.drive_steps()
+    assert hold().expected_components == [("component", "audio_vae")]
+    assert ("input", "drive_audio") in hold().inputs and (
+        "output",
+        "num_reference_audio_rows",
+    ) in hold().intermediate_outputs
+    assert release().inputs == [("input", "num_reference_audio_rows")]
+    assert release().intermediate_outputs == [("output", "num_condition_audio_rows")]
+
+
+class Held:
+    """A tensor that only carries an array through the calls `drive_rows` makes on it."""
+
+    def __init__(self, array):
+        self.array = array
+
+    def to(self, device):
+        self.device = device
+        return self
+
+    def float(self):
+        return self
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return self.array
+
+
+def test_a_drive_is_padded_cut_and_clipped_to_whole_latents_then_normalized_channel_major(world, monkeypatch):
+    monkeypatch.setattr(sys.modules["torch"], "from_numpy", Held, raising=False)
+    given = []
+
+    class Vae:
+        hop_length = 2
+        config = SimpleNamespace(latents_mean=[1.0, 2.0], latents_std=[2.0, 4.0], latent_channels=2)
+
+        def parameters(self):
+            return iter([SimpleNamespace(device="cuda")])
+
+        def encode(self, wave, return_dict):
+            given.append(wave)
+            # Two channels, two latent channels, one latent more than asked for.
+            mean = np.arange(2 * 2 * 4, dtype=np.float32).reshape(2, 2, 4)
+            return [SimpleNamespace(mode=lambda: Held(mean))]
+
+    short = np.array([[0.5, 2.0, -3.0], [0.1, 0.2, 0.3]], dtype=np.float32)
+    rows = child.drive_rows(Vae(), short, 3)
+
+    wave = given[0].array
+    assert wave.shape == (2, 1, 6) and wave.dtype == np.float32 and given[0].device == "cuda"
+    assert wave[0, 0].tolist() == [0.5, 1.0, -1.0, 0.0, 0.0, 0.0]
+    # Each channel's three latents, latent-major, normalized per latent channel; then the next channel.
+    assert rows.array.tolist() == [
+        [-0.5, 0.5],
+        [0.0, 0.75],
+        [0.5, 1.0],
+        [3.5, 2.5],
+        [4.0, 2.75],
+        [4.5, 3.0],
+    ]
+    long = np.ones((2, 20), dtype=np.float32)
+    child.drive_rows(Vae(), long, 3)
+    assert given[1].array.shape == (2, 1, 6)
+
+
+def test_a_drive_is_read_from_its_offset_and_padded_with_silence_to_the_clip(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        child,
+        "decode_track",
+        lambda encoded, rate, limit, start=0: (
+            seen.append((encoded, rate, limit, start)) or np.ones((2, 1000), dtype=np.float32)
+        ),
+    )
+    track = child.drive_track(FakePipe(), {"audio_drive": "a", "audio_drive_offset": 1.5}, 24)
+
+    assert seen == [("a", 32000, 32000, 48000)]
+    assert track.shape == (2, 32000) and track[:, :1000].min() == 1.0 and track[:, 1000:].max() == 0.0
+    child.drive_track(FakePipe(), {"audio_drive": "a"}, 24)
+    assert seen[-1][3] == 0
+
+
+def test_a_negative_drive_offset_is_refused(world):
+    with pytest.raises(ValueError, match="must not be negative"):
+        child.drive_track(FakePipe(), {"audio_drive": "a", "audio_drive_offset": -0.5}, 24)
+
+
+def test_decoding_a_drive_skips_to_its_start_and_stops_after_its_length(world, monkeypatch):
+    planes = np.arange(2 * 1000, dtype=np.float32).reshape(2, 1000)
+    fake_av(monkeypatch, planes, frames=50)
+    track = child.decode_track(base64.b64encode(b"wav").decode(), 32000, 1500, start=1200)
+    assert track.shape == (2, 1500) and track[0, 0] == planes[0, 200]
+
+
+def test_a_drive_past_the_end_of_its_track_is_refused(world, monkeypatch):
+    fake_av(monkeypatch, np.ones((2, 1000), dtype=np.float32), frames=2)
+    with pytest.raises(ValueError, match=r"ends before its start, 0\.15625 s in"):
+        child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100, start=5000)
+
+
+def test_a_driven_clip_carries_its_soundtrack_and_hands_it_to_the_pipeline(flash, monkeypatch):
+    """Flash's text gain is for the sound it generates; a driven clip carries the input."""
+    drive = np.full((2, 4), 0.25, dtype=np.float32)
+    monkeypatch.setattr(child, "drive_track", lambda pipe, job, frames: drive)
+    pipe = child.load("m", "abc", flash=True)
+    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+
+    child.run(pipe, {**job, "audio_drive": "a"}, flash=True)
+
+    assert pipe.calls[-1]["drive_audio"] is drive
+    assert flash.encoded[-1][2:] == (("tensor", (2, 4)), 32000)
+
+
+def test_a_silent_driven_clip_stays_silent(flash, monkeypatch):
+    monkeypatch.setattr(child, "drive_track", lambda pipe, job, frames: np.zeros((2, 4), dtype=np.float32))
+    pipe = child.load("m", "abc", flash=True)
+    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+
+    child.run(pipe, {**job, "audio_drive": "a", "include_audio": False}, flash=True)
+
+    assert flash.encoded[-1][2] is None
+
+
+def test_a_drive_with_pictures_runs_the_reference_workflow(world, monkeypatch):
+    monkeypatch.setattr(child, "drive_track", lambda pipe, job, frames: np.zeros((2, 4), dtype=np.float32))
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    child.run(pipe, {**job, "pictures": [png()], "audio_drive": "a"})
+
+    assert pipe.calls[-1]["references"] == [("picture", (8, 8))]
+    assert pipe.calls[-1]["drive_audio"].shape == (2, 4)

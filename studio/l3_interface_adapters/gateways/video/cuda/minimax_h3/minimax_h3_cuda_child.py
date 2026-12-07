@@ -296,19 +296,141 @@ def read_amax_once() -> None:
         return addmm(func, types, (bias, quantized(hidden, weight), *args[2:]), kwargs)
 
 
-def flash_pipeline(path: str):
-    """The base workflows with Flash's two blocks in each, built before the pipeline: a swap on
-    a built pipeline does not reach the blocks it runs. `_swap` is not Flash's public surface, so
-    the count it reports is checked against the one this child was measured with."""
+def build_pipeline(path: str, flash: bool = False):
+    """The three workflows with the drive steps in each, and Flash's two blocks when `flash` is
+    set, built before the pipeline: `init_pipeline` copies the blocks, so a change on a built
+    pipeline does not reach the blocks it runs. Built this way the base pipeline has the same
+    class, components, config and block tree as `ModularPipeline.from_pretrained`, checked on
+    the DGX Spark on 2026-12-07. `_swap` is not Flash's public surface, so the count it reports
+    is checked against the one this child was measured with."""
     from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3Blocks
-    from hyperflow_h3_flash.blocks import _swap
 
     blocks = MiniMaxH3Blocks()
-    counts = {"set_timesteps": 0, "denoiser": 0}
-    _swap(blocks, counts)
-    if counts != FLASH_SWAPS:
-        raise RuntimeError(f"HyperFlow H3 Flash replaced {counts} blocks, where this child expects {FLASH_SWAPS}.")
+    if flash:
+        from hyperflow_h3_flash.blocks import _swap
+
+        counts = {"set_timesteps": 0, "denoiser": 0}
+        _swap(blocks, counts)
+        if counts != FLASH_SWAPS:
+            raise RuntimeError(f"HyperFlow H3 Flash replaced {counts} blocks, where this child expects {FLASH_SWAPS}.")
+    insert_drive_steps(blocks, *drive_steps())
     return blocks.init_pipeline(path)
+
+
+DRIVE_WORKFLOWS = 3
+"""`t2va`, `fl2va` and `ref2va`: each runs its own denoise sequence, and each takes the drive."""
+
+
+def insert_drive_steps(blocks, hold, release) -> None:
+    """Put `hold` before the timestep plan and `release` before the rows are unpacked, in each
+    workflow's denoise sequence. The plan reads the count of held rows, and the unpacking drops
+    that many leading audio rows, so the count goes back to the references' own after the loop."""
+    sequences = []
+
+    def visit(container) -> None:
+        steps = getattr(container, "sub_blocks", None) or {}
+        if "set_timesteps" in steps and "after_denoise" in steps:
+            steps.insert("hold_drive", hold(), list(steps).index("set_timesteps"))
+            steps.insert("release_drive", release(), list(steps).index("after_denoise"))
+            sequences.append(container)
+            return
+        for block in list(steps.values()):
+            visit(block)
+
+    visit(blocks)
+    if len(sequences) != DRIVE_WORKFLOWS:
+        raise RuntimeError(f"The pipeline has {len(sequences)} denoise sequences, where this child expects 3.")
+
+
+def drive_steps():
+    """The two steps that hold a soundtrack in the clip's own audio rows.
+
+    diffusers' scheduler step writes only the audio rows after `num_condition_audio_rows`, and the
+    timestep plan pins those leading rows at t = 1, clean; Flash's plan pins them at t = r = 1. The
+    layout already puts the clip's audio rows on the clip's clock, after any reference sound. So
+    the soundtrack, encoded the way a reference soundtrack is, replaces the drawn noise of those
+    rows, and the count of held rows grows to cover them. The noise is still drawn first, so a seed
+    keeps its picture noise. On the DGX Spark on 2026-12-07, with the real blocks and a stub
+    transformer, the held rows left the loop bit-identical and every step planned them at t = 1.
+    """
+    import torch
+    from diffusers.modular_pipelines import ComponentSpec, InputParam, ModularPipelineBlocks, OutputParam
+
+    class HoldDriveAudio(ModularPipelineBlocks):
+        model_name = "minimax-h3"
+
+        @property
+        def expected_components(self):
+            return [ComponentSpec("audio_vae")]
+
+        @property
+        def inputs(self):
+            return [
+                InputParam("drive_audio", description="A (2, samples) float32 soundtrack to hold."),
+                InputParam("audio_latents", required=True),
+                InputParam("num_audio_latents", required=True),
+                InputParam("num_condition_audio_rows", default=0),
+            ]
+
+        @property
+        def intermediate_outputs(self):
+            return [
+                OutputParam("audio_latents"),
+                OutputParam("num_condition_audio_rows"),
+                OutputParam("num_reference_audio_rows"),
+            ]
+
+        @torch.no_grad()
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            block_state.num_reference_audio_rows = block_state.num_condition_audio_rows
+            if block_state.drive_audio is not None:
+                rows = drive_rows(components.audio_vae, block_state.drive_audio, block_state.num_audio_latents)
+                block_state.audio_latents[block_state.num_condition_audio_rows :] = rows.to(block_state.audio_latents)
+                block_state.num_condition_audio_rows = block_state.audio_latents.shape[0]
+            self.set_block_state(state, block_state)
+            return components, state
+
+    class ReleaseDriveAudio(ModularPipelineBlocks):
+        model_name = "minimax-h3"
+
+        @property
+        def inputs(self):
+            return [InputParam("num_reference_audio_rows", default=0)]
+
+        @property
+        def intermediate_outputs(self):
+            return [OutputParam("num_condition_audio_rows")]
+
+        @torch.no_grad()
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            block_state.num_condition_audio_rows = block_state.num_reference_audio_rows
+            self.set_block_state(state, block_state)
+            return components, state
+
+    return HoldDriveAudio, ReleaseDriveAudio
+
+
+def drive_rows(audio_vae, waveform, latents: int):
+    """A (2, samples) soundtrack as `latents` channel-major rows per channel, encoded as diffusers'
+    reference encoder encodes a reference soundtrack: the posterior mean, normalized in float32.
+    It is silence-padded or cut to whole latents first, as the MLX engine does."""
+    import numpy as np
+    import torch
+
+    want = latents * audio_vae.hop_length
+    wave = np.pad(waveform, ((0, 0), (0, max(0, want - waveform.shape[1]))))[:, :want]
+    wave = np.ascontiguousarray(np.clip(wave, -1.0, 1.0)[:, None], dtype=np.float32)
+    device = next(audio_vae.parameters()).device
+    with torch.no_grad():
+        posterior = audio_vae.encode(torch.from_numpy(wave).to(device), return_dict=False)[0]
+    found = posterior.mode().float().cpu().numpy()[..., :latents].transpose(0, 2, 1)
+    settings = audio_vae.config
+    mean = np.asarray(settings.latents_mean, dtype=np.float32).reshape(1, 1, -1)
+    spread = np.asarray(settings.latents_std, dtype=np.float32).reshape(1, 1, -1)
+    rows = ((found - mean) / spread).reshape(-1, settings.latent_channels)
+    return torch.from_numpy(np.ascontiguousarray(rows))
 
 
 def land_flash_transformer(pipe, name: str, path: str) -> None:
@@ -340,15 +462,14 @@ def allow_short_clips(pipe) -> None:
 
 def load(model: str, revision: str, flash: bool = False):
     import torch
-    from diffusers import ModularPipeline
 
     started = time.time()
     read_amax_once()
     if flash:
-        pipe = flash_pipeline(snapshot(model, revision, SHARED, SHARED_FOLDERS))
+        pipe = build_pipeline(snapshot(model, revision, SHARED, SHARED_FOLDERS), flash=True)
         weights = snapshot(FLASH_MODEL, FLASH_REVISION, FLASH_WEIGHTS, tuple(FLASH_FOLDERS.values()))
     else:
-        pipe = ModularPipeline.from_pretrained(snapshot(model, revision))
+        pipe = build_pipeline(snapshot(model, revision))
     allow_short_clips(pipe)
     small = [name for name in pipe.component_names if name not in QUANTIZED]
     pipe.load_components(names=small, dtype=torch.bfloat16, device_map="cpu")
@@ -389,9 +510,10 @@ def fitted(image, width: int, height: int):
     return ImageOps.fit(image, (width, height), Image.Resampling.LANCZOS)
 
 
-def decode_track(encoded: str, rate: int, limit: int):
-    """The track as stereo float samples at the audio VAE's rate, decoded in memory and only
-    as far as the clip: the pipeline cuts a reference to the clip's length anyway."""
+def decode_track(encoded: str, rate: int, limit: int, start: int = 0):
+    """The track as stereo float samples at the audio VAE's rate, decoded in memory, from sample
+    `start` and only as far as `limit` samples after it: the pipeline cuts a reference to the
+    clip's length anyway, and a drive covers the clip and no more."""
     import av
     import numpy as np
 
@@ -402,13 +524,30 @@ def decode_track(encoded: str, rate: int, limit: int):
             for resampled in resampler.resample(frame):
                 pieces.append(resampled.to_ndarray())
                 kept += pieces[-1].shape[1]
-            if kept >= limit:
+            if kept >= start + limit:
                 break
         else:
             pieces.extend(resampled.to_ndarray() for resampled in resampler.resample(None))
-    if not pieces:
+    track = np.concatenate(pieces, axis=1)[:, start : start + limit] if pieces else None
+    if track is None or track.shape[1] == 0:
+        if kept and start:
+            raise ValueError(f"The soundtrack ends before its start, {start / rate:g} s in.")
         raise ValueError("The audio track holds no sound this child can decode.")
-    return np.concatenate(pieces, axis=1)[:, :limit].astype("float32")
+    return track.astype("float32")
+
+
+def drive_track(pipe, job: dict, frames: int):
+    """The soundtrack a clip follows, from its offset, silence-padded to the clip's length: the
+    rows the pipeline holds and the sound the clip carries are the same samples."""
+    import numpy as np
+
+    rate = int(pipe.audio_sampling_rate)
+    offset = float(job.get("audio_drive_offset", 0.0))
+    if offset < 0:
+        raise ValueError("The soundtrack offset must not be negative.")
+    length = round(frames / 24 * rate)
+    track = decode_track(job["audio_drive"], rate, length, round(offset * rate))
+    return np.pad(track, ((0, 0), (0, length - track.shape[1])))
 
 
 STEP = {"count": 0, "total": 0}
@@ -450,6 +589,9 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         "output": ["videos", "audio", "sampling_rate"],
     }
     width, height = arguments["width"], arguments["height"]
+    drive = drive_track(pipe, job, frames) if job.get("audio_drive") else None
+    if drive is not None:
+        arguments["drive_audio"] = drive
     if job.get("pictures"):
         from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3AudioReference, MiniMaxH3ImageReference
 
@@ -472,7 +614,10 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     video = result["videos"][0]
     rate = int(result["sampling_rate"])
     sound = result["audio"][0] if job.get("include_audio", True) else None
-    if (
+    if drive is not None and sound is not None:
+        # The clip carries the soundtrack it followed, not the audio VAE's copy of it.
+        sound = torch.from_numpy(drive)
+    elif (
         flash
         and sound is not None
         and not (job.get("pictures") or job.get("first") or job.get("last") or job.get("audio"))
