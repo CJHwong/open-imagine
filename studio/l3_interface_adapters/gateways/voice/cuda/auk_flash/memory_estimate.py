@@ -27,11 +27,14 @@ the released baseline at 20 Hz. The child empties the allocator's cache after ea
     design        -      25   s    16.18
     design        -      60   s    18.72
     design        -     120   s    26.60
+    edit       24.5 s   120   s    31.62 (cold)
+    edit       64.5 s   120   s    46.10 (cold)
+    edit      120   s   120   s    78.46 (cold, 205 s)
 
 A cold short design peaked at 19.71 to 20.31 GiB, the load before the work. The rates below
 are the lowest on a 0.0002 grid that keep the warm work above every row; the bound adds the
 0.6 GiB margin to the higher of that and the cold peak. A clone from a 120 s reference at a
-120 s call needs 84.2 GiB.
+120 s call needs 84.2 GiB. An edit is one call with the same two terms and takes the same bound.
 
 A device with its own memory keeps the f32 weights and the f32 figures measured on Spark: a
 31.0 GiB peak and a 30.3 GiB idle. A discrete card's own memory is not calibrated, and its

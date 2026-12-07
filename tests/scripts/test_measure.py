@@ -1108,7 +1108,11 @@ def test_the_sampler_records_the_host_counters_and_page_deltas(monkeypatch):
 
     sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
     sampler.start()
-    time.sleep(0.03)
+    # Wait for the thread to take the middle sample, not for a fixed time: a slow runner
+    # missed it within 0.03 s. Whether the thread or finish() takes the last one, the end is 40.
+    deadline = time.monotonic() + 10
+    while len(values) > 1 and time.monotonic() < deadline:
+        time.sleep(0.001)
     result = sampler.finish()
 
     assert result["available_start_gib"] == 50.0

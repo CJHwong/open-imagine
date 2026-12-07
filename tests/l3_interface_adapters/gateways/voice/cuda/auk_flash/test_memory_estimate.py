@@ -43,6 +43,23 @@ MEASURED = [
 ]
 
 
+# (reference seconds, call seconds, measured peak GiB): cold edits on the DGX Spark, 2026-12-07.
+MEASURED_EDITS = [
+    (24.5, 120, 31.62),
+    (64.5, 120, 46.10),
+    (120, 120, 78.46),
+]
+
+
+@pytest.mark.parametrize(("reference_seconds", "call", "peak"), MEASURED_EDITS)
+def test_every_measured_edit_stays_under_the_clone_bound_less_its_margin(reference_seconds, call, peak):
+    edit = {"mode": "edit", "seconds": call, "reference": reference(reference_seconds)}
+    assert estimate_peak_gib(edit, integrated=True) == estimate_peak_gib(
+        payload(reference_seconds, call), integrated=True
+    )
+    assert estimate_peak_gib(edit, integrated=True) >= peak + 0.55
+
+
 def payload(reference_seconds, call):
     if reference_seconds == 0:
         return {"mode": "design", "seconds": call}

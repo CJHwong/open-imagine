@@ -25,6 +25,7 @@ MEASURED = [
     (44.5, 24.8, 27.03),
     (64.5, 24.8, 35.92),
     (24.5, 60, 27.14),
+    (64.5, 60, 48.05),
 ]
 
 
@@ -60,8 +61,14 @@ def test_a_clone_call_past_60_seconds_or_a_design_past_120_has_no_bound():
     assert estimate_peak_gib(payload(0, 121), integrated=True) is None
 
 
-def test_the_unmeasured_corner_extends_the_shape():
-    assert estimate_peak_gib(payload(64.5, 60), integrated=True) == 51.6
+def test_an_edit_takes_the_clone_bound_at_its_call_up_to_60_seconds():
+    def edit(reference_seconds, seconds):
+        return {"mode": "edit", "seconds": seconds, "reference": reference(reference_seconds)}
+
+    assert estimate_peak_gib(edit(64.5, 60), integrated=True) == estimate_peak_gib(payload(64.5, 60), integrated=True)
+    assert estimate_peak_gib(edit(24.5, 0), integrated=True) == estimate_peak_gib(payload(24.5, 24.5), integrated=True)
+    assert estimate_peak_gib(edit(24.5, 61), integrated=True) is None
+    assert estimate_peak_gib(edit(64.5, 0), integrated=True) is None
 
 
 def test_a_card_with_its_own_memory_keeps_the_f32_peak():

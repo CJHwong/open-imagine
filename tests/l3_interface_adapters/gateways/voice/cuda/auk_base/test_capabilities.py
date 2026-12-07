@@ -76,7 +76,7 @@ def test_base_takes_a_reference_to_64_5_seconds_and_a_clone_call_to_60():
     assert (base.max_reference_seconds, flash.max_reference_seconds) == (64.5, 120)
     assert "AuK Flash" in base.reference_limit_note and flash.reference_limit_note == ""
     lengths = {mode.id: next(p for p in mode.params if p.id == "seconds").maximum for mode in base.modes}
-    assert lengths == {"clone": 60, "design": 120, "edit": 120}
+    assert lengths == {"clone": 60, "design": 120, "edit": 60}
     assert base.mode("clone").parse_options({"seconds": "60"})["seconds"] == 60
     with pytest.raises(InvalidJob, match="seconds must be between 0 and 60"):
         base.mode("clone").parse_options({"seconds": "60.5"})

@@ -93,11 +93,24 @@ class AukEngine:
     def run(self, job: SpeechJob, on_step, should_stop) -> SpeechResult:
         seconds = float(job.options.get("seconds", 0) or 0) or None
         if job.mode == "edit":
+            self._check_edit_call(job, seconds)
             convert = job.options.get("convert", "tw2s") == "tw2s"  # the words an edit puts in
             reply = self._call(job, job.text, job.references[0].wav, seconds, convert, on_step, should_stop)
             wav = base64.b64decode(reply["wav"])
             return SpeechResult(wav, reply["seconds"], reply["sample_rate"], job.seed, reply["steps"])
         return self._speak(job, seconds, on_step, should_stop)
+
+    def _check_edit_call(self, job: SpeechJob, seconds: float | None) -> None:
+        """An edit with no seconds is one call as long as its reference, so it obeys the seconds limit."""
+        limit = next(param.maximum for param in self._capabilities.mode("edit").params if param.id == "seconds")
+        reference = job.references[0].seconds
+        if seconds is None and limit is not None and reference > limit:
+            capabilities = self._capabilities
+            raise InvalidJob(
+                f"An edit with no seconds runs as long as its reference, {reference:g} seconds here, and "
+                f"{capabilities.name} edits at most {limit:g} seconds. Set seconds to {limit:g} or less. "
+                f"{capabilities.reference_limit_note}".strip()
+            )
 
     def _speak(self, job: SpeechJob, seconds: float | None, on_step, should_stop) -> SpeechResult:
         """clone and design: one clone call per chunk, in order, then one clip."""

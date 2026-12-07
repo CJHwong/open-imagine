@@ -13,13 +13,15 @@ the released baseline at 20 Hz. The child empties the allocator's cache after ea
     clone      44.5 s    24.8 s    27.03 (cold)    305 s
     clone      64.5 s    24.8 s    35.92 (cold)    505 s
     clone      24.5 s    60   s    27.14 (cold)    325 s
+    clone      64.5 s    60   s    48.05 (cold)    796 s
 
 Base runs 32 steps a call against Flash's 4. Above the resident model it took 2.2 to 2.4 times
 Flash's memory for the same work. The bound has Flash's shape with the rates fitted to these rows,
 the lowest on a 0.0001 grid that stay above them. A clone from a 120 s reference at a 24.8 s call
 passed 74.90 GiB and had not finished after 900 s, so the capabilities refuse a reference past
-64.5 s and a requested clone past 60 s. A 64.5 s reference with a 60 s call is not measured; its
-bound, 51.6 GiB, extends the shape that held for Flash at a 120 s reference and call.
+64.5 s and a requested clone or edit past 60 s. An edit at a 120 s call from a 24.5 s reference
+reached 49.22 GiB and had not finished after 600 s. An edit takes the clone bound at its call:
+the requested seconds, or the reference length when it asks for none.
 
 A device with its own memory keeps the f32 weights and the f32 figures measured on Spark: a
 30.0 GiB peak and a 29.4 GiB idle. A discrete card's own memory is not calibrated, and its

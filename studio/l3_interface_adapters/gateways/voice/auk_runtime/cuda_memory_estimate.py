@@ -7,6 +7,10 @@ took 15.92 GiB at a 4.5 s reference and 41.27 at 120 s, so a fixed charge for ev
 left a long clone 20 GiB uncharged. The first run also loads the model, which peaks near
 20 GiB for a short call and is gone before the call starts, so the bound is the higher of the
 cold load and the warm work, plus the margin.
+
+An edit is one call with the same two terms, so it takes the clone bound. On 2026-12-07 cold
+Flash edits at a 120 s call peaked at 31.62, 46.10 and 78.46 GiB from 24.5, 64.5 and 120 s
+references, each under the clone bound at the same lengths.
 """
 
 import math
@@ -23,8 +27,6 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
 RESIDENT_GIB = 16.2
 """The loaded child through the studio; it sits above every warm short run measured."""
 MARGIN_GIB = 0.6
-EDIT_MEASURED_SECONDS = 4.0
-"""The measured edit uses a 4-second call and reference; a longer one has no bound."""
 MODES = ("clone", "design", "edit")
 
 
@@ -65,21 +67,13 @@ def _lengths(payload: Mapping[str, object]) -> tuple[float, float] | None:
     if reference is None:
         return None
     if mode == "edit":
-        return _edit_lengths(reference, seconds)
+        return reference, seconds or reference  # one call: the requested seconds, or the reference length
     call = seconds or _longest_chunk(payload.get("text"))
     return None if call is None else (reference, call)
 
 
 def _mode(payload: Mapping[str, object]) -> str:
     return str(payload.get("mode") or "design")
-
-
-def _edit_lengths(reference: float, seconds: float) -> tuple[float, float] | None:
-    """Edit is one call: the requested seconds, or the reference length."""
-    call = seconds or reference
-    if reference > EDIT_MEASURED_SECONDS or call > EDIT_MEASURED_SECONDS:
-        return None
-    return reference, call
 
 
 def _longest_chunk(text: object) -> float | None:
