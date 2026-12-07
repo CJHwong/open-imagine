@@ -1442,7 +1442,7 @@ def plan_schemas() -> dict[str, Any]:
             "type": "object",
             "description": "The body of a video run, with its mode. No prompt, request id or media is needed: "
             "reference_count stands in for references, picture_count for pictures, has_audio for audio, and an edit "
-            "needs no clip.",
+            "needs no clip. A run refuses has_audio with 400: send the audio itself.",
             "required": ["width", "height", "num_frames", "frame_rate"],
             "properties": {
                 "mode": {

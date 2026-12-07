@@ -913,7 +913,7 @@ Office M5 Pro, 64 GiB, the q8 pack, main bd4b5446 plus the change that uses thes
 | 1024x576x241, track | 17.86 | 39.96 | 40.79 | 49.35 | 1532.2 | 7.59, 3.80 |
 | 1280x704x193, track | 22.00 | 38.24 | 35.86 | 45.23 | 2107.2 | 3.78, 3.33 |
 
-- The peak follows the tokens, not the frames, and the prompt pass adds nothing at these clips. Every row with the pass on, on the same footing, sits under the prompt-pass-off line plus the margin: 768x448x121 at 24.0 (line 25.65), Fast 22.11 and 24.75, the LoRA 23.97 and 27.72 with their shares, and the three rows above. So a clip with or without the pass pays the prompt-pass-off line, now up to 1280x704x361, which covers every row in the table above with 2.4 GiB or more to spare. The older line with the pass on (25 to 54 GiB) is no longer used, so 1920x1088x97 reads 35.5 GiB instead of 54.0. 1920x1088x241 also ran under the line (46.35 against 52.43), but swap grew 9 GB during that run, so its footprint may read low and it does not set the top.
+- The peak follows the tokens, not the frames, and the prompt pass adds nothing at these clips. Every row with the pass on, on the same footing, sits under the prompt-pass-off line plus the margin: 768x448x121 at 24.0 (line 25.65; the 2026-12-03 figure above the idle studio, not the tree's whole footprint), Fast 22.11 and 24.75, the LoRA 23.97 and 27.72 with their shares, and the three rows above. So a clip with or without the pass pays the prompt-pass-off line, now up to 1280x704x361, which covers every row in the table above with 2.4 GiB or more to spare. The older line with the pass on (25 to 54 GiB) is no longer used, so 1920x1088x97 reads 35.5 GiB instead of 54.0. 1920x1088x241 also ran under the line (46.35 against 52.43), but swap grew 9 GB during that run, so its footprint may read low and it does not set the top.
 - The older line overcharged the prompt pass, so these requests, refused at 40 GiB free before (charge above 32), are admitted now (frames, old charge to new charge; a portrait size behaves as its landscape twin):
   - 512x512: 241 (33.2 to 27.0), 361 (37.5 to 28.8)
   - 640x384: 241 (32.7 to 26.8), 361 (36.7 to 28.4)
@@ -927,6 +927,7 @@ Office M5 Pro, 64 GiB, the q8 pack, main bd4b5446 plus the change that uses thes
   - 1920x1088: 49 (40.3 to 29.9)
   The 241 and 361 frame rows had no figure before this change; their old charge is the older line's value.
 - The track line read 37.06 GiB at 1280x704x97, under that row's 37.90. It is now the upper hull of the six track rows to that clip, 27.5 GiB plus 0.96 per thousand tokens, plus the margin, and the three larger track rows sit under it, so it runs to 1280x704x193. The closest row is 1024x576x153, 0.19 GiB under the line before the margin.
+- Measured up to the new tops: the prompt pass on, and a bare track. The other variants take the same line, extended past their own measured rows, because each had no figure before and none is admitted at 40 GiB free: the prompt pass off past 1024x576x361 (within 0.4 GiB of the pass on up to there), Fast and the LoRA with their fixed shares past 1280x704x97, and a track with Fast or a LoRA past 1280x704x97.
 - Keyframes keep their figure only up to 121 frames, the clips they were measured on.
 
 A request that a 64 GiB Mac cannot hold is refused before it runs. The Mac keeps 8 GiB for the system, so a generate whose line, carried past its last row, passes 56 GiB is refused with the figure. The line without the prompt pass is used for a clip without a track, since the pass does not raise the peak, and the track line for a clip with one. Fast, a LoRA and keyframes add their shares (keyframes 8 GiB). An edit keeps its own figures and is not refused this way. Refused:
@@ -936,7 +937,7 @@ A request that a 64 GiB Mac cannot hold is refused before it runs. The Mac keeps
 
 Between the last measured row and the refusal, a request has no figure and runs unchecked, because no run measured it on this machine and its line stays under what the Mac holds:
 
-- Without a track: above 40.48 thousand tokens, so 1920x1088 from 153 to 265 frames.
+- Without a track: above 40.48 thousand tokens, so 1920x1088 from 153 to 265 frames. 1920x1088x241 ran at 46.35 GiB, under its 52.43 line, but swap grew 9 GB during it. If `phys_footprint` leaves out the swapped pages, its peak could be 55.4, so that row does not set the top until that is proven.
 - With a track: above 22.0 thousand tokens, for example 1152x768 from 201 to 257 frames, 1280x704 from 201 to 249, 1920x1088 from 81 to 105, 768x768 and 1024x576 from 305 to 361, and 960x640 from 289 to 361.
 - Keyframes past 121 frames or past 768x768x97, as before.
 

@@ -673,7 +673,7 @@ A plan does not load the model to find out. It reads the list that the state rou
 
 A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
-For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`.
+For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio".
 An edit plan needs no clip.
 
 An image figure is the figure that the page shows under the run button for a fresh tab.

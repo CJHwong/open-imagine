@@ -53,7 +53,7 @@ from studio.l3_interface_adapters.api.prompt_builder import prepare_prompt
 from studio.l3_interface_adapters.api.request_mapper import image_form, next_form, rewrite_form
 from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
 from studio.l3_interface_adapters.controllers.form_controller import FormController
-from studio.l3_interface_adapters.controllers.video_controller import VideoController, video_mode
+from studio.l3_interface_adapters.controllers.video_controller import VideoController, run_video_mode, video_mode
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
 from studio.l3_interface_adapters.presenters.json_presenter import (
     image_document,
@@ -267,7 +267,7 @@ class JsonApi:
             # The mode is settled here, so a request that leaves it out but sends an edit's
             # adapter or clip is refused now, not dropped by a Generate later.
             for request in batch_items or [payload]:
-                video_mode(request)
+                run_video_mode(request)
         if self._resource_admission is not None and kind != "rewrite":
             if not queued and self._operations.busy():
                 raise BackendBusy("The studio is busy. Read its state or cancel the active operation.")

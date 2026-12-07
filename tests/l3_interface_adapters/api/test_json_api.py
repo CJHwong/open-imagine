@@ -2392,3 +2392,20 @@ def test_a_layout_edit_meets_its_memory_charge_through_reserve(width, height, ad
     else:
         with pytest.raises(InsufficientMemory):
             api.reserve(payload)
+
+
+@pytest.mark.parametrize(
+    "body",
+    (
+        {"kind": "video", "backend": "video-fake", "prompt": "A clip", "has_audio": True},
+        {"kind": "video", "backend": "video-fake", "items": [{"prompt": "A clip", "has_audio": True}]},
+    ),
+)
+def test_a_video_run_with_has_audio_is_refused_before_its_memory_is_charged(body):
+    charged = []
+    api = api_for(FakeController(), video=FakeVideo())
+    api._resource_admission = Checking(lambda payload: charged.append(payload))
+
+    with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
+        api.reserve(body)
+    assert charged == []
