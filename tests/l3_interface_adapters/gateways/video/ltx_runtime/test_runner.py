@@ -1448,6 +1448,15 @@ def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkey
         False,
         process_runner=muxing_process(calls),
     )
+    left_after_mux = []
+    copy = MlxVideoRunner._with_source_audio
+
+    def watched(self, job, root, rendered, cancelled=None):
+        target = copy(self, job, root, rendered, cancelled)
+        left_after_mux.append(rendered.exists())
+        return target
+
+    monkeypatch.setattr(MlxVideoRunner, "_with_source_audio", watched)
     result = runner.run(layout_job())
     command = commands[0]
     assert command[1].endswith("mlx_layout_to_render_child.py")
@@ -1464,8 +1473,41 @@ def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkey
     assert mux[mux.index("-map", mux.index("-map") + 1) + 1] == "1:a:0?"
     assert mux[mux.index("-c:v") + 1] == "copy"
     assert mux[mux.index("-t") + 1] == "2.042"
+    assert mux[mux.index("-af") + 1] == "apad"
+    assert "-nostdin" in mux
     assert options["capture_output"] is True
     assert result.mp4 == b"clip with the source track"
+    # One copy of the result stays on disk: the engine's file goes once the track is on.
+    assert left_after_mux == [False]
+
+
+def test_layout_without_ffmpeg_is_refused_before_the_render(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    loras = layout_loras(tmp_path)
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": str(tmp_path / "missing")}, "pack", False
+    )
+
+    with pytest.raises(StudioError, match="ffmpeg_path"):
+        runner.run(layout_job())
+    assert commands == []
+
+
+def test_a_cancel_after_the_render_stops_before_the_track_is_copied(tmp_path, monkeypatch):
+    capture_execute(monkeypatch, [])
+    loras = layout_loras(tmp_path)
+    calls = []
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": cli(tmp_path)},
+        "pack",
+        False,
+        process_runner=muxing_process(calls),
+    )
+
+    with pytest.raises(Cancelled):
+        runner.run(layout_job(), cancelled=lambda: True)
+    assert calls == []
 
 
 def test_a_source_track_that_cannot_be_copied_is_named(tmp_path, monkeypatch):
@@ -1524,7 +1566,7 @@ def streams(ffmpeg: str, data: bytes, tmp_path: Path) -> dict[str, float]:
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
-@pytest.mark.parametrize("tone_seconds", [3.0, None])
+@pytest.mark.parametrize("tone_seconds", [3.0, 1.0, None])
 def test_real_ffmpeg_puts_the_source_track_on_the_layout_result_cut_to_its_length(tmp_path, monkeypatch, tone_seconds):
     ffmpeg = str(shutil.which("ffmpeg"))
     rendered = tmp_path / "rendered.mp4"
@@ -1545,7 +1587,7 @@ def test_real_ffmpeg_puts_the_source_track_on_the_layout_result_cut_to_its_lengt
     if tone_seconds is None:
         assert "audio" not in found
     else:
-        assert 1.9 < found["audio"] <= 49 / 24 + 0.03
+        assert found["audio"] == pytest.approx(49 / 24, abs=0.03)
 
 
 def capture_with_options(monkeypatch, calls):

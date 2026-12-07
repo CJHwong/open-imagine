@@ -35,6 +35,7 @@ from studio.l3_interface_adapters.gateways.video.shared.engine_paths import (
 from studio.l3_interface_adapters.gateways.video.shared.process_errors import crash_report as _crash_report
 
 RUN_TIMEOUT_SECONDS = 60 * 60
+FFMPEG_MISSING = "Set ffmpeg_path under [mlx_video] to ffmpeg."
 # The source clip of an edit, in the run's scratch directory.
 CONDITIONING = "conditioning.mp4"
 # Weight loaders also print counters. Only the sampler's bar measures the render.
@@ -138,6 +139,9 @@ class MlxVideoRunner:
         if not self._model:
             raise StudioError(f"Set {self._model_key} under [mlx_video] to a q8 pack id.")
         self._check_engine()
+        if job.edit is not None and job.edit.stage_2_conditioning:
+            # The source's track goes on after the render, so a missing ffmpeg is refused first.
+            self._checked(self._ffmpeg, FFMPEG_MISSING)
         # Before any work: a missing file is refused here, and never reaches the engine as a name.
         loras = self._lora_files.paths(job.loras)
         environment = self._environment()
@@ -166,7 +170,7 @@ class MlxVideoRunner:
             if not output.is_file() or output.stat().st_size == 0:
                 raise StudioError("The MLX video pipeline did not write an MP4 file.")
             if job.edit is not None and job.edit.stage_2_conditioning:
-                output = self._with_source_audio(job, root, output)
+                output = self._with_source_audio(job, root, output, cancelled)
             mp4 = output.read_bytes()
         return VideoResult(mp4, job.width, job.height, job.num_frames, job.frame_rate, job.seed)
 
@@ -433,7 +437,7 @@ class MlxVideoRunner:
         """
         if job.audio is None:
             return None
-        ffmpeg = self._checked(self._ffmpeg, "Set ffmpeg_path under [mlx_video] to ffmpeg.")
+        ffmpeg = self._checked(self._ffmpeg, FFMPEG_MISSING)
         suffix = Path(job.audio.name).suffix or ".bin"
         # The source keeps its own name so ffmpeg never reads and writes one file.
         source = root / f"source{suffix}"
@@ -458,17 +462,22 @@ class MlxVideoRunner:
         self._run_ffmpeg(command, "The track could not be padded to the clip")
         return target
 
-    def _with_source_audio(self, job: VideoJob, root: Path, rendered: Path) -> Path:
-        """The rendered clip with the source clip's own track, cut to the clip's length.
+    def _with_source_audio(
+        self, job: VideoJob, root: Path, rendered: Path, cancelled: Callable[[], bool] | None = None
+    ) -> Path:
+        """The rendered clip with the source clip's first audio track, padded or cut to the clip.
 
-        Layout renders no track of its own. A silent source gives a silent result. The engine
-        reads the source's first frames at the source's own rate, so a source that is not at
-        the output's frame rate drifts against its track.
+        Layout renders no track of its own. A silent source gives a result with no audio track.
+        The engine reads the source's first frames at the source's own rate, so a source that is
+        not at the output's frame rate drifts against its track. The rendered file is removed, so
+        one copy of the result stays on disk.
         """
-        ffmpeg = self._checked(self._ffmpeg, "Set ffmpeg_path under [mlx_video] to ffmpeg.")
+        if cancelled is not None and cancelled():
+            raise Cancelled("video generation was cancelled")
         target = root / "with-source-audio.mp4"
         command = [
-            ffmpeg,
+            self._checked(self._ffmpeg, FFMPEG_MISSING),
+            "-nostdin",
             "-y",
             "-i",
             str(rendered),
@@ -482,11 +491,14 @@ class MlxVideoRunner:
             "copy",
             "-c:a",
             "aac",
+            "-af",
+            "apad",
             "-t",
             f"{job.num_frames / job.frame_rate:.3f}",
             str(target),
         ]
         self._run_ffmpeg(command, "The source clip's track could not be copied onto the result")
+        rendered.unlink()
         return target
 
     def _run_ffmpeg(self, command: list[str], failure: str) -> None:

@@ -58,7 +58,7 @@ In Edit, choose the adapter, add both inputs through Media, and describe the fin
 It uses eight low-resolution steps, a trained 2× latent upscale, and three full-resolution steps with both references.
 The public look image uses frame 0; Studio maps it to the engine's virtual position -1.
 Keep the clip's dimensions on the 64-pixel grid and length at 8k+1 frames, at 24 fps.
-The official known-good size is 1920×1088. On the Mac the result keeps the source clip's audio track, cut to its length; on CUDA it carries a newly generated track.
+The official known-good size is 1920×1088. On the Mac the result keeps the source clip's first audio track, padded or cut to its length; on CUDA it carries a newly generated track.
 See the [official workflow](https://docs.ltx.io/open-source-model/vfx-post-production/layout-to-render).
 
 Video Rewrite and automatic Generate enhancement use native Gemma instructions.
