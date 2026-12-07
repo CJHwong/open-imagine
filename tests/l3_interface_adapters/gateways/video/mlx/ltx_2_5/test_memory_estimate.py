@@ -66,6 +66,15 @@ def test_ltx_covers_the_measured_five_second_and_keyframe_clips(shape, reference
     assert peak is not None and peak > measured
 
 
+@pytest.mark.parametrize("keyframe", ({"kind": None}, {}, {"kind": "keyframe"}))
+def test_ltx_charges_a_keyframe_the_controller_reads_as_one(keyframe):
+    # The controller reads a reference with no kind, or a null kind, as a keyframe.
+    plain = estimate("video", "ltx_2_5", width=768, height=448, num_frames=97)
+    peak = estimate("video", "ltx_2_5", width=768, height=448, num_frames=97, references=[keyframe])
+
+    assert plain is not None and peak == plain + 8.0
+
+
 def test_ltx_keyframes_stop_at_the_largest_shape_measured_with_them():
     keyframe = [{"kind": "keyframe"}]
     assert estimate("video", "ltx_2_5", width=768, height=768, num_frames=97, references=keyframe) is not None

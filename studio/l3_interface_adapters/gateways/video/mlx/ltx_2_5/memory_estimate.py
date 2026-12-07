@@ -178,12 +178,12 @@ def _track_peak_gib(token_count: float, keyframes: int, extra: float) -> float |
 
 def _keyframes(references: object) -> int | None:
     """How many keyframes a clip carries, or None when it carries anything else or too many.
-    A keyframe without a kind is the older form of the same reference."""
+    A reference with no kind, or a null one, is a keyframe, as the video controller reads it."""
     if not references:
         return 0
     if not isinstance(references, list) or len(references) > LTX_MAX_KEYFRAMES:
         return None
-    if not all(isinstance(item, Mapping) and item.get("kind", "keyframe") == "keyframe" for item in references):
+    if not all(isinstance(item, Mapping) and item.get("kind") in (None, "keyframe") for item in references):
         return None
     return len(references)
 
