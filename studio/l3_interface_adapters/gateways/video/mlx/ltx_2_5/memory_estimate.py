@@ -79,7 +79,7 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 # Fast adds 0.1 GiB and a LoRA 2.0 GiB; neither ran with the pass off. The LoRA rows used the largest
 # LTX-2.5 file on hand, 1.71 GB, so the 2.0 holds for a file up to that size. A track grows with
 # the clip, so it has a line of its own: the upper hull of its rows, from 27.47 at 0.576 k tokens
-# to 37.90 at 11.44 k, and no figure above 22.0 k, the largest track clip measured.
+# to 37.90 at 11.44 k. Its top moved with the rows below; it is now 1920x1088x105, 28.56 k.
 # Past 121 frames, measured on 2026-12-07 the same way, enhance off and on:
 #
 #   case                 ktokens   off peak GiB   on peak GiB   line GiB
@@ -190,7 +190,7 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
 
 
 def _clip_tokens(payload: Mapping[str, object]) -> float | None:
-    """The clip's latent tokens, or None for a clip larger than any measured."""
+    """The clip's latent tokens, or None for a clip above the line's top, 1920x1088x153."""
     width = _positive_integer(payload.get("width", 384))
     height = _positive_integer(payload.get("height", 384))
     frames = _positive_integer(payload.get("num_frames", 25))
@@ -204,7 +204,7 @@ def _clip_tokens(payload: Mapping[str, object]) -> float | None:
 
 def _plain_peak_gib(token_count: float) -> float:
     """The line without the prompt pass, with or without the pass. `_clip_tokens` stops it at the
-    largest clip measured."""
+    top, the largest clip that finished with free memory to spare."""
     above = max(0.0, token_count - LTX_SMALL_TOKENS)
     return round(NO_ENHANCE_BASE_GIB + NO_ENHANCE_GIB_PER_KTOKEN * above + MARGIN_GIB, 2)
 

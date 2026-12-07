@@ -42,7 +42,7 @@ def test_ltx_fails_closed_for_unmeasured_modes_and_inputs(changes):
     assert estimate("video", "ltx_2_5", **request) is None
 
 
-def test_ltx_estimates_its_largest_measured_clip_on_the_line():
+def test_ltx_estimates_the_top_of_its_line():
     assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=153) == pytest.approx(
         22.1 + 0.46 * (40.8 - 0.576) + 1.5, abs=0.01
     )
@@ -50,13 +50,19 @@ def test_ltx_estimates_its_largest_measured_clip_on_the_line():
 
 
 # 1920x1088x193 and 241 finished on 2026-12-08 under heavy memory compression, with about 7 GiB
-# free left, so the line covers them but they keep no figure.
-@pytest.mark.parametrize("frames", (161, 193, 241, 265))
+# free left, so the line covers them but they keep no figure. 161 and 265 were not run.
+@pytest.mark.parametrize("frames", (193, 241))
 def test_ltx_gives_no_figure_to_a_clip_that_finished_only_under_heavy_compression(frames):
     assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=frames) is None
 
 
-def test_ltx_fails_closed_past_the_largest_measured_clip(monkeypatch):
+# Sizes the API takes off the page's menu, just past each top: 40.82 and 28.60 thousand tokens.
+def test_an_api_size_just_past_either_top_has_no_figure():
+    assert estimate("video", "ltx_2_5", width=896, height=1728, num_frames=209) is None
+    assert estimate("video", "ltx_2_5", width=1600, height=704, num_frames=201, audio="track") is None
+
+
+def test_ltx_fails_closed_past_the_top_of_its_line(monkeypatch):
     monkeypatch.setattr(ltx_memory, "tokens", lambda *args: ltx_memory.NO_ENHANCE_LAST_TOKENS + 0.001)
 
     assert estimate("video", "ltx_2_5", width=384, height=384, num_frames=25) is None
