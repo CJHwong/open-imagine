@@ -74,7 +74,7 @@ Generated details can change. See the [Fast-mode API contract](../../API.md#vide
 | Contract | Drama-3 | AuK / AuK Flash |
 |---|---|---|
 | Reference | Clean recording and matching transcript for Clone | Recording for Clone or Edit |
-| Reference limit | 15 seconds | 120 seconds, 32 MiB WAV |
+| Reference limit | 15 seconds | 120 seconds, 32 MiB WAV; 64.5 seconds for Base on CUDA |
 | Duration | Automatic | Model-specific duration controls |
 | Voice direction | Inline cues in the script | Separate description or Edit instruction |
 | Output | One continuous clip per script | One continuous clip per script |

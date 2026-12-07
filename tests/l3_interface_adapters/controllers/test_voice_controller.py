@@ -293,7 +293,7 @@ def test_a_base_cuda_reference_past_64_5_seconds_is_refused_and_flash_is_named()
         clone(65, base)
     assert str(refused.value) == (
         "The AuK reference must be 64.5 seconds or shorter. "
-        "AuK Flash takes references up to 120 seconds and clones from them much faster."
+        "AuK Flash takes references up to 120 seconds and runs much faster."
     )
     assert clone(65, auk_cuda_capabilities()).references[0].seconds == pytest.approx(65)
 

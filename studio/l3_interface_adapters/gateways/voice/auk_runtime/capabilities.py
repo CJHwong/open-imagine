@@ -430,7 +430,7 @@ def _base_cuda_capabilities() -> Capabilities:
             clone_seconds=BASE_CUDA_CLONE_SECONDS,
         ),
         max_reference_seconds=BASE_CUDA_LONGEST_REFERENCE_SECONDS,
-        reference_limit_note="AuK Flash takes references up to 120 seconds and clones from them much faster.",
+        reference_limit_note="AuK Flash takes references up to 120 seconds and runs much faster.",
         load_seconds=12.7,
         engine="cuda",
     )
