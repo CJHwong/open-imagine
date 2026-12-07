@@ -55,8 +55,11 @@ def chunk_text(text: str, chunk_seconds: float) -> list[str]:
     ]
     chunks: list[str] = []
     for piece in pieces:
-        if chunks and estimate_seconds(chunks[-1] + piece) <= chunk_seconds:
-            chunks[-1] = chunks[-1] + (" " if WORD.match(piece) else "") + piece
-        else:
-            chunks.append(piece)
+        if chunks:
+            # Measure the chunk as it will be spoken: without its space, "line.Please" reads as one word.
+            joined = chunks[-1] + (" " if WORD.match(piece) else "") + piece
+            if estimate_seconds(joined) <= chunk_seconds:
+                chunks[-1] = joined
+                continue
+        chunks.append(piece)
     return chunks
