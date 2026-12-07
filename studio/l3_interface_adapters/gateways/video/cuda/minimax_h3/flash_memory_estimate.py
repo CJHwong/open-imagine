@@ -13,6 +13,7 @@ clip. Each picture adds 3.5 GiB and a track adds 1.0 for the cold case the peak 
 from collections.abc import Mapping
 
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import reference_track
 
 
 def _h3_rows(width: int, height: int, frames: int, stills: int) -> int:
@@ -60,6 +61,6 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
         fraction = (rows - FLASH_CUDA_SMALL_ROWS) / (FLASH_CUDA_LARGE_ROWS - FLASH_CUDA_SMALL_ROWS)
         peak = FLASH_CUDA_SMALL_PEAK_GIB + (FLASH_CUDA_LARGE_PEAK_GIB - FLASH_CUDA_SMALL_PEAK_GIB) * fraction
     peak += len(pictures) * FLASH_CUDA_PICTURE_GIB
-    if payload.get("audio") or payload.get("has_audio") is True:
+    if reference_track(payload):
         peak += FLASH_CUDA_AUDIO_GIB
     return round(peak, 1)

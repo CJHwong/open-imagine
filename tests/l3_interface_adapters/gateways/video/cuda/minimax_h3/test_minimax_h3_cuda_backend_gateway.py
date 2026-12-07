@@ -6,6 +6,7 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.reference import REFERENCE
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
@@ -29,6 +30,10 @@ def picture(png=b"png"):
 
 def encoded(data):
     return base64.b64encode(data).decode("ascii")
+
+
+def sound(data=b"wav"):
+    return VideoAudio(data=data, name="voice.wav")
 
 
 def test_text_runs_the_released_fifty_steps_and_fast_mode_twenty():
@@ -86,8 +91,7 @@ def test_two_stills_on_one_frame_are_refused_rather_than_one_dropped():
 
 
 def test_a_track_turns_every_still_into_a_picture_and_carries_the_track():
-    track = VideoAudio(data=b"wav", name="voice.wav")
-    payload = clip_payload(job(audio=track, references=(still(60, b"a"), still(0, b"b"))))
+    payload = clip_payload(job(audio=sound(), audio_role=REFERENCE, references=(still(60, b"a"), still(0, b"b"))))
 
     assert payload["audio"] == encoded(b"wav")
     assert payload["pictures"] == [encoded(b"a"), encoded(b"b")]
@@ -96,7 +100,7 @@ def test_a_track_turns_every_still_into_a_picture_and_carries_the_track():
 
 def test_a_track_without_a_picture_is_refused_before_the_child_sees_it():
     with pytest.raises(InvalidJob, match="needs a picture with an audio track"):
-        clip_payload(job(audio=VideoAudio(data=b"wav", name="voice.wav")))
+        clip_payload(job(audio=sound(), audio_role=REFERENCE))
 
 
 def test_pictures_without_a_track_run_the_reference_workflow_in_their_order():
@@ -108,9 +112,33 @@ def test_pictures_without_a_track_run_the_reference_workflow_in_their_order():
 
 
 def test_pictures_with_a_track_carry_both():
-    payload = clip_payload(job(pictures=(picture(b"a"),), audio=VideoAudio(data=b"wav", name="voice.wav")))
+    payload = clip_payload(job(pictures=(picture(b"a"),), audio=sound(), audio_role=REFERENCE))
 
     assert (payload["pictures"], payload["audio"]) == ([encoded(b"a")], encoded(b"wav"))
+
+
+def test_a_drive_track_rides_on_text_and_starts_where_the_request_says():
+    payload = clip_payload(job(audio=sound(b"drive"), audio_start_seconds=1.5))
+
+    assert (payload["audio_drive"], payload["audio_drive_offset"]) == (encoded(b"drive"), 1.5)
+    assert "audio" not in payload
+    assert "pictures" not in payload
+
+
+def test_a_drive_track_keeps_a_still_as_its_keyframe():
+    payload = clip_payload(job(audio=sound(b"drive"), references=(still(0, b"a"),)))
+
+    assert payload["first"] == encoded(b"a")
+    assert payload["audio_drive_offset"] == 0.0
+    assert "pictures" not in payload
+    assert "audio" not in payload
+
+
+def test_a_drive_track_with_pictures_runs_the_reference_workflow_without_a_reference_track():
+    payload = flash(pictures=(picture(b"a"),), audio=sound(b"drive"))
+
+    assert (payload["pictures"], payload["audio_drive"]) == ([encoded(b"a")], encoded(b"drive"))
+    assert "audio" not in payload
 
 
 def test_pictures_beside_a_keyframe_are_refused_because_the_workflows_differ():

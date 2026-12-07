@@ -87,3 +87,10 @@ def test_a_non_list_picture_field_fails_closed():
 def test_an_invalid_dimension_fails_closed():
     assert estimate_peak_gib({"width": "wide", "height": 288, "num_frames": 124}) is None
     assert estimate_peak_gib({"width": 0, "height": 288, "num_frames": 124}) is None
+
+
+def test_a_drive_track_costs_what_its_clip_costs():
+    payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}]}
+
+    assert estimate_peak_gib({**payload, "audio": {"data": "wav", "role": "drive"}}) == estimate_peak_gib(payload)
+    assert estimate_peak_gib({**payload, "audio": {"data": "wav", "role": "reference"}}) == 55.0

@@ -1,5 +1,6 @@
 import pytest
 
+from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
     MAX_FRAMES,
@@ -60,6 +61,19 @@ def test_the_form_takes_nine_pictures_and_the_track_as_a_reference_beside_no_key
     mode = minimax_h3_cuda_capabilities().mode("generate")
     assert (mode.max_pictures, mode.reference_audio, mode.pictures_with_keyframes) == (9, True, False)
     assert mode.keyframes_at_ends
+
+
+@pytest.mark.parametrize("capabilities", [minimax_h3_cuda_capabilities(), flash_capabilities()])
+def test_a_track_is_a_reference_unless_it_is_sent_as_a_drive_that_may_start_part_way_in(capabilities):
+    """A track without a role keeps doing what it always did here: the first audio kind decides."""
+    mode = capabilities.mode("generate")
+    tracks = [kind for kind in mode.references if kind.kind == AUDIO]
+
+    assert [kind.role for kind in tracks] == [REFERENCE, DRIVE]
+    assert not mode.derived_references and not mode.lists_media
+    assert mode.kind(AUDIO, DRIVE).start_offset and not mode.kind(AUDIO, REFERENCE).start_offset
+    assert mode.kind(AUDIO, DRIVE).requires == ()
+    assert (mode.max_references, mode.max_pictures, mode.accepts_audio, mode.reference_audio) == (2, 9, True, True)
 
 
 def test_the_estimate_reads_both_measured_picture_runs():

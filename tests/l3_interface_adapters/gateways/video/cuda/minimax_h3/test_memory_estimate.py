@@ -97,3 +97,21 @@ def test_a_non_list_picture_field_fails_closed():
 def test_an_invalid_dimension_fails_closed():
     assert estimate_peak_gib({"width": "wide", "height": 288, "num_frames": 124}) is None
     assert estimate_peak_gib({"width": 0, "height": 288, "num_frames": 124}) is None
+
+
+def test_a_drive_track_costs_what_its_clip_costs_and_keeps_its_keyframes():
+    """A drive track fills the target audio rows, and the child keeps its keyframes as keyframes."""
+    payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
+    stills = {**payload, "references": [{"image": "a"}, {"image": "b"}]}
+    drive = {"data": "wav", "role": "drive"}
+
+    assert estimate_peak_gib({**payload, "audio": drive}) == estimate_peak_gib(payload)
+    assert estimate_peak_gib({**stills, "audio": drive}) == estimate_peak_gib(stills)
+    assert estimate_peak_gib({**stills, "audio": {"data": "wav", "role": "reference"}}) == 79.8
+
+
+def test_a_plan_flag_with_the_drive_role_costs_what_its_clip_costs():
+    payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
+
+    assert estimate_peak_gib({**payload, "has_audio": True, "audio_role": "drive"}) == estimate_peak_gib(payload)
+    assert estimate_peak_gib({**payload, "has_audio": True, "audio_role": "reference"}) == 72.8
