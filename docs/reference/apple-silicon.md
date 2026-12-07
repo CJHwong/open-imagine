@@ -46,17 +46,17 @@ Each row reads the ledger, the `footprint -j` field and `ps` RSS, in GiB:
 - Compressed and swapped dirty pages stay in the footprint at their original size. `man footprint`
   says so, and Finder above held 0.059 GiB of them. So swap never makes a footprint read low, and
   system swap from `sysctl vm.swapusage` is never added to a process figure.
-- A clean file mapping is not charged. Its pages sit in the file cache, which admission's free
-  plus inactive count already includes.
+- A clean file mapping is not charged. Its pages sit in the file cache, and macOS can reclaim them.
 - RSS misses MLX buffers that are wired for the GPU. Do not read RSS as the memory of an MLX
   process.
 - A sum over processes counts shared memory once per process. A 1 GiB shared region read 2.015
-  summed and 1.015 in `footprint`'s own total. The studio maps no shared memory on the Mac.
+  summed and 1.015 in `footprint`'s own total. The runner records both.
 - The `footprint` field agreed with the ledger on every probe, but not on every process: a
   virtual-machine helper read 0.21 against 19.58. The ledger is the figure to trust.
 - A sample can miss a peak shorter than its interval. The ledger also keeps a lifetime peak per
-  process, which nothing misses while the process lives. A per-call child takes its peak with
-  it when it exits, so read the peak while it runs.
+  process, which no spike escapes. A per-call child takes its peak with it when it exits, so read
+  the peak while it runs. A process that peaked higher in an earlier case hides a new spike, so
+  measure from a fresh studio.
 
 The [measurement runner](../../scripts/measure/README.md) records all of these.
 

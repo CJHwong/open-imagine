@@ -60,8 +60,8 @@ LONGEST_REFERENCE_SECONDS = 120.0
 # Clone and edit, refitted on 2026-12-06 at the figure admission reads: the drop in macOS
 # headroom, `vm_stat` free plus inactive pages, from the submit to the end of the case. The fit
 # without the margin stays above every clean row. The base covers a 13-word clone on a 4-second
-# reference (19.01 GiB). The 24-second calls swapped or compressed memory, so their drops (41 to
-# 48 GiB) read low, and no refit lowers their bound.
+# reference (19.01 GiB). The 24-second calls swapped or compressed memory, so their drops read
+# low. Their footprints (41 to 48 GiB) count the swapped pages, and no refit lowers their bound.
 #
 # The call slope rose from 1.45 on 2026-12-06, when a 9.63-second call measured, as the higher
 # of two fresh-studio runs at about 51 GiB free: 26.60, 31.69, 33.78 and 30.81 GiB at references
