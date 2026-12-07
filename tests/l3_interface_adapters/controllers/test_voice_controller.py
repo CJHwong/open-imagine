@@ -298,6 +298,30 @@ def test_a_base_cuda_reference_past_64_5_seconds_is_refused_and_flash_is_named()
     assert clone(65, auk_cuda_capabilities()).references[0].seconds == pytest.approx(65)
 
 
+def test_a_base_cuda_edit_with_no_seconds_on_a_reference_past_60_seconds_is_refused_before_admission():
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    def edit(seconds, reference_seconds, capabilities, **extra):
+        reference = {"wav_base64": base64.b64encode(wav(seconds=reference_seconds)).decode()}
+        body = {"mode": "edit", "text": "Slow down.", "reference": reference, "seconds": seconds, **extra}
+        return parse(body, capabilities)
+
+    base = auk_cuda_capabilities("base")
+    with pytest.raises(InvalidJob) as refused:
+        edit(0, 60.01, base)
+    assert str(refused.value) == (
+        "An edit with no seconds runs as long as its reference, and AuK edits at most 60 seconds. "
+        "Set seconds to 60 or less. AuK Flash takes references up to 120 seconds and runs much faster."
+    )
+    assert edit(60, 64.5, base).options["seconds"] == 60
+    assert edit(0, 60, base).options["seconds"] == 0
+    assert edit(0, 120, auk_cuda_capabilities()).options["seconds"] == 0
+    assert parse(
+        {"mode": "clone", "text": "Hi.", "reference": {"wav_base64": base64.b64encode(wav(seconds=64)).decode()}}, base
+    )
+
+
 def test_voice_template_locale_compiles_local_defaults_and_keeps_canonical_identity():
     job = voice_job(
         {"mode": "design", "text": "一段測試台詞。", "template": "Voice profile", "template_locale": "zh-TW"}

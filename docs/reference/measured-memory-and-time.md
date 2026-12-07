@@ -1508,8 +1508,8 @@ and each line continues past its largest measured clip.
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
-| AuK Flash CUDA bf16 | 20.31 | 62.20, clone from a 120 s reference at a 120 s call | 16.2 | 20.9 short; 16.8 + (0.0414 per reference second + 0.027 per call second) squared, 84.2 at 120 and 120 |
-| Base AuK CUDA bf16 | 20.06 | 24.53, 120 s design | 16.2 | 20.7 short; 16.8 + (0.053 per reference second + 0.0413 per call second) squared, 36.5 at a 64.5 s reference and a 24.8 s call; refused past a 64.5 s reference or a 60 s clone call |
+| AuK Flash CUDA bf16 | 20.31 | 62.20, clone from a 120 s reference at a 120 s call | 16.2 | 20.9 short; 16.8 + (0.0414 per reference second + 0.027 per call second) squared, 84.2 at 120 and 120; an edit takes the same bound at its call |
+| Base AuK CUDA bf16 | 20.06 | 24.53, 120 s design | 16.2 | 20.7 short; 16.8 + (0.053 per reference second + 0.0413 per call second) squared, 36.5 at a 64.5 s reference and a 24.8 s call; refused past a 64.5 s reference or a 60 s clone or edit call |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
 
@@ -1521,12 +1521,32 @@ reference. Each started on a fresh child:
 | 44.5 s | 24.8 s | 27.03 | 305 | 28.2 |
 | 64.5 s | 24.8 s | 35.92 | 505 | 36.5 |
 | 24.5 s | 60 s | 27.14 | 325 | 31.1 |
+| 64.5 s | 60 s | 48.05 | 796 | 51.6 |
 
 A 120-second reference at a 24.8-second call passed 74.90 GiB and had not finished after 900
 seconds. Flash made the 64.5-second clone in 34 seconds. So the Base capabilities refuse a
 reference past 64.5 seconds and a requested clone past 60 seconds, and the refusal names Flash.
-The rates were refit over these rows and the earlier ones; a 64.5-second reference with a
-60-second call is not measured, and its bound is 51.6 GiB.
+The rates were refit over the first three rows and the earlier ones. The 64.5-second reference
+with a 60-second call was measured after the refit, and it stays under the bound.
+
+An edit is one call, and until then it had no bound past 4 seconds. The same day cold edits
+measured:
+
+| Backend | Reference | Edit call | Whole-machine peak (GiB) | Run (s) | Estimate (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Flash | 24.5 s | 120 s | 31.62 | 69 | 34.9 |
+| Flash | 64.5 s | 120 s | 46.10 | 114 | 51.7 |
+| Flash | 120 s | 120 s | 78.46 | 205 | 84.2 |
+| Base | 24.5 s | 120 s | 49.22, cancelled | 601 | |
+| Base | 24.5 s | 60 s | 27.87 | 326 | 31.1 |
+
+Each Flash edit stays under the clone bound at the same reference and call, so an edit takes
+that bound. The Base edit at a 120-second call had not finished after 600 seconds, so Base caps
+an edit call at 60 seconds, as it does a clone. An edit with no seconds runs as long as its
+reference, so Base refuses one on a reference past 60 seconds and names Flash. A template such
+as Speed sets an edit's call from the reference after admission reads the request. It cannot pass
+the longest edit call, so an edit that names a template and no seconds pays the bound at that
+call: 120 seconds on Flash, 60 on Base.
 
 The H3-Image row is the first estimate for that backend, measured on 2026-12-05. A cold
 1024-square generate moved MemAvailable by 61.99 GiB, which includes the load. Warm

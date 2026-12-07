@@ -77,9 +77,6 @@ def test_the_mode_defaults_to_design_and_other_modes_are_unmeasured():
         {"mode": "design", "seconds": 0, "text": 7},
         {"mode": "clone", "seconds": 4},
         {"mode": "edit", "seconds": 4},
-        {"mode": "edit", "seconds": 4, "reference": reference(5)},
-        {"mode": "edit", "seconds": 10, "reference": reference(4)},
-        {"mode": "edit", "seconds": 0, "reference": reference(5)},
     ],
 )
 def test_a_payload_the_bound_cannot_read_fails_closed(payload):
@@ -89,3 +86,21 @@ def test_a_payload_the_bound_cannot_read_fails_closed(payload):
 def test_an_edit_is_one_call_of_the_seconds_or_the_reference():
     assert shared_memory_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(4)}, BOUND) == 20.6
     assert shared_memory_peak_gib({"mode": "edit", "seconds": 3, "reference": reference(4)}, BOUND) == 20.6
+    # 16.2 + (0.04 x 60 + 0.03 x 30) squared = 27.09, plus 0.6: the clone bound at the same lengths.
+    assert shared_memory_peak_gib({"mode": "edit", "seconds": 30, "reference": reference(60)}, BOUND) == 27.7
+    assert shared_memory_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(30)}, BOUND) is not None
+
+
+def test_a_templated_edit_with_no_seconds_pays_the_longest_edit_call():
+    # Speed sets the call after admission reads the payload, so the bound takes the longest call.
+    templated = {"mode": "edit", "seconds": 0, "reference": reference(50), "template": "Speed", "speed": "0.5"}
+    # 16.2 + (0.04 x 50 + 0.03 x 30) squared = 24.61, plus 0.6.
+    assert shared_memory_peak_gib(templated, BOUND) == 25.2
+    assert shared_memory_peak_gib({**templated, "seconds": 20}, BOUND) == 23.6  # a set length is the call
+    assert shared_memory_peak_gib({**templated, "template": ""}, BOUND) is None  # the 50 s call is past 30
+
+
+def test_an_edit_past_the_longest_clone_call_or_reference_has_no_bound():
+    assert shared_memory_peak_gib({"mode": "edit", "seconds": 31, "reference": reference(4)}, BOUND) is None
+    assert shared_memory_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(31)}, BOUND) is None
+    assert shared_memory_peak_gib({"mode": "edit", "seconds": 4, "reference": reference(61)}, BOUND) is None

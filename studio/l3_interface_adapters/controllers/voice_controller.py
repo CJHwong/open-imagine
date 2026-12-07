@@ -123,12 +123,24 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
         seconds = next(iter(references)).seconds / float(fields[template.length_by])
         specification = next(param for param in mode.params if param.id == "seconds")
         options["seconds"] = specification.parse(str(seconds))
+    _check_edit_call(mode, options, references, capabilities)
     seed = payload.get("seed")
     if seed is None or seed == "":
         seed = secrets.randbelow(2**32)
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**32:
         raise InvalidJob("seed must be a whole number between 0 and 4294967295")
     return SpeechJob(mode.id, text.strip(), seed, options, references)
+
+
+def _check_edit_call(mode, options, references, capabilities) -> None:
+    """An edit with no seconds is one call as long as its reference, so it obeys the seconds limit."""
+    limit = next((param.maximum for param in mode.params if param.id == "seconds"), None)
+    if mode.id != "edit" or options.get("seconds") or limit is None or references[0].seconds <= limit:
+        return
+    raise InvalidJob(
+        f"An edit with no seconds runs as long as its reference, and {capabilities.name} edits at most "
+        f"{limit:g} seconds. Set seconds to {limit:g} or less. {capabilities.reference_limit_note}".strip()
+    )
 
 
 def _template_fields(payload, mode):
