@@ -1072,7 +1072,11 @@ both stages. Other shipped Edit adapters accept no image references.
 Describe the finished shot in one or two sentences; avoid describing the clay/blockout source.
 Use 24 fps, supported dimensions divisible by 64 and 8k+1 frames. The official known-good size
 is 1920×1088. Install the Layout-To-Render adapter and the LTX-2.5 pack's v1_0 spatial upscaler;
-missing upscaler files fail clearly. Source audio is not preserved.
+missing upscaler files fail clearly.
+On the Mac, the result carries the source clip's first audio track, padded with silence or cut to
+the result's length, and a source with no audio track gives a result with no audio track. The Mac reads the source's first frames at the source's own
+rate, so a source that is not at 24 fps drifts against its track. On CUDA the result carries a
+newly generated track, and the source's audio is not preserved.
 The rendered docs contain a complete example with explicit base64 placeholders.
 [Official guide](https://docs.ltx.io/open-source-model/vfx-post-production/layout-to-render) ·
 [Model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render).

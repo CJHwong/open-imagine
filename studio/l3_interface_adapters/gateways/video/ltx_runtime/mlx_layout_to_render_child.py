@@ -1,7 +1,8 @@
 """Adapt the pinned MLX IC-LoRA pipeline to the Layout to Render recipe.
 
 Keep the look image at virtual time -1, use ancestral sampling in both stages,
-and require the LTX-2.5 upscaler weights rather than the port's random fallback.
+require the LTX-2.5 upscaler weights rather than the port's random fallback, and
+write no audio track: the runner copies the source clip's own track onto the result.
 """
 
 import argparse
@@ -33,6 +34,9 @@ def configure(engine, frame_args, blocks, samplers, steps, seed):
         )
 
     engine.denoise_loop = ancestral
+    # The CLI sets this for `generate --no-audio` only. The audio latents are still denoised with
+    # the video, so the frames do not change; only the audio decode and the mux are skipped.
+    engine.ICLoraPipeline.generate_audio = False
     original_load = engine.ICLoraPipeline.load
 
     def load(self):
