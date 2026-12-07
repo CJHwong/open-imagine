@@ -2698,7 +2698,7 @@ def test_admission_lets_a_declared_source_mode_through_with_no_seconds():
     assert video.plans[-1].unpriced == ("Source clip",)
 
 
-def source_api(now):
+def source_api(now, reviewed=False):
     from studio.l2_use_cases.complete_operation_use_case import CompleteOperationUseCase
     from studio.l2_use_cases.prepare_batch_use_case import PrepareBatchUseCase
     from studio.l3_interface_adapters.api.json_api import JsonApi
@@ -2707,7 +2707,7 @@ def source_api(now):
     operations = InMemoryOperationGateway(clock=lambda: now[0])
     return JsonApi(
         FakeController(),
-        FakeVideoWithMedia(),
+        FakeVideoWithMedia(reviewed=reviewed),
         operations=operations,
         completion=CompleteOperationUseCase(operations),
         batches=PrepareBatchUseCase(),
@@ -2852,3 +2852,25 @@ def test_a_video_batch_item_records_no_source_bytes(monkeypatch):
     assert video.payloads[-1]["source"] == source
     assert "source" not in manifest["items"][0]["settings"]
     assert "c291cmNlIGJ5dGVz" not in str(manifest)
+
+
+def test_a_run_from_a_private_source_is_private_under_the_same_key():
+    """Only the owner's key reads a private source, and a run that carries a key is that
+    key's private run, so the clip never reaches a public result or the shared state."""
+    import json
+
+    from studio.l1_entities.errors import OperationMissing
+
+    api = source_api([1000.0], reviewed=True)
+    clip = finished_clip(api, owner=OWNER)
+    run = {"kind": "video", "mode": "video_to_audio", "prompt": "rain", "source": {"result_id": clip}}
+
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources(run)
+    payload = api.resolve_sources(run, OWNER)
+    operation = api.reserve(payload, owner=OWNER)
+
+    assert operation["private"] is True and operation["settings"] == {} and operation["prompt"] == ""
+    assert operation["id"] not in [one["id"] for one in api.state()["operations"]]
+    assert operation["id"] in [one["id"] for one in api.state(OWNER)["operations"]]
+    assert "bXA0" not in json.dumps(api.state()) and "bXA0" not in json.dumps(api.state(OWNER))
