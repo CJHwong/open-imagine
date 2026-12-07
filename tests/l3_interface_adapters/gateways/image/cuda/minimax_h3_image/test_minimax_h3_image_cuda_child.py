@@ -29,14 +29,43 @@ def encoder_parts():
     return {"model": SimpleNamespace(language_model=SimpleNamespace(layers=list(range(64)))), "lm_head": "head"}
 
 
+class FakeTransformer:
+    """A module with forward hooks, as torch calls them: after each forward, in order."""
+
+    def __init__(self, to):
+        self.to = to
+        self.hooks = {}
+
+    def parameters(self):
+        return []
+
+    def buffers(self):
+        return []
+
+    def register_forward_hook(self, hook):
+        key = object()
+        self.hooks[key] = hook
+        return SimpleNamespace(remove=lambda: self.hooks.pop(key))
+
+    def __call__(self, **inputs):
+        for hook in list(self.hooks.values()):
+            hook(self, (), "velocity")
+        return "velocity"
+
+
 class FakePipe:
-    def __init__(self):
+    """Like diffusers' ModularPipeline: its call takes no step callback, and its denoise loop
+    runs the transformer once per step of the schedule."""
+
+    def __init__(self, schedule=6, fail_at=None):
         self.dtype = None
         self.device_map = None
         self.loads = []
         self.calls = []
         self.moved = []
-        self.transformer = SimpleNamespace(parameters=lambda: [], buffers=lambda: [], to=self.moved.append)
+        self.schedule = schedule
+        self.fail_at = fail_at
+        self.transformer = FakeTransformer(self.moved.append)
         self.text_encoder = SimpleNamespace(
             parameters=lambda: [], buffers=lambda: [], to=lambda device: None, **encoder_parts()
         )
@@ -48,9 +77,7 @@ class FakePipe:
             "vae": self.vae,
         }
 
-    def __call__(
-        self, prompt, height, width, generator, output, min_generation_area, callback_on_step_end=None, image=None
-    ):
+    def __call__(self, prompt, height, width, generator, output, min_generation_area, image=None):
         self.calls.append(
             {
                 "prompt": prompt,
@@ -61,38 +88,10 @@ class FakePipe:
                 "min_generation_area": min_generation_area,
             }
         )
-        if callback_on_step_end is not None:
-            callback_on_step_end(self, 0, None, {})
-        return [FakeImage()]
-
-    def load_components(self, names=None, dtype=None, device_map=None):
-        self.loads.append({"names": names, "dtype": dtype, "device_map": device_map})
-        self.dtype = dtype
-        self.device_map = device_map
-
-
-class NoCallbackPipe:
-    """A pipeline whose call takes no step hook."""
-
-    def __init__(self):
-        self.dtype = None
-        self.device_map = None
-        self.loads = []
-        self.calls = []
-        self.transformer = SimpleNamespace(parameters=lambda: [], buffers=lambda: [], to=lambda device: None)
-        self.text_encoder = SimpleNamespace(
-            parameters=lambda: [], buffers=lambda: [], to=lambda device: None, **encoder_parts()
-        )
-        self.text_encoder_layer = 50
-        self.vae = SimpleNamespace(parameters=lambda: [], buffers=lambda: [])
-        self.components = {
-            "transformer": self.transformer,
-            "text_encoder": self.text_encoder,
-            "vae": self.vae,
-        }
-
-    def __call__(self, prompt, height, width, generator, output, min_generation_area):
-        self.calls.append({"prompt": prompt, "height": height, "width": width, "output": output})
+        for index in range(self.schedule):
+            if index == self.fail_at:
+                raise RuntimeError("the denoise loop failed")
+            self.transformer(pdd_step_index=index)
         return [FakeImage()]
 
     def load_components(self, names=None, dtype=None, device_map=None):
@@ -167,12 +166,6 @@ def fake_torchao(monkeypatch, record, name="NVFP4DynamicActivationNVFP4WeightCon
     monkeypatch.setitem(sys.modules, "torchao.quantization", quantize)
     monkeypatch.setitem(sys.modules, "torchao.prototype", types.ModuleType("torchao.prototype"))
     monkeypatch.setitem(sys.modules, "torchao.prototype.mx_formats", config)
-
-
-def test_supports_reads_the_pipeline_signature():
-    assert child.supports(FakePipe(), "callback_on_step_end") is True
-    assert child.supports(NoCallbackPipe(), "callback_on_step_end") is False
-    assert child.supports(FakePipe(), "nothing") is False
 
 
 class MappingOnly:
@@ -385,8 +378,36 @@ def test_a_run_reports_steps_and_returns_png_bytes(monkeypatch, capsys):
     reply = child.run(FakePipe(), {"prompt": "a fox", "height": 512, "width": 768, "steps": 6, "seed": 9})
 
     assert reply["png_base64"] == "cG5nLWJ5dGVz"
-    assert (reply["width"], reply["height"], reply["steps"]) == (8, 6, 1)
-    assert "step 1/6" in capsys.readouterr().err
+    assert (reply["width"], reply["height"], reply["steps"]) == (8, 6, 6)
+    said = [line for line in capsys.readouterr().err.splitlines() if line.startswith("step ")]
+    assert said == [f"step {index}/6" for index in range(1, 7)]
+
+
+def test_each_run_counts_its_own_steps_after_a_run_that_failed(monkeypatch, capsys):
+    fake_torch(monkeypatch)
+    pipe = FakePipe(fail_at=3)
+    job = {"prompt": "a fox", "height": 512, "width": 512, "steps": 6, "seed": 9}
+    with pytest.raises(RuntimeError):
+        child.run(pipe, job)
+    assert pipe.transformer.hooks == {}
+    capsys.readouterr()
+    pipe.fail_at = None
+
+    reply = child.run(pipe, job)
+
+    said = [line for line in capsys.readouterr().err.splitlines() if line.startswith("step ")]
+    assert said == [f"step {index}/6" for index in range(1, 7)]
+    assert reply["steps"] == 6
+    assert pipe.transformer.hooks == {}
+
+
+def test_a_step_count_the_job_did_not_expect_is_reported_as_it_ran(monkeypatch, capsys):
+    fake_torch(monkeypatch)
+
+    reply = child.run(FakePipe(schedule=7), {"prompt": "a fox", "height": 512, "width": 512, "steps": 6, "seed": 9})
+
+    assert "step 7/6" in capsys.readouterr().err
+    assert reply["steps"] == 7
 
 
 def test_main_refuses_a_host_without_cuda(monkeypatch, capsys):
@@ -400,7 +421,7 @@ def test_main_refuses_a_host_without_cuda(monkeypatch, capsys):
 def test_main_answers_each_line_and_survives_a_failed_job(monkeypatch, capsys):
     monkeypatch.setattr(child, "versions", lambda: dict(RUNTIME_VERSIONS))
     fake_torch(monkeypatch)
-    fake_diffusers(monkeypatch, NoCallbackPipe())
+    fake_diffusers(monkeypatch, FakePipe())
     monkeypatch.setattr(sys, "argv", ["child", "--quantize", "bf16"])
     monkeypatch.setattr(
         sys,
@@ -426,7 +447,7 @@ def test_main_answers_each_line_and_survives_a_failed_job(monkeypatch, capsys):
 def test_main_frees_the_device_cache_after_each_answer_and_each_failure(monkeypatch):
     monkeypatch.setattr(child, "versions", lambda: dict(RUNTIME_VERSIONS))
     fake_torch(monkeypatch)
-    fake_diffusers(monkeypatch, NoCallbackPipe())
+    fake_diffusers(monkeypatch, FakePipe())
     events = []
     monkeypatch.setattr(child, "answer", lambda document: events.append("error" if "error" in document else "image"))
     sys.modules["torch"].cuda.empty_cache.side_effect = lambda: events.append("free cache")
@@ -438,16 +459,6 @@ def test_main_frees_the_device_cache_after_each_answer_and_each_failure(monkeypa
     assert child.main() == 0
 
     assert events[events.index("ready") + 1 :] == ["image", "free cache", "error", "free cache"]
-
-
-class ExplodingCall:
-    @property
-    def __call__(self):
-        raise TypeError("no signature here")
-
-
-def test_supports_answers_no_when_the_call_cannot_be_inspected():
-    assert child.supports(ExplodingCall(), "callback_on_step_end") is False
 
 
 def test_the_script_enters_through_its_main_guard(monkeypatch):

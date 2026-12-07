@@ -109,15 +109,6 @@ def component(pipe, name: str):
     return found
 
 
-def supports(pipeline, keyword: str) -> bool:
-    import inspect
-
-    try:
-        return keyword in inspect.signature(pipeline.__call__).parameters
-    except (TypeError, ValueError):
-        return False
-
-
 def move_by_way_of_memory(module, device: str) -> None:
     """Send each weight through ordinary memory before it lands on the device.
 
@@ -782,14 +773,12 @@ def reference_image(encoded: str):
 def run(pipe, job: dict) -> dict:
     import torch
 
-    steps = int(job["steps"])
-    total = steps
+    total = int(job["steps"])
     seen = {"count": 0}
 
-    def on_step(_pipe, index, _timestep, callback_kwargs):
-        seen["count"] = index + 1
+    def on_step(_module, _arguments, _output):
+        seen["count"] += 1
         say(f"step {seen['count']}/{total}")
-        return callback_kwargs
 
     arguments = {
         "prompt": job["prompt"],
@@ -803,9 +792,14 @@ def run(pipe, job: dict) -> dict:
         # The pipeline's own condition input: with `image` set, the resize, text-encoder
         # and vae blocks switch to their image-conditioned paths.
         arguments["image"] = [reference_image(encoded) for encoded in job["references"]]
-    if supports(pipe, "callback_on_step_end"):
-        arguments["callback_on_step_end"] = on_step
-    output = pipe(**arguments)
+    # A modular pipeline takes no step callback, and the transformer runs once per step. A
+    # forward hook leaves `forward` and its signature alone, and the denoise block picks the
+    # transformer's inputs by that signature.
+    hook = component(pipe, "transformer").register_forward_hook(on_step)
+    try:
+        output = pipe(**arguments)
+    finally:
+        hook.remove()
     image = output[0] if isinstance(output, list) else output.images[0]
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
@@ -813,7 +807,7 @@ def run(pipe, job: dict) -> dict:
         "png_base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
         "width": image.width,
         "height": image.height,
-        "steps": seen["count"] or total,
+        "steps": seen["count"],
     }
 
 
