@@ -801,8 +801,44 @@ The fit keeps the shape terms of the shared fit, and a least-squares fit over th
 
 - One intercept, no separate cold load: the runner starts a pipeline per clip, so a second run in the same studio was no faster.
 - The old tree 78be854e ran the 768x768x97 request in 109.9 s the same day, against 105.4 s here, one run each. The speedup from the 2026-11-12 sweep is not in this repo's code; it lies in the environment: the pack on disk, macOS or the machine load.
-- The drop stays at 20 to 23 GiB from 384x384x25 to 1920x1088x49, while the Mac generate charge is 25 to 54 GiB. The drop is elastic, and the charge was not refit. The charge applies only with the prompt pass on: a generate with it off, as in these rows, or with an audio track, a LoRA or Fast mode has no figure and runs unchecked (`gateways/video/mlx/ltx_2_5/memory_estimate.py`).
+- The drop stays at 20 to 23 GiB from 384x384x25 to 1920x1088x49, while the Mac generate charge is 25 to 54 GiB. The drop is elastic, and the charge was not refit. These rows had no figure then. They now set the charge without the prompt pass: see the next section.
 - Only the LTX-2.5 MLX backend takes this fit. No Edit was run, so an Edit keeps its old floor and setup of 72 s. LTX-2.3, the checkpoint packs and CUDA keep their figures. A LoRA and Fast mode were not measured again.
+
+### LTX-2.5 Generate without the prompt pass, and its variants, on the Mac, 2026-12-07
+
+Office M5 Pro, 64 GiB, the q8 pack, main 964e6630 (enhance-off rows: 7c7ecfff), the memory check off, each case from released models, seed 11. The figure is the peak of the studio process tree's `phys_footprint`, sampled once a second. The tree held under 0.1 GiB before each case. Unlike the drop, the footprint does not follow free memory, so a charge can be fit from it. The variant rows ran with the prompt pass on.
+
+| Request | Peak (GiB) | Free at submit (GiB) | Drop (GiB) | Time (s) |
+| --- | --- | --- | --- | --- |
+| 384x384x25, prompt pass off | 22.00 | 44.39 | 22.26 | 17.5 |
+| 768x448x49, prompt pass off | 22.65 | 44.70 | 22.86 | 38.1 |
+| 768x768x49, prompt pass off | 23.66 | 44.70 | 22.70 | 58.9 |
+| 768x768x121, prompt pass off | 24.15 | 44.35 | 22.12 | 132.3 |
+| 1280x704x97, prompt pass off | 25.81 | 42.92 | 20.26 | 184.0 |
+| 1920x1088x49, prompt pass off | 26.76 | 44.06 | 21.42 | 244.4 |
+| 384x384x25, Fast | 22.11 | 41.18 | 24.17 | 29.4 |
+| 1280x704x97, Fast | 24.75 | 38.11 | 20.00 | 152.0 |
+| 384x384x25, LoRA 1.71 GB | 23.97 | 44.87 | 28.96 | 30.3 |
+| 1280x704x97, LoRA 1.71 GB | 27.72 | 39.22 | 21.86 | 199.5 |
+| 384x384x25, 4.5 s track | 27.47 | 40.12 | 24.51 | 126.9 |
+| 768x448x49, 4.5 s track | 28.64 | 40.70 | 23.15 | 275.2 |
+| 1024x576x97, 4.5 s track | 33.52 | 41.26 | 28.71 | 686.8 |
+
+The charges (`gateways/video/mlx/ltx_2_5/memory_estimate.py`). Each new line adds a 1.5 GiB margin; the older line with the prompt pass on has none:
+
+- Prompt pass off: 22.1 GiB plus 0.46 GiB per thousand tokens above 384x384x25, the upper hull of the six rows. A clip above 1920x1088x49 was not run this way, so it takes the charge with the prompt pass on.
+- Prompt pass on: the older line, 25 to 54 GiB, unchanged. Fast and the LoRA ran with the pass on and peaked at most 1.87 GiB above the prompt-pass-off line, so the pass does not raise the peak by itself, and this line stays the higher one.
+- Fast mode adds 0.1 GiB to either line. Neither Fast nor the LoRA ran with the pass off.
+- A LoRA adds 2.0 GiB to either line. The rows used the largest LTX-2.5 file on hand, `ltx-2.5-22b-ic-lora-restore-1.0.safetensors` (1.71 GB), as a LoRA table. The 2.0 GiB holds for a LoRA file up to that size; a larger file is charged the same and was not measured.
+- An audio track grows with the clip, so it has a line of its own: 27.5 GiB plus 0.88 per thousand tokens, up to 1024x576x97. Fast and a LoRA add their shares to it; no run had a track and a LoRA together, and the page refuses that pair today. A larger clip with a track, or a track with keyframes, has no figure and runs unchecked.
+- Keyframes keep their charge only with the prompt pass on and no Fast, LoRA or track, as measured. With any of those they have no figure and run unchecked, as before.
+
+At 40 GiB free, with the 8 GiB reserve, a charge above 32 GiB is refused. These requests ran unchecked before and are refused now (a portrait size behaves as its landscape twin):
+
+- Prompt pass off, with or without Fast or a LoRA: 1920x1088x97.
+- Prompt pass on with a LoRA: every size the plain request already refuses, and also 768x448x121, 768x512x121, 1152x768x49 and 1280x704x49.
+- Prompt pass on with Fast: the sizes the plain request already refuses.
+- A track: 512x512x121, 768x448x97 and 121, 768x512x97 and 121, 768x768x49 and 97, 960x640x49, 1024x576x49 and 97, 1152x768x49 and 1280x704x49.
 
 ### Qwen Turbo warm admission, 2026-12-06
 
