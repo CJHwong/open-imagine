@@ -42,14 +42,17 @@ in a scratch directory.
    sums the per-process field of `footprint -j`, read about once a second; it is the figure of
    the older rows. `footprint_dedup_peak_gib` is the tool's own total, which counts shared memory
    once. `footprint_swapped_max_gib` is the part of the tree's dirty memory that was compressed or
-   swapped; it is already inside the footprint, so never add it. `footprint_ledger_peak_gib` sums
+   swapped, a shared object once per process; it is already inside `footprint_peak_gib`, so never
+   add it. `footprint_ledger_peak_gib` sums
    the kernel ledger every sample. `footprint_lifetime_peak_gib` adds the kernel peaks of the
    processes alive at the same read and takes the largest sum, so it keeps a child's peak after
    the child exits and a spike between two samples, and it does not add stage children that ran
    one after another. Processes alive together need not peak together, so it bounds the peak from
    above. A process alive before the case counts its kernel peak only if it rose during the case;
-   otherwise its largest sample counts, so measure from a fresh studio. A rise in the last 0.2 s of
-   a child's life, or a child that lived less than that, is lost. The studio's MLX peak
+   otherwise its largest sample counts, so measure from a fresh studio. A sample period is 0.2 s plus
+   the time one sample takes, which includes `footprint -j` every fifth time. A rise in the last
+   sample period of a child's life, a child that lived less than one, and two processes alive
+   together only between two reads are lost. The studio's MLX peak
    is a high-water mark over its life, so `mlx_peak_max_bytes` is null unless the peak rose
    during the case. Null means the case did not raise it, which includes a case whose work ran
    in a child, or that the start figure could not be read.

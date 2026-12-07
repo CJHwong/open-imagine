@@ -359,8 +359,9 @@ def footprint_reading(pids: list[int]) -> dict | None:
     `sum` adds each process's own figure, so memory two processes share counts twice.
     `dedup` is the tool's own total, which counts it once. `swapped` is the part of the
     dirty memory that sits compressed or in swap, from each process and from the shared
-    objects the tool lists apart: it is inside both figures, charged at its original size,
-    and is never to be added to them. A document of another shape reads as nothing, because
+    objects the tool lists apart, once per process that maps them: it is inside `sum`,
+    charged at its original size, and is never to be added to it. With shared memory it can
+    exceed what `dedup` holds. A document of another shape reads as nothing, because
     the sampler runs outside a case's error handling.
     """
     if platform.system() != "Darwin" or not pids:
@@ -628,8 +629,9 @@ class MemorySampler(threading.Thread):
     def _lifetime_peak_gib(self) -> float | None:
         """The largest sum of own peaks over processes seen alive at the same read. Processes that
         ran one after another are not added. Processes alive together need not peak together, so
-        this bounds the tree's peak from above, and the sampled sum bounds it from below. A rise in
-        the last interval of a process's life, or a process that lived under one interval, is lost."""
+        this bounds the tree's peak from above, and the sampled sum bounds it from below. Three
+        cases are lost: a rise in the last sample period of a process's life, a process that lived
+        less than one sample period, and two processes alive together only between two reads."""
         if not self._ledger_seen:
             return None
         peaks = {key: self._own_peak(key) for key in self._ledger_seen}

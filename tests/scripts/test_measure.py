@@ -1306,7 +1306,8 @@ def test_a_footprint_reading_is_none_off_macos_or_without_a_document(monkeypatch
 @pytest.mark.skipif(sys.platform != "darwin", reason="the footprint ledger is macOS only")
 def test_the_ledger_reads_the_footprint_and_its_peak_not_the_resident_size(tmp_path):
     """The real call. A clean read-only mapping raises the resident size, not the footprint. A
-    freed block lowers the footprint, and the lifetime peak keeps it."""
+    freed block lowers the footprint, and the lifetime peak keeps it, even after a reset of the
+    interval peak, which any process may make and something on a Mac already does."""
     import mmap
 
     pid = run_matrix.os.getpid()
@@ -1314,6 +1315,7 @@ def test_the_ledger_reads_the_footprint_and_its_peak_not_the_resident_size(tmp_p
     def reading():
         ((key, (current, lifetime)),) = run_matrix.ledger_footprints([pid]).items()
         assert key[0] == pid and key[1] <= run_matrix.mach_now()
+        assert lifetime != key[1]
         return current, lifetime
 
     file = tmp_path / "clean.bin"
@@ -1334,9 +1336,13 @@ def test_the_ledger_reads_the_footprint_and_its_peak_not_the_resident_size(tmp_p
     block.close()
     freed, freed_peak = reading()
 
+    ctypes.CDLL("/usr/lib/libSystem.B.dylib").proc_reset_footprint_interval(pid)
+    _, reset_peak = reading()
+
     assert held - unheld > 200 * 1024 * 1024
     assert held - freed > 200 * 1024 * 1024
-    assert freed_peak >= held_peak >= held
+    assert held_peak >= held
+    assert freed_peak == held_peak == reset_peak
     assert run_matrix.ledger_footprints([2**22 + 12345]) == {}
 
 

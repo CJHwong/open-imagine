@@ -137,7 +137,7 @@ def test_a_mac_chunk_with_a_long_reference_is_no_longer_charged_the_reference_on
         (23.3, 104.5, 47, 51.0),
     ),
 )
-def test_a_long_call_keeps_its_bound_above_the_rows_that_read_low(call_seconds, reference_seconds, measured, before):
+def test_a_long_call_keeps_its_bound_above_the_rows_that_swapped(call_seconds, reference_seconds, measured, before):
     estimate = estimate_peak_gib(
         {"mode": "clone", "text": SHORT, "seconds": call_seconds, "reference": reference(reference_seconds)}
     )
