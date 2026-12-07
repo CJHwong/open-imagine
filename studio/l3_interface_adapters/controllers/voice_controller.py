@@ -3,6 +3,7 @@
 import base64
 import binascii
 import io
+import math
 import secrets
 from collections.abc import Mapping
 from dataclasses import asdict
@@ -138,7 +139,7 @@ def _template_seconds(template, fields, reference_seconds, mode, capabilities):
     limit = specification.maximum
     if limit is not None and seconds > limit:
         raise InvalidJob(
-            f"At {factor}x the {template.name} template makes this {mode.id} {round(seconds, 1):g} seconds long, and "
+            f"At {factor}x the {template.name} template makes this {mode.id} {math.ceil(seconds * 10) / 10:g} seconds long, and "
             f"{capabilities.name} {mode.id}s at most {limit:g} seconds. Choose a faster speed or a shorter "
             f"reference. {specification.limit_note}".strip()
         )

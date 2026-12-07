@@ -348,6 +348,25 @@ def test_a_base_cuda_call_past_60_seconds_names_the_limit_and_flash(mode):
     assert call(61, auk_cuda_capabilities()).options["seconds"] == 61
 
 
+def test_the_page_translations_of_the_base_cuda_notes_match_the_model_s_own_words():
+    import json
+    from pathlib import Path
+
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    base = auk_cuda_capabilities("base")
+    english = json.loads((Path(__file__).parents[3] / "studio/l4_frameworks_and_drivers/web/i18n/en.json").read_text())
+    seconds = next(param for param in base.mode("clone").params if param.id == "seconds")
+    assert english["label.limit.auk_base.seconds"] == seconds.limit_note
+    assert english["label.limit.auk_base.reference"] == base.reference_limit_note
+
+
+def test_mlx_auk_keeps_its_plain_range_message():
+    with pytest.raises(InvalidJob) as refused:
+        auk_capabilities("base").mode("clone").parse_options({"seconds": "121"})
+    assert str(refused.value) == "seconds must be between 0 and 120"
+
+
 def test_a_base_cuda_design_keeps_its_120_second_limit_and_no_flash_note():
     from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
     from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
@@ -390,6 +409,8 @@ def test_a_template_that_derives_a_base_cuda_call_past_60_seconds_says_so_and_na
         "At 0.5x the Speed template makes this edit 62 seconds long, and AuK edits at most 60 seconds. "
         f"Choose a faster speed or a shorter reference. {BASE_CALL_NOTE}"
     )
+    with pytest.raises(InvalidJob, match=r"makes this edit 60\.1 seconds long"):
+        slowed(30.02, base)
     assert slowed(31, auk_cuda_capabilities()).options["seconds"] == 62
     with pytest.raises(InvalidJob) as refused:
         slowed(61, auk_cuda_capabilities())
