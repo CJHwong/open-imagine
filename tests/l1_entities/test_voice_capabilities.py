@@ -56,6 +56,22 @@ def test_a_one_sided_range_is_checked_on_its_one_side():
         FLOOR.parse("0.1")
 
 
+def test_a_limit_note_follows_only_a_value_past_the_maximum():
+    capped = ParamSpec(id="seconds", kind="number", default=0, minimum=0, maximum=60, limit_note="Try the other one.")
+    one_sided = ParamSpec(id="gain", kind="number", default=1, maximum=4, limit_note="Try the other one.")
+
+    assert capped.parse("60") == 60
+    with pytest.raises(InvalidJob) as past:
+        capped.parse("60.5")
+    assert str(past.value) == "seconds must be between 0 and 60. Try the other one."
+    with pytest.raises(InvalidJob) as below:
+        capped.parse("-1")
+    assert str(below.value) == "seconds must be between 0 and 60"
+    with pytest.raises(InvalidJob) as one_side:
+        one_sided.parse("5")
+    assert str(one_side.value) == "gain must be at most 4. Try the other one."
+
+
 def test_reference_count_follows_the_mode():
     CLONE.check_references(1)
     DESIGN.check_references(0)

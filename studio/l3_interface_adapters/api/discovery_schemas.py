@@ -466,6 +466,10 @@ def discovery_schemas() -> dict[str, Any]:
                 "step": {"type": ["number", "null"]},
                 "hint": string,
                 "required": boolean,
+                "limit_note": {
+                    "type": "string",
+                    "description": "Said after the range when a value passes the maximum: where a larger one fits. Empty when there is nothing to add.",
+                },
                 "choices": {
                     "type": "array",
                     "items": {"type": "object", "properties": {"value": string, "label": string}},

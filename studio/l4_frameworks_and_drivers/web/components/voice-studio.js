@@ -225,7 +225,14 @@ class VoiceStudio extends LitElement {
   }
   get referenceLimitReason() {
     const limit = this.capabilities.max_seconds || 120;
-    return this.needsReference && this.reference?.duration > limit ? t('voice.reason.referenceTooLong', {seconds: limit}) : '';
+    if (!this.needsReference || !(this.reference?.duration > limit)) return '';
+    return this.withLimitNote('voice.reason', t('voice.reason.referenceTooLong', {seconds: limit}), 'reference', this.capabilities.reference_limit_note);
+  }
+  // A model may say where a longer input fits, such as a faster model of the same family. The
+  // table speaks first by model and limit, and the model's own words stay the fallback.
+  withLimitNote(kind, message, limit, note) {
+    if (!note) return message;
+    return t(kind + '.withNote', {message, note: label('limit', this.capabilities.backend_id + '.' + limit, note)});
   }
   get referenceClipSeconds() {
     return this.capabilities.backend_id === 'drama_3' ? this.capabilities.max_seconds || 15 : Infinity;
@@ -249,9 +256,10 @@ class VoiceStudio extends LitElement {
       const value = this.engineOptions[param.id] ?? param.default;
       if (!Number.isFinite(value) || (param.minimum != null && value < param.minimum)
           || (param.maximum != null && value > param.maximum) || (param.integer && !Number.isInteger(value))) {
-        return t('voice.reason.paramRange', {
+        const range = t('voice.reason.paramRange', {
           label: this.paramLabel(param), minimum: param.minimum, maximum: param.maximum,
         });
+        return param.maximum != null && value > param.maximum ? this.withLimitNote('voice.reason', range, param.id, param.limit_note) : range;
       }
     }
     if (!this.templateComplete) return t('voice.reason.fillTemplate');
@@ -477,7 +485,9 @@ class VoiceStudio extends LitElement {
         normalized = await normalizeReference(file, this.capabilities.reference_sample_rate || 24000, this.referenceClipSeconds);
         if (version !== this.referenceVersion || this.locked) return;
       } while (backend !== this.capabilities.backend_id);
-      if (normalized.duration > (this.capabilities.max_seconds || 120)) throw new Error(t('voice.error.referenceTooLong', {seconds: this.capabilities.max_seconds || 120}));
+      if (normalized.duration > (this.capabilities.max_seconds || 120)) {
+        throw new Error(this.withLimitNote('voice.error', t('voice.error.referenceTooLong', {seconds: this.capabilities.max_seconds || 120}), 'reference', this.capabilities.reference_limit_note));
+      }
       if (normalized.blob.size > (this.capabilities.max_reference_megabytes || 32) * 1024 * 1024) throw new Error(t('voice.error.referenceNormalizedTooLarge'));
       this.releaseReferenceAudio();
       this.reference = {...normalized, name: name || file.name || 'recording.wav', transcript: normalized.trimmed ? '' : transcript};

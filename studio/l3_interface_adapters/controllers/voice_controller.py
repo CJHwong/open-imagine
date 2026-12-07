@@ -120,9 +120,7 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
         limit = f"The {capabilities.name} reference must be {capabilities.max_reference_seconds:g} seconds or shorter."
         raise InvalidJob(f"{limit} {capabilities.reference_limit_note}".strip())
     if template is not None and template.length_by and options.get("seconds", 0) == 0:
-        seconds = next(iter(references)).seconds / float(fields[template.length_by])
-        specification = next(param for param in mode.params if param.id == "seconds")
-        options["seconds"] = specification.parse(str(seconds))
+        options["seconds"] = _template_seconds(template, fields, next(iter(references)).seconds, mode, capabilities)
     _check_edit_call(mode, options, references, capabilities)
     seed = payload.get("seed")
     if seed is None or seed == "":
@@ -132,14 +130,32 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     return SpeechJob(mode.id, text.strip(), seed, options, references)
 
 
+def _template_seconds(template, fields, reference_seconds, mode, capabilities):
+    """The call length a template derives from the reference, refused with its cause past the limit."""
+    specification = next(param for param in mode.params if param.id == "seconds")
+    factor = fields[template.length_by]
+    seconds = reference_seconds / float(factor)
+    limit = specification.maximum
+    if limit is not None and seconds > limit:
+        raise InvalidJob(
+            f"At {factor}x the {template.name} template makes this {mode.id} {round(seconds, 1):g} seconds long, and "
+            f"{capabilities.name} {mode.id}s at most {limit:g} seconds. Choose a faster speed or a shorter "
+            f"reference. {specification.limit_note}".strip()
+        )
+    return specification.parse(str(seconds))
+
+
 def _check_edit_call(mode, options, references, capabilities) -> None:
     """An edit with no seconds is one call as long as its reference, so it obeys the seconds limit."""
-    limit = next((param.maximum for param in mode.params if param.id == "seconds"), None)
-    if mode.id != "edit" or options.get("seconds") or limit is None or references[0].seconds <= limit:
+    specification = next((param for param in mode.params if param.id == "seconds"), None)
+    if mode.id != "edit" or options.get("seconds") or specification is None or specification.maximum is None:
+        return
+    limit = specification.maximum
+    if references[0].seconds <= limit:
         return
     raise InvalidJob(
         f"An edit with no seconds runs as long as its reference, and {capabilities.name} edits at most "
-        f"{limit:g} seconds. Set seconds to {limit:g} or less. {capabilities.reference_limit_note}".strip()
+        f"{limit:g} seconds. Set seconds to {limit:g} or less. {specification.limit_note}".strip()
     )
 
 

@@ -312,13 +312,90 @@ def test_a_base_cuda_edit_with_no_seconds_on_a_reference_past_60_seconds_is_refu
         edit(0, 60.01, base)
     assert str(refused.value) == (
         "An edit with no seconds runs as long as its reference, and AuK edits at most 60 seconds. "
-        "Set seconds to 60 or less. AuK Flash takes references up to 120 seconds and runs much faster."
+        f"Set seconds to 60 or less. {BASE_CALL_NOTE}"
     )
     assert edit(60, 64.5, base).options["seconds"] == 60
     assert edit(0, 60, base).options["seconds"] == 0
     assert edit(0, 120, auk_cuda_capabilities()).options["seconds"] == 0
     assert parse(
         {"mode": "clone", "text": "Hi.", "reference": {"wav_base64": base64.b64encode(wav(seconds=64)).decode()}}, base
+    )
+
+
+BASE_CALL_NOTE = (
+    "AuK on CUDA runs a clone or edit call of at most 60 seconds. "
+    "AuK Flash takes calls up to 120 seconds and runs much faster."
+)
+
+
+@pytest.mark.parametrize("mode", ["clone", "edit"])
+def test_a_base_cuda_call_past_60_seconds_names_the_limit_and_flash(mode):
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    def call(seconds, capabilities):
+        reference = {"wav_base64": base64.b64encode(wav(seconds=4)).decode()}
+        return parse({"mode": mode, "text": "New words.", "reference": reference, "seconds": seconds}, capabilities)
+
+    base = auk_cuda_capabilities("base")
+    assert call(60, base).options["seconds"] == 60
+    with pytest.raises(InvalidJob) as refused:
+        call(60.5, base)
+    assert str(refused.value) == f"seconds must be between 0 and 60. {BASE_CALL_NOTE}"
+    with pytest.raises(InvalidJob) as refused:
+        call(61, base)
+    assert str(refused.value) == f"seconds must be between 0 and 60. {BASE_CALL_NOTE}"
+    assert call(61, auk_cuda_capabilities()).options["seconds"] == 61
+
+
+def test_a_base_cuda_design_keeps_its_120_second_limit_and_no_flash_note():
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    base = auk_cuda_capabilities("base")
+    design = {"mode": "design", "text": "Hello.", "voice": "A warm voice"}
+    assert parse({**design, "seconds": 120}, base).options["seconds"] == 120
+    with pytest.raises(InvalidJob) as refused:
+        parse({**design, "seconds": 121}, base)
+    assert str(refused.value) == "seconds must be between 0 and 120"
+
+
+def test_a_base_cuda_edit_with_no_seconds_names_the_call_limit_and_flash():
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    reference = {"wav_base64": base64.b64encode(wav(seconds=60.5)).decode()}
+    with pytest.raises(InvalidJob) as refused:
+        parse({"mode": "edit", "text": "Slow down.", "reference": reference}, auk_cuda_capabilities("base"))
+    assert str(refused.value) == (
+        "An edit with no seconds runs as long as its reference, and AuK edits at most 60 seconds. "
+        f"Set seconds to 60 or less. {BASE_CALL_NOTE}"
+    )
+
+
+def test_a_template_that_derives_a_base_cuda_call_past_60_seconds_says_so_and_names_flash():
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    def slowed(reference_seconds, capabilities):
+        reference = {"wav_base64": base64.b64encode(wav(seconds=reference_seconds)).decode()}
+        body = {"mode": "edit", "template": "Speed", "template_values": {"speed": "0.5"}, "reference": reference}
+        return parse(body, capabilities)
+
+    base = auk_cuda_capabilities("base")
+    assert slowed(30, base).options["seconds"] == 60
+    with pytest.raises(InvalidJob) as refused:
+        slowed(31, base)
+    assert str(refused.value) == (
+        "At 0.5x the Speed template makes this edit 62 seconds long, and AuK edits at most 60 seconds. "
+        f"Choose a faster speed or a shorter reference. {BASE_CALL_NOTE}"
+    )
+    assert slowed(31, auk_cuda_capabilities()).options["seconds"] == 62
+    with pytest.raises(InvalidJob) as refused:
+        slowed(61, auk_cuda_capabilities())
+    assert str(refused.value) == (
+        "At 0.5x the Speed template makes this edit 122 seconds long, and AuK Flash edits at most 120 seconds. "
+        "Choose a faster speed or a shorter reference."
     )
 
 
