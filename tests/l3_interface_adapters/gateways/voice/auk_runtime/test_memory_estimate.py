@@ -25,22 +25,48 @@ def reference(seconds, rate=16000):
 
 
 # The highest 2026-12-06 headroom drop per clean cell. The fit stays above each row before the
-# margin, and the estimate stays within 6 GiB of it.
+# margin. Up to 64.5 seconds the estimate stays within 6 GiB of it; past that the drop falls while
+# the footprint does not, and the estimate follows the footprint (see the 2026-12-07 rows below).
 @pytest.mark.parametrize(
-    ("text", "reference_seconds", "measured"),
+    ("text", "reference_seconds", "measured", "ceiling"),
     (
-        (SHORT, 4.5, 17.62),
-        (SHORT, 24.5, 23.78),
-        (SHORT, 44.5, 27.88),
-        (SHORT, 64.5, 25.12),
-        (SHORT, 84.5, 22.2),
-        (SHORT, 104.5, 22.81),
+        (SHORT, 4.5, 17.62, 6),
+        (SHORT, 24.5, 23.78, 6),
+        (SHORT, 44.5, 27.88, 6),
+        (SHORT, 64.5, 25.12, 6),
+        (SHORT, 84.5, 22.2, None),
+        (SHORT, 104.5, 22.81, None),
     ),
 )
-def test_a_clone_estimate_covers_every_measured_peak(text, reference_seconds, measured):
+def test_a_clone_estimate_covers_every_measured_peak(text, reference_seconds, measured, ceiling):
     estimate = estimate_peak_gib({"mode": "clone", "text": text, "reference": reference(reference_seconds)})
 
-    assert estimate is not None and measured < estimate - MARGIN_GIB and estimate < measured + 6
+    assert estimate is not None and measured < estimate - MARGIN_GIB
+    assert ceiling is None or estimate < measured + ceiling
+
+
+CALL_12 = "The next train leaves from platform three. " * 4 + "Please keep your ticket."
+
+
+# The process tree's `phys_footprint` peak at an 11.85-second call, 2026-12-07, one fresh studio
+# per case. It rises with the reference while the drop does not, so the charge covers it.
+@pytest.mark.parametrize(
+    ("reference_seconds", "footprint"),
+    ((4.5, 22.95), (24.5, 32.09), (44.5, 33.65), (104.5, 35.83)),
+)
+def test_a_clone_at_the_mac_chunk_covers_its_footprint_and_the_margin(reference_seconds, footprint):
+    estimate = estimate_peak_gib({"mode": "clone", "text": CALL_12, "reference": reference(reference_seconds)})
+
+    assert estimate is not None and estimate >= footprint + MARGIN_GIB
+
+
+@pytest.mark.parametrize("text", (SHORT, CALL_12))
+def test_the_clone_bound_never_falls_as_the_reference_grows(text):
+    seconds = (4.5, 14.5, 24.5, 34.5, 44.5, 54.5, 64.5, 84.5, 104.5, 120)
+    bounds = [estimate_peak_gib({"mode": "clone", "text": text, "reference": reference(value)}) for value in seconds]
+    measured = [bound for bound in bounds if bound is not None]
+
+    assert len(measured) == len(seconds) and measured == sorted(measured)
 
 
 MID_CALL = "The next train leaves from platform three. " * 3 + "Please keep your ticket ready."
@@ -118,17 +144,13 @@ def test_a_long_call_keeps_its_bound_above_the_rows_that_read_low(call_seconds, 
     assert estimate is not None and measured < estimate - MARGIN_GIB and estimate >= before
 
 
-def test_the_reference_term_holds_its_plateau_and_its_tail():
-    """The plateau covers a peak between the 44.5 and 64.5-second samples; the tail runs to 120."""
+def test_the_reference_term_holds_flat_from_44_5_seconds_to_the_adapter_limit():
     at = {
         seconds: estimate_peak_gib({"mode": "clone", "text": SHORT, "reference": reference(seconds)})
-        for seconds in (44.5, 54.5, 64.5, 104.5, 120)
+        for seconds in (44.5, 64.5, 104.5, 120)
     }
 
-    tail, plateau = at[104.5], at[64.5]
-    assert tail is not None and plateau is not None
-    assert at[44.5] == at[54.5] == plateau
-    assert at[120] == tail < plateau
+    assert at[44.5] is not None and len(set(at.values())) == 1
 
 
 @pytest.mark.parametrize(("call_seconds", "measured"), ((0, 24), (24.4, 41), (23.3, 39)))

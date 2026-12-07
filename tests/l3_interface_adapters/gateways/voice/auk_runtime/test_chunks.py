@@ -131,3 +131,20 @@ def test_a_word_split_keeps_the_marks_that_cling_to_a_word():
     chunks = chunk_text(sentence, CUDA_CHUNK_SECONDS)
     assert len(chunks) == 2
     assert all(chunk.count("(") == chunk.count(")") for chunk in chunks)
+
+
+def test_a_short_clause_packs_with_the_first_words_of_a_long_one():
+    # A lone "Hi," would be a 1.5 s call of its own, under the shortest call the fits start from.
+    sentence = "Hi, " + " ".join(["word"] * 81) + "."
+    chunks = chunk_text(sentence, CUDA_CHUNK_SECONDS)
+    assert len(chunks) == 2
+    assert chunks[0].startswith("Hi, word word")
+    assert all(estimate_seconds(chunk) <= CUDA_CHUNK_SECONDS for chunk in chunks)
+    assert " ".join(chunks) == sentence
+
+
+def test_a_word_split_keeps_the_spaces_of_the_text():
+    sentence = ("今天用 iPhone 拍照，" * 2 + "(word) " * 81).strip() + "。"  # noqa: RUF001
+    chunks = chunk_text(sentence, CUDA_CHUNK_SECONDS)
+    assert len(chunks) > 1
+    assert " ".join(chunks) == sentence

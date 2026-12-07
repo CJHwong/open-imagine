@@ -35,46 +35,54 @@ HAN = re.compile(r"[㐀-䶿一-鿿]")
 WORD = re.compile(r"[A-Za-z0-9]+(?:['.][A-Za-z0-9]+)*")
 SENTENCE_END = re.compile(r"(?<=[。！？!?；;])|(?<=\.)\s+|\n+")
 CLAUSE_END = re.compile(r"(?<=[，、,：:])")
-# One Han character, or one run of other characters, each with the space after it.
-SPEECH_UNIT = re.compile(r"[㐀-䶿一-鿿]\s*|[^\s㐀-䶿一-鿿]+\s*")
+# One Han character, or one run of other characters.
+SPEECH_UNIT = re.compile(r"[㐀-䶿一-鿿]|[^\s㐀-䶿一-鿿]+")
 
 
 def estimate_seconds(text: str) -> float:
     return max(MIN_SECONDS, len(HAN.findall(text)) / HAN_PER_SECOND + len(WORD.findall(text)) / WORDS_PER_SECOND)
 
 
-def _split_long(piece: str, chunk_seconds: float) -> list[str]:
-    if estimate_seconds(piece) <= chunk_seconds:
-        return [piece]
-    clauses = [part for part in CLAUSE_END.split(piece) if part.strip()]
-    return [chunk for clause in clauses for chunk in _split_words(clause, chunk_seconds)]
+def _glue(piece: str) -> str:
+    """The space a sentence or clause takes before it: none before Han text."""
+    return " " if WORD.match(piece) else ""
 
 
-def _split_words(clause: str, chunk_seconds: float) -> list[str]:
-    """Split a clause that is still too long between its words, or between Han characters."""
+def _pieces(sentence: str, chunk_seconds: float) -> list[tuple[str, str]]:
+    """The sentence, its clauses when it is too long, and the words of a clause still too long.
+    Each piece carries the space it takes before it."""
+    if estimate_seconds(sentence) <= chunk_seconds:
+        return [(_glue(sentence), sentence)]
+    clauses = [part for part in CLAUSE_END.split(sentence) if part.strip()]
+    return [piece for clause in clauses for piece in _clause_pieces(clause, chunk_seconds)]
+
+
+def _clause_pieces(clause: str, chunk_seconds: float) -> list[tuple[str, str]]:
+    """A clause that fits stays whole. A longer one gives its words, or its Han characters,
+    each with the space the text had before it."""
     if estimate_seconds(clause) <= chunk_seconds:
-        return [clause]
-    chunks = [""]
-    for unit in SPEECH_UNIT.findall(clause):
-        if chunks[-1] and estimate_seconds(chunks[-1] + unit) > chunk_seconds:
-            chunks.append("")
-        chunks[-1] += unit
-    return [chunk.strip() for chunk in chunks]
+        return [(_glue(clause), clause)]
+    pieces = []
+    for unit in SPEECH_UNIT.finditer(clause):
+        start = unit.start()
+        glue = _glue(unit[0]) if start == 0 else " " * clause[start - 1].isspace()
+        pieces.append((glue, unit[0]))
+    return pieces
 
 
 def chunk_text(text: str, chunk_seconds: float) -> list[str]:
     """Group sentences into chunks of up to chunk_seconds of speech each."""
     pieces = [
-        part
+        piece
         for sentence in SENTENCE_END.split(text)
         if sentence.strip()
-        for part in _split_long(sentence.strip(), chunk_seconds)
+        for piece in _pieces(sentence.strip(), chunk_seconds)
     ]
     chunks: list[str] = []
-    for piece in pieces:
+    for glue, piece in pieces:
         if chunks:
             # Measure the chunk as it will be spoken: without its space, "line.Please" reads as one word.
-            joined = chunks[-1] + (" " if WORD.match(piece) else "") + piece
+            joined = chunks[-1] + glue + piece
             if estimate_seconds(joined) <= chunk_seconds:
                 chunks[-1] = joined
                 continue

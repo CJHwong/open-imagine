@@ -23,8 +23,9 @@ at the level of one 24-second call. A requested length is one call and still rea
     design     23.3 s x 4        -       39
 
 Design is a line through the rows above. Clone and edit were refitted on 2026-12-06 at the
-admission figure, the headroom drop: see the constants below. Without the margin, both stay
-above every clean row.
+headroom drop, and on 2026-12-07 the reference term was raised to cover the process tree's
+footprint, which does not fall as the reference grows: see the constants below. Without the
+margin, both stay above every clean row.
 
 Measured again on the clean host on 2026-12-05, as the free-memory drop from the headroom probe:
 AuK Base design 4.4 s took 18.4 GiB, a 71-word two-call design took 24.0, and clone 4.5 s took
@@ -75,17 +76,16 @@ CLONE_GIB_PER_CALL_SECOND = 1.56
 # these rows were measured at, not the chunk now: a requested call of 12 to 15 s keeps its bound.
 REFERENCE_TERM_LAST_CALL_SECONDS = 9.63
 FLAT_LAST_CALL_SECONDS = 15.0
-# The reference adds memory up to a peak near 44.5 seconds and less after it: a 4.4-second call
-# dropped at most 17.62, 23.78, 27.88, 25.12, 22.2 and 22.81 GiB at 4.5, 24.5, 44.5, 64.5, 84.5
-# and 104.5 seconds. Each knot is that row less the base and the call, in (reference seconds,
-# GiB), interpolated between. The plateau to 64.5 covers a peak the samples may have missed.
+# The reference term, in (reference seconds, GiB), interpolated between and held flat past either
+# end. A 4.4-second call dropped at most 17.62, 23.78, 27.88, 25.12, 22.2 and 22.81 GiB at 4.5,
+# 24.5, 44.5, 64.5, 84.5 and 104.5 seconds, so the drop falls past 64.5. The footprint does not:
+# an 11.85-second call peaked at 22.95, 32.09, 33.65 and 35.83 GiB at 4.5, 24.5, 44.5 and 104.5
+# seconds on 2026-12-07. The footprint does not depend on free memory, as for LTX-2.5, so the term
+# never falls with the reference. 5.5 at 24.5 is the lowest knot that covers 32.09 with the margin.
 CLONE_REFERENCE_KNOTS = (
     (SHORTEST_REFERENCE_SECONDS, 0.0),
-    (24.5, 5.2),
+    (24.5, 5.5),
     (44.5, 9.4),
-    (64.5, 9.4),
-    (84.5, 4.3),
-    (LONGEST_REFERENCE_SECONDS, 4.3),
 )
 DESIGN_BASE_GIB = 24.0
 DESIGN_GIB_PER_CALL_SECOND = 0.85
