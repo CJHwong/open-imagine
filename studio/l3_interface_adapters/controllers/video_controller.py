@@ -224,8 +224,9 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     mode = capabilities.mode(video_mode(payload))
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     width, height, num_frames, frame_rate = _geometry(payload, mode, capabilities, adapter)
-    if mode.kind(SOURCE) is None or payload.get("source") is not None:
-        source_clip(payload.get("source"), mode, capabilities)
+    source = payload.get("source")
+    if mode.kind(SOURCE) is None or (source is not None and not _names_result(source)):
+        source_clip(source, mode, capabilities)
     if payload.get("seed") not in (None, ""):
         _seed(payload.get("seed"), capabilities)
     references = _reference_count(payload, num_frames, mode, capabilities, adapter)
@@ -258,6 +259,12 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
         unpriced=_unpriced(payload, mode, counts),
     )
+
+
+def _names_result(source) -> bool:
+    """A source that names an earlier result. The run reads it with the caller's key; a plan
+    holds no key, so it leaves the clip to the run."""
+    return isinstance(source, Mapping) and "result_id" in source
 
 
 def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, has_track: bool) -> MediaCounts:

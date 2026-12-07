@@ -1865,7 +1865,9 @@ def test_a_malformed_private_key_is_refused_on_reads_and_writes(served, key):
     assert status == 400
 
 
-@pytest.mark.parametrize("path", ["/api/v1/images/generate", "/api/v1/images/backend", "/api/v1/memory/release"])
+@pytest.mark.parametrize(
+    "path", ["/api/v1/images/generate", "/api/v1/images/backend", "/api/v1/memory/release", "/api/v1/videos/generate"]
+)
 def test_a_private_key_is_refused_where_the_studio_cannot_keep_it_private(served, path):
     status, _, body = post_private(served[1], path, {"prompt": "pear", "backend": "fake"})
     assert status == 400 and "only with POST /api/v1/operations" in json.loads(body)["error"]
@@ -2893,7 +2895,7 @@ def test_a_source_result_answers_only_the_key_that_owns_it(served):
     other = {"Content-Type": "application/json", "X-Studio-Private-Key": "o" * 40}
     for headers in ({"Content-Type": "application/json"}, other):
         status, _, body = call(server, "/api/v1/operations", json.dumps(run).encode(), **headers)
-        assert status == 404 and "pear" not in body
+        assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")
     for path in ("/api/v1/videos/generate", "/video/generate"):
         status, _, body = post_json(server, path, {"prompt": "b", "source": {"result_id": clip}})
         assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")

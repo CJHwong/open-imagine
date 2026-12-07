@@ -2804,3 +2804,51 @@ def test_a_source_result_must_hold_a_clip():
 
     with pytest.raises(InvalidJob, match="holds no video clip"):
         api.resolve_sources({"source": {"result_id": rewrite["id"]}})
+
+
+def test_a_body_that_reserve_refuses_reads_no_result(monkeypatch):
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    reads = []
+    monkeypatch.setattr(api, "operation_result", lambda *args: reads.append(args))
+    many = {"items": [{"source": {"result_id": clip}}] * 17}
+    nested = {"items": [{"items": [{"source": {"result_id": clip}}]}]}
+    voice = {"kind": "voice", "source": {"result_id": clip}}
+
+    assert api.resolve_sources(many) == many
+    assert api.resolve_sources(nested) == nested
+    assert api.resolve_sources(voice) == voice
+    assert reads == []
+
+
+def test_a_source_result_past_the_clip_limit_is_refused(monkeypatch):
+    from studio.l1_entities.video_job import VideoResult
+
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    limit = 64 * 1024 * 1024
+    monkeypatch.setattr(api, "operation_result", lambda *args: VideoResult(b"m" * (limit + 1), 8, 8, 1, 24, 1))
+    with pytest.raises(InvalidJob, match="The source clip is larger than 64 MB"):
+        api.resolve_sources({"source": {"result_id": clip}})
+    monkeypatch.setattr(api, "operation_result", lambda *args: VideoResult(b"m" * limit, 8, 8, 1, 24, 1))
+    assert api.resolve_sources({"source": {"result_id": clip}})["source"]["name"] == f"{clip}.mp4"
+
+
+def test_a_video_batch_item_records_no_source_bytes(monkeypatch):
+    video = FakeVideoWithMedia()
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = api_for(FakeController(), video)
+    source = {"name": "take.mp4", "data": "c291cmNlIGJ5dGVz"}
+    payload = {"kind": "video", "items": [{"prompt": "a", "mode": "extend", "source": source}]}
+
+    manifest = api.execute_operation(api.reserve(payload), payload)
+
+    assert video.payloads[-1]["source"] == source
+    assert "source" not in manifest["items"][0]["settings"]
+    assert "c291cmNlIGJ5dGVz" not in str(manifest)

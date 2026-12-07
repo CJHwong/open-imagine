@@ -507,3 +507,11 @@ def test_a_plan_counts_a_reference_track_it_stands_in_for():
 
     with pytest.raises(InvalidJob, match="at most 1 audio references"):
         plan_request(body(references=[picture(), sound()], has_audio=True), "video-fake", capabilities(one_sound))
+
+
+def test_a_plan_leaves_a_result_source_to_the_run():
+    named = source_body("video_to_audio", source={"result_id": "earlier"})
+
+    assert plan_request(named, "video-fake", capabilities(SCORE_MODE)).unpriced == ("Source clip",)
+    with pytest.raises(InvalidJob, match="belongs to an extend or a video-to-audio run"):
+        plan_request(body(source={"result_id": "earlier"}), "video-fake", capabilities())
