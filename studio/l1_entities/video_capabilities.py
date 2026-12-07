@@ -13,6 +13,7 @@ from studio.l1_entities.reference import (
     KEYFRAME,
     PICTURE,
     REFERENCE,
+    VIDEO,
     ReferenceKind,
     ReferenceStrength,
 )
@@ -75,9 +76,9 @@ class VideoMode:
     fields above when a model does not declare it. A declared contract fills those fields in
     turn, and its first audio kind decides what a track sent without a role does."""
     lists_media: bool = False
-    """Whether the `references` array takes this mode's reference clips and audio references.
-    Set from a declared contract. A mode built from the fields above takes keyframes and
-    pictures there, and its track only in its own field, as it always has."""
+    """Whether the `references` array takes this mode's reference clips and audio references,
+    in the order the model reads them. A mode says so itself: a mode without it takes
+    keyframes and pictures there, and its track only in its own field, as it always has."""
     max_media_references: int | None = None
     """The most pictures, reference clips and audio references one run takes together, or
     None when each kind's own limit is the only one."""
@@ -295,8 +296,8 @@ class VideoCapabilities:
     max_media_megabytes: float = MAX_CLIP_MEGABYTES
     """The most media one run takes, summed over every picture, still, track and clip it
     carries, when it carries a reference clip, an audio reference or a source clip. The
-    request reader sizes its body cap for one clip of this size, so a run inside this budget
-    never meets that cap."""
+    request reader sizes its body cap for one clip of `MAX_CLIP_MEGABYTES`, so the budget
+    stays at or under that, and a run inside it never meets the cap."""
     private_media_reviewed: bool = False
     """Whether this runtime's path for reference clips, audio references and source clips
     keeps the private-operation contract. A private run that carries one of them is refused
@@ -304,15 +305,17 @@ class VideoCapabilities:
 
     def __post_init__(self) -> None:
         check_offer(self.loras, self.max_loras, f"video model {self.backend_id!r}")
+        if self.max_media_megabytes > MAX_CLIP_MEGABYTES:
+            raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
+        for mode in self.modes:
+            if mode.kind(VIDEO) is not None and not mode.lists_media:
+                raise ValueError(f"mode {mode.id!r} takes reference clips, so it lists media")
         object.__setattr__(self, "modes", tuple(self._with_references(mode) for mode in self.modes))
 
     def _with_references(self, mode: VideoMode) -> VideoMode:
         """The mode's reference contract, and the fields a client and the controller read
         from it. A declared contract wins; otherwise the fields above derive one."""
         if mode.references:
-            # A copy of a record built from the flags arrives here with the contract those
-            # flags gave it. It is not a declared contract, so it does not open the list.
-            declared = mode.references != self._reference_kinds(mode)
             keyframe = mode.kind(KEYFRAME)
             picture = mode.kind(PICTURE)
             track = mode.kind(AUDIO)
@@ -324,7 +327,6 @@ class VideoCapabilities:
                 keyframes_at_ends=bool(keyframe and keyframe.positions == (0, -1)),
                 accepts_audio=track is not None,
                 reference_audio=bool(track and track.role == REFERENCE),
-                lists_media=mode.lists_media or declared,
             )
         return replace(mode, references=self._reference_kinds(mode))
 

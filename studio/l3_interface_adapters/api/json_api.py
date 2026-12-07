@@ -67,6 +67,8 @@ from studio.l3_interface_adapters.presenters.json_presenter import (
     studio_document,
 )
 
+SOURCE_MODES = ("extend", "video_to_audio")
+
 
 class JsonApi:
     def __init__(
@@ -212,6 +214,19 @@ class JsonApi:
                 "Send the request without X-Studio-Private-Key, or use another model."
             )
 
+    def _refuse_undeclared_mode(self, backend: str, mode: str) -> None:
+        """Refuse a source mode on a runtime that does not declare it, in the words every
+        mode the workspace does not offer is refused in."""
+        if mode not in SOURCE_MODES:
+            return
+        try:
+            modes = self._video_backend().capabilities(backend).modes
+        except UnknownBackend:
+            # The run itself reports a model that does not exist.
+            return
+        if mode not in (one.id for one in modes):
+            raise InvalidJob("This mode is not offered for the selected workspace")
+
     def _refuse_private_media(self, backend: str, requests) -> None:
         """Refuse a private run that carries a reference clip, a listed audio reference or a
         source clip, on a runtime whose path for them has not passed the privacy review."""
@@ -248,7 +263,9 @@ class JsonApi:
         )
         allowed_modes = ("generate", "clone", "design", "edit") if kind == "voice" else ("generate", "edit")
         if kind == "video":
-            allowed_modes = ("generate", "edit", "extend", "video_to_audio")
+            # Extend and video-to-audio are offered only where a runtime declares them, which
+            # is read once the model is known below.
+            allowed_modes = ("generate", "edit", *SOURCE_MODES)
         if kind == "music":
             allowed_modes = self._music_backend().model_capabilities(payload.get("backend", "")).modes
         if mode not in allowed_modes:
@@ -271,6 +288,8 @@ class JsonApi:
         document = self.studio().get(workspace)
         backend = payload.get("backend") or (document["active"] if document else "")
         model = next((one["name"] for one in document["backends"] if one["id"] == backend), "") if document else ""
+        if kind == "video":
+            self._refuse_undeclared_mode(str(backend), str(mode))
         if self._readiness is not None:
             # Refused here, before a queue slot is taken, and again where the run claims
             # the model, because the files can go while a request waits.

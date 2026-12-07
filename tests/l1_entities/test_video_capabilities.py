@@ -182,7 +182,6 @@ def test_a_declared_audio_kind_fills_the_older_audio_fields():
     built_reference = replace(capabilities(), modes=(reference,)).mode("generate")
 
     assert (built_drive.accepts_audio, built_drive.reference_audio) == (True, False)
-    assert built_drive.lists_media is True
     assert (
         replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True),))
         .mode("generate")
@@ -243,17 +242,26 @@ def test_media_limits_default_to_one_clip_and_no_private_media():
     assert "max_media_megabytes" in asdict(caps)
 
 
-def test_a_copy_of_a_record_built_from_flags_keeps_the_list_closed():
-    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),))
+def test_a_mode_that_takes_reference_clips_lists_media():
+    clips = VideoMode("generate", "Generate", references=(ReferenceKind(VIDEO, 0, 3),))
 
-    copied = replace(built, name="Copy")
+    with pytest.raises(ValueError, match="lists media"):
+        replace(capabilities(), modes=(clips,))
+    assert replace(capabilities(), modes=(replace(clips, lists_media=True),)).mode("generate").lists_media is True
 
-    assert copied.modes == built.modes
-    assert copied.mode("generate").lists_media is False
+
+def test_a_copy_of_a_record_keeps_whether_its_modes_list_media():
+    flags = replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),))
+    listing = replace(
+        capabilities(),
+        modes=(VideoMode("generate", "Generate", references=(ReferenceKind(VIDEO, 0, 3),), lists_media=True),),
+    )
+
+    assert replace(flags, name="Copy").modes == flags.modes
+    assert replace(flags, default_reference_strength=0.5).mode("generate").lists_media is False
+    assert replace(listing, name="Copy").mode("generate").lists_media is True
 
 
-def test_a_copy_of_a_declared_contract_keeps_the_list_open():
-    declared = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3)))
-    built = replace(capabilities(), modes=(declared,))
-
-    assert replace(built, name="Copy").mode("generate").lists_media is True
+def test_the_media_budget_stays_inside_the_request_cap():
+    with pytest.raises(ValueError, match="media budget"):
+        replace(capabilities(), max_media_megabytes=65.0)

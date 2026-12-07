@@ -30,40 +30,32 @@ class ListedMedia:
     order: tuple[str, ...] = ()
 
 
-def listed_media(entries: list, leading_pictures: int, mode: VideoMode, capabilities: VideoCapabilities) -> ListedMedia:
+def listed_media(entries: list, leading_pictures: int, capabilities: VideoCapabilities) -> ListedMedia:
     """The clips and audio references among the listed references, read in the order sent.
 
     `entries` holds the pictures, clips and audio references of the `references` array, in
-    its order. The pictures of the older `pictures` field go first, `leading_pictures` of them.
-    A mode that declares no such kind gets the answer it gave before the kind existed.
+    its order, already checked against the mode. The pictures of the older `pictures` field
+    go first, `leading_pictures` of them.
     """
     clips, sounds, order = [], [], [PICTURE] * leading_pictures
     for entry in entries:
         kind = entry.get("kind")
         order.append(kind)
         if kind == VIDEO:
-            clips.append(_clip_reference(entry, mode, capabilities))
+            clips.append(_clip_reference(entry, capabilities))
         elif kind == AUDIO:
-            sounds.append(_audio_reference(entry, mode, capabilities))
+            sounds.append(decode_track(entry, capabilities))
     if not (clips or sounds):
         return ListedMedia()
     return ListedMedia(tuple(clips), tuple(sounds), tuple(order))
 
 
-def _clip_reference(entry: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> VideoClipReference:
-    if not mode.lists_media or mode.kind(VIDEO) is None:
-        raise InvalidJob("references kind must be keyframe or picture, not 'video'.")
+def _clip_reference(entry: Mapping, capabilities: VideoCapabilities) -> VideoClipReference:
     with_sound = entry.get("with_sound", False)
     if type(with_sound) is not bool:
         raise InvalidJob("with_sound must be a boolean")
     data, name = decode_media(entry, "reference clip", capabilities.max_clip_megabytes)
     return VideoClipReference(name, data, with_sound)
-
-
-def _audio_reference(entry: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> VideoAudio:
-    if not mode.lists_media or mode.kind(AUDIO, REFERENCE) is None:
-        raise InvalidJob("A audio reference travels in its own field, not in references.")
-    return decode_track(entry, capabilities)
 
 
 def carries_new_media(payload: Mapping) -> bool:
@@ -123,11 +115,11 @@ NAMES = {PICTURE: "a picture", VIDEO: "a reference clip"}
 
 
 def _check_requires(kind: ReferenceKind, present: Mapping[str, int]) -> None:
-    missing = [NAMES[required] for required in kind.requires if not present.get(required)]
+    missing = [NAMES.get(required, f"a {required}") for required in kind.requires if not present.get(required)]
     if missing:
         raise InvalidJob(f"An audio reference needs {' and '.join(missing)} beside it.")
     if kind.requires_any and not any(present.get(required) for required in kind.requires_any):
-        names = " or ".join(NAMES[required] for required in kind.requires_any)
+        names = " or ".join(NAMES.get(required, f"a {required}") for required in kind.requires_any)
         raise InvalidJob(f"An audio reference needs {names} beside it.")
 
 

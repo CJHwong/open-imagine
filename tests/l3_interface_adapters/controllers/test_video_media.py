@@ -52,6 +52,7 @@ REFERENCE_GENERATE = VideoMode(
         ReferenceKind(AUDIO, 0, 1, role="drive"),
     ),
     max_media_references=12,
+    lists_media=True,
 )
 EXTEND_MODE = VideoMode(
     "extend",
@@ -207,10 +208,17 @@ def test_a_role_the_runtime_does_not_declare_is_refused(mode, role, message):
 
 
 def test_a_runtime_drops_drive_by_its_capabilities_alone():
-    no_drive = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9),))
+    reference_only = VideoMode(
+        "generate",
+        "Generate",
+        references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 1, role="reference")),
+    )
 
-    with pytest.raises(InvalidJob, match="Audio is a Generate input"):
-        video_job(body(audio=track()), capabilities(no_drive))
+    assert video_job(body(references=[picture()], audio=track()), capabilities(reference_only)).audio_role == (
+        "reference"
+    )
+    with pytest.raises(InvalidJob, match="does not follow an audio track"):
+        video_job(body(references=[picture()], audio=track(role="drive")), capabilities(reference_only))
 
 
 def test_a_reference_track_with_only_a_clip_beside_it_is_accepted():
@@ -312,7 +320,50 @@ def test_an_audio_reference_that_requires_a_picture_names_it():
         "generate",
         "Generate",
         references=(ReferenceKind(VIDEO, 0, 3), ReferenceKind(AUDIO, 0, 3, role="reference", requires=(PICTURE,))),
+        lists_media=True,
     )
 
     with pytest.raises(InvalidJob, match="needs a picture beside it"):
         video_job(body(references=[clip(), sound()]), capabilities(strict))
+
+
+def test_an_unlisted_kind_is_refused_before_the_stills_are_read():
+    flags = VideoMode("generate", "Generate", max_references=2, max_pictures=9)
+    stray = {"name": "late.png", "image": png(), "frame_index": 9999, "strength": 1.0}
+
+    with pytest.raises(InvalidJob, match="not 'video'"):
+        video_job(body(references=[clip(), stray]), capabilities(flags))
+    with pytest.raises(InvalidJob, match="not 'video'"):
+        plan_request(body(references=[clip()]), "video-fake", capabilities(flags))
+
+
+def test_a_plan_prices_a_track_in_the_role_it_always_had():
+    drive_runtime = VideoMode("generate", "Generate", accepts_audio=True)
+
+    planned = plan_request(body(audio=track(role="drive")), "video-fake", capabilities(drive_runtime))
+
+    assert planned.audio is True
+
+
+def test_a_plan_checks_a_role_like_a_run():
+    with pytest.raises(InvalidJob, match='must be "drive" or "reference"'):
+        plan_request(body(references=[picture()], audio=track(role="loud")), "video-fake", capabilities())
+
+
+def test_a_plan_refuses_a_stray_source_like_a_run():
+    with pytest.raises(InvalidJob, match="belongs to an extend or a video-to-audio run"):
+        plan_request(
+            body(mode="generate", source={"name": "take.mp4", "data": encoded(MP4)}), "video-fake", capabilities()
+        )
+
+
+def test_a_kind_named_in_requires_without_a_reader_name_still_answers():
+    odd = VideoMode(
+        "generate",
+        "Generate",
+        references=(ReferenceKind(VIDEO, 0, 3), ReferenceKind(AUDIO, 0, 3, role="reference", requires=(KEYFRAME,))),
+        lists_media=True,
+    )
+
+    with pytest.raises(InvalidJob, match="needs a keyframe beside it"):
+        video_job(body(references=[clip(), sound()]), capabilities(odd))
