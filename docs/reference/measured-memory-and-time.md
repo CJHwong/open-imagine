@@ -910,7 +910,7 @@ Office M5 Pro, 64 GiB, the q8 pack, main bd4b5446 plus the change that uses thes
 - The track line read 37.06 GiB at 1280x704x97, under that row's 37.90. It is now the upper hull of the six track rows, 27.5 GiB plus 0.96 per thousand tokens, up to 1280x704x97, plus the margin.
 - Keyframes keep their figure only up to 121 frames, the clips they were measured on.
 
-A request that a 64 GiB Mac cannot hold is refused before it runs. The Mac keeps 8 GiB for the system, so a generate whose line, carried past its last row, passes 56 GiB is refused with the figure. The line without the prompt pass is used for a clip without a track, since the pass does not raise the peak, and the track line for a clip with one. Fast and a LoRA add their shares. An edit keeps its own figures and is not refused this way. Refused:
+A request that a 64 GiB Mac cannot hold is refused before it runs. The Mac keeps 8 GiB for the system, so a generate whose line, carried past its last row, passes 56 GiB is refused with the figure. The line without the prompt pass is used for a clip without a track, since the pass does not raise the peak, and the track line for a clip with one. Fast, a LoRA and keyframes add their shares (keyframes 8 GiB). An edit keeps its own figures and is not refused this way. Refused:
 
 - Without a track: above 71.0 thousand tokens, so 1920x1088 from 273 frames.
 - With a track: above 28.7 thousand tokens, so 1920x1088 from 113 frames and 1280x704 from 257.

@@ -17,7 +17,13 @@ def refuse_past_the_ceiling(job: VideoJob) -> None:
     if job.edit is not None:
         return
     peak = refused_peak_gib(
-        job.width, job.height, job.num_frames, job.audio is not None, job.fast_mode, bool(job.loras)
+        job.width,
+        job.height,
+        job.num_frames,
+        track=job.audio is not None,
+        fast=job.fast_mode,
+        lora=bool(job.loras),
+        keyframes=bool(job.references),
     )
     if peak is not None:
         raise InvalidJob(

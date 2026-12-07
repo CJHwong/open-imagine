@@ -195,23 +195,37 @@ REFUSAL_GIB = 56.0
 
 
 def fitted_peak_gib(
-    width: int, height: int, frames: int, track: bool = False, fast: bool = False, lora: bool = False
+    width: int,
+    height: int,
+    frames: int,
+    track: bool = False,
+    fast: bool = False,
+    lora: bool = False,
+    keyframes: bool = False,
 ) -> float:
     """The measured line carried past its last row: the track's line for a clip drawn against a
-    track, else the line without the prompt pass, which W6 showed the pass does not raise."""
+    track, else the line without the prompt pass, which the rows past 121 frames show the pass does
+    not raise. Fast, a LoRA and keyframes add their measured shares."""
     above = max(0.0, tokens(width, height, frames) - LTX_SMALL_TOKENS)
     if track:
         line = TRACK_BASE_GIB + TRACK_GIB_PER_KTOKEN * above
     else:
         line = NO_ENHANCE_BASE_GIB + NO_ENHANCE_GIB_PER_KTOKEN * above
-    return line + MARGIN_GIB + (FAST_GIB if fast else 0.0) + (LORA_GIB if lora else 0.0)
+    extra = (FAST_GIB if fast else 0.0) + (LORA_GIB if lora else 0.0) + (LTX_KEYFRAME_GIB if keyframes else 0.0)
+    return line + MARGIN_GIB + extra
 
 
 def refused_peak_gib(
-    width: int, height: int, frames: int, track: bool = False, fast: bool = False, lora: bool = False
+    width: int,
+    height: int,
+    frames: int,
+    track: bool = False,
+    fast: bool = False,
+    lora: bool = False,
+    keyframes: bool = False,
 ) -> float | None:
     """The fitted peak of a clip that cannot run on a 64 GiB Mac, or None for one that can."""
-    peak = fitted_peak_gib(width, height, frames, track, fast, lora)
+    peak = fitted_peak_gib(width, height, frames, track, fast, lora, keyframes)
     return peak if peak > REFUSAL_GIB else None
 
 

@@ -131,3 +131,16 @@ def test_the_gateway_refuses_a_clip_drawn_against_a_track_on_the_track_line():
     with pytest.raises(InvalidJob, match=r"59\.8 GiB"):
         Ltx25BackendGateway(runner).run(job)
     assert runner.calls == []
+
+
+def test_the_gateway_counts_the_measured_keyframe_share_before_it_refuses():
+    from studio.l1_entities.errors import InvalidJob
+    from studio.l1_entities.video_job import VideoReference
+
+    runner = FakeRunner()
+    keyframe = VideoReference("key.png", b"png", 0, 1.0)
+    # 1920x1088x265 reads 55.2 GiB on its own and 63.2 with the 8 GiB a keyframe adds.
+    Ltx25BackendGateway(runner).run(VideoJob("a cat", 1920, 1088, 265, 24, 7))
+    with pytest.raises(InvalidJob, match=r"63\.2 GiB"):
+        Ltx25BackendGateway(runner).run(VideoJob("a cat", 1920, 1088, 265, 24, 7, references=(keyframe,)))
+    assert len(runner.calls) == 1
