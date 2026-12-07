@@ -777,6 +777,16 @@ least-squares line on the same 10 runs missed both held-out rows by more. The fi
 18 s, is the fixed part the API reports, so the child's cold load sits in the generation part,
 not in a 72 s load as for the other effects. Only the LTX-2.5 MLX backend takes this fit.
 
+The Mac Layout result now carries the source clip's own audio track instead of a newly generated
+one. The child skips the engine's audio decode and mux, and the runner copies the source's track,
+cut to the clip's length. Checked on 2026-12-07, office M5 Pro, a fresh studio per case, seed 7:
+768 × 448 × 49 from the same source decoded to the same video bytes with the generated track
+(main 964e6630) and without it, and a voice track on the source came back cut to 2.042 s
+(correlation 0.9991). Without the generated track the times were 42.3 s (512 × 320 × 49),
+81.4 and 77.6 s (768 × 448 × 49), 139.0 s (768 × 448 × 97) and 222.7 s (1280 × 704 × 49). The
+fit reads them -0.1% to +10.8% low, and main took the same 81.4 s with the track, so the fit
+stays. The drops were 34.86 to 46.80 GiB, under the 54.04 GiB charge.
+
 Before this change a Layout request had no memory estimate at any size, because an edit had
 none. An earlier campaign on the same day sent Layout's fields without `mode`. The studio then
 ran a Generate with the look image as a keyframe, and dropped the clip and the effect without an
