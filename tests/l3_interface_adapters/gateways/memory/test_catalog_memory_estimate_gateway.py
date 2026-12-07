@@ -108,3 +108,58 @@ def test_a_calibrated_host_tolerates_a_small_total_memory_difference(monkeypatch
     assert catalog.estimate(request, 121.4) == 10.0
     assert catalog.estimate(request, 121.0) is None
     assert catalog.estimate(request, 64.0) is None
+
+
+def ceiling_catalog(monkeypatch, machine="Apple M5 Pro", ceiling=lambda payload: payload.get("figure")):
+    monkeypatch.setattr(
+        "studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway.sys.platform", "darwin"
+    )
+    return CatalogMemoryEstimateGateway(
+        {}, ceilings={("video", "clip_model"): ceiling}, machine="Apple M5 Pro", machine_name=lambda: machine
+    )
+
+
+def test_a_ceiling_figure_applies_only_on_the_calibrated_machine_and_size(monkeypatch):
+    request = {"kind": "video", "backend": "clip_model", "figure": 66.5}
+
+    assert ceiling_catalog(monkeypatch).ceiling(request, lambda: 64.0) == 66.5
+    assert ceiling_catalog(monkeypatch).ceiling(request, lambda: 128.0) is None
+    assert ceiling_catalog(monkeypatch).ceiling(request, lambda: 32.0) is None
+    assert ceiling_catalog(monkeypatch, machine="Apple M5 Max").ceiling(request, lambda: 64.0) is None
+    assert ceiling_catalog(monkeypatch, machine="").ceiling(request, lambda: 64.0) is None
+    monkeypatch.setattr(
+        "studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway.sys.platform", "linux"
+    )
+    assert (
+        CatalogMemoryEstimateGateway({}, ceilings={("video", "clip_model"): lambda payload: 66.5}).ceiling(
+            request, lambda: 64.0
+        )
+        is None
+    )
+
+
+def test_a_model_without_a_ceiling_has_none_and_its_estimate_is_not_a_ceiling(monkeypatch):
+    monkeypatch.setattr(
+        "studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway.sys.platform", "darwin"
+    )
+    catalog = CatalogMemoryEstimateGateway({("video", "other"): lambda payload: 99.0})
+
+    assert catalog.ceiling({"kind": "video", "backend": "other"}, lambda: 64.0) is None
+    assert catalog.ceiling({"kind": "video", "backend": "unknown"}, lambda: 64.0) is None
+
+
+def test_a_batch_takes_the_largest_ceiling_figure_of_its_items(monkeypatch):
+    catalog = ceiling_catalog(monkeypatch)
+    batch = {"kind": "video", "backend": "clip_model", "items": [{"figure": 30.0}, {}, {"figure": 66.5}]}
+
+    assert catalog.ceiling(batch, lambda: 64.0) == 66.5
+    assert catalog.ceiling({**batch, "items": [{}, {}]}, lambda: 64.0) is None
+    assert catalog.ceiling({**batch, "items": [None]}, lambda: 64.0) is None
+
+
+def test_a_request_without_a_ceiling_figure_reads_no_memory_total(monkeypatch):
+    def probe():
+        raise AssertionError("no figure, so no total")
+
+    assert ceiling_catalog(monkeypatch).ceiling({"kind": "video", "backend": "clip_model"}, probe) is None
+    assert ceiling_catalog(monkeypatch).ceiling({"kind": "image", "backend": "other"}, probe) is None

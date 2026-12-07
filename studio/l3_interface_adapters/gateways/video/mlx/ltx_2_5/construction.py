@@ -1,10 +1,13 @@
 """Composition factory for video/mlx/ltx_2_5."""
 
+import os
+
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
+from studio.l3_interface_adapters.gateways.preparation import is_hub_repository
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.construction import (
     MLX_VIDEO_KEYS,
     _mlx_video_runner,
@@ -16,7 +19,7 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configurat
     environments,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.ltx25_backend_gateway import Ltx25BackendGateway
-from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.memory_estimate import estimate_peak_gib
+from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.memory_estimate import ceiling_peak_gib, estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import PACK, storage_assets
 
 LORA_POLICY = LoraTablePolicy(mode_scoped=False)
@@ -44,8 +47,21 @@ def ltx25_mlx_backend(
     return Ltx25BackendGateway(runner, loras)
 
 
+def _pinned_pack(config: ModelConfigurationGateway) -> bool:
+    """Whether `model_ltx25` names the pack the figures were measured on: a folder whose files
+    the hub recorded at the pinned revision. A hub id has no figure, because the prepare fetches
+    it at the repository's latest commit, not the measured one. A finetune, another pack or a
+    copy without the records has no figure either, rather than this pack's."""
+    model = str(config.backend("mlx_video").get("model_ltx25", ""))
+    return bool(model) and not is_hub_repository(model) and PACK.recorded(os.path.expanduser(model))
+
+
 def memory_estimator(config):
-    return estimate_peak_gib
+    return lambda payload: estimate_peak_gib(payload) if _pinned_pack(config) else None
+
+
+def memory_ceiling(config):
+    return lambda payload: ceiling_peak_gib(payload) if _pinned_pack(config) else None
 
 
 PROVIDER = ModelProvider(
@@ -54,6 +70,7 @@ PROVIDER = ModelProvider(
     ltx25_mlx_backend,
     settings=(("ltx_2_5", LORA_KEYS), ("mlx_video", MLX_VIDEO_KEYS)),
     estimator=memory_estimator,
+    ceiling=memory_ceiling,
     rewriter=build_rewriter,
     environments=environments,
     storage_assets=storage_assets,

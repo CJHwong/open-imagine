@@ -86,61 +86,17 @@ def test_a_prepare_hands_the_engine_build_to_the_runner():
     assert calls == ["prepared"]
 
 
-def test_the_gateway_refuses_a_clip_whose_fitted_peak_passes_what_a_64_gib_mac_holds():
-    from studio.l1_entities.errors import InvalidJob
+def test_the_gateway_hands_every_clip_to_the_runner_because_admission_owns_the_ceiling():
+    """The never-fits refusal depends on the machine and the pack, so it sits in admission,
+    which knows both. A clip the gateway receives was admitted."""
+    from unittest.mock import Mock
 
     runner = FakeRunner()
-    gateway = Ltx25BackendGateway(runner)
     job = VideoJob("a cat", 1920, 1088, 361, 24, 7)
 
-    with pytest.raises(InvalidJob, match=r"66\.5 GiB.*56 GiB"):
-        gateway.run(job)
-    with pytest.raises(InvalidJob, match=r"66\.5 GiB"):
-        gateway.run_batch([VideoJob("a cat", 384, 384, 25, 24, 7), job], None, None, None, None)
-    assert runner.calls == []
-
-
-def test_the_gateway_runs_a_clip_the_line_puts_under_the_ceiling():
-    runner = FakeRunner()
-    job = VideoJob("a cat", 1920, 1088, 241, 24, 7)
-
     Ltx25BackendGateway(runner).run(job)
 
     assert runner.calls[0][0] is job
-
-
-def test_an_edit_keeps_its_own_figures_and_is_not_refused_by_the_generate_line():
-    from studio.l1_entities.video_job import VideoEdit
-
-    runner = FakeRunner()
-    edit = VideoEdit("layout-to-render", 1.0, "layout.safetensors", b"clip", "clip.mp4")
-    job = VideoJob("a cat", 1920, 1088, 361, 24, 7, edit=edit)
-
-    Ltx25BackendGateway(runner).run(job)
-
-    assert runner.calls[0][0] is job
-
-
-def test_the_gateway_refuses_a_clip_drawn_against_a_track_on_the_track_line():
-    from studio.l1_entities.errors import InvalidJob
-    from studio.l1_entities.video_job import VideoAudio
-
-    runner = FakeRunner()
-    job = VideoJob("a cat", 1920, 1088, 121, 24, 7, audio=VideoAudio(b"wav", "voice.wav"))
-
-    with pytest.raises(InvalidJob, match=r"59\.8 GiB"):
-        Ltx25BackendGateway(runner).run(job)
-    assert runner.calls == []
-
-
-def test_the_gateway_counts_the_measured_keyframe_share_before_it_refuses():
-    from studio.l1_entities.errors import InvalidJob
-    from studio.l1_entities.video_job import VideoReference
-
-    runner = FakeRunner()
-    keyframe = VideoReference("key.png", b"png", 0, 1.0)
-    # 1920x1088x265 reads 55.2 GiB on its own and 63.2 with the 8 GiB a keyframe adds.
-    Ltx25BackendGateway(runner).run(VideoJob("a cat", 1920, 1088, 265, 24, 7))
-    with pytest.raises(InvalidJob, match=r"63\.2 GiB"):
-        Ltx25BackendGateway(runner).run(VideoJob("a cat", 1920, 1088, 265, 24, 7, references=(keyframe,)))
-    assert len(runner.calls) == 1
+    batch = Mock()
+    batch.run_batch.return_value = ["done"]
+    assert Ltx25BackendGateway(batch).run_batch([job], None, None, None, None) == ["done"]

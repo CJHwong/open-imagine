@@ -14,6 +14,9 @@ class ModelProvider:
     kind: str
     create: Callable[..., Any]
     estimator: Callable[..., Any] | None = None
+    ceiling: Callable[..., Any] | None = None
+    """Like `estimator`, a figure extrapolated past the measured requests. Admission uses it only
+    to refuse a request the calibrated machine can never hold."""
     rewriter: Callable[..., Any] | None = None
     rewriter_cache: Callable[..., str] | None = None
     engine: str = "mlx"

@@ -2,8 +2,9 @@
 
 import time
 from collections.abc import Callable, Mapping
+from functools import cache
 
-from studio.l1_entities.errors import Cancelled, InsufficientMemory
+from studio.l1_entities.errors import Cancelled, InsufficientMemory, InvalidJob
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
 from studio.l2_use_cases.boundaries.studio_settings_gateway import StudioSettingsGateway
 
@@ -53,7 +54,11 @@ class ResourceAdmission:
         The release bound here only avoids a refusal that no release could change. A
         release is counted only after it happens, by `prepare`, which measures the
         headroom again before the run allocates.
+
+        A request the calibrated machine can never hold is refused first, with the check on
+        or off; see `refuse_never_fits`.
         """
+        self.refuse_never_fits(payload)
         if not self._settings.require_memory_estimate():
             return
         total_bytes, available_bytes = self._memory_headroom()
@@ -79,6 +84,30 @@ class ResourceAdmission:
             # No release can free more than the machine holds, so an unbounded release
             # must not cost the warm models of a run that is refused anyway.
             raise self._refusal(needed_gib, available_gib, estimate_gib)
+
+    def refuse_never_fits(self, payload: Mapping[str, object]) -> None:
+        """Refuse a request whose extrapolated figure passes what this machine can give a run.
+
+        The figure exists only on the machine and the pack it was fitted on, so another machine
+        is not held to it. It is not a shortage of free memory, which a wait or a release can
+        change, so it holds with the memory check off, and it is a bad request (400), not 503.
+        """
+        total_gib = cache(self._total_gib)  # the catalog and this check read one probe
+        figure = self._estimates.ceiling(payload, total_gib)
+        if figure is None:
+            return
+        total = total_gib()
+        if figure + OS_RESERVE_GIB <= total:
+            return
+        raise InvalidJob(
+            f"This request needs about {figure:.1f} GiB. The figure extends the measurements on this machine "
+            "model past the largest request measured, so it is an estimate, not a measured peak. It passes the "
+            f"{total - OS_RESERVE_GIB:.1f} GiB this machine can give a run: {total:.1f} GiB less "
+            f"{OS_RESERVE_GIB:.0f} GiB reserved for the operating system. Choose a smaller size or fewer frames."
+        )
+
+    def _total_gib(self) -> float:
+        return self._memory_headroom()[0] / GIB
 
     def prepare(self, payload: Mapping[str, object], should_stop: Callable[[], bool] = lambda: False) -> None:
         """Free loaded models until the run fits, then check the measured headroom.

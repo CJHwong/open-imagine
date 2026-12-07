@@ -51,6 +51,10 @@ fetch_lora(sys.argv[2], sys.argv[3], Path(sys.argv[4]))
 """
 
 
+DOWNLOAD_RECORDS = Path(".cache") / "huggingface" / "download"
+"""Where the hub keeps its record of each file it downloaded into a folder."""
+
+
 @dataclass(frozen=True)
 class PackSource:
     """Where a pack that the config names as a folder comes from. `files` are the names a
@@ -72,6 +76,26 @@ class PackSource:
 
     def absent(self, folder: str) -> tuple[str, ...]:
         return tuple(name for name in self.files if not (Path(folder) / name).is_file())
+
+    def recorded(self, folder: str) -> bool:
+        """Whether the folder holds this pack at this revision. A hub download into a folder,
+        the prepare step's or `hf download --local-dir`, writes a record per file: the revision,
+        the etag and the time. The hub reads a record older than its file as stale, and so does
+        this check, so a file copied over the pack does not pass. Every required file must pass,
+        and an optional file only when it is there."""
+        root = Path(folder)
+        present = [name for name in self.files if name not in self.optional or (root / name).is_file()]
+        return all(self._recorded(root, name) for name in present)
+
+    def _recorded(self, root: Path, name: str) -> bool:
+        try:
+            lines = (root / DOWNLOAD_RECORDS / f"{name}.metadata").read_text().splitlines()
+            modified = (root / name).stat().st_mtime
+            written = float(lines[2])
+        except (OSError, IndexError, ValueError):
+            return False
+        # The hub allows one second, because a file's time is not always precise.
+        return lines[0] == self.revision and modified - 1 <= written
 
 
 class MlxVideoRunner:

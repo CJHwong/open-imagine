@@ -280,26 +280,57 @@ def test_the_fitted_peak_extends_the_measured_line_past_its_last_row(shape, chan
     assert ltx_memory.fitted_peak_gib(*shape, **changes) == pytest.approx(fitted, abs=0.05)
 
 
-def test_a_clip_is_refused_only_past_the_ceiling():
-    assert ltx_memory.REFUSAL_GIB == 56.0
-    assert ltx_memory.refused_peak_gib(1920, 1088, 361) == pytest.approx(66.5, abs=0.05)
-    assert ltx_memory.refused_peak_gib(1920, 1088, 241) is None
+def clip(width, height, frames, **extra):
+    return {"mode": "generate", "width": width, "height": height, "num_frames": frames, **extra}
 
 
-def test_a_clip_drawn_against_a_track_is_refused_on_the_track_line():
+def test_the_ceiling_figure_is_the_fitted_line_of_a_generate():
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 361)) == pytest.approx(66.5, abs=0.05)
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 241)) == pytest.approx(52.4, abs=0.05)
+
+
+def test_the_ceiling_figure_of_a_clip_drawn_against_a_track_is_on_the_track_line():
     # 1920x1088x121 is 32.64 k tokens: 27.5 + 0.96 x 32.06 + 1.5 = 59.8 GiB. Without the track it
-    # reads 38.3 and runs unchecked.
-    assert ltx_memory.refused_peak_gib(1920, 1088, 121, track=True) == pytest.approx(59.8, abs=0.05)
-    assert ltx_memory.refused_peak_gib(1920, 1088, 121) is None
-    assert ltx_memory.refused_peak_gib(1280, 704, 241, track=True) is None
+    # reads 38.3.
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 121, audio="voice.wav")) == pytest.approx(59.8, abs=0.05)
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 121, has_audio=True)) == pytest.approx(59.8, abs=0.05)
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 121)) == pytest.approx(38.3, abs=0.05)
+
+
+def test_the_ceiling_figure_adds_the_measured_shares():
+    bare = ltx_memory.ceiling_peak_gib(clip(1920, 1088, 265))
+    keyframe = [{"name": "key.png", "image": "cGljdHVyZQ==", "frame_index": 0}]
+
+    assert bare is not None
+    assert bare == pytest.approx(55.2, abs=0.05)
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 265, references=keyframe)) == pytest.approx(63.2, abs=0.05)
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 265, fast_mode=True)) == pytest.approx(bare + 0.1)
+    assert ltx_memory.ceiling_peak_gib(clip(1920, 1088, 265, loras=["motion"])) == pytest.approx(bare + 2.0)
 
 
 @pytest.mark.parametrize(
-    ("shape", "track", "last_unchecked", "first_refused"),
+    "payload",
+    (
+        {**clip(1920, 1088, 361), "mode": "edit", "adapter": "layout-to-render"},
+        clip(1920, 1088, "many"),
+        clip(0, 1088, 361),
+    ),
+)
+def test_an_edit_or_an_unreadable_shape_has_no_ceiling_figure(payload):
+    assert ltx_memory.ceiling_peak_gib(payload) is None
+
+
+@pytest.mark.parametrize(
+    ("shape", "track", "last_under", "first_over"),
     (((1920, 1088), False, 265, 273), ((1920, 1088), True, 105, 113), ((1280, 704), True, 249, 257)),
 )
-def test_the_refusal_starts_where_the_line_passes_the_ceiling(shape, track, last_unchecked, first_refused):
+def test_on_a_64_gib_mac_the_ceiling_figure_passes_56_gib_where_the_old_refusal_began(
+    shape, track, last_under, first_over
+):
     width, height = shape
+    extra = {"audio": "voice.wav"} if track else {}
 
-    assert ltx_memory.refused_peak_gib(width, height, last_unchecked, track=track) is None
-    assert ltx_memory.refused_peak_gib(width, height, first_refused, track=track) is not None
+    under = ltx_memory.ceiling_peak_gib(clip(width, height, last_under, **extra))
+    over = ltx_memory.ceiling_peak_gib(clip(width, height, first_over, **extra))
+    assert under is not None and over is not None
+    assert under <= 56 < over

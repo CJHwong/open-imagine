@@ -114,6 +114,9 @@ class Checking:
     def __call__(self, payload):
         return self._check(payload)
 
+    def refuse_never_fits(self, payload):
+        return None
+
     def coverage(self, payload):
         return None
 
@@ -1773,6 +1776,9 @@ def test_a_queued_reservation_waits_and_is_admitted_when_its_turn_comes():
         def __init__(self):
             self.calls = []
 
+        def refuse_never_fits(self, payload):
+            return None
+
         def coverage(self, payload):
             self.calls.append("coverage")
 
@@ -1809,6 +1815,9 @@ def test_a_queued_request_that_fails_admission_is_recorded_and_releases_the_queu
     from studio.l1_entities.errors import InsufficientMemory
 
     class Admission:
+        def refuse_never_fits(self, payload):
+            return None
+
         def coverage(self, payload):
             return None
 
@@ -1899,6 +1908,9 @@ def test_a_queued_batch_is_admitted_with_its_items_when_its_turn_comes():
     class Admission:
         def __init__(self):
             self.payloads = []
+
+        def refuse_never_fits(self, payload):
+            return None
 
         def coverage(self, payload):
             self.payloads.append(payload)
@@ -2392,6 +2404,110 @@ def test_a_layout_edit_meets_its_memory_charge_through_reserve(width, height, ad
     else:
         with pytest.raises(InsufficientMemory):
             api.reserve(payload)
+
+
+LTX_HUGE = {"kind": "video", "backend": "ltx_2_5", "prompt": "A clip", "width": 1920, "height": 1088, "num_frames": 361}
+LTX_SMALL = {**LTX_HUGE, "width": 768, "height": 448, "num_frames": 121}
+
+
+def ltx_scope_api(tmp_path, monkeypatch, *, machine="Apple M5 Pro", total_gib=64, model="pinned", enabled=False):
+    """The studio's own estimate wiring for a simulated Mac: its SoC, its memory, its pack and the
+    check setting. Free memory is the whole machine, so only the never-fits figure can refuse."""
+    import os
+    import sys
+
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+    from studio.l3_interface_adapters.gateways.memory import catalog_memory_estimate_gateway as catalog
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import build_memory_estimates
+    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import PACK
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(catalog, "_machine_name", lambda: machine)
+    folder = tmp_path / "ltx-2.5-q8"
+    records = folder / ".cache" / "huggingface" / "download"
+    records.mkdir(parents=True)
+    for name in PACK.required:
+        (folder / name).write_bytes(b"weights")
+        stamp = os.stat(folder / name).st_mtime + 1
+        (records / f"{name}.metadata").write_text(f"{PACK.revision}\netag\n{stamp}\n")
+
+    class Config:
+        def backend(self, name):
+            if name != "mlx_video":
+                return {}
+            return {"model_ltx25": str(folder) if model == "pinned" else model}
+
+    gib = 1024**3
+    admission = ResourceAdmission(
+        lambda: (total_gib * gib, total_gib * gib),
+        build_memory_estimates(Config()),
+        InMemoryStudioSettingsGateway(enabled),
+    )
+    return api_for(FakeController(), UncheckedFormVideo(), resource_admission=admission)
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+@pytest.mark.parametrize(("total_gib", "refused"), ((32, False), (48, False), (64, True), (96, False), (128, False)))
+def test_the_ltx_never_fits_refusal_holds_only_on_the_calibrated_64_gib_m5_pro(
+    tmp_path, monkeypatch, total_gib, refused, enabled
+):
+    """The line was fitted on a 64 GiB M5 Pro. A 32 or 48 GiB Mac is not refused on its figures,
+    and a 96 or 128 GiB Mac is not held to its 56 GiB: each runs unmeasured."""
+    api = ltx_scope_api(tmp_path, monkeypatch, total_gib=total_gib, enabled=enabled)
+
+    if refused:
+        with pytest.raises(InvalidJob, match=r"about 66\.5 GiB.*not a measured peak.*56\.0 GiB"):
+            api.reserve(LTX_HUGE)
+    else:
+        operation = api.reserve(LTX_HUGE)
+        assert operation.get("memory_check") == ("unmeasured" if enabled else None)
+
+
+@pytest.mark.parametrize("machine", ("Apple M5 Max", "Apple M1 Pro", "Apple M4 Pro", ""))
+def test_another_soc_with_64_gib_does_not_inherit_the_m5_pro_refusal(tmp_path, monkeypatch, machine):
+    api = ltx_scope_api(tmp_path, monkeypatch, machine=machine)
+
+    assert api.reserve(LTX_HUGE)["mode"] == "generate"
+
+
+@pytest.mark.parametrize("model", ("dgrauet/ltx-2.5-mlx-q8", "acme/ltx-2.5-finetune", "~/models/custom-ltx-pack", ""))
+def test_a_custom_ltx_checkpoint_does_not_inherit_the_pinned_pack_refusal(tmp_path, monkeypatch, model):
+    api = ltx_scope_api(tmp_path, monkeypatch, model=model, enabled=True)
+
+    operation = api.reserve(LTX_HUGE)
+    assert operation["memory_check"] == "unmeasured"
+
+
+def test_an_ltx_plugin_pack_has_no_figure_and_is_not_refused(tmp_path, monkeypatch):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=True)
+
+    assert api.reserve({**LTX_HUGE, "backend": "acme_pack"})["memory_check"] == "unmeasured"
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+def test_a_batch_with_one_clip_past_the_ceiling_is_refused_before_a_slot(tmp_path, monkeypatch, enabled):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=enabled)
+    batch = {key: value for key, value in LTX_SMALL.items() if key not in ("width", "height", "num_frames")}
+    items = [{"width": 768, "height": 448, "num_frames": 121}, {"width": 1920, "height": 1088, "num_frames": 361}]
+
+    with pytest.raises(InvalidJob, match=r"66\.5 GiB"):
+        api.reserve({**batch, "items": items})
+    assert api.state()["operations"] == []
+    assert api.reserve({**batch, "items": items[:1]})["batch_total"] == 1
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+def test_a_queued_clip_past_the_ceiling_is_refused_at_submit_and_again_at_its_turn(tmp_path, monkeypatch, enabled):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=enabled)
+
+    with pytest.raises(InvalidJob, match=r"66\.5 GiB"):
+        api.reserve(LTX_HUGE, queued=True)
+    assert api.state()["operations"] == []
+    operation = {"id": "op", "kind": "video", "workspace": "video", "backend": "ltx_2_5", "mode": "generate"}
+    with pytest.raises(InvalidJob, match=r"66\.5 GiB"):
+        api._admit(operation, LTX_HUGE)
+    api._admit(operation, LTX_SMALL)
 
 
 @pytest.mark.parametrize(
