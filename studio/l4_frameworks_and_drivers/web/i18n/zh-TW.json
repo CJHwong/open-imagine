@@ -1173,6 +1173,7 @@
   "run.field.text": "朗讀內容",
   "run.field.voice": "聲音描述",
   "run.live": "進行中",
+  "run.memory.bounded": "依推估的上限檢查記憶體，這個設定沒有實測資料",
   "run.memory.unmeasured": "這個設定還沒有量測資料，所以沒有檢查記憶體",
   "run.sheet.close": "關閉",
   "run.sheet.note": "完成後可在結果中查看詳細資料。",

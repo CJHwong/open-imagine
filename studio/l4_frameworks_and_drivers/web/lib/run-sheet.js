@@ -135,15 +135,18 @@ function listFor(rows, longValues) {
   return list;
 }
 
-// `memoryCheck` is the studio's answer to this page's own request. The check runs only on a
-// setup someone measured, so an unmeasured run says it went ahead unchecked.
+// `memoryCheck` is the studio's answer to this page's own request. A measured run needs no note.
+// An unmeasured run says it went ahead unchecked, and a bounded run that its figure was an
+// estimated bound, so neither reads as measured.
+const MEMORY_NOTES = {unmeasured: 'run.memory.unmeasured', bounded: 'run.memory.bounded'};
+
 export function openRunSheet({kind, model, mode, request = {}, live = null, id = 'run-sheet', memoryCheck = ''}) {
   const body = document.createElement('div');
   body.className = 'run-sheet';
   const head = requestRows(kind, request);
   if (shown(model)) head.unshift([LABELS.model, model]);
   if (shown(mode)) head.unshift([LABELS.mode, mode]);
-  if (memoryCheck === 'unmeasured') head.push(['run.field.memory', t('run.memory.unmeasured')]);
+  if (MEMORY_NOTES[memoryCheck]) head.push(['run.field.memory', t(MEMORY_NOTES[memoryCheck])]);
   body.append(listFor(head, true));
 
   const liveList = document.createElement('dl');
