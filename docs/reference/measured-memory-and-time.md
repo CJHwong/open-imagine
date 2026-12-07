@@ -937,7 +937,7 @@ A request that a 64 GiB Mac cannot hold is refused before it runs. The Mac keeps
 Between the last measured row and the refusal, a request has no figure and runs unchecked, because no run measured it on this machine and its line stays under what the Mac holds:
 
 - Without a track: above 40.48 thousand tokens, so 1920x1088 from 153 to 265 frames.
-- With a track: above 22.0 thousand tokens, for example 1152x768 from 201 to 257 frames, 1280x704 from 201 to 249, 1920x1088 from 81 to 105, and 768x768, 960x640 and 1024x576 from about 290 to 361.
+- With a track: above 22.0 thousand tokens, for example 1152x768 from 201 to 257 frames, 1280x704 from 201 to 249, 1920x1088 from 81 to 105, 768x768 and 1024x576 from 305 to 361, and 960x640 from 289 to 361.
 - Keyframes past 121 frames or past 768x768x97, as before.
 
 ### Qwen Turbo warm admission, 2026-12-06
