@@ -7,7 +7,7 @@ before the case (13 GiB that the idle studio process held). Some long runs swapp
 read low; each line below covers them as measured.
 
 AuK splits a script into calls and runs them in turn. The rows below split at 25 seconds; the
-Mac now splits at 15 (see chunks.py). The longest call sets the peak: a five-call script peaked
+Mac now splits at 12 (see chunks.py). The longest call sets the peak: a five-call script peaked
 at the level of one 24-second call. A requested length is one call and still reaches 25 seconds.
 
     mode     longest call   reference   peak GiB
@@ -23,15 +23,16 @@ at the level of one 24-second call. A requested length is one call and still rea
     design     23.3 s x 4        -       39
 
 Design is a line through the rows above. Clone and edit were refitted on 2026-12-06 at the
-admission figure, the headroom drop: see the constants below. Without the margin, both stay
-above every clean row.
+headroom drop, and on 2026-12-07 the reference term was raised to cover the process tree's
+footprint, which does not fall as the reference grows: see the constants below. Without the
+margin, both stay above every clean row.
 
 Measured again on the clean host on 2026-12-05, as the free-memory drop from the headroom probe:
 AuK Base design 4.4 s took 18.4 GiB, a 71-word two-call design took 24.0, and clone 4.5 s took
 15.2. AuK Flash took 15.6 for a 4.4-second edit with a 4.5-second reference, 17.2 for a clone
 with a 115-second reference, and 32.9 for a 97-word two-call design. All stay below the bound
 above. AuK Base uses the same estimator. A clone reference runs to the adapter's 120 seconds.
-Clone and design split a script into calls of at most 15 seconds on the Mac. A seconds value
+Clone and design split a script into calls of at most 12 seconds on the Mac. A seconds value
 makes one call of up to 25 seconds, and the adapter refuses it for a longer script.
 
 Edit is not split. The engine runs one call, with the requested seconds or the reference length.
@@ -69,21 +70,22 @@ CLONE_BASE_GIB = 18.5
 CLONE_GIB_PER_CALL_SECOND = 1.56
 # Past a 9.63-second call the reference stops adding memory: a 14.82-second call measured 29.91,
 # 30.23 and 28.47 GiB at references of 4.5, 44.5 and 104.5 seconds, run at 45 to 48 GiB free,
-# where the same cases read 2 to 4 GiB lower than at 51. So a call up to the Mac chunk length
-# pays the larger of the 9.63-second bound at its reference and the call slope alone. That keeps
-# the bound from falling as the call grows. A longer call is a requested length and pays the sum.
+# where the same cases read 2 to 4 GiB lower than at 51. So a call up to 15 seconds pays the
+# larger of the 9.63-second bound at its reference and the call slope alone. That keeps the bound
+# from falling as the call grows. A longer call pays the sum. The 15 seconds is the Mac chunk
+# these rows were measured at, not the chunk now: a requested call of 12 to 15 s keeps its bound.
 REFERENCE_TERM_LAST_CALL_SECONDS = 9.63
-# The reference adds memory up to a peak near 44.5 seconds and less after it: a 4.4-second call
-# dropped at most 17.62, 23.78, 27.88, 25.12, 22.2 and 22.81 GiB at 4.5, 24.5, 44.5, 64.5, 84.5
-# and 104.5 seconds. Each knot is that row less the base and the call, in (reference seconds,
-# GiB), interpolated between. The plateau to 64.5 covers a peak the samples may have missed.
+FLAT_LAST_CALL_SECONDS = 15.0
+# The reference term, in (reference seconds, GiB), interpolated between and held flat past either
+# end. A 4.4-second call dropped at most 17.62, 23.78, 27.88, 25.12, 22.2 and 22.81 GiB at 4.5,
+# 24.5, 44.5, 64.5, 84.5 and 104.5 seconds, so the drop falls past 64.5. The footprint does not:
+# an 11.85-second call peaked at 22.95, 32.09, 33.65 and 35.83 GiB at 4.5, 24.5, 44.5 and 104.5
+# seconds on 2026-12-07. The footprint does not depend on free memory, as for LTX-2.5, so the term
+# never falls with the reference. 5.5 at 24.5 is the lowest knot that covers 32.09 with the margin.
 CLONE_REFERENCE_KNOTS = (
     (SHORTEST_REFERENCE_SECONDS, 0.0),
-    (24.5, 5.2),
+    (24.5, 5.5),
     (44.5, 9.4),
-    (64.5, 9.4),
-    (84.5, 4.3),
-    (LONGEST_REFERENCE_SECONDS, 4.3),
 )
 DESIGN_BASE_GIB = 24.0
 DESIGN_GIB_PER_CALL_SECOND = 0.85
@@ -142,7 +144,7 @@ def _longest_call(payload: Mapping[str, object]) -> float | None:
 
 def _clone_peak(call: float, reference: float) -> float:
     """Clone and edit share one bound. See REFERENCE_TERM_LAST_CALL_SECONDS for the flat part."""
-    if REFERENCE_TERM_LAST_CALL_SECONDS < call <= MLX_CHUNK_SECONDS:
+    if REFERENCE_TERM_LAST_CALL_SECONDS < call <= FLAT_LAST_CALL_SECONDS:
         peak = max(_call_and_reference(REFERENCE_TERM_LAST_CALL_SECONDS, reference), _call_term(call))
     else:
         peak = _call_and_reference(call, reference)
