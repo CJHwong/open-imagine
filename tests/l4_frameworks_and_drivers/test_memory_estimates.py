@@ -35,7 +35,7 @@ def test_supported_default_workflows_keep_their_declared_bounds():
     )
 
     assert image == pytest.approx(32.5, abs=0.1)
-    assert video == 25.0
+    assert video == 23.6
 
 
 def test_batch_estimate_uses_the_largest_item_and_output_reserve():

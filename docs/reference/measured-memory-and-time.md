@@ -877,13 +877,13 @@ Office M5 Pro, 64 GiB, the q8 pack, main 964e6630 (enhance-off rows: 7c7ecfff), 
 The charges (`gateways/video/mlx/ltx_2_5/memory_estimate.py`). Each new line adds a 1.5 GiB margin; the older line with the prompt pass on has none:
 
 - Prompt pass off: 22.1 GiB plus 0.46 GiB per thousand tokens above 384x384x25, the upper hull of the six rows. Since the next section it runs to 1024x576x361; a larger clip was not run this way, so it takes the charge with the prompt pass on.
-- Prompt pass on: the older line, 25 to 54 GiB, unchanged. Fast and the LoRA ran with the pass on and peaked at most 1.87 GiB above the prompt-pass-off line, so the pass does not raise the peak by itself, and this line stays the higher one.
+- Prompt pass on: the older line, 25 to 54 GiB, unchanged then. Fast and the LoRA ran with the pass on and peaked at most 1.87 GiB above the prompt-pass-off line, so the pass does not raise the peak by itself. (Since the next section, a clip with the pass on pays the prompt-pass-off line.)
 - Fast mode adds 0.1 GiB to either line. Neither Fast nor the LoRA ran with the pass off.
 - A LoRA adds 2.0 GiB to either line. The rows used the largest LTX-2.5 file on hand, `ltx-2.5-22b-ic-lora-restore-1.0.safetensors` (1.71 GB), as a LoRA table. The 2.0 GiB holds for a LoRA file up to that size; a larger file is charged the same and was not measured.
 - An audio track grows with the clip, so it has a line of its own: 27.5 GiB plus 0.88 per thousand tokens, up to 1024x576x97 (since the next section, 0.96 up to 1280x704x97). Fast and a LoRA add their shares to it; no run had a track and a LoRA together, and the page refuses that pair today. A larger clip with a track, or a track with keyframes, has no figure and runs unchecked.
 - Keyframes keep their charge only with the prompt pass on and no Fast, LoRA or track, as measured. With any of those they have no figure and run unchecked, as before.
 
-At 40 GiB free, with the 8 GiB reserve, a charge above 32 GiB is refused. These requests ran unchecked before and are refused now (a portrait size behaves as its landscape twin):
+At 40 GiB free, with the 8 GiB reserve, a charge above 32 GiB is refused. These requests ran unchecked before and were refused then; the next section lowers most of these charges (a portrait size behaves as its landscape twin):
 
 - Prompt pass off, with or without Fast or a LoRA: 1920x1088x97.
 - Prompt pass on with a LoRA: every size the plain request already refuses, and also 768x448x121, 768x512x121, 1152x768x49 and 1280x704x49.
@@ -906,7 +906,19 @@ Office M5 Pro, 64 GiB, the q8 pack, main bd4b5446 plus the change that uses thes
 | 768x448x241, track | 10.42 | 33.19 | 32.17 | 45.22 | 936.9 | 4.87, 1.68 |
 | 1280x704x97, track | 11.44 | 37.90 | 31.98 | 44.36 | 962.1 | 1.68, 1.68 |
 
-- The peak follows the tokens, not the frames, and the prompt pass adds nothing at these clips. So both lines without a track now run to 361 frames: the prompt-pass-off line up to 1024x576x361, which it covers with 3.8 GiB to spare, and the line with the pass on up to 1920x1088x97, as before.
+- The peak follows the tokens, not the frames, and the prompt pass adds nothing at these clips. Every row with the pass on, on the same footing, sits under the prompt-pass-off line plus the margin: 768x448x121 at 24.0 (line 25.65), Fast 22.11 and 24.75, the LoRA 23.97 and 27.72 with their shares, and the three rows above. So a clip with or without the pass pays the prompt-pass-off line, now up to 1024x576x361, which covers these rows with 3.8 GiB to spare. Above that, up to 1920x1088x97, a clip keeps the older line with the pass on.
+- The older line overcharged the prompt pass, so these requests, refused at 40 GiB free before (charge above 32), are admitted now (frames, old charge to new charge; a portrait size behaves as its landscape twin):
+  - 512x512: 241 (33.2 to 27.0), 361 (37.5 to 28.8)
+  - 640x384: 241 (32.7 to 26.8), 361 (36.7 to 28.4)
+  - 768x448: 241 (36.0 to 28.1), 361 (41.6 to 30.4)
+  - 768x512: 241 (37.7 to 28.8), 361 (44.1 to 31.5)
+  - 768x768: 97 (32.7 to 26.8), 121 (34.7 to 27.6), 241 (44.3 to 31.6)
+  - 960x640: 97 (33.1 to 26.9), 121 (35.1 to 27.8), 241 (45.1 to 31.9)
+  - 1024x576: 97 (32.7 to 26.8), 121 (34.7 to 27.6), 241 (44.3 to 31.6)
+  - 1152x768: 97 (36.9 to 28.5), 121 (39.8 to 29.7)
+  - 1280x704: 97 (37.1 to 28.6), 121 (40.1 to 29.8)
+  - 1920x1088: 49 (40.3 to 29.9)
+  The 241 and 361 frame rows had no figure before this change; their old charge is the older line's value.
 - The track line read 37.06 GiB at 1280x704x97, under that row's 37.90. It is now the upper hull of the six track rows, 27.5 GiB plus 0.96 per thousand tokens, up to 1280x704x97, plus the margin.
 - Keyframes keep their figure only up to 121 frames, the clips they were measured on.
 

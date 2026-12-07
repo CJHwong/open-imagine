@@ -140,11 +140,25 @@ def test_without_the_prompt_pass_the_line_runs_to_the_longest_clip_measured_that
     assert off == pytest.approx(22.1 + 0.46 * (26.496 - 0.576) + 1.5, abs=0.01)
 
 
-def test_without_the_prompt_pass_a_clip_pays_its_own_lower_line():
+def test_the_prompt_pass_pays_the_same_line_as_a_clip_without_it():
+    # Every footprint row with the pass on sat under the line without it, plus the margin.
     on = estimate("video", "ltx_2_5", width=768, height=768, num_frames=121)
     off = estimate("video", "ltx_2_5", width=768, height=768, num_frames=121, enhance=False)
     assert off == pytest.approx(22.1 + 0.46 * (9.216 - 0.576) + 1.5, abs=0.01)
-    assert off is not None and on is not None and off < on
+    assert on == off
+
+
+# The rows with the prompt pass on, on the footing of the line: the process tree's footprint from
+# released models. 768x448x121 is the 2026-12-03 row above the idle studio.
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (((768, 448, 121), 24.0), ((768, 448, 241), 25.25), ((768, 448, 361), 27.31), ((1024, 576, 361), 31.58)),
+)
+def test_a_clip_with_the_prompt_pass_stays_under_the_plain_line_less_the_margin(shape, measured):
+    width, height, frames = shape
+    peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames)
+
+    assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
 
 
 def test_without_the_prompt_pass_a_clip_longer_than_any_measured_that_way_takes_the_line_with_it():

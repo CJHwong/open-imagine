@@ -76,9 +76,8 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 #   track, 2026-12-07: 768x768x121 / 768x448x241 / 1280x704x97   33.20 / 33.19 / 37.90
 #
 # The line is the upper hull of the enhance-off rows. Fast and the LoRA ran with the prompt pass
-# on and peaked at most 1.87 GiB above that line, so the pass does not raise the peak by itself;
-# the request with the pass on keeps the older line above, which is higher. Fast adds 0.1 GiB and
-# a LoRA 2.0 GiB to either line; neither ran with the pass off. The LoRA rows used the largest
+# on and peaked at most 1.87 GiB above that line, so the pass does not raise the peak by itself.
+# Fast adds 0.1 GiB and a LoRA 2.0 GiB; neither ran with the pass off. The LoRA rows used the largest
 # LTX-2.5 file on hand, 1.71 GB, so the 2.0 holds for a file up to that size. A track grows with
 # the clip, so it has a line of its own: the upper hull of its six rows, from 27.47 at 0.576 k
 # tokens to 37.90 at 11.44 k (the first line, 0.88 per k, read 37.06 there), and no figure above
@@ -90,10 +89,12 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 #   768x448x361           15.46       27.29          27.31        30.44
 #   1024x576x361          26.50       31.74          31.58        35.52
 #
-# The peak follows the tokens, not the frames, and the prompt pass adds nothing there, so both
-# lines run to 361 frames. Past 1024x576x361 the enhance-off line was not measured, so a larger
-# clip takes the line with the pass on, which carries no margin. Keyframes were measured only without a variant, so
-# keyframes with the pass off, Fast or a LoRA keep no figure.
+# The peak follows the tokens, not the frames, and the prompt pass adds nothing there. Every row
+# with the pass on, on the same footing (768x448x121 at 24.0, the variants above, these three),
+# sits under the enhance-off line plus the margin, so a clip with the pass on pays that line too.
+# Past 1024x576x361 the line was not measured, so a larger clip, up to 1920x1088x97, takes the
+# older line with the pass on, which carries no margin. Keyframes were measured only without a
+# variant, so keyframes with the pass off, Fast or a LoRA keep no figure.
 NO_ENHANCE_BASE_GIB = 22.1
 NO_ENHANCE_GIB_PER_KTOKEN = 0.46
 NO_ENHANCE_LAST_TOKENS = tokens(1024, 576, 361)
@@ -151,8 +152,7 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     lora = LORA_GIB if payload.get("loras") else 0.0
     if payload.get("audio") or payload.get("has_audio"):
         return _track_peak_gib(token_count, keyframes, fast + lora)
-    peak = _enhanced_peak_gib(token_count) if payload.get("enhance", True) is True else _plain_peak_gib(token_count)
-    return peak + (LTX_KEYFRAME_GIB if keyframes else 0.0) + fast + lora
+    return _plain_peak_gib(token_count) + (LTX_KEYFRAME_GIB if keyframes else 0.0) + fast + lora
 
 
 def _clip_tokens(payload: Mapping[str, object]) -> float | None:
@@ -174,7 +174,8 @@ def _enhanced_peak_gib(token_count: float) -> float:
 
 
 def _plain_peak_gib(token_count: float) -> float:
-    """Without the prompt pass, up to the largest clip measured that way."""
+    """The line without the prompt pass, with or without the pass, up to the largest clip measured
+    without it. The older line with the pass covers the rest, up to 1920x1088x97."""
     if token_count > NO_ENHANCE_LAST_TOKENS:
         return _enhanced_peak_gib(token_count)
     above = max(0.0, token_count - LTX_SMALL_TOKENS)
