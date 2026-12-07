@@ -10,13 +10,15 @@ end of the last word. A six-character clone with a 1.14 s window lost its last c
 in 3 of 8 runs. With 1.5 s it lost none in 8 runs, so no window is shorter than that.
 
 One call holds about 25 seconds: a 24-second clone read 6 of 6 hard words. Longer
-text is split at sentence ends, and a sentence still too long at clause marks.
+text is split at sentence ends, a sentence still too long at clause marks, and a clause still
+too long between its words. Han text has no spaces, so it splits between characters.
 
-The Mac splits at 15 seconds. A 224-word design at 25-second calls needs a 40.6 GiB estimate,
+The Mac splits at 12 seconds. A 224-word design at 25-second calls needs a 40.6 GiB estimate,
 48.6 with the reserve, and an idle 64 GiB M5 Pro has about 46 free, so the check refused it.
-At 15 seconds it needs 34.0, and it ran 0.8 s slower cold with no swap. CUDA keeps 25 seconds,
-the length of the output the user listened to and kept. A requested length still makes one call
-of up to 25 seconds on the Mac: only the automatic split moved.
+At 15 seconds it needed 34.0, and it ran 0.8 s slower cold with no swap. At 12 seconds an
+automatic design needs at most 32.0, so a Mac with 40 GiB free admits every one. CUDA keeps
+25 seconds, the length of the output the user listened to and kept. A requested length still
+makes one call of up to 25 seconds on the Mac: only the automatic split moved.
 """
 
 import re
@@ -25,7 +27,7 @@ HAN_PER_SECOND = 5.3
 WORDS_PER_SECOND = 2.7
 MIN_SECONDS = 1.5
 CUDA_CHUNK_SECONDS = 25.0
-MLX_CHUNK_SECONDS = 15.0
+MLX_CHUNK_SECONDS = 12.0
 # A requested length is one call on every platform, so a text up to this length is not split.
 REQUESTED_CALL_SECONDS = 25.0
 
@@ -33,6 +35,8 @@ HAN = re.compile(r"[㐀-䶿一-鿿]")
 WORD = re.compile(r"[A-Za-z0-9]+(?:['.][A-Za-z0-9]+)*")
 SENTENCE_END = re.compile(r"(?<=[。！？!?；;])|(?<=\.)\s+|\n+")
 CLAUSE_END = re.compile(r"(?<=[，、,：:])")
+# One Han character, or one run of other characters, each with the space after it.
+SPEECH_UNIT = re.compile(r"[㐀-䶿一-鿿]\s*|[^\s㐀-䶿一-鿿]+\s*")
 
 
 def estimate_seconds(text: str) -> float:
@@ -42,7 +46,20 @@ def estimate_seconds(text: str) -> float:
 def _split_long(piece: str, chunk_seconds: float) -> list[str]:
     if estimate_seconds(piece) <= chunk_seconds:
         return [piece]
-    return [part for part in CLAUSE_END.split(piece) if part.strip()]
+    clauses = [part for part in CLAUSE_END.split(piece) if part.strip()]
+    return [chunk for clause in clauses for chunk in _split_words(clause, chunk_seconds)]
+
+
+def _split_words(clause: str, chunk_seconds: float) -> list[str]:
+    """Split a clause that is still too long between its words, or between Han characters."""
+    if estimate_seconds(clause) <= chunk_seconds:
+        return [clause]
+    chunks = [""]
+    for unit in SPEECH_UNIT.findall(clause):
+        if chunks[-1] and estimate_seconds(chunks[-1] + unit) > chunk_seconds:
+            chunks.append("")
+        chunks[-1] += unit
+    return [chunk.strip() for chunk in chunks]
 
 
 def chunk_text(text: str, chunk_seconds: float) -> list[str]:

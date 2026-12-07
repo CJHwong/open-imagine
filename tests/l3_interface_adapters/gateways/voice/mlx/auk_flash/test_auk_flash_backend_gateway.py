@@ -24,7 +24,7 @@ def test_the_gateway_forwards_loading_batching_rendering_and_release(monkeypatch
     assert gateway.run(job, progress, cancelled) is engine.run.return_value
     gateway.release()
 
-    factory.assert_called_once_with(child, "flash", chunk_seconds=15.0)
+    factory.assert_called_once_with(child, "flash", chunk_seconds=12.0)
     engine.load.assert_called_once_with()
     engine.prepare_batch.assert_called_once_with([job], cancelled)
     engine.run.assert_called_once_with(job, progress, cancelled)

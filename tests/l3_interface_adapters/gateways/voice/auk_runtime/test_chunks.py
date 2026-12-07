@@ -62,7 +62,7 @@ def test_the_mac_length_splits_what_the_cuda_length_keeps_in_one_call():
     text = " ".join([sentence] * 3)
     assert len(chunk_text(text, CUDA_CHUNK_SECONDS)) == 1
     chunks = chunk_text(text, MLX_CHUNK_SECONDS)
-    assert len(chunks) == 2
+    assert len(chunks) == 3
     assert all(estimate_seconds(chunk) <= MLX_CHUNK_SECONDS for chunk in chunks)
 
 
@@ -76,11 +76,58 @@ ANNOUNCEMENT = (
 
 
 def test_a_chunk_is_measured_with_the_space_it_is_joined_with():
-    # Measured without the space, "minutes.Please" read as one word, and this script's first chunk
-    # held three sentences and 15.19 seconds.
-    chunks = chunk_text(ANNOUNCEMENT, MLX_CHUNK_SECONDS)
+    # Measured without the space, "minutes.Please" read as one word, and at 15-second chunks this
+    # script's first chunk held three sentences and 15.19 seconds. 15 s is the length that shows it.
+    chunk_seconds = 15.0
+    chunks = chunk_text(ANNOUNCEMENT, chunk_seconds)
     assert [round(estimate_seconds(chunk), 2) for chunk in chunks] == [8.89, 13.33, 10.74]
     assert chunks[0].endswith("behind the yellow line.")
     assert chunks[1].endswith("open until midnight, and the lifts are next to the north stairs.")
     assert " ".join(chunks) == ANNOUNCEMENT
+    assert all(estimate_seconds(chunk) <= chunk_seconds for chunk in chunks)
+
+
+def test_the_mac_chunk_splits_the_announcement_at_its_sentences():
+    chunks = chunk_text(ANNOUNCEMENT, MLX_CHUNK_SECONDS)
+    assert [round(estimate_seconds(chunk), 2) for chunk in chunks] == [8.89, 6.3, 7.04, 10.74]
+    assert " ".join(chunks) == ANNOUNCEMENT
+
+
+def test_a_sentence_with_no_clause_marks_splits_at_its_words():
+    # 81 words, about 30 seconds, with no comma or colon: before, it made one call past 25 seconds.
+    sentence = " ".join(["word"] * 81) + "."
+    chunks = chunk_text(sentence, CUDA_CHUNK_SECONDS)
+    assert len(chunks) == 2
+    assert all(estimate_seconds(chunk) <= CUDA_CHUNK_SECONDS for chunk in chunks)
+    assert " ".join(chunks) == sentence
+
+
+def test_han_text_with_no_marks_splits_between_characters():
+    sentence = "一二三四五六七八九十" * 16 + "。"  # 160 characters, about 30 seconds
+    chunks = chunk_text(sentence, CUDA_CHUNK_SECONDS)
+    assert len(chunks) == 2
+    assert all(estimate_seconds(chunk) <= CUDA_CHUNK_SECONDS for chunk in chunks)
+    assert "".join(chunks) == sentence
+
+
+def test_mixed_text_with_no_marks_keeps_each_word_whole():
+    sentence = ("今天用 iPhone 拍照" * 30).strip()
+    chunks = chunk_text(sentence, MLX_CHUNK_SECONDS)
+    assert len(chunks) > 1
     assert all(estimate_seconds(chunk) <= MLX_CHUNK_SECONDS for chunk in chunks)
+    assert all("iPhone" in chunk or "iPh" not in chunk for chunk in chunks)
+    assert " ".join(chunks).replace(" ", "") == sentence.replace(" ", "")
+
+
+def test_a_clause_still_too_long_splits_at_its_words():
+    clause = " ".join(["word"] * 81)
+    chunks = chunk_text(f"Short start, {clause}.", CUDA_CHUNK_SECONDS)
+    assert all(estimate_seconds(chunk) <= CUDA_CHUNK_SECONDS for chunk in chunks)
+    assert " ".join(chunks) == f"Short start, {clause}."
+
+
+def test_a_word_split_keeps_the_marks_that_cling_to_a_word():
+    sentence = " ".join(["(word)"] * 81) + "."
+    chunks = chunk_text(sentence, CUDA_CHUNK_SECONDS)
+    assert len(chunks) == 2
+    assert all(chunk.count("(") == chunk.count(")") for chunk in chunks)

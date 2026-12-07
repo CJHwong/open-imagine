@@ -48,7 +48,8 @@ CHUNK_CALL = "The next train leaves from platform three. " * 5 + "Please keep yo
 
 
 # The higher of two fresh-studio runs per cell on 2026-12-06, at the headroom drop: a 9.63-second
-# call at about 51 GiB free, a 14.82-second call at 45 to 48 GiB free.
+# call at about 51 GiB free, a 14.82-second call at 45 to 48 GiB free. The Mac chunk was 15 s then.
+# At 12 s, CHUNK_CALL splits, so its row asks for the measured length as one call.
 @pytest.mark.parametrize(
     ("text", "reference_seconds", "measured"),
     (
@@ -61,10 +62,21 @@ CHUNK_CALL = "The next train leaves from platform three. " * 5 + "Please keep yo
         (CHUNK_CALL, 104.5, 28.47),
     ),
 )
-def test_a_clone_up_to_the_mac_chunk_covers_its_measured_drop(text, reference_seconds, measured):
-    estimate = estimate_peak_gib({"mode": "clone", "text": text, "reference": reference(reference_seconds)})
+def test_a_clone_up_to_the_measured_call_covers_its_measured_drop(text, reference_seconds, measured):
+    seconds = estimate_seconds(text) if text == CHUNK_CALL else 0
+    estimate = estimate_peak_gib(
+        {"mode": "clone", "text": text, "seconds": seconds, "reference": reference(reference_seconds)}
+    )
 
     assert estimate is not None and measured < estimate - MARGIN_GIB
+
+
+def test_a_requested_call_up_to_15_seconds_keeps_the_flat_bound_after_the_shorter_mac_chunk():
+    # The flat part was measured up to a 14.82-second call. The 9.63-second bound at a 44.5-second
+    # reference is 36.06, so 37.6 with the margin; the summed bound would read 45.7.
+    estimate = estimate_peak_gib({"mode": "clone", "text": SHORT, "seconds": 14.82, "reference": reference(44.5)})
+
+    assert estimate == 37.6
 
 
 @pytest.mark.parametrize("reference_seconds", (4.5, 24.5, 44.5, 64.5, 104.5, 120))
@@ -140,7 +152,7 @@ def test_a_short_edit_and_clone_cover_their_measured_drops(mode, measured):
 
 
 @pytest.mark.parametrize("text", (ONE_CALL, FIVE_CALLS))
-def test_the_mac_estimate_charges_the_longest_15_second_chunk(text):
+def test_the_mac_estimate_charges_the_longest_mac_chunk(text):
     longest = max(estimate_seconds(chunk) for chunk in chunk_text(text, MLX_CHUNK_SECONDS))
 
     assert longest <= MLX_CHUNK_SECONDS < estimate_seconds(text)
