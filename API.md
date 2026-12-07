@@ -1075,8 +1075,9 @@ is 1920×1088. Install the Layout-To-Render adapter and the LTX-2.5 pack's v1_0 
 missing upscaler files fail clearly.
 On the Mac, the result carries the source clip's first audio track, padded with silence or cut to
 the result's length, and a source with no audio track gives a result with no audio track. The Mac reads the source's first frames at the source's own
-rate, so a source that is not at 24 fps drifts against its track. On CUDA the result carries a
-newly generated track, and the source's audio is not preserved.
+rate, so a source that is not at 24 fps drifts against its track. CUDA keeps the source's first
+audio track the same way. It reads the source's frames on the result's timeline, so a source at
+another frame rate does not drift; a source whose audio starts later than its video still does.
 The rendered docs contain a complete example with explicit base64 placeholders.
 [Official guide](https://docs.ltx.io/open-source-model/vfx-post-production/layout-to-render) ·
 [Model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render).

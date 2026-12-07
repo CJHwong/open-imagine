@@ -427,6 +427,15 @@ def decode_track(encoded: str, rate: int, limit: int):
     """The track as stereo float samples at the given rate, decoded in memory and only as
     far as the clip. Every track is stereo because the audio VAE's first convolution takes
     two channels."""
+    samples = decoded_samples(encoded, rate, limit)
+    if samples is None:
+        raise ValueError("The audio track holds no sound this child can decode.")
+    return samples
+
+
+def decoded_samples(encoded: str, rate: int, limit: int):
+    """The first audio stream as stereo float samples at `rate`, cut to `limit`; None when it
+    decodes to no sound."""
     import av
     import numpy as np
 
@@ -443,8 +452,33 @@ def decode_track(encoded: str, rate: int, limit: int):
         else:
             pieces.extend(resampled.to_ndarray() for resampled in resampler.resample(None))
     if not pieces:
-        raise ValueError("The audio track holds no sound this child can decode.")
+        return None
     return np.concatenate(pieces, axis=1)[:, :limit].astype("float32")
+
+
+def source_track(encoded: str, rate: int, limit: int):
+    """The source clip's first audio track as stereo samples at `rate`, cut to `limit`.
+
+    None when the clip has no audio stream, or one that decodes to no sound, so a silent source
+    gives a silent result. Layout to Render keeps this track instead of the one the model
+    generates, as the Mac runner does.
+    """
+    import av
+
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.audio:
+            return None
+    return decoded_samples(encoded, rate, limit)
+
+
+def fitted_track(samples, length: int):
+    """The samples padded with silence or cut to `length`, as a tensor the encoder takes."""
+    import numpy as np
+    import torch
+
+    if samples.shape[1] < length:
+        samples = np.pad(samples, ((0, 0), (0, length - samples.shape[1])))
+    return torch.from_numpy(np.ascontiguousarray(samples[:, :length]))
 
 
 def waveform_to_mel(pipe, waveform):
@@ -529,6 +563,11 @@ def run(pipe, job: dict) -> dict:
         arguments["audio_latents"] = encode_track(pipe, decode_track(job["audio"], vae_rate, round(seconds * vae_rate)))
         arguments["freeze_audio"] = True
         track = torch.from_numpy(decode_track(job["audio"], output_rate, round(seconds * output_rate)))
+    source = None
+    layout = (job.get("edit") or {}).get("adapter") == "layout-to-render"
+    if layout and job.get("include_audio", True):
+        # Read before the render, so a source whose track cannot be decoded costs no GPU time.
+        source = source_track(job["edit"]["clip"], output_rate, round(seconds * output_rate))
     if job.get("enhance"):
         arguments["enable_prompt_enhancement"] = True
     if job.get("references"):
@@ -547,7 +586,12 @@ def run(pipe, job: dict) -> dict:
     result = run_edit(pipe, job["edit"], arguments) if job.get("edit") else pipe(**arguments)
     frames = unpack(result[0])
     audio, audio_sample_rate = None, None
-    if job.get("include_audio", True):
+    if layout:
+        if source is not None:
+            # The clip can be shorter than asked: the source keeps a 1 + 8k prefix of frames.
+            audio = fitted_track(source, round(len(frames) / arguments["frame_rate"] * output_rate))
+            audio_sample_rate = output_rate
+    elif job.get("include_audio", True):
         if track is not None:
             audio, audio_sample_rate = track, output_rate
         else:

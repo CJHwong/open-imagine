@@ -817,6 +817,15 @@ cut to the clip's length. Checked on 2026-12-07, office M5 Pro, a fresh studio p
 fit reads them -0.1% to +10.8% low, and main took the same 81.4 s with the track, so the fit
 stays. The drops were 34.86 to 46.80 GiB, under the 54.04 GiB charge.
 
+The CUDA Layout result carries the source clip's first audio track too. The child reads the track
+before the render, then pads or cuts it to the frames the render returns. The engine still makes
+its own track, and the child drops it. Checked on 2026-12-07 on the DGX Spark, a fresh studio per
+tree, 768 × 448 × 49, seed 7: main 5f70704f and the change decoded to the same video frames with a
+voiced and a silent source. The voiced source's track came back at 2.042 s (correlation 0.9994;
+main's generated track: -0.0003), and the silent source gave no audio stream. The runs took 88.3 s
+cold and 29.0 s warm, against 100.2 and 26.7 on main, and dropped 83.77 to 84.18 GiB, under the
+94.1 GiB charge.
+
 Before this change a Layout request had no memory estimate at any size, because an edit had
 none. An earlier campaign on the same day sent Layout's fields without `mode`. The studio then
 ran a Generate with the look image as a keyframe, and dropped the clip and the effect without an
