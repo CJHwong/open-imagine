@@ -982,6 +982,24 @@ Office M5 Pro, 64 GiB, the q8 pack, main bd4b5446 plus the change that uses thes
 - Measured up to the new tops: the prompt pass on, and a bare track. The other variants take the same line, extended past their own measured rows, because each had no figure before and none is admitted at 40 GiB free: the prompt pass off past 1024x576x361 (within 0.4 GiB of the pass on up to there), Fast and the LoRA with their fixed shares past 1280x704x97, and a track with Fast or a LoRA past 1280x704x97.
 - Keyframes keep their figure only up to 121 frames, the clips they were measured on.
 
+The largest clips, measured on 2026-12-08: the same machine, pack and settings, a fresh studio per case, OrbStack's virtual machine stopped. Peak is the footprint's kernel ledger, the sampled peak and then each process's own peak (see the [measurement runner](../../scripts/measure/README.md)). Own compressed is the part of the studio tree's memory that macOS had compressed or swapped at its highest. Free low is the lowest free plus inactive memory. The line includes the 1.5 GiB margin.
+
+| Request | Thousand tokens | Peak (GiB) | Line (GiB) | Own compressed (GiB) | Free at submit, low (GiB) | Swap used, start and highest (GB) | Time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 1920x1088x153 | 40.80 | 37.29, 38.21 | 42.10 | 7.08 | 42.79, 17.52 | 1.25, 1.25 | 982 |
+| 1920x1088x193 | 51.00 | 41.43, 42.38 | 46.80 | 24.86 | 44.28, 7.57 | 1.25, 3.55 | 1456 |
+| 1920x1088x241 | 63.24 | 46.35, 47.30 | 52.43 | 23.21 | 47.73, 7.15 | 3.52, 7.40 | 2048 |
+| 1280x704x209, track | 23.76 | 40.84, 40.86 | 51.26 | 0.00 | 52.98, 20.53 | 7.34, 7.34 | 2204 |
+| 1024x576x361, track | 26.50 | 42.90, 42.90 | 53.88 | 0.04 | 50.31, 19.60 | 7.25, 7.25 | 2329 |
+| 1920x1088x97, track | 26.52 | 37.89, 38.75 | 53.91 | 0.00 | 51.08, 21.73 | 7.10, 7.10 | 2498 |
+| 1920x1088x105, track | 28.56 | 38.35, 39.27 | 55.86 | 17.79 | 48.27, 15.01 | 7.09, 7.09 | 2755 |
+
+- Every peak sits under its line. 1920x1088x193 and 1024x576x361 were held out of the choice of the top and sit 4.4 and 11.0 GiB under it.
+- 1920x1088x241 read 46.35 GiB on 2026-12-07 too, and its denoising steps took 480 to 487 s against 486 to 507, so the figure repeats.
+- 1920x1088x153 finished with 17.5 GiB free and no swap. 1920x1088x193 and 241 finished under heavy memory compression: about 7 GiB free at the lowest, 23 to 25 GiB of the studio's own memory compressed or swapped, and swap grown by 2.3 and 3.9 GB. A run that finishes that way is not an acceptable workload, so neither row sets the top. Their denoising steps scaled with the tokens as the smaller clips did, so the paging did not visibly slow them.
+- The line without a track now runs to 1920x1088x153, and the track's line to 1920x1088x105. Neither slope changed.
+- The two track rows at 26.5 thousand tokens differ by 4.2 GiB. The 361-frame clip carries a 15-second track and the 97-frame clip a 4-second one, so the track's length also moves its peak. The line charges by tokens only and covers both.
+
 On this machine and pack only, the 64 GiB M5 Pro with the pinned q8 pack in a folder whose download records name the pinned revision (a hub id has no figure), a request it cannot hold is refused before it runs, with the memory check on or off. The line carried past its last row is an extrapolation, not a measured peak. The Mac keeps 8 GiB for the system, so a generate whose extrapolated line passes 56 GiB is refused with the figure. Another Mac, SoC or pack is not refused on these figures: it runs unmeasured. The line without the prompt pass is used for a clip without a track, since the pass does not raise the peak, and the track line for a clip with one. Fast, a LoRA and keyframes add their shares (keyframes 8 GiB). An edit keeps its own figures and is not refused this way. Refused:
 
 - Without a track: above 71.0 thousand tokens, so 1920x1088 from 273 frames.
@@ -989,8 +1007,8 @@ On this machine and pack only, the 64 GiB M5 Pro with the pinned q8 pack in a fo
 
 Between the last measured row and the refusal, a request has no figure and runs unchecked, because no run measured it on this machine and its line stays under what the Mac holds:
 
-- Without a track: above 40.48 thousand tokens, so 1920x1088 from 153 to 265 frames. 1920x1088x241 ran at 46.35 GiB, under its 52.43 line. The footprint counts swapped pages, so the figure is valid. But swap grew 9 GB, compressed memory reached 35 GiB and 6.3 GiB stayed available, so the row does not set the top until the run is shown to be an acceptable load.
-- With a track: above 22.0 thousand tokens, for example 1152x768 from 201 to 257 frames, 1280x704 from 201 to 249, 1920x1088 from 81 to 105, 768x768 and 1024x576 from 305 to 361, and 960x640 from 289 to 361.
+- Without a track: above 40.80 thousand tokens, so 1920x1088 from 161 to 265 frames. 193 and 241 ran and finished under heavy memory compression (above), which is not an acceptable workload; 265 was not run.
+- With a track: no size the studio offers. Every track clip up to 28.56 thousand tokens has a figure, and the next offered clip, 1920x1088x113 at 30.6, is refused.
 - Keyframes past 121 frames or past 768x768x97, as before.
 
 ### Qwen Turbo warm admission, 2026-12-06

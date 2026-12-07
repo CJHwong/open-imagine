@@ -97,20 +97,38 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 #   1920x1088x121         32.64      33.99      38.35    1024x576x241          17.86      39.96      45.59
 #   1280x704x361          40.48      37.21      41.96    1280x704x193          22.00      38.24      49.57
 #
-# Both lines hold, so the line runs to 1280x704x361 and the track's to 1280x704x193. A larger
-# clip has no figure. 1920x1088x241 also ran (46.35 GiB, line 52.43). The footprint charges
-# compressed and swapped pages at their full size, so swap does not make that figure low. But the
-# run swapped 9 GB, compressed 35 GiB and left 6.3 GiB available, so it finished under pressure;
-# it does not set the top until that is shown to be an acceptable load. Keyframes were measured only
-# without a variant, so keyframes with the pass off, Fast or a LoRA keep no figure.
+# Both lines hold. The footprint charges compressed and swapped pages at their full size, so swap
+# does not make a figure low. Keyframes were measured only without a variant, so keyframes with the
+# pass off, Fast or a LoRA keep no figure.
+#
+# Measured on 2026-12-08 the same way, OrbStack's virtual machine stopped. Peak is the footprint's
+# kernel ledger: the sampled peak, then each process's own peak. Own compressed is the part of the
+# tree's memory macOS had compressed or swapped; free low is the lowest free plus inactive.
+#
+#   case                  ktokens   peak GiB        line GiB   own compressed   free low   seconds
+#   1920x1088x153          40.80    37.29 / 38.21     42.10        7.08            17.52      982
+#   1920x1088x193          51.00    41.43 / 42.38     46.80       24.86             7.57     1456
+#   1920x1088x241          63.24    46.35 / 47.30     52.43       23.21             7.15     2048
+#   track 1280x704x209     23.76    40.84 / 40.86     51.26        0.00            20.53     2204
+#   track 1024x576x361     26.50    42.90 / 42.90     53.88        0.04            19.60     2329
+#   track 1920x1088x97     26.52    37.89 / 38.75     53.91        0.00            21.73     2498
+#   track 1920x1088x105    28.56    38.35 / 39.27     55.86       17.79            15.01     2755
+#
+# The line runs to 1920x1088x153, the largest clip that finished with free memory to spare.
+# 1920x1088x193 and 241 finished under heavy memory compression, with about 7 GiB left and
+# swap grown by 2.3 and 3.9 GB, which is not an acceptable workload, so they keep no figure
+# though the line covers them. 1920x1088x265 was not run. The track's line runs to
+# 1920x1088x105; 1024x576x361 was held out of that choice and sits 11 GiB under it. Its
+# two rows at 26.5 k tokens differ by 4.2 GiB: the 361-frame clip carries a 15-second track, the
+# 97-frame clip a 4-second one, so the track's length also moves its peak.
 NO_ENHANCE_BASE_GIB = 22.1
 NO_ENHANCE_GIB_PER_KTOKEN = 0.46
-NO_ENHANCE_LAST_TOKENS = tokens(1280, 704, 361)
+NO_ENHANCE_LAST_TOKENS = tokens(1920, 1088, 153)
 FAST_GIB = 0.1
 LORA_GIB = 2.0
 TRACK_BASE_GIB = 27.5
 TRACK_GIB_PER_KTOKEN = 0.96
-TRACK_LAST_TOKENS = tokens(1280, 704, 193)
+TRACK_LAST_TOKENS = tokens(1920, 1088, 105)
 MARGIN_GIB = 1.5
 
 # Layout to Render, measured on 2026-12-07, office M5 Pro, 64 GiB, the q8 pack, the check off,
