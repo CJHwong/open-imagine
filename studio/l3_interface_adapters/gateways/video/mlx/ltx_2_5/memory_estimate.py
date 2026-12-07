@@ -87,8 +87,8 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 #
 #   case                 ktokens   off peak GiB   on peak GiB   line GiB
 #   768x448x241           10.42       25.66          25.25        28.13
-#   768x448x361           15.46       27.29          27.31        30.45
-#   1024x576x361          26.50       31.74          31.58        35.53
+#   768x448x361           15.46       27.29          27.31        30.44
+#   1024x576x361          26.50       31.74          31.58        35.52
 #
 # The peak follows the tokens, not the frames, and the prompt pass adds nothing there, so both
 # lines run to 361 frames. Past 1024x576x361 the enhance-off line was not measured, so a larger
