@@ -27,13 +27,12 @@ DEFAULT_PACK_DIR = "~/.cache/open-imagine/yue2-nvfp4"
 
 # build -> (post-transcription idle, pre-transcription idle) in GiB. The upper is the
 # residence budget; the lower is the memory a resident credit and a reclaim can count.
-# The fp8 build is not measured. Its budget takes the larger bf16 figure as an upper bound;
-# it gets no credit, because the bf16 idle is not a lower bound for a smaller build. Measured
-# on the DGX Spark, 2026-12-05.
+# Measured on the DGX Spark, 2026-12-05; fp8 on 2026-12-08, idling at 11.07 to 11.78 GiB before
+# the transcriber loads and 15.16 to 17.57 after.
 FOOTPRINTS = {
     "bf16": (14.8, 11.8),
     "nvfp4": (10.3, 7.2),
-    "fp8": (14.8, None),
+    "fp8": (17.6, 11.0),
 }
 
 # backend id -> (name in the picker, the build this entry runs, its resident memory in GiB).

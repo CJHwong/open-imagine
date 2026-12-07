@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from studio.l1_entities.errors import InsufficientMemory
-from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
-from studio.l3_interface_adapters.api.resource_admission import GIB
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded, MemoryEstimateGateway
+from studio.l3_interface_adapters.api.resource_admission import GIB, ResourceAdmission
 from tests.support.memory_estimates import admission_for as admission_for
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
 from tests.support.memory_estimates import encoded_png as encoded_png
@@ -1357,3 +1357,54 @@ def test_the_reserve_counts_against_the_machine_at_the_boundary():
 
     with pytest.raises(InvalidJob, match=r"56\.1 GiB"):
         admission.refuse_never_fits({"kind": "video", "backend": "ltx_2_5"})
+
+
+class Figures(MemoryEstimateGateway):
+    """Each item's figure by its id: a number, a Bounded number, or None."""
+
+    def __init__(self, figures):
+        self.figures = figures
+
+    def estimate(self, payload, total_memory_gib):
+        return self.figures[payload["id"]]
+
+
+@pytest.mark.parametrize(
+    ("figures", "coverage"),
+    (
+        ((10.0,), "measured"),
+        ((Bounded(10.0),), "bounded"),
+        ((None,), "unmeasured"),
+        ((10.0, Bounded(12.0)), "bounded"),
+        ((Bounded(12.0), None), "unmeasured"),
+        ((10.0, 11.0), "measured"),
+    ),
+)
+def test_coverage_names_a_bounded_figure_and_an_unmeasured_item_outranks_it(figures, coverage):
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    by_id = dict(enumerate(figures))
+    admission = ResourceAdmission(lambda: (64 * GIB, 64 * GIB), Figures(by_id), InMemoryStudioSettingsGateway(True))
+    payload = {"kind": "image", "backend": "any", "items": [{"id": index} for index in by_id]}
+
+    assert admission.coverage(payload) == coverage
+    if len(figures) == 1:
+        assert admission.coverage({"kind": "image", "backend": "any", "id": 0}) == coverage
+
+
+@pytest.mark.parametrize("free_gib", (37.9, 38.1))
+def test_a_bounded_figure_is_charged_exactly_like_a_measured_one(free_gib):
+    """30 GiB plus the 8 GiB reserve needs 38 free: both figures give the same answer either side."""
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    def answer(figure):
+        admission = ResourceAdmission(
+            lambda: (64 * GIB, int(free_gib * GIB)), Figures({0: figure}), InMemoryStudioSettingsGateway(True)
+        )
+        try:
+            admission({"kind": "image", "backend": "any", "id": 0})
+        except InsufficientMemory:
+            return "refused"
+        return "admitted"
+
+    assert answer(Bounded(30.0)) == answer(30.0) == ("refused" if free_gib < 38 else "admitted")

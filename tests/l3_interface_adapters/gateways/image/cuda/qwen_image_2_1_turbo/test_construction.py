@@ -99,7 +99,7 @@ def test_the_storage_names_the_pipeline_files_a_partial_cache_can_lose():
     assert "vae/*.safetensors" in asset.required
 
 
-def test_an_unmeasured_nvfp4_override_keeps_the_budget_and_loses_the_credit():
+def test_an_nvfp4_override_takes_its_own_measured_idle():
     bf16 = Config({"quantize": "bf16"})
     nvfp4 = Config({"quantize": "nvfp4"})
 
@@ -107,8 +107,8 @@ def test_an_unmeasured_nvfp4_override_keeps_the_budget_and_loses_the_credit():
     assert PROVIDER.resident_credit_gib_for_config is not None
     assert PROVIDER.resident_gib_for_config(bf16) == 34.0
     assert PROVIDER.resident_credit_gib_for_config(bf16) == 34.0
-    assert PROVIDER.resident_gib_for_config(nvfp4) == 34.0
-    assert PROVIDER.resident_credit_gib_for_config(nvfp4) is None
+    assert PROVIDER.resident_gib_for_config(nvfp4) == 24.3
+    assert PROVIDER.resident_credit_gib_for_config(nvfp4) == 23.9
 
 
 def test_another_checkpoint_gets_no_budget_and_no_credit():

@@ -58,7 +58,7 @@ GUIDANCE = {
         "202 means accepted, not successful: validation, model loading, and inference may fail in the worker. "
         "Only one operation owns model memory. With a queue, a busy server accepts the request and reports "
         "queue_position; without one, it answers 409. "
-        "When memory checks are enabled, an unmeasured setup runs unchecked and its operation carries memory_check: unmeasured. Measured requests check available memory before execution. When checks are disabled, Studio skips the free-memory check. "
+        "When memory checks are enabled, an unmeasured setup runs unchecked and its operation carries memory_check: unmeasured. Measured requests, and bounded ones whose figure is an inferred bound rather than a measured peak, check available memory before execution. When checks are disabled, Studio skips the free-memory check. "
         "Either way, a request whose extrapolated figure passes what the calibrated machine can hold is refused with 400; choose a smaller size or fewer frames. "
         "A run never downloads: a model that is not prepared returns 409 naming kind=prepare, which downloads, packs "
         "and loads that model and its prompt rewriter once and takes no private key. Public results expire after 10 minutes, 32 operations, or 256 MiB, and on restart. Private results stay encrypted on disk for one hour and support repeated downloads. "

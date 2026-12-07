@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import soundfile
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.memory_estimate import estimate_peak_gib
 
 
@@ -92,3 +93,12 @@ def test_a_card_with_its_own_memory_fails_closed_on_unmeasured_input():
     assert estimate_peak_gib({"mode": "design", "seconds": -1}, integrated=False) is None
     assert estimate_peak_gib({"mode": "edit", "seconds": 4}, integrated=False) is None
     assert estimate_peak_gib({"mode": "edit", "seconds": 10, "reference": reference(4)}, integrated=False) is None
+
+
+@pytest.mark.parametrize(("reference_seconds", "bounded"), ((24.5, False), (25, True), (60, True)))
+def test_a_base_edit_past_the_measured_reference_takes_the_clone_bound_as_a_bound(reference_seconds, bounded):
+    figure = estimate_peak_gib(
+        {"mode": "edit", "seconds": 20, "reference": reference(reference_seconds)}, integrated=True
+    )
+
+    assert figure is not None and isinstance(figure, Bounded) is bounded

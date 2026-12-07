@@ -1,10 +1,12 @@
 """A catalog can admit new estimators without knowing their model or runtime."""
 
+import sys
 from unittest.mock import Mock
 
 import pytest
 
 from studio.l1_entities.errors import InsufficientMemory
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.api.resource_admission import GIB, ResourceAdmission
 from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import CatalogMemoryEstimateGateway
@@ -163,3 +165,17 @@ def test_a_request_without_a_ceiling_figure_reads_no_memory_total(monkeypatch):
 
     assert ceiling_catalog(monkeypatch).ceiling({"kind": "video", "backend": "clip_model"}, probe) is None
     assert ceiling_catalog(monkeypatch).ceiling({"kind": "image", "backend": "other"}, probe) is None
+
+
+@pytest.mark.parametrize(("second", "bounded"), ((Bounded(12.0), True), (12.0, False), (None, False)))
+def test_a_batch_figure_stays_bounded_when_any_item_is(second, bounded):
+    figures = {"a": 10.0, "b": second}
+    catalog = CatalogMemoryEstimateGateway(
+        {("image", "any"): lambda payload: figures[str(payload["id"])]}, platform=sys.platform
+    )
+    payload = {"kind": "image", "backend": "any", "items": [{"id": "a"}, {"id": "b"}]}
+
+    figure = catalog.estimate(payload, 64.0)
+
+    assert isinstance(figure, Bounded) is bounded
+    assert figure == pytest.approx(max(10.0, second or 0) + 0.125)

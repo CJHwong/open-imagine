@@ -43,6 +43,13 @@ def _shared_ltx25_pack():
     return str(recorded_ltx25_pack(folder))
 
 
+def _lora(name):
+    """A LoRA table entry whose file is no larger than the one the LTX-2.5 figures measured."""
+    path = Path(_shared_ltx25_pack()) / f"{name}.safetensors"
+    path.write_bytes(b"lora")
+    return {"id": name, "label": name, "path": str(path)}
+
+
 def _calibrated_config(qwen_turbo_quantize):
     """The measured setups: the Qwen build asked for, and the pinned LTX-2.5 pack in its folder."""
     return Config(
@@ -53,6 +60,7 @@ def _calibrated_config(qwen_turbo_quantize):
         {
             "qwen_image_2_1_turbo": _qwen_settings(qwen_turbo_quantize),
             "mlx_video": {"model_ltx25": _shared_ltx25_pack()},
+            "ltx_2_5": {"loras": [_lora(name) for name in ("big", "lora")]},
         },
     )
 

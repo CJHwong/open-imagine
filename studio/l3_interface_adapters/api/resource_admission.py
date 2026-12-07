@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from functools import cache
 
 from studio.l1_entities.errors import Cancelled, InsufficientMemory, InvalidJob
-from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded, MemoryEstimateGateway
 from studio.l2_use_cases.boundaries.studio_settings_gateway import StudioSettingsGateway
 
 GIB = 1024**3
@@ -243,8 +243,9 @@ class ResourceAdmission:
             time.sleep(0.1)
 
     def coverage(self, payload: Mapping[str, object]) -> str | None:
-        """Whether the memory check covers this request: `measured`, `unmeasured`, or None
-        when the check is off.
+        """Whether the memory check covers this request: `measured` when measured rows cover
+        every item, `bounded` when an item's figure is an inferred bound, `unmeasured` when an
+        item has no figure, or None when the check is off.
 
         It is decided when the request arrives, because whether a measurement exists does
         not change while a request waits; the free memory does, so the comparison waits.
@@ -252,7 +253,10 @@ class ResourceAdmission:
         if not self._settings.require_memory_estimate():
             return None
         total_bytes, _ = self._memory_headroom()
-        return "unmeasured" if self._unmeasured(payload, total_bytes) else "measured"
+        figures = self._item_figures(payload, total_bytes / GIB)
+        if any(figure is None for figure in figures):
+            return "unmeasured"
+        return "bounded" if any(isinstance(figure, Bounded) for figure in figures) else "measured"
 
     def _needed(self, estimate_gib: float, payload: Mapping[str, object]) -> float:
         """The run's peak, less the model that is loaded already and the models it frees.
@@ -269,12 +273,12 @@ class ResourceAdmission:
         credit += self._reclaimable_gib(backend) if self._reclaimable_gib is not None else 0.0
         return max(0.0, estimate_gib - credit)
 
-    def _unmeasured(self, payload: Mapping[str, object], total_bytes: int) -> bool:
+    def _item_figures(self, payload: Mapping[str, object], total_gib: float) -> list[float | None]:
         items = payload.get("items")
         if not isinstance(items, list):
-            return self._estimates.estimate(payload, total_bytes / GIB) is None
+            return [self._estimates.estimate(payload, total_gib)]
         shared = {key: value for key, value in payload.items() if key != "items"}
-        return any(self._estimates.estimate({**shared, **item}, total_bytes / GIB) is None for item in items)
+        return [self._estimates.estimate({**shared, **item}, total_gib) for item in items]
 
     @staticmethod
     def _refusal(needed_gib: float, available_gib: float, estimate_gib: float) -> InsufficientMemory:

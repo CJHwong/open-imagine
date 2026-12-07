@@ -927,6 +927,13 @@ def operation_schemas() -> dict[str, Any]:
                 "description": "Present and true only when started with X-Studio-Private-Key. Its prompt and settings are empty.",
             },
             "result_url": {"type": ["string", "null"]},
+            "memory_check": {
+                "enum": ["measured", "bounded", "unmeasured"],
+                "description": "Present only while the memory check is on. measured: measured rows cover every "
+                "item. bounded: an item's figure is a bound inferred from other setups, not a measured "
+                "peak; it is checked like a measured one. unmeasured: an item has no figure and runs "
+                "unchecked.",
+            },
             "batch_index": {"type": "integer", "minimum": 1},
             "batch_total": {"type": "integer", "minimum": 1, "maximum": 16},
             "batch_completed": {

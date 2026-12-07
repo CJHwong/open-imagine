@@ -1371,9 +1371,16 @@ routes refuse `X-Studio-Private-Key`. The file holds no operation data.
 
 With `true`, Studio checks a measured setup against the memory available when the run
 starts, and refuses it with 503 if it does not fit. The check counts the memory of a model
-that the run unloads first as free. A setup with no measurement runs unchecked, and its
-operation carries `"memory_check": "unmeasured"`; a checked one carries `"measured"`. In a
-batch, the measured items decide, and one unmeasured item marks the batch. With `false`,
+that the run unloads first as free. The operation carries `memory_check` with one of three values:
+
+- `"measured"`: measured rows cover the request. Studio checks it.
+- `"bounded"`: the figure is a bound inferred from other setups, not a measured peak, such as a
+  variant never run in this combination or a build that borrows a larger build's figure. Studio
+  checks it like a measured one.
+- `"unmeasured"`: no figure exists. The request runs unchecked.
+
+In a batch, the items with a figure decide the check. One unmeasured item marks the batch
+`unmeasured`; otherwise one bounded item marks it `bounded`. With `false`,
 Studio skips the free-memory check and the operation has no `memory_check`. The refusal of a
 request the calibrated machine can never hold still applies, as described at the top. A policy change
 does not cancel operations already admitted.

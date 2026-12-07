@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from studio.l1_entities.video_estimate import tokens
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import (
     _positive_integer,
 )
@@ -49,6 +50,7 @@ LTX_SMALL_TOKENS = tokens(384, 384, 25)
 LTX_MAX_FRAMES = 361
 # Keyframes were measured on clips of up to 97 frames.
 LTX_KEYFRAME_MAX_FRAMES = 121
+LTX_KEYFRAME_MEASURED_FRAMES = 97
 LTX_MAX_KEYFRAMES = 8
 LTX_KEYFRAME_GIB = 8.0
 LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
@@ -156,9 +158,17 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
         return None
     fast = FAST_GIB if payload.get("fast_mode") else 0.0
     lora = LORA_GIB if payload.get("loras") else 0.0
-    if payload.get("audio") or payload.get("has_audio"):
-        return _track_peak_gib(token_count, keyframes, fast + lora)
-    return _plain_peak_gib(token_count) + (LTX_KEYFRAME_GIB if keyframes else 0.0) + fast + lora
+    track = bool(payload.get("audio") or payload.get("has_audio"))
+    if track:
+        figure = _track_peak_gib(token_count, keyframes, fast + lora)
+    else:
+        figure = _plain_peak_gib(token_count) + (LTX_KEYFRAME_GIB if keyframes else 0.0) + fast + lora
+    # Fast and a LoRA ran only with the prompt pass on and without a track, and keyframes only up
+    # to 97 frames. Past those rows the figure adds the measured shares, so it is a bound.
+    inferred = (fast or lora) and (track or payload.get("enhance", True) is not True)
+    if figure is not None and (inferred or (keyframes and frames > LTX_KEYFRAME_MEASURED_FRAMES)):
+        return Bounded(figure)
+    return figure
 
 
 def _clip_tokens(payload: Mapping[str, object]) -> float | None:
@@ -257,4 +267,4 @@ def _layout_peak_gib(payload: Mapping[str, object]) -> float | None:
         return None
     if tokens(width, height, frames) <= LAYOUT_FINISHED_TOKENS:
         return None
-    return round(LAYOUT_UNFINISHED_GIB, 2)
+    return Bounded(round(LAYOUT_UNFINISHED_GIB, 2))

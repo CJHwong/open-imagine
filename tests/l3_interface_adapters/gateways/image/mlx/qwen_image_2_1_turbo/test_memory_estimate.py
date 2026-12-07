@@ -2,6 +2,7 @@
 
 import pytest
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
 from tests.support.memory_estimates import encoded_png as encoded_png
 from tests.support.memory_estimates import estimate as estimate
@@ -309,3 +310,35 @@ def test_a_bf16_edit_of_each_image_on_its_own_holds_one_image():
     )
 
     assert each == one
+
+
+@pytest.mark.parametrize(
+    ("mode", "options"),
+    (
+        ("generate", {"size": "1024x1024"}),
+        ("edit", {"resolution": "512", "references": [reference(), reference()], "mask": True}),
+        ("edit", {"resolution": "768", "references": [reference()] * 3}),
+    ),
+)
+def test_an_8_bit_request_on_the_bf16_figure_is_a_bound(mode, options):
+    assert isinstance(q8(mode, **options), Bounded)
+
+
+@pytest.mark.parametrize("quantize", (None, 8))
+def test_an_edit_above_1_2_megapixels_is_a_bound_from_the_run_that_failed(quantize):
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "edit", "resolution": "match"}
+    large = estimate_peak_gib({**payload, "references": [reference((1344, 1344))]}, 64, qwen_turbo_quantize=quantize)
+    measured = estimate_peak_gib({**payload, "references": [reference((1024, 1024))]}, 64, qwen_turbo_quantize=quantize)
+
+    assert isinstance(large, Bounded)
+    assert measured is not None and not isinstance(measured, Bounded)
+
+
+@pytest.mark.parametrize(
+    ("mode", "options"),
+    (("generate", {"size": "960x640"}), ("edit", {"resolution": "512", "references": [reference()] * 6})),
+)
+def test_a_measured_8_bit_tier_is_not_a_bound(mode, options):
+    figure = q8(mode, **options)
+
+    assert figure is not None and not isinstance(figure, Bounded)

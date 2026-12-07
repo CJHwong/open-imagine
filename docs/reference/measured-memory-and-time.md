@@ -30,6 +30,36 @@ GiB means gibibytes.
 - Measurements use one-second samples. fps means frames per second. Mac footprint values from 2026-12-05 (#184) on are the per-process `footprint` field of `footprint -j`, in bytes; older ones are the rounded `footprint` output. A missing peak is shown as `not sampled`.
 - A decoded result confirms the output can be read. It does not prove prompt fidelity or equal quality.
 
+Admission reads each figure in one of three categories, and the operation's `memory_check` names it:
+
+- **Measured.** Rows of this model, build and machine cover the request.
+- **Bounded.** A figure no row covers, inferred from other setups: a variant never run in that
+  combination, a shape past the rows carried by policy, or a build that borrows another's figure.
+  Today these are:
+  - Qwen-Image-2.1 Turbo on the Mac at 8 bits, where it takes the bf16 figure, and any edit above
+    1.2 MP;
+  - an AuK Base CUDA edit on a reference past 24.5 s, on a device that shares the host's memory;
+  - a Drama-3 CUDA clone on a reference past 12 s, or an unreadable one;
+  - an AuK clone on the Mac on a reference past the rows;
+  - LTX-2.5 with Fast or a LoRA and the prompt pass off or a track, keyframes past 97 frames, and
+    Layout to Render above 1280 x 704 x 49.
+- **Unknown.** No figure. The request runs unchecked. A Linux host whose GPU has its own memory
+  takes no DGX Spark peak estimate, because those figures count the GPU's work in the host's
+  memory, so every request there is unknown. The resident budgets below still apply.
+
+Residency on the DGX Spark, 2026-12-08, through the studio, as the MemAvailable drop from the
+studio baseline. These rows replace budgets that borrowed a larger build's figure:
+
+| Build | Cold peak | Largest job | Idle after it | Budget, credit |
+| --- | --- | --- | --- | --- |
+| H3-Image CUDA nvfp4 | 41.23 GiB at 1024 | 47.10, four-reference edit at 2048 | 36.36 before, 36.94 after | 38.5, 36.3 |
+| Qwen-Image-2.1 Turbo CUDA nvfp4 | 35.82 at 512 | 57.49, four-reference edit at 1328 | 23.90 to 24.22 | 24.3, 23.9 |
+| YuE2 CUDA fp8 | 19.47 | 19.39, a long song | 11.07 to 11.78 before the transcriber, 15.16 to 17.57 after | 17.6, 11.0 |
+
+A Mac `model_dir` is not checked against the pack the figures were measured on, except LTX-2.5's
+folder: FLUX.3 Klein, Krea 2, Qwen-Image-2.1 Turbo, H3-Image and H3 on the Mac check at most the bit width. A
+finetune with the same layout and bit width takes the measured figures.
+
 Source identifies the frozen code used for each measurement. Sources 1 and 2 precede the final H3 prompt-encoder fix. Sources 4 and 5 hold the native-size H3 studies. Source 6 is the 17 November campaign. Later page and validation changes do not change the measured model path.
 
 | Source | Snapshot SHA-256 |
@@ -1628,12 +1658,12 @@ footprint. A card with its own memory keeps the f32 load and the earlier peaks, 
 30.0 GiB, with footprints of 30.3 and 29.4 GiB. The admission estimate keeps the
 whole-machine peak, so a run whose model is loaded pays that difference as the load
 transient. The YuE2 footprints are the post-transcription idle, because the transcriber stays
-loaded for the child's life: 14.8 GiB on bf16 and 10.3 on nvfp4. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
+loaded for the child's life: 14.8 GiB on bf16, 10.3 on nvfp4 and 17.6 on fp8. The Qwen ten-reference edit at 1344 was the first request of a fresh studio and
 took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this machine offers.
 
 The footprint is the boundary budget, the most a model can hold. Admission credits and
 reclaims use a lower bound: the memory a resident model certainly holds. The YuE2 credit is
-the pre-transcription idle, 11.8 GiB on bf16 and 7.2 on nvfp4; the budget stays the upper
+the pre-transcription idle, 11.8 GiB on bf16, 7.2 on nvfp4 and 11.0 on fp8; the budget stays the upper
 figure. The Qwen rewriter at fp8, with its default cards, has a 20.7 GiB load-included budget and a 14.1 GiB credit. A credit is
 the low end of a measured idle, not the budget. The AuK credit is 14.7 GiB, the low end of
 the 14.71 to 15.83 GiB studio idle measured on 2026-12-07 once the child emptied its allocator

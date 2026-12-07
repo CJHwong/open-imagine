@@ -5,7 +5,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 
-from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded, MemoryEstimateGateway
 
 
 def _machine_name() -> str:
@@ -90,7 +90,8 @@ class CatalogMemoryEstimateGateway(MemoryEstimateGateway):
             return None
         # An unmeasured item must not hide a measured item's memory requirement.
         # Batches retain finished media while the next item runs, including unmeasured items.
-        return max(estimates) + max(0, len(items) - 1) * 0.125
+        figure = max(estimates) + max(0, len(items) - 1) * 0.125
+        return Bounded(figure) if any(isinstance(one, Bounded) for one in estimates) else figure
 
     def _estimate_one(self, payload: Mapping[str, object]) -> float | None:
         estimator = self._estimators.get((str(payload.get("kind")), str(payload.get("backend"))))

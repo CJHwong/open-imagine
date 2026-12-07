@@ -22,6 +22,7 @@ its higher row.
 from collections.abc import Mapping
 from typing import cast
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import (
     _edit_megapixels,
     _has_loras,
@@ -125,7 +126,8 @@ def estimate_peak_gib(payload: Mapping[str, object], *, quantize: int | None = N
 
 
 def _q8_generate(payload: Mapping[str, object], bf16_peak: float | None) -> float | None:
-    """The measured 8-bit step up to the 0.6 MP tier, or the bf16 step above it."""
+    """The measured 8-bit step up to the 0.6 MP tier, or the bf16 step above it, which no 8-bit
+    row covers, so it is a bound."""
     if bf16_peak is None:
         return None
     width, height = _image_size(payload.get("size", "512x512"))
@@ -133,21 +135,24 @@ def _q8_generate(payload: Mapping[str, object], bf16_peak: float | None) -> floa
     for measured_area, peak in QWEN_TURBO_Q8_GENERATE_GIB:
         if area <= measured_area:
             return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
-    return bf16_peak
+    return Bounded(bf16_peak)
 
 
 def _q8_edit(
     payload: Mapping[str, object], references: tuple[tuple[int, int], ...], bf16_peak: float | None
 ) -> float | None:
-    """The measured 8-bit tier of an edit with no mask, or the bf16 bound."""
-    if bf16_peak is None or payload.get("mask"):
-        return bf16_peak
+    """The measured 8-bit tier of an edit with no mask, or the bf16 figure, which no 8-bit row
+    covers, so it is a bound."""
+    if bf16_peak is None:
+        return None
+    if payload.get("mask"):
+        return Bounded(bf16_peak)
     count = 1 if payload.get("each_reference") else len(references)
     megapixels = cast(float, _largest_edit_megapixels(payload, references))
     for side, most_images, peak in QWEN_TURBO_Q8_EDIT_GIB:
         if megapixels <= side**2 / 1_000_000 and count <= most_images:
             return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
-    return bf16_peak
+    return Bounded(bf16_peak)
 
 
 def _bf16_small_edit(
@@ -203,7 +208,8 @@ def _edit(payload: Mapping[str, object], references: tuple[tuple[int, int], ...]
         + QWEN_TURBO_EDIT_MARGIN_GIB
     )
     if megapixels > QWEN_TURBO_EDIT_LARGE_MP:
-        peak = max(peak, QWEN_TURBO_EDIT_LARGE_FLOOR_GIB)
+        # No edit above 1.2 MP finished, so the floor is a bound from the run that failed.
+        return Bounded(round(max(peak, QWEN_TURBO_EDIT_LARGE_FLOOR_GIB), 2))
     return round(peak, 2)
 
 

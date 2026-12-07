@@ -153,7 +153,7 @@ def test_the_budget_and_credit_follow_the_configured_precision():
     assert PROVIDER.resident_gib_for_config is not None
     assert PROVIDER.resident_credit_gib_for_config is not None
     assert (PROVIDER.resident_gib_for_config(fp8), PROVIDER.resident_credit_gib_for_config(fp8)) == (65.0, 60.4)
-    assert (PROVIDER.resident_gib_for_config(nvfp4), PROVIDER.resident_credit_gib_for_config(nvfp4)) == (65.0, None)
+    assert (PROVIDER.resident_gib_for_config(nvfp4), PROVIDER.resident_credit_gib_for_config(nvfp4)) == (38.5, 36.3)
     assert (PROVIDER.resident_gib_for_config(bf16), PROVIDER.resident_credit_gib_for_config(bf16)) == (None, None)
     # The mixed build's credit is its idle measured after the first image.
     assert (PROVIDER.resident_gib_for_config(mixed), PROVIDER.resident_credit_gib_for_config(mixed)) == (95.2, 92.1)
