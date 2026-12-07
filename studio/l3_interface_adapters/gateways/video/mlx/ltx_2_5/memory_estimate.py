@@ -54,6 +54,41 @@ LTX_MAX_KEYFRAMES = 8
 LTX_KEYFRAME_GIB = 8.0
 LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 
+# Without the prompt pass, and the variants, measured on the office M5 Pro, 64 GiB, the q8 pack,
+# through the studio API with the check off, each case from released models. The figure is the
+# peak of the process tree's `phys_footprint`, which does not follow free memory the way the
+# drop does. The tree held under 0.1 GiB before each case.
+#
+#   enhance off, 2026-12-07 (#218 time fit)      peak GiB     line GiB
+#   384x384x25                                    22.00        22.10
+#   768x448x49                                    22.65        22.92
+#   768x768x49                                    23.66        23.69
+#   768x768x121                                   24.15        26.07
+#   1280x704x97                                   25.81        27.10
+#   1920x1088x49                                  26.76        28.40
+#
+#   variant, enhance on, 2026-12-07              peak GiB     above the line
+#   fast 384x384x25 / 1280x704x97                 22.11 / 24.75     +0.01 / -2.35
+#   LoRA 1.71 GB 384x384x25 / 1280x704x97         23.97 / 27.72     +1.87 / +0.62
+#   track (a2v) 384x384x25 / 768x448x49 / 1024x576x97   27.47 / 28.64 / 33.52
+#
+# The line is the upper hull of the enhance-off rows. With the prompt pass on, Fast and the LoRA
+# peaked at that line, so the pass does not raise the peak; the request with the pass on keeps
+# the older line above, which is higher. Fast adds 0.1 GiB and a LoRA 2.0 GiB to either line.
+# The LoRA rows used the largest LTX-2.5 file on hand, 1.71 GB, so the 2.0 holds for a file up
+# to that size. A track grows with the clip, so it has a line of its own through its three
+# rows, and no figure above the largest. Past 1920x1088x49 the enhance-off line was not
+# measured, so a longer clip there takes the line with the pass on.
+NO_ENHANCE_BASE_GIB = 22.1
+NO_ENHANCE_GIB_PER_KTOKEN = 0.46
+NO_ENHANCE_LAST_TOKENS = tokens(1920, 1088, 49)
+FAST_GIB = 0.1
+LORA_GIB = 2.0
+TRACK_BASE_GIB = 27.5
+TRACK_GIB_PER_KTOKEN = 0.88
+TRACK_LAST_TOKENS = tokens(1024, 576, 97)
+MARGIN_GIB = 1.5
+
 # Layout to Render, measured on 2026-12-07, office M5 Pro, 64 GiB, the q8 pack, the check off,
 # a fresh studio per case. The drop is the fall in `vm_stat` free plus inactive pages from the
 # submit, the figure admission reads; the tree's footprint is beside it, as a record only.
@@ -87,17 +122,24 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "generate")
     if mode == "edit" and payload.get("adapter") == LAYOUT_ADAPTER:
         return _layout_peak_gib(payload)
-    if mode != "generate":
-        return None
-    if payload.get("audio") or payload.get("has_audio") or payload.get("loras") or payload.get("reference_count", 0):
-        return None
-    if payload.get("fast_mode"):
+    if mode != "generate" or payload.get("reference_count", 0):
         return None
     keyframes = _keyframes(payload.get("references"))
-    if keyframes is None:
+    token_count = _clip_tokens(payload)
+    if keyframes is None or token_count is None:
         return None
-    if payload.get("enhance", True) is not True:
+    if keyframes and token_count > LTX_KEYFRAME_TOKENS:
         return None
+    fast = FAST_GIB if payload.get("fast_mode") else 0.0
+    if payload.get("audio") or payload.get("has_audio"):
+        return _track_peak_gib(token_count, keyframes, fast)
+    lora = LORA_GIB if payload.get("loras") else 0.0
+    peak = _enhanced_peak_gib(token_count) if payload.get("enhance", True) is True else _plain_peak_gib(token_count)
+    return peak + (LTX_KEYFRAME_GIB if keyframes else 0.0) + fast + lora
+
+
+def _clip_tokens(payload: Mapping[str, object]) -> float | None:
+    """The clip's latent tokens, or None for a clip larger than any measured."""
     width = _positive_integer(payload.get("width", 384))
     height = _positive_integer(payload.get("height", 384))
     frames = _positive_integer(payload.get("num_frames", 25))
@@ -106,11 +148,28 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     if max(width, height) > 1920 or width * height > 1920 * 1088 or frames > LTX_MAX_FRAMES:
         return None
     token_count = tokens(width, height, frames)
-    if token_count > LTX_LARGE_TOKENS or (keyframes and token_count > LTX_KEYFRAME_TOKENS):
-        return None
+    return token_count if token_count <= LTX_LARGE_TOKENS else None
+
+
+def _enhanced_peak_gib(token_count: float) -> float:
     fraction = max(0.0, token_count - LTX_SMALL_TOKENS) / (LTX_LARGE_TOKENS - LTX_SMALL_TOKENS)
-    peak = LTX_SMALL_CLIP_PEAK_GIB + (LTX_LARGE_CLIP_CEILING_GIB - LTX_SMALL_CLIP_PEAK_GIB) * fraction
-    return peak + (LTX_KEYFRAME_GIB if keyframes else 0.0)
+    return LTX_SMALL_CLIP_PEAK_GIB + (LTX_LARGE_CLIP_CEILING_GIB - LTX_SMALL_CLIP_PEAK_GIB) * fraction
+
+
+def _plain_peak_gib(token_count: float) -> float:
+    """Without the prompt pass, up to the largest clip measured that way."""
+    if token_count > NO_ENHANCE_LAST_TOKENS:
+        return _enhanced_peak_gib(token_count)
+    above = max(0.0, token_count - LTX_SMALL_TOKENS)
+    return round(NO_ENHANCE_BASE_GIB + NO_ENHANCE_GIB_PER_KTOKEN * above + MARGIN_GIB, 2)
+
+
+def _track_peak_gib(token_count: float, keyframes: int, fast: float) -> float | None:
+    """A track's own line. No row had a keyframe or a clip above the largest measured."""
+    if keyframes or token_count > TRACK_LAST_TOKENS:
+        return None
+    above = max(0.0, token_count - LTX_SMALL_TOKENS)
+    return round(TRACK_BASE_GIB + TRACK_GIB_PER_KTOKEN * above + MARGIN_GIB + fast, 2)
 
 
 def _keyframes(references: object) -> int | None:
