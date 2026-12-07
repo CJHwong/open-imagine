@@ -64,38 +64,39 @@ SHAPES = (
 )
 
 
-# Measured on 2026-12-07 through the Studio API: M5 Pro 64 GiB, Q8, seed 42, text, sound on,
+# Measured on 2026-12-07 and 08 through the Studio API: M5 Pro 64 GiB, Q8, seed 42, text, sound on,
 # one run at a time, with the GPU to itself. The seconds are the wall time of the request. The
-# fit takes seven runs and minimizes the relative error. The 768 x 448 run at 175 frames stayed
-# out of it, and the fit missed it by 1.7%. That run lies between sizes the fit holds, so it
-# checks the fit inside its range, not past it.
+# fit takes eight runs and minimizes the relative error. The 768 x 448 run at 175 frames stayed
+# out of it, and the fit misses it by 1.2%.
 #
 #   size         frames  tokens  forwards  measured  this fit
 #   512 x 288      73     1.44      8         78 s      79 s
 #   512 x 512     124     4.10      8        240 s     232 s
-#   768 x 448     124     5.38      8        323 s     328 s
-#   768 x 448     175     7.39      8        517 s     508 s   held out
-#   1024 x 576    124     9.22      8        700 s     701 s
+#   768 x 448     124     5.38      8        323 s     329 s
+#   768 x 448     175     7.39      8        517 s     511 s   held out
+#   1024 x 576    124     9.22      8        700 s     707 s
+#   1024 x 576    175    12.67      8      1,172 s   1,163 s
 #   512 x 288      73     1.44      4         52 s      52 s
-#   768 x 448     124     5.38      4        177 s     179 s
-#   1024 x 576    124     9.22      4        370 s     368 s
+#   768 x 448     124     5.38      4        177 s     178 s
+#   1024 x 576    124     9.22      4        370 s     370 s
 #
-# A step costs 4.01 N + 0.545 N^2 seconds over N thousand `video_estimate.tokens`. The decode
-# costs 0.18 s for each megapixel of all the frames, and the rest, 21.9 s, is the text encoder
+# A step costs 3.95 N + 0.566 N^2 seconds over N thousand `video_estimate.tokens`. The decode
+# costs 0.12 s for each megapixel of all the frames, and the rest, 22.8 s, is the text encoder
 # and the loads. Both come from the fit, and the pairs at 8 and 4 steps agree: they leave 25.6,
 # 30.8 and 39.4 s outside the steps at the three sizes. In the same session, seven runs with a
 # track at 512 x 288 and 73 frames took 74.5 to 85.8 s, against 78 s for text, so the fit adds
 # nothing for a track. A keyframe adds rows the fit does not hold.
-# The largest run in the fit has 9.2 thousand tokens. The older runs at 175 frames below go past
-# that, and both took longer than this fit says: 1,258 s against 1,147 s at 1024 x 576, and
-# 2,541 s against 2,306 s at 1280 x 704, where macOS free memory fell by 48.6 GiB. So a figure
-# for a clip past 9.2 thousand tokens reads low, by about a tenth.
+# The run at 1024 x 576 and 175 frames came after a fit of the first seven, which reached 9.2
+# thousand tokens, and that fit missed it by 2.2%. The older runs at 175 frames below took longer:
+# 1,258 s at 1024 x 576, 7% over the run of 2026-12-08, and 2,541 s at 1280 x 704, where this fit
+# says 2,351 s and macOS free memory fell by 48.6 GiB. No run of this fit goes past 12.7
+# thousand tokens.
 BASE_ESTIMATE = VideoEstimate(
     load=(0.0, 0.0),
     stage_1=(0.0, 0.0),
-    stage_2=(4.01, 0.545),
-    decode=(0.0, 0.18),
-    fixed_seconds=21.9,
+    stage_2=(3.95, 0.566),
+    decode=(0.0, 0.12),
+    fixed_seconds=22.8,
     forwards=BASE_FORWARDS,
     fast_forwards=FAST_FORWARDS,
     excludes=("weight download", "queue wait", "keyframe rows", "LoRA time"),
