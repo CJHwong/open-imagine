@@ -444,8 +444,10 @@ frames" below). Keyframes add 8 GiB, the largest rise in the table above, and on
 | generate, 512 × 288, 73 frames, 24 fps | 33.28 | 33.11 | 106.9 | Decoded | 3 |
 | generate, 1024 × 576, 175 frames, 24 fps | 32.00 | 33.05 | 1653.8 | Decoded | 3 |
 
-The Base time estimate is fitted to these text runs, through the Studio API on 2026-12-07 at
-`bc695b7f`, seed 42, one run each with the GPU to itself:
+The Base time estimate is fitted to seven of these text runs; 768 × 448 at 175 frames stayed
+out as a check. They ran through the Studio API on 2026-12-07 at `bc695b7f`, seed 42, one run
+each with the GPU to itself. The first run started with 38.1 GiB free, against 41.4 to 43.3 GiB
+for the rest, so its free drop reads smaller:
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result |
 | --- | --- | --- | --- | --- |
