@@ -9,6 +9,9 @@ from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConf
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
+CHILD_KEYS = frozenset({"child_script"})
+"""AuK on the Mac reads the child script from [auk], or from the model's own table."""
+
 
 def _auk_script(config: ModelConfigurationGateway, backend_id: str) -> str:
     settings = {**config.backend("auk"), **config.backend(backend_id)}

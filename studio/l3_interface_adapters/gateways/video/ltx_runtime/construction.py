@@ -5,6 +5,21 @@ from studio.l2_use_cases.boundaries.process_gateway import ProcessGateway
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import reject_lora_tables
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.runner import MlxVideoRunner, PackSource
 
+MLX_VIDEO_KEYS = frozenset(
+    {
+        "cli_path",
+        "ffmpeg_path",
+        "batch_policy",
+        "lora_dir",
+        "fetch_loras",
+        "model_ltx25",
+        "model_ltx23",
+        # Refused by validate_lora_section, whose message names the table a LoRA belongs in.
+        "loras",
+    }
+)
+"""The keys of [mlx_video], the engine table every LTX model on the Mac reads."""
+
 
 def _mlx_video_runner(
     config: ModelConfigurationGateway,

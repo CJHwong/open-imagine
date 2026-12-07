@@ -211,6 +211,7 @@ PROVIDER = ModelProvider(
     "minimax_h3_image",
     "image",
     backend_factory("minimax_h3_image"),
+    settings=(("minimax_h3_image", frozenset({"model", "quantize", "pack_dir", "rewrite_model", "rewrite_quantize"})),),
     estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets_for("minimax_h3_image"),

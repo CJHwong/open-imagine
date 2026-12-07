@@ -76,6 +76,7 @@ PROVIDER = ModelProvider(
     "drama_3",
     "voice",
     voice_drama_cuda_backend,
+    settings=(("drama_3", frozenset({"checkpoint", "revision"})),),
     estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets,

@@ -23,6 +23,9 @@ from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.stora
     configured_revision,
     storage_assets_for,
 )
+from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
+    SECTION_KEYS as REWRITER_KEYS,
+)
 from studio.l3_interface_adapters.gateways.image.shared.rewrite_precision import rewrite_precision
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
@@ -178,6 +181,7 @@ PROVIDER = ModelProvider(
     "qwen_image_2_1_turbo",
     "image",
     qwen21_cuda_backend,
+    settings=(("qwen_image_2_1_turbo", frozenset({"model", "quantize", "revision"}) | REWRITER_KEYS),),
     estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets_for("qwen_image_2_1_turbo"),

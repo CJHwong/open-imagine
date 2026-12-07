@@ -69,6 +69,9 @@ PROVIDER = ModelProvider(
     "minimax_h3_image",
     "image",
     minimax_h3_image_backend,
+    settings=(
+        ("minimax_h3_image", frozenset({"model_dir", "quantize", "rewrite_model_dir", "rewrite_prompt_dir", "loras"})),
+    ),
     estimator=memory_estimator,
     rewriter=build_rewriter,
     storage_assets=storage_assets,

@@ -212,6 +212,7 @@ On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last fra
 Audio uses `audio: {"name":"voice.wav","data":"<base64>"}`.
 An effect edit uses `kind: "video"`, `mode: "edit"`, `adapter`, `adapter_strength`, and `clip`.
 The clip uses `{"name":"source.mp4","data":"<base64>"}`.
+A request without `mode` that sends `adapter` or `clip` answers `400`: send `"mode": "edit"` with them.
 Read available adapter IDs and geometry from the selected video capabilities.
 
 Browser tools prepare media inputs: region masks, trimmed clips, and captured frames.
@@ -287,9 +288,15 @@ Its prompt, strength, geometry, and frame count form one recipe.
 A deblur trigger cannot replace a scene instruction for another effect.
 Use the named `deblur` or `day_to_night` example for specialized effects.
 For a freeform Video Edit without a task LoRA, choose `adapter: "custom"` and supply your
-own prompt and clip. No LoRA file or download is needed. Choose a supported shape nearest
-the input clip and snap its length to the frame grid; Custom declares zero geometry in
-discovery because it does not impose an effect-specific size or duration.
+own prompt and clip. No LoRA file or download is needed. Custom declares zero geometry in
+discovery because it fixes no size or length of its own. The studio does not take the size from
+the clip, so send `width`, `height` and `num_frames` yourself. Choose a size nearest the input
+clip within the model's `min_dimension` to `max_dimension` on its `dimension_step` grid, and
+snap the length to the frame grid. Today only LTX models offer adapters: LTX-2.5 on the Mac
+and on CUDA, and an LTX-2.5 pack with Edit. Each takes at least 256 on each side, so a smaller clip
+needs a larger output. On CUDA the child scales the clip to cover the requested size, crops the
+center and cuts the clip at `num_frames`; a clip under 9 frames at the output rate fails. On the
+Mac, for LTX-2.5 and for a pack, the runner hands the clip to the engine as it is.
 The `custom_no_lora` example includes the complete payload.
 Custom is experimental; source fidelity and edit adherence are not yet validated on the real model.
 

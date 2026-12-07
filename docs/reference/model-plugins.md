@@ -306,7 +306,9 @@ without it.
 ## Process context
 
 `ModelFactoryContext.settings` contains a copy of that model's `studio.toml` section, with paths
-resolved using the same rules as built-ins. `ModelFactoryContext.run_process` takes a command list,
+resolved using the same rules as built-ins. The plugin owns the keys of its section: the studio
+refuses an unknown key in a built-in model's table, but it checks no key in a plugin's table. A
+plugin that wants a misspelled key refused checks its own settings in its factory. `ModelFactoryContext.run_process` takes a command list,
 optional `cancelled` and stderr `consume` callbacks, and keyword arguments including
 `timeout_seconds`, `environment`, and required `failure_message` (a callable accepting `(return_code, recent_lines)` and returning an error message).
 It returns no value; use temporary files for binary output, as the example Video gateway does.

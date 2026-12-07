@@ -352,6 +352,38 @@ def test_bad_settings_exit_with_the_message_that_names_the_file(tmp_path, monkey
     assert "no backend called mystery" in message
 
 
+@pytest.mark.parametrize("flags", [(), ("--prepare",)])
+def test_a_key_no_model_reads_stops_the_start_before_any_model_is_built(tmp_path, monkeypatch, flags):
+    """Before this, a misspelled key did nothing at all, and the run used the default."""
+    path = settings_file(tmp_path, SETTINGS + "quantise = 4\n")
+    built = Mock()
+    monkeypatch.setattr(entry, "create_studio", built)
+    monkeypatch.setattr(entry, "prepare_models", built)
+    argv(monkeypatch, "--config", str(path), *flags)
+
+    with pytest.raises(SystemExit) as exits:
+        entry.main()
+
+    assert exit_message(exits) == (
+        f"Bad settings in {path}: studio.toml has an unknown key quantise under [qwen_image_2_1_turbo]"
+    )
+    built.assert_not_called()
+
+
+def test_an_installed_plugin_owns_the_keys_of_its_table(tmp_path, monkeypatch):
+    path = settings_file(tmp_path, SETTINGS + "[external_image]\nanything = 1\n")
+    monkeypatch.setattr(
+        entry, "discover_plugins", lambda: type("Plugins", (), {"ids": lambda self, kind: ("external_" + kind,)})()
+    )
+    monkeypatch.setattr(entry, "create_studio", Mock(side_effect=SystemExit("built")))
+    argv(monkeypatch, "--stub", "--config", str(path))
+
+    with pytest.raises(SystemExit) as exits:
+        entry.main()
+
+    assert exit_message(exits) == "built"
+
+
 def test_a_machine_with_no_engine_exits_before_the_port_is_bound(tmp_path, monkeypatch):
     """The refusal comes first, so a host that cannot run a model never occupies
     the port and never makes the user wait for a load that cannot happen."""

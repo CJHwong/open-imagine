@@ -15,10 +15,14 @@ from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.storag
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.edit import Qwen21Edit
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.generator import Qwen21Generator
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
+    SECTION_KEYS as REWRITER_KEYS,
+)
+from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
     build_rewriter,
     rewriter_cache,
 )
 from studio.l3_interface_adapters.gateways.image.shared import qwen21_turbo_schedule
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
 from studio.l3_interface_adapters.gateways.model_configuration.offering import badge, offering
@@ -78,6 +82,7 @@ PROVIDER = ModelProvider(
     "qwen_image_2_1_turbo",
     "image",
     qwen21_turbo_backend,
+    settings=(("qwen_image_2_1_turbo", frozenset({"model_dir", "quantize"}) | LORA_KEYS | REWRITER_KEYS),),
     estimator=memory_estimator,
     rewriter=build_rewriter,
     rewriter_cache=rewriter_cache,

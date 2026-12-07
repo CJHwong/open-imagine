@@ -107,6 +107,7 @@ PROVIDER = ModelProvider(
     "ltx_2_5",
     "video",
     ltx25_cuda_backend,
+    settings=(("ltx_2_5", frozenset({"model", "revision"})),),
     estimator=memory_estimator,
     engine="cuda",
     rewriter=build_rewriter,

@@ -1445,7 +1445,11 @@ def plan_schemas() -> dict[str, Any]:
             "needs no clip.",
             "required": ["width", "height", "num_frames", "frame_rate"],
             "properties": {
-                "mode": {"type": "string", "default": "generate", "description": "Send edit to plan an effect"},
+                "mode": {
+                    "type": "string",
+                    "default": "generate",
+                    "description": "Send edit to plan an effect. A body with an adapter and no mode answers 400",
+                },
                 "backend": {"type": "string", "description": "Blank plans on the active model and switches nothing"},
                 "adapter": {"type": "string"},
                 "adapter_strength": {"type": "number"},

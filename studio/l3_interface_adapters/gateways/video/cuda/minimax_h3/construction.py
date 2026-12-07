@@ -79,10 +79,14 @@ def environments(config: ModelConfigurationGateway):
     return (engine_environment(Path(__file__).with_name("minimax_h3_cuda_child.py"), "3.12"),)
 
 
+H3_KEYS = frozenset({"model", "revision"})
+"""H3 and H3 Flash both read [minimax_h3] on CUDA."""
+
 PROVIDER = ModelProvider(
     "minimax_h3",
     "video",
     minimax_h3_cuda_backend,
+    settings=(("minimax_h3", H3_KEYS),),
     estimator=base_memory_estimator,
     engine="cuda",
     storage_assets=storage_assets,
@@ -115,6 +119,7 @@ FLASH_PROVIDER = ModelProvider(
     "minimax_h3_flash",
     "video",
     minimax_h3_flash_cuda_backend,
+    settings=(("minimax_h3", H3_KEYS),),
     estimator=flash_memory_estimator,
     engine="cuda",
     storage_assets=flash_storage_assets,

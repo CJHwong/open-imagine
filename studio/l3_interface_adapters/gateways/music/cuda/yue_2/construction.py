@@ -158,10 +158,14 @@ def environments(config: ModelConfigurationGateway):
     return (engine_environment(Path(__file__).with_name("yue2_cuda_child.py"), "3.12"),)
 
 
+CUDA_KEYS = frozenset({"model", "quantize", "pack_dir"})
+"""Each CUDA YuE2 build reads these from its own table."""
+
 PROVIDER = ModelProvider(
     "yue_2",
     "music",
     backend_factory("yue_2"),
+    settings=(("yue_2", CUDA_KEYS),),
     estimator=memory_estimator("yue_2", "bf16"),
     engine="cuda",
     storage_assets=storage_assets_for("yue_2"),
@@ -178,6 +182,7 @@ NVFP4_PROVIDER = ModelProvider(
     "yue_2_nvfp4",
     "music",
     backend_factory("yue_2_nvfp4"),
+    settings=(("yue_2_nvfp4", CUDA_KEYS),),
     estimator=memory_estimator("yue_2_nvfp4", "nvfp4"),
     engine="cuda",
     # The same checkpoint as the bf16 entry, which every load still reads for the layers the

@@ -39,6 +39,7 @@ PROVIDER = ModelProvider(
     "drama_3",
     "voice",
     voice_drama_backend,
+    settings=(("drama_3", frozenset({"child_script", "python_path"})),),
     estimator=memory_estimator,
     storage_assets=storage_assets,
     storage_name="Drama-3",

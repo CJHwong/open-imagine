@@ -9,9 +9,13 @@ from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.viggle_turbo_b
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.edit import Qwen21Edit
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.generator import Qwen21Generator
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
+    SECTION_KEYS as REWRITER_KEYS,
+)
+from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
     build_rewriter,
     rewriter_cache,
 )
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
 from studio.l3_interface_adapters.gateways.model_configuration.offering import badge, offering
@@ -49,6 +53,7 @@ PROVIDER = ModelProvider(
     "viggle_turbo",
     "image",
     viggle_turbo_backend,
+    settings=(("viggle_turbo", frozenset({"lora_path", "quantize"}) | LORA_KEYS | REWRITER_KEYS),),
     rewriter=build_rewriter,
     rewriter_cache=rewriter_cache,
     storage_assets=storage_assets,
