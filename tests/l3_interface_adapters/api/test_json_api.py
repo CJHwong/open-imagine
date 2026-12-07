@@ -2552,3 +2552,59 @@ def test_a_video_run_with_has_audio_is_refused_before_its_memory_is_charged(body
     with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
         api.reserve(body)
     assert charged == []
+
+
+class FakeVideoWithMedia(FakeVideo):
+    def __init__(self, reviewed=False):
+        super().__init__()
+        self.reviewed = reviewed
+
+    def capabilities(self, backend_id=""):
+        from tests.support.fakes import fake_video_capabilities
+
+        if backend_id == "absent":
+            from studio.l1_entities.errors import UnknownBackend
+
+            raise UnknownBackend(backend_id)
+        return replace(fake_video_capabilities(), private_media_reviewed=self.reviewed)
+
+
+SOURCE_CLIP = {"name": "take.mp4", "data": "c291cmNlIGJ5dGVz"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP},
+        {"kind": "video", "references": [{"kind": "video", "name": "walk.mp4", "data": "AAAA"}]},
+        {"kind": "video", "references": [{"kind": "audio", "name": "rain.wav", "data": "AAAA"}]},
+        {"kind": "video", "items": [{"prompt": "a", "mode": "extend", "source": SOURCE_CLIP}]},
+    ],
+)
+def test_a_private_run_with_new_media_waits_for_the_runtime_review(payload):
+    with pytest.raises(InvalidJob, match="does not take reference clips, audio references or source clips"):
+        api_for(FakeController(), FakeVideoWithMedia()).reserve({**payload, "backend": "video-fake"}, owner=OWNER)
+
+    reviewed = api_for(FakeController(), FakeVideoWithMedia(reviewed=True))
+    assert reviewed.reserve({**payload, "backend": "video-fake"}, owner=OWNER)["status"] == "running"
+
+
+def test_the_private_media_gate_leaves_other_runs_alone():
+    api = api_for(FakeController(), FakeVideoWithMedia())
+
+    assert api.reserve({"kind": "video", "prompt": "a"}, owner=OWNER)["status"] == "running"
+
+
+def test_the_private_media_gate_lets_the_run_report_a_missing_model():
+    payload = {"kind": "video", "backend": "absent", "mode": "video_to_audio", "source": SOURCE_CLIP}
+
+    assert api_for(FakeController(), FakeVideoWithMedia()).reserve(payload, owner=OWNER)["status"] == "running"
+
+
+def test_a_public_run_records_no_source_bytes():
+    api = api_for(FakeController(), FakeVideoWithMedia())
+
+    operation = api.reserve({"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP, "prompt": "rain"})
+
+    assert "source" not in operation["settings"]
+    assert "c291cmNlIGJ5dGVz" not in str(api.state())

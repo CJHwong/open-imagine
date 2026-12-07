@@ -43,4 +43,38 @@ def test_positions_are_frame_indices_with_minus_one_for_the_last():
 
 def test_a_required_kind_must_exist():
     with pytest.raises(ValueError, match="unknown kind"):
-        ReferenceKind("audio", requires=("mystery",))
+        ReferenceKind("audio", requires=("mystery",), role="drive")
+
+
+def test_a_reference_clip_and_a_source_clip_are_kinds_of_their_own():
+    assert ReferenceKind("video", 0, 3).kind == "video"
+    assert ReferenceKind("source", 1, 1).kind == "source"
+
+
+@pytest.mark.parametrize("role", ["drive", "reference"])
+def test_an_audio_kind_names_its_role(role):
+    assert ReferenceKind("audio", 0, 1, role=role).role == role
+
+
+def test_a_role_belongs_to_audio_and_is_drive_or_reference():
+    with pytest.raises(ValueError, match="drive or reference"):
+        ReferenceKind("audio", role="soundtrack")
+    with pytest.raises(ValueError, match="drive or reference"):
+        ReferenceKind("audio")
+    with pytest.raises(ValueError, match="only an audio kind"):
+        ReferenceKind("picture", role="reference")
+
+
+def test_a_length_limit_is_above_zero():
+    assert ReferenceKind("video", 0, 3, max_seconds=10.0).max_seconds == 10.0
+    with pytest.raises(ValueError, match="above 0"):
+        ReferenceKind("video", max_seconds=0.0)
+
+
+def test_requires_any_names_known_kinds():
+    assert ReferenceKind("audio", requires_any=("picture", "video"), role="reference").requires_any == (
+        "picture",
+        "video",
+    )
+    with pytest.raises(ValueError, match="unknown kind"):
+        ReferenceKind("audio", requires_any=("mystery",), role="reference")

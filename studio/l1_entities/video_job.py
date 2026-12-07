@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, ROLES, VIDEO
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,28 @@ class VideoAudio:
 
 
 @dataclass(frozen=True)
+class VideoClipReference:
+    """A clip the run reads as a reference, such as its motion or its camera, named in the
+    prompt as <Video n>. The run does not change it and does not return it.
+
+    `with_sound` conditions on the clip's own soundtrack as well. It is off by default: the
+    sound adds rows to every step, and it takes an <Audio n> number before the clip's own."""
+
+    name: str
+    data: bytes
+    with_sound: bool = False
+
+
+@dataclass(frozen=True)
+class VideoSource:
+    """The clip a run keeps and works from: the clip it extends, or the clip it scores. The
+    bytes stay as they arrived."""
+
+    name: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class VideoJob:
     prompt: str
     width: int
@@ -92,6 +115,39 @@ class VideoJob:
     resolves each id to its file; the job carries no path."""
     pictures: tuple[VideoPicture, ...] = ()
     """The pictures the clip shows, in the order the prompt numbers them."""
+    audio_role: str = DRIVE
+    """What `audio` is: a track the clip follows (`drive`), or a reference the model reads
+    and writes a new soundtrack from (`reference`). The controller resolves it from the
+    request's role, or from the mode when the request names none."""
+    clips: tuple[VideoClipReference, ...] = ()
+    """The reference clips, in the order the prompt numbers them."""
+    sounds: tuple[VideoAudio, ...] = ()
+    """The audio references the request listed, in the order the prompt numbers them."""
+    order: tuple[str, ...] = ()
+    """The kind of each listed reference, in the order the request sent them: picture, video
+    or audio. The model reads its references in this order, so another order is another
+    request. Empty means the pictures in their order, which is every request without a
+    reference clip or an audio reference."""
+    source: VideoSource | None = None
+    """The clip an extend or a video-to-audio run keeps. On an extend, `num_frames` counts the
+    new frames only."""
+
+    def __post_init__(self) -> None:
+        if self.audio_role not in ROLES:
+            raise ValueError(f"a track's role is drive or reference, not {self.audio_role!r}")
+        if not self.order and not (self.clips or self.sounds):
+            return
+        counts = (self.order.count(PICTURE), self.order.count(VIDEO), self.order.count(AUDIO))
+        if len(self.order) != sum(counts) or counts != (len(self.pictures), len(self.clips), len(self.sounds)):
+            raise ValueError("the reference order must name every picture, clip and audio reference once")
+
+    def reference_media(self) -> tuple[VideoPicture | VideoClipReference | VideoAudio, ...]:
+        """The references the model reads, in its order: the listed ones, then a track that
+        is a reference, which goes last as it always has."""
+        remaining = {PICTURE: iter(self.pictures), VIDEO: iter(self.clips), AUDIO: iter(self.sounds)}
+        listed = tuple(next(remaining[kind]) for kind in self.order) if self.order else self.pictures
+        track = (self.audio,) if self.audio is not None and self.audio_role == REFERENCE else ()
+        return (*listed, *track)
 
 
 @dataclass(frozen=True)

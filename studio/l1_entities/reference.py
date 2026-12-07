@@ -13,8 +13,19 @@ KEYFRAME = "keyframe"
 PICTURE = "picture"
 CLIP = "clip"
 AUDIO = "audio"
+VIDEO = "video"
+"""A clip the run reads as a reference, such as its motion or its camera. It is not a
+keyframe, and the run does not change it."""
+SOURCE = "source"
+"""The clip a run keeps and works from: the clip it extends, or the clip it scores."""
 
-KINDS = (IMAGE, KEYFRAME, PICTURE, CLIP, AUDIO)
+KINDS = (IMAGE, KEYFRAME, PICTURE, CLIP, AUDIO, VIDEO, SOURCE)
+
+DRIVE = "drive"
+"""An audio track the clip follows. The run keeps the track and returns it."""
+REFERENCE = "reference"
+"""An audio track the run reads as a reference. The model writes a new soundtrack."""
+ROLES = (DRIVE, REFERENCE)
 
 
 @dataclass(frozen=True)
@@ -40,7 +51,12 @@ class ReferenceKind:
     `positions` is None for a kind that may sit anywhere, a tuple of frame indices for a
     kind that is placed. `-1` means the last frame, so `(0, -1)` is the two ends and
     `(0,)` is the first frame. `requires` names the kinds that must be present with this
-    one, such as an audio track that needs a picture.
+    one, such as an audio track that needs a picture. `requires_any` names kinds of which at
+    least one must be present, such as an audio reference that needs a picture or a video.
+
+    `role` says what an audio kind does: `drive` or `reference`. A mode that takes both
+    publishes one audio kind per role. `max_seconds` is the longest clip or track the kind
+    takes, or None when the kind has no length.
     """
 
     kind: str
@@ -50,6 +66,9 @@ class ReferenceKind:
     strength: ReferenceStrength | None = None
     label: str = ""
     requires: tuple[str, ...] = ()
+    requires_any: tuple[str, ...] = ()
+    role: str = ""
+    max_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -63,5 +82,14 @@ class ReferenceKind:
                 raise ValueError(f"reference kind {self.kind!r} declares a position below -1")
             if len(set(self.positions)) != len(self.positions):
                 raise ValueError(f"reference kind {self.kind!r} repeats a position")
-        if any(required not in KINDS for required in self.requires):
+        if any(required not in KINDS for required in (*self.requires, *self.requires_any)):
             raise ValueError(f"reference kind {self.kind!r} requires an unknown kind")
+        self._check_role()
+        if self.max_seconds is not None and self.max_seconds <= 0:
+            raise ValueError(f"reference kind {self.kind!r} takes a length above 0, not {self.max_seconds:g}")
+
+    def _check_role(self) -> None:
+        if self.role and self.kind != AUDIO:
+            raise ValueError(f"only an audio kind has a role, not {self.kind!r}")
+        if self.kind == AUDIO and self.role not in ROLES:
+            raise ValueError(f"an audio kind's role is drive or reference, not {self.role!r}")

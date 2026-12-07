@@ -1,0 +1,318 @@
+import base64
+import io
+from dataclasses import replace
+
+import pytest
+from PIL import Image
+
+from studio.l1_entities.errors import InvalidJob
+from studio.l1_entities.reference import AUDIO, KEYFRAME, PICTURE, SOURCE, VIDEO, ReferenceKind
+from studio.l1_entities.video_capabilities import VideoMode
+from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoPicture, VideoSource
+from studio.l3_interface_adapters.controllers.video_controller import plan_request, video_job, video_mode
+from tests.support.fakes import fake_video_capabilities
+
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
+MP4 = b"\x00\x00\x00\x18ftypmp42"
+
+
+def encoded(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def png() -> str:
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 24), (20, 40, 60)).save(buffer, format="PNG")
+    return encoded(buffer.getvalue())
+
+
+def picture(name="cast.png"):
+    return {"kind": "picture", "name": name, "image": png()}
+
+
+def clip(name="walk.mp4", **fields):
+    return {"kind": "video", "name": name, "data": encoded(MP4), **fields}
+
+
+def sound(name="rain.wav"):
+    return {"kind": "audio", "name": name, "data": encoded(WAV)}
+
+
+def track(**fields):
+    return {"name": "voice.wav", "data": encoded(WAV), **fields}
+
+
+REFERENCE_GENERATE = VideoMode(
+    "generate",
+    "Generate",
+    references=(
+        ReferenceKind(PICTURE, 0, 9),
+        ReferenceKind(VIDEO, 0, 3, max_seconds=10.0),
+        ReferenceKind(AUDIO, 0, 3, role="reference", requires_any=(PICTURE, VIDEO)),
+        ReferenceKind(AUDIO, 0, 1, role="drive"),
+    ),
+    max_media_references=12,
+)
+EXTEND_MODE = VideoMode(
+    "extend",
+    "Extend",
+    references=(ReferenceKind(SOURCE, 1, 1, max_seconds=15.0), ReferenceKind(KEYFRAME, 0, 1, positions=(-1,))),
+)
+SCORE_MODE = VideoMode("video_to_audio", "Video to audio", references=(ReferenceKind(SOURCE, 1, 1),))
+
+
+def capabilities(*modes, **fields):
+    return replace(fake_video_capabilities(), modes=modes or (REFERENCE_GENERATE,), **fields)
+
+
+def body(**overrides):
+    values = {
+        "prompt": "A kite",
+        "width": 960,
+        "height": 544,
+        "num_frames": 145,
+        "frame_rate": 24,
+        "seed": 42,
+        "request_id": "run-a",
+    }
+    values.update(overrides)
+    return values
+
+
+def source_body(mode, **overrides):
+    values = {"prompt": "Rain on a tin roof", "mode": mode, "seed": 7, "request_id": "run-b"}
+    values["source"] = {"name": "take.mp4", "data": encoded(MP4)}
+    values.update(overrides)
+    return values
+
+
+def test_listed_references_keep_their_order_across_kinds():
+    job = video_job(
+        body(pictures=[{"name": "first.png", "image": png()}], references=[clip(with_sound=True), sound(), picture()]),
+        capabilities(),
+    )
+
+    assert job.order == ("picture", "video", "audio", "picture")
+    assert [type(item) for item in job.reference_media()] == [
+        VideoPicture,
+        VideoClipReference,
+        VideoAudio,
+        VideoPicture,
+    ]
+    assert job.clips[0].with_sound is True
+
+
+def test_a_request_without_clips_or_audio_references_keeps_no_order():
+    job = video_job(body(references=[picture()]), capabilities())
+
+    assert (job.order, job.clips, job.sounds) == ((), (), ())
+
+
+def test_a_reference_clip_is_motion_only_by_default():
+    assert video_job(body(references=[clip()]), capabilities()).clips[0].with_sound is False
+
+
+@pytest.mark.parametrize(
+    ("references", "message"),
+    [
+        ([clip(with_sound="yes")], "with_sound must be a boolean"),
+        ([{"kind": "video", "data": encoded(MP4)}], "reference clip needs a name"),
+        ([{"kind": "video", "name": "walk.mp4", "data": "%%%"}], "Could not read that reference clip"),
+        ([{"kind": "video", "name": "walk.mp4"}], "Could not read that reference clip"),
+        ([clip(), clip(), clip(), clip()], "at most 3 reference clips"),
+        ([sound()], "picture or a reference clip beside it"),
+        ([picture(), sound(), sound(), sound(), sound()], "at most 3 audio references"),
+        ([{"kind": "audio", "name": "notes.txt", "data": encoded(b"plain text")}], "not audio"),
+    ],
+)
+def test_a_listed_reference_is_checked_before_the_run(references, message):
+    with pytest.raises(InvalidJob, match=message):
+        video_job(body(references=references), capabilities())
+
+
+def test_a_reference_track_counts_against_the_audio_references():
+    with pytest.raises(InvalidJob, match="at most 3 audio references"):
+        video_job(
+            body(references=[picture(), sound(), sound(), sound()], audio=track(role="reference")), capabilities()
+        )
+
+
+def test_every_reference_together_stays_under_the_mode_total():
+    references = [picture(str(index)) for index in range(9)] + [clip(), clip(), clip(), sound()]
+
+    with pytest.raises(InvalidJob, match="at most 12 references together"):
+        video_job(body(references=references), capabilities())
+
+
+def test_a_mode_built_from_flags_keeps_its_older_answers():
+    older = VideoMode("generate", "Generate", accepts_audio=True, reference_audio=True, max_pictures=9)
+
+    with pytest.raises(InvalidJob, match="A audio reference travels in its own field"):
+        video_job(body(references=[picture(), sound()]), capabilities(older))
+    with pytest.raises(InvalidJob, match="not 'video'"):
+        video_job(body(references=[clip()]), capabilities(older))
+
+
+def test_a_mode_that_declares_no_clip_refuses_one_as_before():
+    pictures_only = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9),))
+
+    with pytest.raises(InvalidJob, match="not 'video'"):
+        video_job(body(references=[clip()]), capabilities(pictures_only))
+
+
+@pytest.mark.parametrize("kind", ["source", "clip", "image"])
+def test_a_kind_with_its_own_field_is_refused_in_the_array(kind):
+    with pytest.raises(InvalidJob, match=f"A {kind} reference travels in its own field"):
+        video_job(body(references=[{"kind": kind}]), capabilities())
+
+
+def test_a_track_role_says_drive_or_reference():
+    drive = video_job(body(audio=track(role="drive")), capabilities())
+    reference = video_job(body(references=[picture()], audio=track(role="reference")), capabilities())
+
+    assert drive.audio_role == "drive"
+    assert reference.audio_role == "reference"
+    assert reference.reference_media()[-1] == reference.audio
+
+
+def test_a_track_without_a_role_keeps_the_meaning_of_its_runtime():
+    drive_runtime = VideoMode("generate", "Generate", accepts_audio=True)
+    reference_runtime = VideoMode("generate", "Generate", accepts_audio=True, reference_audio=True, max_pictures=9)
+
+    assert video_job(body(audio=track()), capabilities(drive_runtime)).audio_role == "drive"
+    assert video_job(body(references=[picture()], audio=track()), capabilities(reference_runtime)).audio_role == (
+        "reference"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "role", "message"),
+    [
+        (
+            VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),
+            "reference",
+            "does not read an audio reference",
+        ),
+        (
+            VideoMode("generate", "Generate", accepts_audio=True, reference_audio=True, max_pictures=9),
+            "drive",
+            "does not follow an audio track",
+        ),
+        (REFERENCE_GENERATE, "soundtrack", 'must be "drive" or "reference"'),
+    ],
+)
+def test_a_role_the_runtime_does_not_declare_is_refused(mode, role, message):
+    with pytest.raises(InvalidJob, match=message):
+        video_job(body(references=[picture()], audio=track(role=role)), capabilities(mode))
+
+
+def test_a_runtime_drops_drive_by_its_capabilities_alone():
+    no_drive = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9),))
+
+    with pytest.raises(InvalidJob, match="Audio is a Generate input"):
+        video_job(body(audio=track()), capabilities(no_drive))
+
+
+def test_a_reference_track_with_only_a_clip_beside_it_is_accepted():
+    job = video_job(body(references=[clip()], audio=track(role="reference")), capabilities())
+
+    assert job.reference_media() == (*job.clips, job.audio)
+
+
+def test_reference_clips_and_keyframes_do_not_mix():
+    keyframe = {"name": "first.png", "image": png(), "frame_index": 0, "strength": 1.0}
+    mixed = replace(REFERENCE_GENERATE, references=(*REFERENCE_GENERATE.references, ReferenceKind(KEYFRAME, 0, 2)))
+
+    with pytest.raises(InvalidJob, match="reference clips or keyframes, not both"):
+        video_job(body(references=[keyframe, clip()]), capabilities(mixed))
+
+
+def test_media_past_the_run_budget_are_refused():
+    with pytest.raises(InvalidJob, match=r"add up to more than 0\.0001 MB"):
+        video_job(body(references=[picture(), clip()]), capabilities(max_media_megabytes=0.0001))
+
+
+def test_a_run_without_new_media_keeps_its_older_limits():
+    job = video_job(body(references=[picture()]), capabilities(max_media_megabytes=0.0001))
+
+    assert len(job.pictures) == 1
+
+
+def test_an_extend_keeps_its_source_and_counts_only_new_frames():
+    job = video_job(source_body("extend", num_frames=73), capabilities(EXTEND_MODE))
+
+    assert job.source == VideoSource("take.mp4", MP4)
+    assert (job.width, job.height, job.num_frames, job.frame_rate) == (0, 0, 73, 24)
+
+
+def test_a_video_to_audio_run_takes_its_geometry_from_the_source():
+    job = video_job(source_body("video_to_audio"), capabilities(SCORE_MODE))
+
+    assert (job.width, job.height, job.num_frames) == (0, 0, 0)
+    assert job.source == VideoSource("take.mp4", MP4)
+
+
+@pytest.mark.parametrize(
+    ("mode", "fields", "message"),
+    [
+        ("extend", {"num_frames": 73, "width": 960}, "takes its width from the source clip"),
+        ("video_to_audio", {"num_frames": 73}, "takes its num_frames from the source clip"),
+        ("video_to_audio", {"include_audio": False}, "writes the audio"),
+        ("video_to_audio", {"source": None}, "needs a source clip"),
+        ("video_to_audio", {"source": {"name": "take.mp4"}}, "Could not read that source clip"),
+        ("video_to_audio", {"source": "take.mp4"}, "source clip must be an object"),
+    ],
+)
+def test_a_source_run_is_checked_before_the_run(mode, fields, message):
+    with pytest.raises(InvalidJob, match=message):
+        video_job(source_body(mode, **fields), capabilities(EXTEND_MODE, SCORE_MODE))
+
+
+def test_a_source_clip_past_the_clip_limit_is_refused():
+    with pytest.raises(InvalidJob, match="source clip is larger than"):
+        video_job(source_body("video_to_audio"), capabilities(SCORE_MODE, max_clip_megabytes=0.000001))
+
+
+def test_an_extend_places_its_ending_still_only_on_its_last_frame():
+    still = {"name": "end.png", "image": png(), "strength": 1.0}
+
+    job = video_job(
+        source_body("extend", num_frames=73, references=[{**still, "frame_index": 72}]), capabilities(EXTEND_MODE)
+    )
+    assert job.references[0].frame_index == 72
+    with pytest.raises(InvalidJob, match="only on frame 72"):
+        video_job(
+            source_body("extend", num_frames=73, references=[{**still, "frame_index": 0}]), capabilities(EXTEND_MODE)
+        )
+
+
+def test_a_source_belongs_to_a_source_mode():
+    with pytest.raises(InvalidJob, match="belongs to an extend or a video-to-audio run"):
+        video_job(body(source={"name": "take.mp4", "data": encoded(MP4)}, mode="generate"), capabilities())
+    with pytest.raises(InvalidJob, match='Send "mode" with it'):
+        video_mode({"source": {"name": "take.mp4"}})
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"references": [clip()]},
+        {"references": [picture(), sound()]},
+        {"audio": track(role="drive")},
+        {"source": {"name": "take.mp4", "data": encoded(MP4)}, "mode": "video_to_audio"},
+    ],
+)
+def test_a_plan_refuses_media_no_figure_prices(fields):
+    with pytest.raises(InvalidJob, match="No time figure covers"):
+        plan_request(body(**fields), "video-fake", capabilities(REFERENCE_GENERATE, SCORE_MODE))
+
+
+def test_an_audio_reference_that_requires_a_picture_names_it():
+    strict = VideoMode(
+        "generate",
+        "Generate",
+        references=(ReferenceKind(VIDEO, 0, 3), ReferenceKind(AUDIO, 0, 3, role="reference", requires=(PICTURE,))),
+    )
+
+    with pytest.raises(InvalidJob, match="needs a picture beside it"):
+        video_job(body(references=[clip(), sound()]), capabilities(strict))

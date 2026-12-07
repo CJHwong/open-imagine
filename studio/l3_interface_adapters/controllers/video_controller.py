@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from PIL import Image, UnidentifiedImageError
 
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
-from studio.l1_entities.reference import AUDIO, CLIP, IMAGE, KEYFRAME, PICTURE
+from studio.l1_entities.reference import AUDIO, CLIP, DRIVE, IMAGE, KEYFRAME, PICTURE, REFERENCE, SOURCE, VIDEO
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
@@ -17,6 +17,18 @@ from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoR
 from studio.l2_use_cases.run_video_use_case import RunVideoUseCase
 from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackendUseCase
 from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
+from studio.l3_interface_adapters.controllers.video_media import (
+    ListedMedia,
+    check_budget,
+    check_counts,
+    decode_track,
+    listed_media,
+    source_clip,
+    track_role,
+)
+
+EXTEND = "extend"
+VIDEO_TO_AUDIO = "video_to_audio"
 
 
 class VideoController:
@@ -87,18 +99,9 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     mode = capabilities.mode(run_video_mode(payload))
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     prompt = _prompt(payload.get("prompt"))
-    if adapter is not None and adapter.width and adapter.height:
-        width, height = _adapter_dimensions(payload, adapter)
-    else:
-        width = _dimension(payload.get("width"), "width", capabilities)
-        height = _dimension(payload.get("height"), "height", capabilities)
-        _shape(width, height, capabilities, adapter)
-    num_frames = _frame_count(payload.get("num_frames"), capabilities)
-    if adapter is not None and adapter.num_frames and num_frames != adapter.num_frames:
-        raise InvalidJob(f"This effect renders {adapter.num_frames} frames.")
-    frame_rate = _frame_rate(payload.get("frame_rate"), capabilities)
+    width, height, num_frames, frame_rate = _geometry(payload, mode, capabilities, adapter)
     seed = _seed(payload.get("seed"), capabilities)
-    keyframes, picture_entries = _split_references(payload.get("references", []))
+    keyframes, picture_entries, listed_entries = _split_references(payload.get("references", []))
     references = _references(keyframes, num_frames, capabilities)
     if adapter is not None and not adapter.min_references <= len(references) <= adapter.max_references:
         raise InvalidJob(
@@ -106,8 +109,14 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         )
     _check_frames(references, num_frames, mode, adapter)
     pictures = _pictures(_merged_pictures(payload, picture_entries), mode)
+    listed = listed_media(listed_entries, _leading_pictures(payload), mode, capabilities)
     audio = _audio(payload.get("audio"), mode, capabilities)
-    _check_mix(mode, len(references), len(pictures), audio is not None)
+    role = track_role(payload["audio"], mode) if audio is not None else DRIVE
+    source = source_clip(payload.get("source"), mode, capabilities)
+    _check_mix(mode, len(references), len(pictures), audio is not None and role == REFERENCE, len(listed.clips))
+    check_counts(mode, len(pictures), listed, audio is not None and role == REFERENCE)
+    if listed.order or source is not None:
+        check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
     loras = capabilities.parse_loras(payload.get("loras"))
     if loras and audio is not None and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
@@ -128,7 +137,65 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         include_audio=_include_audio(payload.get("include_audio", True), mode, audio, capabilities),
         loras=loras,
         pictures=pictures,
+        audio_role=role,
+        clips=listed.clips,
+        sounds=listed.sounds,
+        order=listed.order,
+        source=source,
     )
+
+
+def _geometry(
+    payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities, adapter: VideoAdapter | None
+) -> tuple[int, int, int, int]:
+    """The size, the frames and the rate of the run. A run that keeps a source clip takes
+    the source's size and rate, so it sends neither, and its engine reads them off the clip.
+    An extend sends the frames it adds; a video-to-audio run adds none."""
+    if mode.kind(SOURCE) is not None:
+        return _source_geometry(payload, mode, capabilities)
+    if adapter is not None and adapter.width and adapter.height:
+        width, height = _adapter_dimensions(payload, adapter)
+    else:
+        width = _dimension(payload.get("width"), "width", capabilities)
+        height = _dimension(payload.get("height"), "height", capabilities)
+        _shape(width, height, capabilities, adapter)
+    num_frames = _frame_count(payload.get("num_frames"), capabilities)
+    if adapter is not None and adapter.num_frames and num_frames != adapter.num_frames:
+        raise InvalidJob(f"This effect renders {adapter.num_frames} frames.")
+    return width, height, num_frames, _frame_rate(payload.get("frame_rate"), capabilities)
+
+
+def _source_geometry(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> tuple[int, int, int, int]:
+    sent = [name for name in ("width", "height", "frame_rate") if payload.get(name) is not None]
+    if mode.id != EXTEND and payload.get("num_frames") is not None:
+        sent.append("num_frames")
+    if sent:
+        raise InvalidJob(f"This run takes its {', '.join(sent)} from the source clip. Leave them out.")
+    num_frames = _frame_count(payload.get("num_frames"), capabilities) if mode.id == EXTEND else 0
+    return 0, 0, num_frames, capabilities.frame_rate
+
+
+def _leading_pictures(payload: Mapping) -> int:
+    """The pictures of the older `pictures` field, which go before every listed reference."""
+    top = payload.get("pictures")
+    return len(top) if isinstance(top, list) else 0
+
+
+def _media_sizes(
+    references: tuple[VideoReference, ...],
+    pictures: tuple[VideoPicture, ...],
+    audio: VideoAudio | None,
+    listed: ListedMedia,
+    source,
+) -> list[int]:
+    return [
+        *(len(reference.png) for reference in references),
+        *(len(picture.png) for picture in pictures),
+        *([len(audio.data)] if audio is not None else []),
+        *(len(clip.data) for clip in listed.clips),
+        *(len(sound.data) for sound in listed.sounds),
+        *([len(source.data)] if source is not None else []),
+    ]
 
 
 def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilities) -> PlanVideoRequest:
@@ -138,6 +205,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     `picture_count` for the pictures and `has_audio` for the track, and an edit needs no clip. A seed is checked when it is sent.
     """
     mode = capabilities.mode(video_mode(payload))
+    _refuse_unpriced_media(payload, mode)
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     if adapter is not None and adapter.width and adapter.height:
         width, height = _adapter_dimensions(payload, adapter)
@@ -158,7 +226,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         )
     pictures = _picture_count(payload, mode)
     audio = _has_audio(payload, mode, capabilities)
-    _check_mix(mode, references, pictures, audio)
+    _check_mix(mode, references, pictures, audio and mode.reference_audio)
     loras = capabilities.parse_loras(payload.get("loras"))
     if loras and audio and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
@@ -181,6 +249,21 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     )
 
 
+def _refuse_unpriced_media(payload: Mapping, mode: VideoMode) -> None:
+    """A plan names no figure for a reference clip, an audio reference, a source clip or a
+    track with a role yet. It refuses them rather than price the run as if they were absent."""
+    values = payload.get("references", [])
+    kinds = {value.get("kind") for value in values if isinstance(value, Mapping)} if isinstance(values, list) else set()
+    audio = payload.get("audio")
+    if (
+        kinds & {VIDEO, AUDIO}
+        or payload.get("source") is not None
+        or mode.kind(SOURCE) is not None
+        or (isinstance(audio, Mapping) and "role" in audio)
+    ):
+        raise InvalidJob("No time figure covers reference clips, audio references, a source clip or a track role yet.")
+
+
 def _reference_count(
     payload: Mapping,
     num_frames: int,
@@ -190,7 +273,7 @@ def _reference_count(
 ) -> int:
     """The images that the clip carries: the images themselves, checked as a run checks them,
     or `reference_count` in their place."""
-    keyframes, _ = _split_references(payload.get("references", []))
+    keyframes, _, _ = _split_references(payload.get("references", []))
     if "reference_count" not in payload:
         references = _references(keyframes, num_frames, capabilities)
         _check_frames(references, num_frames, mode, adapter)
@@ -205,7 +288,7 @@ def _reference_count(
 
 def _picture_count(payload: Mapping, mode: VideoMode) -> int:
     """The pictures that the clip carries: the pictures themselves, or `picture_count` in their place."""
-    _, picture_entries = _split_references(payload.get("references", []))
+    _, picture_entries, _ = _split_references(payload.get("references", []))
     merged = _merged_pictures(payload, picture_entries)
     if "picture_count" not in payload:
         return len(_pictures(merged, mode))
@@ -217,15 +300,18 @@ def _picture_count(payload: Mapping, mode: VideoMode) -> int:
     return count
 
 
-def _check_mix(mode: VideoMode, keyframes: int, pictures: int, audio: bool) -> None:
-    """The pictures and a reference track against the keyframes, on a model that runs them
-    as two workflows. A track sent with keyframes and no pictures is the older form of a
-    reference run, in which every keyframe stands for a picture, so it stays accepted."""
+def _check_mix(mode: VideoMode, keyframes: int, pictures: int, reference_track: bool, clips: int = 0) -> None:
+    """The pictures and the reference clips against the keyframes, on a model that runs them
+    as two workflows, and a reference track against what it needs beside it. A track sent
+    with keyframes and no pictures is the older form of a reference run, in which every
+    keyframe stands for a picture, so it stays accepted."""
     if pictures and keyframes and not mode.pictures_with_keyframes:
         raise InvalidJob(
             "This video model takes pictures or keyframes, not both. Remove the keyframes or the pictures."
         )
-    if mode.reference_audio and audio and not (pictures or keyframes):
+    if clips and keyframes:
+        raise InvalidJob("This video model takes reference clips or keyframes, not both. Remove one of them.")
+    if reference_track and not (pictures or keyframes or clips):
         raise InvalidJob("This video model needs a picture with an audio track. Add a picture of who or what to show.")
 
 
@@ -245,12 +331,25 @@ def _check_frames(
                     f"This video model places a still only on the first or the last frame. "
                     f"Move the still at frame {reference.frame_index} to frame 0 or {last}."
                 )
+    keyframe = mode.kind(KEYFRAME)
+    if keyframe is not None and keyframe.positions is not None and not mode.keyframes_at_ends:
+        _check_positions(references, num_frames, keyframe.positions)
     if (
         adapter is not None
         and adapter.reference_frame_index is not None
         and any(reference.frame_index != adapter.reference_frame_index for reference in references)
     ):
         raise InvalidJob(f"The look image must use frame_index {adapter.reference_frame_index}.")
+
+
+def _check_positions(references: tuple[VideoReference, ...], num_frames: int, positions: tuple[int, ...]) -> None:
+    allowed = sorted({num_frames - 1 if position == -1 else position for position in positions})
+    for reference in references:
+        if reference.frame_index not in allowed:
+            frames = " or ".join(str(frame) for frame in allowed)
+            raise InvalidJob(
+                f"This run places a still only on frame {frames}. Move the still at frame {reference.frame_index}."
+            )
 
 
 def _has_audio(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> bool:
@@ -291,6 +390,8 @@ def _include_audio(value, mode: VideoMode, audio, capabilities: VideoCapabilitie
     if type(value) is not bool:
         raise InvalidJob("include_audio must be a boolean")
     if not value:
+        if mode.id == VIDEO_TO_AUDIO:
+            raise InvalidJob("A video-to-audio run writes the audio. It cannot leave it out.")
         if not capabilities.can_skip_audio or mode.needs_clip:
             raise InvalidJob("Only a Generate run on this video model can leave out its audio.")
         if audio is not None:
@@ -316,6 +417,8 @@ def video_mode(payload: Mapping) -> str:
     if value is None or value == "":
         if payload.get("adapter") or payload.get("clip"):
             raise InvalidJob('An adapter or a clip belongs to an edit. Send "mode": "edit" with them.')
+        if payload.get("source") is not None:
+            raise InvalidJob('A source clip belongs to an extend or a video-to-audio run. Send "mode" with it.')
         return "generate"
     if not isinstance(value, str):
         raise InvalidJob("mode must be a string")
@@ -380,47 +483,7 @@ def _audio(value, mode: VideoMode, capabilities: VideoCapabilities) -> VideoAudi
         return None
     if not mode.accepts_audio:
         raise InvalidJob("An edit changes a clip. Audio is a Generate input.")
-    if not isinstance(value, Mapping):
-        raise InvalidJob("audio must be an object with a name and data")
-    name = value.get("name")
-    if not isinstance(name, str) or not name.strip():
-        raise InvalidJob("The audio track needs a name")
-    encoded = value.get("data")
-    if not isinstance(encoded, str) or not encoded:
-        raise InvalidJob("Could not read that audio track.")
-    try:
-        data = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError):
-        raise InvalidJob("Could not read that audio track.") from None
-    limit = int(capabilities.max_audio_megabytes * 1024 * 1024)
-    if len(data) > limit:
-        raise InvalidJob(f"The audio track is larger than {capabilities.max_audio_megabytes:g} MB.")
-    if not _is_audio(data):
-        raise InvalidJob("That file is not audio this model reads. Use WAV, MP3, FLAC, OGG, M4A or AIFF.")
-    return VideoAudio(data=data, name=name.strip())
-
-
-def _is_audio(data: bytes) -> bool:
-    """Whether the bytes start with a container signature this engine decodes.
-
-    The engine sniffs the container again when it decodes, so this is a refusal before a
-    long render can die on a text file, not a parser.
-    """
-    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
-        return True
-    if data[:4] == b"fLaC":
-        return True
-    if data[:4] == b"OggS":
-        return True
-    # `say` writes an AIFF-C container, which the decoder reads as well as AIFF.
-    if data[:4] == b"FORM" and data[8:12] in (b"AIFF", b"AIFC"):
-        return True
-    if data[4:8] == b"ftyp":
-        return True
-    if data[:3] == b"ID3":
-        return True
-    # An MPEG frame starts with eleven set bits, which covers the files that carry no tag.
-    return len(data) >= 2 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0
+    return decode_track(value, capabilities)
 
 
 def _adapter_strength(value, adapter: VideoAdapter) -> float:
@@ -567,26 +630,30 @@ def _merged_pictures(payload: Mapping, picture_entries: list) -> list:
     return [*top, *picture_entries]
 
 
-def _split_references(values) -> tuple[list, list]:
-    """The unified references array, split into keyframes and pictures.
+def _split_references(values) -> tuple[list, list, list]:
+    """The unified references array: its keyframes, its pictures, and every picture, clip
+    and audio reference in the order sent, which the model reads as an order.
 
-    A kind with its own field is named here, so a caller who puts an audio track or a clip
-    in the array learns where it goes instead of seeing it read as a keyframe.
+    A kind with its own field is named here, so a caller who puts an edit's clip or a source
+    clip in the array learns where it goes instead of seeing it read as a keyframe. Whether
+    the mode takes a reference clip or an audio reference is the mode's to say.
     """
     if not isinstance(values, list):
         raise InvalidJob("references must be a list")
-    keyframes, pictures = [], []
+    keyframes, pictures, listed = [], [], []
     for value in values:
         kind = value.get("kind") if isinstance(value, Mapping) else None
         if kind in (None, KEYFRAME):
             keyframes.append(value)
-        elif kind == PICTURE:
-            pictures.append(value)
-        elif kind in (IMAGE, CLIP, AUDIO):
+        elif kind in (PICTURE, VIDEO, AUDIO):
+            listed.append(value)
+            if kind == PICTURE:
+                pictures.append(value)
+        elif kind in (IMAGE, CLIP, SOURCE):
             raise InvalidJob(f"A {kind} reference travels in its own field, not in references.")
         else:
             raise InvalidJob(f"references kind must be keyframe or picture, not {kind!r}.")
-    return keyframes, pictures
+    return keyframes, pictures, listed
 
 
 def _references(values, num_frames: int, capabilities: VideoCapabilities) -> tuple[VideoReference, ...]:

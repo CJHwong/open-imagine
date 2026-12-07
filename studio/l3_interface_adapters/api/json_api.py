@@ -54,6 +54,7 @@ from studio.l3_interface_adapters.api.request_mapper import image_form, next_for
 from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
 from studio.l3_interface_adapters.controllers.form_controller import FormController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController, run_video_mode, video_mode
+from studio.l3_interface_adapters.controllers.video_media import carries_new_media
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
 from studio.l3_interface_adapters.presenters.json_presenter import (
     image_document,
@@ -211,6 +212,22 @@ class JsonApi:
                 "Send the request without X-Studio-Private-Key, or use another model."
             )
 
+    def _refuse_private_media(self, backend: str, requests) -> None:
+        """Refuse a private run that carries a reference clip, a listed audio reference or a
+        source clip, on a runtime whose path for them has not passed the privacy review."""
+        if not any(carries_new_media(request) for request in requests):
+            return
+        try:
+            capabilities = self._video_backend().capabilities(backend)
+        except UnknownBackend:
+            # The run itself reports a model that does not exist.
+            return
+        if not capabilities.private_media_reviewed:
+            raise InvalidJob(
+                f"{capabilities.name} does not take reference clips, audio references or source clips "
+                "in a private operation. Send the request without X-Studio-Private-Key, or leave them out."
+            )
+
     def reserve(
         self, payload: Mapping[str, object], *, source: str = "api", owner: str = "", queued: bool = False
     ) -> dict[str, Any]:
@@ -230,6 +247,8 @@ class JsonApi:
             else "generate"
         )
         allowed_modes = ("generate", "clone", "design", "edit") if kind == "voice" else ("generate", "edit")
+        if kind == "video":
+            allowed_modes = ("generate", "edit", "extend", "video_to_audio")
         if kind == "music":
             allowed_modes = self._music_backend().model_capabilities(payload.get("backend", "")).modes
         if mode not in allowed_modes:
@@ -268,6 +287,8 @@ class JsonApi:
             # adapter or clip is refused now, not dropped by a Generate later.
             for request in batch_items or [payload]:
                 run_video_mode(request)
+            if owner:
+                self._refuse_private_media(str(backend), batch_items or [payload])
         if self._resource_admission is not None and kind != "rewrite":
             if not queued and self._operations.busy():
                 raise BackendBusy("The studio is busy. Read its state or cancel the active operation.")
@@ -295,6 +316,7 @@ class JsonApi:
             "reference",
             "pictures",
             "clip",
+            "source",
             "audio",
             "reference_audio",
             "reference_token",

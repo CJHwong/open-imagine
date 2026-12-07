@@ -183,7 +183,7 @@ def discovery_schemas() -> dict[str, Any]:
         "ReferenceKind": {
             "type": "object",
             "properties": {
-                "kind": {"enum": ["image", "keyframe", "picture", "clip", "audio"]},
+                "kind": {"enum": ["image", "keyframe", "picture", "clip", "audio", "video", "source"]},
                 "minimum": integer,
                 "maximum": integer,
                 "positions": {
@@ -194,7 +194,24 @@ def discovery_schemas() -> dict[str, Any]:
                     "oneOf": [{"$ref": "#/components/schemas/ReferenceStrength"}, {"type": "null"}],
                 },
                 "label": string,
-                "requires": {"type": "array", "items": string},
+                "requires": {
+                    "type": "array",
+                    "items": string,
+                    "description": "Kinds that must all be present with this one.",
+                },
+                "requires_any": {
+                    "type": "array",
+                    "items": string,
+                    "description": "Kinds of which at least one must be present with this one.",
+                },
+                "role": {
+                    "enum": ["", "drive", "reference"],
+                    "description": "An audio kind's role. drive: the clip follows the track and keeps it. reference: the model reads the track and writes a new soundtrack. A mode that takes both lists one audio kind per role. Empty for every other kind.",
+                },
+                "max_seconds": {
+                    "type": ["number", "null"],
+                    "description": "The longest clip or track this kind takes, or null when it has no length.",
+                },
             },
             "description": "One kind of reference a mode takes, with its count, its allowed positions and its strength range.",
         },
@@ -274,6 +291,14 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when an audio track is a reference: it needs a picture, the prompt names it as <Audio 1>, and it follows the pictures' rule for keyframes.",
                 },
+                "lists_media": {
+                    "type": "boolean",
+                    "description": "True when `references` takes this mode's reference clips (kind video) and audio references (kind audio), in the order the model reads them.",
+                },
+                "max_media_references": {
+                    "type": ["integer", "null"],
+                    "description": "The most pictures, reference clips and audio references one run takes together. Null when each kind's own maximum is the only limit.",
+                },
             },
         },
         "VideoAdapter": {
@@ -350,6 +375,14 @@ def discovery_schemas() -> dict[str, Any]:
                 "modes": {"type": "array", "items": {"$ref": "#/components/schemas/VideoMode"}},
                 "adapters": {"type": "array", "items": {"$ref": "#/components/schemas/VideoAdapter"}},
                 "max_clip_megabytes": number,
+                "max_media_megabytes": {
+                    "type": "number",
+                    "description": "The most media one run takes, summed over its stills, pictures, track and clips, when it carries a reference clip, an audio reference or a source clip.",
+                },
+                "private_media_reviewed": {
+                    "type": "boolean",
+                    "description": "False refuses a private run that carries a reference clip, an audio reference or a source clip.",
+                },
                 "precision": string,
                 "fast_mode": {
                     "type": "boolean",
