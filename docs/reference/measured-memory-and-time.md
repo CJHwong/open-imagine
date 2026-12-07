@@ -488,7 +488,7 @@ of the studio's process tree, sampled once a second, less the 13 GiB the idle st
 held before each case. Rows that swapped may read low.
 
 AuK split a script into calls of at most 25 seconds when these rows were taken. The Mac now splits
-at 15 seconds (see "AuK on 15-second calls, 2026-12-06" below), and CUDA keeps 25 seconds (#208). The longest call and the reference
+at 12 seconds (see "AuK on 12-second calls, 2026-12-07" below), and CUDA keeps 25 seconds (#208). The longest call and the reference
 length set the peak; the number of calls does not.
 
 | Request | Longest call (s) | Reference (s) | Peak above idle (GiB) | Swap-outs |
@@ -505,7 +505,7 @@ length set the peak; the number of calls does not.
 | design, five calls | 23.3 | | 39 | 0 |
 
 The estimate in `gateways/voice/auk_runtime/memory_estimate.py` stays above every row. Clone and
-design split a script into calls of at most 15 seconds on the Mac. A seconds value makes one call
+design split a script into calls of at most 12 seconds on the Mac. A seconds value makes one call
 of up to 25 seconds, and the adapter refuses it for a longer script. A clone reference runs to the adapter's 120 seconds. AuK Base
 uses the same estimator for clone, design and the measured 4.4-second edit.
 
@@ -540,6 +540,31 @@ clone reference with a 13-word script 17.92 to 19.01, both above the old bound. 
 term is now a knot table that rises to 9.4 GiB at 44.5 seconds, holds to 64.5 and falls to 4.3
 at 84.5; the base is 18.5 GiB and the call slope stays 1.45 GiB per second. Without its margin
 the bound stays above every clean row, and it keeps the 24-second estimates it had.
+
+##### AuK on 12-second calls, 2026-12-07
+
+The Mac splits a script at 12 seconds instead of 15. A clause with no marks that is still too long
+splits between its words, and Han text between its characters; before, such a sentence made one
+call past 25 seconds with no estimate. The changed tree on port 18767, AuK Flash, memory check
+off, one fresh studio per case, seed 7, one run each. The drop is the headroom drop, as below; the
+footprint is the peak of the process tree's `phys_footprint`.
+
+| Request | Longest call (s) | Reference (s) | Drop (GiB) | Footprint (GiB) | Free at submit (GiB) | Estimate (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| design, 224 words, eight calls | 11.85 | | 25.39 | 27.08 | 43.2 | 31.8 |
+| design, 111 words, no clause marks | 11.85 | | 25.99 | 28.46 | 43.0 | 31.8 |
+| clone | 11.85 | 4.5 | 22.20 | 22.95 | 41.2 | 31.6 |
+| clone | 11.85 | 24.5 | 24.30 | 32.09 | 41.4 | 33.4 |
+| clone | 11.85 | 44.5 | 27.29 | 33.65 | 42.5 | 37.6 |
+| clone | 11.85 | 104.5 | 22.28 | 35.83 | 43.5 | 32.5 |
+
+No run failed. Every drop stays at least 4.3 GiB under its estimate less the margin. The
+footprint of the clone at a 104.5-second reference passed its estimate, as the footprint of the
+long-reference rows on 2026-12-06 did; the clone line is fitted at the drop, which is what
+admission reads. An automatic design now needs at most 32.0 GiB, so a Mac with 40 GiB free
+admits every one. A clone with a reference up to about 19 seconds is admitted there too; a
+longer reference needs more free memory. A requested call of 12 to 15 seconds keeps the flat
+bound it had at 15-second chunks.
 
 ##### AuK on 15-second calls, 2026-12-06
 
