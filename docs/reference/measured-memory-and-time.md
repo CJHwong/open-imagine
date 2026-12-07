@@ -432,8 +432,9 @@ studio process held before it.
 | generate, 768 × 448, 121 frames | 24.0 | 95.7 | 0 |
 | generate, 768 × 448, 97 frames, 1 keyframe | 26.0 | 87.8 | 1,104 |
 
-The estimate covers up to 121 frames. Keyframes add 8 GiB, the largest rise in the table
-above, and only up to 768 × 768 × 97.
+The estimate covered up to 121 frames then; it now covers 361 (see "LTX-2.5 Generate past 121
+frames" below). Keyframes add 8 GiB, the largest rise in the table above, and only up to
+768 × 768 × 97.
 
 #### MiniMax H3 video (`minimax_h3`)
 
@@ -875,11 +876,11 @@ Office M5 Pro, 64 GiB, the q8 pack, main 964e6630 (enhance-off rows: 7c7ecfff), 
 
 The charges (`gateways/video/mlx/ltx_2_5/memory_estimate.py`). Each new line adds a 1.5 GiB margin; the older line with the prompt pass on has none:
 
-- Prompt pass off: 22.1 GiB plus 0.46 GiB per thousand tokens above 384x384x25, the upper hull of the six rows. A clip above 1920x1088x49 was not run this way, so it takes the charge with the prompt pass on.
+- Prompt pass off: 22.1 GiB plus 0.46 GiB per thousand tokens above 384x384x25, the upper hull of the six rows. Since the next section it runs to 1024x576x361; a larger clip was not run this way, so it takes the charge with the prompt pass on.
 - Prompt pass on: the older line, 25 to 54 GiB, unchanged. Fast and the LoRA ran with the pass on and peaked at most 1.87 GiB above the prompt-pass-off line, so the pass does not raise the peak by itself, and this line stays the higher one.
 - Fast mode adds 0.1 GiB to either line. Neither Fast nor the LoRA ran with the pass off.
 - A LoRA adds 2.0 GiB to either line. The rows used the largest LTX-2.5 file on hand, `ltx-2.5-22b-ic-lora-restore-1.0.safetensors` (1.71 GB), as a LoRA table. The 2.0 GiB holds for a LoRA file up to that size; a larger file is charged the same and was not measured.
-- An audio track grows with the clip, so it has a line of its own: 27.5 GiB plus 0.88 per thousand tokens, up to 1024x576x97. Fast and a LoRA add their shares to it; no run had a track and a LoRA together, and the page refuses that pair today. A larger clip with a track, or a track with keyframes, has no figure and runs unchecked.
+- An audio track grows with the clip, so it has a line of its own: 27.5 GiB plus 0.88 per thousand tokens, up to 1024x576x97 (since the next section, 0.96 up to 1280x704x97). Fast and a LoRA add their shares to it; no run had a track and a LoRA together, and the page refuses that pair today. A larger clip with a track, or a track with keyframes, has no figure and runs unchecked.
 - Keyframes keep their charge only with the prompt pass on and no Fast, LoRA or track, as measured. With any of those they have no figure and run unchecked, as before.
 
 At 40 GiB free, with the 8 GiB reserve, a charge above 32 GiB is refused. These requests ran unchecked before and are refused now (a portrait size behaves as its landscape twin):
@@ -888,6 +889,37 @@ At 40 GiB free, with the 8 GiB reserve, a charge above 32 GiB is refused. These 
 - Prompt pass on with a LoRA: every size the plain request already refuses, and also 768x448x121, 768x512x121, 1152x768x49 and 1280x704x49.
 - Prompt pass on with Fast: the sizes the plain request already refuses.
 - A track: 512x512x121, 768x448x97 and 121, 768x512x97 and 121, 768x768x49 and 97, 960x640x49, 1024x576x49 and 97, 1152x768x49 and 1280x704x49.
+
+### LTX-2.5 Generate past 121 frames, and with a track past 1024x576x97, on the Mac, 2026-12-07
+
+Office M5 Pro, 64 GiB, the q8 pack, main bd4b5446 plus the change that uses these rows, the memory check off, one fresh studio per case from released models, seed 11. The peak is the studio process tree's `phys_footprint`, as above. The track is the 4.5 s voice track of the rows above, padded to the clip. No case met the watchdog, which stops a run under 3 GiB free.
+
+| Request | Thousand tokens | Peak (GiB) | Drop (GiB) | Free at submit (GiB) | Time (s) | Swap used, start and end (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 768x448x241, prompt pass off | 10.42 | 25.66 | 23.00 | 39.37 | 188.5 | 4.66, 4.61 |
+| 768x448x241, prompt pass on | 10.42 | 25.25 | 22.84 | 39.56 | 198.2 | 4.61, 4.58 |
+| 768x448x361, prompt pass off | 15.46 | 27.29 | 22.30 | 38.92 | 292.1 | 4.58, 4.36 |
+| 768x448x361, prompt pass on | 15.46 | 27.31 | 24.43 | 40.62 | 299.9 | 4.35, 4.34 |
+| 1024x576x361, prompt pass off | 26.50 | 31.74 | 30.40 | 40.04 | 595.6 | 4.34, 4.27 |
+| 1024x576x361, prompt pass on | 26.50 | 31.58 | 29.51 | 39.21 | 608.0 | 4.27, 3.83 |
+| 768x768x121, track | 9.22 | 33.20 | 31.03 | 39.42 | 813.7 | 3.78, 4.87 |
+| 768x448x241, track | 10.42 | 33.19 | 32.17 | 45.22 | 936.9 | 4.87, 1.68 |
+| 1280x704x97, track | 11.44 | 37.90 | 31.98 | 44.36 | 962.1 | 1.68, 1.68 |
+
+- The peak follows the tokens, not the frames, and the prompt pass adds nothing at these clips. So both lines without a track now run to 361 frames: the prompt-pass-off line up to 1024x576x361, which it covers with 3.8 GiB to spare, and the line with the pass on up to 1920x1088x97, as before.
+- The track line read 37.06 GiB at 1280x704x97, under that row's 37.90. It is now the upper hull of the six track rows, 27.5 GiB plus 0.96 per thousand tokens, up to 1280x704x97, plus the margin.
+- Keyframes keep their figure only up to 121 frames, the clips they were measured on.
+
+A request that a 64 GiB Mac cannot hold is refused before it runs. The Mac keeps 8 GiB for the system, so a generate whose line, carried past its last row, passes 56 GiB is refused with the figure. The line without the prompt pass is used for a clip without a track, since the pass does not raise the peak, and the track line for a clip with one. Fast and a LoRA add their shares. An edit keeps its own figures and is not refused this way. Refused:
+
+- Without a track: above 71.0 thousand tokens, so 1920x1088 from 273 frames.
+- With a track: above 28.7 thousand tokens, so 1920x1088 from 113 frames and 1280x704 from 257.
+
+Between the last measured row and the refusal, a request has no figure and runs unchecked, because no run measured it on this machine and its line stays under what the Mac holds:
+
+- Without a track: above 26.52 thousand tokens, for example 1280x704 from 241 frames and 1920x1088 from 105 to 265.
+- With a track: above 11.44 thousand tokens, for example 1024x576 from 153 frames and 1920x1088 from 41 to 105.
+- Keyframes past 121 frames or past 768x768x97, as before.
 
 ### Qwen Turbo warm admission, 2026-12-06
 

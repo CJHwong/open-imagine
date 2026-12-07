@@ -49,7 +49,9 @@ LTX_SMALL_CLIP_PEAK_GIB = 25.0
 LTX_LARGE_CLIP_CEILING_GIB = 54.0
 LTX_SMALL_TOKENS = tokens(384, 384, 25)
 LTX_LARGE_TOKENS = tokens(1920, 1088, 97)
-LTX_MAX_FRAMES = 121
+LTX_MAX_FRAMES = 361
+# Keyframes were measured on clips of up to 97 frames.
+LTX_KEYFRAME_MAX_FRAMES = 121
 LTX_MAX_KEYFRAMES = 8
 LTX_KEYFRAME_GIB = 8.0
 LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
@@ -71,24 +73,35 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 #   fast 384x384x25 / 1280x704x97                 22.11 / 24.75     +0.01 / -2.35
 #   LoRA 1.71 GB 384x384x25 / 1280x704x97         23.97 / 27.72     +1.87 / +0.62
 #   track (a2v) 384x384x25 / 768x448x49 / 1024x576x97   27.47 / 28.64 / 33.52
+#   track, 2026-12-07: 768x768x121 / 768x448x241 / 1280x704x97   33.20 / 33.19 / 37.90
 #
 # The line is the upper hull of the enhance-off rows. Fast and the LoRA ran with the prompt pass
 # on and peaked at most 1.87 GiB above that line, so the pass does not raise the peak by itself;
 # the request with the pass on keeps the older line above, which is higher. Fast adds 0.1 GiB and
 # a LoRA 2.0 GiB to either line; neither ran with the pass off. The LoRA rows used the largest
 # LTX-2.5 file on hand, 1.71 GB, so the 2.0 holds for a file up to that size. A track grows with
-# the clip, so it has a line of its own through its three rows, and no figure above the largest.
-# Past 1920x1088x49 the enhance-off line was not measured, so a longer clip there takes the line
-# with the pass on, which carries no margin. Keyframes were measured only without a variant, so
+# the clip, so it has a line of its own: the upper hull of its six rows, from 27.47 at 0.576 k
+# tokens to 37.90 at 11.44 k (the first line, 0.88 per k, read 37.06 there), and no figure above
+# the largest.
+# Past 121 frames, measured on 2026-12-07 the same way, enhance off and on:
+#
+#   case                 ktokens   off peak GiB   on peak GiB   line GiB
+#   768x448x241           10.42       25.66          25.25        28.13
+#   768x448x361           15.46       27.29          27.31        30.45
+#   1024x576x361          26.50       31.74          31.58        35.53
+#
+# The peak follows the tokens, not the frames, and the prompt pass adds nothing there, so both
+# lines run to 361 frames. Past 1024x576x361 the enhance-off line was not measured, so a larger
+# clip takes the line with the pass on, which carries no margin. Keyframes were measured only without a variant, so
 # keyframes with the pass off, Fast or a LoRA keep no figure.
 NO_ENHANCE_BASE_GIB = 22.1
 NO_ENHANCE_GIB_PER_KTOKEN = 0.46
-NO_ENHANCE_LAST_TOKENS = tokens(1920, 1088, 49)
+NO_ENHANCE_LAST_TOKENS = tokens(1024, 576, 361)
 FAST_GIB = 0.1
 LORA_GIB = 2.0
 TRACK_BASE_GIB = 27.5
-TRACK_GIB_PER_KTOKEN = 0.88
-TRACK_LAST_TOKENS = tokens(1024, 576, 97)
+TRACK_GIB_PER_KTOKEN = 0.96
+TRACK_LAST_TOKENS = tokens(1280, 704, 97)
 MARGIN_GIB = 1.5
 
 # Layout to Render, measured on 2026-12-07, office M5 Pro, 64 GiB, the q8 pack, the check off,
@@ -131,7 +144,8 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     if keyframes is None or token_count is None:
         return None
     variant = payload.get("fast_mode") or payload.get("loras") or payload.get("enhance", True) is not True
-    if keyframes and (token_count > LTX_KEYFRAME_TOKENS or variant):
+    frames = _positive_integer(payload.get("num_frames", 25)) or 0
+    if keyframes and (token_count > LTX_KEYFRAME_TOKENS or frames > LTX_KEYFRAME_MAX_FRAMES or variant):
         return None
     fast = FAST_GIB if payload.get("fast_mode") else 0.0
     lora = LORA_GIB if payload.get("loras") else 0.0
@@ -174,6 +188,31 @@ def _track_peak_gib(token_count: float, keyframes: int, extra: float) -> float |
         return None
     above = max(0.0, token_count - LTX_SMALL_TOKENS)
     return round(TRACK_BASE_GIB + TRACK_GIB_PER_KTOKEN * above + MARGIN_GIB + extra, 2)
+
+
+# A 64 GiB Mac keeps 8 GiB for the system, so a clip whose fitted peak passes 56 GiB cannot run.
+REFUSAL_GIB = 56.0
+
+
+def fitted_peak_gib(
+    width: int, height: int, frames: int, track: bool = False, fast: bool = False, lora: bool = False
+) -> float:
+    """The measured line carried past its last row: the track's line for a clip drawn against a
+    track, else the line without the prompt pass, which W6 showed the pass does not raise."""
+    above = max(0.0, tokens(width, height, frames) - LTX_SMALL_TOKENS)
+    if track:
+        line = TRACK_BASE_GIB + TRACK_GIB_PER_KTOKEN * above
+    else:
+        line = NO_ENHANCE_BASE_GIB + NO_ENHANCE_GIB_PER_KTOKEN * above
+    return line + MARGIN_GIB + (FAST_GIB if fast else 0.0) + (LORA_GIB if lora else 0.0)
+
+
+def refused_peak_gib(
+    width: int, height: int, frames: int, track: bool = False, fast: bool = False, lora: bool = False
+) -> float | None:
+    """The fitted peak of a clip that cannot run on a 64 GiB Mac, or None for one that can."""
+    peak = fitted_peak_gib(width, height, frames, track, fast, lora)
+    return peak if peak > REFUSAL_GIB else None
 
 
 def _keyframes(references: object) -> int | None:
