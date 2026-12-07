@@ -482,6 +482,7 @@
   "label.mode.generate.run": "Generate video",
   "label.param.max_tokens": "Audio token limit",
   "label.param.max_tokens.hint": "Safety limit per section of text: 64–2048. Higher limits may prolong repetition. Generation fails if the limit is reached before completion.",
+  "label.param.seconds": "Duration",
   "label.param.temperature": "Temperature",
   "label.param.temperature.hint": "Higher values vary the performance more.",
   "label.param.top_k": "Top K",

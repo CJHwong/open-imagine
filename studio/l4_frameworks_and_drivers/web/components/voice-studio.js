@@ -170,6 +170,8 @@ class VoiceStudio extends LitElement {
 
   hasParam(id) { return Boolean(this.currentMode?.params.some(param => param.id === id)); }
 
+  get secondsParam() { return this.currentMode?.params.find(param => param.id === 'seconds'); }
+
   // A parameter the model declares arrives with an id and a hint, never a label. The table
   // speaks first by id, and the id's own words stay the fallback, so a new model needs no copy.
   paramLabel(param) {
@@ -253,7 +255,8 @@ class VoiceStudio extends LitElement {
     if (this.hasParam('ref_text') && !this.reference?.transcript?.trim()) return t('voice.reason.transcribeReference');
     for (const param of this.currentMode?.params || []) {
       if (param.kind !== 'number') continue;
-      const value = this.engineOptions[param.id] ?? param.default;
+      // The duration has its own control, so its value lives beside the other options.
+      const value = param.id === 'seconds' ? Number(this.seconds || 0) : this.engineOptions[param.id] ?? param.default;
       if (!Number.isFinite(value) || (param.minimum != null && value < param.minimum)
           || (param.maximum != null && value > param.maximum) || (param.integer && !Number.isInteger(value))) {
         const range = t('voice.reason.paramRange', {
@@ -1211,7 +1214,7 @@ class VoiceStudio extends LitElement {
           <div class="advanced">
             ${this.hasParam('seconds') ? html`<div class="field">
               <div class="field-head"><label for="voice-seconds">${t('voice.advanced.duration')}</label><span class="caption">${t('voice.advanced.seconds')}</span></div>
-              <input id="voice-seconds" type="number" min="0" max="120" step="0.5" .value=${String(this.seconds)} ?disabled=${this.locked}
+              <input id="voice-seconds" type="number" min="0" max=${this.secondsParam?.maximum ?? 120} step="0.5" .value=${String(this.seconds)} ?disabled=${this.locked}
                 @input=${event => { this.seconds = event.target.value; this.persist(true); }}>
               <span class="caption">${t('voice.advanced.durationHint')}</span>
             </div>` : nothing}

@@ -482,6 +482,7 @@
   "label.mode.generate.run": "生成影片",
   "label.param.max_tokens": "音訊詞元上限",
   "label.param.max_tokens.hint": "每段文字的安全上限：64–2048。數值越高，重複片段可能越長。尚未完成就達到上限時，生成會失敗。",
+  "label.param.seconds": "長度",
   "label.param.temperature": "溫度",
   "label.param.temperature.hint": "數值越高，語音變化越多。",
   "label.param.top_k": "Top K",
