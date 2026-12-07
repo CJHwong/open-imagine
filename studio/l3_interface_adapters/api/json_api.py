@@ -15,6 +15,7 @@ stays encrypted on disk for one hour and supports repeated downloads. The run it
 API.md lists the copies that a run makes.
 """
 
+import base64
 import hashlib
 import json
 import time
@@ -661,6 +662,37 @@ class JsonApi:
         if operation_id is not None:
             entry.update(state=PREPARING, operation=operation_id)
         return entry
+
+    def resolve_sources(self, payload: Mapping[str, object], viewer: str = "") -> dict[str, Any]:
+        """The run body with each source that names an earlier result replaced by that
+        result's clip, for the request and for each batch item. The input is left as it was.
+
+        A result is read as `operation_result` reads it for this caller: a private result
+        answers only the key that owns it, and anyone else, like an expired or unknown id,
+        gets the answer for an operation that does not exist. A private result is decrypted
+        in memory, here, while the caller's key is at hand; the studio never keeps the key.
+        """
+        resolved = dict(payload)
+        source = payload.get("source")
+        if isinstance(source, Mapping) and "result_id" in source:
+            resolved["source"] = self._result_source(source, viewer)
+        items = payload.get("items")
+        if isinstance(items, list):
+            resolved["items"] = [
+                self.resolve_sources(item, viewer) if isinstance(item, Mapping) else item for item in items
+            ]
+        return resolved
+
+    def _result_source(self, source: Mapping[str, object], viewer: str) -> dict[str, str]:
+        if set(source) != {"result_id"}:
+            raise InvalidJob("A source names a result or carries data, not both.")
+        operation_id = source["result_id"]
+        if not isinstance(operation_id, str) or not operation_id:
+            raise InvalidJob("result_id must be an operation id")
+        result = self.operation_result(operation_id, viewer)
+        if not isinstance(result, VideoResult) or not result.mp4:
+            raise InvalidJob("That result holds no video clip. Name a finished video operation.")
+        return {"name": f"{operation_id}.mp4", "data": base64.b64encode(result.mp4).decode("ascii")}
 
     def operation_result(self, operation_id: str, viewer: str = ""):
         self._readable(operation_id, viewer)

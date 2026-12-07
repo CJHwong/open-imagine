@@ -642,7 +642,9 @@ def make_handler(
             payload = {}
 
             def reserve():
-                payload.update(self._read_json())
+                # A source that names an earlier result is read now, while the caller's key
+                # is at hand. The studio does not keep the key for the run to read it later.
+                payload.update(api.resolve_sources(self._read_json(), owner))
                 return api.reserve(payload, source=source, owner=owner, queued=True)
 
             operation, status = self._api_result(reserve)
@@ -827,7 +829,7 @@ def make_handler(
                 self._send_json({"error": "Video generation is not configured."}, status=503)
                 return
             try:
-                payload = self._read_json()
+                payload = api.resolve_sources(self._read_json()) if api else self._read_json()
                 operation = (
                     api.reserve(
                         {**payload, "kind": "video", "mode": mode or payload.get("mode", "generate")},
@@ -854,6 +856,9 @@ def make_handler(
                 return
             except (InvalidJob, UnreadableImage) as error:
                 self._send_json({"error": str(error)}, status=400)
+                return
+            except OperationMissing as error:
+                self._send_json({"error": str(error)}, status=404)
                 return
             except ModelNotReady as error:
                 self._send_json(_not_ready(error, str(error)), status=409)
