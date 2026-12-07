@@ -3,8 +3,9 @@
 Measured on the office M5 Pro, macOS, 64 GiB, 8-bit pack, 2026-12-03, through the studio's own
 API. Each case started with every model released, so its peak includes the load. The figure is
 the summed `phys_footprint` of the studio's process tree, sampled once a second, less the tree
-before the case (13 GiB that the idle studio process held). Some long runs swapped, so they may
-read low; each line below covers them as measured.
+before the case (13 GiB that the idle studio process held). Some long runs swapped. The footprint
+charges compressed and swapped pages at their full size, so swap does not make it low; a peak
+shorter than the one-second sample can still be missed. Each line below covers them as measured.
 
 AuK splits a script into calls and runs them in turn. The rows below split at 25 seconds; the
 Mac now splits at 12 (see chunks.py). The longest call sets the peak: a five-call script peaked
@@ -59,8 +60,8 @@ LONGEST_REFERENCE_SECONDS = 120.0
 # Clone and edit, refitted on 2026-12-06 at the figure admission reads: the drop in macOS
 # headroom, `vm_stat` free plus inactive pages, from the submit to the end of the case. The fit
 # without the margin stays above every clean row. The base covers a 13-word clone on a 4-second
-# reference (19.01 GiB). The 24-second calls swapped or compressed memory at both metrics, so
-# their rows (41 to 48 GiB) read low and no refit lowers their bound.
+# reference (19.01 GiB). The 24-second calls swapped or compressed memory, so their drops (41 to
+# 48 GiB) read low, and no refit lowers their bound.
 #
 # The call slope rose from 1.45 on 2026-12-06, when a 9.63-second call measured, as the higher
 # of two fresh-studio runs at about 51 GiB free: 26.60, 31.69, 33.78 and 30.81 GiB at references

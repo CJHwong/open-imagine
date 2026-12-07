@@ -1239,3 +1239,108 @@ def test_a_malformed_studio_block_leaves_the_live_configuration_empty(state):
 def test_a_state_answer_that_is_not_an_object_has_no_memory_block():
     assert run_matrix.studio_memory([]) is None
     assert run_matrix.studio_memory(None) is None
+
+
+GIB = 1024**3
+
+
+def test_a_footprint_reading_keeps_the_sum_the_deduplicated_total_and_the_swapped_part(monkeypatch):
+    """Two processes that share 1 GiB: the per-process sum counts it twice, the tool's own total once."""
+    document = {
+        "processes": [
+            {"pid": 1, "footprint": 2 * GIB, "categories": {"a": {"swapped": GIB // 2}, "b": {"swapped": 0}}},
+            {"pid": 2, "footprint": GIB, "categories": {"a": {"swapped": GIB // 4}}},
+        ],
+        "total footprint": 2 * GIB,
+    }
+
+    def footprint(command, timeout):
+        Path(command[2]).write_text(json.dumps(document))
+        return ""
+
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(run_matrix, "_command", footprint)
+
+    assert run_matrix.footprint_reading([1, 2]) == {"sum": 3.0, "dedup": 2.0, "swapped": 0.75}
+
+
+def test_a_footprint_reading_is_none_off_macos_or_without_a_document(monkeypatch):
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Linux")
+    assert run_matrix.footprint_reading([1]) is None
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(run_matrix, "_command", lambda command, timeout: "")
+    assert run_matrix.footprint_reading([1]) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint ledger is macOS only")
+def test_the_ledger_reads_this_process_and_leaves_out_a_process_that_is_gone():
+    """The real call: a 256 MiB block written here shows in this process's ledger and its peak."""
+    before = run_matrix.ledger_footprints([run_matrix.os.getpid()])[run_matrix.os.getpid()]
+    block = bytearray(256 * 1024 * 1024)
+    for offset in range(0, len(block), 16384):
+        block[offset] = 1
+    current, lifetime = run_matrix.ledger_footprints([run_matrix.os.getpid()])[run_matrix.os.getpid()]
+
+    assert current - before[0] > 200 * 1024 * 1024
+    assert lifetime >= current
+    assert run_matrix.ledger_footprints([2**22 + 12345]) == {}
+    del block
+
+
+def test_the_ledger_is_empty_off_macos(monkeypatch):
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Linux")
+    assert run_matrix.ledger_footprints([1]) == {}
+
+
+def test_the_sampler_keeps_a_child_peak_after_the_child_exits_and_drops_an_old_root_peak(monkeypatch):
+    """The root's kernel peak came from an earlier case, so its sampled value counts. The child
+    spiked to 40 GiB between samples and exited; its kernel peak still counts."""
+    tree = [[10], [10, 11], [10, 11], [10]]
+    ledgers = [
+        {10: (1 * GIB, 21 * GIB)},
+        {10: (2 * GIB, 21 * GIB), 11: (30 * GIB, 30 * GIB)},
+        {10: (2 * GIB, 21 * GIB), 11: (35 * GIB, 40 * GIB)},
+        {10: (1 * GIB, 21 * GIB)},
+    ]
+    readings = [{"sum": 37.0, "dedup": 36.5, "swapped": 1.5}]
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: 10)
+    monkeypatch.setattr(run_matrix, "rss_gib", lambda pids: 0.1)
+    monkeypatch.setattr(run_matrix, "process_tree", lambda root: tree.pop(0) if len(tree) > 1 else tree[0])
+    monkeypatch.setattr(
+        run_matrix, "ledger_footprints", lambda pids: ledgers.pop(0) if len(ledgers) > 1 else ledgers[0]
+    )
+    monkeypatch.setattr(run_matrix, "footprint_reading", lambda pids: readings[0])
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    deadline = time.monotonic() + 10
+    while (len(ledgers) > 1 or sampler.samples < 6) and time.monotonic() < deadline:
+        time.sleep(0.001)
+    result = sampler.finish()
+
+    assert result["footprint_ledger_peak_gib"] == 37.0
+    assert result["footprint_lifetime_peak_gib"] == 42.0
+    assert result["footprint_peak_gib"] == 37.0
+    assert result["footprint_dedup_peak_gib"] == 36.5
+    assert result["footprint_swapped_max_gib"] == 1.5
+
+
+def test_the_sampler_writes_no_ledger_field_when_the_ledger_cannot_be_read(monkeypatch):
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: 10)
+    monkeypatch.setattr(run_matrix, "rss_gib", lambda pids: 0.1)
+    monkeypatch.setattr(run_matrix, "process_tree", lambda root: [10])
+    monkeypatch.setattr(run_matrix, "ledger_footprints", lambda pids: {})
+    monkeypatch.setattr(run_matrix, "footprint_reading", lambda pids: None)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.05)
+    result = sampler.finish()
+
+    assert not any(name.startswith("footprint_") for name in result)

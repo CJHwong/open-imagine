@@ -26,6 +26,8 @@ This page holds lessons about MLX on Apple Silicon that apply beyond Open Imagin
 
 **A finished run did not prove that it fit.** Scope: general to macOS. Swap lets a request finish with no free pages. One run finished with 6.8 GiB in swap.
 
+**A footprint does not read low because of swap.** Scope: general to macOS. The footprint charges compressed and swapped pages at their original size, so it is an accounting figure, not the pages in RAM. The drop is what swap makes low. Never add system swap to a footprint. See [What a Mac footprint counts](../reference/apple-silicon.md#what-a-mac-footprint-counts).
+
 **The pressure percentage is not headroom.** Scope: general to macOS. The `memory_pressure -Q` free percentage counts file-backed pages as free. Read `vm_stat` free plus inactive pages instead. Do not add speculative or purgeable pages: they are already in those counts.
 
 **Measure the process tree and the allocator.** Scope: general to MLX. An MLX allocator counter covers one process. A model that runs in a child process has its own allocator, which the parent's counters do not see (see the [measurement runner](../../scripts/measure/README.md)). Sum the footprint of the whole process tree for the machine view, read each process's allocator for the model view, and say which figure a number is.

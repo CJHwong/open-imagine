@@ -38,7 +38,15 @@ in a scratch directory.
    A success says the API answered. These say what it answered with.
 6. The `mlx_*` fields are the studio process's own allocator. A child engine, such as AuK,
    Drama-3 or YuE2, has its own allocator, which the `mlx_*` fields do not see; the `rss_*`
-   and footprint fields sum the whole process tree, children included. The studio's MLX peak
+   and footprint fields sum the whole process tree, children included. `footprint_peak_gib`
+   sums the per-process field of `footprint -j`, read about once a second; it is the figure of
+   the older rows. `footprint_dedup_peak_gib` is the tool's own total, which counts shared memory
+   once. `footprint_swapped_max_gib` is the part of the tree's dirty memory that was compressed or
+   swapped; it is already inside the footprint, so never add it. `footprint_ledger_peak_gib` sums
+   the kernel ledger every sample. `footprint_lifetime_peak_gib` sums each process's kernel peak,
+   so it keeps a child's peak after the child exits, and a peak between two samples; the
+   processes need not peak together, so it is an upper bound. A process alive before the case
+   counts its kernel peak only if it rose during the case. The studio's MLX peak
    is a high-water mark over its life, so `mlx_peak_max_bytes` is null unless the peak rose
    during the case. Null means the case did not raise it, which includes a case whose work ran
    in a child, or that the start figure could not be read.

@@ -26,7 +26,8 @@ GiB means gibibytes.
   status. A model that stays resident between cases shows a small drop on every case after the
   one that loaded it.
 - **Peak footprint** is the sampled peak across the process tree. On the Mac it sums physical footprints. Shared pages can be counted more than once. On Spark it sums resident memory and can omit GPU allocations. Do not compare the two directly. The 17 November run did not measure it.
-- Measurements use one-second samples. fps means frames per second. Mac footprint values use rounded `footprint` output. A missing peak is shown as `not sampled`.
+- A Mac footprint is an accounting figure, not the pages in RAM. It charges dirty memory that macOS compressed or swapped at its original size. So swap does not make a footprint read low, and system swap is never added to it. It does not charge a clean file mapped read-only. See "What a Mac footprint counts" in the Apple Silicon reference.
+- Measurements use one-second samples. fps means frames per second. Mac footprint values are the per-process `footprint` field of `footprint -j`, in bytes. A missing peak is shown as `not sampled`.
 - A decoded result confirms the output can be read. It does not prove prompt fidelity or equal quality.
 
 Source identifies the frozen code used for each measurement. Sources 1 and 2 precede the final H3 prompt-encoder fix. Sources 4 and 5 hold the native-size H3 studies. Source 6 is the 17 November campaign. Later page and validation changes do not change the measured model path.
@@ -486,7 +487,8 @@ Drama clone takes the generate peak for references up to 15 seconds, the longest
 Measured on 2026-12-03 at `21db45c8`, 8-bit pack, through the studio API on port 8765, one job at
 a time. Each case started with every model released. The peak is the summed `phys_footprint`
 of the studio's process tree, sampled once a second, less the 13 GiB the idle studio process
-held before each case. Rows that swapped may read low.
+held before each case. Rows that swapped still count the swapped pages; a peak shorter than one
+sample can be missed.
 
 AuK split a script into calls of at most 25 seconds when these rows were taken. The Mac now splits
 at 12 seconds (see "AuK on 12-second calls, 2026-12-07" below), and CUDA keeps 25 seconds (#208). The longest call and the reference
@@ -937,7 +939,7 @@ A request that a 64 GiB Mac cannot hold is refused before it runs. The Mac keeps
 
 Between the last measured row and the refusal, a request has no figure and runs unchecked, because no run measured it on this machine and its line stays under what the Mac holds:
 
-- Without a track: above 40.48 thousand tokens, so 1920x1088 from 153 to 265 frames. 1920x1088x241 ran at 46.35 GiB, under its 52.43 line, but swap grew 9 GB during it. If `phys_footprint` leaves out the swapped pages, its peak could be 55.4, so that row does not set the top until that is proven.
+- Without a track: above 40.48 thousand tokens, so 1920x1088 from 153 to 265 frames. 1920x1088x241 ran at 46.35 GiB, under its 52.43 line. The footprint counts swapped pages, so the figure is valid. But swap grew 9 GB, compressed memory reached 35 GiB and 6.3 GiB stayed available, so the row does not set the top until the run is shown to be an acceptable load.
 - With a track: above 22.0 thousand tokens, for example 1152x768 from 201 to 257 frames, 1280x704 from 201 to 249, 1920x1088 from 81 to 105, 768x768 and 1024x576 from 305 to 361, and 960x640 from 289 to 361.
 - Keyframes past 121 frames or past 768x768x97, as before.
 
