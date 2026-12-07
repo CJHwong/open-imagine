@@ -64,6 +64,7 @@ PROVIDER = ModelProvider(
     "yue_2",
     "music",
     music_yue2_backend,
+    settings=(("yue_2", frozenset({"engine", "python_path", "model_dir", "vae_dir", "transcription_cache_dir"})),),
     estimator=memory_estimator,
     storage_assets=storage_assets,
     storage_name="YuE2",

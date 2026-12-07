@@ -13,6 +13,8 @@ from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import OPTION_FIELDS, LoraTablePolicy
 
 KEYS = {"id", "label", "path", "modes"} | OPTION_FIELDS
+SECTION_KEYS = frozenset({"loras", "max_loras"})
+"""The keys a model's table holds for its LoRAs."""
 NUMBERS = ("strength", "min_strength", "max_strength", "strength_step")
 
 

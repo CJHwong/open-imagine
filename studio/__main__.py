@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from studio.l1_entities.errors import StudioError
+from studio.l3_interface_adapters.gateways.model_catalog.registry import builtin_section_keys
 from studio.l3_interface_adapters.gateways.model_catalog.rewriter_cache_status import (
     rewriter_cache_line as rewriter_cache_line,
 )
@@ -234,6 +235,10 @@ def main():
             memory_boundary_percent=args.memory_boundary_percent,
             queue_max_size=args.queue_max_size,
             connect_enabled=args.connect,
+        )
+        config.refuse_unknown_keys(
+            builtin_section_keys(),
+            plugin_sections={name for kind in ("image", "video", "voice") for name in plugins.ids(kind)},
         )
         if args.prepare:
             if args.stub:

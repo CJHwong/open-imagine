@@ -77,6 +77,18 @@ BUILTIN_PROVIDERS = (
 )
 
 
+def builtin_section_keys() -> dict[str, frozenset[str]]:
+    """Each studio.toml table a built-in model reads, with the keys read there. The union
+    runs over both engines, because one file is copied between the Mac and the NVIDIA
+    machine: a table holds the keys of the MLX and the CUDA build at once."""
+    known: dict[str, frozenset[str]] = {}
+    for provider in BUILTIN_PROVIDERS:
+        known.setdefault(provider.backend_id, frozenset())
+        for table, keys in provider.settings:
+            known[table] = known.get(table, frozenset()) | keys
+    return known
+
+
 def host_providers():
     """The built-in providers this host can run. The full list carries both platforms, so an
     id can name the same model on MLX and CUDA; a host runs one of them."""

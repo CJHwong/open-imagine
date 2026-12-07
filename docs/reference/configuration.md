@@ -62,6 +62,17 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[auk].child_script` | AuK child implementation. |
 | `[drama_3].child_script`, `python_path` | Drama-3 child and optional prebuilt environment. |
 
+The studio refuses to start when the file has a key that nothing reads. The error names the key and its table, such as `unknown key quantise under [qwen_image_2_1_turbo]`. A table that no installed model reads is refused as well, such as a table under a model id from an older release, or the table of a model plugin that this machine does not have installed. A model's table takes the keys of both its builds, MLX and CUDA, so one file still copies between the two machines. A model plugin owns the keys of its own table, and the studio does not check them.
+
+These keys from older releases now stop the start:
+
+| Key or table | What to do |
+|---|---|
+| `[connect].settings_path` | Move it to the top level, above the first table. The error says so. |
+| `allow_unmeasured_setups` | Remove it. |
+| `[qwen21]`, `[qwen21_turbo]`, `[qwen21_turbo_cuda]`, `[flux2]`, `[flux3]`, `[krea2]`, `[ltx25]`, `[drama3]`, `[drama3_cuda]`, `[yue2]`, `[yue2_cuda]`, `[yue2_cuda_nvfp4]`, `[minimax_h3_cuda]`, `[minimax_h3_image_cuda]`, `[minimax_h3_image_cuda_nvfp4]` | Rename the table to the model's current id, as in the shipped `studio.toml` and `studio.cuda.toml`. |
+| `edit_script`, `prompt_enhancer_gemma_root`, and `python_path` outside `[drama_3]` and `[yue_2]` | Remove it. `python_path` under `[yue_2]` stops the start with its own message. |
+
 A workspace shows its model selector only when more than one model is offered.
 Selecting a model does not load it. Paths relative to the configuration file resolve from that file.
 

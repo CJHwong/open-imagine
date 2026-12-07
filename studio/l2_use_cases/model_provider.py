@@ -60,6 +60,11 @@ class ModelProvider:
     rewriter_credit_gib_for_config: Callable[[ModelConfigurationGateway], float | None] | None = None
     """The rewriter's lower-bound footprint for one configuration. Like
     resident_credit_gib_for_config, it is a declared credit and never the budget."""
+    settings: tuple[tuple[str, frozenset[str]], ...] = ()
+    """Each studio.toml table this model reads, with every key its code reads there. The
+    studio refuses any other key in a model's table at start, so a key that the code reads
+    and this list leaves out refuses a valid file. The model's own table is known even when
+    it reads no key."""
     environments: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     """The engine scripts a run starts through uv, each with the Python the run asks for.
     A prepare builds their environments and the model is not ready without them. Storage

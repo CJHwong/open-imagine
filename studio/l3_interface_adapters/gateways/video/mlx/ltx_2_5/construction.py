@@ -2,9 +2,11 @@
 
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.construction import (
+    MLX_VIDEO_KEYS,
     _mlx_video_runner,
     validate_lora_section,
 )
@@ -50,6 +52,7 @@ PROVIDER = ModelProvider(
     "ltx_2_5",
     "video",
     ltx25_mlx_backend,
+    settings=(("ltx_2_5", LORA_KEYS), ("mlx_video", MLX_VIDEO_KEYS)),
     estimator=memory_estimator,
     rewriter=build_rewriter,
     environments=environments,

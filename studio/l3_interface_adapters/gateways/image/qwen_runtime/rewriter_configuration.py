@@ -8,6 +8,17 @@ from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter import Qw
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 
 REWRITE_QUANTIZE_BITS = (0, 2, 3, 4, 5, 6, 8)
+SECTION_KEYS = frozenset(
+    {
+        "rewrite_generate_model",
+        "rewrite_edit_model",
+        "rewrite_generate_local",
+        "rewrite_edit_local",
+        "rewrite_quantize",
+        "rewrite_seed",
+    }
+)
+"""The keys a Qwen model's table holds for its rewriter, on either engine."""
 
 
 def qwen21_rewrite_models(config: ModelConfigurationGateway, backend_id: str) -> dict | None:

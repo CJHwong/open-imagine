@@ -33,6 +33,7 @@ PROVIDER = ModelProvider(
     "krea_2",
     "image",
     krea2_backend,
+    settings=(("krea_2", frozenset({"model_dir", "quantize", "loras"})),),
     estimator=memory_estimator,
     storage_assets=storage_assets,
     storage_name="Krea 2",

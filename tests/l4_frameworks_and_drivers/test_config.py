@@ -422,3 +422,87 @@ def test_a_private_budget_below_zero_or_not_a_whole_number_is_refused(tmp_path, 
 def test_the_private_table_must_be_a_table(tmp_path):
     with pytest.raises(ConfigError, match=r"\[private\]"):
         load_config(write(tmp_path, 'private = "512"\n' + SETTINGS))
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("allow_unmeasured_setups = true\n", "allow_unmeasured_setups at the top level"),
+        ("[memory]\npolicy = 'immediate'\nboundary = 80\n", r"boundary under \[memory\]"),
+        ("[queue]\nmax_bytes = 1\n", r"max_bytes under \[queue\]"),
+        ("[private]\nmax_mb = 1\n", r"max_mb under \[private\]"),
+        ("[connect]\nport = 8765\n", r"port under \[connect\]"),
+    ],
+)
+def test_an_unknown_host_key_is_refused_with_its_section(tmp_path, text, message):
+    with pytest.raises(ConfigError, match=f"unknown key {message}"):
+        load_config(write(tmp_path, SETTINGS.replace("[qwen_image_2_1]", text + "[qwen_image_2_1]", 1)))
+
+
+def test_the_old_place_of_the_preferences_file_points_to_the_new_one(tmp_path):
+    text = SETTINGS + "[connect]\nsettings_path = 'prefs.json'\n"
+
+    with pytest.raises(ConfigError, match=r"settings_path under \[connect\].*top level"):
+        load_config(write(tmp_path, text))
+
+
+def test_every_host_key_the_reference_names_is_accepted(tmp_path):
+    text = (
+        'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\n'
+        'default_video_backend = "ltx_2_5"\nvisible_video_backends = ["ltx_2_5"]\n'
+        'default_voice_backend = "drama_3"\nvisible_voice_backends = ["drama_3"]\n'
+        'default_music_backend = "yue_2"\nvisible_music_backends = ["yue_2"]\n'
+        'require_memory_estimate = false\nsettings_path = "prefs.json"\n'
+        '[memory]\npolicy = "boundary"\nboundary_percent = 80\n'
+        "[queue]\nmax_size = 1\nmax_megabytes = 1\nmax_in_flight_megabytes = 1\n"
+        "[private]\nmax_megabytes = 1\n"
+        '[connect]\nenabled = false\ntransport = "dumbpipe"\nstudio_port = 8765\n'
+        'dumbpipe_path = ""\nidentity_path = "id"\n'
+    )
+
+    assert load_config(write(tmp_path, text)).memory_boundary_percent == 80
+
+
+KNOWN = {"qwen_image_2_1": frozenset({"quantize", "loras"}), "mlx_video": frozenset({"cli_path"})}
+
+
+def test_a_model_table_keeps_only_the_keys_its_models_read(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "[mlx_video]\ncli_path = ''\n"))
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_an_unknown_key_in_a_model_table_is_refused_with_its_table(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "steps = 20\n"))
+
+    with pytest.raises(ConfigError, match=r"unknown key steps under \[qwen_image_2_1\]"):
+        config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_a_table_that_no_model_reads_is_refused(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "[qwen21_turbo]\nquantize = 8\n"))
+
+    with pytest.raises(
+        ConfigError, match=r"\[qwen21_turbo\], a table that no installed model reads\. It may belong to a model plugin"
+    ):
+        config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_a_plugin_owns_the_keys_of_its_table(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "[example_image]\nanything = 1\n"))
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=("example_image",))
+
+
+def test_the_flag_quantize_is_a_key_the_model_reads(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS), quantize=8)
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_an_unknown_default_is_left_to_the_unknown_backend_error(tmp_path):
+    """--backend with --quantize writes a table for the default. When no model has that id the
+    studio names the unknown backend later, not a table the file never had."""
+    config = load_config(write(tmp_path, SETTINGS), backend="mystery", quantize=8)
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=())
