@@ -1,5 +1,6 @@
 """studio.toml, read once at start, with the command-line flags on top."""
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,16 @@ def test_the_shipping_config_loads_qwen_turbo_at_8_bit():
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
     assert config.backend("qwen_image_2_1_turbo")["quantize"] == 8
+
+
+def test_the_shipping_config_sets_the_preferences_file_at_the_top_level():
+    """The loader reads settings_path only at the top level, so a copy under [connect] is ignored
+    without an error."""
+    for name in ("studio.toml", "studio.cuda.toml"):
+        raw = tomllib.loads((Path(__file__).parents[2] / name).read_text())
+
+        assert all("settings_path" not in section for section in raw.values() if isinstance(section, dict)), name
+    assert "settings_path" in tomllib.loads((Path(__file__).parents[2] / "studio.toml").read_text())
 
 
 def test_a_quantize_of_zero_means_the_full_precision_weights(tmp_path: Path):

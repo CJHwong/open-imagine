@@ -2,7 +2,7 @@
 
 **Historical measurements, 2026-11-12 to 2026-11-15.** This page preserves that campaign's builds, labels, and numbers.
 It does not establish current hardware rankings or current feature support.
-The [2026-11-16 measurements](measured-memory-and-time.md) contain current results, explicit model states, quality limits, and the coverage record.
+[Measured memory and time](measured-memory-and-time.md) contains the current results, explicit model states, quality limits, and the coverage record. Later changes altered the measured path of several rows here, so do not compare them with a current figure: Qwen Turbo on the Mac (8-bit and compile off since #209), H3-Image on the Spark (the Triton activation kernel since #206) and AuK on the Spark (cuBLAS 12.9 since #202).
 
 | Item | Apple M5 Pro | DGX Spark |
 |---|---|---|

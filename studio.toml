@@ -20,6 +20,8 @@ visible_music_backends = ["yue_2"]
 # Saved UI choices override this startup default and survive restarts. Off by
 # default: Studio skips all memory admission checks, including known estimates.
 require_memory_estimate = false
+# The app preferences file contains no operation data. Stub mode keeps settings in memory.
+settings_path = "~/.config/open-imagine/settings.json"
 # Model memory. `immediate` frees the loaded model when another one runs, or when the
 # page leaves its workspace. `boundary` keeps loaded models and frees the oldest first,
 # and only when the next model would take the total past boundary_percent of physical
@@ -62,8 +64,6 @@ studio_port = 8765
 # Blank runs the precompiled binary in studio/l4_frameworks_and_drivers/bin.
 dumbpipe_path = ""
 identity_path = "~/.config/open-imagine/dumbpipe-identity"
-# The app preferences file contains no operation data. Stub mode keeps settings in memory.
-settings_path = "~/.config/open-imagine/settings.json"
 
 [mlx_video]
 # Image-aware LTX enhancement runs as its own uv script environment (mlx-vlm 0.7.3),
