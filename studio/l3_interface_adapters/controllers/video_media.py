@@ -92,9 +92,22 @@ def track_start(value: Mapping, mode: VideoMode, role: str) -> float:
     kind = mode.kind(AUDIO, role)
     if kind is None or not kind.start_offset:
         raise InvalidJob("This video model starts every track at its beginning. Leave out start_seconds.")
-    if isinstance(start, bool) or not isinstance(start, (int, float)) or not math.isfinite(start) or start < 0:
+    seconds = _seconds(start)
+    if seconds is None or seconds < 0:
         raise InvalidJob("start_seconds must be a number of seconds at or above 0")
-    return float(start)
+    return seconds
+
+
+def _seconds(value) -> float | None:
+    """A finite number of seconds, or None. JSON reads a long integer as an int too large
+    for a float, so the conversion itself can fail."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) else None
 
 
 def source_clip(value, mode: VideoMode, capabilities: VideoCapabilities) -> VideoSource | None:

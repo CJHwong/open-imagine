@@ -217,7 +217,9 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     """The parts of a run body that a plan reads, checked as `video_job` checks them.
 
     No prompt is needed, and no media: `reference_count` can stand in for the keyframes,
-    `picture_count` for the pictures and `has_audio` for the track, and an edit needs no clip. A seed is checked when it is sent.
+    `picture_count` for the pictures and `has_audio` for the track. An edit needs no clip,
+    and an extend or video-to-audio plan needs no source, so the page can plan before the
+    upload; a source it is sent is checked. A seed is checked when it is sent.
     """
     mode = capabilities.mode(video_mode(payload))
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
@@ -232,9 +234,9 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
             f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
         )
     pictures = _picture_count(payload, mode)
-    counts = _media_counts(payload, mode, MediaCounts(references, pictures))
     audio = _has_audio(payload, mode, capabilities)
-    _check_mix(mode, references, pictures, audio and counts.reference_track, counts.clips)
+    counts = _media_counts(payload, mode, MediaCounts(references, pictures), audio)
+    _check_mix(mode, references, pictures, counts.reference_track, counts.clips)
     loras = capabilities.parse_loras(payload.get("loras"))
     if loras and audio and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
@@ -258,25 +260,28 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     )
 
 
-def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> MediaCounts:
+def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, has_track: bool) -> MediaCounts:
     """The references of a plan, checked as a run checks them but counted without their
-    bytes, and whether its track is a reference. `reference_track` holds for a track the plan
-    stands in for with `has_audio` too, which keeps the role it always had."""
+    bytes. A track the plan stands in for with `has_audio` keeps the role it always had."""
     _, _, listed = _split_references(payload.get("references", []), mode)
-    audio = payload.get("audio")
-    role = REFERENCE if mode.reference_audio else DRIVE
-    if isinstance(audio, Mapping) and mode.accepts_audio:
-        role = track_role(audio, mode)
-        track_start(audio, mode, role)
     counts = replace(
         counts,
         clips=sum(entry.get("kind") == VIDEO for entry in listed),
         sounds=sum(entry.get("kind") == AUDIO for entry in listed),
-        reference_track=role == REFERENCE,
+        reference_track=has_track and _plan_role(payload, mode) == REFERENCE,
     )
-    sent = audio is not None or payload.get("has_audio") is True
-    check_counts(mode, replace(counts, reference_track=counts.reference_track and sent))
+    check_counts(mode, counts)
     return counts
+
+
+def _plan_role(payload: Mapping, mode: VideoMode) -> str:
+    """The role of the plan's track, checked with its start as a run checks them."""
+    audio = payload.get("audio")
+    if not (isinstance(audio, Mapping) and mode.accepts_audio):
+        return REFERENCE if mode.reference_audio else DRIVE
+    role = track_role(audio, mode)
+    track_start(audio, mode, role)
+    return role
 
 
 def _unpriced(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
@@ -289,7 +294,7 @@ def _unpriced(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[s
         unpriced.append(AUDIO_REFERENCES)
     if mode.kind(SOURCE) is not None:
         unpriced.append(SOURCE_CLIP)
-    if counts.reference_track != mode.reference_audio:
+    if _plan_role(payload, mode) != (REFERENCE if mode.reference_audio else DRIVE):
         unpriced.append(TRACK_ROLE)
     return tuple(unpriced)
 

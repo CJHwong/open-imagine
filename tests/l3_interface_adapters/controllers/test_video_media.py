@@ -464,6 +464,9 @@ KEYFRAME_ENTRY = {"name": "first.png", "image": png(), "frame_index": 0, "streng
         (WITH_KEYFRAMES, {"references": [clip()], "audio": track(role="reference")}),
         (OFFSET_DRIVE, {"audio": track(start_seconds=float("nan"))}),
         (OFFSET_DRIVE, {"audio": track(start_seconds=float("inf"))}),
+        (OFFSET_DRIVE, {"audio": track(start_seconds=10**400)}),
+        (OFFSET_DRIVE, {"audio": track(start_seconds=1.5)}),
+        (REFERENCE_GENERATE, {}),
         (REFERENCE_GENERATE, {"audio": track(role="drive", start_seconds=None)}),
         (REFERENCE_GENERATE, {"references": [picture()] * 9 + [clip()] * 3 + [sound()]}),
     ],
@@ -483,7 +486,7 @@ def test_a_plan_answers_as_the_run_does(mode, fields):
 
 
 def test_a_start_offset_is_a_finite_number_sent_on_purpose():
-    for value in (float("nan"), float("inf")):
+    for value in (float("nan"), float("inf"), 10**400):
         with pytest.raises(InvalidJob, match="at or above 0"):
             video_job(body(audio=track(start_seconds=value)), capabilities(OFFSET_DRIVE))
     with pytest.raises(InvalidJob, match="starts every track at its beginning"):
