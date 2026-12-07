@@ -10,7 +10,19 @@ from dataclasses import replace
 from PIL import Image, UnidentifiedImageError
 
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
-from studio.l1_entities.reference import AUDIO, CLIP, DRIVE, IMAGE, KEYFRAME, PICTURE, REFERENCE, SOURCE, VIDEO
+from studio.l1_entities.reference import (
+    AUDIO,
+    CLIP,
+    DRIVE,
+    IMAGE,
+    KEYFRAME,
+    PICTURE,
+    REFERENCE,
+    SOURCE,
+    VIDEO,
+    Labelled,
+    reference_labels,
+)
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode
 from studio.l1_entities.video_estimate import AUDIO_REFERENCES, REFERENCE_CLIPS, SOURCE_CLIP
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference, VideoResult
@@ -29,6 +41,7 @@ from studio.l3_interface_adapters.controllers.video_media import (
     source_clip,
     track_role,
     track_start,
+    with_sound,
 )
 
 EXTEND = "extend"
@@ -260,6 +273,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
         unpriced=_unpriced(mode, counts),
         audio_role=role if audio else "",
+        reference_labels=_labels(payload, mode, counts),
     )
 
 
@@ -267,6 +281,15 @@ def _names_result(source) -> bool:
     """A source that names an earlier result. The run reads it with the caller's key; a plan
     holds no key, so it leaves the clip to the run."""
     return isinstance(source, Mapping) and "result_id" in source
+
+
+def _labels(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[Labelled, ...]:
+    """The prompt's names for the plan's references. The pictures of the older `pictures`
+    field, or `picture_count` in their place, come before the listed references."""
+    _, picture_entries, listed = _split_references(payload.get("references", []), mode)
+    leading = ((PICTURE, False),) * (counts.pictures - len(picture_entries))
+    media = tuple((entry.get("kind"), entry.get("kind") == VIDEO and with_sound(entry)) for entry in listed)
+    return reference_labels(leading + media, counts.keyframes, mode.numbered_keyframes, counts.reference_track)
 
 
 def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, reference_track: bool) -> MediaCounts:

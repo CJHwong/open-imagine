@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.lora import LoraUse
-from studio.l1_entities.reference import DRIVE, REFERENCE
+from studio.l1_entities.reference import DRIVE, REFERENCE, Labelled
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_estimate import TRACK_ROLE, ClipEstimate, estimate_clip
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
@@ -40,6 +40,8 @@ class PlanVideoRequest:
     seconds and names each in its excludes."""
     audio_role: str = ""
     """The role of the track, "drive" or "reference", when `audio` is set."""
+    reference_labels: tuple[Labelled, ...] = ()
+    """The prompt's names for the references, in the order the model packs them."""
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class PlanVideoResponse:
     loras: tuple[LoraUse, ...]
     offers_loras: bool
     estimate: ClipEstimate
+    reference_labels: tuple[Labelled, ...] = ()
 
 
 class PlanVideoUseCase:
@@ -105,7 +108,14 @@ class PlanVideoUseCase:
         if adapter is not None:
             options.update(adapter=adapter.id, adapter_strength=request.adapter_strength)
         return PlanVideoResponse(
-            backend_id, request.mode, 1, options, request.loras, bool(capabilities.loras), estimate
+            backend_id,
+            request.mode,
+            1,
+            options,
+            request.loras,
+            bool(capabilities.loras),
+            estimate,
+            request.reference_labels,
         )
 
 

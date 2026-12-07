@@ -295,6 +295,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when a keyframe goes only on the first or the last frame.",
                 },
+                "numbered_keyframes": {
+                    "type": "boolean",
+                    "description": "True when the prompt names the keyframes first as <Picture n>, so the pictures start after them.",
+                },
                 "reference_audio": {
                     "type": "boolean",
                     "description": "True when an audio track is a reference: it needs a picture, the prompt names it as <Audio 1>, and it follows the pictures' rule for keyframes.",

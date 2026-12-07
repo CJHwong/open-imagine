@@ -643,6 +643,7 @@ A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route 
 | `estimate.load_seconds` | The model's measured cold load, or `null` when no run measured it. |
 | `estimate.resident` | Whether the studio holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
 | `estimate.with_load_seconds` | The time with the model load. See "Load". |
+| `reference_labels` | Video only. The prompt's name for each reference, in the order the model reads them. See below. |
 | `estimate.may_add` | Costs that a first run may add, such as a compile for a new shape. No figure holds them. |
 
 ### Stages
@@ -675,6 +676,15 @@ A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
 For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track.
 An edit plan needs no clip.
+
+A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
+
+1. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`.
+2. The pictures of the `pictures` field, or `picture_count` of them.
+3. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
+4. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
+
+For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.
 
 An image figure is the figure that the page shows under the run button for a fresh tab.
 It uses the same constants and the same formula.

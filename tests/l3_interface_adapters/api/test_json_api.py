@@ -1324,6 +1324,24 @@ def test_a_video_plan_is_the_video_controller_s_plan_as_a_document():
     assert document["effective_options"] == {"width": 960, "loras": [{"id": "motion", "strength": 0.5}]}
     assert document["estimate"]["excludes"] == ["queue wait"]
     assert document["estimate"]["total_seconds"] == 280.0
+    assert document["reference_labels"] == []
+
+
+def test_a_video_plan_document_lists_the_reference_labels():
+    from studio.l1_entities.reference import Labelled
+    from studio.l1_entities.video_estimate import ClipEstimate
+    from studio.l2_use_cases.plan_video_use_case import PlanVideoResponse
+
+    estimate = ClipEstimate("provisional", 11, 960, 544, 0, 190.0, 90.0, 280.0)
+    labels = (Labelled("video", ("<Audio 1>", "<Video 1>")), Labelled("track", ("<Audio 2>",)))
+    video = PlanningVideo(PlanVideoResponse("video-fake", "generate", 1, {}, (), False, estimate, labels))
+
+    document = api_for(FakeController(), video=video).video_plan({"width": 960})
+
+    assert document["reference_labels"] == [
+        {"kind": "video", "labels": ["<Audio 1>", "<Video 1>"]},
+        {"kind": "track", "labels": ["<Audio 2>"]},
+    ]
 
 
 def test_a_video_plan_with_an_adapter_and_no_mode_is_refused():

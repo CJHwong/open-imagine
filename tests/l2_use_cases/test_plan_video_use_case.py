@@ -162,3 +162,11 @@ def test_a_reference_track_on_a_drive_first_model_is_unpriced():
 
     assert (plan.estimate.total_seconds, plan.estimate.excludes[-1]) == (None, "Track role")
     assert PlanVideoUseCase(catalog_with()).execute(request(audio=True, audio_role="drive")).estimate.total_seconds
+
+
+def test_a_plan_returns_the_labels_it_was_given():
+    from studio.l1_entities.reference import Labelled
+
+    labels = (Labelled("picture", ("<Picture 1>",)),)
+
+    assert PlanVideoUseCase(catalog_with()).execute(request(reference_labels=labels)).reference_labels == labels

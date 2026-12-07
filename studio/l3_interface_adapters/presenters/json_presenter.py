@@ -48,13 +48,18 @@ def plan_document(
     estimate["excludes"] = list(estimate["excludes"])
     estimate["stages"] = list(estimate["stages"])
     estimate["may_add"] = list(estimate["may_add"])
-    return {
+    document = {
         "backend": response.backend,
         "mode": response.mode,
         "count": response.count,
         "effective_options": options,
         "estimate": estimate,
     }
+    if isinstance(response, PlanVideoResponse):
+        document["reference_labels"] = [
+            {"kind": one.kind, "labels": list(one.labels)} for one in response.reference_labels
+        ]
+    return document
 
 
 def lora_document(picks: tuple[LoraUse, ...]) -> list[dict[str, Any]]:

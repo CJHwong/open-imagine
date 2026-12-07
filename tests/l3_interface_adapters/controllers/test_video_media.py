@@ -553,3 +553,33 @@ def test_a_role_stand_in_answers_as_the_track_does():
 
     with pytest.raises(InvalidJob, match="does not follow an audio track"):
         plan_request(sent, "video-fake", capabilities(reference_only))
+
+
+def test_a_plan_names_each_reference_as_the_prompt_will():
+    sent = body(
+        pictures=[{"name": "first.png", "image": png()}],
+        references=[clip(with_sound=True), sound(), picture()],
+        has_audio=True,
+    )
+    named = [(one.kind, one.labels) for one in plan_request(sent, "video-fake", capabilities()).reference_labels]
+
+    assert named == [
+        ("picture", ("<Picture 1>",)),
+        ("video", ("<Audio 1>", "<Video 1>")),
+        ("audio", ("<Audio 2>",)),
+        ("picture", ("<Picture 2>",)),
+        ("track", ("<Audio 3>",)),
+    ]
+
+
+def test_a_plan_names_stand_ins_and_numbered_keyframes():
+    numbered = VideoMode(
+        "generate", "Generate", max_references=2, max_pictures=9, pictures_with_keyframes=True, numbered_keyframes=True
+    )
+    sent = body(reference_count=2, picture_count=1)
+
+    named = plan_request(sent, "video-fake", capabilities(numbered)).reference_labels
+
+    assert [one.labels for one in named] == [("<Picture 1>",), ("<Picture 2>",), ("<Picture 3>",)]
+    with pytest.raises(InvalidJob, match="with_sound must be a boolean"):
+        plan_request(body(references=[clip(with_sound="yes")]), "video-fake", capabilities())

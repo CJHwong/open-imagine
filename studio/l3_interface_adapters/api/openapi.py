@@ -1495,6 +1495,19 @@ def plan_schemas() -> dict[str, Any]:
                     "present when the model offers LoRAs.",
                 },
                 "estimate": {"$ref": "#/components/schemas/PlanEstimate"},
+                "reference_labels": {
+                    "type": "array",
+                    "description": "Video only. The prompt's name for each reference, in the order the model reads "
+                    "them. A clip with its own sound takes an <Audio n> before its <Video n>",
+                    "items": {
+                        "type": "object",
+                        "required": ["kind", "labels"],
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["keyframe", "picture", "video", "audio", "track"]},
+                            "labels": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                },
             },
         },
         "PlanEstimate": {

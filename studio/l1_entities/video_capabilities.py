@@ -64,6 +64,9 @@ class VideoMode:
     """Whether a clip can take pictures and keyframes together. An engine that runs them as
     two workflows takes one kind or the other."""
     keyframes_at_ends: bool = False
+    numbered_keyframes: bool = False
+    """Whether the engine packs keyframes as pictures, so the prompt names them first as
+    <Picture n> and the pictures after them."""
     """Whether a keyframe sits only on the first or the last frame. An engine that takes no
     keyframe between them refuses one there, so the form places none there."""
     reference_audio: bool = False
