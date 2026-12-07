@@ -299,6 +299,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when `references` takes this mode's reference clips (kind video) and audio references (kind audio), in the order the model reads them.",
                 },
+                "derived_references": {
+                    "type": "boolean",
+                    "description": "True when the studio built `references` from the flags of this mode; false when the model declared it.",
+                },
                 "max_media_references": {
                     "type": ["integer", "null"],
                     "description": "The most pictures, reference clips and audio references one run takes together. Null when each kind's own maximum is the only limit.",

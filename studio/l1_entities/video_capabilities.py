@@ -79,6 +79,10 @@ class VideoMode:
     """Whether the `references` array takes this mode's reference clips and audio references,
     in the order the model reads them. A mode says so itself: a mode without it takes
     keyframes and pictures there, and its track only in its own field, as it always has."""
+    derived_references: bool = False
+    """True when the studio built `references` from the fields above rather than the model
+    declaring it. A copy of the record builds it again from those fields, so a field changed
+    on the copy changes the contract, and the contract never overwrites the field."""
     max_media_references: int | None = None
     """The most pictures, reference clips and audio references one run takes together, or
     None when each kind's own limit is the only one."""
@@ -308,14 +312,13 @@ class VideoCapabilities:
         if self.max_media_megabytes > MAX_CLIP_MEGABYTES:
             raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
         for mode in self.modes:
-            if mode.kind(VIDEO) is not None and not mode.lists_media:
-                raise ValueError(f"mode {mode.id!r} takes reference clips, so it lists media")
+            _check_listing(mode)
         object.__setattr__(self, "modes", tuple(self._with_references(mode) for mode in self.modes))
 
     def _with_references(self, mode: VideoMode) -> VideoMode:
         """The mode's reference contract, and the fields a client and the controller read
         from it. A declared contract wins; otherwise the fields above derive one."""
-        if mode.references:
+        if mode.references and not mode.derived_references:
             keyframe = mode.kind(KEYFRAME)
             picture = mode.kind(PICTURE)
             track = mode.kind(AUDIO)
@@ -328,7 +331,7 @@ class VideoCapabilities:
                 accepts_audio=track is not None,
                 reference_audio=bool(track and track.role == REFERENCE),
             )
-        return replace(mode, references=self._reference_kinds(mode))
+        return replace(mode, references=self._reference_kinds(mode), derived_references=True)
 
     def _reference_kinds(self, mode: VideoMode) -> tuple[ReferenceKind, ...]:
         kinds = []
@@ -373,3 +376,15 @@ class VideoCapabilities:
 
     def adapters_for(self, mode_id: str) -> tuple[VideoAdapter, ...]:
         return tuple(adapter for adapter in self.adapters if adapter.mode == mode_id)
+
+
+def _check_listing(mode: VideoMode) -> None:
+    """A mode that takes a reference clip, or more audio references than the one track, can
+    receive them only in the `references` array, so it must list media."""
+    if mode.lists_media:
+        return
+    if mode.kind(VIDEO) is not None:
+        raise ValueError(f"mode {mode.id!r} takes reference clips, so it lists media")
+    sounds = mode.kind(AUDIO, REFERENCE)
+    if sounds is not None and sounds.maximum > 1:
+        raise ValueError(f"mode {mode.id!r} takes {sounds.maximum} audio references, so it lists media")

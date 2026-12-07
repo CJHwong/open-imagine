@@ -306,6 +306,7 @@ class JsonApi:
             # adapter or clip is refused now, not dropped by a Generate later.
             for request in batch_items or [payload]:
                 run_video_mode(request)
+                self._refuse_undeclared_mode(str(backend), str(request.get("mode") or mode))
             if owner:
                 self._refuse_private_media(str(backend), batch_items or [payload])
         if self._resource_admission is not None and kind != "rewrite":

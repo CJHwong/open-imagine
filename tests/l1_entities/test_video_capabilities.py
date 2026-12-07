@@ -175,7 +175,7 @@ def test_a_declared_audio_kind_fills_the_older_audio_fields():
     reference = VideoMode(
         "generate",
         "Generate",
-        references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 3, role="reference")),
+        references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 1, role="reference")),
     )
 
     built_drive = replace(capabilities(), modes=(drive,)).mode("generate")
@@ -265,3 +265,39 @@ def test_a_copy_of_a_record_keeps_whether_its_modes_list_media():
 def test_the_media_budget_stays_inside_the_request_cap():
     with pytest.raises(ValueError, match="media budget"):
         replace(capabilities(), max_media_megabytes=65.0)
+
+
+def test_a_mode_that_takes_more_audio_references_than_a_track_lists_media():
+    sounds = VideoMode(
+        "generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 3, role="reference"))
+    )
+
+    with pytest.raises(ValueError, match="3 audio references, so it lists media"):
+        replace(capabilities(), modes=(sounds,))
+    assert replace(capabilities(), modes=(replace(sounds, lists_media=True),)).mode("generate").kind(AUDIO).maximum == 3
+
+
+def test_a_copy_builds_a_derived_contract_again_from_its_fields():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),))
+    changed = replace(built.modes[0], reference_audio=True, max_pictures=3)
+
+    copied = replace(built, modes=(changed,)).mode("generate")
+
+    assert (copied.accepts_audio, copied.reference_audio, copied.max_pictures) == (True, True, 3)
+    assert copied.kind(AUDIO).role == "reference"
+    assert copied.kind(PICTURE).maximum == 3
+    assert copied.derived_references is True
+
+
+def test_a_copy_of_a_derived_contract_follows_a_new_strength():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", max_references=2),))
+
+    copied = replace(built, default_reference_strength=0.5).mode("generate")
+
+    assert copied.kind(KEYFRAME).strength.default == 0.5
+
+
+def test_a_declared_contract_is_not_derived():
+    declared = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9),))
+
+    assert replace(capabilities(), modes=(declared,)).mode("generate").derived_references is False

@@ -5,12 +5,14 @@ import binascii
 import io
 import secrets
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 from PIL import Image, UnidentifiedImageError
 
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
 from studio.l1_entities.reference import AUDIO, CLIP, DRIVE, IMAGE, KEYFRAME, PICTURE, REFERENCE, SOURCE, VIDEO
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode
+from studio.l1_entities.video_estimate import AUDIO_REFERENCES, REFERENCE_CLIPS, SOURCE_CLIP, TRACK_ROLE
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
 from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoResponse, PlanVideoUseCase
@@ -19,6 +21,7 @@ from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackend
 from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
 from studio.l3_interface_adapters.controllers.video_media import (
     ListedMedia,
+    MediaCounts,
     check_budget,
     check_counts,
     decode_track,
@@ -116,7 +119,16 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     start = track_start(payload["audio"], mode, role) if audio is not None else 0.0
     source = source_clip(payload.get("source"), mode, capabilities)
     _check_mix(mode, len(references), len(pictures), audio is not None and role == REFERENCE, len(listed.clips))
-    check_counts(mode, len(pictures), listed, audio is not None and role == REFERENCE)
+    check_counts(
+        mode,
+        MediaCounts(
+            len(references),
+            len(pictures),
+            len(listed.clips),
+            len(listed.sounds),
+            audio is not None and role == REFERENCE,
+        ),
+    )
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
     loras = capabilities.parse_loras(payload.get("loras"))
@@ -208,20 +220,10 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     `picture_count` for the pictures and `has_audio` for the track, and an edit needs no clip. A seed is checked when it is sent.
     """
     mode = capabilities.mode(video_mode(payload))
-    if mode.kind(SOURCE) is not None:
-        raise InvalidJob("No time figure covers a run with a source clip on this model.")
-    source_clip(payload.get("source"), mode, capabilities)
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
-    if adapter is not None and adapter.width and adapter.height:
-        width, height = _adapter_dimensions(payload, adapter)
-    else:
-        width = _dimension(payload.get("width"), "width", capabilities)
-        height = _dimension(payload.get("height"), "height", capabilities)
-        _shape(width, height, capabilities, adapter)
-    num_frames = _frame_count(payload.get("num_frames"), capabilities)
-    if adapter is not None and adapter.num_frames and num_frames != adapter.num_frames:
-        raise InvalidJob(f"This effect renders {adapter.num_frames} frames.")
-    frame_rate = _frame_rate(payload.get("frame_rate"), capabilities)
+    width, height, num_frames, frame_rate = _geometry(payload, mode, capabilities, adapter)
+    if mode.kind(SOURCE) is None or payload.get("source") is not None:
+        source_clip(payload.get("source"), mode, capabilities)
     if payload.get("seed") not in (None, ""):
         _seed(payload.get("seed"), capabilities)
     references = _reference_count(payload, num_frames, mode, capabilities, adapter)
@@ -230,7 +232,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
             f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
         )
     pictures = _picture_count(payload, mode)
-    _refuse_unpriced_media(payload, mode)
+    unpriced = _unpriced_media(payload, mode, MediaCounts(references, pictures))
     audio = _has_audio(payload, mode, capabilities)
     _check_mix(mode, references, pictures, audio and mode.reference_audio)
     loras = capabilities.parse_loras(payload.get("loras"))
@@ -252,23 +254,34 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         loras=loras,
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
+        unpriced=unpriced,
     )
 
 
-def _refuse_unpriced_media(payload: Mapping, mode: VideoMode) -> None:
-    """A plan names no figure for a reference clip, an audio reference or a track in a role
-    it did not have before. It refuses them rather than price the run as if they were absent.
-    A track whose role is the one it always had is priced as it always was."""
+def _unpriced_media(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
+    """The media of the run that no time figure holds, checked as a run checks them but
+    counted without their bytes. A track in the role it always had is priced as it always
+    was, and so is a track that starts part way in."""
     _, _, listed = _split_references(payload.get("references", []), mode)
-    if any(entry.get("kind") in (VIDEO, AUDIO) for entry in listed):
-        raise InvalidJob("No time figure covers reference clips or audio references on this model.")
+    clips = sum(entry.get("kind") == VIDEO for entry in listed)
+    sounds = sum(entry.get("kind") == AUDIO for entry in listed)
     audio = payload.get("audio")
-    if not (isinstance(audio, Mapping) and mode.accepts_audio):
-        return
-    role = track_role(audio, mode)
-    track_start(audio, mode, role)
-    if "role" in audio and role != (REFERENCE if mode.reference_audio else DRIVE):
-        raise InvalidJob("No time figure covers a track in that role on this model.")
+    role = DRIVE
+    if isinstance(audio, Mapping) and mode.accepts_audio:
+        role = track_role(audio, mode)
+        track_start(audio, mode, role)
+    reference_track = isinstance(audio, Mapping) and mode.accepts_audio and role == REFERENCE
+    check_counts(mode, replace(counts, clips=clips, sounds=sounds, reference_track=reference_track))
+    unpriced = []
+    if clips:
+        unpriced.append(REFERENCE_CLIPS)
+    if sounds:
+        unpriced.append(AUDIO_REFERENCES)
+    if mode.kind(SOURCE) is not None:
+        unpriced.append(SOURCE_CLIP)
+    if isinstance(audio, Mapping) and "role" in audio and role != (REFERENCE if mode.reference_audio else DRIVE):
+        unpriced.append(TRACK_ROLE)
+    return tuple(unpriced)
 
 
 def _reference_count(

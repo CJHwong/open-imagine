@@ -2662,3 +2662,28 @@ def test_admission_keeps_the_older_answer_for_a_kind_the_runtime_does_not_list(e
 
     with pytest.raises(InvalidJob, match=message):
         api.reserve({**body, "frame_rate": 24, "references": [entry]})
+
+
+def test_a_batch_item_in_an_undeclared_source_mode_is_refused():
+    class Plain(FakeVideoWithMedia):
+        def capabilities(self, backend_id=""):
+            return replace(super().capabilities(backend_id), modes=())
+
+    item = {"prompt": "a", "mode": "extend", "source": SOURCE_CLIP}
+
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), Plain()).reserve({"kind": "video", "backend": "video-fake", "items": [item]})
+    reserved = api_for(FakeController(), FakeVideoWithMedia()).reserve(
+        {"kind": "video", "backend": "video-fake", "items": [item]}
+    )
+    assert reserved["status"] == "running"
+
+
+def test_admission_lets_a_declared_source_mode_through_with_no_seconds():
+    video = FakeVideoWithMedia()
+    api = api_for(FakeController(), video, resource_admission=Checking(lambda payload: None))
+
+    operation = api.reserve({"kind": "video", "backend": "video-fake", "mode": "video_to_audio", "source": SOURCE_CLIP})
+
+    assert operation["status"] == "running"
+    assert video.plans[-1].unpriced == ("Source clip",)

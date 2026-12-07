@@ -302,17 +302,50 @@ def test_a_source_belongs_to_a_source_mode():
 
 
 @pytest.mark.parametrize(
-    "fields",
+    ("payload", "unpriced"),
     [
-        {"references": [clip()]},
-        {"references": [picture(), sound()]},
-        {"audio": track(role="drive")},
-        {"source": {"name": "take.mp4", "data": encoded(MP4)}, "mode": "video_to_audio"},
+        (body(references=[clip()]), ("Reference clips",)),
+        (body(references=[picture(), sound()]), ("Audio references",)),
+        (body(references=[picture()], audio=track(role="drive")), ("Track role",)),
+        (source_body("video_to_audio"), ("Source clip",)),
+        (source_body("extend", num_frames=73, source=None), ("Source clip",)),
+        (body(references=[picture()], audio=track(role="reference")), ()),
     ],
 )
-def test_a_plan_refuses_media_no_figure_prices(fields):
-    with pytest.raises(InvalidJob, match="No time figure covers"):
-        plan_request(body(**fields), "video-fake", capabilities(REFERENCE_GENERATE, SCORE_MODE))
+def test_a_plan_names_the_media_no_figure_prices(payload, unpriced):
+    planned = plan_request(payload, "video-fake", capabilities(REFERENCE_GENERATE, EXTEND_MODE, SCORE_MODE))
+
+    assert planned.unpriced == unpriced
+
+
+def test_a_plan_counts_listed_media_like_a_run():
+    with pytest.raises(InvalidJob, match="at most 3 reference clips"):
+        plan_request(body(references=[clip()] * 4), "video-fake", capabilities())
+    with pytest.raises(InvalidJob, match="picture or a reference clip beside it"):
+        plan_request(body(references=[{"kind": "audio"}]), "video-fake", capabilities())
+
+
+def test_a_plan_checks_a_source_it_is_sent():
+    with pytest.raises(InvalidJob, match="Could not read that source clip"):
+        plan_request(source_body("video_to_audio", source={"name": "take.mp4"}), "video-fake", capabilities(SCORE_MODE))
+
+
+def test_an_audio_reference_that_requires_a_keyframe_finds_it():
+    keyed = VideoMode(
+        "generate",
+        "Generate",
+        references=(
+            ReferenceKind(KEYFRAME, 0, 2),
+            ReferenceKind(VIDEO, 0, 3),
+            ReferenceKind(AUDIO, 0, 3, role="reference", requires=(KEYFRAME,)),
+        ),
+        lists_media=True,
+    )
+    keyframe = {"name": "first.png", "image": png(), "frame_index": 0, "strength": 1.0}
+
+    job = video_job(body(references=[keyframe, sound()]), capabilities(keyed))
+
+    assert len(job.sounds) == 1
 
 
 def test_an_audio_reference_that_requires_a_picture_names_it():

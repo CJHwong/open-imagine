@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, ROLES, SOURCE, VIDEO, ReferenceKind
+from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, REFERENCE, ROLES, SOURCE, VIDEO, ReferenceKind
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoMode
 from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoSource
 
@@ -108,24 +108,36 @@ def source_clip(value, mode: VideoMode, capabilities: VideoCapabilities) -> Vide
     return VideoSource(name, data)
 
 
-def check_counts(mode: VideoMode, pictures: int, listed: ListedMedia, reference_track: bool) -> None:
+@dataclass(frozen=True)
+class MediaCounts:
+    """How many of each reference a run carries. A plan counts them without their bytes."""
+
+    keyframes: int = 0
+    pictures: int = 0
+    clips: int = 0
+    sounds: int = 0
+    reference_track: bool = False
+
+
+def check_counts(mode: VideoMode, counts: MediaCounts) -> None:
     """Each kind against its own limit and what it needs beside it, then every reference
     together against the mode's total."""
     clip_kind = mode.kind(VIDEO)
-    if clip_kind is not None and len(listed.clips) > clip_kind.maximum:
+    if clip_kind is not None and counts.clips > clip_kind.maximum:
         raise InvalidJob(f"A video can use at most {clip_kind.maximum} reference clips")
-    sounds = len(listed.sounds) + reference_track
+    sounds = counts.sounds + counts.reference_track
     sound_kind = mode.kind(AUDIO, REFERENCE)
-    if listed.sounds and sound_kind is not None:
+    if counts.sounds and sound_kind is not None:
         if sounds > sound_kind.maximum:
             raise InvalidJob(f"A video can use at most {sound_kind.maximum} audio references")
-        _check_requires(sound_kind, {PICTURE: pictures, VIDEO: len(listed.clips)})
-    total = pictures + len(listed.clips) + sounds
+        present = {KEYFRAME: counts.keyframes, PICTURE: counts.pictures, VIDEO: counts.clips}
+        _check_requires(sound_kind, present)
+    total = counts.pictures + counts.clips + sounds
     if mode.max_media_references is not None and total > mode.max_media_references:
         raise InvalidJob(f"A video can use at most {mode.max_media_references} references together")
 
 
-NAMES = {PICTURE: "a picture", VIDEO: "a reference clip"}
+NAMES = {KEYFRAME: "a keyframe", PICTURE: "a picture", VIDEO: "a reference clip"}
 
 
 def _check_requires(kind: ReferenceKind, present: Mapping[str, int]) -> None:
