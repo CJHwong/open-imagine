@@ -61,7 +61,14 @@ def test_a_clone_call_past_60_seconds_or_a_design_past_120_has_no_bound():
     assert estimate_peak_gib(payload(0, 121), integrated=True) is None
 
 
+def edit_at(reference_seconds, seconds):
+    return {"mode": "edit", "seconds": seconds, "reference": reference(reference_seconds)}
+
+
 def test_an_edit_takes_the_clone_bound_at_its_call_up_to_60_seconds():
+    measured = estimate_peak_gib(edit_at(24.5, 60), integrated=True)
+    assert measured is not None and measured >= 27.87 + 0.55  # measured cold, 2026-12-07
+
     def edit(reference_seconds, seconds):
         return {"mode": "edit", "seconds": seconds, "reference": reference(reference_seconds)}
 
@@ -69,6 +76,8 @@ def test_an_edit_takes_the_clone_bound_at_its_call_up_to_60_seconds():
     assert estimate_peak_gib(edit(24.5, 0), integrated=True) == estimate_peak_gib(payload(24.5, 24.5), integrated=True)
     assert estimate_peak_gib(edit(24.5, 61), integrated=True) is None
     assert estimate_peak_gib(edit(64.5, 0), integrated=True) is None
+    speed = {**edit(30, 0), "template": "Speed", "speed": "0.5"}
+    assert estimate_peak_gib(speed, integrated=True) == estimate_peak_gib(payload(30, 60), integrated=True)
 
 
 def test_a_card_with_its_own_memory_keeps_the_f32_peak():

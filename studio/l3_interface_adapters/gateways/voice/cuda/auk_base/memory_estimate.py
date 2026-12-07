@@ -14,6 +14,7 @@ the released baseline at 20 Hz. The child empties the allocator's cache after ea
     clone      64.5 s    24.8 s    35.92 (cold)    505 s
     clone      24.5 s    60   s    27.14 (cold)    325 s
     clone      64.5 s    60   s    48.05 (cold)    796 s
+    edit       24.5 s    60   s    27.87 (cold)    326 s
 
 Base runs 32 steps a call against Flash's 4. Above the resident model it took 2.2 to 2.4 times
 Flash's memory for the same work. The bound has Flash's shape with the rates fitted to these rows,

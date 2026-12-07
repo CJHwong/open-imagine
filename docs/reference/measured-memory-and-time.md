@@ -1538,13 +1538,15 @@ measured:
 | Flash | 64.5 s | 120 s | 46.10 | 114 | 51.7 |
 | Flash | 120 s | 120 s | 78.46 | 205 | 84.2 |
 | Base | 24.5 s | 120 s | 49.22, cancelled | 601 | |
+| Base | 24.5 s | 60 s | 27.87 | 326 | 31.1 |
 
 Each Flash edit stays under the clone bound at the same reference and call, so an edit takes
 that bound. The Base edit at a 120-second call had not finished after 600 seconds, so Base caps
 an edit call at 60 seconds, as it does a clone. An edit with no seconds runs as long as its
 reference, so Base refuses one on a reference past 60 seconds and names Flash. A template such
-as Speed sets an edit's call from the reference after admission reads the request, so an edit
-that names a template and no seconds still has no bound.
+as Speed sets an edit's call from the reference after admission reads the request. It cannot pass
+the longest edit call, so an edit that names a template and no seconds pays the bound at that
+call: 120 seconds on Flash, 60 on Base.
 
 The H3-Image row is the first estimate for that backend, measured on 2026-12-05. A cold
 1024-square generate moved MemAvailable by 61.99 GiB, which includes the load. Warm

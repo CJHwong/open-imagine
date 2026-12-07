@@ -44,7 +44,7 @@ class SharedMemoryBound:
 
 
 def shared_memory_peak_gib(payload: Mapping[str, object], bound: SharedMemoryBound) -> float | None:
-    lengths = _lengths(payload)
+    lengths = _lengths(payload, bound)
     if lengths is None:
         return None
     reference, call = lengths
@@ -55,7 +55,7 @@ def shared_memory_peak_gib(payload: Mapping[str, object], bound: SharedMemoryBou
     return round(max(bound.cold_gib, work) + MARGIN_GIB, 1)
 
 
-def _lengths(payload: Mapping[str, object]) -> tuple[float, float] | None:
+def _lengths(payload: Mapping[str, object], bound: SharedMemoryBound) -> tuple[float, float] | None:
     """The reference seconds and the longest call's seconds, or None when they cannot be read."""
     mode = _mode(payload)
     seconds = _length(payload.get("seconds", 0))
@@ -69,8 +69,8 @@ def _lengths(payload: Mapping[str, object]) -> tuple[float, float] | None:
     if mode == "edit":
         if not seconds and payload.get("template"):
             # A template such as Speed sets the call from the reference after admission reads
-            # this payload, so the call is not known here.
-            return None
+            # this payload. It cannot pass the longest edit call the backend allows, so charge that.
+            return reference, bound.longest_clone_call
         return reference, seconds or reference  # one call: the requested seconds, or the reference length
     call = seconds or _longest_chunk(payload.get("text"))
     return None if call is None else (reference, call)
