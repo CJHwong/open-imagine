@@ -353,8 +353,17 @@ def rss_gib(pids: list[int]) -> float:
     return sum(rows[pid] for pid in pids if pid in rows) / 1048576
 
 
-def footprint_gib(pids: list[int]) -> float | None:
-    """The summed physical footprint of the given processes, on macOS."""
+def footprint_reading(pids: list[int]) -> dict | None:
+    """One `footprint -j` reading of the given processes, on macOS.
+
+    `sum` adds each process's own figure, so memory two processes share counts twice.
+    `dedup` is the tool's own total, which counts it once. `swapped` is the part of the
+    dirty memory that sits compressed or in swap, from each process and from the shared
+    objects the tool lists apart, once per process that maps them: it is inside `sum`,
+    charged at its original size, and is never to be added to it. With shared memory it can
+    exceed what `dedup` holds. A document of another shape reads as nothing, because
+    the sampler runs outside a case's error handling.
+    """
     if platform.system() != "Darwin" or not pids:
         return None
     with tempfile.NamedTemporaryFile(suffix=".json") as file:
@@ -363,7 +372,67 @@ def footprint_gib(pids: list[int]) -> float | None:
             document = json.loads(Path(file.name).read_text())
         except (OSError, ValueError):
             return None
-    return sum(int(process.get("footprint", 0)) for process in document.get("processes", [])) / 1024**3
+    try:
+        processes = document["processes"]
+        owners = [*processes, *document.get("shared", [])]
+        swapped = sum(int(category["swapped"]) for owner in owners for category in owner["categories"].values())
+        dedup = document.get("total footprint")
+        return {
+            "sum": sum(int(process["footprint"]) for process in processes) / 1024**3,
+            "dedup": int(dedup) / 1024**3 if dedup is not None else None,
+            "swapped": swapped / 1024**3,
+        }
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+# `struct rusage_info_v4` from <sys/resource.h>: 16 bytes of UUID, then 64-bit fields.
+# phys_footprint is the 8th field, proc_start_abstime the 9th, lifetime_max_phys_footprint the 29th.
+_RUSAGE_INFO_V4 = 4
+_RUSAGE_WORDS = 40
+_PHYS_FOOTPRINT = 2 + 7
+_PROC_START_ABSTIME = 2 + 8
+_LIFETIME_MAX_PHYS_FOOTPRINT = 2 + 28
+
+
+def _libsystem():
+    import ctypes
+
+    try:
+        library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    except OSError:
+        return None
+    library.mach_absolute_time.restype = ctypes.c_uint64
+    return library
+
+
+def mach_now() -> int | None:
+    """The clock a process's start time is kept in, or None off macOS."""
+    library = _libsystem() if platform.system() == "Darwin" else None
+    return library.mach_absolute_time() if library is not None else None
+
+
+def ledger_footprints(pids: list[int]) -> dict[tuple[int, int], tuple[int, int]]:
+    """Each live process's kernel footprint ledger, in bytes: the value now and its lifetime peak.
+
+    The key is the pid and the process's start time, so a reused pid is a new process. This is
+    the figure `top` and Activity Monitor show. The peak is the kernel's own, so a spike between
+    two samples still lands in it. A process that is gone is left out. Only macOS keeps the ledger.
+    """
+    library = _libsystem() if platform.system() == "Darwin" and pids else None
+    if library is None:
+        return {}
+    import ctypes
+
+    readings = {}
+    for pid in pids:
+        buffer = (ctypes.c_uint64 * _RUSAGE_WORDS)()
+        if library.proc_pid_rusage(pid, _RUSAGE_INFO_V4, ctypes.byref(buffer)) == 0:
+            readings[(pid, buffer[_PROC_START_ABSTIME])] = (
+                buffer[_PHYS_FOOTPRINT],
+                buffer[_LIFETIME_MAX_PHYS_FOOTPRINT],
+            )
+    return readings
 
 
 def studio_state(base: str) -> dict | None:
@@ -400,6 +469,10 @@ def result_metadata(body: bytes) -> dict | None:
         return None
     metadata = document.get("metadata")
     return metadata if isinstance(metadata, dict) else None
+
+
+def _larger(current: float | None, value: float) -> float:
+    return value if current is None else max(current, value)
 
 
 class StageRecorder:
@@ -464,6 +537,18 @@ class MemorySampler(threading.Thread):
         self._rss_start = rss_gib(self._tree) if self._tree else None
         self._rss_peak = self._rss_start
         self._footprint_peak = None
+        self._footprint_dedup_peak = None
+        self._footprint_swapped_max = None
+        self._ledger_peak = None
+        # A process that started before the sampler may carry a kernel peak from an earlier
+        # case, so its peak counts only if it rose above the one read here.
+        self._ledger_since = mach_now()
+        self._ledger_before = {key: lifetime for key, (_, lifetime) in ledger_footprints(self._tree).items()}
+        # Per process: the reads it was alive at, its latest kernel peak and its largest sampled value.
+        self._ledger_reads = 0
+        self._ledger_seen: dict[tuple[int, int], list[int]] = {}
+        self._ledger_lifetime: dict[tuple[int, int], int] = {}
+        self._ledger_sampled: dict[tuple[int, int], int] = {}
         self._mlx = {"active_bytes": None, "cache_bytes": None, "peak_bytes": None}
         self._resident = None
         memory = studio_memory(studio_state(base)) if base else None
@@ -493,12 +578,9 @@ class MemorySampler(threading.Thread):
                 self._tree = tree
                 rss = rss_gib(tree)
                 self._rss_peak = rss if self._rss_peak is None else max(self._rss_peak, rss)
+                self._read_ledger(tree)
                 if self.samples and self.samples % 5 == 0:
-                    footprint = footprint_gib(tree)
-                    if footprint is not None:
-                        self._footprint_peak = (
-                            footprint if self._footprint_peak is None else max(self._footprint_peak, footprint)
-                        )
+                    self._read_footprint(tree)
         if self._base:
             memory = studio_memory(studio_state(self._base))
             if memory is not None:
@@ -511,6 +593,53 @@ class MemorySampler(threading.Thread):
                 resident = memory.get("resident")
                 if isinstance(resident, list):
                     self._resident = resident
+
+    def _read_ledger(self, tree: list[int]) -> None:
+        readings = ledger_footprints(tree)
+        if not readings:
+            return
+        self._ledger_reads += 1
+        now = sum(current for current, _ in readings.values()) / 1024**3
+        self._ledger_peak = now if self._ledger_peak is None else max(self._ledger_peak, now)
+        for key, (current, lifetime) in readings.items():
+            seen = self._ledger_seen.setdefault(key, [self._ledger_reads, self._ledger_reads])
+            seen[1] = self._ledger_reads
+            self._ledger_lifetime[key] = lifetime
+            self._ledger_sampled[key] = max(self._ledger_sampled.get(key, 0), current)
+
+    def _read_footprint(self, tree: list[int]) -> None:
+        reading = footprint_reading(tree)
+        if reading is None:
+            return
+        self._footprint_peak = _larger(self._footprint_peak, reading["sum"])
+        if reading["dedup"] is not None:
+            self._footprint_dedup_peak = _larger(self._footprint_dedup_peak, reading["dedup"])
+        self._footprint_swapped_max = _larger(self._footprint_swapped_max, reading["swapped"])
+
+    def _own_peak(self, key: tuple[int, int]) -> int:
+        """A process's peak during the case. One that started during the case, or whose kernel peak
+        rose above the one read at the start, counts its kernel peak. Any other counts its largest
+        sample, so a spike between two samples in a process that peaked higher before is lost."""
+        lifetime = self._ledger_lifetime[key]
+        started = self._ledger_since is not None and key[1] >= self._ledger_since
+        before = self._ledger_before.get(key)
+        rose = started or (before is not None and lifetime > before)
+        return lifetime if rose else self._ledger_sampled[key]
+
+    def _lifetime_peak_gib(self) -> float | None:
+        """The largest sum of own peaks over processes seen alive at the same read. Processes that
+        ran one after another are not added. Processes alive together need not peak together, so
+        this bounds the tree's peak from above, and the sampled sum bounds it from below. Three
+        cases are lost: a rise in the last sample period of a process's life, a process that lived
+        less than one sample period, and two processes alive together only between two reads."""
+        if not self._ledger_seen:
+            return None
+        peaks = {key: self._own_peak(key) for key in self._ledger_seen}
+        best = 0
+        for first, _ in self._ledger_seen.values():
+            alive = (key for key, (start, end) in self._ledger_seen.items() if start <= first <= end)
+            best = max(best, sum(peaks[key] for key in alive))
+        return best / 1024**3
 
     def run(self) -> None:
         while not self._stopped.wait(self._interval):
@@ -566,8 +695,16 @@ class MemorySampler(threading.Thread):
                     "rss_end_gib": round(rss_gib(self._tree), 3) if self._tree else None,
                 }
             )
-        if self._footprint_peak is not None:
-            result["footprint_peak_gib"] = round(self._footprint_peak, 3)
+        lifetime = self._lifetime_peak_gib()
+        for name, value in (
+            ("footprint_peak_gib", self._footprint_peak),
+            ("footprint_dedup_peak_gib", self._footprint_dedup_peak),
+            ("footprint_swapped_max_gib", self._footprint_swapped_max),
+            ("footprint_ledger_peak_gib", self._ledger_peak),
+            ("footprint_lifetime_peak_gib", lifetime),
+        ):
+            if value is not None:
+                result[name] = round(value, 3)
         if any(value is not None for value in self._mlx.values()):
             peak = self._mlx["peak_bytes"]
             rose = peak is not None and self._mlx_peak_start is not None and peak > self._mlx_peak_start

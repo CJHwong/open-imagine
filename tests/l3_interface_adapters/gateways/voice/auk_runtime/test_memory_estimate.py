@@ -124,8 +124,9 @@ def test_a_mac_chunk_with_a_long_reference_is_no_longer_charged_the_reference_on
     assert estimate == 37.6
 
 
-# The 24-second calls swapped or compressed memory at both metrics, so these 2026-12-03 footprint
-# peaks read low. The bound covers them before the margin and stays at the 2026-12-03 estimate.
+# The 24-second calls swapped or compressed memory. The footprint still charges those pages, so
+# these 2026-12-03 peaks are not low from swap. The bound covers them before the margin and stays at
+# the 2026-12-03 estimate.
 # The Mac now splits a text at 15 seconds, so only a requested length reaches these calls.
 @pytest.mark.parametrize(
     ("call_seconds", "reference_seconds", "measured", "before"),
@@ -136,7 +137,7 @@ def test_a_mac_chunk_with_a_long_reference_is_no_longer_charged_the_reference_on
         (23.3, 104.5, 47, 51.0),
     ),
 )
-def test_a_long_call_keeps_its_bound_above_the_rows_that_read_low(call_seconds, reference_seconds, measured, before):
+def test_a_long_call_keeps_its_bound_above_the_rows_that_swapped(call_seconds, reference_seconds, measured, before):
     estimate = estimate_peak_gib(
         {"mode": "clone", "text": SHORT, "seconds": call_seconds, "reference": reference(reference_seconds)}
     )

@@ -20,12 +20,45 @@ Mac with a discrete GPU.
 
 - The CPU and the GPU share one pool. A model load, an activation and the operating system all
   allocate from it.
-- MLX maps weight files. RSS counts mapped pages, and macOS can reclaim clean file pages. A
-  resident reading is therefore not a promise of reclaimable memory.
+- `mx.load` copies a safetensors file into MLX memory: in MLX 0.32.2 a process read a 1.675 GiB
+  footprint after it loaded a 1.59 GiB file. A file mapped read-only is different: its clean pages count in RSS and
+  macOS can reclaim them. A resident reading is therefore not a promise of reclaimable memory.
 - MLX evaluates lazily. The peak arrives during evaluation, not at load. Sample the process tree
   for the whole request.
 - Swap lets a request finish on a machine with no free pages. A finished request does not prove
   that it fit. The 2026-12-05 YuE2 run finished with 6.8 GiB in swap.
+
+## What a Mac footprint counts
+
+The footprint is the kernel's per-process ledger, the figure `top` and Activity Monitor show.
+It is an accounting figure, not the pages in RAM, and not a promise of headroom.
+Checked on macOS 27.2.1, M5 Pro, on 2026-12-07, with small probes that made no memory pressure.
+Each row reads the ledger, the `footprint -j` field and `ps` RSS, in GiB:
+
+| Memory | Ledger | `footprint` field | RSS |
+|---|---|---|---|
+| 2 GiB written by Python | 2.012 | 2.012 | 2.019 |
+| 2 GiB MLX array, evaluated | 2.074 | 2.074 | 0.033 |
+| 1.59 GiB file through `mx.load` | 1.675 | 1.675 | 1.633 |
+| 1.59 GiB file mapped read-only, every page read | 0.011 | 0.011 | 1.613 |
+| A process with compressed pages (Finder) | 0.086 | 0.086 | 0.038 |
+
+- Compressed and swapped dirty pages stay in the footprint at their original size. `man footprint`
+  says so, and Finder above held 0.059 GiB of them. So swap never makes a footprint read low, and
+  system swap from `sysctl vm.swapusage` is never added to a process figure.
+- A clean file mapping is not charged. Its pages sit in the file cache, and macOS can reclaim them.
+- RSS misses MLX buffers that are wired for the GPU. Do not read RSS as the memory of an MLX
+  process.
+- A sum over processes counts shared memory once per process. A 1 GiB shared region read 2.015
+  summed and 1.015 in `footprint`'s own total. The runner records both.
+- The `footprint` field agreed with the ledger on every probe, but not on every process: a
+  virtual-machine helper read 0.21 against 19.58. The ledger is the figure to trust.
+- A sample can miss a peak shorter than its interval. The ledger also keeps a lifetime peak per
+  process, which no spike escapes. A per-call child takes its peak with it when it exits, so read
+  the peak while it runs. A process that peaked higher in an earlier case hides a new spike, so
+  measure from a fresh studio.
+
+The [measurement runner](../../scripts/measure/README.md) records all of these.
 
 ## Headroom on macOS
 

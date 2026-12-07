@@ -96,8 +96,10 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 #   1280x704x361          40.48      37.21      41.96    1280x704x193          22.00      38.24      49.57
 #
 # Both lines hold, so the line runs to 1280x704x361 and the track's to 1280x704x193. A larger
-# clip has no figure. 1920x1088x241 also ran (46.35 GiB, line 52.43), but its run swapped 9 GB,
-# so its footprint may read low and it does not set the top. Keyframes were measured only
+# clip has no figure. 1920x1088x241 also ran (46.35 GiB, line 52.43). The footprint charges
+# compressed and swapped pages at their full size, so swap does not make that figure low. But the
+# run swapped 9 GB, compressed 35 GiB and left 6.3 GiB available, so it finished under pressure;
+# it does not set the top until that is shown to be an acceptable load. Keyframes were measured only
 # without a variant, so keyframes with the pass off, Fast or a LoRA keep no figure.
 NO_ENHANCE_BASE_GIB = 22.1
 NO_ENHANCE_GIB_PER_KTOKEN = 0.46

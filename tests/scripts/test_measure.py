@@ -6,6 +6,7 @@ to say when two figures came from different campaigns.
 """
 
 import base64
+import ctypes
 import importlib.util
 import json
 import sys
@@ -1239,3 +1240,228 @@ def test_a_malformed_studio_block_leaves_the_live_configuration_empty(state):
 def test_a_state_answer_that_is_not_an_object_has_no_memory_block():
     assert run_matrix.studio_memory([]) is None
     assert run_matrix.studio_memory(None) is None
+
+
+GIB = 1024**3
+
+
+def _footprint_document(monkeypatch, document):
+    def footprint(command, timeout):
+        Path(command[2]).write_text(json.dumps(document))
+        return ""
+
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(run_matrix, "_command", footprint)
+
+
+def test_a_footprint_reading_keeps_the_sum_the_deduplicated_total_and_the_swapped_part(monkeypatch):
+    """Two processes that share 1 GiB: the per-process sum counts it twice, the tool's own total
+    once. The tool lists a shared object apart from both processes, with its own swapped bytes."""
+    _footprint_document(
+        monkeypatch,
+        {
+            "processes": [
+                {"pid": 1, "footprint": 2 * GIB, "categories": {"a": {"swapped": GIB // 2}, "b": {"swapped": 0}}},
+                {"pid": 2, "footprint": GIB, "categories": {"a": {"swapped": GIB // 4}}},
+            ],
+            "shared": [{"pids": [1, 2], "categories": {"Untagged": {"swapped": GIB // 4}}}],
+            "total footprint": 2 * GIB,
+        },
+    )
+
+    assert run_matrix.footprint_reading([1, 2]) == {"sum": 3.0, "dedup": 2.0, "swapped": 1.0}
+
+
+def test_a_footprint_reading_without_a_total_has_no_deduplicated_figure(monkeypatch):
+    _footprint_document(monkeypatch, {"processes": [{"pid": 1, "footprint": GIB, "categories": {}}]})
+
+    assert run_matrix.footprint_reading([1]) == {"sum": 1.0, "dedup": None, "swapped": 0.0}
+
+
+@pytest.mark.parametrize(
+    "document",
+    (
+        [1],
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": [1]}]},
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": {"a": 1}}]},
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": {"a": {"swapped": "x"}}}]},
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": {}}], "total footprint": "x"},
+    ),
+)
+def test_a_footprint_document_of_another_shape_reads_as_nothing(monkeypatch, document):
+    """The sampler runs outside a case's error handling, so a changed schema must not end the campaign."""
+    _footprint_document(monkeypatch, document)
+
+    assert run_matrix.footprint_reading([1]) is None
+
+
+def test_a_footprint_reading_is_none_off_macos_or_without_a_document(monkeypatch):
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Linux")
+    assert run_matrix.footprint_reading([1]) is None
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(run_matrix, "_command", lambda command, timeout: "")
+    assert run_matrix.footprint_reading([1]) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint ledger is macOS only")
+def test_the_ledger_reads_the_footprint_and_its_peak_not_the_resident_size(tmp_path):
+    """The real call. A clean read-only mapping raises the resident size, not the footprint. A
+    freed block lowers the footprint, and the lifetime peak keeps it, even after a reset of the
+    interval peak, which any process may make and something on a Mac already does."""
+    import mmap
+
+    pid = run_matrix.os.getpid()
+
+    def reading():
+        ((key, (current, lifetime)),) = run_matrix.ledger_footprints([pid]).items()
+        assert key[0] == pid and key[1] <= run_matrix.mach_now()
+        assert lifetime != key[1]
+        return current, lifetime
+
+    file = tmp_path / "clean.bin"
+    file.write_bytes(b"\1" * (256 * 1024 * 1024))
+    before, _ = reading()
+    with open(file, "rb") as handle, mmap.mmap(handle.fileno(), 0, prot=mmap.PROT_READ) as view:
+        total = sum(view[offset] for offset in range(0, len(view), 16384))
+        mapped, _ = reading()
+    assert total == 16384
+    assert mapped - before < 64 * 1024 * 1024
+
+    unheld, _ = reading()
+    # A fresh mapping, not a bytearray: malloc may hand back pages it already dirtied.
+    block = mmap.mmap(-1, 256 * 1024 * 1024)
+    for offset in range(0, len(block), 16384):
+        block[offset] = 1
+    held, held_peak = reading()
+    block.close()
+    freed, freed_peak = reading()
+
+    ctypes.CDLL("/usr/lib/libSystem.B.dylib").proc_reset_footprint_interval(pid)
+    _, reset_peak = reading()
+
+    assert held - unheld > 200 * 1024 * 1024
+    assert held - freed > 200 * 1024 * 1024
+    assert held_peak >= held
+    assert freed_peak == held_peak == reset_peak
+    assert run_matrix.ledger_footprints([2**22 + 12345]) == {}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint ledger is macOS only")
+def test_the_ledger_keys_a_process_by_its_start_on_the_same_clock_as_mach_now():
+    """A child started after the stamp carries a start after it; this process started before."""
+    import subprocess
+
+    stamp = run_matrix.mach_now()
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    try:
+        readings = run_matrix.ledger_footprints([run_matrix.os.getpid(), child.pid])
+    finally:
+        child.kill()
+        child.wait()
+    starts = {pid: start for pid, start in readings}
+
+    assert 0 < starts[run_matrix.os.getpid()] < stamp <= starts[child.pid] <= run_matrix.mach_now()
+
+
+def test_the_ledger_is_empty_off_macos_or_without_the_system_library(monkeypatch):
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Linux")
+    assert run_matrix.ledger_footprints([1]) == {}
+    assert run_matrix.mach_now() is None
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(ctypes, "CDLL", Mock(side_effect=OSError("gone")))
+    assert run_matrix.ledger_footprints([1]) == {}
+    assert run_matrix.mach_now() is None
+
+
+def _ledger_sampler(monkeypatch, before, ledgers, since=100):
+    """A sampler over a root pid 10 whose reads walk `ledgers`, then repeat the last one."""
+    reads = list(ledgers)
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: 10)
+    monkeypatch.setattr(run_matrix, "rss_gib", lambda pids: 0.1)
+    monkeypatch.setattr(run_matrix, "process_tree", lambda root: [10])
+    monkeypatch.setattr(run_matrix, "mach_now", lambda: since)
+    monkeypatch.setattr(run_matrix, "footprint_reading", lambda pids: {"sum": 37.0, "dedup": 36.5, "swapped": 1.5})
+    first = iter([before])
+    monkeypatch.setattr(
+        run_matrix,
+        "ledger_footprints",
+        lambda pids: next(first, None) or (reads.pop(0) if len(reads) > 1 else reads[0]),
+    )
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    deadline = time.monotonic() + 10
+    while (len(reads) > 1 or sampler.samples < 6) and time.monotonic() < deadline:
+        time.sleep(0.001)
+    return sampler.finish()
+
+
+ROOT = (10, 1)
+
+
+def test_the_sampler_keeps_a_child_peak_after_the_child_exits_and_drops_an_old_root_peak(monkeypatch):
+    """The root's kernel peak of 21 came from an earlier case, so its sampled 2 counts. The child
+    started during the case and spiked to 40 between samples before it exited; 40 counts."""
+    child = (11, 150)
+    result = _ledger_sampler(
+        monkeypatch,
+        {ROOT: (1 * GIB, 21 * GIB)},
+        [
+            {ROOT: (1 * GIB, 21 * GIB)},
+            {ROOT: (2 * GIB, 21 * GIB), child: (30 * GIB, 30 * GIB)},
+            {ROOT: (2 * GIB, 21 * GIB), child: (35 * GIB, 40 * GIB)},
+            {ROOT: (1 * GIB, 21 * GIB)},
+        ],
+    )
+
+    assert result["footprint_ledger_peak_gib"] == 37.0
+    assert result["footprint_lifetime_peak_gib"] == 42.0
+    assert result["footprint_peak_gib"] == 37.0
+    assert result["footprint_dedup_peak_gib"] == 36.5
+    assert result["footprint_swapped_max_gib"] == 1.5
+
+
+def test_the_sampler_counts_the_kernel_peak_of_an_old_process_that_rose(monkeypatch):
+    """The root peaked at 21 before the case and at 25 between two samples of this one."""
+    result = _ledger_sampler(
+        monkeypatch, {ROOT: (1 * GIB, 21 * GIB)}, [{ROOT: (3 * GIB, 21 * GIB)}, {ROOT: (2 * GIB, 25 * GIB)}]
+    )
+
+    assert result["footprint_lifetime_peak_gib"] == 25.0
+
+
+def test_the_sampler_does_not_add_children_that_ran_one_after_another(monkeypatch):
+    """Two stage children in turn, the second on the first one's reused pid: the tree held the
+    root and one child at a time, so the peak is 1 + 30, not 1 + 30 + 20."""
+    result = _ledger_sampler(
+        monkeypatch,
+        {ROOT: (1 * GIB, 1 * GIB)},
+        [
+            {ROOT: (1 * GIB, 1 * GIB), (11, 150): (30 * GIB, 30 * GIB)},
+            {ROOT: (1 * GIB, 1 * GIB), (11, 150): (10 * GIB, 30 * GIB)},
+            {ROOT: (1 * GIB, 1 * GIB), (11, 160): (20 * GIB, 20 * GIB)},
+            {ROOT: (1 * GIB, 1 * GIB)},
+        ],
+    )
+
+    assert result["footprint_lifetime_peak_gib"] == 31.0
+
+
+def test_the_sampler_writes_no_ledger_field_when_the_ledger_cannot_be_read(monkeypatch):
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: 10)
+    monkeypatch.setattr(run_matrix, "rss_gib", lambda pids: 0.1)
+    monkeypatch.setattr(run_matrix, "process_tree", lambda root: [10])
+    monkeypatch.setattr(run_matrix, "ledger_footprints", lambda pids: {})
+    monkeypatch.setattr(run_matrix, "footprint_reading", lambda pids: None)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.05)
+    result = sampler.finish()
+
+    assert not any(name.startswith("footprint_") for name in result)
