@@ -504,6 +504,25 @@ def test_what_the_engine_prints_goes_to_stderr_not_into_the_replies(engines, mon
     assert len(answers) == 1 and "Loading weights 100%" in said
 
 
+@pytest.mark.parametrize("variant", ["flash", "base"])
+def test_the_child_frees_the_allocator_pool_after_each_answer_and_each_failure(engines, monkeypatch, variant):
+    child = load_child()
+    after_load = []
+    original = child.load_engine
+
+    def load(release):
+        engine = original(release)
+        after_load.append(engines.settings.emptied)
+        return engine
+
+    monkeypatch.setattr(child, "load_engine", load)
+
+    answers, _ = drive(monkeypatch, child, variant, [job(), "", "not json", job()])
+
+    assert ["error" in answer for answer in answers] == [False, True, False]
+    assert engines.settings.emptied - after_load[0] == 3
+
+
 def test_the_cublas_wheel_loads_its_libraries_globally_lt_first(monkeypatch, tmp_path):
     """The torch that loads after them finds both sonames taken and uses these copies."""
     package = tmp_path / "nvidia" / "cublas"
