@@ -212,6 +212,7 @@ On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last fra
 Audio uses `audio: {"name":"voice.wav","data":"<base64>"}`.
 An effect edit uses `kind: "video"`, `mode: "edit"`, `adapter`, `adapter_strength`, and `clip`.
 The clip uses `{"name":"source.mp4","data":"<base64>"}`.
+A request without `mode` that sends `adapter` or `clip` answers `400`: send `"mode": "edit"` with them.
 Read available adapter IDs and geometry from the selected video capabilities.
 
 Browser tools prepare media inputs: region masks, trimmed clips, and captured frames.

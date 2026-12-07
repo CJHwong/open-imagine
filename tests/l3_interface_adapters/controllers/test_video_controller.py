@@ -589,6 +589,41 @@ def test_a_run_that_names_no_mode_draws_a_clip():
     assert video_job(payload(mode="generate"), editing_capabilities()).edit is None
 
 
+@pytest.mark.parametrize("mode", [None, ""])
+@pytest.mark.parametrize(
+    "edit_fields",
+    [
+        {"adapter": "relight", "clip": clip_payload()},
+        {"adapter": "relight"},
+        {"clip": clip_payload()},
+    ],
+)
+def test_an_edit_field_with_no_mode_is_refused_rather_than_dropped(mode, edit_fields):
+    """A Generate would drop the adapter and the clip, so the request names its mode."""
+    fields = {**edit_fields, **({} if mode is None else {"mode": mode})}
+
+    with pytest.raises(InvalidJob, match='"mode": "edit"'):
+        video_job(payload(**fields), editing_capabilities())
+    with pytest.raises(InvalidJob, match='"mode": "edit"'):
+        plan_request(plan_payload(**fields), "video-fake", editing_capabilities())
+
+
+def test_an_empty_adapter_or_clip_with_no_mode_still_draws_a_clip():
+    for blank in ({"adapter": ""}, {"adapter": None}, {"clip": None}):
+        assert video_job(payload(**blank), editing_capabilities()).edit is None
+        assert plan_request(plan_payload(**blank), "video-fake", editing_capabilities()).adapter == ""
+
+
+def test_keyframes_with_no_mode_stay_a_generate():
+    job = video_job(
+        payload(references=[{"name": "a.png", "image": png_data(), "frame_index": 0, "strength": 0.75}]),
+        editing_capabilities(),
+    )
+
+    assert job.edit is None
+    assert len(job.references) == 1
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [

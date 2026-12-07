@@ -53,7 +53,7 @@ from studio.l3_interface_adapters.api.prompt_builder import prepare_prompt
 from studio.l3_interface_adapters.api.request_mapper import image_form, next_form, rewrite_form
 from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
 from studio.l3_interface_adapters.controllers.form_controller import FormController
-from studio.l3_interface_adapters.controllers.video_controller import VideoController
+from studio.l3_interface_adapters.controllers.video_controller import VideoController, video_mode
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
 from studio.l3_interface_adapters.presenters.json_presenter import (
     image_document,
@@ -263,6 +263,11 @@ class JsonApi:
         if "items" in payload:
             batch_items = self._batches.execute({**payload, "backend": backend})
             batch_metadata["batch_total"] = len(batch_items)
+        if kind == "video":
+            # The mode is settled here, so a request that leaves it out but sends an edit's
+            # adapter or clip is refused now, not dropped by a Generate later.
+            for request in batch_items or [payload]:
+                video_mode(request)
         if self._resource_admission is not None and kind != "rewrite":
             if not queued and self._operations.busy():
                 raise BackendBusy("The studio is busy. Read its state or cancel the active operation.")
@@ -920,7 +925,7 @@ class JsonApi:
     def video_plan(self, payload: Mapping[str, object]) -> dict[str, Any]:
         """What the run of this body would do, on the video model it names or the active one.
         Like an image plan, it switches nothing and records no operation."""
-        mode = str(payload.get("mode") or "generate")
+        mode = video_mode(payload)
         return self._plan_document(self._video_backend().plan(self._plan_payload(payload, mode, "video")))
 
     def voice_plan(self, payload: Mapping[str, object]) -> dict[str, Any]:

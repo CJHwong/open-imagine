@@ -408,6 +408,9 @@ def test_operations_record_synchronous_runs_without_reference_bytes():
         ({"kind": "bad"}, "kind"),
         ({"kind": "image", "workspace": "bad"}, "workspace"),
         ({"kind": "video", "mode": "bad"}, "mode"),
+        ({"kind": "video", "adapter": "relight", "clip": {"name": "in.mp4", "data": "AAAA"}}, '"mode": "edit"'),
+        ({"kind": "video", "mode": "", "adapter": "relight"}, '"mode": "edit"'),
+        ({"kind": "video", "items": [{"prompt": "a", "clip": {"name": "in.mp4", "data": "AAAA"}}]}, '"mode": "edit"'),
     ],
 )
 def test_operations_refuse_invalid_envelopes(payload, message):
@@ -1291,6 +1294,14 @@ def test_a_video_plan_is_the_video_controller_s_plan_as_a_document():
     assert document["effective_options"] == {"width": 960, "loras": [{"id": "motion", "strength": 0.5}]}
     assert document["estimate"]["excludes"] == ["queue wait"]
     assert document["estimate"]["total_seconds"] == 280.0
+
+
+def test_a_video_plan_with_an_adapter_and_no_mode_is_refused():
+    video = PlanningVideo(None)
+
+    with pytest.raises(InvalidJob, match='"mode": "edit"'):
+        api_for(FakeController(), video=video).video_plan({"adapter": "relight"})
+    assert video.payloads == []
 
 
 def test_voice_and_music_plans_answer_the_run_s_settings_and_time_without_a_run():

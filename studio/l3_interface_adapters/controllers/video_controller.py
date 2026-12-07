@@ -84,7 +84,7 @@ class VideoController:
 
 
 def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
-    mode = capabilities.mode(_mode_id(payload.get("mode")))
+    mode = capabilities.mode(video_mode(payload))
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     prompt = _prompt(payload.get("prompt"))
     if adapter is not None and adapter.width and adapter.height:
@@ -137,7 +137,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     No prompt is needed, and no media: `reference_count` can stand in for the keyframes,
     `picture_count` for the pictures and `has_audio` for the track, and an edit needs no clip. A seed is checked when it is sent.
     """
-    mode = capabilities.mode(_mode_id(payload.get("mode")))
+    mode = capabilities.mode(video_mode(payload))
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     if adapter is not None and adapter.width and adapter.height:
         width, height = _adapter_dimensions(payload, adapter)
@@ -298,10 +298,16 @@ def _include_audio(value, mode: VideoMode, audio, capabilities: VideoCapabilitie
     return value
 
 
-def _mode_id(value) -> str:
+def video_mode(payload: Mapping) -> str:
     """The mode the page asked for. A page that sends none is a page before the mode switch,
-    and it wants the run that draws a clip."""
+    and it wants the run that draws a clip.
+
+    A request with no mode that carries an adapter or a clip is refused: a Generate would
+    drop both, and the studio does not guess that the caller meant an edit."""
+    value = payload.get("mode")
     if value is None or value == "":
+        if payload.get("adapter") or payload.get("clip"):
+            raise InvalidJob('An adapter or a clip belongs to an edit. Send "mode": "edit" with them.')
         return "generate"
     if not isinstance(value, str):
         raise InvalidJob("mode must be a string")
