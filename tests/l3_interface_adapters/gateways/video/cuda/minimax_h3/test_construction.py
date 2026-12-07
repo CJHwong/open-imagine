@@ -107,3 +107,11 @@ def test_another_model_or_revision_gets_no_budget_and_no_credit():
         assert provider.resident_credit_gib_for_config(revision) is None
         assert provider.resident_gib_for_config(Config({})) == provider.resident_gib
         assert provider.resident_credit_gib_for_config(Config({})) == provider.resident_credit_gib
+
+
+@pytest.mark.parametrize("provider", [PROVIDER, FLASH_PROVIDER])
+@pytest.mark.parametrize("section", [{"model": "someone/H3-finetune"}, {"revision": "0123abc"}])
+def test_an_unmeasured_model_or_revision_has_no_memory_figure(provider, section):
+    payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
+    assert provider.estimator(Config({}))(payload) is not None
+    assert provider.estimator(Config(section))(payload) is None
