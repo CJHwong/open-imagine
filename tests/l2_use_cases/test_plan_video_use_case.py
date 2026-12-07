@@ -118,3 +118,47 @@ def test_a_plan_with_unpriced_media_gives_no_seconds_and_names_them():
     )
     assert plan.estimate.stages == ()
     assert plan.estimate.excludes == (*priced.estimate.excludes, "Reference clips", "Source clip")
+
+
+def drive_catalog(**estimate):
+    from studio.l1_entities.reference import AUDIO, PICTURE, ReferenceKind
+
+    mode = VideoMode(
+        "generate",
+        "Generate",
+        references=(
+            ReferenceKind(PICTURE, 0, 9),
+            ReferenceKind(AUDIO, 0, 1, role="reference", requires=(PICTURE,)),
+            ReferenceKind(AUDIO, 0, 1, role="drive"),
+        ),
+    )
+    model = replace(MODEL, guided_factor=4.0, **estimate)
+    capabilities = replace(fake_video_capabilities(), modes=(mode,), estimate=model)
+    backends = {"video-fake": FakeVideoBackendGateway(capabilities=capabilities)}
+    return InMemoryVideoBackendCatalogGateway(backends, "video-fake", ("video-fake",))
+
+
+def test_a_drive_that_adds_no_time_is_priced_as_the_clip_without_a_track():
+    plans = PlanVideoUseCase(drive_catalog(drive_adds_no_time=True))
+    silent = plans.execute(request())
+
+    driven = plans.execute(request(audio=True, audio_role="drive"))
+
+    assert driven.estimate.total_seconds == silent.estimate.total_seconds
+    assert "Track role" not in driven.estimate.excludes
+    referenced = plans.execute(request(audio=True, audio_role="reference")).estimate.total_seconds
+    assert referenced is not None and silent.estimate.total_seconds is not None
+    assert referenced > silent.estimate.total_seconds
+
+
+def test_an_undeclared_drive_on_a_reference_first_model_is_unpriced():
+    plan = PlanVideoUseCase(drive_catalog()).execute(request(audio=True, audio_role="drive"))
+
+    assert (plan.estimate.total_seconds, plan.estimate.excludes[-1]) == (None, "Track role")
+
+
+def test_a_reference_track_on_a_drive_first_model_is_unpriced():
+    plan = PlanVideoUseCase(catalog_with()).execute(request(audio=True, audio_role="reference"))
+
+    assert (plan.estimate.total_seconds, plan.estimate.excludes[-1]) == (None, "Track role")
+    assert PlanVideoUseCase(catalog_with()).execute(request(audio=True, audio_role="drive")).estimate.total_seconds

@@ -673,7 +673,7 @@ A plan does not load the model to find out. It reads the list that the state rou
 
 A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
-For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio".
+For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track.
 An edit plan needs no clip.
 
 An image figure is the figure that the page shows under the run button for a fresh tab.

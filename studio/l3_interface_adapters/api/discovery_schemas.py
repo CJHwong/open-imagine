@@ -163,6 +163,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "number",
                     "description": "The seconds per second of clip that the audio mux and encode take.",
                 },
+                "drive_adds_no_time": {
+                    "type": "boolean",
+                    "description": "True when a drive track costs what the clip without a track costs.",
+                },
                 "fixed_parts": {
                     **stages,
                     "description": "The named pieces of fixed_seconds less enhance_seconds, in seconds that add up to it.",

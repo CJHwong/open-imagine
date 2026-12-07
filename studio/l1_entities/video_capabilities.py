@@ -211,6 +211,9 @@ class VideoEstimate:
     fast_forwards: int = 0
     mux_seconds: float = 0.0
     fixed_parts: tuple[Stage, ...] = ()
+    drive_adds_no_time: bool = False
+    """A drive track costs what the clip without a track costs, on a model whose fit prices
+    a reference track. A plan with a drive then reads the fit without `guided_factor`."""
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.fixed_seconds - self.enhance_seconds, "The fixed cost")

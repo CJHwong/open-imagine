@@ -12,7 +12,7 @@ from PIL import Image, UnidentifiedImageError
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
 from studio.l1_entities.reference import AUDIO, CLIP, DRIVE, IMAGE, KEYFRAME, PICTURE, REFERENCE, SOURCE, VIDEO
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode
-from studio.l1_entities.video_estimate import AUDIO_REFERENCES, REFERENCE_CLIPS, SOURCE_CLIP, TRACK_ROLE
+from studio.l1_entities.video_estimate import AUDIO_REFERENCES, REFERENCE_CLIPS, SOURCE_CLIP
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
 from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoResponse, PlanVideoUseCase
@@ -236,7 +236,8 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         )
     pictures = _picture_count(payload, mode)
     audio = _has_audio(payload, mode, capabilities)
-    counts = _media_counts(payload, mode, MediaCounts(references, pictures), audio)
+    role = _plan_role(payload, mode)
+    counts = _media_counts(payload, mode, MediaCounts(references, pictures), audio and role == REFERENCE)
     _check_mix(mode, references, pictures, counts.reference_track, counts.clips)
     loras = capabilities.parse_loras(payload.get("loras"))
     if loras and audio and not capabilities.loras_with_audio:
@@ -257,7 +258,8 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         loras=loras,
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
-        unpriced=_unpriced(payload, mode, counts),
+        unpriced=_unpriced(mode, counts),
+        audio_role=role if audio else "",
     )
 
 
@@ -267,7 +269,7 @@ def _names_result(source) -> bool:
     return isinstance(source, Mapping) and "result_id" in source
 
 
-def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, has_track: bool) -> MediaCounts:
+def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, reference_track: bool) -> MediaCounts:
     """The references of a plan, checked as a run checks them but counted without their
     bytes. A track the plan stands in for with `has_audio` keeps the role it always had."""
     _, _, listed = _split_references(payload.get("references", []), mode)
@@ -275,15 +277,20 @@ def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, has_tr
         counts,
         clips=sum(entry.get("kind") == VIDEO for entry in listed),
         sounds=sum(entry.get("kind") == AUDIO for entry in listed),
-        reference_track=has_track and _plan_role(payload, mode) == REFERENCE,
+        reference_track=reference_track,
     )
     check_counts(mode, counts)
     return counts
 
 
 def _plan_role(payload: Mapping, mode: VideoMode) -> str:
-    """The role of the plan's track, checked with its start as a run checks them."""
+    """The role of the plan's track, checked with its start as a run checks them.
+    `audio_role` stands in for the track's role beside `has_audio`."""
     audio = payload.get("audio")
+    if "audio_role" in payload:
+        if payload.get("has_audio") is not True:
+            raise InvalidJob("audio_role stands in with has_audio: true. Send the role inside audio otherwise.")
+        return track_role({"role": payload["audio_role"]}, mode)
     if not (isinstance(audio, Mapping) and mode.accepts_audio):
         return REFERENCE if mode.reference_audio else DRIVE
     role = track_role(audio, mode)
@@ -291,9 +298,9 @@ def _plan_role(payload: Mapping, mode: VideoMode) -> str:
     return role
 
 
-def _unpriced(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
-    """The media of the run that no time figure holds. A track in the role it always had is
-    priced as it always was, and so is a track that starts part way in."""
+def _unpriced(mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
+    """The media of the run that no time figure holds. The plan prices the track's role, so
+    the role is not named here."""
     unpriced = []
     if counts.clips:
         unpriced.append(REFERENCE_CLIPS)
@@ -301,8 +308,6 @@ def _unpriced(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[s
         unpriced.append(AUDIO_REFERENCES)
     if mode.kind(SOURCE) is not None:
         unpriced.append(SOURCE_CLIP)
-    if _plan_role(payload, mode) != (REFERENCE if mode.reference_audio else DRIVE):
-        unpriced.append(TRACK_ROLE)
     return tuple(unpriced)
 
 
