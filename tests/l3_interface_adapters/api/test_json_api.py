@@ -2552,3 +2552,138 @@ def test_a_video_run_with_has_audio_is_refused_before_its_memory_is_charged(body
     with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
         api.reserve(body)
     assert charged == []
+
+
+class FakeVideoWithMedia(FakeVideo):
+    """A video controller on a runtime that declares extend and video-to-audio, and plans
+    with the real request check."""
+
+    def __init__(self, reviewed=False):
+        super().__init__()
+        self.reviewed = reviewed
+        self.plans = []
+
+    def capabilities(self, backend_id=""):
+        from studio.l1_entities.reference import SOURCE, ReferenceKind
+        from studio.l1_entities.video_capabilities import VideoMode
+        from tests.support.fakes import fake_video_capabilities
+
+        if backend_id == "absent":
+            from studio.l1_entities.errors import UnknownBackend
+
+            raise UnknownBackend(backend_id)
+        modes = (
+            VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),
+            VideoMode("extend", "Extend", references=(ReferenceKind(SOURCE, 1, 1),)),
+            VideoMode("video_to_audio", "Video to audio", references=(ReferenceKind(SOURCE, 1, 1),)),
+        )
+        return replace(fake_video_capabilities(), modes=modes, private_media_reviewed=self.reviewed)
+
+    def plan(self, payload):
+        from studio.l3_interface_adapters.controllers.video_controller import plan_request
+
+        self.plans.append(plan_request(payload, "video-fake", self.capabilities()))
+
+
+SOURCE_CLIP = {"name": "take.mp4", "data": "c291cmNlIGJ5dGVz"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP},
+        {"kind": "video", "references": [{"kind": "video", "name": "walk.mp4", "data": "AAAA"}]},
+        {"kind": "video", "references": [{"kind": "audio", "name": "rain.wav", "data": "AAAA"}]},
+        {"kind": "video", "items": [{"prompt": "a", "mode": "extend", "source": SOURCE_CLIP}]},
+    ],
+)
+def test_a_private_run_with_new_media_waits_for_the_runtime_review(payload):
+    with pytest.raises(InvalidJob, match="does not take reference clips, audio references or source clips"):
+        api_for(FakeController(), FakeVideoWithMedia()).reserve({**payload, "backend": "video-fake"}, owner=OWNER)
+
+    reviewed = api_for(FakeController(), FakeVideoWithMedia(reviewed=True))
+    assert reviewed.reserve({**payload, "backend": "video-fake"}, owner=OWNER)["status"] == "running"
+
+
+def test_the_private_media_gate_leaves_other_runs_alone():
+    api = api_for(FakeController(), FakeVideoWithMedia())
+
+    assert api.reserve({"kind": "video", "prompt": "a"}, owner=OWNER)["status"] == "running"
+
+
+def test_the_private_media_gate_lets_the_run_report_a_missing_model():
+    payload = {"kind": "video", "backend": "absent", "mode": "video_to_audio", "source": SOURCE_CLIP}
+
+    assert api_for(FakeController(), FakeVideoWithMedia()).reserve(payload, owner=OWNER)["status"] == "running"
+
+
+def test_a_public_run_records_no_source_bytes():
+    api = api_for(FakeController(), FakeVideoWithMedia())
+
+    operation = api.reserve({"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP, "prompt": "rain"})
+
+    assert "source" not in operation["settings"]
+    assert "c291cmNlIGJ5dGVz" not in str(api.state())
+
+
+@pytest.mark.parametrize("mode", ["extend", "video_to_audio"])
+def test_a_source_mode_is_offered_only_where_the_runtime_declares_it(mode):
+    class Plain(FakeVideoWithMedia):
+        def capabilities(self, backend_id=""):
+            return replace(super().capabilities(backend_id), modes=())
+
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), Plain()).reserve({"kind": "video", "mode": mode, "backend": "video-fake"})
+    declared = {"kind": "video", "mode": mode, "backend": "video-fake", "source": SOURCE_CLIP}
+    assert api_for(FakeController(), FakeVideoWithMedia()).reserve(declared)["status"] == "running"
+
+
+def test_admission_plans_a_track_in_its_own_role_as_before():
+    video = FakeVideoWithMedia()
+    admission = Checking(lambda payload: None)
+    api = api_for(FakeController(), video, resource_admission=admission)
+    track = {"name": "voice.wav", "data": "UklGRiQAAABXQVZFZm10IA==", "role": "drive"}
+    body = {"kind": "video", "backend": "video-fake", "prompt": "a", "width": 960, "height": 544}
+
+    assert api.reserve({**body, "num_frames": 145, "frame_rate": 24, "audio": track})["status"] == "running"
+    assert video.plans[-1].audio is True
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"kind": "video", "name": "walk.mp4", "data": "AAAA"}, "not 'video'"),
+        ({"kind": "audio", "name": "rain.wav", "data": "AAAA"}, "A audio reference travels in its own field"),
+    ],
+)
+def test_admission_keeps_the_older_answer_for_a_kind_the_runtime_does_not_list(entry, message):
+    api = api_for(FakeController(), FakeVideoWithMedia(), resource_admission=Checking(lambda payload: None))
+    body = {"kind": "video", "backend": "video-fake", "prompt": "a", "width": 960, "height": 544, "num_frames": 145}
+
+    with pytest.raises(InvalidJob, match=message):
+        api.reserve({**body, "frame_rate": 24, "references": [entry]})
+
+
+def test_a_batch_item_in_an_undeclared_source_mode_is_refused():
+    class Plain(FakeVideoWithMedia):
+        def capabilities(self, backend_id=""):
+            return replace(super().capabilities(backend_id), modes=())
+
+    item = {"prompt": "a", "mode": "extend", "source": SOURCE_CLIP}
+
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), Plain()).reserve({"kind": "video", "backend": "video-fake", "items": [item]})
+    reserved = api_for(FakeController(), FakeVideoWithMedia()).reserve(
+        {"kind": "video", "backend": "video-fake", "items": [item]}
+    )
+    assert reserved["status"] == "running"
+
+
+def test_admission_lets_a_declared_source_mode_through_with_no_seconds():
+    video = FakeVideoWithMedia()
+    api = api_for(FakeController(), video, resource_admission=Checking(lambda payload: None))
+
+    operation = api.reserve({"kind": "video", "backend": "video-fake", "mode": "video_to_audio", "source": SOURCE_CLIP})
+
+    assert operation["status"] == "running"
+    assert video.plans[-1].unpriced == ("Source clip",)

@@ -104,3 +104,17 @@ def test_a_plan_carries_the_load_and_the_first_run_cost_that_the_model_declares(
 
     assert (estimate.load_seconds, estimate.may_add) == (40.0, compile_cost)
     assert [stage.name for stage in estimate.stages] == ["fixed", "generation"]
+
+
+def test_a_plan_with_unpriced_media_gives_no_seconds_and_names_them():
+    plan = PlanVideoUseCase(catalog_with()).execute(request(unpriced=("Reference clips", "Source clip")))
+    priced = PlanVideoUseCase(catalog_with()).execute(request())
+
+    assert plan.estimate.basis == "unavailable"
+    assert (plan.estimate.total_seconds, plan.estimate.setup_seconds, plan.estimate.per_item_seconds) == (
+        None,
+        None,
+        None,
+    )
+    assert plan.estimate.stages == ()
+    assert plan.estimate.excludes == (*priced.estimate.excludes, "Reference clips", "Source clip")

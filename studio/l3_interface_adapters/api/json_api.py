@@ -54,6 +54,7 @@ from studio.l3_interface_adapters.api.request_mapper import image_form, next_for
 from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
 from studio.l3_interface_adapters.controllers.form_controller import FormController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController, run_video_mode, video_mode
+from studio.l3_interface_adapters.controllers.video_media import carries_new_media
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
 from studio.l3_interface_adapters.presenters.json_presenter import (
     image_document,
@@ -65,6 +66,8 @@ from studio.l3_interface_adapters.presenters.json_presenter import (
     rewrite_document,
     studio_document,
 )
+
+SOURCE_MODES = ("extend", "video_to_audio")
 
 
 class JsonApi:
@@ -211,6 +214,35 @@ class JsonApi:
                 "Send the request without X-Studio-Private-Key, or use another model."
             )
 
+    def _refuse_undeclared_mode(self, backend: str, mode: str) -> None:
+        """Refuse a source mode on a runtime that does not declare it, in the words every
+        mode the workspace does not offer is refused in."""
+        if mode not in SOURCE_MODES:
+            return
+        try:
+            modes = self._video_backend().capabilities(backend).modes
+        except UnknownBackend:
+            # The run itself reports a model that does not exist.
+            return
+        if mode not in (one.id for one in modes):
+            raise InvalidJob("This mode is not offered for the selected workspace")
+
+    def _refuse_private_media(self, backend: str, requests) -> None:
+        """Refuse a private run that carries a reference clip, a listed audio reference or a
+        source clip, on a runtime whose path for them has not passed the privacy review."""
+        if not any(carries_new_media(request) for request in requests):
+            return
+        try:
+            capabilities = self._video_backend().capabilities(backend)
+        except UnknownBackend:
+            # The run itself reports a model that does not exist.
+            return
+        if not capabilities.private_media_reviewed:
+            raise InvalidJob(
+                f"{capabilities.name} does not take reference clips, audio references or source clips "
+                "in a private operation. Send the request without X-Studio-Private-Key, or leave them out."
+            )
+
     def reserve(
         self, payload: Mapping[str, object], *, source: str = "api", owner: str = "", queued: bool = False
     ) -> dict[str, Any]:
@@ -230,6 +262,10 @@ class JsonApi:
             else "generate"
         )
         allowed_modes = ("generate", "clone", "design", "edit") if kind == "voice" else ("generate", "edit")
+        if kind == "video":
+            # Extend and video-to-audio are offered only where a runtime declares them, which
+            # is read once the model is known below.
+            allowed_modes = ("generate", "edit", *SOURCE_MODES)
         if kind == "music":
             allowed_modes = self._music_backend().model_capabilities(payload.get("backend", "")).modes
         if mode not in allowed_modes:
@@ -252,6 +288,8 @@ class JsonApi:
         document = self.studio().get(workspace)
         backend = payload.get("backend") or (document["active"] if document else "")
         model = next((one["name"] for one in document["backends"] if one["id"] == backend), "") if document else ""
+        if kind == "video":
+            self._refuse_undeclared_mode(str(backend), str(mode))
         if self._readiness is not None:
             # Refused here, before a queue slot is taken, and again where the run claims
             # the model, because the files can go while a request waits.
@@ -268,6 +306,9 @@ class JsonApi:
             # adapter or clip is refused now, not dropped by a Generate later.
             for request in batch_items or [payload]:
                 run_video_mode(request)
+                self._refuse_undeclared_mode(str(backend), str(request.get("mode") or mode))
+            if owner:
+                self._refuse_private_media(str(backend), batch_items or [payload])
         if self._resource_admission is not None and kind != "rewrite":
             if not queued and self._operations.busy():
                 raise BackendBusy("The studio is busy. Read its state or cancel the active operation.")
@@ -295,6 +336,7 @@ class JsonApi:
             "reference",
             "pictures",
             "clip",
+            "source",
             "audio",
             "reference_audio",
             "reference_token",

@@ -24,6 +24,12 @@ EDIT_STEPS = 8
 REFINE_STEPS = 3
 FAST_MODE = "Fast mode speedup"
 PICTURES = "Pictures"
+# Media no fit holds yet. A plan that carries one names it here and gives no seconds,
+# rather than price the run as if it were absent.
+REFERENCE_CLIPS = "Reference clips"
+AUDIO_REFERENCES = "Audio references"
+SOURCE_CLIP = "Source clip"
+TRACK_ROLE = "Track role"
 PROMPT_PASS = "prompt pass"
 
 

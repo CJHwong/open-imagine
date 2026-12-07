@@ -3,7 +3,7 @@ from dataclasses import asdict, replace
 import pytest
 
 from studio.l1_entities.errors import UnsupportedMode
-from studio.l1_entities.reference import AUDIO, CLIP, KEYFRAME, PICTURE, ReferenceKind, ReferenceStrength
+from studio.l1_entities.reference import AUDIO, CLIP, KEYFRAME, PICTURE, SOURCE, VIDEO, ReferenceKind, ReferenceStrength
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode, VideoShape
 from tests.support.fakes import fake_video_capabilities
 
@@ -138,6 +138,7 @@ def test_a_mode_exposes_the_reference_contract_it_derives():
     ]
     assert references[0].strength == ReferenceStrength(0.05, 1.0, 1.0, 0.05)
     assert references[2].requires == (PICTURE,)
+    assert references[2].role == "reference"
 
 
 def test_a_mode_with_a_clip_exposes_the_clip_kind():
@@ -159,3 +160,144 @@ def test_a_declared_video_contract_fills_the_fields_the_page_and_controller_read
     built = replace(capabilities(), modes=(mode,)).mode("generate")
 
     assert (built.min_references, built.max_references, built.max_pictures, built.keyframes_at_ends) == (1, 2, 9, True)
+
+
+def test_a_derived_track_that_is_no_reference_is_a_drive():
+    caps = replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True),))
+
+    (track,) = caps.mode("generate").references
+
+    assert (track.kind, track.role, track.requires) == (AUDIO, "drive", ())
+
+
+def test_a_declared_audio_kind_fills_the_older_audio_fields():
+    drive = VideoMode("generate", "Generate", references=(ReferenceKind(AUDIO, 0, 1, role="drive"),))
+    reference = VideoMode(
+        "generate",
+        "Generate",
+        references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 1, role="reference")),
+    )
+
+    built_drive = replace(capabilities(), modes=(drive,)).mode("generate")
+    built_reference = replace(capabilities(), modes=(reference,)).mode("generate")
+
+    assert (built_drive.accepts_audio, built_drive.reference_audio) == (True, False)
+    assert (
+        replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True),))
+        .mode("generate")
+        .lists_media
+        is False
+    )
+    assert (built_reference.accepts_audio, built_reference.reference_audio) == (True, True)
+
+
+def test_the_first_audio_kind_keeps_the_meaning_of_a_track_sent_without_a_role():
+    both = VideoMode(
+        "generate",
+        "Generate",
+        references=(
+            ReferenceKind(PICTURE, 0, 9),
+            ReferenceKind(AUDIO, 0, 1, role="reference"),
+            ReferenceKind(AUDIO, 0, 1, role="drive"),
+        ),
+    )
+
+    built = replace(capabilities(), modes=(both,)).mode("generate")
+
+    assert built.reference_audio is True
+    assert built.kind(AUDIO, "drive").role == "drive"
+    assert built.kind(AUDIO, "reference").maximum == 1
+
+
+def test_a_mode_that_declares_no_audio_kind_takes_no_track():
+    built = replace(
+        capabilities(), modes=(VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9),)),)
+    ).mode("generate")
+
+    assert built.accepts_audio is False
+    assert built.kind(AUDIO, "drive") is None
+    assert built.kind(VIDEO) is None
+
+
+def test_a_mode_reads_a_reference_clip_and_a_source_from_its_contract():
+    mode = VideoMode(
+        "extend",
+        "Extend",
+        references=(ReferenceKind(SOURCE, 1, 1, max_seconds=15.0), ReferenceKind(KEYFRAME, 0, 1, positions=(-1,))),
+    )
+
+    built = replace(capabilities(), modes=(mode,)).mode("extend")
+
+    assert built.kind(SOURCE).max_seconds == 15.0
+    assert built.kind(KEYFRAME).positions == (-1,)
+    assert (built.keyframes_at_ends, built.max_references) == (False, 1)
+
+
+def test_media_limits_default_to_one_clip_and_no_private_media():
+    caps = capabilities()
+
+    assert caps.max_media_megabytes == 64.0
+    assert caps.private_media_reviewed is False
+    assert VideoMode("generate", "Generate").max_media_references is None
+    assert "max_media_megabytes" in asdict(caps)
+
+
+def test_a_mode_that_takes_reference_clips_lists_media():
+    clips = VideoMode("generate", "Generate", references=(ReferenceKind(VIDEO, 0, 3),))
+
+    with pytest.raises(ValueError, match="lists media"):
+        replace(capabilities(), modes=(clips,))
+    assert replace(capabilities(), modes=(replace(clips, lists_media=True),)).mode("generate").lists_media is True
+
+
+def test_a_copy_of_a_record_keeps_whether_its_modes_list_media():
+    flags = replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),))
+    listing = replace(
+        capabilities(),
+        modes=(VideoMode("generate", "Generate", references=(ReferenceKind(VIDEO, 0, 3),), lists_media=True),),
+    )
+
+    assert replace(flags, name="Copy").modes == flags.modes
+    assert replace(flags, default_reference_strength=0.5).mode("generate").lists_media is False
+    assert replace(listing, name="Copy").mode("generate").lists_media is True
+
+
+def test_the_media_budget_stays_inside_the_request_cap():
+    with pytest.raises(ValueError, match="media budget"):
+        replace(capabilities(), max_media_megabytes=65.0)
+
+
+def test_a_mode_that_takes_more_audio_references_than_a_track_lists_media():
+    sounds = VideoMode(
+        "generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 3, role="reference"))
+    )
+
+    with pytest.raises(ValueError, match="3 audio references, so it lists media"):
+        replace(capabilities(), modes=(sounds,))
+    assert replace(capabilities(), modes=(replace(sounds, lists_media=True),)).mode("generate").kind(AUDIO).maximum == 3
+
+
+def test_a_copy_builds_a_derived_contract_again_from_its_fields():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),))
+    changed = replace(built.modes[0], reference_audio=True, max_pictures=3)
+
+    copied = replace(built, modes=(changed,)).mode("generate")
+
+    assert (copied.accepts_audio, copied.reference_audio, copied.max_pictures) == (True, True, 3)
+    assert copied.kind(AUDIO).role == "reference"
+    assert copied.kind(PICTURE).maximum == 3
+    assert copied.derived_references is True
+
+
+def test_a_copy_of_a_derived_contract_follows_a_new_strength():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", max_references=2),))
+
+    copied = replace(built, default_reference_strength=0.5).mode("generate")
+
+    assert copied.kind(KEYFRAME).strength.default == 0.5
+
+
+def test_a_declared_contract_is_not_derived():
+    declared = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9),))
+
+    assert replace(capabilities(), modes=(declared,)).mode("generate").derived_references is False

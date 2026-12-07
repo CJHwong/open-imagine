@@ -34,6 +34,9 @@ class PlanVideoRequest:
     loras: tuple[LoraUse, ...] = ()
     adapter: str = ""  # the effect of an edit
     adapter_strength: float | None = None
+    unpriced: tuple[str, ...] = ()
+    """The media the run carries that no time figure holds. A plan that names one gives no
+    seconds and names each in its excludes."""
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,16 @@ class PlanVideoUseCase:
             adapter=adapter,
         )
         estimate = replace(estimate, load_seconds=capabilities.load_seconds, may_add=capabilities.may_add)
+        if request.unpriced:
+            estimate = replace(
+                estimate,
+                basis="unavailable",
+                per_item_seconds=None,
+                setup_seconds=None,
+                total_seconds=None,
+                stages=(),
+                excludes=estimate.excludes + request.unpriced,
+            )
         options: dict[str, object] = {
             "width": request.width,
             "height": request.height,

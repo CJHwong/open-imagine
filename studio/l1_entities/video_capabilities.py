@@ -6,7 +6,17 @@ from studio.l1_entities.capabilities import LookRow, Template
 from studio.l1_entities.errors import UnsupportedMode
 from studio.l1_entities.estimate_stages import Stage, check_parts
 from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras
-from studio.l1_entities.reference import AUDIO, CLIP, KEYFRAME, PICTURE, ReferenceKind, ReferenceStrength
+from studio.l1_entities.reference import (
+    AUDIO,
+    CLIP,
+    DRIVE,
+    KEYFRAME,
+    PICTURE,
+    REFERENCE,
+    VIDEO,
+    ReferenceKind,
+    ReferenceStrength,
+)
 
 # The largest clip an edit takes. The request reader sizes its body cap from this number,
 # because a clip crosses as base64 inside JSON: a cap below the encoded size would refuse a
@@ -63,7 +73,26 @@ class VideoMode:
 
     references: tuple[ReferenceKind, ...] = ()
     """The reference contract this mode exposes to the API and the page. Filled from the
-    fields above when a model does not declare it."""
+    fields above when a model does not declare it. A declared contract fills those fields in
+    turn, and its first audio kind decides what a track sent without a role does."""
+    lists_media: bool = False
+    """Whether the `references` array takes this mode's reference clips and audio references,
+    in the order the model reads them. A mode says so itself: a mode without it takes
+    keyframes and pictures there, and its track only in its own field, as it always has."""
+    derived_references: bool = False
+    """True when the studio built `references` from the fields above rather than the model
+    declaring it. A copy of the record builds it again from those fields, so a field changed
+    on the copy changes the contract, and the contract never overwrites the field."""
+    max_media_references: int | None = None
+    """The most pictures, reference clips and audio references one run takes together, or
+    None when each kind's own limit is the only one."""
+
+    def kind(self, name: str, role: str = "") -> ReferenceKind | None:
+        """The kind this mode takes by that name, and for audio by that role, or None."""
+        for kind in self.references:
+            if kind.kind == name and (not role or kind.role == role):
+                return kind
+        return None
 
 
 @dataclass(frozen=True)
@@ -268,25 +297,41 @@ class VideoCapabilities:
     """A cost that a first run may add and no figure holds, such as compiling a new shape."""
     engine: str = "mlx"
     """The engine this build runs on. The same model id can be offered on MLX and CUDA."""
+    max_media_megabytes: float = MAX_CLIP_MEGABYTES
+    """The most media one run takes, summed over every picture, still, track and clip it
+    carries, when it carries a reference clip, an audio reference or a source clip. The
+    request reader sizes its body cap for one clip of `MAX_CLIP_MEGABYTES`, so the budget
+    stays at or under that, and a run inside it never meets the cap."""
+    private_media_reviewed: bool = False
+    """Whether this runtime's path for reference clips, audio references and source clips
+    keeps the private-operation contract. A private run that carries one of them is refused
+    until the path is reviewed."""
 
     def __post_init__(self) -> None:
         check_offer(self.loras, self.max_loras, f"video model {self.backend_id!r}")
+        if self.max_media_megabytes > MAX_CLIP_MEGABYTES:
+            raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
+        for mode in self.modes:
+            _check_listing(mode)
         object.__setattr__(self, "modes", tuple(self._with_references(mode) for mode in self.modes))
 
     def _with_references(self, mode: VideoMode) -> VideoMode:
         """The mode's reference contract, and the fields a client and the controller read
         from it. A declared contract wins; otherwise the fields above derive one."""
-        if mode.references:
-            keyframe = next((kind for kind in mode.references if kind.kind == KEYFRAME), None)
-            picture = next((kind for kind in mode.references if kind.kind == PICTURE), None)
+        if mode.references and not mode.derived_references:
+            keyframe = mode.kind(KEYFRAME)
+            picture = mode.kind(PICTURE)
+            track = mode.kind(AUDIO)
             return replace(
                 mode,
                 min_references=keyframe.minimum if keyframe else 0,
                 max_references=keyframe.maximum if keyframe else 0,
                 max_pictures=picture.maximum if picture else 0,
                 keyframes_at_ends=bool(keyframe and keyframe.positions == (0, -1)),
+                accepts_audio=track is not None,
+                reference_audio=bool(track and track.role == REFERENCE),
             )
-        return replace(mode, references=self._reference_kinds(mode))
+        return replace(mode, references=self._reference_kinds(mode), derived_references=True)
 
     def _reference_kinds(self, mode: VideoMode) -> tuple[ReferenceKind, ...]:
         kinds = []
@@ -310,7 +355,10 @@ class VideoCapabilities:
         if mode.needs_clip:
             kinds.append(ReferenceKind(CLIP, 1, 1))
         if mode.accepts_audio:
-            kinds.append(ReferenceKind(AUDIO, 0, 1, requires=(PICTURE,) if mode.reference_audio else ()))
+            if mode.reference_audio:
+                kinds.append(ReferenceKind(AUDIO, 0, 1, requires=(PICTURE,), role=REFERENCE))
+            else:
+                kinds.append(ReferenceKind(AUDIO, 0, 1, role=DRIVE))
         return tuple(kinds)
 
     def parse_loras(self, raw: object) -> tuple[LoraUse, ...]:
@@ -328,3 +376,15 @@ class VideoCapabilities:
 
     def adapters_for(self, mode_id: str) -> tuple[VideoAdapter, ...]:
         return tuple(adapter for adapter in self.adapters if adapter.mode == mode_id)
+
+
+def _check_listing(mode: VideoMode) -> None:
+    """A mode that takes a reference clip, or more audio references than the one track, can
+    receive them only in the `references` array, so it must list media."""
+    if mode.lists_media:
+        return
+    if mode.kind(VIDEO) is not None:
+        raise ValueError(f"mode {mode.id!r} takes reference clips, so it lists media")
+    sounds = mode.kind(AUDIO, REFERENCE)
+    if sounds is not None and sounds.maximum > 1:
+        raise ValueError(f"mode {mode.id!r} takes {sounds.maximum} audio references, so it lists media")
