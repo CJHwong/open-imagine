@@ -82,6 +82,20 @@ def track_role(value: Mapping, mode: VideoMode) -> str:
     return role
 
 
+def track_start(value: Mapping, mode: VideoMode, role: str) -> float:
+    """Where the track starts, in seconds: 0, or the request's `start_seconds` on a runtime
+    that can start a drive track part way in."""
+    start = value.get("start_seconds")
+    if start is None:
+        return 0.0
+    kind = mode.kind(AUDIO, role)
+    if kind is None or not kind.start_offset:
+        raise InvalidJob("This video model starts every track at its beginning. Leave out start_seconds.")
+    if isinstance(start, bool) or not isinstance(start, (int, float)) or start < 0:
+        raise InvalidJob("start_seconds must be a number of seconds at or above 0")
+    return float(start)
+
+
 def source_clip(value, mode: VideoMode, capabilities: VideoCapabilities) -> VideoSource | None:
     """The clip the run keeps, on a mode that takes one."""
     if mode.kind(SOURCE) is None:

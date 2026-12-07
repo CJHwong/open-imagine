@@ -25,6 +25,7 @@ from studio.l3_interface_adapters.controllers.video_media import (
     listed_media,
     source_clip,
     track_role,
+    track_start,
 )
 
 EXTEND = "extend"
@@ -112,6 +113,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     listed = listed_media(listed_entries, _leading_pictures(payload), capabilities)
     audio = _audio(payload.get("audio"), mode, capabilities)
     role = track_role(payload["audio"], mode) if audio is not None else DRIVE
+    start = track_start(payload["audio"], mode, role) if audio is not None else 0.0
     source = source_clip(payload.get("source"), mode, capabilities)
     _check_mix(mode, len(references), len(pictures), audio is not None and role == REFERENCE, len(listed.clips))
     check_counts(mode, len(pictures), listed, audio is not None and role == REFERENCE)
@@ -138,6 +140,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         loras=loras,
         pictures=pictures,
         audio_role=role,
+        audio_start_seconds=start,
         clips=listed.clips,
         sounds=listed.sounds,
         order=listed.order,
@@ -260,10 +263,12 @@ def _refuse_unpriced_media(payload: Mapping, mode: VideoMode) -> None:
     if any(entry.get("kind") in (VIDEO, AUDIO) for entry in listed):
         raise InvalidJob("No time figure covers reference clips or audio references on this model.")
     audio = payload.get("audio")
-    if isinstance(audio, Mapping) and "role" in audio:
-        legacy = REFERENCE if mode.reference_audio else DRIVE
-        if mode.accepts_audio and track_role(audio, mode) != legacy:
-            raise InvalidJob("No time figure covers a track in that role on this model.")
+    if not (isinstance(audio, Mapping) and mode.accepts_audio):
+        return
+    role = track_role(audio, mode)
+    track_start(audio, mode, role)
+    if "role" in audio and role != (REFERENCE if mode.reference_audio else DRIVE):
+        raise InvalidJob("No time figure covers a track in that role on this model.")
 
 
 def _reference_count(

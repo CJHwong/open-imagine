@@ -119,6 +119,8 @@ class VideoJob:
     """What `audio` is: a track the clip follows (`drive`), or a reference the model reads
     and writes a new soundtrack from (`reference`). The controller resolves it from the
     request's role, or from the mode when the request names none."""
+    audio_start_seconds: float = 0.0
+    """Where in the drive track the clip starts, in seconds. The clip's sound starts there too."""
     clips: tuple[VideoClipReference, ...] = ()
     """The reference clips, in the order the prompt numbers them."""
     sounds: tuple[VideoAudio, ...] = ()
@@ -135,6 +137,8 @@ class VideoJob:
     def __post_init__(self) -> None:
         if self.audio_role not in ROLES:
             raise ValueError(f"a track's role is drive or reference, not {self.audio_role!r}")
+        if self.audio_start_seconds < 0:
+            raise ValueError("a track's start is at or after 0 seconds")
         if not self.order and not (self.clips or self.sounds):
             return
         counts = (self.order.count(PICTURE), self.order.count(VIDEO), self.order.count(AUDIO))

@@ -367,3 +367,42 @@ def test_a_kind_named_in_requires_without_a_reader_name_still_answers():
 
     with pytest.raises(InvalidJob, match="needs a keyframe beside it"):
         video_job(body(references=[clip(), sound()]), capabilities(odd))
+
+
+OFFSET_DRIVE = VideoMode(
+    "generate", "Generate", references=(ReferenceKind(AUDIO, 0, 1, role="drive", start_offset=True),)
+)
+
+
+def test_a_drive_track_starts_where_the_request_says():
+    assert video_job(body(audio=track(start_seconds=2.5)), capabilities(OFFSET_DRIVE)).audio_start_seconds == 2.5
+    assert video_job(body(audio=track(start_seconds=3)), capabilities(OFFSET_DRIVE)).audio_start_seconds == 3.0
+    assert video_job(body(audio=track()), capabilities(OFFSET_DRIVE)).audio_start_seconds == 0.0
+
+
+@pytest.mark.parametrize(
+    ("mode", "fields", "message"),
+    [
+        (OFFSET_DRIVE, {"start_seconds": -1}, "start_seconds must be a number of seconds at or above 0"),
+        (OFFSET_DRIVE, {"start_seconds": True}, "start_seconds must be a number"),
+        (OFFSET_DRIVE, {"start_seconds": "2"}, "start_seconds must be a number"),
+        (REFERENCE_GENERATE, {"start_seconds": 2, "role": "drive"}, "starts every track at its beginning"),
+        (REFERENCE_GENERATE, {"start_seconds": 2, "role": "reference"}, "starts every track at its beginning"),
+    ],
+)
+def test_a_start_offset_is_checked_against_the_runtime(mode, fields, message):
+    with pytest.raises(InvalidJob, match=message):
+        video_job(
+            body(references=[picture()] if mode is REFERENCE_GENERATE else [], audio=track(**fields)),
+            capabilities(mode),
+        )
+
+
+def test_a_plan_checks_a_start_offset_like_a_run():
+    with pytest.raises(InvalidJob, match="starts every track at its beginning"):
+        plan_request(
+            body(audio=track(start_seconds=2)),
+            "video-fake",
+            capabilities(VideoMode("generate", "Generate", accepts_audio=True)),
+        )
+    assert plan_request(body(audio=track(start_seconds=2)), "video-fake", capabilities(OFFSET_DRIVE)).audio is True

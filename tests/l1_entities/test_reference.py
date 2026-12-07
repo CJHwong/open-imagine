@@ -78,3 +78,11 @@ def test_requires_any_names_known_kinds():
     )
     with pytest.raises(ValueError, match="unknown kind"):
         ReferenceKind("audio", requires_any=("mystery",), role="reference")
+
+
+def test_only_a_drive_track_can_start_part_way_in():
+    assert ReferenceKind("audio", 0, 1, role="drive", start_offset=True).start_offset is True
+    with pytest.raises(ValueError, match="start offset"):
+        ReferenceKind("audio", 0, 1, role="reference", start_offset=True)
+    with pytest.raises(ValueError, match="start offset"):
+        ReferenceKind("video", 0, 3, start_offset=True)

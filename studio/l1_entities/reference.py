@@ -69,6 +69,10 @@ class ReferenceKind:
     requires_any: tuple[str, ...] = ()
     role: str = ""
     max_seconds: float | None = None
+    start_offset: bool = False
+    """Whether a drive track of this kind can start part way in, at the request's
+    `start_seconds`. A runtime that has not wired the offset leaves it off, and a request
+    that sends one is refused rather than started at the beginning."""
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -89,6 +93,8 @@ class ReferenceKind:
             raise ValueError(f"reference kind {self.kind!r} takes a length above 0, not {self.max_seconds:g}")
 
     def _check_role(self) -> None:
+        if self.start_offset and self.role != DRIVE:
+            raise ValueError(f"only a drive track takes a start offset, not {self.kind!r} {self.role!r}")
         if self.role and self.kind != AUDIO:
             raise ValueError(f"only an audio kind has a role, not {self.kind!r}")
         if self.kind == AUDIO and self.role not in ROLES:

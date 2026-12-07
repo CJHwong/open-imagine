@@ -212,6 +212,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": ["number", "null"],
                     "description": "The longest clip or track this kind takes, or null when it has no length.",
                 },
+                "start_offset": {
+                    "type": "boolean",
+                    "description": "True when a drive track can start part way in: send `start_seconds` on the `audio` object. The clip's sound starts there too.",
+                },
             },
             "description": "One kind of reference a mode takes, with its count, its allowed positions and its strength range.",
         },
