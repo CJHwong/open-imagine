@@ -105,7 +105,6 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     assert PROVIDER.rewriter is None
     # The host reads the LoRA tables, so the record itself declares none.
     assert not CAPABILITIES.loras and not CAPABILITIES.loras_with_audio
-    assert CAPABILITIES.estimate is None
     assert not CAPABILITIES.templates and not CAPABILITIES.can_skip_audio
     # Fast mode is fewer steps, so the form shows H3's own note and not LTX's float16 one.
     assert CAPABILITIES.fast_mode and "half the denoise steps" in CAPABILITIES.fast_mode_note

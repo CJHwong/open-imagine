@@ -38,7 +38,7 @@ The built-in integration drives Phosphene's staged runner at commit
 
 Video edits, prompt rewriting, Looks, templates, clips longer than 175 frames and
 distilled Fast adapters are not offered in this version. A keyframe has no strength setting.
-Base H3 publishes no time estimate: a single small smoke test is not a fit. H3 Flash has one.
+Base H3 and H3 Flash each publish a time estimate fitted to text runs on an M5 Pro with 64 GiB. `capabilities.py` holds each table.
 See "H3 Flash" below.
 
 ## Install the engine

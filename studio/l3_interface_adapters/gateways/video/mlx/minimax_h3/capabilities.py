@@ -70,6 +70,41 @@ SHAPES = (
 # denoise, and 1280 x 704 took 2,541 s with 39.3 GiB. In the 1280 x 704 run, macOS free memory
 # fell by about 48.6 GiB at its lowest. Other shapes have runs only at 512 x 288. On a 64 GiB
 # Mac the studio's memory gate refuses 175 frames at 1280 x 704 and takes up to 158.
+# Measured on 2026-12-07 through the Studio API: M5 Pro 64 GiB, Q8, seed 42, text, sound on,
+# one run at a time, with the GPU to itself. The seconds are the wall time of the request. The
+# fit takes seven runs and minimizes the relative error. The 768 x 448 run at 175 frames stayed
+# out of it, as a check on a size the fit had not seen, and the fit missed it by 4%.
+#
+#   size         frames  tokens  forwards  measured  this fit
+#   512 x 288      73     1.44      8         78 s      78 s
+#   512 x 512     124     4.10      8        240 s     233 s
+#   768 x 448     124     5.38      8        323 s     325 s
+#   768 x 448     175     7.39      8        517 s     496 s   held out
+#   1024 x 576    124     9.22      8        700 s     674 s
+#   512 x 288      73     1.44      4         52 s      51 s
+#   768 x 448     124     5.38      4        177 s     188 s
+#   1024 x 576    124     9.22      4        370 s     374 s
+#
+# A step costs 3.97 N + 0.451 N^2 seconds over N thousand `video_estimate.tokens`, close to Flash's
+# step, which has three blocks fewer. The decode takes Flash's 0.8 s for each megapixel of all the
+# frames, because both decode with the same VAE. The rest, 16.1 s, is the text encoder and the
+# loads. A track costs no more: in the same session, seven track runs at 512 x 288 and 73 frames
+# took 74.5 to 79.0 s, and 85.8 s with a first frame too. A keyframe adds rows the fit does not hold.
+# The largest run in the fit has 9.2 thousand tokens. The older runs at 175 frames above go past
+# that, and both took longer than this fit says: 1,258 s against 1,080 s at 1024 x 576, and
+# 2,541 s against 2,109 s at 1280 x 704, where macOS free memory fell by 48.6 GiB. So a figure
+# for a clip past 9.2 thousand tokens reads low, by up to a sixth.
+BASE_ESTIMATE = VideoEstimate(
+    load=(0.0, 0.0),
+    stage_1=(0.0, 0.0),
+    stage_2=(3.97, 0.451),
+    decode=(0.0, 0.8),
+    fixed_seconds=16.1,
+    forwards=BASE_FORWARDS,
+    fast_forwards=FAST_FORWARDS,
+    excludes=("weight download", "queue wait", "keyframe rows", "LoRA time"),
+)
+
 CAPABILITIES = VideoCapabilities(
     backend_id="minimax_h3",
     name="MiniMax H3",
@@ -95,6 +130,7 @@ CAPABILITIES = VideoCapabilities(
     max_dimension=1280,
     dimension_step=32,
     precision="int8",
+    estimate=BASE_ESTIMATE,
     fast_mode=True,
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3. Change both.
     fast_mode_note=(

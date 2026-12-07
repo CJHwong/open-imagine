@@ -444,6 +444,20 @@ frames" below). Keyframes add 8 GiB, the largest rise in the table above, and on
 | generate, 512 × 288, 73 frames, 24 fps | 33.28 | 33.11 | 106.9 | Decoded | 3 |
 | generate, 1024 × 576, 175 frames, 24 fps | 32.00 | 33.05 | 1653.8 | Decoded | 3 |
 
+The Base time estimate is fitted to these text runs, through the Studio API on 2026-12-07 at
+`bc695b7f`, seed 42, one run each with the GPU to itself:
+
+| Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result |
+| --- | --- | --- | --- | --- |
+| generate, 512 × 288, 73 frames | 27.52 | 33.08 | 78.0 | Decoded |
+| generate, 512 × 512, 124 frames | 31.92 | 33.06 | 239.6 | Decoded |
+| generate, 768 × 448, 124 frames | 28.37 | 33.06 | 323.4 | Decoded |
+| generate, 768 × 448, 175 frames | 30.38 | 33.06 | 517.0 | Decoded |
+| generate, 1024 × 576, 124 frames | 29.79 | 33.06 | 699.8 | Decoded |
+| generate, 512 × 288, 73 frames, Fast mode | 31.19 | 33.06 | 51.8 | Decoded |
+| generate, 768 × 448, 124 frames, Fast mode | 31.35 | 33.06 | 177.1 | Decoded |
+| generate, 1024 × 576, 124 frames, Fast mode | 28.53 | 33.06 | 369.6 | Decoded |
+
 HyperFlow H3 Flash (`minimax_h3_flash`) ran on the clean host on 2026-12-05: generate 1024 × 576,
 175 frames, 24 fps, seed 7. Free drop 31.0 GiB, peak RSS 25.9 GiB, 823.4 s, and a decoded 7.29 s
 clip at 1024 × 576. The 35.6 GiB estimate covers it.
