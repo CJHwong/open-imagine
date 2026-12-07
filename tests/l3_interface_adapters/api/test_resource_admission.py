@@ -43,6 +43,7 @@ def test_a_refusal_after_credits_states_the_held_memory_and_the_whole_peak():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 116.6
     admission = ResourceAdmission(
         lambda: (128 * GIB, 57 * GIB),
@@ -64,6 +65,7 @@ def test_a_refusal_whose_peak_is_all_held_blames_only_the_reserve():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 5.0
     admission = ResourceAdmission(
         lambda: (128 * GIB, 3 * GIB),
@@ -289,6 +291,7 @@ def test_disabled_policy_skips_memory_probe_and_estimates(method, payload):
 
     headroom = Mock(side_effect=AssertionError("Memory probe must not run"))
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.side_effect = AssertionError("Memory estimates must not run")
     resident = Mock(side_effect=AssertionError("Resident memory must not be read"))
     admission = ResourceAdmission(headroom, estimates, InMemoryStudioSettingsGateway(False), resident)
@@ -326,6 +329,7 @@ def test_admission_counts_a_model_the_run_will_unload_as_free():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 69.2
     headroom = lambda: (128 * GIB, int(40.3 * GIB))  # noqa: E731
     settings = InMemoryStudioSettingsGateway(True)
@@ -351,6 +355,7 @@ def test_rewriter_can_make_room_for_a_run_when_memory_check_is_disabled():
 
     available = [20 * GIB]
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     release = Mock(side_effect=lambda backend: available.__setitem__(0, 50 * GIB) or True)
     admission = ResourceAdmission(
@@ -371,6 +376,7 @@ def test_check_counts_rewriter_that_will_be_freed_before_the_run():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     admission = ResourceAdmission(
         lambda: (128 * GIB, 30 * GIB),
@@ -388,6 +394,7 @@ def test_a_rewriter_is_retained_when_the_run_has_room():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     release = Mock()
     admission = ResourceAdmission(
@@ -408,6 +415,7 @@ def test_an_unmeasured_run_does_not_evict_a_rewriter():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = None
     release = Mock()
     admission = ResourceAdmission(
@@ -428,6 +436,7 @@ def test_actual_memory_is_checked_after_the_rewriter_is_freed():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     available = [20 * GIB]
 
@@ -455,6 +464,7 @@ def test_preparation_waits_for_released_memory(monkeypatch):
 
     samples = iter([(128 * GIB, 20 * GIB), (128 * GIB, 20 * GIB), (128 * GIB, 50 * GIB)])
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     release = Mock(return_value=True)
     slept = Mock()
@@ -507,6 +517,7 @@ def test_preparation_stops_when_a_release_of_an_unbudgeted_model_returns_no_memo
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     loaded = LoadedModels(3, None)
     ticks = iter(range(1000))
@@ -531,6 +542,7 @@ def test_preparation_refuses_at_once_when_there_is_nothing_left_to_release():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     loaded = LoadedModels(0, None)
     admission = ResourceAdmission(
@@ -552,6 +564,7 @@ def test_admission_refuses_before_a_release_when_no_release_could_make_room():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     release = Mock()
     admission = ResourceAdmission(
@@ -572,6 +585,7 @@ def test_admission_leaves_the_refusal_to_the_release_plan_when_a_release_could_h
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     release = Mock()
     admission = ResourceAdmission(
@@ -591,6 +605,7 @@ def test_a_release_bound_without_a_release_is_not_counted():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     admission = ResourceAdmission(
         lambda: (128 * GIB, 20 * GIB),
@@ -608,6 +623,7 @@ def test_an_unbounded_release_defers_the_refusal_until_headroom_is_measured():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     release = Mock()
     admission = ResourceAdmission(
@@ -628,6 +644,7 @@ def test_preparation_admits_a_request_that_fits_only_after_another_model_is_free
 
     available = [20 * GIB]
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     released = []
     admission = module.ResourceAdmission(
@@ -649,6 +666,7 @@ def test_the_final_check_refuses_from_measured_headroom_when_a_release_returns_n
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     loaded = LoadedModels(1, 30)
     ticks = iter(range(1000))
@@ -673,6 +691,7 @@ def test_cancellation_ends_reclamation_before_the_next_release():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     release = Mock()
     admission = ResourceAdmission(
@@ -694,6 +713,7 @@ def test_cancellation_after_one_release_stops_before_the_next():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     available = [20 * GIB]
     stopping = [False]
@@ -723,6 +743,7 @@ def test_cancellation_ends_the_wait_for_released_memory():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 40
     checks = []
 
@@ -751,6 +772,7 @@ def test_a_request_larger_than_the_machine_is_refused_before_any_release():
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 90
     release = Mock()
     admission = ResourceAdmission(
@@ -824,6 +846,7 @@ def simulated_studio(monkeypatch, machine, models, *, policy="boundary", footpri
         expendable=expendable,
     )
     estimates = Mock()
+    estimates.ceiling.return_value = None
     admission = module.ResourceAdmission(
         machine.headroom,
         estimates,
@@ -1265,3 +1288,72 @@ def test_simulated_a_failed_expendable_release_restores_the_owner(monkeypatch):
     assert residency.resident_ids() == ("rewriter", "image")
     residency.release_active()
     assert residency.resident_ids() == ("rewriter",)
+
+
+class CeilingOnly(MemoryEstimateGateway):
+    """No measured figure, only an extrapolated one, as for a clip past the largest measured."""
+
+    def __init__(self, figure):
+        self.figure = figure
+
+    def estimate(self, payload, total_memory_gib):
+        return None
+
+    def ceiling(self, payload, total_memory_gib):
+        return self.figure
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_a_request_the_machine_can_never_hold_is_refused_whether_or_not_the_check_is_on(enabled):
+    from studio.l1_entities.errors import InvalidJob
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    admission = ResourceAdmission(
+        lambda: (64 * GIB, 60 * GIB), CeilingOnly(66.5), InMemoryStudioSettingsGateway(enabled)
+    )
+
+    with pytest.raises(InvalidJob) as refused:
+        admission.check({"kind": "video", "backend": "ltx_2_5"})
+    assert str(refused.value) == (
+        "This request needs about 66.5 GiB. The figure extends the measurements on this machine model "
+        "past the largest request measured, so it is an estimate, not a measured peak. It passes the "
+        "56.0 GiB this machine can give a run: 64.0 GiB less 8 GiB reserved for the operating system. "
+        "Choose a smaller size or fewer frames."
+    )
+    with pytest.raises(InvalidJob):
+        admission.refuse_never_fits({"kind": "video", "backend": "ltx_2_5"})
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_a_ceiling_figure_that_fits_the_machine_neither_refuses_nor_admits(enabled):
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    # 56.0 is the most a 64 GiB machine gives a run: the figure must pass it to refuse. Free
+    # memory is far below it, and still nothing refuses: the figure is not a measured peak.
+    admission = ResourceAdmission(
+        lambda: (64 * GIB, 1 * GIB), CeilingOnly(56.0), InMemoryStudioSettingsGateway(enabled)
+    )
+
+    assert admission.check({"kind": "video", "backend": "ltx_2_5"}) is None
+    assert admission.coverage({"kind": "video", "backend": "ltx_2_5"}) == ("unmeasured" if enabled else None)
+
+
+def test_a_gateway_without_ceilings_answers_none():
+    class MeasuredOnly(MemoryEstimateGateway):
+        def estimate(self, payload, total_memory_gib):
+            return 10.0
+
+    assert MeasuredOnly().ceiling({"kind": "video"}, lambda: 64.0) is None
+
+
+def test_the_reserve_counts_against_the_machine_at_the_boundary():
+    from studio.l1_entities.errors import InvalidJob
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    admission = ResourceAdmission(lambda: (64 * GIB, 64 * GIB), CeilingOnly(56.1), InMemoryStudioSettingsGateway(False))
+
+    with pytest.raises(InvalidJob, match=r"56\.1 GiB"):
+        admission.refuse_never_fits({"kind": "video", "backend": "ltx_2_5"})

@@ -18,7 +18,8 @@ default_music_backend = "yue_2"
 visible_music_backends = ["yue_2"]
 # App-wide memory policy. Settings > Generation can change it for every caller.
 # Saved UI choices override this startup default and survive restarts. Off by
-# default: Studio skips all memory admission checks, including known estimates.
+# default: Studio skips the free-memory check, including known estimates. It still
+# refuses a request the calibrated machine can never hold.
 require_memory_estimate = false
 # The app preferences file contains no operation data. Stub mode keeps settings in memory.
 settings_path = "~/.config/open-imagine/settings.json"

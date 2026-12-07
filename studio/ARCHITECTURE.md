@@ -67,7 +67,7 @@ estimator lookup and retained batch outputs. Each model owns its measured formul
 and binds its own settings to it; there is no second concrete estimator registry or
 model-specific argument in application assembly. The app policy defaults to off. When enabled, admission checks a measured setup
 against available memory, counting a loaded model that the claim frees as free, and lets an
-unmeasured setup run with `memory_check: "unmeasured"` on its operation. When disabled, admission skips all memory probes and estimates.
+unmeasured setup run with `memory_check: "unmeasured"` on its operation. When disabled, admission skips the free-memory check. In both states `refuse_never_fits` asks the catalog for a provider's `ceiling` figure, an extrapolation past the measured requests, and refuses with 400 when it passes the host's memory less the reserve. The catalog answers only on the calibrated machine, and the provider only for the calibrated pack, so another host or pack gets no figure. A request without a figure reads no memory with the check off.
 
 ## Model gateway ownership
 
@@ -456,7 +456,8 @@ it on each request; `JsonApi` reads and updates the same instance. The productio
 JSON driver persists only preferences through an atomic replacement; embedded
 and stub instances use an isolated in-memory gateway. The page has no independent
 policy in local storage. `require_memory_estimate` defaults to false. Disabling it
-skips all memory admission checks, including checks against known estimates.
+skips the free-memory check, including checks against known estimates. It does not skip the
+refusal of a request the calibrated machine can never hold.
 
 The `[memory]` table selects the model release policy. `immediate`, the default, frees
 the previous model when another one runs or when the page leaves its workspace.

@@ -27,7 +27,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `default_backend`, `visible_backends` | Initial and available Image models. |
 | `default_video_backend`, `visible_video_backends` | Initial and available Video models. |
 | `default_voice_backend`, `visible_voice_backends` | Initial and available Voice models. |
-| `require_memory_estimate` | `false`. Require a measured peak for every media run and batch item. Settings → Generation or `POST /api/v1/settings` can change this app-wide policy. `false` skips all memory admission checks, including checks against known estimates. Saved app preferences override this startup default. |
+| `require_memory_estimate` | `false`. Require a measured peak for every media run and batch item. Settings → Generation or `POST /api/v1/settings` can change this app-wide policy. `false` skips the free-memory check, including checks against known estimates. A request the calibrated machine can never hold is still refused. Saved app preferences override this startup default. |
 | `settings_path` | `~/.config/open-imagine/settings.json`. Stores app preferences across restarts, without operation data. Relative paths resolve beside the TOML file. Stub servers keep preferences in memory and do not read or write this file. |
 | `[memory].policy` | `immediate` or `boundary`. `immediate` frees the previous model when another runs or the page leaves its workspace. `boundary` keeps loaded models and frees the oldest first when the next would pass `boundary_percent` of physical memory. |
 | `[memory].boundary_percent` | `84`. The share of physical memory that loaded models may hold under the boundary policy. |
@@ -191,8 +191,9 @@ itself. When the rewriter fits neither the boundary nor the memory free on the m
 frees the loaded models first and frees its rewriter when it ends, as before.
 
 The Settings menu's Generation section applies to every workspace and API caller.
-“Check memory before generation” is off by default. When off, Studio skips all
-memory admission checks, including checks against known estimates.
+“Check memory before generation” is off by default. When off, Studio skips the
+free-memory check, including checks against known estimates. It still refuses a request that
+the calibrated machine can never hold.
 Turn it on to check a measured setup against the available memory.
 A setup with no measurement runs unchecked, and the run's Details sheet says so.
 When enabled, admission checks the model peak plus the operating system reserve.

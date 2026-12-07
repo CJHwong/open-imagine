@@ -117,15 +117,24 @@ def _estimator_map(config):
     }
 
 
+def _ceiling_map(config):
+    return {
+        (provider.kind, provider.backend_id): provider.ceiling(config)
+        for provider in host_providers()
+        if provider.ceiling is not None
+    }
+
+
 def build_memory_estimates(config):
     if sys.platform == "linux":
         return CatalogMemoryEstimateGateway(
             _estimator_map(config),
+            ceilings=_ceiling_map(config),
             platform="linux",
             total_memory_gib=SPARK_TOTAL_MEMORY_GIB,
             tolerance_gib=0.5,
         )
-    return CatalogMemoryEstimateGateway(_estimator_map(config), machine="Apple M5 Pro")
+    return CatalogMemoryEstimateGateway(_estimator_map(config), ceilings=_ceiling_map(config), machine="Apple M5 Pro")
 
 
 def provider_for(kind, name):

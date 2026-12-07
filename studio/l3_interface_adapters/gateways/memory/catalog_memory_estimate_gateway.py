@@ -27,6 +27,7 @@ class CatalogMemoryEstimateGateway(MemoryEstimateGateway):
         self,
         estimators: Mapping[tuple[str, str], Callable[[Mapping[str, object]], float | None]],
         *,
+        ceilings: Mapping[tuple[str, str], Callable[[Mapping[str, object]], float | None]] | None = None,
         platform: str = "darwin",
         total_memory_gib: float = 64.0,
         tolerance_gib: float = 0.0,
@@ -34,16 +35,45 @@ class CatalogMemoryEstimateGateway(MemoryEstimateGateway):
         machine_name: Callable[[], str] | None = None,
     ):
         self._estimators = dict(estimators)
+        self._ceilings = dict(ceilings or {})
         self._platform = platform
         self._total_memory_gib = total_memory_gib
         self._tolerance_gib = tolerance_gib
         self._expected_machine = machine
         self._host_machine = (machine_name or _machine_name)() if machine is not None else ""
 
-    def estimate(self, payload: Mapping[str, object], total_memory_gib: float) -> float | None:
-        if sys.platform != self._platform or abs(total_memory_gib - self._total_memory_gib) > self._tolerance_gib:
+    def _calibrated_machine(self) -> bool:
+        """Whether this host's platform and, where one is named, its SoC are the measured ones."""
+        return sys.platform == self._platform and (
+            self._expected_machine is None or self._host_machine == self._expected_machine
+        )
+
+    def _calibrated_total(self, total_memory_gib: float) -> bool:
+        return abs(total_memory_gib - self._total_memory_gib) <= self._tolerance_gib
+
+    def ceiling(self, payload: Mapping[str, object], total_memory_gib: Callable[[], float]) -> float | None:
+        """The largest extrapolated figure of the request or its items, on the calibrated host only."""
+        if not self._calibrated_machine():
             return None
-        if self._expected_machine is not None and self._host_machine != self._expected_machine:
+        items = payload.get("items")
+        if not isinstance(items, list):
+            figure = self._ceiling_one(payload)
+        else:
+            shared = {key: value for key, value in payload.items() if key != "items"}
+            figures = [
+                one
+                for item in items
+                if isinstance(item, Mapping) and (one := self._ceiling_one({**shared, **item})) is not None
+            ]
+            figure = max(figures, default=None)
+        return figure if figure is not None and self._calibrated_total(total_memory_gib()) else None
+
+    def _ceiling_one(self, payload: Mapping[str, object]) -> float | None:
+        ceiling = self._ceilings.get((str(payload.get("kind")), str(payload.get("backend"))))
+        return ceiling(payload) if ceiling is not None else None
+
+    def estimate(self, payload: Mapping[str, object], total_memory_gib: float) -> float | None:
+        if not self._calibrated_machine() or not self._calibrated_total(total_memory_gib):
             return None
         items = payload.get("items")
         if not isinstance(items, list):

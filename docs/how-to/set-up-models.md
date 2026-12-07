@@ -49,8 +49,17 @@ missing files only and leaves every file already there as it is, so a finetune k
 weights. A complete folder needs no network. To fill it ahead of time instead:
 
 ```sh
-uv run --with huggingface-hub hf download dgrauet/ltx-2.5-mlx-q8 --local-dir ~/Library/Caches/models/ltx-2.5-q8
+uv run --with huggingface-hub hf download dgrauet/ltx-2.5-mlx-q8 --revision 746ca9aacb697d2c739f544d68b584214dedcc75 --local-dir ~/Library/Caches/models/ltx-2.5-q8
 ```
+
+The memory figures, and the refusal of a clip the 64 GiB M5 Pro can never hold, apply only to the
+pack they were measured on. The studio knows that pack by the record the download writes beside
+each file, under `.cache/huggingface/download/` in the folder: each must name the revision above
+and be no older than its file. A folder filled another way, such as a copy, an older revision or a
+finetune written over a file, runs without a memory figure, and with the memory check on its runs
+read `unmeasured`. Run the download above into the folder to write the records again. A hub id
+in `model_ltx25`, even `dgrauet/ltx-2.5-mlx-q8`, has no memory figure either: the studio fetches
+a hub id at the repository's latest commit, not the measured one. Use the folder.
 
 The `--local-dir` form writes real files. The shared cache form can leave the large weights as Xet
 pointers on a client without Xet support, and a run then fails on the first file it opens.

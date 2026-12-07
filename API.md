@@ -4,9 +4,9 @@ The API and page use the same controllers, model checks, model preparation, and 
 
 With memory checking enabled, Studio requires a calibrated estimate and enough available memory.
 It keeps an 8 GiB reserve for the operating system.
-With memory checking disabled, Studio skips memory admission checks.
+With memory checking disabled, Studio skips the free-memory check.
 Acceptance does not guarantee enough memory. Model validation and the shared operation lock still apply.
-Whether memory checking is on or off, LTX-2.5 on the Mac refuses a generate whose measured line, carried past its last row, passes 56 GiB (a 64 GiB Mac less the reserve). The operation fails with the figure, for example 1920 x 1088 at 273 frames or more.
+With memory checking on or off, Studio refuses with `400` a request that the calibrated machine can never hold. Today only LTX-2.5 has such a figure, on the 64 GiB Apple M5 Pro with the pinned `dgrauet/ltx-2.5-mlx-q8` pack in a folder the pinned download filled (docs/how-to/set-up-models.md). A hub id in `model_ltx25` has no figure, even this pack's, because the download takes the repository's latest commit. The figure carries the measured line past the largest clip measured, so it is an estimate, not a measured peak. A generate is refused when that figure passes the machine's memory less the 8 GiB reserve, for example 1920 x 1088 at 273 frames or more. The refusal comes at submit, before a queue slot, and again when a queued request starts. Another Mac, another SoC or another pack has no figure: the request runs, `unmeasured` when the check is on.
 Qwen remains at full precision. Selecting a model does not load its weights.
 Official Qwen Turbo temporarily raises the MLX wired-memory budget during Generate, Edit, and batch prompt preparation, bounded by MLX’s recommended working set and 75% of physical RAM. It synchronizes outstanding work and restores the previous process limit after success, failure, or cancellation. This internal memory policy also applies to UI requests; it adds no request parameter and changes no sampling settings.
 
@@ -1374,7 +1374,8 @@ starts, and refuses it with 503 if it does not fit. The check counts the memory 
 that the run unloads first as free. A setup with no measurement runs unchecked, and its
 operation carries `"memory_check": "unmeasured"`; a checked one carries `"measured"`. In a
 batch, the measured items decide, and one unmeasured item marks the batch. With `false`,
-Studio skips all memory admission checks and the operation has no `memory_check`. A policy change
+Studio skips the free-memory check and the operation has no `memory_check`. The refusal of a
+request the calibrated machine can never hold still applies, as described at the top. A policy change
 does not cancel operations already admitted.
 
 ### Model release policy

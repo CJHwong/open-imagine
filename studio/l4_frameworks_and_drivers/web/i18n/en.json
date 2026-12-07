@@ -1190,7 +1190,7 @@
   "settings.memory.enabled": "Studio checks available memory for measured setups, for all workspaces and API callers.",
   "settings.memory.failed": "Could not update Studio memory settings: {message}",
   "settings.memory.heading": "Memory (all workspaces)",
-  "settings.memory.help": "This affects everyone using Studio. Turn off to skip all memory checks before generation.",
+  "settings.memory.help": "This affects everyone using Studio. Turn off to skip the free-memory check before generation. A request this machine can never hold is still refused.",
   "settings.memory.require": "Check memory before generation",
   "settings.toggle": "Settings",
   "stage.action.download": "Download",

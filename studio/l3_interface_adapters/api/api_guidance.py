@@ -15,7 +15,8 @@ GUIDANCE = {
     "updateSettings": (
         "Change the app-wide memory policy only when the user asks. Send exactly one boolean: "
         "require_memory_estimate. True checks a measured setup against the available memory and runs an unmeasured one unchecked. "
-        "False skips all memory admission checks, including checks against known estimates. The choice persists across restarts; stub servers keep it only for their "
+        "False skips the free-memory check, including checks against known estimates; a request the calibrated machine can never hold is still refused with 400. "
+        "The choice persists across restarts; stub servers keep it only for their "
         "session. This endpoint refuses private-key headers and does not stop already admitted work."
     ),
     "readOpenApi": (
@@ -57,7 +58,8 @@ GUIDANCE = {
         "202 means accepted, not successful: validation, model loading, and inference may fail in the worker. "
         "Only one operation owns model memory. With a queue, a busy server accepts the request and reports "
         "queue_position; without one, it answers 409. "
-        "When memory checks are enabled, an unmeasured setup runs unchecked and its operation carries memory_check: unmeasured. Measured requests check available memory before execution. When checks are disabled, Studio skips all memory admission checks. "
+        "When memory checks are enabled, an unmeasured setup runs unchecked and its operation carries memory_check: unmeasured. Measured requests check available memory before execution. When checks are disabled, Studio skips the free-memory check. "
+        "Either way, a request whose extrapolated figure passes what the calibrated machine can hold is refused with 400; choose a smaller size or fewer frames. "
         "A run never downloads: a model that is not prepared returns 409 naming kind=prepare, which downloads, packs "
         "and loads that model and its prompt rewriter once and takes no private key. Public results expire after 10 minutes, 32 operations, or 256 MiB, and on restart. Private results stay encrypted on disk for one hour and support repeated downloads. "
         "API batches need no browser continuation; legacy page image batches reserve their next item for 30 seconds."

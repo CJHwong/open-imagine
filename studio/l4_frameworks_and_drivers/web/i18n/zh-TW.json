@@ -1181,7 +1181,7 @@
   "settings.memory.enabled": "所有工作區與 API 呼叫端皆檢查記憶體。有實測資料的設定，Studio 會檢查可用記憶體。",
   "settings.memory.failed": "無法更新 Studio 記憶體設定：{message}",
   "settings.memory.heading": "記憶體（所有工作區）",
-  "settings.memory.help": "此設定會影響所有 Studio 使用者。關閉後，生成前不再檢查記憶體。",
+  "settings.memory.help": "此設定會影響所有 Studio 使用者。關閉後，生成前不再檢查可用記憶體。這台機器一定放不下的請求，Studio 仍會拒絕。",
   "settings.memory.require": "生成前檢查記憶體",
   "settings.toggle": "設定",
   "stage.action.download": "下載",

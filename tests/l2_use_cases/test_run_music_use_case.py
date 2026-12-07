@@ -68,6 +68,7 @@ def test_failed_cleanup_removes_phantom_memory_and_keeps_its_runtime_for_retry()
     assert residency.resident_ids() == ()
     assert residency.resident_gib("yue_2") == 0
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 10
     admission = ResourceAdmission(
         lambda: (64 * GIB, 15 * GIB), estimates, InMemoryStudioSettingsGateway(True), residency.resident_gib

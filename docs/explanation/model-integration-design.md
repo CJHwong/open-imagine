@@ -135,7 +135,9 @@ Replace the independent estimator registry with a generic catalog-backed
 settings, including precision and quantization. Calibration conditions remain
 explicit; an unmeasured setup has no estimate rather than an invented peak, so it
 runs unchecked and its operation says so. The app setting defaults to off and skips
-all memory admission checks. When enabled, a measured setup must fit the available memory.
+the free-memory check. When enabled, a measured setup must fit the available memory. In both
+states a provider's `ceiling`, a figure extrapolated past its measured requests, refuses a request
+the calibrated machine can never hold. It never admits a request and never marks one measured.
 Preserve batch result-memory accounting.
 
 ### LoRA configuration

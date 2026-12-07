@@ -281,8 +281,11 @@ class JsonApi:
             if batch_items is not None:
                 resource_payload["items"] = batch_items
             self._validate_resource_requests(str(kind), resource_payload)
-            # A queued request checks its headroom when its turn comes.
-            if not queued:
+            # A queued request checks its headroom when its turn comes. A request this machine
+            # can never hold is refused now, before it takes a slot.
+            if queued:
+                self._resource_admission.refuse_never_fits(resource_payload)
+            else:
                 self._resource_admission(resource_payload)
             coverage = self._resource_admission.coverage(resource_payload)
             if coverage is not None:

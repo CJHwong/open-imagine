@@ -190,10 +190,6 @@ def _track_peak_gib(token_count: float, keyframes: int, extra: float) -> float |
     return round(TRACK_BASE_GIB + TRACK_GIB_PER_KTOKEN * above + MARGIN_GIB + extra, 2)
 
 
-# A 64 GiB Mac keeps 8 GiB for the system, so a clip whose fitted peak passes 56 GiB cannot run.
-REFUSAL_GIB = 56.0
-
-
 def fitted_peak_gib(
     width: int,
     height: int,
@@ -215,18 +211,27 @@ def fitted_peak_gib(
     return line + MARGIN_GIB + extra
 
 
-def refused_peak_gib(
-    width: int,
-    height: int,
-    frames: int,
-    track: bool = False,
-    fast: bool = False,
-    lora: bool = False,
-    keyframes: bool = False,
-) -> float | None:
-    """The fitted peak of a clip that cannot run on a 64 GiB Mac, or None for one that can."""
-    peak = fitted_peak_gib(width, height, frames, track, fast, lora, keyframes)
-    return peak if peak > REFUSAL_GIB else None
+def ceiling_peak_gib(payload: Mapping[str, object]) -> float | None:
+    """The fitted line of a generate, carried past its last measured row, or None for an edit or
+    a shape it cannot read. It is an extrapolation, not a measured peak: admission uses it only to
+    refuse a clip the calibrated machine can never hold, and the clip stays unmeasured otherwise.
+    An edit has its own figures."""
+    if str(payload.get("mode") or "generate") != "generate":
+        return None
+    width = _positive_integer(payload.get("width", 384))
+    height = _positive_integer(payload.get("height", 384))
+    frames = _positive_integer(payload.get("num_frames", 25))
+    if width is None or height is None or frames is None:
+        return None
+    return fitted_peak_gib(
+        width,
+        height,
+        frames,
+        track=bool(payload.get("audio") or payload.get("has_audio")),
+        fast=bool(payload.get("fast_mode")),
+        lora=bool(payload.get("loras")),
+        keyframes=bool(payload.get("references")),
+    )
 
 
 def _keyframes(references: object) -> int | None:
