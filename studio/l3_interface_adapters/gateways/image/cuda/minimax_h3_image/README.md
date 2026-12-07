@@ -7,7 +7,7 @@ The host release also runs when serialization fails.
 
 The measurements below use DGX Spark (NVIDIA GB10), Torch 2.15.0+cu132, TorchAO 0.18.0, mslk 1.4.0, and Diffusers 0.43.0.
 The model revision is `5f90473023975e6271b0ed1dd84c4e88e4bbc6d3`.
-The FP8 pack contains an FP8 transformer and an NVFP4 text encoder.
+Until #106 (2026-11-20) the FP8 pack held an FP8 transformer and an NVFP4 text encoder. Since #106 the `fp8` build loads its text encoder in FP8, and the `fp8-encoder` build (#210) does the same. `nvfp4` keeps the NVFP4 weight-only encoder, and `bf16` writes no pack.
 
 ## FP8 activation quantize
 
@@ -41,6 +41,19 @@ Through the studio, seed 7, A/B on 2026-12-06, every decoded PNG matched:
 | Edit, one reference, warm | 35.43, 35.7 | 26.96 to 28.16 |
 
 A 2048 generate did not run through the studio. Its claim rests on the kernel byte test above and on a patched fp8 linear that matched TorchAO byte for byte at 4400 rows by 14336.
+
+On 2026-12-07 the production child at `65d0e497` closed that gap.
+The data and scale bytes matched TorchAO at 21 shapes, from 9291 to 24651 rows and K from 2688 to 25600, and on edge rows, 3-d and non-contiguous inputs and an empty input.
+Four configurations the kernel does not support fell back to TorchAO with equal bytes.
+The kernel compiled one variant and never recompiled.
+Through the studio, with the kernel off and on, every decoded PNG matched:
+
+| Image | Kernel off (s) | Kernel on (s) |
+|---|---:|---:|
+| Generate 2048 | 28.32 | 21.0 to 21.4 |
+| Edit 2048, four references at 2048 | 293.0 | 249.5 |
+
+The edit with one reference at 2048 and a 2048 output also matched.
 
 The child points `TRITON_PTXAS_PATH` at `/usr/local/cuda/bin/ptxas` when that file exists, as the H3 video child does. Triton's bundled ptxas rejects `sm_121a` on the DGX Spark, so the kernel would not compile without it.
 

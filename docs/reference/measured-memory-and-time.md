@@ -162,7 +162,7 @@ Admission headroom on macOS comes from `vm_stat`: free and inactive pages at the
 
 ### Image
 
-Qwen uses BF16; FLUX.3 uses q8; H3-Image uses int8; Krea uses packed 8-bit weights.
+Qwen uses BF16; FLUX.3 uses q8; H3-Image uses int8; Krea uses packed 8-bit weights. The shipped `studio.toml` loads Qwen Turbo at 8 bits since #209; its rows are under [Qwen Turbo with compile off](#qwen-turbo-with-compile-off-2026-12-06).
 FLUX.2 uses BF16 transformer weights and an F16 text encoder. Viggle uses BF16 LoRA weights and a BF16/F32 base.
 
 #### FLUX.3 Klein (`flux_3_klein`)
@@ -488,7 +488,7 @@ of the studio's process tree, sampled once a second, less the 13 GiB the idle st
 held before each case. Rows that swapped may read low.
 
 AuK split a script into calls of at most 25 seconds when these rows were taken. The Mac now splits
-at 15 seconds (see "AuK on 15-second calls, 2026-12-06" below). The longest call and the reference
+at 15 seconds (see "AuK on 15-second calls, 2026-12-06" below), and CUDA keeps 25 seconds (#208). The longest call and the reference
 length set the peak; the number of calls does not.
 
 | Request | Longest call (s) | Reference (s) | Peak above idle (GiB) | Swap-outs |
@@ -709,7 +709,25 @@ through the operations API:
 
 A custom edit has no `mode`, so it takes the generate formula. Its drops were 22.88 at
 384 × 384 × 49 (estimate 25.48), 23.34 at 768 × 448 × 97 and 22.91 at 768 × 768 × 97 (estimate
-32.73). Layout to Render has its own estimate since 2026-12-07; see the next section.
+32.73). Layout to Render has its own estimate since 2026-12-07; see [LTX-2.5 Layout to Render](#ltx-25-layout-to-render-2026-12-07).
+
+The YuE2 required sequence (Generate, Plan, Transcribe, cached Cover, new-reference Cover,
+Generate, Release) ran once as shipped and once with the worker keeping the generator through a
+transcription miss:
+
+| Step | Shipped (s) | Generator kept (s) |
+| --- | ---: | ---: |
+| first generate | 86.0 | 84.9 |
+| generate again | 82.9 | 80.9 |
+| plan | 11.2 | 11.2 |
+| transcribe, 60 s reference | 7.2 | 6.2 |
+| cover, cached transcription | 49.6 | 46.6 |
+| cover, new 45 s reference | 82.9 | 78.9 |
+| generate | 81.9 | 81.9 |
+
+Keeping the generator saved 1 to 4 s a step, the size of the 2 s spread between the two plain
+generates, and raised the transcription drop from 1.46 to 4.04 GiB. The songs and covers were
+identical. The shipped lifecycle stays.
 
 ### LTX-2.5 Layout to Render, 2026-12-07
 
@@ -764,24 +782,6 @@ none. An earlier campaign on the same day sent Layout's fields without `mode`. T
 ran a Generate with the look image as a keyframe, and dropped the clip and the effect without an
 error. Its rows measure that Generate, not Layout, and are not used here.
 
-The YuE2 required sequence (Generate, Plan, Transcribe, cached Cover, new-reference Cover,
-Generate, Release) ran once as shipped and once with the worker keeping the generator through a
-transcription miss:
-
-| Step | Shipped (s) | Generator kept (s) |
-| --- | ---: | ---: |
-| first generate | 86.0 | 84.9 |
-| generate again | 82.9 | 80.9 |
-| plan | 11.2 | 11.2 |
-| transcribe, 60 s reference | 7.2 | 6.2 |
-| cover, cached transcription | 49.6 | 46.6 |
-| cover, new 45 s reference | 82.9 | 78.9 |
-| generate | 81.9 | 81.9 |
-
-Keeping the generator saved 1 to 4 s a step, the size of the 2 s spread between the two plain
-generates, and raised the transcription drop from 1.46 to 4.04 GiB. The songs and covers were
-identical. The shipped lifecycle stays.
-
 ### LTX-2.5 Generate on the Mac, 2026-12-07
 
 Office M5 Pro, 64 GiB, the q8 pack, main 7c7ecfff, the memory check off, a fresh studio per case, the prompt pass off, seed 11. Time is the operation's active time, from its start to its end, so it includes the preparing stage (5.6 to 6.6 s on every row). The drop is the fall in `vm_stat` free + inactive from submit. fit3 and fit6 were named as held out before the fit.
@@ -801,7 +801,7 @@ The fit keeps the shape terms of the shared fit, and a least-squares fit over th
 
 - One intercept, no separate cold load: the runner starts a pipeline per clip, so a second run in the same studio was no faster.
 - The old tree 78be854e ran the 768x768x97 request in 109.9 s the same day, against 105.4 s here, one run each. The speedup from the 2026-11-12 sweep is not in this repo's code; it lies in the environment: the pack on disk, macOS or the machine load.
-- The drop stays at 20 to 23 GiB from 384x384x25 to 1920x1088x49, while the Mac generate charge is 25 to 54 GiB. The drop is elastic, and the charge was not refit.
+- The drop stays at 20 to 23 GiB from 384x384x25 to 1920x1088x49, while the Mac generate charge is 25 to 54 GiB. The drop is elastic, and the charge was not refit. The charge applies only with the prompt pass on: a generate with it off, as in these rows, or with an audio track, a LoRA or Fast mode has no figure and runs unchecked (`gateways/video/mlx/ltx_2_5/memory_estimate.py`).
 - Only the LTX-2.5 MLX backend takes this fit. No Edit was run, so an Edit keeps its old floor and setup of 72 s. LTX-2.3, the checkpoint packs and CUDA keep their figures. A LoRA and Fast mode were not measured again.
 
 ### Qwen Turbo warm admission, 2026-12-06
@@ -900,7 +900,7 @@ Quantized dispatch, from the checkpoint to the kernel:
 | --- | --- | --- | --- | --- |
 | Qwen Turbo bf16 | bf16 | bf16 | `nvjet_sm121_tst_mma_...` for GEMM, `pytorch_flash::flash_fwd_kernel` for attention | Already optimized |
 | Qwen Turbo NVFP4 | NVFP4 W4A4 | NVFP4 | `cutlass3x_sm120_bstensorop_..._ue4m3xe2m1` plus activation kernels | Measured, not implemented; dropped for grain |
-| H3-Image fp8 | FP8 W8A8 per row | FP8 | CUTLASS 3.x FP8 device kernel, with separate activation quantization | Implemented; used for memory |
+| H3-Image fp8 | FP8 W8A8 per row | FP8 | CUTLASS 3.x FP8 device kernel; the activation quantization was separate eager kernels, and since #206 it is one Triton row kernel | Implemented; used for memory |
 | H3-Image NVFP4 | encoder NVFP4 weight only, transformer NVFP4 W4A4 | encoder bf16, transformer NVFP4 | encoder `nvjet_sm121_tst_mma_...`, transformer `cutlass3x_sm120_...` | Dropped for grain |
 | H3 video | encoder and transformers NVFP4 W4A4 | NVFP4 | `cutlass3x_sm120_...` | Implemented |
 | LTX-2.5 enhancer | NVFP4 W4A4 with a static cache | NVFP4 | `cutlass3x_sm120_...` | Implemented |
@@ -918,13 +918,15 @@ cutlass cannot initialize`. `KernelPreference.TORCH` runs, and the H3-Image buil
 On the measured H3-Image transformer shapes, rowwise FP8 W8A8 was slower than bf16 for
 every projection. At 4096 tokens: qkv 51.6 against 89.7 TFLOP/s, output 37.6 against 81.3,
 up projection 88.0 against 99.6, down projection 36.6 against 89.1. The FP8 path spends
-0.5 to 2.1 ms per layer in separate activation quantization kernels. The fp8 build is
+0.5 to 2.1 ms per layer in separate activation quantization kernels; #206 replaced them with
+one Triton row kernel on 2026-12-06. The fp8 build is
 still the default because the whole model at bf16 is about 127 GB, and this machine has
 121.7 GiB. A build with an fp8 encoder and a bf16 transformer would need about 96 GiB
 before activations. That build, an fp8 encoder with a bf16 transformer, was built and measured
-on 2026-12-06. It is faster on large outputs and edits: a 2048 square took 21 to 22 s against
-27 to 28 s, and a one-reference 2048 edit 57.9 s against 91.9 s. It is slower on small and cold
-runs. It idled at 92.3 GiB after its first image and up to 103.9 after four references at 2048,
+on 2026-12-06, at `dd860f32`, before the Triton kernel (#206). On that tree it was faster on large
+outputs and edits: a 2048 square took 21 to 22 s against 27 to 28 s for fp8, and a one-reference
+2048 edit 57.9 s against 91.9 s. It was slower on small and cold runs. With the Triton kernel, fp8
+is faster for every generate; see [fp8 and fp8-encoder time](#fp8-and-fp8-encoder-time-2026-12-07). It idled at 92.3 GiB after its first image and up to 103.9 after four references at 2048,
 because the child kept the allocator pool of its largest job. Since 2026-12-07 the child frees
 that pool after each answer, and the same sequence idles at 92.1 to 93.6 GiB.
 A 2048 edit with four references peaked at 104.24 GiB warm and 102.80 GiB from a fresh load. The
@@ -988,7 +990,8 @@ events. Studio times run through the studio on a port of their own, seed 7, with
 | H3-Image attention backend | See the cuDNN paragraph above. | Rejected |
 | Drama-3 decode | The CUDA graphs already ship. Warm generates took 1.35 to 1.41 s per audio second with them and 1.66 to 1.71 with `FISH_DRAMA3_CUDA_GRAPH=0`. In a timeline, `gemv` took 62% of kernel time and the fused MoE kernel 11%. | Already optimized |
 | YuE2 decode | CUDA graphs and a static KV cache already ship. Warm decode with graphs: bf16 40.8 tokens/s against 36.6 eager, NVFP4 91 to 94 against 40.9. A compile in place of the graphs gained 1 to 2% and cost a 16 s first request. | Already optimized; compile rejected |
-| H3 video NVFP4 activations | Each NVFP4 GEMM first takes the activation's absolute maximum for its per-tensor scale: the abs kernel 2.9 to 4.9%, the reduce 2.5% and the quantize kernel 2.9% of kernel time. The code is torchao 0.18's. | Investigated; upstream-owned |
+| H3 video NVFP4 activations | Each NVFP4 GEMM first takes the activation's absolute maximum for its per-tensor scale: the abs kernel 2.9 to 4.9%, the reduce 2.5% and the quantize kernel 2.9% of kernel time. The code is torchao 0.18's. The child now takes the amax in one pass, `torch.linalg.vector_norm(x, inf)`, and hands the input to torchao's own handlers; the quantize kernel is unchanged. The amax at 12,950 × 14,336 fell from 4.72 to 1.58 ms. Base H3 512 × 288 × 73 warm went from 102.21 and 101.35 s to 96.27 and 94.7 s, every clip byte-identical. See the [H3 CUDA README](../../studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/README.md#why-it-looks-like-this). | Shipped in #205 |
+| H3-Image fp8 activations | Each fp8 linear quantized its input in seven eager kernels, about 19% of kernel time in an Nsight trace. One Triton row kernel now does it in the same roundings. The bytes match torchao, and warm 1024 generates went from 6.06 to 6.53 s to 4.10 to 5.13 s. On 2026-12-07 a 2048 generate took 28.32 s with the kernel off and 21.0 to 21.4 s with it on, with equal pixels. See the [H3-Image CUDA README](../../studio/l3_interface_adapters/gateways/image/cuda/minimax_h3_image/README.md#fp8-activation-quantize). | Shipped in #206 |
 
 ### Image
 
@@ -1008,7 +1011,7 @@ retained pool from an earlier one. The fresh-studio peaks that admission uses ar
 
 #### MiniMax H3-Image CUDA (`minimax_h3_image`)
 
-The native-size study uses seed 7, six steps, and a resident child. The 1024-square generate and edit rows are medians of three runs; other rows use one request.
+The native-size study uses seed 7, six steps, and a resident child. The 1024-square generate and edit rows are medians of three runs; other rows use one request. These rows are Sources 4 and 5, before the Triton activation kernel (#206) and the allocator release (#216); the current warm fp8 times are in [fp8 and fp8-encoder time](#fp8-and-fp8-encoder-time-2026-12-07).
 Peak RSS is the largest sampled process-tree resident memory. It can omit GPU allocations.
 
 | Request | Peak RSS (GiB) | Time (s) | Result | Source |

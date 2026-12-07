@@ -3,6 +3,7 @@
 How an MLX backend uses unified memory, how the studio measures it, and what the measurements
 cover. The numbers are in [measured memory and time](measured-memory-and-time.md). This page
 holds the method, so a new MLX backend starts from it rather than from a copied table.
+The lessons that hold beyond this project are in [Apple Silicon and MLX guidance](../explanation/apple-silicon-guidance.md).
 
 ## Scope
 
@@ -163,10 +164,10 @@ M5 Pro. `Campaign` says what changed after the accounting review.
 | `minimax_h3_image` | image | yes | yes, table | no change | |
 | `viggle_turbo` | image | no | yes, table | no change | No estimate, runs unchecked |
 | `ltx_2_3` | video | no | yes, table | no change | No estimate, runs unchecked; previews had dark last frames |
-| `ltx_2_5` | video | yes | yes, table | no change | A custom edit takes the generate figure, which covers its drops; layout has no estimate |
+| `ltx_2_5` | video | yes, generate with the prompt pass on; Layout above 1280 × 704 × 49 | yes, table | Layout charge and time fit (#215); generate time refit (#218) | A custom edit takes the generate figure, which covers its drops; Layout up to 1280 × 704 × 49 and a generate with the prompt pass off, an audio track, a LoRA or Fast mode have no estimate |
 | `minimax_h3` | video | yes | yes, table | no change | 512 × 288 × 73 dropped 33.69 GiB against 35.6 |
 | `minimax_h3_flash` | video | yes | yes, 2026-12-05 row | no change | |
-| `auk_flash` | voice | yes | yes, table | 4.4 s edit; clone refs to 120 s | A longer edit or instruction is one call and has no estimate |
+| `auk_flash` | voice | yes | yes, table | 4.4 s edit; clone refs to 120 s; 15 s calls (#208) | A longer edit or instruction is one call and has no estimate |
 | `auk_base` | voice | yes | yes, 2026-12-05 | Estimator added | |
 | `drama_3` | voice | yes | yes, table | Credit `0.0` | 800-word requests and the seed 11 case reach `max_tokens` |
 | `yue_2` | music | yes | yes, lifecycle and transcription tables | Credit `0.0`; transcription estimate 16.0 to 6.0 | Keeping the generator through a transcription saved 1 to 4 s; not adopted |
@@ -202,3 +203,6 @@ campaign tested every option on it.
   with one reference of up to 1 MP. At 1 MP, with two references, or with a larger input, the
   runs compressed memory heavily and the drop was not stable, so those have no estimate.
 - H3 Flash has a measured row at 1024 × 576 × 175, which the 35.6 GiB estimate covers.
+- AuK splits a script into calls of at most 15 seconds on MLX and 25 seconds on CUDA (#208). A 224-word design needs 34.0 GiB instead of 40.6. A seconds value still makes one call of up to 25 seconds.
+- LTX-2.5 Layout to Render has a charge since #215: none up to the token count of 1280 × 704 × 49, because the drop is elastic, and 54.04 GiB above it, a lower bound. Layout takes its own time fit. See [LTX-2.5 Layout to Render](measured-memory-and-time.md#ltx-25-layout-to-render-2026-12-07).
+- The LTX-2.5 generate time was refit in #218: scale 0.8143 (was 1.46), an 8.0 s intercept plus the 15 s prompt pass, and an audio factor of 5.5 (was 2.5). An edit keeps its 72 s setup. See [LTX-2.5 Generate on the Mac](measured-memory-and-time.md#ltx-25-generate-on-the-mac-2026-12-07).
