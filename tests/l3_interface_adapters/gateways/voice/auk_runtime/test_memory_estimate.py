@@ -209,3 +209,14 @@ def test_a_reference_to_the_adapter_limit_has_a_bound():
     estimate = estimate_peak_gib({"mode": "clone", "text": SHORT, "reference": reference(115)})
 
     assert estimate is not None and estimate - MARGIN_GIB > 17.2  # the 2026-12-05 115-second clone
+
+
+def test_an_automatic_design_is_charged_for_its_longest_chunk_as_spoken():
+    # Three sentences, 41 words: chunks of 8.89 and 6.30 s, so 29.3 GiB. Measured without the joining space they
+    # were one chunk of 15.19 s, charged 34.7 GiB, which a Mac with 40 GiB free refused.
+    text = (
+        "The next train to the harbour leaves from platform three in ten minutes. Please keep your ticket ready "
+        "and stand behind the yellow line. Passengers for the airport should change at the central station, where "
+        "the express runs every quarter hour."
+    )
+    assert estimate_peak_gib({"mode": "design", "text": text, "seconds": 0}) == 29.3

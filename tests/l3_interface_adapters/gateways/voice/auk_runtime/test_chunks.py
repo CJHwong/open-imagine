@@ -64,3 +64,23 @@ def test_the_mac_length_splits_what_the_cuda_length_keeps_in_one_call():
     chunks = chunk_text(text, MLX_CHUNK_SECONDS)
     assert len(chunks) == 2
     assert all(estimate_seconds(chunk) <= MLX_CHUNK_SECONDS for chunk in chunks)
+
+
+ANNOUNCEMENT = (
+    "The next train to the harbour leaves from platform three in ten minutes. Please keep your ticket ready "
+    "and stand behind the yellow line. Passengers for the airport should change at the central station, where "
+    "the express runs every quarter hour. The café on the upper level is open until midnight, and the lifts are "
+    "next to the north stairs. If you need help with luggage, please ask a member of staff in a blue jacket. "
+    "Thank you for travelling with us today, and have a safe journey home."
+)
+
+
+def test_a_chunk_is_measured_with_the_space_it_is_joined_with():
+    # Measured without the space, "minutes.Please" read as one word, and this script's first chunk
+    # held three sentences and 15.19 seconds.
+    chunks = chunk_text(ANNOUNCEMENT, MLX_CHUNK_SECONDS)
+    assert [round(estimate_seconds(chunk), 2) for chunk in chunks] == [8.89, 13.33, 10.74]
+    assert chunks[0].endswith("behind the yellow line.")
+    assert chunks[1].endswith("open until midnight, and the lifts are next to the north stairs.")
+    assert " ".join(chunks) == ANNOUNCEMENT
+    assert all(estimate_seconds(chunk) <= MLX_CHUNK_SECONDS for chunk in chunks)
