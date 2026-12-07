@@ -292,3 +292,14 @@ def test_a_clip_drawn_against_a_track_is_refused_on_the_track_line():
     assert ltx_memory.refused_peak_gib(1920, 1088, 121, track=True) == pytest.approx(59.8, abs=0.05)
     assert ltx_memory.refused_peak_gib(1920, 1088, 121) is None
     assert ltx_memory.refused_peak_gib(1280, 704, 241, track=True) is None
+
+
+@pytest.mark.parametrize(
+    ("shape", "track", "last_unchecked", "first_refused"),
+    (((1920, 1088), False, 265, 273), ((1920, 1088), True, 105, 113), ((1280, 704), True, 249, 257)),
+)
+def test_the_refusal_starts_where_the_line_passes_the_ceiling(shape, track, last_unchecked, first_refused):
+    width, height = shape
+
+    assert ltx_memory.refused_peak_gib(width, height, last_unchecked, track=track) is None
+    assert ltx_memory.refused_peak_gib(width, height, first_refused, track=track) is not None

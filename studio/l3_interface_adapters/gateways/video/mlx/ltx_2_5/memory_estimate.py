@@ -76,9 +76,8 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 # on and peaked at most 1.87 GiB above that line, so the pass does not raise the peak by itself.
 # Fast adds 0.1 GiB and a LoRA 2.0 GiB; neither ran with the pass off. The LoRA rows used the largest
 # LTX-2.5 file on hand, 1.71 GB, so the 2.0 holds for a file up to that size. A track grows with
-# the clip, so it has a line of its own: the upper hull of its six rows, from 27.47 at 0.576 k
-# tokens to 37.90 at 11.44 k (the first line, 0.88 per k, read 37.06 there), and no figure above
-# the largest.
+# the clip, so it has a line of its own: the upper hull of its rows, from 27.47 at 0.576 k tokens
+# to 37.90 at 11.44 k, and no figure above 22.0 k, the largest track clip measured.
 # Past 121 frames, measured on 2026-12-07 the same way, enhance off and on:
 #
 #   case                 ktokens   off peak GiB   on peak GiB   line GiB
