@@ -302,6 +302,8 @@ def serve(variant: Variant) -> None:
     """One JSON line in, one out. json.dumps escapes newlines, so a message is one line."""
     replies, sys.stdout = sys.stdout, sys.stderr  # an engine library may print on stdout
     engine = load_engine(variant)
+    import torch
+
     log("ready")
     for line in sys.stdin.buffer:
         if not line.strip():
@@ -314,6 +316,10 @@ def serve(variant: Variant) -> None:
             reply = {"error": f"{type(error).__name__}: {error}"}
         reply["request_id"] = job.get("request_id", "")
         print(json.dumps(reply), file=replies, flush=True)
+        # The allocator keeps the largest call's pool: on the DGX Spark a clone from a 120 s
+        # reference left the child 45 GiB below the start, against about 16 for a short call.
+        # Freeing it after each answer, failed ones included, returns the idle to the short figure.
+        torch.cuda.empty_cache()
 
 
 def main() -> None:

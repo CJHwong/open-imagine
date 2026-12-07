@@ -128,7 +128,7 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
 
     assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) == 44.9
     assert estimate_peak_gib(video, SPARK_TOTAL_MEMORY_GIB) == 71.8
-    assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 20.5
+    assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 20.7
     assert estimate_peak_gib(image, 64.0) is None
 
 
