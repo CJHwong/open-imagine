@@ -137,6 +137,8 @@ def main():
         page.goto(BASE + "/?workspace=voice")
         page.wait_for_function("document.getElementById('voice-studio')?.ready")
         page.locator("#voice-text").fill("A calm narrator with a warm, clear voice.")
+        # Design mode needs a voice description as well as the script, or Generate stays disabled.
+        page.locator("#voice-description").fill("A warm, low voice that speaks slowly.")
         page.locator("#voice-generate").click()
         page.wait_for_selector("#shared-operation-details", state="visible", timeout=15000)
         page.locator("#shared-operation-details").click()
