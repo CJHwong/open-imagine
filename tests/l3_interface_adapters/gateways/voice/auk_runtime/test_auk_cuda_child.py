@@ -212,7 +212,7 @@ def engines(tmp_path):
     FakeAuk.built = []
     FakeConverter.built = 0
     downloads = []
-    settings = SimpleNamespace(integrated=True, emptied=0)
+    settings = SimpleNamespace(integrated=True, emptied=0, seeds=[])
 
     def download(repo, revision=None):
         downloads.append((repo, revision))
@@ -229,6 +229,7 @@ def engines(tmp_path):
             "nn": SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d),
             "bfloat16": "bf16",
             "float32": "f32",
+            "manual_seed": settings.seeds.append,
             "cuda": SimpleNamespace(
                 get_device_properties=lambda device: SimpleNamespace(is_integrated=settings.integrated),
                 empty_cache=empty_cache,
@@ -339,6 +340,28 @@ def test_the_call_carries_the_length_the_seed_and_no_reference(engines):
     messages, audio, heard, gen_seconds, seed = engine.calls[0]
     assert (audio, heard, gen_seconds, seed) == (None, None, None, 7)
     assert messages == [{"role": "user", "content": [{"type": "text", "text": "Say hi."}]}]
+
+
+def test_a_user_reference_seeds_the_draw_that_encodes_it_before_the_engine_runs(engines, monkeypatch, tmp_path):
+    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["flash"])
+    generate = engine.generate
+    engine.generate = lambda *args, **kwargs: (engines.settings.seeds.append("generate"), generate(*args, **kwargs))[1]
+    clip = base64.b64encode(wav(0.2)).decode()
+    child.answer(engine, json.loads(job(audio=clip, seed_reference=True)))
+    assert engines.settings.seeds == [7, "generate"]
+
+
+def test_a_reference_the_engine_made_itself_leaves_the_generator_as_it_was(engines, monkeypatch, tmp_path):
+    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["flash"])
+    clip = base64.b64encode(wav(0.2)).decode()
+    child.answer(engine, json.loads(job(audio=clip)))
+    child.answer(engine, json.loads(job(audio=clip, seed_reference=False)))
+    child.answer(engine, json.loads(job(audio=clip, seed_reference=True, seed=None)))
+    assert engines.settings.seeds == []
 
 
 def test_convert_turns_traditional_into_simplified_first(engines):

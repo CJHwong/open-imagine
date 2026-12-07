@@ -426,6 +426,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "number",
                     "description": "Model-specific reference duration limit, checked before loading weights.",
                 },
+                "reference_limit_note": {
+                    "type": "string",
+                    "description": "Said after the reference limit when a reference is too long: where a longer one fits. Empty when there is nothing to add.",
+                },
                 "max_reference_megabytes": number,
                 "max_seconds": number,
                 "max_batch_items": integer,

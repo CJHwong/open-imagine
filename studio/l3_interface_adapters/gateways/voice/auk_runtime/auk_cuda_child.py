@@ -271,6 +271,13 @@ def answer(engine, job: dict) -> dict:
     messages = [{"role": "user", "content": content}]
     engine.steps.done = 0
     log(f"step 0/{engine.steps.total}")
+    if job.get("seed_reference") and job.get("seed") is not None:
+        # Upstream's reference encode samples `mean + randn * std` before `sample` seeds the
+        # generator, so a clone drew from whatever state the last call left. The seed set here
+        # reaches only that draw: `sample` seeds again before its own noise.
+        import torch
+
+        torch.manual_seed(int(job["seed"]))
     try:
         audio, rate = engine.generate(
             messages,

@@ -1457,9 +1457,24 @@ and each line continues past its largest measured clip.
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
 | AuK Flash CUDA bf16 | 20.31 | 62.20, clone from a 120 s reference at a 120 s call | 16.2 | 20.9 short; 16.8 + (0.0414 per reference second + 0.027 per call second) squared, 84.2 at 120 and 120 |
-| Base AuK CUDA bf16 | 20.06 | 24.53, 120 s design | 16.2 | 20.7 short; 16.8 + (0.0462 per reference second + 0.0414 per call second) squared; no bound past a 24.5 s reference |
+| Base AuK CUDA bf16 | 20.06 | 24.53, 120 s design | 16.2 | 20.7 short; 16.8 + (0.053 per reference second + 0.0413 per call second) squared, 36.5 at a 64.5 s reference and a 24.8 s call; refused past a 64.5 s reference or a 60 s clone call |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
+
+On 2026-12-07 cold Base clones on the DGX Spark took the Base AuK row past its first 24.5-second
+reference. Each started on a fresh child:
+
+| Reference | Clone call | Whole-machine peak (GiB) | Run (s) | Estimate (GiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 44.5 s | 24.8 s | 27.03 | 305 | 28.2 |
+| 64.5 s | 24.8 s | 35.92 | 505 | 36.5 |
+| 24.5 s | 60 s | 27.14 | 325 | 31.1 |
+
+A 120-second reference at a 24.8-second call passed 74.90 GiB and had not finished after 900
+seconds. Flash made the 64.5-second clone in 34 seconds. So the Base capabilities refuse a
+reference past 64.5 seconds and a requested clone past 60 seconds, and the refusal names Flash.
+The rates were refit over these rows and the earlier ones; a 64.5-second reference with a
+60-second call is not measured, and its bound is 51.6 GiB.
 
 The H3-Image row is the first estimate for that backend, measured on 2026-12-05. A cold
 1024-square generate moved MemAvailable by 61.99 GiB, which includes the load. Warm

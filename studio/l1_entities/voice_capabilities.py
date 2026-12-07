@@ -154,6 +154,8 @@ class Capabilities:
     default_mode: str = "design"
     reference_sample_rate: int = 24000
     max_reference_seconds: float = 120
+    reference_limit_note: str = ""
+    """Said after the reference limit when a reference is too long: where a longer one fits."""
     description: str = ""
     # The seconds a cold load takes, which no figure holds, or None when unmeasured, and a
     # cost that a first run may add.
