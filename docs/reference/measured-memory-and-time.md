@@ -1417,8 +1417,8 @@ and each line continues past its largest measured clip.
 | H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track |
 | Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
-| AuK Flash CUDA bf16 | 19.86 | 0.32, 12 s design | 16.2 | 20.5 + 0.02 per second |
-| Base AuK CUDA bf16 | 19.83 | 0.18, 4 s design | 16.2 | 20.4 + 0.02 per second |
+| AuK Flash CUDA bf16 | 20.31 | 62.20, clone from a 120 s reference at a 120 s call | 16.2 | 20.9 short; 16.8 + (0.0414 per reference second + 0.027 per call second) squared, 84.2 at 120 and 120 |
+| Base AuK CUDA bf16 | 20.06 | 24.53, 120 s design | 16.2 | 20.7 short; 16.8 + (0.0462 per reference second + 0.0414 per call second) squared; no bound past a 24.5 s reference |
 | YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
 | YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
 
@@ -1491,9 +1491,11 @@ The footprint is the boundary budget, the most a model can hold. Admission credi
 reclaims use a lower bound: the memory a resident model certainly holds. The YuE2 credit is
 the pre-transcription idle, 11.8 GiB on bf16 and 7.2 on nvfp4; the budget stays the upper
 figure. The Qwen rewriter at fp8, with its default cards, has a 20.7 GiB load-included budget and a 14.1 GiB credit. A credit is
-the low end of a measured idle, not the budget. The AuK credit is 15.3 GiB, the low end of
-the 15.3 to 16.15 GiB studio idle, while its 16.2 GiB budget stays above the idle measured
-with cuBLAS 12.9. A discrete card has no
+the low end of a measured idle, not the budget. The AuK credit is 14.7 GiB, the low end of
+the 14.71 to 15.83 GiB studio idle measured on 2026-12-07 once the child emptied its allocator
+cache after each answer, while its 16.2 GiB budget stays above the idle measured with cuBLAS
+12.9. Before that change a clone from a 120 s reference left the child idling 45.3 GiB below
+the start. A discrete card has no
 AuK credit, because the 30.3 and 29.4 GiB figures are the Spark's f32 idle on shared memory.
 H3-Image's credit is 60.4 GiB, its idle after the layer drop; its 65.0 GiB budget stays above
 it, at 62.3 at most since the child frees its allocator pool after each job. The opt-in

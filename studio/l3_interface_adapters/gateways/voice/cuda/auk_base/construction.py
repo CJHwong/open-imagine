@@ -31,8 +31,12 @@ def footprint() -> float:
 
 
 def credit() -> float:
-    """A floor under every measured studio idle (15.3 to 16.15 GiB); a discrete card has none."""
-    return 15.3 if integrated_memory() else 0.0
+    """A floor under every measured studio idle; a discrete card has none.
+
+    With the cache emptied after each answer the child idled at 14.71 to 14.97 GiB through the
+    studio on 2026-12-07, after every case up to a 120 s reference.
+    """
+    return 14.7 if integrated_memory() else 0.0
 
 
 PROVIDER = ModelProvider(

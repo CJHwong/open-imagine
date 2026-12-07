@@ -1,29 +1,52 @@
 """Calibrated memory estimate for auk_flash_cuda. No engine is loaded.
 
-Measured on the DGX Spark GB10, 121.7 GiB unified, the bf16 release and its Qwen encoder,
-through the studio API. A cold 4 s design loaded the model and moved MemAvailable by
-30.29 GiB; the model then idled at that figure. A warm 12 s design moved it by 0.26 GiB, and
-a 4 s clone or edit by 0.01. An edit with a reference or a call longer than 4 seconds is
-not measured and has no estimate.
+On a device that shares the host's memory the child keeps the weights autocast casts at bf16
+from the load, and skips upstream's upcast of the thinker to f32. Measured on the DGX Spark
+GB10, 121.7 GiB unified, through the studio API, on 2026-12-07, as the MemAvailable drop from
+the released baseline at 20 Hz. The child empties the allocator's cache after each answer.
 
-On a device that shares the host's memory the child now keeps the weights autocast casts at
-bf16 from the load, and skips upstream's upcast of the thinker to f32. Measured again on
-2026-12-05, a cold 4 s design moved MemAvailable by 19.85 GiB at its lowest and left the
-model idling 13.8 GiB below the start in a direct child run, and 15.3 to 15.6 GiB through
-the studio, which holds the child and its pipes. The 20.5 GiB peak keeps about 0.6 GiB
-above the cold run.
+    mode     reference   call     peak GiB  (warm unless marked)
+    clone       4.5 s     4.4 s    15.92
+    clone      24.5 s     4.4 s    17.28
+    clone      44.5 s     4.4 s    19.77
+    clone      64.5 s     4.4 s    23.59
+    clone      84.5 s     4.4 s    28.30
+    clone     104.5 s     4.4 s    35.04
+    clone     120   s     4.4 s    41.27, cold 40.68
+    clone       4.5 s    24.8 s    16.01
+    clone      24.5 s    24.8 s    18.61
+    clone      44.5 s    24.8 s    21.97
+    clone      64.5 s    24.8 s    27.31
+    clone      84.5 s    24.8 s    32.01
+    clone     104.5 s    24.8 s    39.45
+    clone     120   s    24.8 s    46.38
+    clone      24.5 s    60   s    22.11
+    clone      24.5 s   120   s    31.68
+    clone     120   s    60   s    58.22
+    clone     120   s   120   s    78.40 (188 s)
+    design        -      25   s    16.18
+    design        -      60   s    18.72
+    design        -     120   s    26.60
+
+A cold short design peaked at 19.71 to 20.31 GiB, the load before the work. The rates below
+are the lowest on a 0.0002 grid that keep the warm work above every row; the bound adds the
+0.6 GiB margin to the higher of that and the cold peak. A clone from a 120 s reference at a
+120 s call needs 84.2 GiB.
 
 A device with its own memory keeps the f32 weights and the f32 figures measured on Spark: a
-31.0 GiB peak and a 30.3 GiB idle. A discrete card's own memory is not calibrated; the
-provider footprint follows the same choice.
+31.0 GiB peak and a 30.3 GiB idle. A discrete card's own memory is not calibrated, and its
+peak has no reference term; the provider footprint follows the same choice.
 """
 
 import math
 from collections.abc import Mapping
 
 from studio.l3_interface_adapters.gateways.memory.inputs import _reference_seconds
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.cuda_memory_estimate import (
+    SharedMemoryBound,
+    shared_memory_peak_gib,
+)
 
-AUK_FLASH_CUDA_PEAK_GIB = 20.5
 AUK_FLASH_CUDA_DISCRETE_PEAK_GIB = 31.0
 AUK_FLASH_CUDA_SECONDS_GIB = 0.02
 AUK_FLASH_CUDA_EDIT_MEASURED_SECONDS = 4.0
@@ -31,12 +54,23 @@ AUK_FLASH_CUDA_EDIT_MEASURED_SECONDS = 4.0
 AUK_FLASH_CUDA_MODES = ("clone", "design", "edit")
 
 
-def peak_gib(integrated: bool) -> float:
-    """The measured cold peak for the strategy this device runs."""
-    return AUK_FLASH_CUDA_PEAK_GIB if integrated else AUK_FLASH_CUDA_DISCRETE_PEAK_GIB
+SHARED_MEMORY_BOUND = SharedMemoryBound(
+    cold_gib=20.31,
+    reference_rate=0.0414,
+    call_rate=0.027,
+    longest_reference=120.0,
+    longest_call=120.0,
+    longest_clone_call=120.0,
+)
 
 
 def estimate_peak_gib(payload: Mapping[str, object], *, integrated: bool) -> float | None:
+    if integrated:
+        return shared_memory_peak_gib(payload, SHARED_MEMORY_BOUND)
+    return _discrete_peak_gib(payload)
+
+
+def _discrete_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = str(payload.get("mode") or "design")
     if mode not in AUK_FLASH_CUDA_MODES:
         return None
@@ -50,4 +84,4 @@ def estimate_peak_gib(payload: Mapping[str, object], *, integrated: bool) -> flo
         seconds = seconds or reference
         if seconds > AUK_FLASH_CUDA_EDIT_MEASURED_SECONDS:
             return None
-    return round(peak_gib(integrated) + AUK_FLASH_CUDA_SECONDS_GIB * seconds, 1)
+    return round(AUK_FLASH_CUDA_DISCRETE_PEAK_GIB + AUK_FLASH_CUDA_SECONDS_GIB * seconds, 1)

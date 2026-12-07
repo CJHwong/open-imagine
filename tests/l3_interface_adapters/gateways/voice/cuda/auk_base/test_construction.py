@@ -23,7 +23,7 @@ def test_the_provider_names_the_cuda_engine_and_the_voice_kind():
 
 @pytest.mark.parametrize(
     ("integrated", "footprint", "credit", "peak"),
-    [(True, 16.2, 15.3, 20.5), (False, 29.4, 0.0, 30.1)],
+    [(True, 16.2, 14.7, 20.7), (False, 29.4, 0.0, 30.1)],
 )
 def test_the_footprint_and_the_estimator_follow_the_device(monkeypatch, integrated, footprint, credit, peak):
     monkeypatch.setattr(construction, "integrated_memory", lambda: integrated)

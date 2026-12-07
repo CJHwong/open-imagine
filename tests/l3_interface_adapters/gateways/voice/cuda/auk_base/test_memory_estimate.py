@@ -1,9 +1,10 @@
-"""The base AuK CUDA peak follows the device's weight strategy."""
+"""The base AuK CUDA peak follows the device's weight strategy and the length of the work."""
 
 import base64
 import io
 
 import numpy as np
+import pytest
 import soundfile
 
 from studio.l3_interface_adapters.gateways.voice.cuda.auk_base.memory_estimate import estimate_peak_gib
@@ -15,36 +16,55 @@ def reference(seconds, rate=16000):
     return {"name": "speaker.wav", "wav_base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
 
 
-def test_each_mode_keeps_the_measured_peak_on_shared_memory():
-    assert estimate_peak_gib({"mode": "design", "seconds": 4}, integrated=True) == 20.5
-    assert estimate_peak_gib({"mode": "design", "seconds": 12}, integrated=True) == 20.6
-    assert estimate_peak_gib({"mode": "clone", "seconds": 4}, integrated=True) == 20.5
-    assert estimate_peak_gib({"mode": "edit", "seconds": 4, "reference": reference(4)}, integrated=True) == 20.5
+# (reference seconds, call seconds, measured peak GiB) on the DGX Spark, 2026-12-07.
+MEASURED = [
+    (0, 25, 20.06),
+    (0, 60, 21.92),
+    (0, 120, 40.73),
+    (24.5, 24.8, 20.85),
+]
+
+
+def payload(reference_seconds, call):
+    if reference_seconds == 0:
+        return {"mode": "design", "seconds": call}
+    return {"mode": "clone", "seconds": call, "reference": reference(reference_seconds)}
+
+
+@pytest.mark.parametrize(("reference_seconds", "call", "peak"), MEASURED)
+def test_every_measured_row_stays_under_the_bound_less_its_margin(reference_seconds, call, peak):
+    assert estimate_peak_gib(payload(reference_seconds, call), integrated=True) >= peak + 0.55
+
+
+def test_a_short_run_pays_the_cold_load():
+    assert estimate_peak_gib({"mode": "design", "seconds": 4}, integrated=True) == 20.7
+    assert estimate_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(4)}, integrated=True) == 20.7
+
+
+def test_the_longest_measured_design_pays_the_most():
+    assert estimate_peak_gib(payload(0, 120), integrated=True) == 41.5
+
+
+def test_a_reference_past_the_measured_24_5_seconds_has_no_bound():
+    assert estimate_peak_gib(payload(24.5, 24.8), integrated=True) is not None
+    assert estimate_peak_gib(payload(25, 4.4), integrated=True) is None
+
+
+def test_a_clone_call_past_24_8_seconds_or_a_design_past_120_has_no_bound():
+    assert estimate_peak_gib(payload(24.5, 25), integrated=True) is None
+    assert estimate_peak_gib(payload(0, 120), integrated=True) is not None
+    assert estimate_peak_gib(payload(0, 121), integrated=True) is None
 
 
 def test_a_card_with_its_own_memory_keeps_the_f32_peak():
     assert estimate_peak_gib({"mode": "design", "seconds": 4}, integrated=False) == 30.1
     assert estimate_peak_gib({"mode": "design", "seconds": 12}, integrated=False) == 30.2
+    assert estimate_peak_gib({}, integrated=False) == 30.0
+    assert estimate_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(4)}, integrated=False) == 30.1
 
 
-def test_a_zero_seconds_keeps_the_base_peak():
-    assert estimate_peak_gib({"mode": "design", "seconds": 0}, integrated=True) == 20.4
-
-
-def test_the_mode_defaults_to_design():
-    assert estimate_peak_gib({}, integrated=True) == 20.4
-
-
-def test_other_modes_are_unmeasured():
-    assert estimate_peak_gib({"mode": "generate", "seconds": 4}, integrated=True) is None
-
-
-def test_an_invalid_seconds_fails_closed():
-    assert estimate_peak_gib({"mode": "design", "seconds": -1}, integrated=True) is None
-    assert estimate_peak_gib({"mode": "design", "seconds": "4"}, integrated=True) is None
-    assert estimate_peak_gib({"mode": "design", "seconds": True}, integrated=True) is None
-    assert estimate_peak_gib({"mode": "design", "seconds": float("nan")}, integrated=True) is None
-    assert estimate_peak_gib({"mode": "edit", "seconds": 4}, integrated=True) is None
-    assert estimate_peak_gib({"mode": "edit", "seconds": 4, "reference": reference(115)}, integrated=True) is None
-    assert estimate_peak_gib({"mode": "edit", "seconds": 10, "reference": reference(4)}, integrated=True) is None
-    assert estimate_peak_gib({"mode": "edit", "seconds": 0, "reference": reference(4)}, integrated=True) == 20.5
+def test_a_card_with_its_own_memory_fails_closed_on_unmeasured_input():
+    assert estimate_peak_gib({"mode": "generate", "seconds": 4}, integrated=False) is None
+    assert estimate_peak_gib({"mode": "design", "seconds": -1}, integrated=False) is None
+    assert estimate_peak_gib({"mode": "edit", "seconds": 4}, integrated=False) is None
+    assert estimate_peak_gib({"mode": "edit", "seconds": 10, "reference": reference(4)}, integrated=False) is None
