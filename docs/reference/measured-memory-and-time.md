@@ -1471,6 +1471,22 @@ through the studio on port 8770 with no other GPU job:
 The audio samples were identical before and after. A hash of the WAV file still changes on every
 run, because the file's `PEAK` chunk holds the time it was written, so compare the samples instead.
 
+On 2026-12-08 the child began to land the generator on the GPU itself, one tensor at a time
+through ordinary memory. Before, the engine moved the model while its tensors were still mapped
+from the checkpoint, and a mapped tensor reaches the GPU at about 0.14 GB/s on the Spark. Each
+case ran a fresh studio on another port with no other GPU job. Cold means the weight files were
+evicted from the page cache first. The audio was identical before and after:
+
+| Backend, first song | Before (s) | After (s) | Peak free drop, before and after (GiB) |
+| --- | --- | --- | --- |
+| `yue_2` (bf16), cold | 90.55, 95.24 | 44.02, 45.40 | 15.80-16.11, 11.53-11.91 |
+| `yue_2` (bf16), warm | 80.71 | 38.15 | |
+| `yue_2_nvfp4`, cold | 69.19 | 51.45 | 9.00-9.21, 8.76-8.99 |
+| `yue_2_nvfp4`, warm | 58.87 | 43.13 | |
+
+The second song in the same studio did not change: 26.19 against 26.40 s for bf16, 31.80 against
+31.82 s for nvfp4.
+
 #### BF16 lyric lengths
 
 The first and warm short requests use the same worker. The other cases use their recorded model states.

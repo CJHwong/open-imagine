@@ -485,8 +485,11 @@ def load_unpacked(model, model_dir, packed: set[str]) -> int:
     for shard in sorted(model_dir.glob("*.safetensors")):
         with safe_open(str(shard), framework="pt") as handle:
             # `keys()` is the documented call; a safetensors handle is not a mapping.
+            # Land each tensor on the device here, through ordinary memory, one at a time. Left
+            # mapped from the file, the engine's own `.to(device)` moves it at about 0.14 GB/s
+            # on the DGX Spark.
             wanted = {
-                key: handle.get_tensor(key)
+                key: handle.get_tensor(key).clone().to("cuda")
                 for key in handle.keys()  # noqa: SIM118
                 if key not in skipped
             }
@@ -636,7 +639,7 @@ def serve_packed(pipe, directory: Path, manifest: dict):
     loaded = load_unpacked(model, pipe.model_dir, set(manifest["layers"]))
     attach_pack(
         model,
-        {key: value.to("cuda") for key, value in load_file(str(directory / "weights.safetensors")).items()},
+        {key: value.clone().to("cuda") for key, value in load_file(str(directory / "weights.safetensors")).items()},
         manifest,
     )
     model.eval()
@@ -646,6 +649,30 @@ def serve_packed(pipe, directory: Path, manifest: dict):
         f"from {directory} in {time.time() - started:.1f}s"
     )
     return pipe
+
+
+def land_generator(pipe) -> None:
+    """Load the generator and land it on the device through ordinary memory.
+
+    The engine loads the checkpoint on the CPU, where its tensors stay mapped from the file,
+    and moves the model with one `.to(device)`. A mapped tensor reaches the device at about
+    0.14 GB/s on the DGX Spark: through the studio, a cold bf16 song took 90.55 to 95.24 s
+    that way and 44.02 to 45.40 s through ordinary memory, with the same audio. Given a model
+    already on the device, the engine skips its load, and its move has nothing to copy.
+
+    The fp8 build lands first as well. The engine quantizes the AR layers before its own
+    move, so the first song quantized on the CPU and every later one on the GPU, and the two
+    round differently: the first song after a load gave other audio than the same request
+    after it. Landed first, every song quantizes on the GPU.
+    """
+    import torch
+    from yue2.modeling_yue2 import YuE2ForCausalLM
+
+    model = YuE2ForCausalLM.from_pretrained(
+        pipe.model_dir, local_files_only=True, torch_dtype=torch.bfloat16, low_cpu_mem_usage=True
+    ).eval()
+    move_by_way_of_memory(model, "cuda")
+    pipe._model = model
 
 
 def load(model: str, name: str = "bf16", root: Path | None = None):
@@ -660,6 +687,7 @@ def load(model: str, name: str = "bf16", root: Path | None = None):
     started = time.time()
     pipe = YuE2Pipeline.from_pretrained(model, device="cuda", quantization=ENGINE_QUANTIZATION[name])
     pipe.__enter__()
+    land_generator(pipe)
     say(f"loaded {model} as {name} in {time.time() - started:.1f}s")
     return keep_decoder(keep_generator(pipe))
 
