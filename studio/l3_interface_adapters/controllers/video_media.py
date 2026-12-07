@@ -9,6 +9,7 @@ source clip is the clip an extend continues or a video-to-audio run scores.
 
 import base64
 import binascii
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -85,13 +86,13 @@ def track_role(value: Mapping, mode: VideoMode) -> str:
 def track_start(value: Mapping, mode: VideoMode, role: str) -> float:
     """Where the track starts, in seconds: 0, or the request's `start_seconds` on a runtime
     that can start a drive track part way in."""
-    start = value.get("start_seconds")
-    if start is None:
+    if "start_seconds" not in value:
         return 0.0
+    start = value["start_seconds"]
     kind = mode.kind(AUDIO, role)
     if kind is None or not kind.start_offset:
         raise InvalidJob("This video model starts every track at its beginning. Leave out start_seconds.")
-    if isinstance(start, bool) or not isinstance(start, (int, float)) or start < 0:
+    if isinstance(start, bool) or not isinstance(start, (int, float)) or not math.isfinite(start) or start < 0:
         raise InvalidJob("start_seconds must be a number of seconds at or above 0")
     return float(start)
 

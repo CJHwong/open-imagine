@@ -439,3 +439,68 @@ def test_a_plan_checks_a_start_offset_like_a_run():
             capabilities(VideoMode("generate", "Generate", accepts_audio=True)),
         )
     assert plan_request(body(audio=track(start_seconds=2)), "video-fake", capabilities(OFFSET_DRIVE)).audio is True
+
+
+DRIVE_FIRST = VideoMode(
+    "generate",
+    "Generate",
+    references=(
+        ReferenceKind(PICTURE, 0, 9),
+        ReferenceKind(AUDIO, 0, 1, role="drive"),
+        ReferenceKind(AUDIO, 0, 1, role="reference"),
+    ),
+)
+WITH_KEYFRAMES = replace(REFERENCE_GENERATE, references=(*REFERENCE_GENERATE.references, ReferenceKind(KEYFRAME, 0, 2)))
+KEYFRAME_ENTRY = {"name": "first.png", "image": png(), "frame_index": 0, "strength": 1.0}
+
+
+@pytest.mark.parametrize(
+    ("mode", "fields"),
+    [
+        (REFERENCE_GENERATE, {"audio": track(role="drive")}),
+        (DRIVE_FIRST, {"audio": track(role="reference")}),
+        (DRIVE_FIRST, {"audio": track()}),
+        (WITH_KEYFRAMES, {"references": [KEYFRAME_ENTRY, clip()]}),
+        (WITH_KEYFRAMES, {"references": [clip()], "audio": track(role="reference")}),
+        (OFFSET_DRIVE, {"audio": track(start_seconds=float("nan"))}),
+        (OFFSET_DRIVE, {"audio": track(start_seconds=float("inf"))}),
+        (REFERENCE_GENERATE, {"audio": track(role="drive", start_seconds=None)}),
+        (REFERENCE_GENERATE, {"references": [picture()] * 9 + [clip()] * 3 + [sound()]}),
+    ],
+)
+def test_a_plan_answers_as_the_run_does(mode, fields):
+    def outcome(call):
+        try:
+            call()
+        except InvalidJob as error:
+            return str(error)
+        return "accepted"
+
+    run = outcome(lambda: video_job(body(**fields), capabilities(mode)))
+    plan = outcome(lambda: plan_request(body(**fields), "video-fake", capabilities(mode)))
+
+    assert plan == run
+
+
+def test_a_start_offset_is_a_finite_number_sent_on_purpose():
+    for value in (float("nan"), float("inf")):
+        with pytest.raises(InvalidJob, match="at or above 0"):
+            video_job(body(audio=track(start_seconds=value)), capabilities(OFFSET_DRIVE))
+    with pytest.raises(InvalidJob, match="starts every track at its beginning"):
+        video_job(body(audio=track(role="drive", start_seconds=None)), capabilities(REFERENCE_GENERATE))
+
+
+def test_a_plan_counts_a_reference_track_it_stands_in_for():
+    one_sound = VideoMode(
+        "generate",
+        "Generate",
+        references=(
+            ReferenceKind(PICTURE, 0, 9),
+            ReferenceKind(VIDEO, 0, 3),
+            ReferenceKind(AUDIO, 0, 1, role="reference"),
+        ),
+        lists_media=True,
+    )
+
+    with pytest.raises(InvalidJob, match="at most 1 audio references"):
+        plan_request(body(references=[picture(), sound()], has_audio=True), "video-fake", capabilities(one_sound))

@@ -90,5 +90,6 @@ def test_a_source_is_the_clip_a_run_keeps():
 def test_a_track_starts_at_its_offset():
     assert job().audio_start_seconds == 0.0
     assert job(audio_start_seconds=2.5).audio_start_seconds == 2.5
-    with pytest.raises(ValueError, match="start"):
-        job(audio_start_seconds=-1.0)
+    for value in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="start"):
+            job(audio_start_seconds=value)

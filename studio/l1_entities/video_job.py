@@ -1,5 +1,6 @@
 """A video request, its keyframes, and the encoded result."""
 
+import math
 from dataclasses import dataclass, field
 
 from studio.l1_entities.lora import LoraUse
@@ -137,7 +138,7 @@ class VideoJob:
     def __post_init__(self) -> None:
         if self.audio_role not in ROLES:
             raise ValueError(f"a track's role is drive or reference, not {self.audio_role!r}")
-        if self.audio_start_seconds < 0:
+        if not math.isfinite(self.audio_start_seconds) or self.audio_start_seconds < 0:
             raise ValueError("a track's start is at or after 0 seconds")
         if not self.order and not (self.clips or self.sounds):
             return

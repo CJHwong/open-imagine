@@ -232,9 +232,9 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
             f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
         )
     pictures = _picture_count(payload, mode)
-    unpriced = _unpriced_media(payload, mode, MediaCounts(references, pictures))
+    counts = _media_counts(payload, mode, MediaCounts(references, pictures))
     audio = _has_audio(payload, mode, capabilities)
-    _check_mix(mode, references, pictures, audio and mode.reference_audio)
+    _check_mix(mode, references, pictures, audio and counts.reference_track, counts.clips)
     loras = capabilities.parse_loras(payload.get("loras"))
     if loras and audio and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
@@ -254,32 +254,42 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         loras=loras,
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
-        unpriced=unpriced,
+        unpriced=_unpriced(payload, mode, counts),
     )
 
 
-def _unpriced_media(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
-    """The media of the run that no time figure holds, checked as a run checks them but
-    counted without their bytes. A track in the role it always had is priced as it always
-    was, and so is a track that starts part way in."""
+def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> MediaCounts:
+    """The references of a plan, checked as a run checks them but counted without their
+    bytes, and whether its track is a reference. `reference_track` holds for a track the plan
+    stands in for with `has_audio` too, which keeps the role it always had."""
     _, _, listed = _split_references(payload.get("references", []), mode)
-    clips = sum(entry.get("kind") == VIDEO for entry in listed)
-    sounds = sum(entry.get("kind") == AUDIO for entry in listed)
     audio = payload.get("audio")
-    role = DRIVE
+    role = REFERENCE if mode.reference_audio else DRIVE
     if isinstance(audio, Mapping) and mode.accepts_audio:
         role = track_role(audio, mode)
         track_start(audio, mode, role)
-    reference_track = isinstance(audio, Mapping) and mode.accepts_audio and role == REFERENCE
-    check_counts(mode, replace(counts, clips=clips, sounds=sounds, reference_track=reference_track))
+    counts = replace(
+        counts,
+        clips=sum(entry.get("kind") == VIDEO for entry in listed),
+        sounds=sum(entry.get("kind") == AUDIO for entry in listed),
+        reference_track=role == REFERENCE,
+    )
+    sent = audio is not None or payload.get("has_audio") is True
+    check_counts(mode, replace(counts, reference_track=counts.reference_track and sent))
+    return counts
+
+
+def _unpriced(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
+    """The media of the run that no time figure holds. A track in the role it always had is
+    priced as it always was, and so is a track that starts part way in."""
     unpriced = []
-    if clips:
+    if counts.clips:
         unpriced.append(REFERENCE_CLIPS)
-    if sounds:
+    if counts.sounds:
         unpriced.append(AUDIO_REFERENCES)
     if mode.kind(SOURCE) is not None:
         unpriced.append(SOURCE_CLIP)
-    if isinstance(audio, Mapping) and "role" in audio and role != (REFERENCE if mode.reference_audio else DRIVE):
+    if counts.reference_track != mode.reference_audio:
         unpriced.append(TRACK_ROLE)
     return tuple(unpriced)
 
