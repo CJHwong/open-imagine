@@ -84,7 +84,7 @@ class VideoController:
 
 
 def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
-    mode = capabilities.mode(video_mode(payload))
+    mode = capabilities.mode(run_video_mode(payload))
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     prompt = _prompt(payload.get("prompt"))
     if adapter is not None and adapter.width and adapter.height:
@@ -296,6 +296,14 @@ def _include_audio(value, mode: VideoMode, audio, capabilities: VideoCapabilitie
         if audio is not None:
             raise InvalidJob("A clip that follows an audio track keeps that track in its output.")
     return value
+
+
+def run_video_mode(payload: Mapping) -> str:
+    """The mode of a run body. `has_audio` stands in for a track only in a plan: a run that sent
+    it would be charged for a track and then render without one."""
+    if "has_audio" in payload:
+        raise InvalidJob("has_audio only plans a run; send audio")
+    return video_mode(payload)
 
 
 def video_mode(payload: Mapping) -> str:

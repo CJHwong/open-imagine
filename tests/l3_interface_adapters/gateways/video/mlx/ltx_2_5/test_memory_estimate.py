@@ -26,12 +26,13 @@ from tests.support.memory_estimates import json_list_reference as json_list_refe
         {"width": 1921},
         {"height": 1921},
         {"width": 1920, "height": 1089},
-        {"num_frames": 122},
+        {"num_frames": 362},
+        {"num_frames": 241, "references": [{"kind": "keyframe"}]},
         {"audio": "track", "references": [{"kind": "keyframe"}]},
         {"enhance": False, "references": [{"kind": "keyframe"}]},
         {"fast_mode": True, "references": [{"kind": "keyframe"}]},
         {"loras": [{"id": "big"}], "references": [{"kind": "keyframe"}]},
-        {"audio": "track", "width": 768, "height": 768, "num_frames": 121},
+        {"audio": "track", "width": 1280, "height": 704, "num_frames": 201},
     ),
 )
 def test_ltx_fails_closed_for_unmeasured_modes_and_inputs(changes):
@@ -39,12 +40,16 @@ def test_ltx_fails_closed_for_unmeasured_modes_and_inputs(changes):
     assert estimate("video", "ltx_2_5", **request) is None
 
 
-def test_ltx_estimates_its_largest_declared_clip():
-    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=97) == 54.0
+def test_ltx_estimates_its_largest_measured_clip_on_the_line():
+    assert estimate("video", "ltx_2_5", width=1280, height=704, num_frames=361) == pytest.approx(
+        22.1 + 0.46 * (40.48 - 0.576) + 1.5, abs=0.01
+    )
+    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=97) == pytest.approx(35.53, abs=0.01)
 
 
-def test_ltx_fails_closed_when_token_shape_exceeds_the_measured_limit(monkeypatch):
-    monkeypatch.setattr(ltx_memory, "tokens", lambda *args: ltx_memory.LTX_LARGE_TOKENS + 1)
+def test_ltx_fails_closed_past_the_largest_measured_clip(monkeypatch):
+    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=153) is None
+    monkeypatch.setattr(ltx_memory, "tokens", lambda *args: ltx_memory.NO_ENHANCE_LAST_TOKENS + 0.001)
 
     assert estimate("video", "ltx_2_5", width=384, height=384, num_frames=25) is None
 
@@ -64,6 +69,15 @@ def test_ltx_covers_the_measured_five_second_and_keyframe_clips(shape, reference
     peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames, references=references)
 
     assert peak is not None and peak > measured
+
+
+@pytest.mark.parametrize("keyframe", ({"kind": None}, {}, {"kind": "keyframe"}))
+def test_ltx_charges_a_keyframe_the_controller_reads_as_one(keyframe):
+    # The controller reads a reference with no kind, or a null kind, as a keyframe.
+    plain = estimate("video", "ltx_2_5", width=768, height=448, num_frames=97)
+    peak = estimate("video", "ltx_2_5", width=768, height=448, num_frames=97, references=[keyframe])
+
+    assert plain is not None and peak == plain + 8.0
 
 
 def test_ltx_keyframes_stop_at_the_largest_shape_measured_with_them():
@@ -93,6 +107,9 @@ def test_ltx_keyframes_stop_at_the_largest_shape_measured_with_them():
         ((768, 448, 49), {"audio": "track"}, 28.64),
         ((1024, 576, 97), {"audio": "track"}, 33.52),
         ((1024, 576, 97), {"has_audio": True}, 33.52),
+        ((768, 768, 121), {"audio": "track"}, 33.20),
+        ((768, 448, 241), {"audio": "track"}, 33.19),
+        ((1280, 704, 97), {"audio": "track"}, 37.90),
     ),
 )
 def test_ltx_covers_each_measured_variant_with_the_margin_to_spare(shape, changes, measured):
@@ -102,16 +119,73 @@ def test_ltx_covers_each_measured_variant_with_the_margin_to_spare(shape, change
     assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
 
 
-def test_without_the_prompt_pass_a_clip_pays_its_own_lower_line():
+# The process tree's footprint peak past 121 frames, 2026-12-07, enhance off and on, one fresh
+# studio per case. The peak follows the tokens, not the frames, and the prompt pass adds nothing.
+@pytest.mark.parametrize(
+    ("shape", "enhance", "measured"),
+    (
+        ((768, 448, 241), False, 25.66),
+        ((768, 448, 241), True, 25.25),
+        ((768, 448, 361), False, 27.29),
+        ((768, 448, 361), True, 27.31),
+        ((1024, 576, 361), False, 31.74),
+        ((1024, 576, 361), True, 31.58),
+    ),
+)
+def test_ltx_covers_a_clip_past_121_frames_with_the_margin(shape, enhance, measured):
+    width, height, frames = shape
+    peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames, enhance=enhance)
+
+    assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
+
+
+def test_without_the_prompt_pass_the_line_runs_to_the_longest_clip_measured_that_way():
+    off = estimate("video", "ltx_2_5", width=1024, height=576, num_frames=361, enhance=False)
+    assert off == pytest.approx(22.1 + 0.46 * (26.496 - 0.576) + 1.5, abs=0.01)
+
+
+def test_the_prompt_pass_pays_the_same_line_as_a_clip_without_it():
+    # Every footprint row with the pass on sat under the line without it, plus the margin.
     on = estimate("video", "ltx_2_5", width=768, height=768, num_frames=121)
     off = estimate("video", "ltx_2_5", width=768, height=768, num_frames=121, enhance=False)
     assert off == pytest.approx(22.1 + 0.46 * (9.216 - 0.576) + 1.5, abs=0.01)
-    assert off is not None and on is not None and off < on
+    assert on == off
 
 
-def test_without_the_prompt_pass_a_clip_longer_than_any_measured_that_way_takes_the_line_with_it():
-    shape = {"width": 1920, "height": 1088, "num_frames": 97}
-    assert estimate("video", "ltx_2_5", enhance=False, **shape) == estimate("video", "ltx_2_5", **shape) == 54.0
+# The rows with the prompt pass on, on the footing of the line: the process tree's footprint from
+# released models. 768x448x121 is the 2026-12-03 row above the idle studio.
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (((768, 448, 121), 24.0), ((768, 448, 241), 25.25), ((768, 448, 361), 27.31), ((1024, 576, 361), 31.58)),
+)
+def test_a_clip_with_the_prompt_pass_stays_under_the_plain_line_less_the_margin(shape, measured):
+    width, height, frames = shape
+    peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames)
+
+    assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
+
+
+# The 2026-12-07 rows past 26.5 k tokens, the prompt pass on, the process tree's footprint peak.
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (((1280, 704, 241), 32.28), ((1920, 1088, 121), 33.99), ((1280, 704, 361), 37.21)),
+)
+def test_the_line_covers_the_largest_clips_measured(shape, measured):
+    width, height, frames = shape
+    peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames)
+
+    assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
+
+
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (((1024, 576, 153), 37.82), ((1024, 576, 241), 39.96), ((1280, 704, 193), 38.24)),
+)
+def test_the_track_line_covers_the_largest_clips_measured_with_a_track(shape, measured):
+    width, height, frames = shape
+    peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames, audio="track")
+
+    assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
 
 
 def test_fast_mode_and_a_lora_add_their_measured_share_to_either_line():
@@ -123,15 +197,15 @@ def test_fast_mode_and_a_lora_add_their_measured_share_to_either_line():
 
 
 def test_a_track_has_its_own_line_up_to_the_largest_clip_measured_with_one():
-    track = {"width": 1024, "height": 576, "num_frames": 97, "audio": "track"}
-    assert estimate("video", "ltx_2_5", **track) == pytest.approx(27.5 + 0.88 * (7.488 - 0.576) + 1.5, abs=0.01)
+    track = {"width": 1280, "height": 704, "num_frames": 193, "audio": "track"}
+    assert estimate("video", "ltx_2_5", **track) == pytest.approx(27.5 + 0.96 * (22.0 - 0.576) + 1.5, abs=0.01)
     assert estimate("video", "ltx_2_5", fast_mode=True, **track) == pytest.approx(
         estimate("video", "ltx_2_5", **track) + 0.1
     )
     assert estimate("video", "ltx_2_5", loras=[{"id": "big"}], **track) == pytest.approx(
         estimate("video", "ltx_2_5", **track) + 2.0
     )
-    assert estimate("video", "ltx_2_5", **{**track, "num_frames": 105}) is None
+    assert estimate("video", "ltx_2_5", **{**track, "num_frames": 201}) is None
 
 
 LOOK = [{"name": "look.png", "image": "png", "frame_index": 0, "strength": 1}]
@@ -191,3 +265,41 @@ def test_a_layout_pick_left_on_a_generate_run_keeps_the_generate_line():
 @pytest.mark.parametrize("missing", ("width", "height", "frames"))
 def test_a_layout_without_its_canvas_is_unchecked(missing):
     assert layout(**{"width": 1920, "height": 1088, "frames": 49, missing: None}) is None
+
+
+@pytest.mark.parametrize(
+    ("shape", "changes", "fitted"),
+    (
+        ((1920, 1088, 361), {}, 66.5),
+        ((1920, 1088, 361), {"fast": True, "lora": True}, 68.6),
+        ((1920, 1088, 241), {}, 52.4),
+        ((384, 384, 25), {}, 23.6),
+    ),
+)
+def test_the_fitted_peak_extends_the_measured_line_past_its_last_row(shape, changes, fitted):
+    assert ltx_memory.fitted_peak_gib(*shape, **changes) == pytest.approx(fitted, abs=0.05)
+
+
+def test_a_clip_is_refused_only_past_the_ceiling():
+    assert ltx_memory.REFUSAL_GIB == 56.0
+    assert ltx_memory.refused_peak_gib(1920, 1088, 361) == pytest.approx(66.5, abs=0.05)
+    assert ltx_memory.refused_peak_gib(1920, 1088, 241) is None
+
+
+def test_a_clip_drawn_against_a_track_is_refused_on_the_track_line():
+    # 1920x1088x121 is 32.64 k tokens: 27.5 + 0.96 x 32.06 + 1.5 = 59.8 GiB. Without the track it
+    # reads 38.3 and runs unchecked.
+    assert ltx_memory.refused_peak_gib(1920, 1088, 121, track=True) == pytest.approx(59.8, abs=0.05)
+    assert ltx_memory.refused_peak_gib(1920, 1088, 121) is None
+    assert ltx_memory.refused_peak_gib(1280, 704, 241, track=True) is None
+
+
+@pytest.mark.parametrize(
+    ("shape", "track", "last_unchecked", "first_refused"),
+    (((1920, 1088), False, 265, 273), ((1920, 1088), True, 105, 113), ((1280, 704), True, 249, 257)),
+)
+def test_the_refusal_starts_where_the_line_passes_the_ceiling(shape, track, last_unchecked, first_refused):
+    width, height = shape
+
+    assert ltx_memory.refused_peak_gib(width, height, last_unchecked, track=track) is None
+    assert ltx_memory.refused_peak_gib(width, height, first_refused, track=track) is not None

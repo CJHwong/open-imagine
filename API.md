@@ -6,6 +6,7 @@ With memory checking enabled, Studio requires a calibrated estimate and enough a
 It keeps an 8 GiB reserve for the operating system.
 With memory checking disabled, Studio skips memory admission checks.
 Acceptance does not guarantee enough memory. Model validation and the shared operation lock still apply.
+Whether memory checking is on or off, LTX-2.5 on the Mac refuses a generate whose measured line, carried past its last row, passes 56 GiB (a 64 GiB Mac less the reserve). The operation fails with the figure, for example 1920 x 1088 at 273 frames or more.
 Qwen remains at full precision. Selecting a model does not load its weights.
 Official Qwen Turbo temporarily raises the MLX wired-memory budget during Generate, Edit, and batch prompt preparation, bounded by MLX’s recommended working set and 75% of physical RAM. It synchronizes outstanding work and restores the previous process limit after success, failure, or cancellation. This internal memory policy also applies to UI requests; it adds no request parameter and changes no sampling settings.
 
@@ -672,7 +673,7 @@ A plan does not load the model to find out. It reads the list that the state rou
 
 A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
-For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`.
+For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio".
 An edit plan needs no clip.
 
 An image figure is the figure that the page shows under the run button for a fresh tab.

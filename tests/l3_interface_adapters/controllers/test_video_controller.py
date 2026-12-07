@@ -1090,3 +1090,18 @@ def test_a_plan_counts_the_pictures_or_takes_a_count_in_their_place():
             plan_request(plan_payload(picture_count=count), "video-fake", capabilities)
     with pytest.raises(InvalidJob, match="needs a picture with an audio track"):
         plan_request(plan_payload(has_audio=True), "video-fake", capabilities)
+
+
+@pytest.mark.parametrize("has_audio", (True, False))
+def test_a_run_refuses_has_audio_because_it_only_plans_one(has_audio):
+    controller, _ = build_video_controller(run=UnusedVideoRun())
+
+    with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
+        controller.run(payload(has_audio=has_audio))
+    with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
+        controller.run_batch(
+            [payload(), payload(has_audio=has_audio)],
+            lambda index, result: None,
+            lambda index, total: None,
+            lambda: False,
+        )
