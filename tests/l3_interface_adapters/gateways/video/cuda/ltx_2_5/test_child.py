@@ -519,6 +519,13 @@ def test_decode_track_refuses_a_source_with_no_sound(monkeypatch):
         child.decode_track(base64.b64encode(b"wav").decode(), 16000, 6000)
 
 
+def test_a_source_whose_audio_stream_holds_no_sound_has_no_track(monkeypatch):
+    monkeypatch.setitem(sys.modules, "av", SimpleNamespace(open=lambda buffer: clip_container(["stereo"])))
+    monkeypatch.setattr(child, "decoded_samples", Mock(return_value=None))
+
+    assert child.source_track("bXA0", 48000, 100) is None
+
+
 @pytest.mark.parametrize("samples", [320, 512])
 def test_waveform_to_mel_rejects_short_tracks_before_reflection_padding(monkeypatch, samples):
     class Config(dict):
@@ -1148,6 +1155,7 @@ def test_layout_progress_includes_the_refinement_steps(monkeypatch):
         return ([[np.zeros((2, 2, 3), dtype=np.uint8)]], np.zeros((1, 2, 2000)))
 
     monkeypatch.setitem(sys.modules, "layout", SimpleNamespace(layout_edit=run_layout))
+    monkeypatch.setattr(child, "source_track", lambda *args: None)
     edit = {"adapter": "layout-to-render", "clip": "bXA0"}
     job = {"prompt": "forest", "width": 768, "height": 448, "frames": 97, "seed": 7, "edit": edit}
     assert child.run(pipe, job)["steps"] == 11
@@ -1272,3 +1280,93 @@ def test_main_pins_only_the_released_model(monkeypatch, arguments, revision):
 
     assert child.main() == 0
     assert loaded[0][1] == revision
+
+
+def clip_container(audio_streams):
+    class Container:
+        streams = SimpleNamespace(audio=audio_streams)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    return Container()
+
+
+def test_a_source_without_an_audio_stream_has_no_track(monkeypatch):
+    monkeypatch.setitem(sys.modules, "av", SimpleNamespace(open=lambda buffer: clip_container([])))
+    decode = Mock()
+    monkeypatch.setattr(child, "decoded_samples", decode)
+
+    assert child.source_track("bXA0", 48000, 100) is None
+    decode.assert_not_called()
+
+
+def test_a_source_with_an_audio_stream_gives_its_first_track(monkeypatch):
+    monkeypatch.setitem(sys.modules, "av", SimpleNamespace(open=lambda buffer: clip_container(["stereo"])))
+    samples = np.ones((2, 100), dtype=np.float32)
+    decode = Mock(return_value=samples)
+    monkeypatch.setattr(child, "decoded_samples", decode)
+
+    assert child.source_track("bXA0", 48000, 100) is samples
+    decode.assert_called_once_with("bXA0", 48000, 100)
+
+
+@pytest.mark.parametrize(("available", "length"), [(50, 80), (120, 80), (80, 80)])
+def test_a_source_track_is_padded_with_silence_or_cut_to_the_clip(monkeypatch, available, length):
+    fake_world(monkeypatch, FakePipe())
+    samples = np.full((2, available), 0.5, dtype=np.float32)
+
+    fitted = child.fitted_track(samples, length)
+
+    assert fitted.shape == (2, length)
+    kept = min(available, length)
+    assert (fitted[:, :kept] == 0.5).all() and (fitted[:, kept:] == 0).all()
+
+
+def layout_run(monkeypatch, source, include_audio=True, frames=2):
+    pipe = FakePipe()
+    fake_world(monkeypatch, pipe)
+    monkeypatch.setattr(child, "edit_weights", lambda edit: pathlib.Path("/weights/layout.safetensors"))
+    monkeypatch.setattr(child, "edit_frames", lambda *args: ["frame"])
+    encoder = Mock(return_value=b"mp4")
+    monkeypatch.setattr(child, "encode", encoder)
+    reads = Mock(return_value=source)
+    monkeypatch.setattr(child, "source_track", reads)
+    generated = np.full((1, 2, 2000), 0.9)
+
+    def run_layout(pipe, edit, arguments, weight, frames_in, install, move):
+        return ([[np.zeros((2, 2, 3), dtype=np.uint8)] * frames], generated)
+
+    monkeypatch.setitem(sys.modules, "layout", SimpleNamespace(layout_edit=run_layout))
+    edit = {"adapter": "layout-to-render", "clip": "bXA0"}
+    job = {"prompt": "forest", "width": 8, "height": 8, "frames": 97, "frame_rate": 24, "seed": 7, "edit": edit}
+    child.run(pipe, {**job, "include_audio": include_audio})
+    return reads, encoder
+
+
+def test_layout_keeps_the_source_track_cut_to_the_frames_it_returned(monkeypatch):
+    source = np.full((2, 4 * 48000), 0.25, dtype=np.float32)
+
+    reads, encoder = layout_run(monkeypatch, source, frames=48)
+
+    reads.assert_called_once_with("bXA0", 48000, round(97 / 24 * 48000))
+    _, rate, audio, sample_rate = encoder.call_args.args
+    assert (rate, sample_rate) == (24, 48000)
+    assert audio.shape == (2, 96000)
+    assert (audio == 0.25).all()
+
+
+def test_layout_of_a_silent_source_writes_no_track(monkeypatch):
+    _, encoder = layout_run(monkeypatch, None)
+
+    assert encoder.call_args.args[2:] == (None, None)
+
+
+def test_layout_without_audio_reads_no_source_track(monkeypatch):
+    reads, encoder = layout_run(monkeypatch, np.ones((2, 10), dtype=np.float32), include_audio=False)
+
+    reads.assert_not_called()
+    assert encoder.call_args.args[2:] == (None, None)
