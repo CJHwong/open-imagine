@@ -30,8 +30,8 @@ GIB = 1024**3
 #
 # The drop of the large case is small because its weights were already in the
 # server. The footprint is the figure that approaches the machine's limit, and
-# the largest was 59.04 GiB. The 54 GiB ceiling stays: a 64 GiB machine then keeps
-# under 10 GiB for the host, which is what the ceiling already reserves.
+# the largest was 59.04 GiB. A line from 25 GiB at 384x384x25 to a 54 GiB ceiling at
+# 1920x1088x97 charged the prompt pass until 2026-12-07; the rows below replaced it.
 #
 # Measured on 2026-12-03, office M5 Pro, through the studio API, each case from released
 # models. The figure is the process tree's `phys_footprint` peak less the 13 GiB the idle
@@ -45,10 +45,7 @@ GIB = 1024**3
 # over the same clip without them: 8 keyframes at 768x768x97 with no enhance peaked at 32.07
 # GiB against 24.07 (docs/reference/measured-memory-and-time.md). Keyframes add 8 GiB, and
 # only up to the 768 by 768 by 97 frame shape, the largest one measured with keyframes.
-LTX_SMALL_CLIP_PEAK_GIB = 25.0
-LTX_LARGE_CLIP_CEILING_GIB = 54.0
 LTX_SMALL_TOKENS = tokens(384, 384, 25)
-LTX_LARGE_TOKENS = tokens(1920, 1088, 97)
 LTX_MAX_FRAMES = 361
 # Keyframes were measured on clips of up to 97 frames.
 LTX_KEYFRAME_MAX_FRAMES = 121
@@ -92,17 +89,25 @@ LTX_KEYFRAME_TOKENS = tokens(768, 768, 97)
 # The peak follows the tokens, not the frames, and the prompt pass adds nothing there. Every row
 # with the pass on, on the same footing (768x448x121 at 24.0, the variants above, these three),
 # sits under the enhance-off line plus the margin, so a clip with the pass on pays that line too.
-# Past 1024x576x361 the line was not measured, so a larger clip, up to 1920x1088x97, takes the
-# older line with the pass on, which carries no margin. Keyframes were measured only without a
-# variant, so keyframes with the pass off, Fast or a LoRA keep no figure.
+# Larger clips, the pass on, measured on 2026-12-07 the same way:
+#
+#   case                 ktokens   peak GiB   line GiB   track case          ktokens   peak GiB   line GiB
+#   1280x704x241          27.28      32.28      35.88    1024x576x153          11.52      37.82      39.51
+#   1920x1088x121         32.64      33.99      38.35    1024x576x241          17.86      39.96      45.59
+#   1280x704x361          40.48      37.21      41.96    1280x704x193          22.00      38.24      49.57
+#
+# Both lines hold, so the line runs to 1280x704x361 and the track's to 1280x704x193. A larger
+# clip has no figure. 1920x1088x241 also ran (46.35 GiB, line 52.43), but its run swapped 9 GB,
+# so its footprint may read low and it does not set the top. Keyframes were measured only
+# without a variant, so keyframes with the pass off, Fast or a LoRA keep no figure.
 NO_ENHANCE_BASE_GIB = 22.1
 NO_ENHANCE_GIB_PER_KTOKEN = 0.46
-NO_ENHANCE_LAST_TOKENS = tokens(1024, 576, 361)
+NO_ENHANCE_LAST_TOKENS = tokens(1280, 704, 361)
 FAST_GIB = 0.1
 LORA_GIB = 2.0
 TRACK_BASE_GIB = 27.5
 TRACK_GIB_PER_KTOKEN = 0.96
-TRACK_LAST_TOKENS = tokens(1280, 704, 97)
+TRACK_LAST_TOKENS = tokens(1280, 704, 193)
 MARGIN_GIB = 1.5
 
 # Layout to Render, measured on 2026-12-07, office M5 Pro, 64 GiB, the q8 pack, the check off,
@@ -165,19 +170,12 @@ def _clip_tokens(payload: Mapping[str, object]) -> float | None:
     if max(width, height) > 1920 or width * height > 1920 * 1088 or frames > LTX_MAX_FRAMES:
         return None
     token_count = tokens(width, height, frames)
-    return token_count if token_count <= LTX_LARGE_TOKENS else None
-
-
-def _enhanced_peak_gib(token_count: float) -> float:
-    fraction = max(0.0, token_count - LTX_SMALL_TOKENS) / (LTX_LARGE_TOKENS - LTX_SMALL_TOKENS)
-    return LTX_SMALL_CLIP_PEAK_GIB + (LTX_LARGE_CLIP_CEILING_GIB - LTX_SMALL_CLIP_PEAK_GIB) * fraction
+    return token_count if token_count <= NO_ENHANCE_LAST_TOKENS else None
 
 
 def _plain_peak_gib(token_count: float) -> float:
-    """The line without the prompt pass, with or without the pass, up to the largest clip measured
-    without it. The older line with the pass covers the rest, up to 1920x1088x97."""
-    if token_count > NO_ENHANCE_LAST_TOKENS:
-        return _enhanced_peak_gib(token_count)
+    """The line without the prompt pass, with or without the pass. `_clip_tokens` stops it at the
+    largest clip measured."""
     above = max(0.0, token_count - LTX_SMALL_TOKENS)
     return round(NO_ENHANCE_BASE_GIB + NO_ENHANCE_GIB_PER_KTOKEN * above + MARGIN_GIB, 2)
 

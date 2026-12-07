@@ -32,7 +32,7 @@ from tests.support.memory_estimates import json_list_reference as json_list_refe
         {"enhance": False, "references": [{"kind": "keyframe"}]},
         {"fast_mode": True, "references": [{"kind": "keyframe"}]},
         {"loras": [{"id": "big"}], "references": [{"kind": "keyframe"}]},
-        {"audio": "track", "width": 1280, "height": 704, "num_frames": 105},
+        {"audio": "track", "width": 1280, "height": 704, "num_frames": 201},
     ),
 )
 def test_ltx_fails_closed_for_unmeasured_modes_and_inputs(changes):
@@ -40,12 +40,16 @@ def test_ltx_fails_closed_for_unmeasured_modes_and_inputs(changes):
     assert estimate("video", "ltx_2_5", **request) is None
 
 
-def test_ltx_estimates_its_largest_declared_clip():
-    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=97) == 54.0
+def test_ltx_estimates_its_largest_measured_clip_on_the_line():
+    assert estimate("video", "ltx_2_5", width=1280, height=704, num_frames=361) == pytest.approx(
+        22.1 + 0.46 * (40.48 - 0.576) + 1.5, abs=0.01
+    )
+    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=97) == pytest.approx(35.53, abs=0.01)
 
 
-def test_ltx_fails_closed_when_token_shape_exceeds_the_measured_limit(monkeypatch):
-    monkeypatch.setattr(ltx_memory, "tokens", lambda *args: ltx_memory.LTX_LARGE_TOKENS + 1)
+def test_ltx_fails_closed_past_the_largest_measured_clip(monkeypatch):
+    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=153) is None
+    monkeypatch.setattr(ltx_memory, "tokens", lambda *args: ltx_memory.NO_ENHANCE_LAST_TOKENS + 0.001)
 
     assert estimate("video", "ltx_2_5", width=384, height=384, num_frames=25) is None
 
@@ -161,9 +165,27 @@ def test_a_clip_with_the_prompt_pass_stays_under_the_plain_line_less_the_margin(
     assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
 
 
-def test_without_the_prompt_pass_a_clip_longer_than_any_measured_that_way_takes_the_line_with_it():
-    shape = {"width": 1920, "height": 1088, "num_frames": 97}
-    assert estimate("video", "ltx_2_5", enhance=False, **shape) == estimate("video", "ltx_2_5", **shape) == 54.0
+# The 2026-12-07 rows past 26.5 k tokens, the prompt pass on, the process tree's footprint peak.
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (((1280, 704, 241), 32.28), ((1920, 1088, 121), 33.99), ((1280, 704, 361), 37.21)),
+)
+def test_the_line_covers_the_largest_clips_measured(shape, measured):
+    width, height, frames = shape
+    peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames)
+
+    assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
+
+
+@pytest.mark.parametrize(
+    ("shape", "measured"),
+    (((1024, 576, 153), 37.82), ((1024, 576, 241), 39.96), ((1280, 704, 193), 38.24)),
+)
+def test_the_track_line_covers_the_largest_clips_measured_with_a_track(shape, measured):
+    width, height, frames = shape
+    peak = estimate("video", "ltx_2_5", width=width, height=height, num_frames=frames, audio="track")
+
+    assert peak is not None and peak - ltx_memory.MARGIN_GIB > measured
 
 
 def test_fast_mode_and_a_lora_add_their_measured_share_to_either_line():
@@ -175,15 +197,15 @@ def test_fast_mode_and_a_lora_add_their_measured_share_to_either_line():
 
 
 def test_a_track_has_its_own_line_up_to_the_largest_clip_measured_with_one():
-    track = {"width": 1280, "height": 704, "num_frames": 97, "audio": "track"}
-    assert estimate("video", "ltx_2_5", **track) == pytest.approx(27.5 + 0.96 * (11.44 - 0.576) + 1.5, abs=0.01)
+    track = {"width": 1280, "height": 704, "num_frames": 193, "audio": "track"}
+    assert estimate("video", "ltx_2_5", **track) == pytest.approx(27.5 + 0.96 * (22.0 - 0.576) + 1.5, abs=0.01)
     assert estimate("video", "ltx_2_5", fast_mode=True, **track) == pytest.approx(
         estimate("video", "ltx_2_5", **track) + 0.1
     )
     assert estimate("video", "ltx_2_5", loras=[{"id": "big"}], **track) == pytest.approx(
         estimate("video", "ltx_2_5", **track) + 2.0
     )
-    assert estimate("video", "ltx_2_5", **{**track, "num_frames": 105}) is None
+    assert estimate("video", "ltx_2_5", **{**track, "num_frames": 201}) is None
 
 
 LOOK = [{"name": "look.png", "image": "png", "frame_index": 0, "strength": 1}]
