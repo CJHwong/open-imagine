@@ -1127,7 +1127,7 @@ def voice_schemas() -> dict[str, Any]:
                 },
                 "seconds": {
                     "default": 0,
-                    "description": "AuK only; ignored by Drama-3, whose duration follows its script. Zero chooses duration from text for clone/design, or from the reference for edit. Templates with length_by divide reference duration by that field. Positive seconds overrides this rule.",
+                    "description": "AuK only; ignored by Drama-3, whose duration follows its script. Zero chooses duration from text for clone/design, or from the reference for edit. Templates with length_by divide reference duration by that field. Positive seconds overrides this rule. The mode's seconds parameter sets the limit for each of these: AuK Base on CUDA runs clone and edit calls of at most 60 seconds, and its limit_note names AuK Flash for longer calls.",
                 },
                 "convert": {
                     "default": "tw2s",

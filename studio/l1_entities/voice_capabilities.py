@@ -34,6 +34,8 @@ class ParamSpec:
     choices: tuple[Choice, ...] = ()
     hint: str = ""  # a line a client shows beside the input
     required: bool = False
+    limit_note: str = ""
+    """Said after the range when a value passes the maximum: where a larger one fits."""
 
     def parse(self, raw: str | None) -> OptionValue:
         """A raw form value as this setting's value. A blank value takes the default."""
@@ -67,11 +69,17 @@ class ParamSpec:
     def _check_range(self, number: float) -> None:
         low, high = self.minimum, self.maximum
         if low is not None and high is not None and not low <= number <= high:
-            raise InvalidJob(f"{self.id} must be between {_plain(low)} and {_plain(high)}")
+            raise InvalidJob(self._past(f"{self.id} must be between {_plain(low)} and {_plain(high)}", number))
         if low is not None and number < low:
             raise InvalidJob(f"{self.id} must be at least {_plain(low)}")
         if high is not None and number > high:
-            raise InvalidJob(f"{self.id} must be at most {_plain(high)}")
+            raise InvalidJob(self._past(f"{self.id} must be at most {_plain(high)}", number))
+
+    def _past(self, rule: str, number: float) -> str:
+        """The range rule, and the limit note when the value passes the maximum."""
+        if self.limit_note and self.maximum is not None and number > self.maximum:
+            return f"{rule}. {self.limit_note}"
+        return rule
 
 
 @dataclass(frozen=True)

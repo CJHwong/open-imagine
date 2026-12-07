@@ -1149,6 +1149,33 @@ def test_native_image_progress_label_does_not_change_other_operations(kind, sour
     assert api.operation(operation["id"])["progress"] == expected
 
 
+def test_a_base_cuda_voice_batch_with_a_call_past_60_seconds_is_refused_before_admission_or_a_run():
+    from unittest.mock import Mock
+
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+    from tests.support.voice_audio import wav
+
+    run = Mock()
+    admitted = []
+    api = api_for(FakeController(), voice=VoiceController(run, auk_cuda_capabilities("base")))
+    api._resource_admission = Checking(admitted.append)
+    reference = {"wav_base64": base64.b64encode(wav(seconds=4)).decode()}
+    item = {"text": "New words.", "reference": reference}
+
+    with pytest.raises(InvalidJob, match="AuK Flash takes calls up to 120 seconds"):
+        api.reserve(
+            {
+                "kind": "voice",
+                "backend": "auk_base",
+                "mode": "clone",
+                "items": [{**item, "seconds": 60}, {**item, "seconds": 61}],
+            }
+        )
+    assert admitted == []
+    run.execute.assert_not_called()
+    run.execute_batch.assert_not_called()
+
+
 def test_omitted_voice_mode_uses_the_active_backend_default():
     from unittest.mock import Mock
 

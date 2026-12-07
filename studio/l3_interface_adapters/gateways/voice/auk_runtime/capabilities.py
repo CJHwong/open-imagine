@@ -407,7 +407,16 @@ BASE_CUDA_LONGEST_REFERENCE_SECONDS = 64.5
 """Measured on the DGX Spark on 2026-12-07, a cold Base clone at a 24.8 s call took 305 s from a
 44.5 s reference and 505 s from 64.5 s. From 120 s it passed 74.90 GiB and had not finished in 900
 s. Flash made the 64.5 s clone in 34 s and takes references to 120 s."""
-BASE_CUDA_CALL_SECONDS = ParamSpec(id="seconds", kind="number", default=0, minimum=0, maximum=60, step=0.5)
+BASE_CUDA_CALL_SECONDS = ParamSpec(
+    id="seconds",
+    kind="number",
+    default=0,
+    minimum=0,
+    maximum=60,
+    step=0.5,
+    limit_note="AuK on CUDA runs a clone or edit call of at most 60 seconds. "
+    "AuK Flash takes calls up to 120 seconds and runs much faster.",
+)
 """A requested clone or edit length on Base CUDA. 60 s is the longest call that finished: a cold
 clone from a 64.5 s reference took 796 s at 48.05 GiB. An edit at a 120 s call had not finished
 after 600 s."""
