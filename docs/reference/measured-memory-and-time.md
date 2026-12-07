@@ -830,7 +830,7 @@ The charges (`gateways/video/mlx/ltx_2_5/memory_estimate.py`). Each new line add
 - Prompt pass on: the older line, 25 to 54 GiB, unchanged. Fast and the LoRA ran with the pass on and peaked at most 1.87 GiB above the prompt-pass-off line, so the pass does not raise the peak by itself, and this line stays the higher one.
 - Fast mode adds 0.1 GiB to either line. Neither Fast nor the LoRA ran with the pass off.
 - A LoRA adds 2.0 GiB to either line. The rows used the largest LTX-2.5 file on hand, `ltx-2.5-22b-ic-lora-restore-1.0.safetensors` (1.71 GB), as a LoRA table. The 2.0 GiB holds for a LoRA file up to that size; a larger file is charged the same and was not measured.
-- An audio track grows with the clip, so it has a line of its own: 27.5 GiB plus 0.88 per thousand tokens, up to 1024x576x97. A larger clip with a track, or a track with keyframes, has no figure and runs unchecked.
+- An audio track grows with the clip, so it has a line of its own: 27.5 GiB plus 0.88 per thousand tokens, up to 1024x576x97. Fast and a LoRA add their shares to it; no run had a track and a LoRA together, and the page refuses that pair today. A larger clip with a track, or a track with keyframes, has no figure and runs unchecked.
 - Keyframes keep their charge only with the prompt pass on and no Fast, LoRA or track, as measured. With any of those they have no figure and run unchecked, as before.
 
 At 40 GiB free, with the 8 GiB reserve, a charge above 32 GiB is refused. These requests ran unchecked before and are refused now (a portrait size behaves as its landscape twin):

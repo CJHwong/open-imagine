@@ -134,9 +134,9 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     if keyframes and (token_count > LTX_KEYFRAME_TOKENS or variant):
         return None
     fast = FAST_GIB if payload.get("fast_mode") else 0.0
-    if payload.get("audio") or payload.get("has_audio"):
-        return _track_peak_gib(token_count, keyframes, fast)
     lora = LORA_GIB if payload.get("loras") else 0.0
+    if payload.get("audio") or payload.get("has_audio"):
+        return _track_peak_gib(token_count, keyframes, fast + lora)
     peak = _enhanced_peak_gib(token_count) if payload.get("enhance", True) is True else _plain_peak_gib(token_count)
     return peak + (LTX_KEYFRAME_GIB if keyframes else 0.0) + fast + lora
 
@@ -167,12 +167,13 @@ def _plain_peak_gib(token_count: float) -> float:
     return round(NO_ENHANCE_BASE_GIB + NO_ENHANCE_GIB_PER_KTOKEN * above + MARGIN_GIB, 2)
 
 
-def _track_peak_gib(token_count: float, keyframes: int, fast: float) -> float | None:
-    """A track's own line. No row had a keyframe or a clip above the largest measured."""
+def _track_peak_gib(token_count: float, keyframes: int, extra: float) -> float | None:
+    """A track's own line, plus Fast and a LoRA. No row had a keyframe, a LoRA or a clip above the
+    largest measured; a track with a LoRA takes the LoRA's 2.0 GiB unmeasured."""
     if keyframes or token_count > TRACK_LAST_TOKENS:
         return None
     above = max(0.0, token_count - LTX_SMALL_TOKENS)
-    return round(TRACK_BASE_GIB + TRACK_GIB_PER_KTOKEN * above + MARGIN_GIB + fast, 2)
+    return round(TRACK_BASE_GIB + TRACK_GIB_PER_KTOKEN * above + MARGIN_GIB + extra, 2)
 
 
 def _keyframes(references: object) -> int | None:

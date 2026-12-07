@@ -128,6 +128,9 @@ def test_a_track_has_its_own_line_up_to_the_largest_clip_measured_with_one():
     assert estimate("video", "ltx_2_5", fast_mode=True, **track) == pytest.approx(
         estimate("video", "ltx_2_5", **track) + 0.1
     )
+    assert estimate("video", "ltx_2_5", loras=[{"id": "big"}], **track) == pytest.approx(
+        estimate("video", "ltx_2_5", **track) + 2.0
+    )
     assert estimate("video", "ltx_2_5", **{**track, "num_frames": 105}) is None
 
 
