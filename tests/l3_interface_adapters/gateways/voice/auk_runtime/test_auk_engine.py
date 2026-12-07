@@ -74,7 +74,7 @@ def test_a_clone_sends_the_clip_and_the_instruction():
     (payload,) = child.payloads
     assert payload["instruction"] == 'Say the following with the same voice: "Hello there."'
     assert base64.b64decode(payload["audio"]) == VOICE_WAV
-    assert (payload["seed"], payload["convert"]) == (7, True)
+    assert (payload["seed"], payload["convert"], payload["seed_reference"]) == (7, True, True)
     assert payload["seconds"] == pytest.approx(MIN_SECONDS)  # two words, below the shortest window
     assert (result.sample_rate, result.seed, result.steps) == (RATE, 7, 4)
 
@@ -121,6 +121,7 @@ def test_design_clones_every_chunk_from_a_short_voice_sample():
         c["instruction"].startswith("Say the following with the same voice") for c in clones
     )
     assert all(c["audio"] == base64.b64encode(read_back(sample)).decode() for c in clones)
+    assert not any(p["seed_reference"] for p in child.payloads)  # a design keeps its bytes
     # the sample is the voice only: the clip is the clones, joined
     assert result.seconds == pytest.approx(sum(c["seconds"] for c in clones) + GAP_SECONDS, abs=1e-3)
     assert steps[0] == (1, 12) and steps[-1] == (12, 12)
@@ -156,6 +157,7 @@ def test_an_edit_is_one_call_with_the_instruction_as_written():
         None,
         True,  # the words an edit puts in are Chinese too, and AuK misreads Traditional
     )
+    assert payload["seed_reference"] is True
     assert steps[-1] == (4, 4) and result.seconds == 1.0
 
 

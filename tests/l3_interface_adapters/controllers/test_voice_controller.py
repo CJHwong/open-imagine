@@ -279,6 +279,25 @@ def test_drama_reference_limit_is_checked_before_the_engine():
         )
 
 
+def test_a_base_cuda_reference_past_64_5_seconds_is_refused_and_flash_is_named():
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    def clone(seconds, capabilities):
+        reference = {"wav_base64": base64.b64encode(wav(seconds=seconds)).decode()}
+        return parse({"mode": "clone", "text": "New words.", "reference": reference}, capabilities)
+
+    base = auk_cuda_capabilities("base")
+    assert clone(64.5, base).references[0].seconds == pytest.approx(64.5)
+    with pytest.raises(InvalidJob) as refused:
+        clone(65, base)
+    assert str(refused.value) == (
+        "The AuK reference must be 64.5 seconds or shorter. "
+        "AuK Flash takes references up to 120 seconds and runs much faster."
+    )
+    assert clone(65, auk_cuda_capabilities()).references[0].seconds == pytest.approx(65)
+
+
 def test_voice_template_locale_compiles_local_defaults_and_keeps_canonical_identity():
     job = voice_job(
         {"mode": "design", "text": "一段測試台詞。", "template": "Voice profile", "template_locale": "zh-TW"}

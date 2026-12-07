@@ -155,5 +155,9 @@ class AukEngine:
             "seconds": seconds,
             "seed": job.seed,
             "convert": convert,
+            # The CUDA engine draws noise when it encodes a reference, before it seeds its own
+            # sampler. A reference the user sent is seeded from the job, so a clone or an edit
+            # repeats. A design's own sample is left as it was, so a design keeps its bytes.
+            "seed_reference": bool(job.references) and audio is not None,
         }
         return self._child.request(payload, on_step, should_stop)

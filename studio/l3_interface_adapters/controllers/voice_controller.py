@@ -117,9 +117,8 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     references: tuple[ReferenceAudio, ...] = (_reference(payload["reference"]),) if payload.get("reference") else ()
     mode.check_references(len(references))
     if references and references[0].seconds > capabilities.max_reference_seconds:
-        raise InvalidJob(
-            f"The {capabilities.name} reference must be {capabilities.max_reference_seconds:g} seconds or shorter."
-        )
+        limit = f"The {capabilities.name} reference must be {capabilities.max_reference_seconds:g} seconds or shorter."
+        raise InvalidJob(f"{limit} {capabilities.reference_limit_note}".strip())
     if template is not None and template.length_by and options.get("seconds", 0) == 0:
         seconds = next(iter(references)).seconds / float(fields[template.length_by])
         specification = next(param for param in mode.params if param.id == "seconds")

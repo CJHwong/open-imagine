@@ -10,12 +10,16 @@ the released baseline at 20 Hz. The child empties the allocator's cache after ea
     design        -      60   s    21.92           184 s
     design        -     120   s    40.73           582 s
     clone      24.5 s    24.8 s    20.85           134 s
+    clone      44.5 s    24.8 s    27.03 (cold)    305 s
+    clone      64.5 s    24.8 s    35.92 (cold)    505 s
+    clone      24.5 s    60   s    27.14 (cold)    325 s
 
 Base runs 32 steps a call against Flash's 4. Above the resident model it took 2.2 to 2.4 times
-Flash's memory for the same work. The bound has Flash's shape with the rates fitted to these rows, the lowest on a 0.0002
-grid that stay above them. A clone from a 120 s reference at a 24.8 s call passed 74.90 GiB
-and had not finished after 900 s, so a reference past the measured 24.5 s has no bound. A
-clone call past the measured 24.8 s has none either.
+Flash's memory for the same work. The bound has Flash's shape with the rates fitted to these rows,
+the lowest on a 0.0001 grid that stay above them. A clone from a 120 s reference at a 24.8 s call
+passed 74.90 GiB and had not finished after 900 s, so the capabilities refuse a reference past
+64.5 s and a requested clone past 60 s. A 64.5 s reference with a 60 s call is not measured; its
+bound, 51.6 GiB, extends the shape that held for Flash at a 120 s reference and call.
 
 A device with its own memory keeps the f32 weights and the f32 figures measured on Spark: a
 30.0 GiB peak and a 29.4 GiB idle. A discrete card's own memory is not calibrated, and its
@@ -40,11 +44,11 @@ AUK_CUDA_MODES = ("clone", "design", "edit")
 
 SHARED_MEMORY_BOUND = SharedMemoryBound(
     cold_gib=20.06,
-    reference_rate=0.0462,
-    call_rate=0.0414,
-    longest_reference=24.5,
+    reference_rate=0.053,
+    call_rate=0.0413,
+    longest_reference=64.5,
     longest_call=120.0,
-    longest_clone_call=24.8,
+    longest_clone_call=60.0,
 )
 
 

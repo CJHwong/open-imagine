@@ -1160,7 +1160,7 @@ def voice_schemas() -> dict[str, Any]:
                         "name": {"type": "string"},
                         "wav_base64": {"type": "string", "contentEncoding": "base64"},
                     },
-                    "description": "Required for clone/edit. WAV bytes only, at most 32 MiB. AuK allows 120 seconds; Drama-3 allows 15 seconds. Read max_reference_seconds from model discovery. Use raw base64 without a data URL.",
+                    "description": "Required for clone/edit. WAV bytes only, at most 32 MiB. AuK allows 120 seconds, except Base on CUDA, which allows 64.5; Drama-3 allows 15 seconds. Read max_reference_seconds from model discovery. Use raw base64 without a data URL.",
                 },
             },
             "allOf": [

@@ -22,6 +22,9 @@ MEASURED = [
     (0, 60, 21.92),
     (0, 120, 40.73),
     (24.5, 24.8, 20.85),
+    (44.5, 24.8, 27.03),
+    (64.5, 24.8, 35.92),
+    (24.5, 60, 27.14),
 ]
 
 
@@ -42,18 +45,23 @@ def test_a_short_run_pays_the_cold_load():
 
 
 def test_the_longest_measured_design_pays_the_most():
-    assert estimate_peak_gib(payload(0, 120), integrated=True) == 41.5
+    assert estimate_peak_gib(payload(0, 120), integrated=True) == 41.4
 
 
-def test_a_reference_past_the_measured_24_5_seconds_has_no_bound():
-    assert estimate_peak_gib(payload(24.5, 24.8), integrated=True) is not None
-    assert estimate_peak_gib(payload(25, 4.4), integrated=True) is None
+def test_a_reference_past_the_measured_64_5_seconds_has_no_bound():
+    assert estimate_peak_gib(payload(64.5, 24.8), integrated=True) is not None
+    assert estimate_peak_gib(payload(65, 4.4), integrated=True) is None
 
 
-def test_a_clone_call_past_24_8_seconds_or_a_design_past_120_has_no_bound():
-    assert estimate_peak_gib(payload(24.5, 25), integrated=True) is None
+def test_a_clone_call_past_60_seconds_or_a_design_past_120_has_no_bound():
+    assert estimate_peak_gib(payload(24.5, 60), integrated=True) is not None
+    assert estimate_peak_gib(payload(24.5, 61), integrated=True) is None
     assert estimate_peak_gib(payload(0, 120), integrated=True) is not None
     assert estimate_peak_gib(payload(0, 121), integrated=True) is None
+
+
+def test_the_unmeasured_corner_extends_the_shape():
+    assert estimate_peak_gib(payload(64.5, 60), integrated=True) == 51.6
 
 
 def test_a_card_with_its_own_memory_keeps_the_f32_peak():
