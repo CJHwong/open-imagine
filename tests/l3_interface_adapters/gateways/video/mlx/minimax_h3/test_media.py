@@ -207,17 +207,28 @@ def test_memory_mux_encodes_without_b_frames_so_the_picture_starts_with_the_soun
     assert command[command.index("-use_editlist") + 1] == "1"
 
 
-def test_memory_mux_gives_the_aac_priming_the_place_of_the_first_samples(monkeypatch, media_tools):
-    written = []
+def test_memory_mux_sends_every_sample_and_writes_the_edit_list_that_skips_the_priming(monkeypatch, media_tools):
+    """The edit list keeps the encoder's priming out of the sound, so no sample is cut for it.
+    test_media_timeline.py shows each sample at its own time with the real ffmpeg."""
+    written, commands = [], []
     monkeypatch.setattr(media.wave.Wave_write, "writeframes", lambda _writer, data: written.append(bytes(data)))
+    popen = media.subprocess.Popen
+    monkeypatch.setattr(
+        media.subprocess, "Popen", lambda command, *a, **k: commands.append(command) or popen(command, *a, **k)
+    )
     audio = np.zeros((2, 4000), dtype=np.float32)
-    audio[:, 1024] = 0.5
+    audio[:, 0] = 0.5
 
     media.encode_mp4(np.zeros((3, 64, 96, 3), dtype=np.uint8), 24, audio, 32000)
+    media.mux_audio(clip(), audio, 32000)
 
-    samples = np.frombuffer(written[0], dtype="<i2").reshape(-1, 2)
-    assert len(samples) == 4000 - 1024
-    assert samples[0, 0] == int(0.5 * 32767) and not samples[1:].any()
+    for data in written:
+        samples = np.frombuffer(data, dtype="<i2").reshape(-1, 2)
+        assert len(samples) == 4000 and samples[0, 0] == int(0.5 * 32767) and not samples[1:].any()
+    muxes = [command for command in commands if "-movflags" in command]
+    assert len(written) == len(muxes) == 2
+    for command in muxes:
+        assert "delay_moov" in command[command.index("-movflags") + 1].split("+")
 
 
 def clip(frames=30, fps=30, width=64, height=48, channels=2, rate=44100):
@@ -294,11 +305,17 @@ def test_source_tools_are_required(monkeypatch):
 
     for call in (
         lambda: media.probe_media(clip()),
+        lambda: media._picture_start(clip()),
         lambda: media.decode_video(clip(), 8, 8),
         lambda: media.mux_audio(clip(), np.zeros((2, 1)), 32000),
     ):
         with pytest.raises(RuntimeError, match="source clips"):
             call()
+
+
+def test_source_picture_start_refuses_an_unreadable_clip(media_tools):
+    with pytest.raises(RuntimeError, match="could not read the source"):
+        media._picture_start(b"invalid")
 
 
 def test_source_mux_refuses_an_encoder_failure_and_closes_its_pipes(monkeypatch, media_tools):

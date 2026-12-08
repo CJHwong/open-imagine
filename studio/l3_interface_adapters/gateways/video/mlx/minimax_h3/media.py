@@ -15,9 +15,11 @@ import numpy as np
 
 # The boxes on the path from `moov` to the chunk offset tables.
 INDEX_CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"stbl"}
-# The silent samples ffmpeg's AAC encoder puts before the sound. A fragmented MP4 carries no
-# edit list for the sound, so a player plays them and the sound starts 32 ms after the picture.
-AAC_PRIMING_SAMPLES = 1024
+# A fragmented MP4 on a pipe, with edit lists. `empty_moov` alone writes none, so a player plays
+# the AAC encoder's 1024 priming samples and the sound starts 32 ms late. `delay_moov` holds the
+# index until the first fragment, so it carries the edit list that skips them, and every sample
+# plays at its own time with none of the sound cut.
+FRAGMENTED_MP4 = "frag_keyframe+empty_moov+delay_moov"
 
 
 def check_tools():
@@ -32,15 +34,7 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
         raise RuntimeError("Install ffmpeg for H3 video encoding.")
     video = np.ascontiguousarray(video, dtype=np.uint8)
     frames, height, width, _ = video.shape
-    wave_bytes = io.BytesIO()
-    # Drop the sound's first 32 ms, so the encoder's priming takes their place and every later
-    # sample plays at its own time. Without this, an extension of the clip adds 32 ms each time.
-    audio = np.asarray(audio, dtype=np.float32)[:, AAC_PRIMING_SAMPLES:]
-    with wave.open(wave_bytes, "wb") as writer:
-        writer.setnchannels(audio.shape[0])
-        writer.setsampwidth(2)
-        writer.setframerate(sample_rate)
-        writer.writeframes((np.clip(audio.T, -1, 1) * 32767).astype("<i2").tobytes())
+    wave_bytes = _wave(audio, sample_rate)
     read_fd, write_fd = os.pipe()
     command = [
         ffmpeg,
@@ -70,8 +64,7 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
         str(frames),
         "-c:v",
         "libx264",
-        # No B-frames. A fragmented MP4 has no edit list, so B-frames would start the picture two
-        # frames (83 ms) after the sound.
+        # No B-frames, so the picture's first frame is shown at time 0, with the sound's first sample.
         "-bf",
         "0",
         "-crf",
@@ -79,9 +72,7 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
         "-pix_fmt",
         "yuv420p",
         "-movflags",
-        "frag_keyframe+empty_moov",
-        # A fragmented file still gets no edit list, but with this flag the picture's duration
-        # reads true. Without it the picture reads 32 ms long, and a decode gains a frame.
+        FRAGMENTED_MP4,
         "-use_editlist",
         "1",
         "-f",
@@ -143,9 +134,10 @@ def inspect_mp4(data):
     return json.loads(result.stdout)["streams"]
 
 
-def decode_audio(data, sample_rate=32000, start_seconds=0.0, duration_seconds=None):
+def decode_audio(data, sample_rate=32000, start_seconds=0.0, duration_seconds=None, *, from_zero=False):
     """Decode a track held in memory into what the engine's `read_audio` returns for a file:
-    float32 stereo at `sample_rate`, shaped (2, samples)."""
+    float32 stereo at `sample_rate`, shaped (2, samples). With `from_zero`, the samples start at
+    the clip's time 0, with silence before a sound that starts later."""
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         raise RuntimeError("Install ffmpeg for H3 audio decoding.")
@@ -155,7 +147,12 @@ def decode_audio(data, sample_rate=32000, start_seconds=0.0, duration_seconds=No
     command += ["-i", "pipe:0"]
     if duration_seconds is not None:
         command += ["-t", f"{max(0.0, duration_seconds):.6f}"]
-    command += ["-vn", "-ac", "2", "-ar", str(int(sample_rate)), "-f", "f32le", "pipe:1"]
+    command += ["-vn", "-ac", "2", "-ar", str(int(sample_rate))]
+    if from_zero:
+        # The decoder's own timestamps, after the encoder's priming is skipped. A start time
+        # read from the stream would count the priming and put the sound 32 ms early.
+        command += ["-af", "aresample=async=1:first_pts=0"]
+    command += ["-f", "f32le", "pipe:1"]
     result = subprocess.run(command, input=faststart(data), capture_output=True, timeout=180)
     # ffmpeg exits 0 with no samples when a pipe ends before it finds the audio.
     if result.returncode or not result.stdout:
@@ -181,12 +178,17 @@ def probe_media(data):
     if picture is None:
         raise RuntimeError("The source clip has no picture.")
     numerator, _, denominator = str(picture.get("avg_frame_rate") or "0/1").partition("/")
+    frames = int(picture.get("nb_read_packets") or 0)
+    fps = float(numerator) / float(denominator or 1) if float(denominator or 1) else 0.0
+    # A fragmented MP4 read from a pipe has no duration in its index, and the container's guess
+    # reads short (2.72 s for a 3 s clip). The picture's own frames give the true length.
+    duration = frames / fps if frames and fps else float((found.get("format") or {}).get("duration") or 0.0)
     return {
         "width": int(picture.get("width") or 0),
         "height": int(picture.get("height") or 0),
-        "frames": int(picture.get("nb_read_packets") or 0),
-        "fps": float(numerator) / float(denominator or 1) if float(denominator or 1) else 0.0,
-        "duration": float((found.get("format") or {}).get("duration") or 0.0),
+        "frames": frames,
+        "fps": fps,
+        "duration": duration,
         "has_audio": any(stream.get("codec_type") == "audio" for stream in streams),
     }
 
@@ -252,7 +254,29 @@ def decode_source_audio(data, sample_rate=32000):
     A clip with no sound gives `(2, 0)`, which the engine pads with silence, as it does for a file."""
     if not probe_media(data)["has_audio"]:
         return np.zeros((2, 0), dtype=np.float32)
-    return decode_audio(data, sample_rate)
+    # A camera or an editor can start the sound after the picture, or the picture after the
+    # sound. The engine reads the sound from the picture's first frame, so it gets the sound on
+    # the clip's clock and loses what plays before that frame.
+    sound = decode_audio(data, sample_rate, from_zero=True)
+    return np.ascontiguousarray(sound[:, round(_picture_start(data) * sample_rate) :])
+
+
+def _picture_start(data):
+    """The time of the clip's first picture, in seconds, on the clock a decode uses: ffmpeg moves
+    the whole clip back by its own start, so a clip that starts at 1.4 s decodes from 0."""
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        raise RuntimeError("Install ffprobe for H3 source clips.")
+    command = [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time:format=start_time"]
+    result = subprocess.run(
+        [*command, "-of", "json", "pipe:0"], input=faststart(data), capture_output=True, timeout=120
+    )
+    if result.returncode:
+        raise RuntimeError("H3 could not read the source clip.")
+    found = json.loads(result.stdout or b"{}")
+    picture = float(((found.get("streams") or [{}])[0]).get("start_time") or 0.0)
+    clip = float((found.get("format") or {}).get("start_time") or 0.0)
+    return max(0.0, picture - clip)
 
 
 def mux_audio(source, audio, sample_rate):
@@ -267,20 +291,12 @@ def mux_audio(source, audio, sample_rate):
     source = faststart(source)
     duration = probe_media(source)["duration"]
     trim = ["-filter:a", f"apad,atrim=duration={duration:.6f}"] if duration > 0 else ["-shortest"]
-    wave_bytes = io.BytesIO()
-    # Drop the sound's first 32 ms, so the encoder's priming takes their place and every later
-    # sample plays at its own time. Without this, an extension of the clip adds 32 ms each time.
-    audio = np.asarray(audio, dtype=np.float32)[:, AAC_PRIMING_SAMPLES:]
-    with wave.open(wave_bytes, "wb") as writer:
-        writer.setnchannels(audio.shape[0])
-        writer.setsampwidth(2)
-        writer.setframerate(sample_rate)
-        writer.writeframes((np.clip(audio.T, -1, 1) * 32767).astype("<i2").tobytes())
+    wave_bytes = _wave(audio, sample_rate)
     read_fd, write_fd = os.pipe()
     command = [
         ffmpeg, "-v", "error", "-i", "pipe:0", "-f", "wav", "-i", f"pipe:{read_fd}",
         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *trim, "-c:a", "aac", "-b:a", "192k",
-        "-movflags", "frag_keyframe+empty_moov", "-use_editlist", "1", "-f", "mp4", "pipe:1",
+        "-movflags", FRAGMENTED_MP4, "-use_editlist", "1", "-f", "mp4", "pipe:1",
     ]  # fmt: skip
 
     def send_audio():
@@ -309,6 +325,18 @@ def mux_audio(source, audio, sample_rate):
     if process.returncode:
         raise RuntimeError("H3 could not put the new sound on the source clip.")
     return output
+
+
+def _wave(audio, sample_rate):
+    """The sound as a 16-bit WAV in memory, every sample of it."""
+    audio = np.asarray(audio, dtype=np.float32)
+    wave_bytes = io.BytesIO()
+    with wave.open(wave_bytes, "wb") as writer:
+        writer.setnchannels(audio.shape[0])
+        writer.setsampwidth(2)
+        writer.setframerate(sample_rate)
+        writer.writeframes((np.clip(audio.T, -1, 1) * 32767).astype("<i2").tobytes())
+    return wave_bytes
 
 
 def faststart(data):
