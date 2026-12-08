@@ -8,6 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
+from voice_helpers import choose_voice_profile
 
 URL = f"http://127.0.0.1:{sys.argv[1]}/"
 SHOTS = Path(sys.argv[2]) if len(sys.argv) > 2 else None
@@ -55,6 +56,8 @@ with sync_playwright() as playwright:
     expect(page.locator("#strip .frame:not(.pending)").first).to_be_visible(timeout=65000)
     page.locator("#workspace-tabs button").filter(has_text="Voice").click()
     page.locator("#voice-text").fill("A short studio theme preview.")
+    # Voice opens in Design, whose run also needs the voice described.
+    choose_voice_profile(page)
     page.locator("#voice-generate").click()
     expect(page.locator("audio-preview")).to_be_visible(timeout=20000)
     page.emulate_media(color_scheme="light")

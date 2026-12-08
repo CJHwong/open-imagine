@@ -29,8 +29,9 @@ def main():
         page.locator("#music-generate").click()
         expect(page.locator(".music-song")).to_have_count(1)
         title = page.locator(".music-song-title .music-title-button")
+        name = title.locator(".music-title-name")
         editor = page.get_by_role("textbox", name="Song title", exact=True)
-        expect(title).to_have_text("Untitled")
+        expect(name).to_have_text("Untitled")
         assert stored_title(page) == "Untitled"
         expect(page.locator(".music-stub-note")).to_be_visible()
         recording = page.locator(".music-song audio")
@@ -40,7 +41,7 @@ def main():
         expect(editor).to_have_attribute("maxlength", "120")
         editor.fill("Morning Windows")
         editor.press("Enter")
-        expect(title).to_have_text("Morning Windows")
+        expect(name).to_have_text("Morning Windows")
         assert stored_title(page) == "Morning Windows"
         assert recording.evaluate("audio=>audio===window.titleRecording && !audio.paused")
         title.focus()
@@ -48,19 +49,19 @@ def main():
         expect(editor).to_be_focused()
         editor.fill("Cancelled title")
         editor.press("Escape")
-        expect(title).to_have_text("Morning Windows")
+        expect(name).to_have_text("Morning Windows")
         expect(title).to_be_focused()
         assert stored_title(page) == "Morning Windows"
         title.click()
         editor.fill("  Evening Windows  ")
         page.locator("#music-style").click()
-        expect(title).to_have_text("Evening Windows")
+        expect(name).to_have_text("Evening Windows")
         assert stored_title(page) == "Evening Windows"
         assert recording.evaluate("audio=>audio===window.titleRecording && !audio.paused")
         title.click()
         editor.fill("   ")
         editor.press("Enter")
-        expect(title).to_have_text("Untitled")
+        expect(name).to_have_text("Untitled")
         assert stored_title(page) == "Untitled"
         # Title-less legacy records keep Untitled even with nonempty stored lyrics.
         page.evaluate("""async()=>{
@@ -70,19 +71,19 @@ def main():
           });
         }""")
         page.reload()
-        expect(title).to_have_text("Untitled")
+        expect(name).to_have_text("Untitled")
         other = context.new_page()
         other.goto(base + "/?workspace=music")
-        expect(other.locator(".music-title-button")).to_have_text("Untitled")
+        expect(other.locator(".music-title-button .music-title-name")).to_have_text("Untitled")
         title.click()
         editor.fill("Across the Tabs")
         editor.press("Enter")
-        expect(other.locator(".music-title-button")).to_have_text("Across the Tabs")
+        expect(other.locator(".music-title-button .music-title-name")).to_have_text("Across the Tabs")
         page.locator('gallery-browser[workspace="music"] .gallery-browse-toggle').click()
         expect(page.locator(".gallery-card-text")).to_have_text("Across the Tabs")
         page.locator('gallery-browser[workspace="music"] .gallery-browse-toggle').click()
         page.reload()
-        expect(title).to_have_text("Across the Tabs")
+        expect(name).to_have_text("Across the Tabs")
         # The thumbnail POST uses the saved title, style and lyrics as visual inspiration.
         artwork_requests = []
 
@@ -111,10 +112,12 @@ def main():
           const song=document.querySelector('#music-studio').songs[0];
           await updateMusicSong(song.id,s=>({...s,coverSeed:731,coverClientId:'concurrent-cover'}));
         }""")
+        # A failure's toast stays until it is dismissed, and it sits over the title.
+        page.locator("#toasts").get_by_role("button", name="Dismiss", exact=True).click()
         title.click()
         editor.fill("With Artwork")
         editor.press("Enter")
-        expect(title).to_have_text("With Artwork")
+        expect(name).to_have_text("With Artwork")
         assert page.evaluate("""async()=>{
           const {musicSongs}=await import('/page/lib/music-store.js');
           const song=(await musicSongs())[0];
@@ -133,9 +136,10 @@ def main():
         editor.press("Enter")
         expect(editor).to_be_hidden()
         expect(page.get_by_text("Music could not be saved: Title storage test failure", exact=True)).to_be_visible()
-        expect(title).to_have_text("With Artwork")
+        expect(name).to_have_text("With Artwork")
         assert stored_title(page) == "With Artwork"
         page.evaluate("()=>{IDBDatabase.prototype.transaction=window.titleTransaction}")
+        page.locator("#toasts").get_by_role("button", name="Dismiss", exact=True).click()
         # A recording removed in another tab cannot be resurrected by an open editor.
         title.click()
         editor.fill("Deleted recording")

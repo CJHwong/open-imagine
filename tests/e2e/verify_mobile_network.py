@@ -14,6 +14,7 @@ import uuid
 
 from playwright.sync_api import expect, sync_playwright
 from style_controls import open_style_section
+from voice_helpers import choose_voice_profile
 
 if len(sys.argv) != 3:
     sys.exit("usage: verify_mobile_network.py <port> <network-host>")
@@ -75,6 +76,9 @@ def check_phone(engine, name, width):
         expect(page.locator("body")).to_have_attribute("data-media", workspace)
         page.locator('.pane-switch [data-pane="controls"]').tap()
         page.locator(field).fill("A short network preview.")
+        if workspace == "voice":
+            # Voice opens in Design, whose run also needs the voice described.
+            choose_voice_profile(page)
         page.locator(button).tap()
         expect(page.locator("body")).to_have_attribute("data-pane", "preview")
         expect(page.locator(result).first).to_be_visible(timeout=20000)
