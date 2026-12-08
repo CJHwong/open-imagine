@@ -8,7 +8,7 @@
 #   "annotated-doc==0.0.5",
 #   "annotated-types==0.8.0",
 #   "anyio==4.15.1",
-#   "av==19.0.2",
+#   "av==18.0.0",
 #   "attrs==26.1.0",
 #   "certifi==2026.10.18",
 #   "cffi==2.1.1",

@@ -4,13 +4,14 @@ import functools
 import io
 import itertools
 import json
+import math
 import shutil
 import struct
 import subprocess
 import threading
 from contextlib import suppress
 from fractions import Fraction
-from typing import IO, cast
+from typing import IO, Any, cast
 
 import numpy as np
 
@@ -21,6 +22,11 @@ INDEX_CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"stbl"}
 TICKS = 120000
 # The samples in one AAC frame.
 AAC_FRAME = 1024
+AUDIO_ERROR = "H3 could not read the audio track."
+# The MP4 movie clock, in ticks per second. The edit list that ends the sound counts in it, and
+# FFmpeg 8's default of 1000 rounds that end up to the next millisecond: 8 samples of the
+# encoder's tail padding at 23.976 fps. 480000 holds the picture's TICKS and 32 or 48 kHz whole.
+MOVIE = {"movie_timescale": "480000"}
 
 
 def check_tools():
@@ -107,32 +113,16 @@ def inspect_mp4(data):
     return json.loads(result.stdout)["streams"]
 
 
-def decode_audio(data, sample_rate=32000, start_seconds=0.0, duration_seconds=None, *, from_zero=False):
+def decode_audio(data, sample_rate=32000, start_seconds=0.0, duration_seconds=None):
     """Decode a track held in memory into what the engine's `read_audio` returns for a file:
-    float32 stereo at `sample_rate`, shaped (2, samples). With `from_zero`, the samples start at
-    the clip's time 0, with silence before a sound that starts later."""
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        raise RuntimeError("Install ffmpeg for H3 audio decoding.")
-    command = [ffmpeg, "-v", "error"]
-    if start_seconds > 0:
-        command += ["-ss", f"{start_seconds:.6f}"]
-    command += ["-i", "pipe:0"]
-    if duration_seconds is not None:
-        command += ["-t", f"{max(0.0, duration_seconds):.6f}"]
-    command += ["-vn", "-ac", "2", "-ar", str(int(sample_rate))]
-    if from_zero:
-        # The decoder's own timestamps, after the encoder's priming is skipped. A start time
-        # read from the stream would count the priming and put the sound 32 ms early.
-        command += ["-af", "aresample=async=1:first_pts=0"]
-    command += ["-f", "f32le", "pipe:1"]
-    result = subprocess.run(command, input=faststart(data), capture_output=True, timeout=180)
-    # ffmpeg exits 0 with no samples when a pipe ends before it finds the audio.
-    if result.returncode or not result.stdout:
-        raise RuntimeError("H3 could not read the audio track.")
-    samples = np.frombuffer(result.stdout, dtype="<f4")
-    samples = samples[: samples.size - samples.size % 2]
-    return np.ascontiguousarray(samples.reshape(-1, 2).T, dtype=np.float32)
+    float32 stereo at `sample_rate`, shaped (2, samples), from `start_seconds` after the track's
+    origin. Every sample keeps its place: the window is a slice of the whole decode."""
+    first = round(max(0.0, start_seconds) * sample_rate)
+    end = None if duration_seconds is None else first + round(max(0.0, duration_seconds) * sample_rate)
+    sound, _picture = _read_sound(data, sample_rate, end)
+    if sound is None:
+        raise RuntimeError(AUDIO_ERROR)
+    return np.ascontiguousarray(sound[:, first:end])
 
 
 def probe_media(data):
@@ -169,13 +159,13 @@ def probe_media(data):
 def decode_video(data, width, height, fps=24.0, max_frames=None):
     """Decode a clip held in memory as the engine's `read_video_frames` decodes a file:
     `(frames, height, width, 3)` uint8 at `fps`, cover-scaled onto the canvas. The `fps` filter
-    drops or repeats whole frames, so every frame is a frame of the source."""
+    drops or repeats whole frames, so every frame is a frame of the source. Frame 0 is the
+    source's first picture: a picture that starts after the clip's sound is not padded with
+    copies of it."""
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         raise RuntimeError("Install ffmpeg for H3 source clips.")
-    scale = (
-        f"fps={fps:g},scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
-    )
+    scale = f"setpts=PTS-STARTPTS,fps={fps:g},scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
     command = [ffmpeg, "-v", "error", "-i", "pipe:0", "-vf", scale, "-an"]
     if max_frames is not None:
         command += ["-frames:v", str(int(max_frames))]
@@ -225,55 +215,138 @@ def decode_video(data, width, height, fps=24.0, max_frames=None):
 def decode_source_audio(data, sample_rate=32000):
     """The sound of a source clip as the engine's `read_audio` gives it, `(2, samples)` float32.
     A clip with no sound gives `(2, 0)`, which the engine pads with silence, as it does for a file."""
-    if not probe_media(data)["has_audio"]:
+    sound, picture = _read_sound(data, sample_rate)
+    if sound is None:
         return np.zeros((2, 0), dtype=np.float32)
     # A camera or an editor can start the sound after the picture, or the picture after the
     # sound. The engine reads the sound from the picture's first frame, so it gets the sound on
     # the clip's clock and loses what plays before that frame.
-    sound = decode_audio(data, sample_rate, from_zero=True)
-    return np.ascontiguousarray(sound[:, round(_picture_start(data) * sample_rate) :])
+    return np.ascontiguousarray(sound[:, round(picture * sample_rate) :])
 
 
-def _picture_start(data):
-    """The time of the clip's first picture, in seconds, on the clock a decode uses: ffmpeg moves
-    the whole clip back by its own start, so a clip that starts at 1.4 s decodes from 0."""
+def _read_sound(data, sample_rate, stop=None):
+    """One forward pass over a clip or a track held in memory. It gives the sound as float32
+    stereo at `sample_rate` on the clip's own clock, and the time of the first picture on that
+    clock, in seconds. Time 0 is the earliest moment any stream presents, after the AAC priming,
+    and a sound that starts later keeps its silence in front. No sound stream gives None.
+
+    With `stop`, the pass ends once the sound reaches `stop` samples on that clock. It never
+    seeks: a seek lands on a whole AAC frame, so a window would start up to a frame late."""
+    av = _av()
+    try:
+        with av.open(io.BytesIO(data)) as container:
+            if not container.streams.audio:
+                return None, 0.0
+            padding = _initial_padding(data) if container.streams.audio[0].codec_context.name == "aac" else 0
+            return _sound_on_the_clock(av, container, sample_rate, stop, padding)
+    except av.FFmpegError as error:
+        raise RuntimeError(AUDIO_ERROR) from error
+
+
+def _initial_padding(data):
+    """The AAC priming that FFmpeg skips itself, because the container's edit list names it.
+    PyAV 18 does not report it, so ffprobe reads it, from a pipe."""
     ffprobe = shutil.which("ffprobe")
     if ffprobe is None:
-        raise RuntimeError("Install ffprobe for H3 source clips.")
-    command = [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time:format=start_time"]
+        raise RuntimeError("Install ffprobe for H3 audio decoding.")
+    command = [ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=initial_padding"]
     result = subprocess.run(
         [*command, "-of", "json", "pipe:0"], input=faststart(data), capture_output=True, timeout=120
     )
     if result.returncode:
-        raise RuntimeError("H3 could not read the source clip.")
-    found = json.loads(result.stdout or b"{}")
-    picture = float(((found.get("streams") or [{}])[0]).get("start_time") or 0.0)
-    clip = float((found.get("format") or {}).get("start_time") or 0.0)
-    return max(0.0, picture - clip)
+        raise RuntimeError(AUDIO_ERROR)
+    streams = json.loads(result.stdout or b"{}").get("streams") or [{}]
+    return int(streams[0].get("initial_padding") or 0)
+
+
+def _sound_on_the_clock(av, container, sample_rate, stop, padding):
+    audio = container.streams.audio[0]
+    context = audio.codec_context
+    # FFmpeg skips the AAC priming itself only when it applies the container's edit list, and
+    # then ffprobe reports the padding. Raw ADTS, or an M4A copied from it, keeps the priming and
+    # stamps it one frame before the sound.
+    priming = context.frame_size if context.name == "aac" and not padding else 0
+    trim = Fraction(priming, context.sample_rate)
+    resampler = av.AudioResampler(format="fltp", layout="stereo", rate=int(sample_rate))
+    pictures = container.streams.video[:1]
+    # Times in seconds: the sound's first sample, the picture's first frame shown and the picture's
+    # latest decode time, with the count of source samples decoded. Without a picture, nothing can
+    # move the origin earlier than the sound.
+    found: dict[str, Any] = {"sound": None, "picture": None, "dts": None if pictures else math.inf, "samples": 0}
+    chunks = []
+    for packet in container.demux(audio, *pictures):
+        if packet.stream is not audio:
+            _note_picture(packet, found)
+            continue
+        for frame in packet.decode():
+            found["sound"] = Fraction(frame.time) + trim if found["sound"] is None else found["sound"]
+            chunks += [part.to_ndarray() for part in resampler.resample(frame)]
+            found["samples"] += frame.samples
+        if stop is not None and _past(found, stop, sample_rate, context.sample_rate, priming):
+            break
+    chunks += [part.to_ndarray() for part in resampler.resample(None)]
+    if found["sound"] is None:
+        return None, 0.0
+    origin = min(found["sound"], found["picture"] if found["picture"] is not None else found["sound"])
+    sound = np.concatenate(chunks, axis=1)[:, round(trim * sample_rate) :]
+    if padding and audio.duration:
+        # The edit list also ends the sound before the encoder's tail padding. PyAV 19 stops there
+        # and PyAV 18 decodes the padding too, so the stream's own length cuts it on both.
+        sound = sound[:, : round(audio.duration * audio.time_base * sample_rate)]
+    lead = round((found["sound"] - origin) * sample_rate)
+    sound = np.pad(np.asarray(sound, dtype=np.float32), ((0, 0), (lead, 0)))
+    return sound, (found["picture"] - origin if found["picture"] is not None else 0.0)
+
+
+def _note_picture(packet, found):
+    """Keep the earliest presented time of the picture, and the decode time reached so far."""
+    if packet.pts is None or packet.is_discard:
+        return
+    time = Fraction(packet.pts) * packet.time_base
+    found["picture"] = time if found["picture"] is None else min(found["picture"], time)
+    found["dts"] = Fraction(packet.dts) * packet.time_base
+
+
+def _past(found, stop, sample_rate, source_rate, priming):
+    """Whether the sound decoded so far covers `stop` samples on the clip's clock, with two AAC
+    frames to spare so the resampler's edge stays where a whole decode puts it. A later picture
+    packet presents no earlier than its decode time, so the origin is final once the picture's
+    decode time passes the same point."""
+    if found["sound"] is None:
+        return False
+    end = found["sound"] + Fraction(found["samples"] - priming - 2 * AAC_FRAME, source_rate)
+    origin = found["sound"] if found["picture"] is None else min(found["sound"], found["picture"])
+    reach = origin + Fraction(stop, int(sample_rate))
+    return end >= reach and found["dts"] is not None and found["dts"] >= reach
 
 
 def mux_audio(source, audio, sample_rate):
     """Give a source clip held in memory a new soundtrack, and copy its picture packets untouched,
     each at its own time, so a variable-rate source stays variable-rate.
 
-    The engine's `mux_audio_onto_video` does the same with files on disk. The sound starts at the
-    picture's first frame and is padded or cut to the picture's length."""
+    The engine's `mux_audio_onto_video` does the same with files on disk. Every picture packet
+    moves back by the time of the first frame shown, so the picture starts at 0, and the sound
+    starts at 0 too, padded or cut to the picture's length: from the first frame shown to the end
+    of the last one."""
     av = _av()
     output = io.BytesIO()
-    with av.open(io.BytesIO(source)) as container, av.open(output, "w", format="mp4") as target:
+    with av.open(io.BytesIO(source)) as container, av.open(output, "w", format="mp4", options=MOVIE) as target:
         picture = container.streams.video[0]
         copy = target.add_stream_from_template(picture)
         sound = _sound_stream(target, sample_rate)
         # The packets go out as they come in, with their own timestamps; the sound waits for them.
         packets = [packet for packet in container.demux(picture) if packet.dts is not None]
-        if not packets:
+        shown = [packet for packet in packets if not packet.is_discard]
+        if not shown:
             raise RuntimeError("H3 could not read the source clip.")
-        start = min(packet.pts * packet.time_base for packet in packets)
-        end = max((packet.pts + packet.duration) * packet.time_base for packet in packets)
+        start = min(packet.pts for packet in shown)
+        end = max(packet.pts + packet.duration for packet in shown)
         for packet in packets:
-            packet.stream = copy
+            # A B-frame source decodes its first frame before it shows it, so its first decode
+            # time goes below 0. The MP4 muxer keeps it with an edit list.
+            packet.pts, packet.dts, packet.stream = packet.pts - start, packet.dts - start, copy
             target.mux(packet)
-        _send_sound(target, sound, _fit(audio, round((end - start) * sample_rate)), round(start * sample_rate))
+        _send_sound(target, sound, _fit(audio, round((end - start) * shown[0].time_base * sample_rate)), 0)
     return faststart(output.getvalue())
 
 
@@ -307,7 +380,7 @@ def _encode(pictures, rate, sound, sample_rate, width, height, crf):
     last picture, so its length can depend on where the pictures ended. No `sound`, no sound stream."""
     av = _av()
     output = io.BytesIO()
-    with av.open(output, "w", format="mp4") as target:
+    with av.open(output, "w", format="mp4", options=MOVIE) as target:
         stream = target.add_stream("libx264", rate=rate, options={"crf": str(crf)})
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
         stream.time_base = stream.codec_context.time_base = Fraction(1, TICKS)

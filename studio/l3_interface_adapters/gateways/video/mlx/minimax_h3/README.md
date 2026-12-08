@@ -302,25 +302,38 @@ bytes over stdout. None of them enters the process command line, and their file 
 the parent. The worker gives the engine each still, each picture and the track under a path that does not
 exist on disk, and it answers the engine's three reads from memory: the file check,
 `Image.open` and `read_audio`. A read that bypasses them fails.
-ffmpeg decodes the track from a pipe. A pipe reads forward only, so the worker first moves an
-M4A index that follows the audio data to the front, the way `qt-faststart` does. The adapter replaces the engine's
+PyAV decodes the track in memory, in one forward pass with no seek. A seek before the decode lands
+on a whole AAC frame, so a window would start up to 1024 samples late. Time 0 is the first moment
+any stream of the file presents, after the AAC priming: FFmpeg skips the priming itself when it
+applies the container's edit list, and the worker skips it for raw ADTS or an M4A without one.
+ffprobe reads the `initial_padding` that tells the two apart, from a pipe, because PyAV 18 does
+not report it. Where the edit list applies, the sound also ends where the stream's length says,
+before the encoder's tail padding, which PyAV 18 decodes and PyAV 19 does not.
+A sound that starts after the picture keeps its silence in front, and a window from the engine is
+that clock's samples from its start, sample for sample. The adapter replaces the engine's
 metrics writer with an in-memory recorder and disables persistent prompt caches.
-The encoder writes a conventional MP4 into memory with PyAV (`av==19.0.2` in the worker's script
-header), then moves its index to the front, so a browser starts to play before the end arrives.
+The encoder writes a conventional MP4 into memory with PyAV (`av==18.0.0` in the worker's script
+header, the newest that runs on the worker's Python 3.11), then moves its index to the front, so a browser starts to play before the end arrives.
 ffmpeg cannot write a conventional MP4 to a pipe, and WebKit plays the sound of a fragmented one
 about 67 ms early, because it ignores the edit list that skips the AAC encoder's 1024 priming
 samples. Every sample goes to the encoder, and the edit list skips the priming and the tail
-padding. The encoder writes no B-frames, so the picture's first frame shows at time 0.
-A source clip takes the same path. The worker answers the engine's probe, frame read and audio
-read of the source from memory, through ffmpeg pipes. Its duration, size and crop appear on the
-ffmpeg command line while the run lasts, with its frame rate and frame count.
+padding. The movie clock runs at 480000 ticks per second: at FFmpeg 8's default of 1000, the
+edit list ends the sound up to a millisecond late. The encoder writes no B-frames, so the
+picture's first frame shows at time 0.
+A source clip takes the same path. The worker answers the engine's probe and frame read of the
+source from memory, through ffmpeg pipes, and its audio read through PyAV, from the picture's
+first frame. The frame read starts at the source's first picture too, so a picture that starts
+after the sound gets no copies of its first frame in front. Its duration, size and crop appear on the ffmpeg command line while the run lasts,
+with its frame rate and frame count.
 An extension keeps every source frame at its own time: PyAV decodes the source again, one frame at
 a time, cover-scales each frame onto the canvas and hands it to the encoder, and the new frames
 follow at 24 fps from the end of the source's last frame. A 29.97 or 25 fps source keeps all of its
 frames, so the result has a variable frame rate. The sound is the source's own sound, then the
 engine's, from one frame before the seam, where the engine fades one into the other.
-Video-to-audio copies the source's picture packets as they are, with their times, and adds the new
-sound from the picture's first frame.
+Video-to-audio copies the source's picture packets as they are, and moves each one back by the time
+of the first frame shown, so the picture starts at 0 and keeps its own spacing. The new sound
+starts at 0 too and lasts as long as the picture. A B-frame source decodes its first frame before
+0, and the MP4 muxer keeps that with an edit list.
 No prompt, still, picture, track, source, metrics, WAV, frames or MP4 file is written by this path.
 Only numerical step and phase metrics cross stderr, with the index and layer counts of a LoRA
 that does not fit. Engine diagnostics are suppressed.

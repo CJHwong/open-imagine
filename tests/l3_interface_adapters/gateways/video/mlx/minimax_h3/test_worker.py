@@ -131,7 +131,10 @@ def test_worker_hands_keyframes_and_the_track_to_the_engine_from_memory(fake_eng
             {"frame": 2, "png": base64.b64encode(png(32, 32, [red])).decode()},
             {"frame": 4, "png": base64.b64encode(png(64, 64, [blue])).decode()},
         ],
-        audio=base64.b64encode(b"\0" * 3000).decode(),
+        # A 3 s sound-only track as the stand-in PyAV reads it.
+        audio=base64.b64encode(
+            b"\0\0\0\x18ftypfake" + json.dumps({"channels": 2, "rate": 32000, "seconds": 3}).encode()
+        ).decode(),
     )
 
     worker.render(fake_engine, tmp_path, payload, lambda _: None)
