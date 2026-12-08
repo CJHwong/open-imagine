@@ -70,7 +70,7 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
         "-c:v",
         "libx264",
         # No B-frames. A fragmented MP4 has no edit list, so B-frames would start the picture two
-        # frames (83 ms) after the sound, and an extension of the clip would add that again.
+        # frames (83 ms) after the sound.
         "-bf",
         "0",
         "-crf",
@@ -79,8 +79,8 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
         "yuv420p",
         "-movflags",
         "frag_keyframe+empty_moov",
-        # Without an edit list the picture reads one frame longer than it is, and a decode of
-        # the clip, as an extension makes, gains a frame.
+        # A fragmented file still gets no edit list, but with this flag the picture's duration
+        # reads true. Without it the picture reads 32 ms long, and a decode gains a frame.
         "-use_editlist",
         "1",
         "-f",

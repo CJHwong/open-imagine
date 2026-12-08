@@ -132,10 +132,10 @@ def test_minimax_h3_follows_a_first_and_a_last_frame_and_a_track_with_real_weigh
     def envelope(samples):
         return np.sqrt((samples[: 3 * 32000].reshape(-1, 320) ** 2).mean(axis=1))
 
-    # The clip carries the track itself, so its loudness follows the half-second pulses. The AAC
-    # encoder puts 1024 samples of its own silence in front, so the comparison skips them.
+    # The clip carries the track itself, so its loudness follows the half-second pulses at their own
+    # time. The AAC priming plays in place of the track's first 1024 samples, so both skip them.
     sound = decode_audio(result.mp4, 32000)[0]
-    assert np.corrcoef(envelope(sound[1024:]), envelope(tone))[0, 1] > 0.99
+    assert np.corrcoef(envelope(sound[1024:]), envelope(tone[1024:]))[0, 1] > 0.99
 
 
 @pytest.mark.skipif(
