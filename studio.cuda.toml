@@ -31,7 +31,8 @@ visible_music_backends = ["yue_2", "yue_2_nvfp4"]
 # Rewrite runs the two prompt cards by name. Remove both lines to hide the toggle. The child
 # keeps one card resident and frees it before the other one loads. 8 holds each card's
 # language model in fp8: 14.8 tokens/s against 10.1 at bf16 on twelve sampled rewrites, with
-# every answer parsed. 0 keeps bf16.
+# every answer parsed. At 8 a prepare builds a 10.9 GB pack per card once, and a card then
+# loads in 2.2 to 3.7 s. 0 keeps bf16.
 [qwen_image_2_1_turbo]
 quantize = "bf16"
 # The child loads this snapshot of the default model; the memory figures were measured on it.

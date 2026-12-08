@@ -1,5 +1,6 @@
 import base64
 import io
+import os
 from unittest.mock import Mock
 
 import pytest
@@ -168,7 +169,8 @@ def test_the_builder_returns_the_child_gateway_when_the_section_names_both_cards
 
     command = gateway._child._command
     assert command[:5] == ["/bin/uv", "run", "--python", "3.12", "--script"]
-    assert command[-6:] == ["--generate-model", "me/t2i", "--edit-model", "me/i2i", "--quantize", "bf16"]
+    assert command[-8:-2] == ["--generate-model", "me/t2i", "--edit-model", "me/i2i", "--quantize", "bf16"]
+    assert command[-2:] == ["--pack-dir", os.path.expanduser(construction.DEFAULT_REWRITER_PACK_DIR)]
     assert gateway.modes() == ("generate", "edit")
 
 
@@ -180,7 +182,16 @@ def test_the_builder_passes_the_rewrite_precision_the_section_names(monkeypatch)
         "qwen_image_2_1_turbo",
     )
 
-    assert gateway._child._command[-2:] == ["--quantize", "fp8"]
+    assert gateway._child._command[-4:-2] == ["--quantize", "fp8"]
+
+
+def test_the_builder_passes_the_pack_directory_the_section_names(monkeypatch, tmp_path):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    settings = {"rewrite_generate_model": "me/t2i", "rewrite_edit_model": "me/i2i", "rewrite_pack_dir": str(tmp_path)}
+
+    gateway = rewriter.build_rewriter(Config(settings), "qwen_image_2_1_turbo")
+
+    assert gateway._child._command[-2:] == ["--pack-dir", str(tmp_path)]
 
 
 @pytest.mark.parametrize("width", [4, "fp8", True])
@@ -235,6 +246,7 @@ def test_a_prepare_asks_each_card_for_one_token_and_then_stops_the_child():
     asked = [call.args[0] for call in child.request.call_args_list]
     assert [payload["role"] for payload in asked] == ["generate", "edit"]
     assert all(payload["max_tokens"] == 1 and payload["references"] == [] for payload in asked)
+    assert all(payload["verify_pack"] is True for payload in asked), "a prepare reads each pack against its digest"
     child.stop.assert_called_once_with()
 
 

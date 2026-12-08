@@ -1280,6 +1280,7 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
 
 
 def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp_path):
+    import json
     import sys
 
     from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.storage_assets import storage_assets_for
@@ -1297,15 +1298,26 @@ def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp
         "FileModelReadinessGateway",
         lambda *args, **kwargs: built(*args, environment_gap=lambda script, python: None, **kwargs),
     )
+    from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo import construction
+
+    monkeypatch.setattr(construction, "DEFAULT_REWRITER_PACK_DIR", str(tmp_path / "packs"))
     config = load_config(Path(__file__).resolve().parents[2] / "studio.cuda.toml")
 
-    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == ("Weights",)
+    # The shipped config runs the rewriter at fp8, so its two packs count as well: a prepare
+    # builds them, and a run reads them.
+    packs = ("Generate rewriter pack", "Edit rewriter pack")
+    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == ("Weights", *packs)
     asset = storage_assets_for("qwen_image_2_1_turbo")(config)[0]
     snapshot = tmp_path / f"models--{asset.location.replace('/', '--')}" / "snapshots" / asset.revision
     for pattern in asset.required:
         target = snapshot / pattern.replace("*", "model")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("{}")
+    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == packs
+    for pack in construction.rewriter_pack_assets(config):
+        folder = Path(pack.location)
+        folder.mkdir(parents=True)
+        (folder / "pack.json").write_text(json.dumps(pack.expected()))
     assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").ready
 
 

@@ -91,10 +91,19 @@ class Qwen21CudaRewriter(PromptRewriterGateway):
 
     def prepare(self) -> None:
         """Ask each card for one token, because the child loads a card when it is asked for
-        one. That load is the download; the token is the cheapest question that causes it."""
+        one. That load is the download, and at fp8 it builds the card's pack; the token is the
+        cheapest question that causes it. The child reads a built pack whole against its
+        digest first, which a run's load skips."""
         try:
             for mode in self._models:
-                payload = {"role": mode, "system": "", "user": "a", "references": [], "max_tokens": 1}
+                payload = {
+                    "role": mode,
+                    "system": "",
+                    "user": "a",
+                    "references": [],
+                    "max_tokens": 1,
+                    "verify_pack": True,
+                }
                 # A card that cannot load raises here: the child answers with an error.
                 self._child.request(payload, lambda *_: None, lambda: False)
         finally:
@@ -105,9 +114,12 @@ def build_rewriter(config: ModelConfigurationGateway, backend_id: str, **_):
     models = rewrite_models(config, backend_id)
     if not models:
         return NoPromptRewriterGateway()
-    from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.construction import rewriter_command
+    from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.construction import (
+        rewriter_command,
+        rewriter_pack_dir,
+    )
 
-    command = rewriter_command(models, rewrite_precision(config, backend_id))
+    command = rewriter_command(models, rewrite_precision(config, backend_id), rewriter_pack_dir(config))
     return Qwen21CudaRewriter(StdioChild(command), models, rewrite_seed(config, backend_id))
 
 

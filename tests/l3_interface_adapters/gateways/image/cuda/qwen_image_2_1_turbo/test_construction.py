@@ -42,7 +42,7 @@ def test_the_entry_runs_bf16(monkeypatch):
     assert gateway.capabilities().badge == "bf16"
     assert gateway.capabilities().name == "Qwen-Image-2.1-Turbo"
     assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (34.0, 34.0)
-    assert (PROVIDER.rewriter_resident_gib, PROVIDER.rewriter_credit_gib) == (22.3, 14.1)
+    assert (PROVIDER.rewriter_resident_gib, PROVIDER.rewriter_credit_gib) == (15.8, 11.8)
 
 
 def test_the_section_can_name_another_checkpoint_and_bf16(monkeypatch):
@@ -133,8 +133,8 @@ def test_the_rewriter_slot_holds_the_measured_fp8_cards():
 
     assert PROVIDER.rewriter_resident_gib_for_config is not None
     assert PROVIDER.rewriter_credit_gib_for_config is not None
-    assert PROVIDER.rewriter_resident_gib_for_config(measured) == 22.3
-    assert PROVIDER.rewriter_credit_gib_for_config(measured) == 14.1
+    assert PROVIDER.rewriter_resident_gib_for_config(measured) == 15.8
+    assert PROVIDER.rewriter_credit_gib_for_config(measured) == 11.8
 
 
 def test_a_bf16_rewriter_has_no_measured_slot():
