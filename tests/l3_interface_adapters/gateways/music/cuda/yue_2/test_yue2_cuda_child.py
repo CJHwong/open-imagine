@@ -41,6 +41,32 @@ class StubTensor:
         return self
 
 
+class RecordingTensor(StubTensor):
+    """A tensor that records how it travels, to tell a copy from a move of the mapping."""
+
+    def __init__(self, name="tensor"):
+        super().__init__(name)
+        self.calls = []
+
+    def clone(self):
+        self.calls.append("clone")
+        return self
+
+    def to(self, device):
+        self.calls.append(("to", device))
+        return self
+
+
+class Loaded:
+    """What `from_pretrained` returns: `eval()` hands back the model, as torch's does."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def eval(self):
+        return self.model
+
+
 class FakeLinear:
     def __init__(self, weight=None, bias=None):
         self.weight = weight
@@ -182,7 +208,23 @@ def fake_modules(monkeypatch, *, pipe=None, model=None, recorded=None, shards=No
         SimpleNamespace(from_pretrained=lambda path: SimpleNamespace(path=path)),
         raising=False,
     )
-    monkeypatch.setattr(modeling, "YuE2ForCausalLM", lambda config: model, raising=False)
+    generator = model if model is not None else (pipe._model if pipe is not None else None)
+
+    class FakeCausalLM:
+        def __new__(cls, config):
+            return model
+
+        @staticmethod
+        def from_pretrained(path, **kwargs):
+            recorded.setdefault("generator_loads", []).append((str(path), kwargs))
+            return Loaded(generator)
+
+    monkeypatch.setattr(modeling, "YuE2ForCausalLM", FakeCausalLM, raising=False)
+    monkeypatch.setattr(
+        child,
+        "move_by_way_of_memory",
+        lambda module, device: recorded.setdefault("landed", []).append((module, device)),
+    )
     monkeypatch.setitem(sys.modules, "yue2.modeling_yue2", modeling)
 
     mslk = types.ModuleType("mslk")
@@ -409,20 +451,23 @@ def test_load_unpacked_reads_only_what_the_pack_does_not_carry(monkeypatch, tmp_
     fake_modules(monkeypatch, model=model, shards=shards)
     shard = tmp_path / "model.safetensors"
     shard.write_bytes(b"")
+    bias, embed = RecordingTensor("bias"), RecordingTensor("embed")
     shards[str(shard)] = {
-        "model.layers.0.mlp.gate_proj.weight": "packed",
-        "model.layers.0.mlp.gate_proj.bias": "bias",
-        "model.embed_tokens.weight": "embed",
+        "model.layers.0.mlp.gate_proj.weight": RecordingTensor("packed"),
+        "model.layers.0.mlp.gate_proj.bias": bias,
+        "model.embed_tokens.weight": embed,
     }
 
     loaded = child.load_unpacked(model, tmp_path, {"model.layers.0.mlp.gate_proj"})
 
     assert loaded == 2
     assert model.loaded[0][0] == {
-        "model.layers.0.mlp.gate_proj.bias": "bias",
-        "model.embed_tokens.weight": "embed",
+        "model.layers.0.mlp.gate_proj.bias": bias,
+        "model.embed_tokens.weight": embed,
     }
     assert model.loaded[0][1:] == (False, True)
+    # Copied out of the file mapping before the device: a mapped tensor moves at 0.14 GB/s.
+    assert bias.calls == embed.calls == ["clone", ("to", "cuda")]
 
 
 def test_load_unpacked_skips_a_shard_with_nothing_wanted(monkeypatch, tmp_path):
@@ -526,13 +571,16 @@ def test_a_matching_pack_is_served_without_touching_the_checkpoint_weights(monke
     (directory / "weights.safetensors").write_bytes(b"")
     monkeypatch.setattr(child, "empty_model", lambda model_dir: model)
     monkeypatch.setattr(child, "load_unpacked", lambda model, model_dir, packed: 3)
-    recorded["pack_tensors"] = {"layer.qdata": StubTensor("q"), "layer.scale": StubTensor("s")}
+    qdata, scale = RecordingTensor("q"), RecordingTensor("s")
+    recorded["pack_tensors"] = {"layer.qdata": qdata, "layer.scale": scale}
 
     result = child.load_packed("m-a-p/YuE2-3B", tmp_path)
 
     assert result is pipe and pipe._model is model
     assert model.evaluated is True
     assert recorded["quantized"] == []
+    # The pack's tensors are mapped from its file too; each is copied before the device.
+    assert qdata.calls == scale.calls == ["clone", ("to", "cuda")]
 
 
 def test_a_pack_from_another_version_is_rebuilt(monkeypatch, tmp_path):
@@ -576,6 +624,23 @@ def test_fp4_hands_the_work_to_the_pack_loader(monkeypatch, tmp_path):
 
     assert isinstance(child.load("me/model", "nvfp4", tmp_path), FakePipe)
     assert seen == {"model": "me/model", "root": tmp_path}
+
+
+@pytest.mark.parametrize("name", ["bf16", "fp8"])
+def test_load_lands_the_generator_through_ordinary_memory_before_the_engine_can(monkeypatch, name):
+    """The engine moves its CPU-loaded, file-mapped model with one `.to(device)` at 0.14 GB/s,
+    and fp8 quantizes the first song on the CPU and every later one on the GPU."""
+    generator = FakeModel()
+    pipe = FakePipe(model=None)
+    recorded = fake_modules(monkeypatch, pipe=pipe, model=generator)
+
+    assert child.load("me/model", name) is pipe
+
+    assert pipe._model is generator
+    assert recorded["landed"] == [(generator, "cuda")]
+    assert recorded["generator_loads"] == [
+        (str(pipe.model_dir), {"local_files_only": True, "torch_dtype": "torch.bfloat16", "low_cpu_mem_usage": True})
+    ]
 
 
 @pytest.mark.parametrize("name,expected", [("bf16", "none"), ("fp8", "fp8")])
