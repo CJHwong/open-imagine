@@ -58,6 +58,7 @@ EXTEND_MODE = VideoMode(
     "extend",
     "Extend",
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=15.0), ReferenceKind(KEYFRAME, 0, 1, positions=(-1,))),
+    adds_frames=True,
 )
 SCORE_MODE = VideoMode("video_to_audio", "Video to audio", references=(ReferenceKind(SOURCE, 1, 1),))
 
@@ -251,6 +252,16 @@ def test_an_extend_keeps_its_source_and_counts_only_new_frames():
 
     assert job.source == VideoSource("take.mp4", MP4)
     assert (job.width, job.height, job.num_frames, job.frame_rate) == (0, 0, 73, 24)
+
+
+def test_the_record_and_not_the_mode_id_decides_who_takes_new_frames():
+    keeps_length = replace(EXTEND_MODE, adds_frames=False)
+
+    with pytest.raises(InvalidJob, match="takes its num_frames from the source clip"):
+        video_job(source_body("extend", num_frames=73), capabilities(keeps_length))
+    assert video_job(source_body("extend"), capabilities(keeps_length)).num_frames == 0
+    grows = replace(SCORE_MODE, adds_frames=True)
+    assert video_job(source_body("video_to_audio", num_frames=73), capabilities(grows)).num_frames == 73
 
 
 def test_a_video_to_audio_run_takes_its_geometry_from_the_source():

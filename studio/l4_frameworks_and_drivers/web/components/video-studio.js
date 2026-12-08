@@ -15,7 +15,7 @@ import {openRunSheet, openResultSheet} from '../lib/run-sheet.js';
 import {t, plural} from '../lib/i18n.js';
 import {navigate} from '../lib/navigation.js';
 import {importBusyTile, isImageFile, readImageFile} from '../lib/image-import.js';
-import {insertLabel, renderPictureTray} from './video-picture-tray.js';
+import {insertLabel, pictureLabel, renderPictureTray} from './video-picture-tray.js';
 
 let nextClipId = 1;
 
@@ -195,6 +195,15 @@ class VideoStudio extends LitElement {
   // On an empty form of a one-kind model, what the next image becomes.
   intakeKind = 'picture';
   referenceAudio = false;
+  // The roles this mode reads a track in, the one in force, and where a soundtrack starts.
+  audioRoles = [];
+  audioRole = '';
+  audioStart = 0;
+  driveKind = null;
+  numberedKeyframes = false;
+  // The modes a gallery clip can go to, and the word a source mode's bar uses for its own.
+  clipModes = [];
+  clipActionLabel = '';
   keyframesAtEnds = false;
   // The track a generate run follows, as the file the person chose. The form keeps the file
   // rather than its bytes: a three minute track is read once, when the run is sent.
@@ -671,7 +680,7 @@ class VideoStudio extends LitElement {
     // names no frame goes where it is farthest from the others: frame 0, then the last frame,
     // then the middle. One that names a taken frame, such as a capture at 0:00, takes the
     // nearest free frame.
-    let frameIndex = this.lockedFrame;
+    let frameIndex = this.lockedFrame === null ? null : Math.min(this.railLimit() - 1, this.lockedFrame);
     if (frameIndex === null && this.keyframesAtEnds) {
       frameIndex = this.freeEndFrame(Number.isInteger(reference.frameIndex) ? reference.frameIndex : 0);
     } else if (frameIndex === null) {
@@ -881,7 +890,14 @@ class VideoStudio extends LitElement {
   setPictureRules(mode) {
     this.maxPictures = mode.max_pictures || 0;
     this.picturesWithKeyframes = Boolean(mode.pictures_with_keyframes);
-    this.referenceAudio = Boolean(mode.reference_audio);
+    // A model that takes the track both ways asks which one; the reference is the default, so a
+    // form that never touches the choice sends what it sent before.
+    const audioKinds = (mode.references || []).filter((kind) => kind.kind === 'audio');
+    this.audioRoles = audioKinds.map((kind) => kind.role);
+    this.driveKind = audioKinds.find((kind) => kind.role === 'drive') || null;
+    if (!this.audioRoles.includes(this.audioRole)) this.audioRole = this.audioRoles[0] || '';
+    this.referenceAudio = this.audioRoles.length > 1 ? this.audioRole === 'reference' : Boolean(mode.reference_audio);
+    this.numberedKeyframes = Boolean(mode.numbered_keyframes);
     this.keyframesAtEnds = Boolean(mode.keyframes_at_ends);
     if (this.keyframesAtEnds) this.moveKeyframesToEnds();
     this.renderPictures();
@@ -958,7 +974,7 @@ class VideoStudio extends LitElement {
     }
     // One track is one timing, and a second would have to fight the first for it.
     if (this.audio) return t('video.audio.oneAtATimeRemove');
-    if (this.referenceAudio && !this.picturesWithKeyframes && this.imageReferences.length) {
+    if (this.referenceAudio && !this.picturesWithKeyframes && this.imageReferences.length && !this.driveKind) {
       return t('video.audio.keyframesBlocked');
     }
     return '';
@@ -983,6 +999,8 @@ class VideoStudio extends LitElement {
   clearAudio() {
     if (!this.audio) return;
     this.audio = null;
+    // A start belongs to the track it was set for; the next track starts at its beginning.
+    this.audioStart = 0;
     this.renderAudio();
     this.renderPictures();
     this.renderMediaEmptyState();
@@ -993,13 +1011,21 @@ class VideoStudio extends LitElement {
     const audio = this.audio;
     if (!audio) return undefined;
     const bytes = new Uint8Array(await audio.file.arrayBuffer());
-    return { name: audio.name, data: base64OfBytes(bytes) };
+    const payload = { name: audio.name, data: base64OfBytes(bytes) };
+    // A model that reads a track both ways is told which. One that reads it one way gets the
+    // body it always got, and the controller applies that way.
+    if (this.audioRoles.length > 1) payload.role = this.audioRole;
+    if (this.audioRole === 'drive' && this.driveKind?.start_offset && this.audioStart > 0) {
+      payload.start_seconds = this.audioStart;
+    }
+    return payload;
   }
 
   renderAudio() {
     const tray = document.getElementById('video-audio-tray');
     const list = document.getElementById('video-audios');
     if (!tray || !list) return;
+    this.roleChoice();
     // A reference track is drawn in the References tray, beside the pictures it goes with.
     tray.hidden = this.needsClip || !this.audio || this.referenceAudio;
     list.replaceChildren();
@@ -1024,6 +1050,53 @@ class VideoStudio extends LitElement {
     name.textContent = this.audio.name;
     row.append(picture, name, remove);
     list.append(row);
+    if (this.driveKind && this.driveKind.start_offset) list.append(this.trackStart());
+  }
+
+  // Which way the track goes in, drawn where the model takes both.
+  roleChoice() {
+    const box = document.getElementById('video-audio-role');
+    if (!box) return;
+    // A reference track goes with pictures, so beside keyframes the track can only drive.
+    const keyframesOnly = this.imageReferences.length && !this.picturesWithKeyframes;
+    if (keyframesOnly && this.audioRole === 'reference' && this.audioRoles.includes('drive')) {
+      this.audioRole = 'drive';
+      this.referenceAudio = false;
+    }
+    box.hidden = this.needsClip || !this.audio || this.audioRoles.length < 2;
+    box.querySelectorAll('button').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.role === this.audioRole));
+      button.disabled = Boolean(keyframesOnly && button.dataset.role === 'reference');
+    });
+  }
+
+  // Where in the track the clip starts, for a soundtrack the model reads from an offset.
+  trackStart() {
+    const field = document.createElement('label');
+    field.className = 'video-audio-start';
+    const before = document.createElement('span');
+    before.textContent = t('video.audio.start');
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.id = 'video-audio-start';
+    input.min = '0';
+    input.step = '0.1';
+    input.inputMode = 'decimal';
+    input.value = String(this.audioStart || 0);
+    input.addEventListener('input', () => { this.audioStart = Number(input.value) || 0; this.inputsChanged(); });
+    const after = document.createElement('span');
+    after.textContent = t('video.audio.startUnit');
+    field.append(before, input, after);
+    return field;
+  }
+
+  chooseAudioRole(role) {
+    if (!this.audioRoles.includes(role)) return;
+    this.audioRole = role;
+    this.referenceAudio = role === 'reference';
+    this.renderPictures();
+    this.renderAudio();
+    this.inputsChanged();
   }
 
   selectReference(id) {
@@ -1060,6 +1133,11 @@ class VideoStudio extends LitElement {
       (targets.has(reference.id) ? {...reference, frameIndex: targets.get(reference.id)} : reference));
     if (this.keyframesAtEnds) this.imageReferences = this.imageReferences.map((reference) =>
       (reference.frameIndex === 0 ? reference : {...reference, frameIndex: lastFrame}));
+    // A locked rail (an ending frame) follows the new length rather than keeping the old end.
+    if (this.lockedFrame !== null) {
+      const pinned = Math.min(lastFrame, this.lockedFrame);
+      this.imageReferences = this.imageReferences.map((reference) => ({...reference, frameIndex: pinned}));
+    }
     const movedReferences = targets.size;
     // Every chip's x depends on the length, so a new length redraws even with no clamp.
     if (movedReferences || changed) this.renderImageReferences();
@@ -1138,12 +1216,32 @@ class VideoStudio extends LitElement {
     rail.append(scale, line, lanes, caption);
     this.imageReferences.forEach((reference) => lanes.append(this.referenceSlot(reference)));
     list.append(rail);
+    if (this.numberedKeyframes) list.append(this.keyframeLabels());
     if (busy) list.append(busy);
     this.railWidth = rail.clientWidth;
     this.layoutReferenceRail(rail, line, lanes, caption);
     this.renderMediaEmptyState();
     // Where keyframes sit beside pictures, the pictures' numbers start after them.
     if (this.picturesWithKeyframes) this.renderPictures();
+  }
+
+  // A model that numbers its keyframes as pictures names each one in the prompt the same way,
+  // in the order the request lists them.
+  keyframeLabels() {
+    const row = document.createElement('div');
+    row.className = 'video-keyframe-labels';
+    this.imageReferences.forEach((reference, position) => {
+      const label = pictureLabel(position);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'video-picture-label';
+      button.dataset.action = 'insert-picture-label';
+      button.dataset.label = label;
+      button.textContent = label;
+      button.setAttribute('aria-label', t('video.picture.insert', {label, name: reference.name}));
+      row.append(button);
+    });
+    return row;
   }
 
   // One picture through the import, with its busy tile in the tray until it is read.
@@ -1881,6 +1979,7 @@ class VideoStudio extends LitElement {
     if (action === 'picture-to-keyframe') this.switchImageKind(control.dataset.pictureId, false);
     if (action === 'keyframe-to-picture') this.switchImageKind(control.dataset.referenceId, true);
     if (action === 'remove-picture') this.removePicture(control.dataset.pictureId);
+    if (action === 'choose-audio-role') this.chooseAudioRole(control.dataset.role);
     if (action === 'insert-picture-label') insertLabel(document.getElementById('video-prompt'), control.dataset.label);
     if (action === 'browse-video-templates') {
       // The click would reach the document and close the menu it just opened.
@@ -2677,8 +2776,8 @@ class VideoStudio extends LitElement {
               <svg class="icon" aria-hidden="true"><use href="#i-image-in"></use></svg><span class="control-label">${t('ui.action.reference')}</span></button>` : nothing}
           ${canCapture && this.needsClip ? html`
             <button class="btn quiet preview-primary-action labeled-action" type="button" data-action="edit-this-clip" data-clip-id=${clip.id}
-              aria-label=${t('video.output.editClip')}>
-              <svg class="icon" aria-hidden="true"><use href="#i-brush"></use></svg><span class="control-label">${t('ui.action.edit')}</span></button>` : nothing}
+              aria-label=${this.clipActionLabel ? t('video.output.useAsSource', {mode: this.clipActionLabel}) : t('video.output.editClip')}>
+              <svg class="icon" aria-hidden="true"><use href="#i-brush"></use></svg><span class="control-label">${this.clipActionLabel || t('ui.action.edit')}</span></button>` : nothing}
           ${canShowMore ? html`
             <div class="menu-anchor">
               <button class="icon-btn labeled-action icon-only" type="button" data-action="toggle-output-menu"
@@ -2714,7 +2813,11 @@ class VideoStudio extends LitElement {
       if (this.needsClip) {
         menu.append(menuItem('image-in', t('video.reference.addFrame'), () => this.captureFrameForVideo()));
       } else {
-        menu.append(menuItem('brush', t('video.output.editClip'), () => this.editThisClip(clip.id)));
+        // One door per mode that reads a clip. A model whose only such mode is Edit keeps the
+        // words it always had.
+        this.clipModes.forEach((mode) => menu.append(menuItem('brush',
+          mode.source ? t('video.output.useAsSource', {mode: mode.label}) : t('video.output.editClip'),
+          () => this.editThisClip(clip.id, mode.id))));
       }
     }
     if (this.supportsSeed && seed !== null) {
@@ -2736,7 +2839,7 @@ class VideoStudio extends LitElement {
   }
 
   // The menu's door into Edit: the clip is in hand, and the page owns the mode switch.
-  async editThisClip(clipId) {
+  async editThisClip(clipId, mode = '') {
     const previous = this.clips.find((clip) => clip.id === this.editTargetId);
     await this.selectClip(clipId);
     if (!this.clips.find(clip => clip.id === clipId)?.url) return;
@@ -2744,7 +2847,7 @@ class VideoStudio extends LitElement {
     if (previous?.kind === 'source' && previous.id !== clipId) this.removeClip(previous.id);
     this.renderSourceVideos();
     this.announceSelection();
-    this.dispatchEvent(new CustomEvent('video-edit-clip', { bubbles: true, composed: true }));
+    this.dispatchEvent(new CustomEvent('video-edit-clip', { detail: {mode}, bubbles: true, composed: true }));
     navigate('controls', 'video-prompt');
   }
 

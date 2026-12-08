@@ -1,0 +1,462 @@
+"""MiniMax H3's page form: the source modes, the track role and the picture labels.
+
+The stub is enough, since this checks what the page draws and sends, not a model. It reads
+the H3 record the server publishes and runs the checks that record calls for:
+
+- On the Mac (`minimax_h3` has Extend and Video to audio): the mode switch, the source slot,
+  the ending frame, the length check, the bodies each mode sends, and keyframe labels that
+  match the plan's `reference_labels`.
+- On CUDA (`minimax_h3` reads a track as a reference or as a soundtrack): the role choice, the
+  start offset, and the role in the plan and in the run.
+
+    uv run studio --stub --all-backends --port <port>
+    (on CUDA: uv run studio --config studio.cuda.toml --stub --all-backends --port <port>)
+    uv run --with playwright python tests/e2e/verify_video_sources.py <port>
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+from style_controls import show_controls
+
+BACKEND = "minimax_h3"
+
+
+def record(failures, condition, case, detail):
+    if condition:
+        return
+    failures.append({"case": case, "detail": detail})
+    print("FAIL", json.dumps(failures[-1]), flush=True)
+
+
+def ffmpeg(*arguments):
+    process = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", *arguments, "-y"], capture_output=True, text=True, check=False
+    )
+    if process.returncode:
+        raise RuntimeError(process.stderr)
+
+
+def make_fixtures(folder):
+    clip = folder / "source.mp4"
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=512x288:rate=24:duration=4",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(clip),
+    )
+    long_clip = folder / "long.mp4"
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=512x288:rate=24:duration=8",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(long_clip),
+    )
+    track = folder / "voice.wav"
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=330:duration=6", str(track))
+    stills = []
+    for name in ("portrait", "street", "sunset"):
+        still = folder / f"{name}.png"
+        ffmpeg("-f", "lavfi", "-i", "testsrc=size=256x256:rate=1", "-frames:v", "1", str(still))
+        stills.append(still)
+    return clip, long_clip, track, stills
+
+
+def post(base, path, body):
+    request = urllib.request.Request(
+        base + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(request) as response:
+        return response.read()
+
+
+def h3_generate(base):
+    state = json.load(urllib.request.urlopen(base + "/api/v1/state"))
+    return state["studio"]["video"]["capabilities"]
+
+
+def open_form(browser, base, width=1440):
+    page = browser.new_context(viewport={"width": width, "height": 1100}).new_page()
+    sent = []
+    page.on(
+        "request",
+        lambda request: (
+            sent.append((request.url, json.loads(request.post_data or "{}")))
+            if request.method == "POST"
+            and (request.url.endswith("/video/operations") or request.url.endswith("/videos/plan"))
+            else None
+        ),
+    )
+    page.goto(base + "/?workspace=video")
+    show_controls(page)
+    page.wait_for_timeout(800)
+    return page, sent
+
+
+def last(sent, suffix):
+    bodies = [body for url, body in sent if url.endswith(suffix)]
+    return bodies[-1] if bodies else {}
+
+
+def add(page, *paths):
+    page.set_input_files("#video-media-upload", [str(path) for path in paths])
+    page.wait_for_timeout(1200)
+
+
+def evict(base, operation_id):
+    """Push a public result out of the studio the way time does. The studio keeps 32 public
+    operations, so runs past that limit evict the oldest, but it never evicts its newest kept
+    result. One image run takes that place first. After it, a run the backend refuses at once
+    (one step on a model that takes eight) still counts, and costs no stub time."""
+    post(base, "/api/v1/operations", {"kind": "image", "prompt": "a dot", "width": 256, "height": 256})
+    for _ in range(120):
+        state = json.load(urllib.request.urlopen(base + "/api/v1/state"))["operations"]
+        if not any(one["id"] == operation_id for one in state):
+            return
+        if any(one.get("status") in ("running", "queued") for one in state):
+            time.sleep(0.2)
+            continue
+        post(base, "/api/v1/operations", {"kind": "image", "prompt": "a dot", "width": 256, "height": 256, "steps": 1})
+    raise RuntimeError(f"operation {operation_id} was not evicted")
+
+
+def source_limit(base, mode_id):
+    """The longest source clip the record lets a mode take, in seconds."""
+    modes = h3_generate(base)["modes"]
+    mode = next(one for one in modes if one["id"] == mode_id)
+    return next(kind["max_seconds"] for kind in mode["references"] if kind["kind"] == "source")
+
+
+def clip_of(folder, frames):
+    path = folder / f"clip-{frames}.mp4"
+    ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=512x288:rate=24",
+        "-frames:v",
+        str(frames),
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(path),
+    )
+    return path
+
+
+def check_source_limits(browser, base, folder, failures):
+    """Each source mode shows its record's limit, holds a clip one frame over it, and lets through
+    the longest clip within it. The gateway refuses a duration above the limit, with no margin, so
+    the page must draw the line on the same frame."""
+    for mode in ("extend", "video_to_audio"):
+        limit = source_limit(base, mode)
+        page, _sent = open_form(browser, base)
+        page.locator(f'label[for="video-mode-{mode}"]').click()
+        page.wait_for_timeout(400)
+        shown = page.locator("#video-media-empty").inner_text()
+        record(failures, f"{limit:.1f} s" in shown, f"{mode}-limit-from-record", {"limit": limit, "shown": shown})
+        button = page.locator("#video-generate")
+        within = int(limit * 24 + 1e-9)
+        for frames, held in ((within + 1, True), (within, False)):
+            clear = page.locator("#video-source-list [data-action=clear-edit-target]")
+            if clear.count():
+                clear.first.click()
+                page.wait_for_timeout(400)
+            add(page, clip_of(folder, frames))
+            page.fill("#video-prompt", "A quiet street.")
+            page.wait_for_timeout(700)
+            text = button.inner_text()
+            waits = button.is_disabled() and f"up to {limit:.1f} s" in text
+            record(failures, waits == held, f"{mode}-holds-past-{limit:.1f}s", {"frames": frames, "button": text})
+        page.context.close()
+
+
+def check_mac(browser, base, fixtures, failures):
+    clip, long_clip, _track, stills = fixtures
+    page, sent = open_form(browser, base)
+    modes = page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
+    record(failures, modes == ["generate", "extend", "video_to_audio"], "mac-modes", modes)
+    boxes = page.locator("#video-modes label").evaluate_all(
+        "labels => labels.map(label => label.getBoundingClientRect().top)"
+    )
+    record(failures, len(set(round(top) for top in boxes)) == 1, "mac-modes-one-row", boxes)
+
+    page.locator('label[for="video-mode-extend"]').click()
+    add_button = page.locator("#video-source-panel button.pill[data-action=add-media]")
+    record(failures, not add_button.is_visible(), "extend-add-waits-for-source", "visible before a source")
+    record(
+        failures,
+        f"{source_limit(base, 'extend'):.1f}" in page.locator("#video-media-empty").inner_text(),
+        "extend-limit-shown",
+        page.locator("#video-media-empty").inner_text(),
+    )
+    add(page, long_clip)
+    page.fill("#video-prompt", "The camera keeps moving forward.")
+    page.wait_for_timeout(600)
+    button = page.locator("#video-generate")
+    record(
+        failures,
+        button.is_disabled() and f"{source_limit(base, 'extend'):.1f}" in button.inner_text(),
+        "extend-long-source-waits",
+        button.inner_text(),
+    )
+    page.locator("#video-source-list [data-action=clear-edit-target]").first.click()
+    page.wait_for_timeout(400)
+    add(page, clip)
+    record(
+        failures,
+        add_button.is_visible() and add_button.inner_text().strip() == "Add ending frame",
+        "extend-add-names-ending-frame",
+        add_button.inner_text(),
+    )
+    accept = page.locator("#video-media-upload").get_attribute("accept")
+    record(failures, ".mp4" not in accept and ".png" in accept, "extend-door-takes-images", accept)
+    add(page, stills[2])
+    page.fill("#video-prompt", "The camera keeps moving forward.")
+    page.wait_for_timeout(900)
+    record(failures, button.inner_text().strip().startswith("Extend clip"), "extend-run-label", button.inner_text())
+    plan = last(sent, "/videos/plan")
+    record(
+        failures,
+        plan.get("mode") == "extend" and "width" not in plan and plan.get("num_frames") == 73,
+        "extend-plan-body",
+        plan,
+    )
+    # The ending frame was placed at 73 frames. A longer run moves it to the new last frame.
+    page.evaluate(
+        """() => {
+          const length = document.getElementById('video-duration');
+          length.value = length.max;
+          length.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    page.wait_for_timeout(900)
+    button.click()
+    page.wait_for_timeout(2500)
+    run = last(sent, "/video/operations")
+    absent = [name for name in ("width", "height", "frame_rate", "clip", "audio") if name in run]
+    record(
+        failures,
+        not absent and run.get("source", {}).get("data") and run.get("num_frames", 0) > 73,
+        "extend-run-body",
+        {"absent_broken": absent, "keys": sorted(run)},
+    )
+    ending = (run.get("references") or [{}])[0].get("frame_index")
+    record(
+        failures,
+        ending == run.get("num_frames", 0) - 1,
+        "extend-ending-frame-follows-length",
+        {"ending": ending, "num_frames": run.get("num_frames")},
+    )
+    page.context.close()
+
+    page, sent = open_form(browser, base)
+    page.locator('label[for="video-mode-video_to_audio"]').click()
+    add(page, clip)
+    page.fill("#video-prompt", "Rain on a tin roof.")
+    page.wait_for_timeout(900)
+    record(
+        failures,
+        not page.locator("#video-source-panel button.pill[data-action=add-media]").is_visible(),
+        "v2a-no-add",
+        "an Add button in Video to audio",
+    )
+    record(
+        failures,
+        not page.locator("#video-duration").is_visible() and not page.locator("#video-fast-field").is_visible(),
+        "v2a-no-length-or-fast",
+        "a length or Fast mode control in Video to audio",
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(2500)
+    run = last(sent, "/video/operations")
+    absent = [name for name in ("width", "height", "frame_rate", "num_frames", "clip", "audio") if name in run]
+    record(
+        failures,
+        not absent and run.get("source") and not run.get("references"),
+        "v2a-run-body",
+        {"absent_broken": absent, "keys": sorted(run)},
+    )
+    page.context.close()
+
+    # A clip this page made goes by its result id. When the studio no longer holds that run it
+    # answers 404, and the page sends the clip's bytes instead. The stub answers a result with
+    # JSON, which the page keeps as a stub clip with no bytes, so the result route answers with a
+    # real clip here; the run, its id and its expiry are the stub's own.
+    page, sent = open_form(browser, base)
+    clip_bytes = clip.read_bytes()
+    served = []
+
+    def real_clip(route):
+        if served:
+            route.continue_()
+            return
+        served.append(route.request.url)
+        route.fulfill(status=200, content_type="video/mp4", body=clip_bytes)
+
+    page.route("**/api/v1/operations/*/result", real_clip)
+    statuses = []
+    page.on(
+        "response",
+        lambda response: statuses.append(response.status) if response.url.endswith("/video/operations") else None,
+    )
+    page.fill("#video-prompt", "A red ball rolls.")
+    page.wait_for_timeout(800)
+    page.locator("#video-generate").click()
+    page.wait_for_selector("[data-action=toggle-output-menu]", timeout=90000)
+    page.wait_for_timeout(1500)
+    made = json.load(urllib.request.urlopen(base + "/api/v1/state"))["operations"]
+    made = [one for one in made if one.get("kind") == "video" and one.get("status") == "succeeded"]
+    gone = max(made, key=lambda one: one.get("finished_at") or 0)["id"]
+    evict(base, gone)
+    # The page follows every run, so it went to Image for the eviction. A reload in the same
+    # browser comes back to Video with the clip still in its gallery.
+    page.goto(base + "/?workspace=video")
+    show_controls(page)
+    page.wait_for_selector("[data-action=toggle-output-menu]", timeout=30000)
+    page.click("[data-action=toggle-output-menu]")
+    page.get_by_role("menuitem", name="Use for Video to audio").click()
+    page.wait_for_timeout(1000)
+    page.fill("#video-prompt", "Rain on a tin roof.")
+    page.wait_for_timeout(900)
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(3000)
+    runs = [body for url, body in sent if url.endswith("/video/operations")][1:]
+    sources = [body.get("source") or {} for body in runs]
+    record(
+        failures,
+        len(sources) == 2
+        and sources[0] == {"result_id": gone}
+        and bool(sources[1].get("data"))
+        and statuses[-2] == 404
+        and 200 <= statuses[-1] < 300,
+        "result-id-falls-back-to-bytes",
+        {"sources": [sorted(source) for source in sources], "statuses": statuses},
+    )
+    for _ in range(30):
+        video = [
+            one
+            for one in json.load(urllib.request.urlopen(base + "/api/v1/state"))["operations"]
+            if one.get("kind") == "video"
+        ]
+        if all(one.get("status") in ("succeeded", "failed", "cancelled") for one in video):
+            break
+        page.wait_for_timeout(1000)
+    newest = max(
+        (
+            one
+            for one in json.load(urllib.request.urlopen(base + "/api/v1/state"))["operations"]
+            if one.get("kind") == "video"
+        ),
+        key=lambda one: one.get("finished_at") or 0,
+    )
+    record(failures, newest.get("status") == "succeeded", "result-id-fallback-run-succeeds", newest.get("status"))
+    page.context.close()
+
+    # The keyframe labels the tray draws are the ones the plan names.
+    page, sent = open_form(browser, base)
+    add(page, *stills)
+    for _ in range(2):
+        page.locator("#video-pictures .video-picture").first.locator("button", has_text="Keyframe").click()
+        page.wait_for_timeout(400)
+    page.fill("#video-prompt", "<Picture 1> walks toward <Picture 3>.")
+    page.wait_for_timeout(900)
+    tray = page.locator(
+        ".video-keyframe-labels .video-picture-label, #video-pictures .video-picture-label"
+    ).all_inner_texts()
+    labels = json.loads(post(base, "/api/v1/videos/plan", {**last(sent, "/videos/plan"), "picture_count": 1}))
+    named = [label for group in labels.get("reference_labels", []) for label in group["labels"]]
+    record(
+        failures,
+        tray == named == ["<Picture 1>", "<Picture 2>", "<Picture 3>"],
+        "mac-labels-match-plan",
+        {"tray": tray, "plan": named},
+    )
+    page.context.close()
+
+
+def check_cuda(browser, base, fixtures, failures):
+    _clip, _long, track, stills = fixtures
+    page, sent = open_form(browser, base)
+    add(page, stills[0], stills[1])
+    add(page, track)
+    role = page.locator("#video-audio-role")
+    record(failures, role.is_visible(), "cuda-role-shown", "no role choice beside pictures and a track")
+    pressed = role.locator("[aria-pressed=true]").get_attribute("data-role")
+    record(failures, pressed == "reference", "cuda-role-default-reference", pressed)
+    page.fill("#video-prompt", "<Picture 1> sings <Audio 1>.")
+    page.wait_for_timeout(900)
+    plan = last(sent, "/videos/plan")
+    record(failures, plan.get("audio_role") == "reference", "cuda-plan-role", plan.get("audio_role"))
+    page.context.close()
+
+    page, sent = open_form(browser, base)
+    page.locator("[data-action=choose-image-kind][data-kind=keyframe]").click()
+    add(page, stills[0])
+    add(page, track)
+    reference = page.locator("#video-audio-role [data-role=reference]")
+    record(
+        failures, reference.is_disabled(), "cuda-keyframe-takes-soundtrack", "Reference stays open beside a keyframe"
+    )
+    page.fill("#video-audio-start", "1.5")
+    page.fill("#video-prompt", "She sings along to the track.")
+    page.wait_for_timeout(900)
+    record(
+        failures, last(sent, "/videos/plan").get("audio_role") == "drive", "cuda-plan-drive", last(sent, "/videos/plan")
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(2500)
+    audio = last(sent, "/video/operations").get("audio") or {}
+    record(
+        failures,
+        audio.get("role") == "drive" and audio.get("start_seconds") == 1.5,
+        "cuda-run-drive",
+        {key: value for key, value in audio.items() if key != "data"},
+    )
+    page.context.close()
+
+
+def main():
+    base = f"http://127.0.0.1:{sys.argv[1]}"
+    post(base, "/api/v1/videos/backend", {"backend": BACKEND})
+    capabilities = h3_generate(base)
+    mode_ids = [mode["id"] for mode in capabilities["modes"]]
+    generate = capabilities["modes"][0]
+    roles = [kind["role"] for kind in generate["references"] if kind["kind"] == "audio"]
+    failures = []
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
+        fixtures = make_fixtures(Path(folder))
+        browser = playwright.chromium.launch()
+        ran = []
+        if "extend" in mode_ids:
+            check_mac(browser, base, fixtures, failures)
+            check_source_limits(browser, base, Path(folder), failures)
+            ran.append("mac")
+        if len(roles) > 1:
+            check_cuda(browser, base, fixtures, failures)
+            ran.append("cuda")
+        browser.close()
+    record(failures, bool(ran), "h3-record", f"no H3 source mode and no track role on {BACKEND}")
+    print(json.dumps({"ran": ran, "failures": len(failures)}))
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -3232,9 +3232,9 @@ with sync_playwright() as playwright:
             f"{sum(one['shown'] for one in icons)} shown, unnamed {unnamed}, small {small}, tipless {tipless}",
         )
 
-    # A mode the form has no inputs for stays off the form, and the API keeps it. H3 takes a
-    # source clip for Extend and Video to audio, and the form has no control for one. This runs
-    # last, because it moves the video workspace to H3.
+    # The form draws the modes whose record says it can, and the API keeps the rest. H3 on the
+    # Mac takes a source clip for Extend and Video to audio, and the form now has the slot for
+    # one, so it draws all three. This runs last, because it moves the video workspace to H3.
     source_page = browser.new_page()
     choice = urllib.request.Request(
         URL + "api/v1/videos/backend",
@@ -3244,14 +3244,16 @@ with sync_playwright() as playwright:
     )
     urllib.request.urlopen(choice, timeout=30).close()
     with urllib.request.urlopen(URL + "api/v1/videos/backends/minimax_h3", timeout=30) as answer:
-        offered = [mode["id"] for mode in json.load(answer)["modes"]]
+        modes = json.load(answer)["modes"]
+    offered = [mode["id"] for mode in modes]
+    on_form = [mode["id"] for mode in modes if mode.get("page_form", True)]
     source_page.goto(URL + "?workspace=video")
     source_page.wait_for_timeout(1500)
     drawn = source_page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
     check(
-        "a mode that takes a source clip stays in the API and off the video form",
-        "extend" in offered and "generate" in drawn and "extend" not in drawn and "video_to_audio" not in drawn,
-        f"offered {offered}, drawn {drawn}",
+        "the video form draws each mode its record puts on the form, the source modes included",
+        "extend" in offered and drawn == on_form and "video_to_audio" in drawn,
+        f"offered {offered}, on the form {on_form}, drawn {drawn}",
     )
     source_page.close()
 

@@ -443,6 +443,15 @@
               </div>
               <div class="video-source-list" id="video-source-list"></div>
             </section>
+            <!-- A model that takes the track either way asks which: a reference the prompt names
+                 as <Audio 1>, or a soundtrack the clip follows from the start it is given. -->
+            <div class="video-kind-choice" id="video-audio-role" role="group" aria-label="Use the track as"
+              data-i18n-attr='{"aria-label":"video.audio.role"}' hidden>
+              <button type="button" data-action="choose-audio-role" data-role="reference" aria-pressed="true"
+                data-i18n="video.audio.roleReference">Reference</button>
+              <button type="button" data-action="choose-audio-role" data-role="drive" aria-pressed="false"
+                data-i18n="video.audio.roleDrive">Soundtrack</button>
+            </div>
             <!-- A track a generate run follows. One at a time: a second track is a second
                  timing, and the pipeline takes one. The run is as long as the duration
                  above, and the pipeline trims the track to it. -->
@@ -930,16 +939,28 @@
     // An edit is run by an adapter: the pipeline is the IC-LoRA one, and the controller
     // refuses an edit without one. The button said nothing about it and the run came back
     // as a server error, so the gate asks here and the second line says what it wants.
-    if (mode.needs_clip && !videoAdapterInForce()) return t('page.video.reason.effect');
+    if (mode.needs_clip && !mode.source && !videoAdapterInForce()) return t('page.video.reason.effect');
+    const tooLong = sourceTooLong(mode);
+    if (tooLong) return tooLong;
     if (mode.min_references && (videoStudio.imageReferences || []).length < mode.min_references) return t('page.video.reason.lookImage');
     if (mode.max_references && (videoStudio.imageReferences || []).length > mode.max_references) return t('page.video.reason.oneLookImage');
     if (mode.reference_frame_index != null && videoStudio.imageReferences?.[0]?.frameIndex !== mode.reference_frame_index) return t('page.video.reason.frameZero');
     const pictures = mode.needs_clip ? 0 : (videoStudio.pictures || []).length;
     if (pictures && (videoStudio.imageReferences || []).length && !mode.pictures_with_keyframes) return t('page.video.reason.picturesOrKeyframes');
-    if (mode.reference_audio && videoStudio.audio && !pictures && !(videoStudio.imageReferences || []).length) return t('page.video.reason.audioPicture');
-    if (!prompt) return mode.needs_clip ? t('page.video.reason.describeChange') : t('page.video.reason.writePrompt');
+    if (videoStudio.referenceAudio && videoStudio.audio && !pictures && !(videoStudio.imageReferences || []).length) return t('page.video.reason.audioPicture');
+    if (!prompt) return mode.needs_clip && !mode.source ? t('page.video.reason.describeChange') : t('page.video.reason.writePrompt');
     if (STUDIO_TEMPLATE_BLANK.test(prompt)) return t('page.video.reason.brackets');
     return '';
+  }
+
+  // Why the clip in the slot is longer than the source mode takes, or empty. The page reads the
+  // length it already shows, so a long clip waits here rather than after its upload. The test is
+  // the gateway's own, with no margin: a clip the page lets through must not fail after upload.
+  function sourceTooLong(mode) {
+    if (!mode.source || !mode.source.max_seconds) return '';
+    const clip = (videoStudio.clips || []).find(function (one) { return one.id === videoClip.id; });
+    if (!clip || !(clip.duration > mode.source.max_seconds)) return '';
+    return t('page.video.reason.sourceLong', {seconds: clip.duration.toFixed(2), limit: mode.source.max_seconds.toFixed(1)});
   }
 
   function syncVideoGenerateButton() {
@@ -959,7 +980,7 @@
     const mode = videoModeInForce();
     const unfilled = STUDIO_TEMPLATE_BLANK.test(prompt);
     const ready = mode.needs_clip
-      ? Boolean(prompt && !unfilled && videoClip.id && !videoClip.stub && videoAdapterInForce() && !videoRunReason())
+      ? Boolean(prompt && !unfilled && videoClip.id && !videoClip.stub && (mode.source || videoAdapterInForce()) && !videoRunReason())
       : Boolean(prompt && !unfilled);
     // The run's only Cancel is the status bar's, as in the other three workspaces, so this
     // button keeps its verb and waits, disabled, until the run ends.
@@ -1319,6 +1340,10 @@
     const list = videoModeList();
     if (!list.length) return {id: 'generate', label: t('page.mode.generate'), hint: '', needs_clip: false};
     const mode = list.find(function (mode) { return mode.id === videoMode; }) || list[0];
+    // A source mode reads a clip the way Edit does, through the same slot and the same door,
+    // and carries the record's source kind so every check reads its limit from one place.
+    const source = videoSourceKind(mode);
+    if (source) return {...mode, needs_clip: true, source: source};
     const adapter = (videoCapabilities()?.adapters || []).find(one => one.id === videoAdapter && one.mode === mode.id);
     return adapter ? {...mode, min_references: adapter.min_references || 0, max_references: adapter.max_references || 0, reference_frame_index: adapter.reference_frame_index} : mode;
   }
@@ -1341,19 +1366,28 @@
   const GENERATE_MEDIA = '.png,.jpg,.jpeg,.webp,.gif,.heic,.heif,.wav,.mp3,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff';
   const EDIT_MEDIA = '.mp4,.m4v,.mov,.webm,.ogv';
 
+  // The source clip a mode works on, as its record declares it, or null.
+  function videoSourceKind(mode) {
+    return (mode.references || []).find(function (kind) { return kind.kind === 'source'; }) || null;
+  }
+
   function syncVideoMode() {
     const mode = videoModeInForce();
+    const source = mode.source || null;
     // An edit takes no audio track, so a switch can free picks that a track held.
     if (videoLoraDoor) videoLoraDoor.refresh('video');
     // The controls carry the mode as a class, which shows one set of words and hides the
     // other. It is not the form's class: both workspaces share one <form>, and putting the
     // video's mode there rewrote the image form's words while its own switch said Generate.
     const videoControls = document.getElementById('video-controls');
-    videoControls.classList.toggle('video-mode-generate', mode.id === 'generate');
+    videoControls.classList.toggle('video-mode-generate', mode.id === 'generate' || Boolean(source));
     videoControls.classList.toggle('video-mode-edit', mode.id === 'edit');
+    videoControls.classList.toggle('video-mode-source', Boolean(source));
+    videoControls.classList.toggle('video-mode-adds-frames', Boolean(source && mode.adds_frames));
     // The run button's verb comes from the same mode, and it is the image form's own
     // `run-button`, so its Generate and Edit are drawn once for both workspaces.
     document.getElementById('video-run-labels').dataset.mode = mode.id;
+    document.getElementById('video-run-labels').dataset.label = source ? mode.run_label : '';
     const box = document.getElementById('video-modes');
     const list = videoModeList();
     box.hidden = list.length < 2;
@@ -1373,7 +1407,7 @@
       const glyph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       glyph.setAttribute('class', 'icon');
       const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-      use.setAttribute('href', one.id === 'edit' ? '#i-brush' : '#i-sparkle');
+      use.setAttribute('href', one.id === 'edit' || videoSourceKind(one) ? '#i-brush' : '#i-sparkle');
       glyph.append(use);
       label.append(glyph);
       label.append(document.createTextNode(videoModeLabel(one)));
@@ -1388,7 +1422,10 @@
     // arrives anyway. Generate keeps both kinds.
     document.getElementById('video-reference-tray').hidden = mode.max_references === 0;
     // The rail holds keyframes, each on its frame. A mode that needs one look image says so.
-    const railName = mode.min_references ? t('page.video.lookImage') : t('page.video.keyframes');
+    // A keyframe kind held to the last frame is the clip's ending frame, and the rail says so.
+    const keyframeKind = (mode.references || []).find(function (kind) { return kind.kind === 'keyframe'; });
+    const endingOnly = Boolean(keyframeKind && keyframeKind.positions && keyframeKind.positions.length === 1 && keyframeKind.positions[0] === -1);
+    const railName = endingOnly ? t('page.video.endingFrame') : mode.min_references ? t('page.video.lookImage') : t('page.video.keyframes');
     const rail = document.getElementById('video-reference-tray');
     rail.querySelector('strong').textContent = railName;
     rail.setAttribute('aria-label', railName);
@@ -1402,7 +1439,7 @@
     // refuses a drag while the mode is on. The method is asked for, because this runs at
     // startup before the element has upgraded.
     if (typeof videoStudio.lockReferenceFrame === 'function') {
-      videoStudio.lockReferenceFrame(mode.reference_frame_index ?? null);
+      videoStudio.lockReferenceFrame(endingOnly ? Number.MAX_SAFE_INTEGER : mode.reference_frame_index ?? null);
     }
     // The slot draws the edit's target, so a mode change redraws it: a generated clip that the
     // run left selected belongs in the slot, not only in the gallery. This runs at startup
@@ -1411,26 +1448,40 @@
     if (typeof videoStudio.renderSourceVideos === 'function') videoStudio.renderSourceVideos();
     // The track belongs to Generate, and its tray is drawn from the same mode.
     if (typeof videoStudio.renderAudio === 'function') videoStudio.renderAudio();
+    // The clip a gallery result can become: one door per mode of this model that reads a clip,
+    // an edit or a source mode alike. A source mode's bar names its own mode.
+    videoStudio.clipModes = videoModeList().filter(function (one) { return one.needs_clip || videoSourceKind(one); })
+      .map(function (one) { return {id: one.id, label: videoModeLabel(one), source: Boolean(videoSourceKind(one))}; });
+    videoStudio.clipActionLabel = source ? videoModeLabel(mode) : '';
     // The output bar carries the mode's own action, so it is drawn again for a mode change.
     if (typeof videoStudio.renderOutputDetails === 'function') videoStudio.renderOutputDetails();
     const mediaUpload = document.getElementById('video-media-upload');
     // Generate reads images and a track, Edit reads a clip. The chooser offers only what the
     // mode reads. A drop and a paste never pass through this filter, so the component still
     // reads each file's own type and refuses the wrong one.
-    mediaUpload.accept = mode.needs_clip ? EDIT_MEDIA + (mode.max_references ? ',.png,.jpg,.jpeg,.webp,.heic,.heif' : '') : GENERATE_MEDIA;
+    // A source mode takes one clip, then only its ending frame, so the door offers a clip until
+    // the slot holds one and the images after.
+    const sourceLoaded = Boolean(source && videoClip.id);
+    mediaUpload.accept = sourceLoaded ? '.png,.jpg,.jpeg,.webp,.heic,.heif' : mode.needs_clip ? EDIT_MEDIA + (mode.max_references ? ',.png,.jpg,.jpeg,.webp,.heic,.heif' : '') : GENERATE_MEDIA;
     mediaUpload.multiple = !mode.needs_clip || mode.max_references > 0;
     document.querySelector('clipboard-paste[for="video-media-upload"]').setAttribute('context', 'video:' + mode.id);
     // Edit's block is the image form's block, word for word: one labelled slot, a zone that
     // takes the click, and no "Optional" on the one input the mode cannot run without. The
     // panel's own Add button goes, because the zone is the door.
     const mediaZone = document.getElementById('video-media-empty');
-    mediaZone.querySelector('strong').textContent = mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
+    mediaZone.querySelector('strong').textContent = source ? t('page.video.addSource') : mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
       ? t('page.video.addClip') : t('page.video.addRefOrAudio');
-    mediaZone.querySelector('span').textContent = mode.needs_clip
+    mediaZone.querySelector('span').textContent = source && source.max_seconds
+      ? t('page.video.sourceLimit', {seconds: source.max_seconds.toFixed(1)}) : mode.needs_clip
       ? t('page.video.dropPasteClip') : t('page.video.addMediaHint');
     const panelHead = document.getElementById('video-source-panel').querySelector('.video-source-panel-head strong');
-    panelHead.textContent = mode.needs_clip ? t('page.video.clipToEdit') : t('page.video.media');
-    document.querySelector('#video-source-panel [data-action="add-media"]').hidden = mode.needs_clip && !mode.max_references;
+    document.querySelector('label[for="video-duration"]').textContent = source && mode.adds_frames ? t('page.video.addedLength') : t('page.video.duration');
+    panelHead.textContent = source ? t('page.video.sourceClip') : mode.needs_clip ? t('page.video.clipToEdit') : t('page.video.media');
+    const addMedia = document.querySelector('#video-source-panel [data-action="add-media"]');
+    addMedia.hidden = mode.needs_clip && !mode.max_references || Boolean(source && !sourceLoaded);
+    const addLabel = source ? t('page.video.addEndingFrame') : t('page.video.addMedia');
+    addMedia.querySelector('span').textContent = addLabel;
+    addMedia.setAttribute('aria-label', addLabel);
     // One clip needs no group heading: the panel's own label already says what it is.
     const groupHead = document.querySelector('#video-source-group .video-source-group-head');
     if (groupHead) groupHead.hidden = mode.needs_clip;
@@ -2012,8 +2063,12 @@
     if (event.detail && event.detail.message) showToast('error', event.detail.message);
   });
 
-  document.addEventListener('video-edit-clip', function () {
-    chooseVideoMode('edit');
+  // A clip from the gallery lands in the slot of the mode it was sent to. From a mode that
+  // already reads a clip it stays there; Edit is the door where a model names no other.
+  document.addEventListener('video-edit-clip', function (event) {
+    const target = event.detail && event.detail.mode;
+    if (target) chooseVideoMode(target);
+    else if (!videoModeInForce().needs_clip) chooseVideoMode('edit');
   });
 
   document.addEventListener('video-clip-selected', function (event) {
@@ -2110,8 +2165,10 @@
     const typedPrompt = document.getElementById('video-prompt').value;
     const lookText = formApi && formApi.videoLookText ? formApi.videoLookText() : '';
     const prompt = lookText ? typedPrompt.replace(/\s+$/, '') + ' ' + lookText : typedPrompt;
-    const clipGeometry = editing ? editGeometry() : null;
-    const numFrames = clipGeometry ? clipGeometry.numFrames : Number(document.getElementById('video-duration').value);
+    const source = videoModeInForce().source;
+    const clipGeometry = editing && !source ? editGeometry() : null;
+    const numFrames = clipGeometry ? clipGeometry.numFrames : source && !videoModeInForce().adds_frames ? 0
+      : Number(document.getElementById('video-duration').value);
     const duration = numFrames / capabilities.frame_rate;
     const [width, height] = clipGeometry ? [clipGeometry.width, clipGeometry.height] : selectedVideoShape();
     const seed = selectedVideoSeed();
@@ -2166,6 +2223,8 @@
   // route instead of recomputing it. A plan switches no model and records no operation, and
   // it answers while a run holds the GPU.
   function videoPlanBody(settings) {
+    const mode = videoModeInForce();
+    if (mode.source) return sourcePlanBody(settings, mode);
     return {
       backend: settings.backend,
       mode: settings.mode,
@@ -2179,11 +2238,39 @@
       reference_count: (videoStudio.imageReferences || []).length,
       picture_count: videoModeInForce().max_pictures ? (videoStudio.pictures || []).length : 0,
       has_audio: Boolean(videoStudio.audio),
+      audio_role: videoStudio.audio && videoStudio.audioRoles.length > 1 ? videoStudio.audioRole : undefined,
       include_audio: settings.includeAudio,
       enhance: settings.enhance,
       fast_mode: settings.fastMode,
       loras: settings.loras,
     };
+  }
+
+  // A source run takes its size and rate from the clip, and Video to audio its length too, so
+  // the plan is asked with what the run sends: the controller refuses the rest.
+  function sourcePlanBody(settings, mode) {
+    return {
+      backend: settings.backend,
+      mode: mode.id,
+      num_frames: mode.adds_frames ? settings.numFrames : undefined,
+      seed: settings.seed,
+      reference_count: (videoStudio.imageReferences || []).length,
+    };
+  }
+
+  // Shape a run body for a source mode: the clip goes as `source`, and nothing the controller
+  // refuses goes at all. A clip this page made is named by its operation while that lives, so
+  // its bytes need not go twice.
+  function sourceRunBody(payload, mode, clipPayload) {
+    const body = {...payload, source: clipPayload, include_audio: true, fast_mode: false, loras: [], pictures: []};
+    ['clip', 'audio', 'adapter', 'adapter_strength', 'width', 'height', 'frame_rate'].forEach(function (name) { delete body[name]; });
+    if (!mode.adds_frames) delete body.num_frames;
+    return body;
+  }
+
+  function liveResultId() {
+    const prefix = 'video-operation-';
+    return videoClip.id.indexOf(prefix) === 0 ? videoClip.id.slice(prefix.length) : '';
   }
 
   function scheduleVideoPlan() {
@@ -2353,15 +2440,27 @@
         loras: settings.loras,
         requestId: videoRunRequestId,
             });
-      payload.clip = editing ? await selectedClipPayload() : undefined;
+      const sourceMode = videoModeInForce().source ? videoModeInForce() : null;
+      payload.clip = editing && !sourceMode ? await selectedClipPayload() : undefined;
       payload.audio = !editing ? await videoStudio.audioPayload() : undefined;
       // The studio answers at once and keeps the run. The page follows it by polling, so a
       // request that drops while the phone sleeps does not take the clip with it.
-      const started = await document.getElementById('model-download').post('/video/operations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Studio-Client': CLIENT_ID, 'X-Studio-Library': LIBRARY_ID },
-        body: JSON.stringify({...payload, kind: 'video', draft_id: submittedDraftId}),
-      });
+      const post = function (body) {
+        return document.getElementById('model-download').post('/video/operations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Studio-Client': CLIENT_ID, 'X-Studio-Library': LIBRARY_ID },
+          body: JSON.stringify({...body, kind: 'video', draft_id: submittedDraftId}),
+        });
+      };
+      // A source clip this page made goes by its result id. An operation the studio no longer
+      // holds answers 404, and then the bytes go instead.
+      const resultId = sourceMode ? liveResultId() : '';
+      let started = sourceMode
+        ? await post(sourceRunBody(payload, sourceMode, resultId ? {result_id: resultId} : await selectedClipPayload()))
+        : await post(payload);
+      if (sourceMode && resultId && started.status === 404) {
+        started = await post(sourceRunBody(payload, sourceMode, await selectedClipPayload()));
+      }
       if (!started.ok) {
         const failure = await started.json().catch(() => ({}));
         throw new Error(failure.error || t('page.error.videoRequestFailed'));
