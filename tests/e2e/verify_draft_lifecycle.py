@@ -119,7 +119,7 @@ with sync_playwright() as tool:
 
     other = context.new_page()
     idle = context.request.get(URL + "/api/v1/state").json()
-    other.route("**/api/v1/state", lambda route: route.fulfill(json=idle))
+    other.route("**/api/v1/state*", lambda route: route.fulfill(json=idle))
     other.goto(URL)
     ready(other)
     page.fill("#prompt", "An earlier submission")

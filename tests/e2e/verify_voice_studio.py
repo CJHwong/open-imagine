@@ -25,13 +25,14 @@ with sync_playwright() as tool:
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.route(
-        "**/api/v1/state", lambda route: route.fulfill(status=503, json={"error": "Status is temporarily unavailable."})
+        "**/api/v1/state*",
+        lambda route: route.fulfill(status=503, json={"error": "Status is temporarily unavailable."}),
     )
     context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
     page.goto(URL + "/?workspace=voice")
     page.locator("#voice-text").fill("This draft waits for the shared server state.")
     check("Voice waits for capabilities before generation", page.locator("#voice-generate").is_disabled())
-    page.unroute("**/api/v1/state")
+    page.unroute("**/api/v1/state*")
     page.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
     choose_voice_profile(page)
     page.locator("#voice-text").fill("")

@@ -260,11 +260,11 @@ def main():
         after = page.locator("#music-studio").evaluate("node => node.selectedId")
         assert after != before, (before, after)
         # A phone moves Remove off the bar and into the More menu, which opens as a full-screen sheet.
-        while page.locator(".music-song").count():
+        while songs := page.locator(".music-song").count():
             bar = page.locator(".music-output-details:not([hidden])")
             bar.get_by_role("button", name="More actions", exact=True).click()
             page.locator(".mobile-menu-dialog[open]").get_by_role("menuitem", name="Remove", exact=True).click()
-            page.wait_for_timeout(100)
+            expect(page.locator(".music-song")).to_have_count(songs - 1)
         # A phone keeps the form in the controls pane and the empty stage in the preview.
         page.set_viewport_size({"width": 390, "height": 844})
         page.locator('.pane-switch [data-pane="controls"]').click()

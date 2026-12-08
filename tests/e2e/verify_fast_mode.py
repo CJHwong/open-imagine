@@ -160,11 +160,11 @@ with delayed_stub() as url, sync_playwright() as p:
     page.wait_for_function(
         "document.querySelector('#video-fast-mode').getAttribute('aria-pressed')==='false' && document.querySelector('#video-fast-mode').disabled"
     )
-    page.route("**/api/v1/state", lambda route: route.abort())
+    page.route("**/api/v1/state*", lambda route: route.abort())
     check("remote render completes while observer polling is paused", wait_done(page, op)["status"] == "succeeded")
     switched = page.request.post(url + "/api/v1/videos/generate", data={**payload, "backend": "ltx_2_3"})
     check("remote client can switch to an unsupported model after completion", switched.status == 200)
-    page.unroute("**/api/v1/state")
+    page.unroute("**/api/v1/state*")
     page.wait_for_function(
         "document.querySelector('#video-fast-field').hidden && document.querySelector('#video-fast-mode').getAttribute('aria-pressed')==='false' && !document.querySelector('#video-fast-mode').disabled"
     )
