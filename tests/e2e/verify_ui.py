@@ -614,14 +614,30 @@ with sync_playwright() as playwright:
     # A pick from a row's own chips puts a chip under the prompt and takes the
     # row's chips away, so the content above the row changes height and the row
     # would slide out from under the pointer. The sidebar scrolls by as much.
-    # The chip is scrolled into view first, so the click below cannot scroll the
-    # sidebar itself and leave this measuring its own setup.
+    # The row is read where the click lands, by the page. A read taken before the
+    # click is not that: when the chip is covered at the moment of the click,
+    # Playwright scrolls the sidebar to another alignment and clicks again. On CI
+    # that read the row 103.2 px off with the page holding it still. The chip is
+    # covered here for a moment on purpose, so every run takes that retry.
     light = page.get_by_role("button", name=re.compile("^Light"))
     light.click()
     overcast = page.get_by_role("menuitemradio", name="Overcast", exact=True)
     overcast.scroll_into_view_if_needed()
-    before = light.bounding_box()["y"]
+    overcast.evaluate(
+        """(chip) => {
+             const row = document.querySelector('.look-row-toggle[data-row="Light"]');
+             chip.addEventListener('click', () => { window.rowAtClick = row.getBoundingClientRect().top; },
+                                   { capture: true, once: true });
+             const box = chip.getBoundingClientRect();
+             const cover = document.createElement('div');
+             cover.style.cssText = 'position: fixed; z-index: 9999; left: ' + box.left + 'px; top: ' + box.top
+               + 'px; width: ' + box.width + 'px; height: ' + box.height + 'px';
+             document.body.append(cover);
+             setTimeout(() => cover.remove(), 150);
+           }"""
+    )
     overcast.click()
+    before = page.evaluate("window.rowAtClick")
     after = light.bounding_box()["y"]
     check(
         "a pick leaves its row where the pointer left it",

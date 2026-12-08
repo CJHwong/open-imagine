@@ -29,7 +29,7 @@ def music_server(directory):
         {"fake": NoPromptRewriterGateway()},
         "fake",
         ("fake",),
-        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities())},
+        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities(), seconds_per_step=0)},
         private_results_dir=directory,
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)

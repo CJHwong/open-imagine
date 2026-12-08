@@ -100,6 +100,9 @@ def verify_automatic_instrumental(browser, base):
             bar = page.locator(".music-output-details:not([hidden])")
             bar.get_by_role("button", name="More actions", exact=True).click()
             bar.get_by_role("menuitem", name="Reuse style, lyrics and seed", exact=True).click()
+            # Reuse focuses Style in its next animation frame, and a fill before that frame
+            # types into Style. Style may hold focus already, so wait out the frame itself.
+            page.evaluate("new Promise(resolve => requestAnimationFrame(() => resolve()))")
             expect(page.locator("#music-instrumental")).to_have_count(0)
             expect(page.locator("#music-lyrics")).to_be_visible()
             expect(page.locator("#music-lyrics")).to_have_value("")
@@ -334,8 +337,10 @@ def verify_source_across_tabs(browser, base, audio):
         held = second.evaluate("""async () => {
           const store = await import('/page/lib/music-store.js');
           const id = 'held-' + Date.now();
-          await store.putMusicSource({id, blob: new Blob([new Uint8Array(16)], {type: 'audio/wav'}), name: 'held.wav'});
+          // The link first: each tab sweeps once when it restores, and the first tab's sweep can
+          // land between two writes. A source with no link yet is unclaimed, and goes.
           await store.putMusicLink({id: 'run-' + id, sourceId: id, name: 'held.wav'});
+          await store.putMusicSource({id, blob: new Blob([new Uint8Array(16)], {type: 'audio/wav'}), name: 'held.wav'});
           await store.sweepMusicSources();
           const source = await store.musicSource(id);
           const link = await store.musicLink('run-' + id);

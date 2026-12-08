@@ -219,9 +219,27 @@ def main():
             open_options[:2] == ["none", "Soft window light"] and len(open_options) == 6,
             str(open_options),
         )
-        light_top = rows.filter(has_text="Light").bounding_box()["y"]
-        page.locator("#look-rows .look-menu button", has_text="Overcast").click()
-        moved = rows.filter(has_text="Light").bounding_box()["y"] - light_top
+        # The row is read where the click lands, by the page. A read taken before the click is
+        # not that: when the chip is covered at the moment of the click, Playwright scrolls to
+        # another alignment and clicks again, and a read from before it measures that scroll
+        # (-118 px here, with the page holding the row still). The chip is covered for a moment
+        # on purpose, so every run takes that retry.
+        overcast = page.locator("#look-rows .look-menu button", has_text="Overcast")
+        overcast.evaluate(
+            """(chip, row) => {
+                 chip.addEventListener('click', () => { window.rowAtClick = row.getBoundingClientRect().top; },
+                                       { capture: true, once: true });
+                 const box = chip.getBoundingClientRect();
+                 const cover = document.createElement('div');
+                 cover.style.cssText = 'position: fixed; z-index: 9999; left: ' + box.left + 'px; top: ' + box.top
+                   + 'px; width: ' + box.width + 'px; height: ' + box.height + 'px';
+                 document.body.append(cover);
+                 setTimeout(() => cover.remove(), 150);
+               }""",
+            rows.filter(has_text="Light").element_handle(),
+        )
+        overcast.click()
+        moved = rows.filter(has_text="Light").bounding_box()["y"] - page.evaluate("window.rowAtClick")
         check("a pick keeps its row under the pointer", abs(moved) <= 1, f"moved {moved:.0f}px")
         check(
             "a pick closes the row and shows in it",

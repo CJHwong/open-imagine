@@ -31,7 +31,7 @@ def server(monkeypatch):
         {"fake": NoPromptRewriterGateway()},
         "fake",
         ("fake",),
-        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities())},
+        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities(), seconds_per_step=0)},
     )
     http = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=http.serve_forever, daemon=True)
