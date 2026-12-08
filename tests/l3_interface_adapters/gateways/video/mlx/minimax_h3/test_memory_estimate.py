@@ -1,6 +1,7 @@
 import pytest
 
 from studio.l1_entities.errors import InsufficientMemory
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.api.resource_admission import GIB
 from tests.support.memory_estimates import admission_for, estimate
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
@@ -148,3 +149,11 @@ def test_h3_fails_closed_for_unmeasured_modes_and_inputs(changes):
     request = {"width": 1280, "height": 704, "num_frames": 124, **changes}
 
     assert h3(**request) is None
+
+
+@pytest.mark.parametrize(("mode", "figure"), (("extend", 41.5), ("video_to_audio", 44.6)))
+def test_h3_charges_a_source_run_its_largest_measured_reading_as_a_bound(mode, figure):
+    # The request names no size: the studio reads it from the source clip.
+    peak = h3(mode=mode, num_frames=73 if mode == "extend" else None, source={"name": "clip.mp4", "data": "AAAA"})
+
+    assert isinstance(peak, Bounded) and peak == figure

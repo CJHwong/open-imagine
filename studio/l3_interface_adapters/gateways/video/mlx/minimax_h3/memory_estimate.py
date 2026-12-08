@@ -4,6 +4,7 @@ import json
 from collections.abc import Mapping
 
 from studio.l1_entities.reference import PICTURE
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import PICTURE_ROWS
 
@@ -27,6 +28,23 @@ H3_LORA_GIB = 2.5
 H3_MEASURED_SIDE = 1280
 
 
+# Extend and video to audio on Base, through the Studio API on 2026-12-08: M5 Pro 64 GiB, Q8, seed
+# 42, 73-frame sources, one run at a time. The peak is the phys_footprint of the studio's process
+# tree, sampled once a second. A request names no size, because the studio reads it from the
+# source clip, so each mode keeps one figure: its reading at 1280 x 704, the largest canvas H3
+# makes, and 1 GiB above it, as the figures above keep. It charges a small clip more than it
+# needs and never less than the largest clip needs.
+#
+#   mode             512 x 288   768 x 448   1280 x 704
+#   extend by 73      38.48       39.82       40.44
+#   video to audio    40.12       41.48 *     43.52
+#
+# * through the worker's own protocol, with two windows of 73 frames.
+#
+# The 1280 x 704 runs took 1,272.7 s for the extend and 894.2 s for video to audio.
+SOURCE_PEAK_GIB = {"extend": 41.5, "video_to_audio": 44.6}
+
+
 def _lora_count(raw: object) -> int | None:
     """The number of LoRA picks, or None for a value that this cannot read."""
     if raw in (None, "", [], ()):
@@ -41,6 +59,10 @@ def _lora_count(raw: object) -> int | None:
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = payload.get("mode") or "generate"
+    source_peak = SOURCE_PEAK_GIB.get(mode) if isinstance(mode, str) else None
+    if source_peak is not None:
+        # The gateway refuses pictures, a track and LoRAs on these modes, so nothing adds to it.
+        return Bounded(source_peak)
     loras = _lora_count(payload.get("loras"))
     if mode != "generate" or loras is None or loras > 1:
         return None

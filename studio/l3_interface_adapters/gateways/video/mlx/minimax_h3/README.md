@@ -460,6 +460,11 @@ It uses the same row count for all picture sizes. At 512 x 288 and 73 frames, a 
 picture at 1024 saw free memory fall by 30 GiB, and a run with two fell by 29 GiB. Both are under
 that clip's 35.6 GiB.
 
+An extend or video-to-audio request names no size, because the studio reads it from the source
+clip. The gate charges each mode one figure: its peak at 1280 x 704, the largest canvas H3 makes,
+plus 1 GiB. That is 41.5 GiB for an extend and 44.6 GiB for video to audio. It marks the figure
+bounded, not measured, because a smaller source needs less.
+
 CPU tests verify frame counts, stereo audio, memory transport, the in-memory keyframes and track,
 the M4A index move, private diagnostic suppression and cancellation.
 
