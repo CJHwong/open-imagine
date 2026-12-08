@@ -348,7 +348,10 @@ def logging_listener(tmp_path) -> DumbpipeTransport:
         f'  listen) echo "$OPENIMAGINE_PIPE_LOG" > "{seen}"; exec sleep 30;;\n'
         f"esac\n",
     )
-    return DumbpipeTransport(str(binary), tmp_path / "state" / "identity", 8765, settle=0.05, wait=1.0)
+    # The log moves aside only once a ticket exists, so a one second ticket deadline made these
+    # checks fail whenever a loaded runner was slow to run a freshly written script. The deadline
+    # only bounds a hang; a passing run never waits on it.
+    return DumbpipeTransport(str(binary), tmp_path / "state" / "identity", 8765, settle=0.05, wait=30.0)
 
 
 def test_the_listener_logs_its_connections_next_to_its_identity(tmp_path):
@@ -368,9 +371,10 @@ def test_a_full_log_is_moved_aside_before_the_listener_starts(tmp_path):
     log.write_text("x" * (connect.PIPE_LOG_LIMIT + 1))
     transport = logging_listener(tmp_path)
 
-    transport.start()
+    status = transport.start()
     transport.stop()
 
+    assert status.running, status.error
     assert not log.exists()
     assert (tmp_path / "state" / "pipe.log.1").stat().st_size == connect.PIPE_LOG_LIMIT + 1
 

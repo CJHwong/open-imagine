@@ -314,7 +314,7 @@ def test_a_progress_error_after_the_next_job_began_fails_neither_job(child):
     """The handler runs outside the lock, so it can still be running when its job has
     answered and the next has begun. Its error is its own job's, and the next job keeps
     its child and its result."""
-    sent = threading.Event()
+    handling, sent = threading.Event(), threading.Event()
     exchange, calls = child._exchange, []
 
     def exchange_and_mark(payload):
@@ -325,11 +325,16 @@ def test_a_progress_error_after_the_next_job_began_fails_neither_job(child):
 
     def explode(step, total):
         if step == 1:
+            handling.set()
             assert sent.wait(5), "the next job never sent its request"
             raise RuntimeError("job one progress failed")
 
     child._exchange = exchange_and_mark
     first = child.request({"steps": 2, "echo": "one"}, explode, never)
+    # The answer can come back before the stderr reader has filed "step 1". Job two
+    # would then begin past that line, the reader would drop it as an earlier job's,
+    # and the handler this test is about would never run.
+    assert handling.wait(5), "job one's handler never ran"
     second = child.request({"steps": 5, "pause": 0.3, "echo": "two"}, lambda *_: None, never)
 
     assert (first["echo"], second["echo"]) == ("one", "two")
