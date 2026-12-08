@@ -474,10 +474,10 @@ frames" below). Keyframes add 8 GiB, the largest rise in the table above, and on
 | generate, 512 × 288, 73 frames, 24 fps | 33.28 | 33.11 | 106.9 | Decoded | 3 |
 | generate, 1024 × 576, 175 frames, 24 fps | 32.00 | 33.05 | 1653.8 | Decoded | 3 |
 
-The Base time estimate is fitted to seven of these text runs; 768 × 448 at 175 frames stayed
-out as a check. They ran through the Studio API on 2026-12-07 at `bc695b7f`, seed 42, one run
-each with the GPU to itself. The first run started with 38.1 GiB free, against 41.4 to 43.3 GiB
-for the rest, so its free drop reads smaller:
+The Base time estimate is fitted to eight of these text runs; 768 × 448 at 175 frames stayed
+out as a check. They ran through the Studio API at `bc695b7f`, seed 42, one run each with the GPU to
+itself: 1024 × 576 at 175 frames on 2026-12-08, the rest on 2026-12-07. The first run started
+with 38.1 GiB free, against 41.4 to 48.1 GiB for the rest, so its free drop reads smaller:
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result |
 | --- | --- | --- | --- | --- |
@@ -486,6 +486,7 @@ for the rest, so its free drop reads smaller:
 | generate, 768 × 448, 124 frames | 28.37 | 33.06 | 323.4 | Decoded |
 | generate, 768 × 448, 175 frames | 30.38 | 33.06 | 517.0 | Decoded |
 | generate, 1024 × 576, 124 frames | 29.79 | 33.06 | 699.8 | Decoded |
+| generate, 1024 × 576, 175 frames | 35.54 | 33.06 | 1172.5 | Decoded |
 | generate, 512 × 288, 73 frames, Fast mode | 31.19 | 33.06 | 51.8 | Decoded |
 | generate, 768 × 448, 124 frames, Fast mode | 31.35 | 33.06 | 177.1 | Decoded |
 | generate, 1024 × 576, 124 frames, Fast mode | 28.53 | 33.06 | 369.6 | Decoded |
