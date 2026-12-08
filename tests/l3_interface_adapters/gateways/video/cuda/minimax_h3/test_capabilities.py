@@ -137,3 +137,10 @@ def test_the_flash_estimate_reads_both_picture_runs_and_the_track():
         assert figure is not None and abs(figure - measured) / measured < 0.06
     track = estimate_clip(estimate, 512, 288, 124, pictures=1, audio=True).total_seconds
     assert track is not None and abs(track - 82.2) / 82.2 < 0.1
+
+
+def test_a_drive_adds_no_time_on_base_or_flash():
+    """A drive costs 1.0 s on base and 0.3 s on Flash against a matched clip without one."""
+    estimates = [minimax_h3_cuda_capabilities().estimate, flash_capabilities().estimate]
+
+    assert all(estimate is not None and estimate.drive_adds_no_time for estimate in estimates)

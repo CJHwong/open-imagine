@@ -52,11 +52,16 @@ def listed_media(entries: list, leading_pictures: int, capabilities: VideoCapabi
 
 
 def _clip_reference(entry: Mapping, capabilities: VideoCapabilities) -> VideoClipReference:
-    with_sound = entry.get("with_sound", False)
-    if type(with_sound) is not bool:
-        raise InvalidJob("with_sound must be a boolean")
     data, name = decode_media(entry, "reference clip", capabilities.max_clip_megabytes)
-    return VideoClipReference(name, data, with_sound)
+    return VideoClipReference(name, data, with_sound(entry))
+
+
+def with_sound(entry: Mapping) -> bool:
+    """Whether a reference clip brings its own sound. It has none unless the request says so."""
+    value = entry.get("with_sound", False)
+    if type(value) is not bool:
+        raise InvalidJob("with_sound must be a boolean")
+    return value
 
 
 def carries_new_media(payload: Mapping) -> bool:

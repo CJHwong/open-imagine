@@ -9,8 +9,9 @@ from dataclasses import dataclass, replace
 
 from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.reference import DRIVE, REFERENCE, Labelled
 from studio.l1_entities.video_capabilities import VideoCapabilities
-from studio.l1_entities.video_estimate import ClipEstimate, estimate_clip
+from studio.l1_entities.video_estimate import TRACK_ROLE, ClipEstimate, estimate_clip
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
 
 
@@ -37,6 +38,10 @@ class PlanVideoRequest:
     unpriced: tuple[str, ...] = ()
     """The media the run carries that no time figure holds. A plan that names one gives no
     seconds and names each in its excludes."""
+    audio_role: str = ""
+    """The role of the track, "drive" or "reference", when `audio` is set."""
+    reference_labels: tuple[Labelled, ...] = ()
+    """The prompt's names for the references, in the order the model packs them."""
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,7 @@ class PlanVideoResponse:
     loras: tuple[LoraUse, ...]
     offers_loras: bool
     estimate: ClipEstimate
+    reference_labels: tuple[Labelled, ...] = ()
 
 
 class PlanVideoUseCase:
@@ -73,13 +79,14 @@ class PlanVideoUseCase:
             references=request.references,
             pictures=request.pictures,
             loras=len(request.loras),
-            audio=request.audio,
+            audio=request.audio and not _drive_adds_no_time(request, capabilities),
             enhance=request.enhance,
             fast_mode=request.fast_mode,
             adapter=adapter,
         )
         estimate = replace(estimate, load_seconds=capabilities.load_seconds, may_add=capabilities.may_add)
-        if request.unpriced:
+        unpriced = request.unpriced + ((TRACK_ROLE,) if _track_unpriced(request, capabilities) else ())
+        if unpriced:
             estimate = replace(
                 estimate,
                 basis="unavailable",
@@ -87,7 +94,7 @@ class PlanVideoUseCase:
                 setup_seconds=None,
                 total_seconds=None,
                 stages=(),
-                excludes=estimate.excludes + request.unpriced,
+                excludes=estimate.excludes + unpriced,
             )
         options: dict[str, object] = {
             "width": request.width,
@@ -101,5 +108,26 @@ class PlanVideoUseCase:
         if adapter is not None:
             options.update(adapter=adapter.id, adapter_strength=request.adapter_strength)
         return PlanVideoResponse(
-            backend_id, request.mode, 1, options, request.loras, bool(capabilities.loras), estimate
+            backend_id,
+            request.mode,
+            1,
+            options,
+            request.loras,
+            bool(capabilities.loras),
+            estimate,
+            request.reference_labels,
         )
+
+
+def _drive_adds_no_time(request: PlanVideoRequest, capabilities: VideoCapabilities) -> bool:
+    estimate = capabilities.estimate
+    return request.audio_role == DRIVE and estimate is not None and estimate.drive_adds_no_time
+
+
+def _track_unpriced(request: PlanVideoRequest, capabilities: VideoCapabilities) -> bool:
+    """A fit prices a track in the role it always had on this model. A track in the other
+    role has no figure, unless the model declares that a drive adds no time."""
+    if not request.audio or _drive_adds_no_time(request, capabilities):
+        return False
+    legacy = REFERENCE if capabilities.mode(request.mode).reference_audio else DRIVE
+    return request.audio_role not in ("", legacy)

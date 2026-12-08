@@ -64,6 +64,9 @@ class VideoMode:
     """Whether a clip can take pictures and keyframes together. An engine that runs them as
     two workflows takes one kind or the other."""
     keyframes_at_ends: bool = False
+    numbered_keyframes: bool = False
+    """Whether the engine packs keyframes as pictures, so the prompt names them first as
+    <Picture n> and the pictures after them."""
     """Whether a keyframe sits only on the first or the last frame. An engine that takes no
     keyframe between them refuses one there, so the form places none there."""
     reference_audio: bool = False
@@ -211,6 +214,9 @@ class VideoEstimate:
     fast_forwards: int = 0
     mux_seconds: float = 0.0
     fixed_parts: tuple[Stage, ...] = ()
+    drive_adds_no_time: bool = False
+    """A drive track costs what the clip without a track costs, on a model whose fit prices
+    a reference track. A plan with a drive then reads the fit without `guided_factor`."""
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.fixed_seconds - self.enhance_seconds, "The fixed cost")

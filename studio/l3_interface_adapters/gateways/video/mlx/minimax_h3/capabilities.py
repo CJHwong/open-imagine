@@ -29,6 +29,8 @@ GENERATE = VideoMode(
     max_references=MAX_KEYFRAMES,
     max_pictures=MAX_PICTURES,
     pictures_with_keyframes=True,
+    # The gateway sends the pictures after the keyframes, which the prompt numbers first.
+    numbered_keyframes=True,
     placeholder="Describe the scene, the motion and the sound.",
 )
 

@@ -79,6 +79,9 @@ ESTIMATE = VideoEstimate(
     picture_tokens=3.78,
     forwards=STEPS - 1,
     fast_forwards=19,
+    # A drive fills audio rows the clip has anyway. Through the studio on 2026-12-08, warm, first
+    # frame, 512 x 288 x 73, seed 42: 101.8 s with a drive against 100.8 s without.
+    drive_adds_no_time=True,
     excludes=("weight download", "queue wait", "the first load, about 135 s", "keyframe rows"),
 )
 
@@ -195,6 +198,8 @@ FLASH_ESTIMATE = VideoEstimate(
     guided_factor=2.6,
     picture_tokens=4.3,
     forwards=FLASH_STEPS,
+    # The same runs on Flash: 15.9 s with a drive against 15.6 s without.
+    drive_adds_no_time=True,
     excludes=("weight download", "queue wait", "the first load, about 95 s", "keyframe rows"),
 )
 

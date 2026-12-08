@@ -99,3 +99,37 @@ class ReferenceKind:
             raise ValueError(f"only an audio kind has a role, not {self.kind!r}")
         if self.kind == AUDIO and self.role not in ROLES:
             raise ValueError(f"an audio kind's role is drive or reference, not {self.role!r}")
+
+
+@dataclass(frozen=True)
+class Labelled:
+    """The names a prompt uses for one reference. A clip with its own sound takes two."""
+
+    kind: str
+    labels: tuple[str, ...]
+
+
+def reference_labels(
+    media: tuple[tuple[str, bool], ...], keyframes: int, numbered_keyframes: bool, reference_track: bool
+) -> tuple[Labelled, ...]:
+    """The prompt's names for a run's references, in the order the model packs them.
+
+    `media` holds each picture, reference clip and audio reference as (kind, with_sound), in
+    the order sent. Each kind counts on its own: <Picture n>, <Video n>, <Audio n>. A clip
+    with its own sound takes an <Audio n> before its <Video n>. A model that packs keyframes
+    as pictures names them first, so its pictures start after them. A reference track comes
+    last, as the next <Audio n>.
+    """
+    counts = {PICTURE: 0, VIDEO: 0, AUDIO: 0}
+
+    def label(kind: str) -> str:
+        counts[kind] += 1
+        return f"<{kind.capitalize()} {counts[kind]}>"
+
+    labelled = [Labelled(KEYFRAME, (label(PICTURE),)) for _ in range(keyframes if numbered_keyframes else 0)]
+    for kind, with_sound in media:
+        sound = (label(AUDIO),) if kind == VIDEO and with_sound else ()
+        labelled.append(Labelled(kind, (*sound, label(kind))))
+    if reference_track:
+        labelled.append(Labelled("track", (label(AUDIO),)))
+    return tuple(labelled)

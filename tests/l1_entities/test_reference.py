@@ -86,3 +86,38 @@ def test_only_a_drive_track_can_start_part_way_in():
         ReferenceKind("audio", 0, 1, role="reference", start_offset=True)
     with pytest.raises(ValueError, match="start offset"):
         ReferenceKind("video", 0, 3, start_offset=True)
+
+
+def test_labels_number_each_kind_in_packed_order():
+    from studio.l1_entities.reference import Labelled, reference_labels
+
+    media = (("picture", False), ("video", True), ("audio", False), ("picture", False), ("video", False))
+
+    labels = reference_labels(media, keyframes=2, numbered_keyframes=False, reference_track=True)
+
+    assert labels == (
+        Labelled("picture", ("<Picture 1>",)),
+        Labelled("video", ("<Audio 1>", "<Video 1>")),
+        Labelled("audio", ("<Audio 2>",)),
+        Labelled("picture", ("<Picture 2>",)),
+        Labelled("video", ("<Video 2>",)),
+        Labelled("track", ("<Audio 3>",)),
+    )
+
+
+def test_numbered_keyframes_take_the_first_picture_numbers():
+    from studio.l1_entities.reference import Labelled, reference_labels
+
+    labels = reference_labels((("picture", False),), keyframes=2, numbered_keyframes=True, reference_track=False)
+
+    assert labels == (
+        Labelled("keyframe", ("<Picture 1>",)),
+        Labelled("keyframe", ("<Picture 2>",)),
+        Labelled("picture", ("<Picture 3>",)),
+    )
+
+
+def test_a_run_with_nothing_named_has_no_labels():
+    from studio.l1_entities.reference import reference_labels
+
+    assert reference_labels((), keyframes=2, numbered_keyframes=False, reference_track=False) == ()

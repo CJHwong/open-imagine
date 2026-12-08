@@ -1468,6 +1468,12 @@ def plan_schemas() -> dict[str, Any]:
                 "reference_count": {"type": "integer", "minimum": 0},
                 "picture_count": {"type": "integer", "minimum": 0},
                 "has_audio": {"type": "boolean"},
+                "audio_role": {
+                    "type": "string",
+                    "enum": ["drive", "reference"],
+                    "description": "The track's role, beside has_audio: true. Without it the track keeps the "
+                    "role it has on this model",
+                },
                 "enhance": {"type": "boolean", "default": True},
                 "fast_mode": {"type": "boolean", "default": False},
                 "include_audio": {"type": "boolean", "default": True},
@@ -1489,6 +1495,19 @@ def plan_schemas() -> dict[str, Any]:
                     "present when the model offers LoRAs.",
                 },
                 "estimate": {"$ref": "#/components/schemas/PlanEstimate"},
+                "reference_labels": {
+                    "type": "array",
+                    "description": "Video only. The prompt's name for each reference, in the order the model reads "
+                    "them. A clip with its own sound takes an <Audio n> before its <Video n>",
+                    "items": {
+                        "type": "object",
+                        "required": ["kind", "labels"],
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["keyframe", "picture", "video", "audio", "track"]},
+                            "labels": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                },
             },
         },
         "PlanEstimate": {
