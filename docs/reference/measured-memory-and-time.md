@@ -1175,7 +1175,7 @@ on this integrated device. They are used unchanged on a discrete card, so discre
 execution is unverified. AuK is the only provider that reads `is_integrated`; on Spark it
 declares 16.2 GiB idle and a 15.3 GiB credit. A budget is not a credit. A build that was
 not measured grants no credit, and another checkpoint grants no budget and no peak estimate
-either. The Qwen rewriter's 20.7 GiB budget and 14.1 GiB credit apply only to the two default cards
+either. The Qwen rewriter's 22.3 GiB budget and 14.1 GiB credit apply only to the two default cards
 at fp8.
 
 Source: branch `gb10-compute`, the commits that add the CUDA probes and this section.
@@ -1712,7 +1712,7 @@ took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this m
 The footprint is the boundary budget, the most a model can hold. Admission credits and
 reclaims use a lower bound: the memory a resident model certainly holds. The YuE2 credit is
 the pre-transcription idle, 11.8 GiB on bf16, 7.2 on nvfp4 and 11.0 on fp8; the budget stays the upper
-figure. The Qwen rewriter at fp8, with its default cards, has a 20.7 GiB load-included budget and a 14.1 GiB credit. A credit is
+figure. The Qwen rewriter at fp8, with its default cards, has a 22.3 GiB load-included budget and a 14.1 GiB credit. A credit is
 the low end of a measured idle, not the budget. The AuK credit is 14.7 GiB, the low end of
 the 14.71 to 15.83 GiB studio idle measured on 2026-12-07 once the child emptied its allocator
 cache after each answer, while its 16.2 GiB budget stays above the idle measured with cuBLAS
@@ -2282,7 +2282,7 @@ measured but not shipped. "Still open" means no run covers the question.
 | Backend | Finding | Evidence | Status |
 | --- | --- | --- | --- |
 | YuE2 | Upstream `decode()` moves the generator to the CPU every song. GB10 shares one memory between CPU and GPU, so the move frees nothing: 629 copies, 7.26 GB, 46 s of a warm song. `keep_generator()` skips the move, and every song workflow uses it. | Warm 108.5 and 114.0 s against 62.0 and 61.9 s; samples identical | Shipped in #165 |
-| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 22.4 after an Edit rewrite, until the child freed the blocks its fp8 quantize left cached (2026-12-07): then 14.1 to 14.2 and 15.6 to 16.0, with a press drop of 19.7 to 20.6. The boundary keeps it with a 20.7 GiB load-included budget; admission counts a 14.1 GiB credit, and a run whose peak does not fit frees it and rechecks. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom. Refit 2026-12-07: studio path, a fresh studio per press, two presses per card and one more with the memory check on | Fixed |
+| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 22.4 after an Edit rewrite, until the child freed the blocks its fp8 quantize left cached (2026-12-07): then 14.1 to 14.2 and 15.6 to 16.0, with a press drop of 19.7 to 20.6, and of 20.47 to 21.19 with idles of 14.66 to 16.49 when measured again on 2026-12-08. One studio running eight rewrites in a row peaked at 22.2, which sets the budget. The boundary keeps it with a 22.3 GiB load-included budget; admission counts a 14.1 GiB credit, and a run whose peak does not fit frees it and rechecks. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom. Refit 2026-12-07: studio path, a fresh studio per press, two presses per card and one more with the memory check on. Refit 2026-12-08 the same way, without the extra press, and from two eight-rewrite sessions in one studio each | Fixed |
 | Image cancel | A CUDA image cancel kills the child. The residency kept the entry, so the next run was credited 34 or 65 GiB it did not hold. The use case now releases the active model when the backend's cancel stops its worker. | Real cancel on a copied tree | Fixed |
 | Qwen compile cache | torch puts the inductor cache in `/tmp` (149 MB on this machine), so a reboot drops it. A fresh server with the cache took 25.59 s against 29.51 s with an empty cache, and the pixels matched. The Qwen image and LTX children now keep it under `~/.cache/open-imagine/torchinductor` unless the caller chose a path. | One pair; the LTX run created 71 MB there | Fixed |
 | LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reached CUDA through the memory-mapped file slow path on every edit. The child now reads the file into ordinary memory and passes the state dict to diffusers. | Studio path, seed 7: Restore fell from 94.34 to 87.11 s warm and Day-to-night from 54.79 to 53.54 s, with byte-identical MP4s. All eight adapters ran, and a Generate after them returned the same pixels. | Fixed |
