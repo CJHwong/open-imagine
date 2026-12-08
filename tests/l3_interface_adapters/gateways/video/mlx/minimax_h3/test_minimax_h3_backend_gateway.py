@@ -10,6 +10,7 @@ import pytest
 
 from studio.l1_entities.model_readiness import READY
 from studio.l1_entities.video_estimate import estimate_clip
+from studio.l1_entities.video_job import VideoSource
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import minimax_h3_backend_gateway as h3_gateway
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
     BASE_FORWARDS,
@@ -115,7 +116,8 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     assert CAPABILITIES.frame_step == 17
     assert all((frames - 5) % 17 == 0 for frames in (CAPABILITIES.min_frames, CAPABILITIES.max_frames))
     generate = CAPABILITIES.mode("generate")
-    assert CAPABILITIES.modes == (generate,) and not generate.needs_clip
+    assert [mode.id for mode in CAPABILITIES.modes] == ["generate", "extend", "video_to_audio"]
+    assert not generate.needs_clip and CAPABILITIES.private_media_reviewed
     assert generate.accepts_audio and generate.max_references == CAPABILITIES.max_references == 3
     gateway.release()
     gateway.release()
@@ -870,3 +872,98 @@ def test_a_prepare_builds_the_worker_environment_a_run_reads_offline(ready, monk
     assert built == [Path(h3_gateway.__file__).with_name("worker.py")]
     assert built[0].is_file()
     ready.run_process.assert_not_called()
+
+
+def clip_bytes(**facts):
+    """A clip as the stand-in ffprobe reads it."""
+    values = {"frames": 73, "fps": 24, "width": 512, "height": 288, "channels": 2, "rate": 32000} | facts
+    return b"\0\0\0\x18ftypfake" + json.dumps(values).encode()
+
+
+def source_job(num_frames=73, **changes):
+    return replace(
+        job(), width=0, height=0, num_frames=num_frames, source=VideoSource("private-source.mp4", clip_bytes(**changes))
+    )
+
+
+def returning(delivered):
+    sent = []
+
+    def execute(command, **options):
+        sent.append(json.loads(options["input_bytes"]))
+        options["consume_output"](delivered)
+
+    return sent, execute
+
+
+def test_an_extend_sends_the_source_its_canvas_and_a_window_that_holds_the_new_frames(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=187, fps=24))
+    ending = still(72)
+
+    result = MinimaxH3BackendGateway(ready).run(replace(source_job(fps=30, frames=91), references=(ending,)))
+
+    request = sent[0]
+    assert (request["width"], request["height"], request["frames"], request["extend_frames"]) == (512, 288, 90, 73)
+    assert base64.b64decode(request["source"]) == clip_bytes(fps=30, frames=91)
+    # The ending frame goes to the worker as the last frame of the whole clip.
+    assert [keyframe["frame"] for keyframe in request["keyframes"]] == [-1]
+    # The result reports what the clip delivers: the source at 24 fps, then the new frames.
+    assert (result.width, result.height, result.num_frames, result.frame_rate) == (512, 288, 187, 24)
+
+
+def test_a_video_to_audio_run_covers_the_source_and_keeps_its_rate(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=124, fps=30, width=768, height=448))
+
+    result = MinimaxH3BackendGateway(ready).run(source_job(0, frames=124, fps=30, width=768, height=448))
+
+    request = sent[0]
+    assert (request["width"], request["height"], request["frames"]) == (768, 448, 107)
+    assert "extend_frames" not in request and request["keyframes"] == []
+    assert (result.num_frames, result.frame_rate) == (124, 30)
+
+
+@pytest.mark.parametrize(("frames", "window"), [(0, 73), (73, 73), (74, 90), (175, 175), (400, 175)])
+def test_a_source_window_is_the_shortest_clip_length_that_holds_the_frames(frames, window):
+    assert h3_gateway._window(frames) == window
+
+
+def test_a_source_clip_is_read_on_its_size_on_the_32_pixel_grid(ready):
+    sent, ready.run_process = returning(clip_bytes())
+
+    MinimaxH3BackendGateway(ready).run(source_job(width=500, height=290))
+
+    assert (sent[0]["width"], sent[0]["height"]) == (512, 288)
+
+
+def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, capsys, caplog):
+    ready.run_process = Mock()
+    broken = replace(source_job(), source=VideoSource("/private/folder/private-source.mp4", b"not a clip"))
+
+    with pytest.raises(InvalidJob) as refusal:
+        MinimaxH3BackendGateway(ready).run(broken)
+
+    assert str(refusal.value) == "H3 could not read the source clip."
+    assert not ready.run_process.called
+    output = capsys.readouterr()
+    assert not output.out and not output.err and not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("job_value", "reason"),
+    [
+        (lambda: source_job(width=1920, height=1080), "at most"),
+        (lambda: source_job(frames=0), "at most"),
+        (lambda: replace(source_job(), pictures=(VideoPicture("private.png", b"png"),)), "no pictures"),
+        (lambda: replace(source_job(), audio=VideoAudio(b"wav", "private.wav")), "no pictures"),
+        (lambda: replace(source_job(0), references=(still(0),)), "no keyframe"),
+        (lambda: replace(source_job(), references=(still(10),)), "on its last frame"),
+        (lambda: replace(source_job(), references=(still(72), still(72, "second.png"))), "on its last frame"),
+    ],
+)
+def test_a_source_run_refuses_what_its_mode_does_not_take_before_starting_a_child(ready, job_value, reason):
+    ready.run_process = Mock()
+
+    with pytest.raises(InvalidJob, match=reason):
+        MinimaxH3BackendGateway(ready).run(job_value())
+
+    assert not ready.run_process.called

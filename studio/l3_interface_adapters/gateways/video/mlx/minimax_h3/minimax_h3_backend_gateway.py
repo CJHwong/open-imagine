@@ -18,6 +18,7 @@ from studio.l3_interface_adapters.gateways.preparation import build_script_envir
 
 from .capabilities import BASE, CAPABILITIES, FAST_FORWARDS, PICTURE_SIZE
 from .launcher import uv_launcher
+from .media import probe_media
 from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, weights_ready
 
 
@@ -45,6 +46,30 @@ def _fits(width, height):
         CAPABILITIES.min_dimension <= side <= CAPABILITIES.max_dimension and not side % step for side in (width, height)
     )
     return sides and width * height <= MOST_PIXELS
+
+
+def _window(frames):
+    """The engine's window for a source run: the shortest clip length that holds `frames`, within
+    the clip lengths H3 makes. A longer run takes more windows of the longest length."""
+    steps = -(-max(0, frames - CAPABILITIES.min_frames) // CAPABILITIES.frame_step)
+    return min(CAPABILITIES.max_frames, CAPABILITIES.min_frames + steps * CAPABILITIES.frame_step)
+
+
+def _source_canvas(source):
+    """The canvas the engine reads a source clip on: its own size on the 32-pixel grid. The
+    message names no file, because the clip of a private run is part of its settings."""
+    try:
+        facts = probe_media(source.data)
+    except (RuntimeError, ValueError, OSError):
+        raise InvalidJob("H3 could not read the source clip.") from None
+    step = CAPABILITIES.dimension_step
+    width, height = (max(step, round(side / step) * step) for side in (facts["width"], facts["height"]))
+    if not facts["frames"] or not facts["fps"] or not _fits(width, height):
+        raise InvalidJob(
+            f"H3 takes a source clip of {CAPABILITIES.min_dimension}-{CAPABILITIES.max_dimension} pixels a "
+            f"side, with at most {MOST_PIXELS} pixels."
+        )
+    return facts, width, height
 
 
 def _check_picture_shape(png: bytes) -> None:
@@ -78,17 +103,7 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob(f"{self._variant.name} has no Fast mode. Turn Fast mode off.")
         if any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe")):
             raise InvalidJob("Install ffmpeg and ffprobe before generating an H3 clip.")
-        if (
-            not _fits(job.width, job.height)
-            or not CAPABILITIES.min_frames <= job.num_frames <= CAPABILITIES.max_frames
-            or (job.num_frames - CAPABILITIES.min_frames) % CAPABILITIES.frame_step
-            or job.frame_rate != 24
-        ):
-            raise InvalidJob(
-                f"Choose an H3 size of {CAPABILITIES.min_dimension}-{CAPABILITIES.max_dimension} pixels a side "
-                f"on the {CAPABILITIES.dimension_step} pixel grid, with at most {MOST_PIXELS} pixels, "
-                f"and a {CAPABILITIES.min_frames}-{CAPABILITIES.max_frames} frame clip at 24 fps."
-            )
+        geometry = self._source_geometry(job) if job.source is not None else self._geometry(job)
         frames = [reference.frame_index for reference in job.references]
         if (
             len(frames) > CAPABILITIES.max_references
@@ -129,22 +144,23 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                 f"The {name} picture pack is incomplete. Complete the {name} picture pack setup, or remove the pictures."
             )
         seed = job.seed if job.seed is not None else secrets.randbelow(2**32)
+        # On an extend, the one keyframe ends the clip, and the worker reads -1 as that frame.
+        ending = job.source is not None
         # The stills and the track travel without their names, which the engine has no use for.
         request = json.dumps(
             {
                 "prompt": with_triggers(job.prompt, job.loras, self._capabilities.loras),
-                "width": job.width,
-                "height": job.height,
-                "frames": job.num_frames,
+                **geometry,
                 "seed": seed,
                 "keyframes": [
-                    {"frame": reference.frame_index, "png": base64.b64encode(reference.png).decode()}
+                    {"frame": -1 if ending else reference.frame_index, "png": base64.b64encode(reference.png).decode()}
                     for reference in sorted(job.references, key=lambda reference: reference.frame_index)
                 ],
                 # In the order the prompt numbers them, after the keyframes.
                 "pictures": [base64.b64encode(picture.png).decode() for picture in job.pictures],
                 "picture_size": PICTURE_SIZE,
                 "audio": base64.b64encode(job.audio.data).decode() if job.audio is not None else None,
+                "source": base64.b64encode(job.source.data).decode() if job.source is not None else None,
                 "loras": loras,
                 "forwards": forwards,
                 "flash": self._variant.flash,
@@ -201,7 +217,43 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         )
         if len(output) < 12 or output[4:8] != b"ftyp":
             raise InvalidJob("H3 did not return an MP4 clip.")
-        return VideoResult(bytes(output), job.width, job.height, job.num_frames, job.frame_rate, seed)
+        if job.source is None:
+            return VideoResult(bytes(output), job.width, job.height, job.num_frames, job.frame_rate, seed)
+        # A source run's size, length and rate come from its clip, so the result reports what it
+        # delivers. A video-to-audio run keeps the source's picture and its rate.
+        delivered = probe_media(bytes(output))
+        return VideoResult(
+            bytes(output), delivered["width"], delivered["height"], delivered["frames"], round(delivered["fps"]), seed
+        )
+
+    def _geometry(self, job):
+        if (
+            not _fits(job.width, job.height)
+            or not CAPABILITIES.min_frames <= job.num_frames <= CAPABILITIES.max_frames
+            or (job.num_frames - CAPABILITIES.min_frames) % CAPABILITIES.frame_step
+            or job.frame_rate != 24
+        ):
+            raise InvalidJob(
+                f"Choose an H3 size of {CAPABILITIES.min_dimension}-{CAPABILITIES.max_dimension} pixels a side "
+                f"on the {CAPABILITIES.dimension_step} pixel grid, with at most {MOST_PIXELS} pixels, "
+                f"and a {CAPABILITIES.min_frames}-{CAPABILITIES.max_frames} frame clip at 24 fps."
+            )
+        return {"width": job.width, "height": job.height, "frames": job.num_frames}
+
+    def _source_geometry(self, job):
+        """The canvas and the window of an extend, which adds `num_frames`, or of a
+        video-to-audio run, which adds none and makes the sound of every source frame."""
+        facts, width, height = _source_canvas(job.source)
+        if job.pictures or job.audio is not None or job.loras:
+            raise InvalidJob("An H3 extend or video-to-audio run takes no pictures, track or LoRAs.")
+        if not job.num_frames:
+            if job.references:
+                raise InvalidJob("An H3 video-to-audio run takes no keyframe.")
+            return {"width": width, "height": height, "frames": _window(round(facts["duration"] * 24))}
+        if len(job.references) > 1 or any(reference.frame_index != job.num_frames - 1 for reference in job.references):
+            raise InvalidJob("An H3 extend takes one keyframe, on its last frame.")
+        window = _window(job.num_frames + 1)
+        return {"width": width, "height": height, "frames": window, "extend_frames": job.num_frames}
 
     def _lora_files(self, job):
         """Each pick as the file and the scale the engine loads, in the order picked.

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 
+from studio.l1_entities.reference import KEYFRAME, SOURCE, ReferenceKind
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
 
 # A still at frame 0 is the first frame, and a still on any later frame is a keyframe there.
@@ -42,6 +43,30 @@ GENERATE = VideoMode(
 # larger clip too: the note of the mode names the size that was measured, FAST_MEASURED_ROWS,
 # and the person judges the clip. The memory gate still refuses what the machine cannot hold.
 # A still adds one latent frame of rows.
+# The source clips of the window 2 and window 5 runs through the worker, on 2026-12-08: an extend
+# took a source of up to 217 frames (9.0 s), and a video-to-audio run one of up to 124 (5.2 s).
+EXTEND_SOURCE_SECONDS = 9.0
+SCORE_SOURCE_SECONDS = 5.2
+EXTEND = VideoMode(
+    "extend",
+    "Extend",
+    placeholder="Describe what happens next, and how it sounds.",
+    run_label="Extend video",
+    references=(
+        ReferenceKind(SOURCE, 1, 1, max_seconds=EXTEND_SOURCE_SECONDS),
+        # An ending frame, on the last frame of the extended clip.
+        ReferenceKind(KEYFRAME, 0, 1, positions=(-1,)),
+    ),
+)
+VIDEO_TO_AUDIO = VideoMode(
+    "video_to_audio",
+    "Video to audio",
+    placeholder="Describe the sound: the voices, the effects and the music.",
+    run_label="Make the sound",
+    references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
+)
+SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
+
 BASE_FORWARDS = 8
 FAST_FORWARDS = 4
 FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
@@ -126,7 +151,7 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 175),
     default_frames=73,
     frame_rate=24,
-    modes=(GENERATE,),
+    modes=(GENERATE, *SOURCE_MODES),
     max_references=MAX_KEYFRAMES,
     min_reference_strength=1.0,
     max_reference_strength=1.0,
@@ -138,6 +163,10 @@ CAPABILITIES = VideoCapabilities(
     max_dimension=1280,
     dimension_step=32,
     precision="int8",
+    # A private run's source clip, track and stills stay in pipes and in memory, and a corrupt
+    # source fails with no path. The review on 2026-12-08 traced the files the worker wrote, sampled
+    # the process list and scanned the machine for the run's bytes. API.md lists what remains.
+    private_media_reviewed=True,
     estimate=BASE_ESTIMATE,
     fast_mode=True,
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3. Change both.
@@ -200,7 +229,7 @@ FLASH_ESTIMATE = VideoEstimate(
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
     # The record of a folder without the picture pack. `flash_capabilities` gives the other one.
-    modes=(replace(GENERATE, max_pictures=0, pictures_with_keyframes=False),),
+    modes=(replace(GENERATE, max_pictures=0, pictures_with_keyframes=False), *SOURCE_MODES),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",
     badge="Q8 · 6 steps · 24 fps",
@@ -227,7 +256,7 @@ class Variant:
 
 def flash_capabilities(pictures: bool) -> VideoCapabilities:
     """The Flash record: with pictures when the model folder holds the picture pack."""
-    return replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE,)) if pictures else FLASH_CAPABILITIES
+    return replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE, *SOURCE_MODES)) if pictures else FLASH_CAPABILITIES
 
 
 BASE = Variant(CAPABILITIES, "H3", "h3-dit-q8", BASE_FORWARDS)
