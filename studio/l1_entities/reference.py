@@ -24,6 +24,13 @@ SOURCE = "source"
 KINDS = (IMAGE, KEYFRAME, PICTURE, CLIP, AUDIO, VIDEO, SOURCE)
 LENGTH_NAMES = {SOURCE: "source clip", VIDEO: "reference clip", AUDIO: "track"}
 
+
+def _seconds(value: float) -> str:
+    """A limit as a person reads it: 145/24 s is "6.04", not "6.04167". The comparison keeps
+    the exact value, so the rounding changes only the words."""
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
 DRIVE = "drive"
 """An audio track the clip follows. The run keeps the track and returns it."""
 REFERENCE = "reference"
@@ -100,15 +107,19 @@ class ReferenceKind:
         if self.min_seconds is not None and not 0 < self.min_seconds <= (self.max_seconds or float("inf")):
             raise ValueError(f"reference kind {self.kind!r} takes a shortest length above 0 and within its longest")
 
-    def check_length(self, seconds: float) -> None:
+    def check_length(self, frames: int, rate: float) -> None:
         """Refuse a clip or track outside this kind's lengths, by the kind's name, in the same
-        words on every runtime. A runtime calls it with the length it decoded, never with a
-        length the client reported."""
+        words on every runtime. The length is the one the model takes: `frames` is the count
+        after the clip is resampled to the model's `rate` (samples at the sample rate, for a
+        track). A container's duration is not that length. A container can read 0.92 s and hold
+        21 frames at 24 fps, which the model takes as 0.875 s. A runtime never passes a length
+        the client reported."""
+        seconds = frames / rate
         what = LENGTH_NAMES.get(self.kind, f"{self.kind} clip")
         if self.max_seconds is not None and seconds > self.max_seconds:
-            raise InvalidJob(f"This mode takes a {what} of at most {self.max_seconds:g} s. Trim the clip.")
+            raise InvalidJob(f"This mode takes a {what} of at most {_seconds(self.max_seconds)} s. Trim the clip.")
         if self.min_seconds is not None and seconds < self.min_seconds:
-            raise InvalidJob(f"This mode takes a {what} of at least {self.min_seconds:g} s. Use a longer clip.")
+            raise InvalidJob(f"This mode takes a {what} of at least {_seconds(self.min_seconds)} s. Use a longer clip.")
 
     def _check_role(self) -> None:
         if self.start_offset and self.role != DRIVE:

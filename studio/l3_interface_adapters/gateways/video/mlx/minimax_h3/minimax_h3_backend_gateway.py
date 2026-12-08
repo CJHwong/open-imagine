@@ -73,7 +73,10 @@ def _source_canvas(source, kind):
         raise InvalidJob("H3 could not read the source clip.") from None
     if not facts["frames"] or not facts["fps"]:
         raise InvalidJob("H3 could not read the source clip.")
-    kind.check_length(facts["duration"])
+    # The length the engine takes: the source's frames resampled to H3's rate, not the
+    # container's duration, which can count sound that runs past the picture.
+    rate = CAPABILITIES.frame_rate
+    kind.check_length(round(facts["frames"] * rate / facts["fps"]), rate)
     step = CAPABILITIES.dimension_step
     width, height = (max(step, round(side / step) * step) for side in (facts["width"], facts["height"]))
     if not _fits(width, height):

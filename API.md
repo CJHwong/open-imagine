@@ -205,7 +205,7 @@ Use the same numbered-image references in the prompt that the model capabilities
 
 A video accepts image keyframes, pictures, an audio track, or an effect clip as declared by its mode.
 Every mode publishes a `references` list in its capability record: each kind, its count, its allowed frames and its strength range.
-A kind with `max_seconds` or `min_seconds` takes a clip or track within those lengths, measured from the decoded media. Outside them the run is refused by the kind's name, for example "This mode takes a reference clip of at least 0.916667 s. Use a longer clip."
+A kind with `max_seconds` or `min_seconds` takes a clip or track within those lengths. The length is the one the model takes: the frame count after the clip is resampled to the model's rate, divided by that rate. It is not the container's duration: a container can read 0.92 s and hold 21 frames at 24 fps, which is 0.875 s. Outside the lengths the run is refused by the kind's name, with the limit in at most two decimals, for example "This mode takes a reference clip of at least 0.92 s. Use a longer clip."
 A mode whose list names no keyframe kind takes no keyframes, and refuses one with "This mode takes no keyframes. Remove them."
 A request may send both visual kinds in one array:
 `references: [{"kind":"keyframe","name":"first.png","image":"<base64>","frame_index":0,"strength":1},{"kind":"picture","name":"cast.png","image":"<base64>"}]`.

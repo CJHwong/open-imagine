@@ -1017,3 +1017,17 @@ def test_a_source_run_whose_rate_varies_reports_its_measured_length(ready):
     assert (result.num_frames, result.frame_rate) == (138, 28)
     assert result.seconds == pytest.approx(5.003)
     assert result.num_frames / result.frame_rate == pytest.approx(4.93, abs=0.01)
+
+
+def test_a_source_length_is_its_frames_at_the_model_rate_not_its_container(ready, monkeypatch):
+    from studio.l1_entities.reference import SOURCE, ReferenceKind
+
+    shortest = ReferenceKind(SOURCE, 1, 1, max_seconds=5.2, min_seconds=22 / 24)
+    monkeypatch.setattr(h3_gateway, "VIDEO_TO_AUDIO", replace(h3_gateway.VIDEO_TO_AUDIO, references=(shortest,)))
+    _, ready.run_process = returning(clip_bytes(frames=22))
+    # 21 frames whose container reads 0.95 s, past 22/24 s: the model takes 0.875 s.
+    with pytest.raises(InvalidJob, match=r"source clip of at least 0\.92 s"):
+        MinimaxH3BackendGateway(ready).run(source_job(0, frames=21, container=0.95))
+    # 27 frames at 30 fps last 0.9 s, under the shortest length, and resample to 22 frames at
+    # 24 fps, which is the shortest length. The engine takes the 22.
+    MinimaxH3BackendGateway(ready).run(source_job(0, frames=27, fps=30))
