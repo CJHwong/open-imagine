@@ -55,6 +55,10 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
         return None
     if len(pictures) > FLASH_CUDA_MAX_PICTURES or len(references) > FLASH_CUDA_MAX_STILLS:
         return None
+    has_audio = reference_track(payload)
+    # With a reference track the child runs the reference workflow, and a keyframe stands as a
+    # picture. A drive track fills rows the clip has anyway, so it adds neither.
+    effective = len(pictures) or (len(references) if has_audio else 0)
     stills = len(pictures) + len(references)
     rows = _h3_rows(width, height, frames, stills)
     if rows <= FLASH_CUDA_SMALL_ROWS:
@@ -62,12 +66,12 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     else:
         fraction = (rows - FLASH_CUDA_SMALL_ROWS) / (FLASH_CUDA_LARGE_ROWS - FLASH_CUDA_SMALL_ROWS)
         peak = FLASH_CUDA_SMALL_PEAK_GIB + (FLASH_CUDA_LARGE_PEAK_GIB - FLASH_CUDA_SMALL_PEAK_GIB) * fraction
-    peak += len(pictures) * FLASH_CUDA_PICTURE_GIB
-    if reference_track(payload):
+    peak += effective * FLASH_CUDA_PICTURE_GIB
+    if has_audio:
         peak += FLASH_CUDA_AUDIO_GIB
     figure = round(peak, 1)
     # No run measured more rows than the large clip or more than two pictures, so a figure
     # past either is a bound the line and the picture term infer.
-    if rows > FLASH_CUDA_LARGE_ROWS or len(pictures) > FLASH_CUDA_MEASURED_PICTURES:
+    if rows > FLASH_CUDA_LARGE_ROWS or effective > FLASH_CUDA_MEASURED_PICTURES:
         return Bounded(figure)
     return figure

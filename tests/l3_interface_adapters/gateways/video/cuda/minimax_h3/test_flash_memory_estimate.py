@@ -44,6 +44,16 @@ def test_a_track_adds_its_measured_term():
     )
 
 
+def test_a_track_turns_its_keyframes_into_pictures():
+    """The child runs the reference workflow for a track, where each keyframe is a picture."""
+    payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
+    keyframes = [{"image": "a"}, {"image": "b"}]
+
+    assert estimate_peak_gib({**payload, "references": keyframes}) == 50.6
+    assert estimate_peak_gib({**payload, "references": keyframes, "audio": {"data": "wav"}}) == 58.6
+    assert estimate_peak_gib({**payload, "references": keyframes, "audio": {"data": "wav", "role": "drive"}}) == 50.6
+
+
 def test_a_plan_flag_counts_as_a_track():
     assert (
         estimate_peak_gib({"mode": "generate", "width": 512, "height": 288, "num_frames": 124, "has_audio": True})
