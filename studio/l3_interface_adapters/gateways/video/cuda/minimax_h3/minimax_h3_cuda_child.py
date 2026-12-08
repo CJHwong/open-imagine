@@ -321,6 +321,7 @@ def build_pipeline(path: str, flash: bool = False):
             raise RuntimeError(f"HyperFlow H3 Flash replaced {counts} blocks, where this child expects {FLASH_SWAPS}.")
     insert_drive_steps(blocks, *drive_steps())
     insert_keyframe_steps(blocks)
+    insert_reference_keyframe_steps(blocks)
     return blocks.init_pipeline(path)
 
 
@@ -482,6 +483,130 @@ def insert_keyframe_steps(blocks) -> None:
         )
 
 
+def insert_reference_keyframe_steps(blocks) -> None:
+    """Let `ref2va` take keyframes beside its references, by the rule of Viggle Remake
+    (Viggle/Viggle-Remake@7e5be143, inference/sample.py, Apache-2.0): each keyframe is encoded
+    after the references and packed right before the target audio, on the target's clock at its
+    pixel frame times 5/3. The vision tower does not see it, so the prompt's <Picture n> names
+    the pictures only. Viggle lets its keyframes go at 1 - t = 0.9 for its LoRA; here they hold
+    for every step, as `fl2va` holds its keyframes. A run without `reference_keyframes` packs as
+    before."""
+    encoders, layouts = [], []
+
+    def visit(container) -> None:
+        steps = getattr(container, "sub_blocks", None) or {}
+        for name, block in list(steps.items()):
+            kind = type(block).__name__
+            if kind == "MiniMaxH3Ref2VAReferenceEncoderStep":
+                steps[name] = keyframed_references(type(block))()
+                encoders.append(steps[name])
+            elif kind == "MiniMaxH3Ref2VAPrepareLayoutStep":
+                steps[name] = keyframed_reference_layout(type(block))()
+                layouts.append(steps[name])
+            else:
+                visit(block)
+
+    visit(blocks)
+    if (len(encoders), len(layouts)) != (1, 1):
+        raise RuntimeError(
+            f"The pipeline has {len(encoders)} reference encoders and {len(layouts)} reference layouts, "
+            "where this child expects one of each."
+        )
+
+
+def keyframed_references(encode):
+    """diffusers' reference encoder, then each keyframe encoded the way `fl2va` encodes one."""
+    from diffusers.modular_pipelines import InputParam
+    from diffusers.modular_pipelines.minimax_h3.encoders import encode_vae_condition
+
+    class KeyframedReferences(encode):
+        @property
+        def inputs(self):
+            return [*super().inputs, InputParam("reference_keyframes", description="(image, frame) pairs.")]
+
+        def __call__(self, components, state):
+            import numpy as np
+            import torch
+
+            components, state = super().__call__(components, state)
+            keyframes = state.get("reference_keyframes") or ()
+            if keyframes:
+                encoded = [
+                    encode_vae_condition(
+                        components.vae,
+                        torch.from_numpy(np.array(image))
+                        .to(components._execution_device)
+                        .permute(2, 0, 1)[None, :, None],
+                        components.pixel_mean,
+                        components.pixel_std,
+                        components.keyframe_encode_seed,
+                    )
+                    for image, _ in keyframes
+                ]
+                state.set("condition_latents", [*state.get("condition_latents"), *encoded])
+            return components, state
+
+    return KeyframedReferences
+
+
+def keyframed_reference_layout(layout):
+    """diffusers' `ref2va` layout over the references, with the keyframe blocks spliced in."""
+
+    class KeyframedReferenceLayout(layout):
+        frames: tuple[int, ...] = ()
+
+        def __call__(self, components, state):
+            self.frames = tuple(frame for _, frame in state.get("reference_keyframes") or ())
+            return super().__call__(components, state)
+
+        def build_ref2va_packed_sequence(self, text_token_tags, references, condition_latents, *rest):
+            build = layout.build_ref2va_packed_sequence
+            count = len(self.frames)
+            plain = condition_latents[: len(condition_latents) - count]
+            packed = build(text_token_tags, references, plain, *rest)
+            if not count:
+                return packed
+            latent_height, latent_width, patch_size = rest[2], rest[3], rest[5]
+            return splice_keyframes(
+                packed, self.frames, text_token_tags.shape[0], latent_height, latent_width, patch_size, rest[8]
+            )
+
+    return KeyframedReferenceLayout
+
+
+def splice_keyframes(packed, frames, text, latent_height, latent_width, patch_size, video_tag):
+    """Viggle's splice: the keyframe blocks go in at the first target audio row, each at the
+    target's rotary origin plus its pixel frame times 5/3, and count as conditioning rows."""
+    import numpy as np
+    import torch
+
+    position_ids, tags, video_indices, audio_indices, text_indices, video_rows, audio_rows = packed
+    position_ids, tags = position_ids.numpy(), tags.numpy()
+    video_indices, audio_indices = video_indices.numpy(), audio_indices.numpy()
+    start = text + video_rows + audio_rows
+    origin = float(position_ids[start, 0])
+    grid, _ = spatial_grid(latent_height, latent_width, patch_size[1], patch_size[2])
+    blocks = []
+    for frame in frames:
+        block = np.zeros((len(grid), 3), dtype=np.float64)
+        block[:, 0] = origin + frame * ROPE_FRAME_RESCALE
+        block[:, 1:] = grid
+        blocks.append(block)
+    added = len(grid) * len(frames)
+    position_ids = np.concatenate([position_ids[:start], *blocks, position_ids[start:]])
+    tags = np.concatenate([tags[:start], np.full(added, video_tag, dtype=tags.dtype), tags[start:]])
+    video_indices = np.concatenate(
+        [
+            video_indices[video_indices < start],
+            np.arange(start, start + added),
+            video_indices[video_indices >= start] + added,
+        ]
+    )
+    audio_indices = np.where(audio_indices >= start, audio_indices + added, audio_indices)
+    arrays = [torch.from_numpy(array) for array in (position_ids, tags, video_indices, audio_indices)]
+    return (*arrays, text_indices, video_rows + added, audio_rows)
+
+
 def take_timed_keyframes(selector) -> None:
     """Make one workflow switch pick the keyframe branch on a timed keyframe as well."""
     original = selector.select_block
@@ -531,6 +656,15 @@ def timed_resize(resize):
             return components, state
 
     return TimedResize
+
+
+RELEASED_PICTURE_EDGE = 2048
+"""The short edge diffusers puts a `ref2va` picture on (before_encoder.py:222)."""
+
+
+def set_picture_edge(pipe, edge: int) -> None:
+    """The short edge of a `ref2va` picture for this run. The pipe is resident, so every run sets it."""
+    pipe.update_components(reference_image_short_edge=edge)
 
 
 def keyframed(job: dict) -> bool:
@@ -1066,16 +1200,25 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     if job.get("references"):
         arguments["references"] = media_references(pipe, job["references"], frames)
         set_reference_edge(pipe, int(job["reference_edge"]))
+        set_picture_edge(pipe, RELEASED_PICTURE_EDGE)
     elif job.get("pictures") and not keyframed(job):
         from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3AudioReference, MiniMaxH3ImageReference
 
         # The prompt names these as <Picture 1> on, and the track as <Audio 1>, in this order.
+        set_picture_edge(pipe, int(job.get("reference_edge", RELEASED_PICTURE_EDGE)))
         references = [MiniMaxH3ImageReference(image=picture(encoded)) for encoded in job["pictures"]]
         if job.get("audio"):
             rate = int(pipe.audio_sampling_rate)
             track = decode_track(job["audio"], rate, round(frames / 24 * rate))
             references.append(MiniMaxH3AudioReference(audio=torch.from_numpy(track), sample_rate=rate))
         arguments["references"] = references
+        # Keyframes beside the references ride the `ref2va` layout, each fitted to the canvas.
+        timed = [
+            (fitted(picture(entry["png"]), width, height), int(entry["frame"]))
+            for entry in job.get("reference_keyframes", ())
+        ]
+        if timed:
+            arguments["reference_keyframes"] = timed
     else:
         # The still that sets the canvas is the first, or the last when it is alone. The
         # pipeline crops the other one of a pair itself, by the released arithmetic.

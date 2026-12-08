@@ -167,6 +167,40 @@ class Switch:
         return None
 
 
+class MiniMaxH3Ref2VAReferenceEncoderStep:
+    """diffusers' `ref2va` encoder: one latent per visual reference."""
+
+    @property
+    def inputs(self):
+        return [("input", "references")]
+
+    def __call__(self, components, state):
+        state.set("condition_latents", [f"ref {index}" for index, _ in enumerate(state.get("references") or ())])
+        return components, state
+
+
+class MiniMaxH3Ref2VAPrepareLayoutStep:
+    """diffusers' `ref2va` layout step. Its builder names what it was given, so a test reads it."""
+
+    @staticmethod
+    def build_ref2va_packed_sequence(tags, references, latents, *rest):
+        return ("built", tuple(latents))
+
+    def __call__(self, components, state):
+        geometry = (22, 4, 6, 122, (1, 2, 2), 2, 2, 0)
+        state.set(
+            "packed", self.build_ref2va_packed_sequence(state["tags"], [], state["condition_latents"], [], *geometry)
+        )
+        return components, state
+
+
+class Arrays(np.ndarray):
+    """A tensor's `.numpy()`, on numpy."""
+
+    def numpy(self):
+        return np.asarray(self)
+
+
 def workflow_blocks():
     """`MiniMaxH3Blocks`' shape: four workflow switches, the last of which holds the three denoise
     sequences, beside steps that hold none."""
@@ -183,14 +217,21 @@ def workflow_blocks():
         fl2va=Sequence(
             "prepare_layout", "set_timesteps", "denoise", "after_denoise", prepare_layout=MiniMaxH3PrepareLayoutStep()
         ),
-        ref2va=Sequence("prepare_layout", "prepare_latents_ref2va", "set_timesteps", "denoise", "after_denoise"),
+        ref2va=Sequence(
+            "prepare_layout",
+            "prepare_latents_ref2va",
+            "set_timesteps",
+            "denoise",
+            "after_denoise",
+            prepare_layout=MiniMaxH3Ref2VAPrepareLayoutStep(),
+        ),
     )
     return SimpleNamespace(
         sub_blocks=Steps(
             before_encode=Switch("keyframes", ref2va=object(), keyframes=MiniMaxH3ResizeStep()),
             text_encoder=Sequence("encode"),
             text_switch=Switch("fl2va", ref2va=object(), fl2va=object(), t2va=object()),
-            vae_encoder=Switch("keyframes", ref2va=object(), keyframes=object()),
+            vae_encoder=Switch("keyframes", ref2va=MiniMaxH3Ref2VAReferenceEncoderStep(), keyframes=object()),
             denoise=denoise,
             decode=object(),
         )
@@ -277,7 +318,12 @@ def world(monkeypatch, tmp_path):
 
     exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
     layout = fake_module("diffusers.modular_pipelines.minimax_h3.before_denoise", _ROPE_FRAME_RESCALE=5.0 / 3.0)
+    encoders = fake_module(
+        "diffusers.modular_pipelines.minimax_h3.encoders",
+        encode_vae_condition=lambda vae, pixels, mean, std, seed: ("keyframe latent", seed),
+    )
     for name, module in (
+        ("diffusers.modular_pipelines.minimax_h3.encoders", encoders),
         ("diffusers", diffusers),
         ("diffusers.modular_pipelines", modular),
         ("diffusers.modular_pipelines.minimax_h3", references),
@@ -1565,3 +1611,104 @@ def test_pictures_beside_keyframes_ride_the_keyframe_workflow_at_the_reference_e
     assert [image.size for image in arguments["keyframe_pictures"]] == [(128, 64)]
     assert arguments["prompt"].startswith("How the reference pictures align with the target video — <Picture 1>")
     assert "timed_keyframes" not in arguments
+
+
+def reference_steps(world):
+    child.load("m", "/local")
+    tree = world.blocks.sub_blocks
+    return tree["vae_encoder"].sub_blocks["ref2va"], tree["denoise"].sub_blocks["ref2va"].sub_blocks["prepare_layout"]
+
+
+def test_keyframes_beside_references_are_encoded_after_them_and_the_layout_is_told_their_frames(world, monkeypatch):
+    encoder, layout = reference_steps(world)
+    monkeypatch.setattr(sys.modules["torch"], "from_numpy", lambda array: FakeTensorish(array), raising=False)
+    components = SimpleNamespace(
+        _execution_device="cuda", vae="vae", pixel_mean=0, pixel_std=1, keyframe_encode_seed=42
+    )
+    state = State(
+        references=["picture"], reference_keyframes=[(Image.new("RGB", (4, 2)), 0), (Image.new("RGB", (4, 2)), 36)]
+    )
+
+    encoder(components, state)
+    seen = []
+    monkeypatch.setattr(child, "splice_keyframes", lambda packed, *rest: seen.append((packed, rest)) or "spliced")
+    laid = State(state, tags=np.ones(3))
+    layout(None, laid)
+
+    assert state["condition_latents"] == ["ref 0", ("keyframe latent", 42), ("keyframe latent", 42)]
+    assert seen == [(("built", ("ref 0",)), ((0, 36), 3, 4, 6, (1, 2, 2), 0))] and laid["packed"] == "spliced"
+    assert ("input", "reference_keyframes") in encoder.inputs
+
+
+class FakeTensorish:
+    def __init__(self, array):
+        self.array = array
+
+    def to(self, device):
+        return self
+
+    def permute(self, *order):
+        return self
+
+    def __getitem__(self, index):
+        return self
+
+
+def test_a_run_without_reference_keyframes_encodes_and_packs_as_diffusers_does(world):
+    encoder, layout = reference_steps(world)
+    state = State(references=["picture"], reference_keyframes=None, tags=np.ones(3))
+    encoder(None, state)
+    layout(None, state)
+    assert state["condition_latents"] == ["ref 0"]
+    assert state["packed"] == ("built", ("ref 0",)) and layout.frames == ()
+
+
+def test_a_keyframe_block_goes_in_at_the_first_target_audio_row_on_the_targets_clock(monkeypatch):
+    """3 text rows, a 4-row picture, then 2 target audio rows from time 4 and 4 target video rows.
+    A keyframe on frame 6 over a 4 x 4 latent frame adds 4 rows at 4 + 6 x 5/3."""
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(from_numpy=lambda array: array))
+    positions = np.zeros((13, 3))
+    positions[7:9, 0] = 4
+    tags = np.array([1, 1, 1, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0])
+    packed = tuple(
+        array.view(Arrays) for array in (positions, tags, np.array([3, 4, 5, 6, 9, 10, 11, 12]), np.array([7, 8]))
+    )
+
+    spliced = child.splice_keyframes((*packed, "text", 4, 0), (6,), 3, 4, 4, (1, 2, 2), 0)
+
+    positions, tags, video, audio, text, video_rows, audio_rows = spliced
+    assert list(positions[7:11, 0]) == [14.0] * 4
+    grid, _ = child.spatial_grid(4, 4, 2, 2)
+    assert np.array_equal(positions[7:11, 1:], grid)
+    assert list(tags[7:11]) == [0] * 4 and list(tags[11:13]) == [2, 2]
+    assert list(video) == [3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16] and list(audio) == [11, 12]
+    assert (text, video_rows, audio_rows) == ("text", 8, 0)
+
+
+def test_a_tree_without_one_reference_encoder_and_one_reference_layout_is_refused(world):
+    blocks = workflow_blocks()
+    blocks.sub_blocks["vae_encoder"].sub_blocks["ref2va"] = object()
+    with pytest.raises(RuntimeError, match="0 reference encoders and 1 reference layouts"):
+        child.insert_reference_keyframe_steps(blocks)
+
+
+def test_pictures_with_keyframes_on_ref2va_carry_the_keyframes_fitted_and_the_picture_edge(world):
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(
+        pipe,
+        {
+            **job,
+            "pictures": [png()],
+            "reference_keyframes": [{"png": png(size=(40, 30)), "frame": 36}],
+            "reference_edge": 288,
+        },
+    )
+
+    arguments = pipe.calls[-1]
+    [(image, frame)] = arguments["reference_keyframes"]
+    assert (image.size, frame, len(arguments["references"])) == ((32, 18), 36, 1)
+    assert pipe.components["reference_image_short_edge"] == 288 and arguments["prompt"] == "p"
+    child.run(pipe, {**job, "pictures": [png()]})
+    assert pipe.components["reference_image_short_edge"] == 2048 and "reference_keyframes" not in pipe.calls[-1]

@@ -15,6 +15,9 @@ from studio.l1_entities.video_job import (
     VideoPicture,
     VideoReference,
 )
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import (
+    minimax_h3_cuda_backend_gateway as gateway_module,
+)
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES, REFERENCE_EDGE
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
@@ -272,3 +275,24 @@ def test_the_gateway_sends_its_reference_edge():
     clip = VideoClipReference(name="walk.mp4", data=b"mp4")
     MinimaxH3CudaBackendGateway(child, reference_edge=320).run(job(clips=(clip,), order=(VIDEO,)))
     assert child.request.call_args.args[0]["reference_edge"] == 320
+
+
+def test_on_ref2va_every_keyframe_goes_by_its_frame_beside_the_pictures_and_a_track(monkeypatch):
+    monkeypatch.setattr(gateway_module, "KEYFRAMES_BESIDE_PICTURES", "ref2va")
+    payload = clip_payload(
+        job(
+            pictures=(picture(b"p"),),
+            references=(still(72, b"z"), still(0, b"a")),
+            audio=sound(b"t"),
+            audio_role=REFERENCE,
+        ),
+        reference_edge=320,
+    )
+
+    assert payload["reference_keyframes"] == [{"png": encoded(b"a"), "frame": 0}, {"png": encoded(b"z"), "frame": 72}]
+    assert (payload["pictures"], payload["audio"], payload["reference_edge"]) == ([encoded(b"p")], encoded(b"t"), 320)
+    assert not {"first", "last", "keyframes"} & set(payload)
+    with pytest.raises(InvalidJob, match="one still per frame"):
+        clip_payload(job(pictures=(picture(),), references=(still(5), still(5))))
+    payload = clip_payload(job(pictures=(picture(b"p"),), references=(still(5, b"m"),)))
+    assert "audio" not in payload and payload["reference_keyframes"] == [{"png": encoded(b"m"), "frame": 5}]

@@ -7,7 +7,14 @@ from collections.abc import Callable
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.reference import DRIVE
 from studio.l1_entities.video_capabilities import VideoCapabilities
-from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoJob, VideoPicture, VideoResult
+from studio.l1_entities.video_job import (
+    VideoAudio,
+    VideoClipReference,
+    VideoJob,
+    VideoPicture,
+    VideoReference,
+    VideoResult,
+)
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
@@ -35,6 +42,36 @@ def _medium(reference: VideoPicture | VideoClipReference | VideoAudio) -> dict:
     if isinstance(reference, VideoClipReference):
         return {"kind": "video", "data": _bytes(reference.data), "sound": reference.with_sound}
     return {"kind": "audio", "data": _bytes(reference.data)}
+
+
+KEYFRAMES_BESIDE_PICTURES = "fl2va"
+"""Which workflow takes keyframes beside pictures: "fl2va", as the Mac does, or "ref2va", as
+Viggle Remake does. A measured A/B decides; the loser goes."""
+
+
+def stills_by_frame(job: VideoJob, name: str) -> dict[int, VideoReference]:
+    """The keyframes by frame, refused when two share a frame or one falls off the clip."""
+    last = job.num_frames - 1
+    frames = [reference.frame_index for reference in job.references]
+    if len(set(frames)) < len(frames):
+        raise InvalidJob(f"{name} on CUDA takes one still per frame. Remove the second still on the same frame.")
+    for reference in job.references:
+        if not 0 <= reference.frame_index <= last:
+            raise InvalidJob(
+                f"{name} on CUDA places a still on frame 0 to {last}. Move the still at frame {reference.frame_index}."
+            )
+    return {reference.frame_index: reference for reference in job.references}
+
+
+def reference_keyframes(payload: dict, job: VideoJob, name: str, track, reference_edge: int) -> dict:
+    """Pictures, an optional reference track, and every keyframe by its frame, on `ref2va`."""
+    by_frame = stills_by_frame(job, name)
+    payload["pictures"] = [_png(picture) for picture in job.pictures]
+    if track is not None:
+        payload["audio"] = base64.b64encode(track.data).decode("ascii")
+    payload["reference_keyframes"] = [{"png": _png(by_frame[frame]), "frame": frame} for frame in sorted(by_frame)]
+    payload["reference_edge"] = reference_edge
+    return payload
 
 
 def base_schedule(fast_mode: bool) -> tuple[int, int]:
@@ -104,6 +141,8 @@ def clip_payload(
         payload["references"] = [_medium(reference) for reference in job.reference_media()]
         payload["reference_edge"] = reference_edge
         return payload
+    if job.references and job.pictures and KEYFRAMES_BESIDE_PICTURES == "ref2va":
+        return reference_keyframes(payload, job, name, track, reference_edge)
     if track is not None and job.references:
         raise InvalidJob(
             f"{name} on CUDA does not take keyframes with an audio reference. Remove the keyframes, "
@@ -119,16 +158,8 @@ def clip_payload(
         return payload
     if job.pictures:
         payload["reference_edge"] = reference_edge
+    by_frame = stills_by_frame(job, name)
     last = job.num_frames - 1
-    frames = [reference.frame_index for reference in job.references]
-    if len(set(frames)) < len(frames):
-        raise InvalidJob(f"{name} on CUDA takes one still per frame. Remove the second still on the same frame.")
-    for reference in job.references:
-        if not 0 <= reference.frame_index <= last:
-            raise InvalidJob(
-                f"{name} on CUDA places a still on frame 0 to {last}. Move the still at frame {reference.frame_index}."
-            )
-    by_frame = {reference.frame_index: reference for reference in job.references}
     if 0 in by_frame:
         payload["first"] = _png(by_frame[0])
     if last in by_frame and last != 0:
