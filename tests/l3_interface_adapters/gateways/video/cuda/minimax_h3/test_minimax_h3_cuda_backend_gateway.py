@@ -67,8 +67,8 @@ def test_flash_runs_its_six_step_grid_and_counts_six_transformer_calls():
 def test_flash_refuses_fast_mode_and_names_itself_in_a_refusal():
     with pytest.raises(InvalidJob, match="HyperFlow H3 Flash on CUDA does not support Fast mode"):
         flash(fast_mode=True)
-    with pytest.raises(InvalidJob, match="HyperFlow H3 Flash on CUDA places a still only"):
-        flash(references=(still(60),))
+    with pytest.raises(InvalidJob, match="HyperFlow H3 Flash on CUDA does not take keyframes with an audio reference"):
+        flash(references=(still(60),), audio=sound(), audio_role=REFERENCE)
 
 
 def test_a_still_on_the_first_or_last_frame_is_that_keyframe():
@@ -80,9 +80,17 @@ def test_a_still_on_the_first_or_last_frame_is_that_keyframe():
     assert "first" not in clip_payload(job(references=(still(123),)))
 
 
-def test_a_still_between_the_ends_is_refused_with_where_it_may_go():
-    with pytest.raises(InvalidJob, match="Move the still at frame 60 to frame 0 or 123"):
-        clip_payload(job(references=(still(60),)))
+def test_a_still_between_the_ends_is_a_keyframe_on_its_frame_and_the_ends_stay_the_pipelines_own():
+    payload = clip_payload(job(references=(still(90, b"c"), still(123, b"d"), still(30, b"b"), still(0, b"a"))))
+
+    assert (payload["first"], payload["last"]) == (encoded(b"a"), encoded(b"d"))
+    assert payload["keyframes"] == [{"png": encoded(b"b"), "frame": 30}, {"png": encoded(b"c"), "frame": 90}]
+    assert "keyframes" not in clip_payload(job(references=(still(0), still(123))))
+
+
+def test_a_still_off_the_clip_is_refused_with_the_frames_it_may_take():
+    with pytest.raises(InvalidJob, match=r"places a still on frame 0 to 123\. Move the still at frame 124"):
+        clip_payload(job(references=(still(124),)))
 
 
 def test_two_stills_on_one_frame_are_refused_rather_than_one_dropped():
@@ -90,12 +98,13 @@ def test_two_stills_on_one_frame_are_refused_rather_than_one_dropped():
         clip_payload(job(references=(still(0, b"a"), still(0, b"b"))))
 
 
-def test_a_track_turns_every_still_into_a_picture_and_carries_the_track():
-    payload = clip_payload(job(audio=sound(), audio_role=REFERENCE, references=(still(60, b"a"), still(0, b"b"))))
-
-    assert payload["audio"] == encoded(b"wav")
-    assert payload["pictures"] == [encoded(b"a"), encoded(b"b")]
-    assert "first" not in payload
+def test_keyframes_beside_a_reference_track_are_refused_and_never_sent_as_pictures():
+    """No released path takes a keyframe and a reference track together, and a keyframe sent as a
+    picture would lose its frame. A drive track still rides on keyframes."""
+    with pytest.raises(InvalidJob, match="does not take keyframes with an audio reference"):
+        clip_payload(job(audio=sound(), audio_role=REFERENCE, references=(still(60, b"a"), still(0, b"b"))))
+    driven = clip_payload(job(audio=sound(), references=(still(60, b"a"), still(0, b"b"))))
+    assert "pictures" not in driven and driven["first"] == encoded(b"b")
 
 
 def test_a_track_without_a_picture_is_refused_before_the_child_sees_it():

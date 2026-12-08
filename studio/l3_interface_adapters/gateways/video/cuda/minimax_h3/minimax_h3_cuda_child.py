@@ -57,6 +57,7 @@ import functools
 import io
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -319,6 +320,7 @@ def build_pipeline(path: str, flash: bool = False):
         if counts != FLASH_SWAPS:
             raise RuntimeError(f"HyperFlow H3 Flash replaced {counts} blocks, where this child expects {FLASH_SWAPS}.")
     insert_drive_steps(blocks, *drive_steps())
+    insert_keyframe_steps(blocks)
     return blocks.init_pipeline(path)
 
 
@@ -436,6 +438,178 @@ def drive_rows(audio_vae, waveform, latents: int):
     spread = np.asarray(settings.latents_std, dtype=np.float32).reshape(1, 1, -1)
     rows = ((found - mean) / spread).reshape(-1, settings.latent_channels)
     return torch.from_numpy(np.ascontiguousarray(rows))
+
+
+KEYFRAME_SELECTORS = 4
+"""The four switches that pick a workflow from the inputs: media preparation, the text encoder,
+the VAE encoder and the denoise sequence. Each picks `fl2va` on a first or last frame only."""
+KEYFRAME_LAYOUTS = 2
+"""The `t2va` and `fl2va` layout steps, one class. `t2va` anchors nothing, so the patch is inert there."""
+
+
+def insert_keyframe_steps(blocks) -> None:
+    """Let `fl2va` take a keyframe on any frame of the clip, not only on its ends.
+
+    diffusers' `fl2va` already carries a list of keyframes through the vision presentation, the
+    keyframe encode, the conditioning noise and the per-row timesteps. Three places tie it to the
+    ends: the switches, which see only `image` and `last_image`; the resize step, which builds the
+    anchors from those two; and the layout, which places only "first" and "last". This adds a
+    `timed_keyframes` input to all three. A clip without one runs exactly as before."""
+    selectors, layouts, resizes = [], [], []
+
+    def visit(container) -> None:
+        steps = getattr(container, "sub_blocks", None) or {}
+        if list(getattr(container, "block_trigger_inputs", ())) == ["references", "image", "last_image"]:
+            take_timed_keyframes(container)
+            selectors.append(container)
+            # The VAE encoder's switch names its keyframe branch "keyframes" too; only the resize
+            # step is replaced.
+            if type(steps.get("keyframes")).__name__ == "MiniMaxH3ResizeStep":
+                steps["keyframes"] = timed_resize(type(steps["keyframes"]))()
+                resizes.append(steps["keyframes"])
+        for block in list(steps.values()):
+            if type(block).__name__ == "MiniMaxH3PrepareLayoutStep":
+                block.build_packed_sequence = timed_layout(type(block).build_packed_sequence)
+                layouts.append(block)
+            visit(block)
+
+    visit(blocks)
+    found = (len(selectors), len(resizes), len(layouts))
+    if found != (KEYFRAME_SELECTORS, 1, KEYFRAME_LAYOUTS):
+        raise RuntimeError(
+            f"The pipeline has {found[0]} workflow switches, {found[1]} keyframe resize steps and {found[2]} "
+            f"keyframe layouts, where this child expects {KEYFRAME_SELECTORS}, 1 and {KEYFRAME_LAYOUTS}."
+        )
+
+
+def take_timed_keyframes(selector) -> None:
+    """Make one workflow switch pick the keyframe branch on a timed keyframe as well."""
+    original = selector.select_block
+    branch = "keyframes" if "keyframes" in selector.sub_blocks else "fl2va"
+
+    def select_block(**kwargs):
+        chosen = original(**kwargs)
+        if chosen is None and kwargs.get("timed_keyframes"):
+            return branch
+        return chosen
+
+    selector.select_block = select_block
+    selector.block_trigger_inputs = [*selector.block_trigger_inputs, "timed_keyframes"]
+
+
+def timed_resize(resize):
+    """diffusers' resize step, then each timed keyframe placed among the first and last frames by
+    its frame. The child fits a timed keyframe to the canvas before it gets here."""
+    from diffusers.modular_pipelines import InputParam
+
+    class TimedResize(resize):
+        @property
+        def inputs(self):
+            return [
+                *super().inputs,
+                InputParam("timed_keyframes", description="(image, frame) pairs, fitted to the canvas."),
+            ]
+
+        def __call__(self, components, state):
+            components, state = super().__call__(components, state)
+            # The anchors and keyframes are this step's outputs, which a block state does not read
+            # back, so they are merged on the pipeline state.
+            timed = [(f"frame:{frame}", image) for image, frame in state.get("timed_keyframes") or ()]
+            if timed:
+                entries = sorted(
+                    [*zip(state.get("keyframe_anchors"), state.get("keyframes"), strict=True), *timed],
+                    key=lambda entry: anchor_order(entry[0]),
+                )
+                state.set("keyframe_anchors", tuple(anchor for anchor, _ in entries))
+                state.set("keyframes", [image for _, image in entries])
+            return components, state
+
+    return TimedResize
+
+
+def anchor_order(anchor: str) -> float:
+    if anchor == "first":
+        return float("-inf")
+    if anchor == "last":
+        return float("inf")
+    return float(anchor.split(":", 1)[1])
+
+
+def timed_layout(build):
+    """diffusers' layout, with each "frame:<i>" block moved from the first frame's rotary time to
+    pixel frame i's: the text length plus i times 5/3, the clock every generated latent frame sits
+    on. This is the rule of Phosphene's packing.py (2923645a, lines 431-445) and of the Mac engine
+    (minimax-h3-mlx 63893b3f, packing.py). The ends keep diffusers' own anchors, so a first and
+    last frame clip packs bit for bit as before."""
+    from diffusers.modular_pipelines.minimax_h3.before_denoise import _ROPE_FRAME_RESCALE
+
+    def build_packed_sequence(
+        text_token_tags,
+        num_latent_frames,
+        latent_height,
+        latent_width,
+        num_audio_latents,
+        patch_size,
+        audio_channels,
+        audio_tag,
+        video_tag,
+        keyframe_anchors=(),
+    ):
+        plain = tuple("first" if anchor.startswith("frame:") else anchor for anchor in keyframe_anchors)
+        packed = build(
+            text_token_tags,
+            num_latent_frames,
+            latent_height,
+            latent_width,
+            num_audio_latents,
+            patch_size,
+            audio_channels,
+            audio_tag,
+            video_tag,
+            plain,
+        )
+        rows = (latent_height // patch_size[1]) * (latent_width // patch_size[2])
+        start = text_token_tags.shape[0]
+        for index, anchor in enumerate(keyframe_anchors):
+            if anchor.startswith("frame:"):
+                frame = int(anchor.split(":", 1)[1])
+                packed[0][start + index * rows : start + (index + 1) * rows, 0] = start + frame * _ROPE_FRAME_RESCALE
+        return packed
+
+    return build_packed_sequence
+
+
+ALIGNMENT_PREFIXES = ("for the target video", "how the reference pictures")
+
+
+def aligned_prompt(prompt: str, anchors: list[str], frames: int) -> str:
+    """The prompt opened by MiniMax's sentence that says when each keyframe falls, when a keyframe
+    sits inside the clip. MiniMax's prompt guide writes the sentence for a first and last frame
+    (MiniMax-H3 199b7d0e, skills/h3-prompt-writing/references/base-en.txt:23-31), and the Mac
+    engine extends it to a keyframe on any frame (minimax-h3-mlx 63893b3f, generate_staged.py,
+    `alignment_line`); this is the Mac's sentence. A clip on its ends alone keeps its prompt, so
+    it runs as it did before. The guide's dash is the model's own text and stays as it is."""
+    if all(anchor in ("first", "last") for anchor in anchors):
+        return prompt
+    if prompt.lstrip().lower().startswith(ALIGNMENT_PREFIXES):
+        return prompt
+    shots = [int(number) for number in re.findall(r"\[Shot (\d+)\]", prompt)]
+    final_shot = max(shots) if shots else 1
+    parts = [
+        f"Picture {index} (from Shot {1 if anchor == 'first' else final_shot}) aligns with the "
+        f"{anchor_seconds(anchor, frames):.2f}-second mark of the target video"
+        for index, anchor in enumerate(anchors, 1)
+    ]
+    line = "How the reference pictures align with the target video — " + "; ".join(parts) + "."
+    return f"{line}\n\n{prompt.lstrip()}"
+
+
+def anchor_seconds(anchor: str, frames: int) -> float:
+    if anchor == "first":
+        return 0.0
+    if anchor == "last":
+        return frames / 24
+    return int(anchor.split(":", 1)[1]) / 24
 
 
 def land_flash_transformer(pipe, name: str, path: str) -> None:
@@ -627,6 +801,17 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         if job.get("last"):
             last = picture(job["last"])
             arguments["last_image"] = last if job.get("first") else fitted(last, width, height)
+        # A keyframe inside the clip is fitted here, as the still that sets the canvas is.
+        timed = [
+            (fitted(picture(entry["png"]), width, height), int(entry["frame"])) for entry in job.get("keyframes", ())
+        ]
+        if timed:
+            arguments["timed_keyframes"] = timed
+            anchors = ["first"] * bool(job.get("first")) + [
+                f"frame:{frame}" for _, frame in sorted(timed, key=lambda e: e[1])
+            ]
+            anchors += ["last"] * bool(job.get("last"))
+            arguments["prompt"] = aligned_prompt(job["prompt"], anchors, frames)
     result = pipe(**arguments)
     video = result["videos"][0]
     rate = int(result["sampling_rate"])

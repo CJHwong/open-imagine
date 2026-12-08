@@ -1,7 +1,7 @@
 """MiniMax H3 on the CUDA engine: diffusers' modular blocks, NVFP4 weights.
 
 The form is the released checkpoint's, not the MLX backend's. diffusers takes a still only as
-the first or the last frame, so the mid-clip keyframes of the MLX backend have no place here.
+the first or the last frame; the child places one on any frame, by the rule of the MLX engine.
 diffusers also refuses a clip under 5 s, a property of its pipeline and not of the weights: the
 MLX backend renders 3 s on the same checkpoint, and the child lowers that floor to match. Pictures of what to show and an audio track go
 through the `ref2va` workflow, which takes no keyframe and refuses a track alone.
@@ -37,7 +37,8 @@ FLASH_STEPS = 6
 MIN_FRAMES = 73
 DEFAULT_FRAMES = 124
 MAX_FRAMES = 345
-MAX_STILLS = 2
+# Keyframes on any frame, three at most, the MLX backend's measured count.
+MAX_STILLS = 3
 # `ref2va` takes up to nine pictures. It also takes three clips, which the studio does not offer:
 # on 2026-11-24 one clip took 22 times a text run at 512 x 288 and copied the clip's own scene
 # over the picture beside it, and three clips ran the Spark out of memory even at 288p.
@@ -93,7 +94,7 @@ GENERATE = VideoMode(
     "generate",
     "Generate",
     references=(
-        ReferenceKind(KEYFRAME, 0, MAX_STILLS, positions=(0, -1), strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0)),
+        ReferenceKind(KEYFRAME, 0, MAX_STILLS, strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0)),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
         ReferenceKind(AUDIO, 0, 1, requires=(PICTURE,), role=REFERENCE),
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),

@@ -115,21 +115,86 @@ class Steps(dict):
 
 
 class Sequence:
-    def __init__(self, *names):
-        self.sub_blocks = Steps((name, object()) for name in names)
+    def __init__(self, *names, **blocks):
+        self.sub_blocks = Steps((name, blocks.get(name, object())) for name in names)
+
+
+class MiniMaxH3ResizeStep:
+    """diffusers' `fl2va` resize step: it resolves the keyframes and their anchors from `image`
+    and `last_image`."""
+
+    @property
+    def inputs(self):
+        return [("input", "image"), ("input", "last_image")]
+
+    def __call__(self, components, state):
+        pairs = [("first", state.get("image")), ("last", state.get("last_image"))]
+        state.set("keyframe_anchors", tuple(anchor for anchor, image in pairs if image is not None))
+        state.set("keyframes", [image for _, image in pairs if image is not None])
+        return components, state
+
+
+class MiniMaxH3PrepareLayoutStep:
+    """diffusers' `t2va` and `fl2va` layout step: one rotary time per row, keyframe blocks after
+    the text, each at the text length."""
+
+    @staticmethod
+    def build_packed_sequence(tags, frames, height, width, audio, patch, channels, audio_tag, video_tag, anchors=()):
+        rows = (height // patch[1]) * (width // patch[2])
+        times = np.zeros((len(tags) + len(anchors) * rows, 3))
+        for index, anchor in enumerate(anchors):
+            if anchor not in ("first", "last"):
+                raise ValueError(f"A keyframe anchor must be 'first' or 'last', got {anchor!r}.")
+            times[len(tags) + index * rows : len(tags) + (index + 1) * rows, 0] = len(tags) + (
+                999 if anchor == "last" else 0
+            )
+        return times, "tags", "video", "audio", "text", len(anchors) * rows, 0
+
+
+class Switch:
+    """diffusers' `ConditionalPipelineBlocks`: a branch per workflow, picked from the inputs."""
+
+    def __init__(self, keyframe_branch, **branches):
+        self.block_trigger_inputs = ["references", "image", "last_image"]
+        self.sub_blocks = Steps(branches)
+        self.keyframe_branch = keyframe_branch
+
+    def select_block(self, **inputs):
+        if inputs.get("references") is not None:
+            return "ref2va"
+        if inputs.get("image") is not None or inputs.get("last_image") is not None:
+            return self.keyframe_branch
+        return None
 
 
 def workflow_blocks():
-    """`MiniMaxH3Blocks`' shape: three denoise sequences under one conditional step, beside steps
-    that hold none."""
-    denoise = SimpleNamespace(
+    """`MiniMaxH3Blocks`' shape: four workflow switches, the last of which holds the three denoise
+    sequences, beside steps that hold none."""
+    denoise = Switch(
+        "fl2va",
+        t2va=Sequence(
+            "prepare_layout",
+            "prepare_latents",
+            "set_timesteps",
+            "denoise",
+            "after_denoise",
+            prepare_layout=MiniMaxH3PrepareLayoutStep(),
+        ),
+        fl2va=Sequence(
+            "prepare_layout", "set_timesteps", "denoise", "after_denoise", prepare_layout=MiniMaxH3PrepareLayoutStep()
+        ),
+        ref2va=Sequence("prepare_layout", "prepare_latents_ref2va", "set_timesteps", "denoise", "after_denoise"),
+    )
+    return SimpleNamespace(
         sub_blocks=Steps(
-            t2va=Sequence("prepare_layout", "prepare_latents", "set_timesteps", "denoise", "after_denoise"),
-            fl2va=Sequence("prepare_layout", "set_timesteps", "denoise", "after_denoise"),
-            ref2va=Sequence("prepare_layout", "prepare_latents_ref2va", "set_timesteps", "denoise", "after_denoise"),
+            before_encode=Switch("keyframes", ref2va=object(), keyframes=MiniMaxH3ResizeStep()),
+            text_encoder=Sequence("encode"),
+            text_switch=Switch("fl2va", ref2va=object(), fl2va=object(), t2va=object()),
+            vae_encoder=Switch("keyframes", ref2va=object(), keyframes=object()),
+            denoise=denoise,
+            decode=object(),
         )
     )
-    return SimpleNamespace(sub_blocks=Steps(text_encoder=Sequence("encode"), denoise=denoise, decode=object()))
 
 
 class NoGrad:
@@ -210,10 +275,12 @@ def world(monkeypatch, tmp_path):
         Path(output_path).write_bytes(b"mp4")
 
     exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
+    layout = fake_module("diffusers.modular_pipelines.minimax_h3.before_denoise", _ROPE_FRAME_RESCALE=5.0 / 3.0)
     for name, module in (
         ("diffusers", diffusers),
         ("diffusers.modular_pipelines", modular),
         ("diffusers.modular_pipelines.minimax_h3", references),
+        ("diffusers.modular_pipelines.minimax_h3.before_denoise", layout),
         ("diffusers.utils", types.ModuleType("diffusers.utils")),
         ("diffusers.utils.export_utils", exporter),
     ):
@@ -1177,3 +1244,117 @@ def test_only_a_decode_error_rejects_a_track(world, monkeypatch, failure, reject
     )
     with pytest.raises(child.Rejected if rejected else type(failure)):
         child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100)
+
+
+class State(dict):
+    """diffusers' `PipelineState`: values read and written by name."""
+
+    def set(self, key, value):
+        self[key] = value
+
+
+def keyframe_steps(world):
+    child.load("m", "/local")
+    tree = world.blocks.sub_blocks
+    return (
+        tree,
+        tree["before_encode"].sub_blocks["keyframes"],
+        tree["denoise"].sub_blocks["fl2va"].sub_blocks["prepare_layout"],
+    )
+
+
+def test_every_switch_picks_the_keyframe_branch_for_a_timed_keyframe_alone(world):
+    tree, _, _ = keyframe_steps(world)
+    switches = [tree[name] for name in ("before_encode", "text_switch", "vae_encoder", "denoise")]
+
+    assert [switch.select_block(timed_keyframes=[("image", 36)]) for switch in switches] == [
+        "keyframes",
+        "fl2va",
+        "keyframes",
+        "fl2va",
+    ]
+    assert all(switch.select_block() is None for switch in switches)
+    assert all(switch.select_block(references=[1], timed_keyframes=[("image", 36)]) == "ref2va" for switch in switches)
+    assert all("timed_keyframes" in switch.block_trigger_inputs for switch in switches)
+
+
+def test_only_the_resize_step_is_replaced_and_the_keyframe_encoder_is_kept(world):
+    """The VAE encoder's switch names its keyframe branch "keyframes" as well."""
+    encoder = workflow_blocks().sub_blocks["vae_encoder"].sub_blocks["keyframes"]
+    tree, resize, _ = keyframe_steps(world)
+
+    assert isinstance(resize, MiniMaxH3ResizeStep) and type(resize) is not MiniMaxH3ResizeStep
+    assert type(tree["vae_encoder"].sub_blocks["keyframes"]) is type(encoder)
+    assert ("input", "timed_keyframes") in resize.inputs
+
+
+def test_a_pipeline_with_another_count_of_switches_is_refused(world):
+    blocks = workflow_blocks()
+    del blocks.sub_blocks["text_switch"]
+    with pytest.raises(RuntimeError, match="3 workflow switches, 1 keyframe resize steps and 2 keyframe layouts"):
+        child.insert_keyframe_steps(blocks)
+
+
+def test_timed_keyframes_join_the_ends_in_the_order_of_their_frames(world):
+    _, resize, _ = keyframe_steps(world)
+    state = State(image="a", last_image="d", timed_keyframes=[("c", 90), ("b", 30)])
+
+    resize(None, state)
+
+    assert state["keyframe_anchors"] == ("first", "frame:30", "frame:90", "last")
+    assert state["keyframes"] == ["a", "b", "c", "d"]
+
+
+def test_a_clip_without_a_timed_keyframe_keeps_the_resize_steps_own_result(world):
+    _, resize, _ = keyframe_steps(world)
+    state = State(image="a", last_image="d", timed_keyframes=None)
+
+    resize(None, state)
+
+    assert (state["keyframe_anchors"], state["keyframes"]) == (("first", "last"), ["a", "d"])
+
+
+def test_a_timed_keyframe_sits_on_its_frames_rotary_time_and_the_ends_stay_diffusers_own(world):
+    """Frame i sits at the text length plus i times 5/3, the clock each generated frame is on."""
+    _, _, layout = keyframe_steps(world)
+    tags, geometry = np.ones(10), (22, 4, 4, 122, (1, 2, 2), 2, 2, 0)
+
+    timed = layout.build_packed_sequence(tags, *geometry, ("first", "frame:36", "last"))
+    ends = MiniMaxH3PrepareLayoutStep.build_packed_sequence(tags, *geometry, ("first", "first", "last"))
+
+    assert list(timed[0][10::4, 0]) == [10, 10 + 36 * 5 / 3, 10 + 999]
+    assert np.array_equal(np.delete(timed[0], range(14, 18), 0), np.delete(ends[0], range(14, 18), 0))
+    assert timed[5] == 12
+    plain = MiniMaxH3PrepareLayoutStep.build_packed_sequence(tags, *geometry, ("first", "last"))
+    assert np.array_equal(layout.build_packed_sequence(tags, *geometry, ("first", "last"))[0], plain[0])
+
+
+def test_the_alignment_sentence_opens_a_prompt_only_when_a_keyframe_sits_inside_the_clip():
+    assert child.aligned_prompt("A kite.", ["first", "last"], 73) == "A kite."
+    assert child.aligned_prompt("A kite.", ["last"], 73) == "A kite."
+    assert child.aligned_prompt(" A kite.", ["first", "frame:36", "last"], 73) == (
+        "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the "
+        "0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 1.50-second mark of the "
+        "target video; Picture 3 (from Shot 1) aligns with the 3.04-second mark of the target video.\n\nA kite."
+    )
+
+
+def test_the_alignment_sentence_names_the_final_shot_and_is_not_written_twice():
+    shots = child.aligned_prompt("[Shot 1] a kite. [Shot 2] a lake.", ["frame:12"], 73)
+    assert shots.startswith("How the reference pictures align with the target video — Picture 1 (from Shot 2)")
+    written = "How the reference pictures align with the target video — mine.\n\nA kite."
+    assert child.aligned_prompt(written, ["frame:12"], 73) == written
+
+
+def test_a_keyframe_inside_the_clip_is_fitted_and_timed_and_the_prompt_says_when(world):
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(pipe, {**job, "first": png(size=(40, 30)), "keyframes": [{"png": png(size=(20, 20)), "frame": 36}]})
+
+    arguments = pipe.calls[-1]
+    [(image, frame)] = arguments["timed_keyframes"]
+    assert (image.size, frame) == ((32, 18), 36)
+    assert "1.50-second mark" in arguments["prompt"] and arguments["prompt"].endswith("\n\np")
+    child.run(pipe, {**job, "first": png(size=(40, 30))})
+    assert "timed_keyframes" not in pipe.calls[-1] and pipe.calls[-1]["prompt"] == "p"

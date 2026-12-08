@@ -45,11 +45,13 @@ def clip_payload(
     follows it. It rides on any workflow, so it changes nothing else about the run.
 
     Pictures run the reference workflow, with a reference track when there is one. The pipeline
-    refuses a reference track on its own, and takes no keyframe beside the pictures. A reference
-    track steers the sound the model generates; the clip is not timed to it. A reference track
-    sent with keyframes and no pictures is the older form of the same run: each keyframe stands
-    for a picture, wherever it was placed. Otherwise a still is a keyframe, which the pipeline
-    takes only as the first or the last frame.
+    refuses a reference track on its own. A reference track steers the sound the model generates;
+    the clip is not timed to it. Otherwise a still is a keyframe on its frame: the first and the
+    last frame go to the pipeline as its own two, and a keyframe inside the clip goes to the child,
+    which places it on that frame.
+
+    A keyframe stays a keyframe. A reference track beside keyframes is refused: no released
+    conditioning path takes both, and a keyframe sent as a picture would lose its frame.
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
@@ -73,11 +75,15 @@ def clip_payload(
         track = None
     if job.pictures and job.references:
         raise InvalidJob(f"{name} on CUDA takes pictures or keyframes, not both.")
-    pictures = job.pictures or (job.references if track is not None else ())
-    if track is not None and not pictures:
+    if track is not None and job.references:
+        raise InvalidJob(
+            f"{name} on CUDA does not take keyframes with an audio reference. Remove the keyframes, "
+            "or send the track as a drive soundtrack."
+        )
+    if track is not None and not job.pictures:
         raise InvalidJob(f"{name} on CUDA needs a picture with an audio track. Add a picture of who or what to show.")
-    if pictures:
-        payload["pictures"] = [_png(picture) for picture in pictures]
+    if job.pictures:
+        payload["pictures"] = [_png(picture) for picture in job.pictures]
         if track is not None:
             payload["audio"] = base64.b64encode(track.data).decode("ascii")
         return payload
@@ -86,16 +92,18 @@ def clip_payload(
     if len(set(frames)) < len(frames):
         raise InvalidJob(f"{name} on CUDA takes one still per frame. Remove the second still on the same frame.")
     for reference in job.references:
-        if reference.frame_index not in (0, last):
+        if not 0 <= reference.frame_index <= last:
             raise InvalidJob(
-                f"{name} on CUDA places a still only on the first or the last frame. "
-                f"Move the still at frame {reference.frame_index} to frame 0 or {last}."
+                f"{name} on CUDA places a still on frame 0 to {last}. Move the still at frame {reference.frame_index}."
             )
     by_frame = {reference.frame_index: reference for reference in job.references}
     if 0 in by_frame:
         payload["first"] = _png(by_frame[0])
     if last in by_frame and last != 0:
         payload["last"] = _png(by_frame[last])
+    inside = sorted(frame for frame in by_frame if 0 < frame < last)
+    if inside:
+        payload["keyframes"] = [{"png": _png(by_frame[frame]), "frame": frame} for frame in inside]
     return payload
 
 

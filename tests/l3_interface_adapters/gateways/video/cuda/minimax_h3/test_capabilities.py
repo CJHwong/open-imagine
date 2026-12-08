@@ -27,9 +27,11 @@ def test_every_length_is_on_the_17n_plus_5_grid_between_3_and_15_seconds():
     assert CAPABILITIES.default_frames == 124
 
 
-def test_the_form_takes_two_stills_a_track_and_fast_mode():
+def test_the_form_takes_three_keyframes_on_any_frame_a_track_and_fast_mode():
     capabilities = minimax_h3_cuda_capabilities()
-    assert capabilities.mode("generate").accepts_audio and capabilities.max_references == 2
+    assert capabilities.mode("generate").accepts_audio and capabilities.max_references == 3
+    keyframe = capabilities.mode("generate").kind("keyframe")
+    assert keyframe is not None and keyframe.positions is None
     assert capabilities.fast_mode and capabilities.can_skip_audio and capabilities.precision == "nvfp4"
 
 
@@ -62,7 +64,7 @@ def test_the_fast_estimate_counts_the_measured_nineteen_forwards():
 def test_the_form_takes_nine_pictures_and_the_track_as_a_reference_beside_no_keyframe():
     mode = minimax_h3_cuda_capabilities().mode("generate")
     assert (mode.max_pictures, mode.reference_audio, mode.pictures_with_keyframes) == (9, True, False)
-    assert mode.keyframes_at_ends
+    assert not mode.keyframes_at_ends
 
 
 @pytest.mark.parametrize("capabilities", [minimax_h3_cuda_capabilities(), flash_capabilities()])
@@ -75,7 +77,7 @@ def test_a_track_is_a_reference_unless_it_is_sent_as_a_drive_that_may_start_part
     assert not mode.derived_references and not mode.lists_media
     assert mode.kind(AUDIO, DRIVE).start_offset and not mode.kind(AUDIO, REFERENCE).start_offset
     assert mode.kind(AUDIO, DRIVE).requires == ()
-    assert (mode.max_references, mode.max_pictures, mode.accepts_audio, mode.reference_audio) == (2, 9, True, True)
+    assert (mode.max_references, mode.max_pictures, mode.accepts_audio, mode.reference_audio) == (3, 9, True, True)
 
 
 def test_the_estimate_reads_both_measured_picture_runs():
