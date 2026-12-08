@@ -367,7 +367,7 @@ here, so each estimate covers its higher row.
 | edit 512, 6 references | 22.79, 22.85 | 24.84 | 19.8, 19.8 | 24.5 (was 47.4) |
 | edit 768, 1 reference | 27.40, 27.11, 27.49 | 20.3 | 22.4 to 23.6 | 29.1 (was 51.72) |
 | edit 1024, 1 reference | 43.18, 42.32 | 10.2 | 40.6, 39.6 | 44.8 (was 52.02) |
-| edit 768, 3 references | 47.31 | 0.36 | 33.7 | 55.56 (bf16 line), unchanged |
+| edit 768, 3 references | 47.31 | 0.36 | 33.7 | 31.2 from 2026-12-08, see below |
 | bf16 generate 512 | 29.77, 30.95 | 20.5 | 10.2, 10.3 | 32.5 (was 31.2) |
 | bf16 generate 768 | 38.13, 38.26 | 12.1 | 15.3, 15.3 | 41.7 |
 | bf16 generate 960 x 640 | 40.04, 40.13 | 10.2 | 17.4, 17.4 | 41.7 |
@@ -381,6 +381,24 @@ The 8-bit edit estimates fell by 14 to 23 GiB: the edit drops its text encoder b
 the bf16 edit does. The 1024 generate left 6.6 GiB, under the 7 GiB of a clean row, and an earlier
 run read 45.50, so it keeps the bf16 step. The 768 edit with three references filled the machine, so the grid stopped there, and it
 and every larger edit keep the bf16 line. The times stay within 7% of the rows above.
+
+Remeasured on 2026-12-08, main 71b3bbab, the same way. Each edit ran cold after a release, with
+43 to 48 GiB free at the submit:
+
+| Request | Drop (GiB) | Lowest headroom (GiB) | Time (s) | Estimate (GiB) |
+| --- | --- | --- | --- | --- |
+| edit 768, 2 references | 27.76, 28.41 | 14.76 | 23.0, 23.9 | 31.2 (was 53.64, bf16 line) |
+| edit 768, 3 references | 29.62, 28.77 | 15.23 | 29.1, 28.8 | 31.2 (was 55.56, bf16 line) |
+| edit 1024, 1 reference | 36.03 | 7.02 | 40.2 | 44.8, unchanged |
+| generate 1024 | 41.16, 42.99 | 5.41 | 29.6, 27.8 | 52.0 (bf16), unchanged |
+
+The 768 edit with up to three references now has a tier from its two clean rows. The 47.31 of
+2026-12-06 does not match the studio's own memory. Its MLX high-water mark was 14.18 GB, against 15.04 and
+15.30 here, and its process footprint peaked at 20.13 GiB. During that 34 s run the machine's
+compressed memory rose by 31.5 GiB and swap by 13.2 GB, so another process took the rest. The
+inputs match except the references: 1024 square then, as in its sibling cases, and 512 now. The
+engine resizes each to the output first. Generate 1024 again left under the 7 GiB of a clean row, so it keeps the bf16
+step. A 768 edit with more than three references keeps the line.
 
 #### Krea 2 Turbo (`krea_2`)
 
@@ -1042,6 +1060,34 @@ With the check on, admission releases the loaded model in those cases and loads 
 
 The reload costs 1 to 2 s, because the weights stay in the file cache. A warm 8-bit 512 generate
 after the 768 fit without a release (37.5 free against 34.3).
+
+#### The 8-bit budget, 2026-12-08
+
+The check-on window on main 6171fb9a showed the cost of the 27.94 GiB budget at 8-bit. A run that
+could not fit even cold passed `check()`, released the model, and was then refused on the
+measured headroom:
+
+| Request after a warm 8-bit run | Free at submit (GiB) | Free after the release (GiB) | Result |
+| --- | --- | --- | --- |
+| edit 1024, 1 reference (needs 52.8) | 34.33 | 42.55 | released in 3.3 s, then refused |
+| generate 1024 (needs 60.0) | 35.50 | 42.64 | released in 3.2 s, then refused |
+
+The repeat of each was refused at once, because the model was no longer loaded. The next 512
+generate reloaded cold in 7.4 to 8.8 s against 5.8 s warm. The warm model held 7.11 to 8.35 GiB:
+8.35 and 8.31 after an edit with six references.
+
+The 8-bit build is now budgeted at 8.5 GiB, the 8.35 plus 0.15, and every other build keeps the
+27.94. The same requests on that change alone, before the 768 edit had an 8-bit tier, with the check on:
+
+| Request after a warm 8-bit run | Free at submit (GiB) | Result | Qwen loaded after |
+| --- | --- | --- | --- |
+| edit 1024, 1 reference | 38.58 | refused by `check()` at once | yes |
+| generate 1024 | 38.59 | refused by `check()` at once | yes |
+| edit 768, 3 references | 38.53 | refused by `check()` at once | yes |
+
+MLX held 9.00 GB active through the three refusals, and the next 512 generate ran on the same
+weights. A budget below what a release returns refuses at once a run that a release could just
+have fit; at 8.5 against a largest measured return of 8.22, that margin is small.
 
 ### Mandarin
 
