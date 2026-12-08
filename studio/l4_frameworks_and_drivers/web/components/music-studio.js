@@ -968,12 +968,13 @@ class MusicStudio extends HTMLElement {
         if (this.reference === reference) this.reference = {...reference, sourceId: id};
         return;
       }
-      await this.store(() => putMusicSource({id, blob: reference.blob, name: reference.name}));
+      const draft = this.reference === reference
+        ? {...this.savedDraft(), reference: {sourceId: id, name: reference.name}} : this.savedDraft();
+      await this.store(() => saveMusicDraft(draft, {id, blob: reference.blob, name: reference.name}));
       if (this.reference === reference) {
         this.reference = {...reference, sourceId: id};
         this.updateReference();
       }
-      await this.store(() => saveMusicDraft(this.savedDraft()));
     } catch (_) {
       // The run still works without a stored copy; that song then offers only its own audio.
     }
@@ -2004,11 +2005,11 @@ class MusicStudio extends HTMLElement {
       if (!(media.audio instanceof Blob)) { skipped += 1; continue; }
       const song = {...item.record, id: item.id, blob: media.audio};
       if (media.cover instanceof Blob) song.coverBlob = media.cover;
-      if (song.sourceId && media.source instanceof Blob) {
-        await putMusicSource({id: song.sourceId, blob: media.source,
-          name: song.settings?.reference_name || 'reference'}).catch(() => {});
-      }
-      const saved = await saveMusicSong(song).catch(() => null);
+      const source = song.sourceId && media.source instanceof Blob
+        ? {id: song.sourceId, blob: media.source, name: song.settings?.reference_name || 'reference'} : null;
+      // A source that cannot be stored still lets the song in, as it did when they were
+      // two writes; the song then offers only its own audio.
+      const saved = await saveMusicSong(song, source).catch(() => source ? saveMusicSong(song).catch(() => null) : null);
       if (saved) imported += 1; else skipped += 1;
     }
     await this.restoreSongs();

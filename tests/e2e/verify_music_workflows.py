@@ -390,6 +390,75 @@ def verify_source_across_tabs(browser, base, audio):
         context.close()
 
 
+# Starts a sweep the moment a write that holds a recording commits, ahead of whatever the
+# writer does next. A sweep from another tab can land there, so a recording written apart
+# from the record that claims it is removed.
+SWEEP_AFTER_SOURCE_WRITE = """(() => {
+  const open = IDBDatabase.prototype.transaction;
+  IDBDatabase.prototype.transaction = function (stores, mode, ...rest) {
+    const tx = open.call(this, stores, mode, ...rest);
+    const names = [].concat(stores);
+    if (mode === 'readwrite' && names.includes('sources') && !names.includes('links') && window.sweepNext) {
+      window.sweepNext = false;
+      tx.addEventListener('complete', () => { window.sweeps = (window.sweeps || 0) + 1; window.musicStore.sweepMusicSources(); });
+    }
+    return tx;
+  };
+})()"""
+
+
+def verify_source_survives_sweep(browser, base, audio):
+    """A recording and the draft or song that claims it land together, so no sweep splits them."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script(SWEEP_AFTER_SOURCE_WRITE)
+    page = context.new_page()
+    try:
+        page.goto(base + "/?workspace=music")
+        page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
+        page.evaluate(
+            "async () => { window.musicStore = await import('/page/lib/music-store.js'); window.sweepNext = true; }"
+        )
+        page.locator("#music-reference").set_input_files(
+            {"name": "hum.wav", "mimeType": "audio/wav", "buffer": audio.getvalue()}
+        )
+        page.wait_for_function("document.querySelector('music-studio').reference?.sourceId")
+        kept = page.evaluate("""async () => {
+          const id = document.querySelector('music-studio').reference.sourceId;
+          const draft = await window.musicStore.musicDraft();
+          return {sweeps: window.sweeps, claimed: draft?.reference?.sourceId === id,
+            stored: Boolean(await window.musicStore.musicSource(id))};
+        }""")
+        assert kept == {"sweeps": 1, "claimed": True, "stored": True}, kept
+        page.reload()
+        page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
+        expect(page.locator("#music-reference-name")).to_have_text("hum.wav")
+        # A restored bundle brings each song with its recording, under the same rule. The
+        # bundle's song is a copy of a real one, so it carries every field a song has.
+        page.locator("#music-style").fill("Warm piano pop")
+        page.locator("#music-generate").click()
+        expect(page.locator(".music-song")).to_have_count(1)
+        imported = page.evaluate(
+            """async (bytes) => {
+          window.musicStore = await import('/page/lib/music-store.js');
+          const studio = document.querySelector('music-studio');
+          const [made] = await window.musicStore.musicSongs();
+          const {blob, ...record} = made;
+          const source = new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0)), 'bundle'], {type: 'audio/wav'});
+          const sourceId = await window.musicStore.sourceIdFor(source);
+          window.sweeps = 0;
+          window.sweepNext = true;
+          const result = await studio.restoreBundle([{id: 'bundle-song', record: {...record, sourceId,
+            settings: {...record.settings, reference_name: 'bundle.wav'}},
+            media: [{role: 'audio', blob}, {role: 'source', blob: source}]}]);
+          return {result, sweeps: window.sweeps, stored: Boolean(await window.musicStore.musicSource(sourceId))};
+        }""",
+            base64.b64encode(audio.getvalue()).decode(),
+        )
+        assert imported == {"result": {"imported": 1, "skipped": 0}, "sweeps": 1, "stored": True}, imported
+    finally:
+        context.close()
+
+
 def verify_reset(browser, base):
     """Reset clears the words, the reference and the workflow, and a refresh agrees."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
@@ -811,6 +880,7 @@ def main():
         verify_failure_restores_inputs(browser, base, audio)
         verify_reload_cancel_restores(browser, base, audio)
         verify_source_across_tabs(browser, base, audio)
+        verify_source_survives_sweep(browser, base, audio)
         verify_reset(browser, base)
         browser.close()
     print(
