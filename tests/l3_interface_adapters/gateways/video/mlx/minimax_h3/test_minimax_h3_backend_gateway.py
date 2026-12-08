@@ -990,11 +990,15 @@ def test_a_video_to_audio_run_covers_the_source_and_keeps_its_rate(ready):
     assert (result.num_frames, result.frame_rate) == (124, 30)
 
 
-@pytest.mark.parametrize(("new_frames", "frames"), [(73, 145), (0, 124)])
-def test_the_longest_measured_source_clip_of_each_mode_is_admitted(ready, new_frames, frames):
+@pytest.mark.parametrize(
+    ("new_frames", "frames", "fps"), [(73, 145, 24), (0, 124, 24), (73, 290, 48), (0, 248, 48), (73, 181, 30)]
+)
+def test_the_longest_measured_source_clip_of_each_mode_is_admitted(ready, new_frames, frames, fps):
+    """A clip of exactly the limit passes at any rate. The limit is a frame count over a rate, and
+    so is a clip's length, so the two agree to the last bit and no rounding moves the edge."""
     sent, ready.run_process = returning(clip_bytes(frames=frames + new_frames))
 
-    MinimaxH3BackendGateway(ready).run(source_job(new_frames, frames=frames))
+    MinimaxH3BackendGateway(ready).run(source_job(new_frames, frames=frames, fps=fps))
 
     assert len(sent) == 1
 
@@ -1056,6 +1060,7 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
         (lambda: source_job(width=4000, height=300), "short side is at least 256 pixels"),
         (lambda: source_job(frames=0), "could not read"),
         (lambda: source_job(frames=146), "at most 6.04 s"),
+        (lambda: source_job(frames=291, fps=48), "at most 6.04 s"),
         (lambda: source_job(0, frames=125), "at most 5.17 s"),
         (lambda: replace(source_job(), fast_mode=True), "no Fast mode"),
         (lambda: replace(source_job(), pictures=(VideoPicture("private.png", b"png"),)), "no pictures"),
