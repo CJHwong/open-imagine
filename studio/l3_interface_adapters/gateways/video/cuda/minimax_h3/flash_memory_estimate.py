@@ -12,6 +12,7 @@ clip. Each picture adds 3.5 GiB and a track adds 1.0 for the cold case the peak 
 
 from collections.abc import Mapping
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import reference_track
 
@@ -32,6 +33,7 @@ FLASH_CUDA_LARGE_PEAK_GIB = 58.5
 FLASH_CUDA_PICTURE_GIB = 3.5
 FLASH_CUDA_AUDIO_GIB = 1.0
 FLASH_CUDA_MAX_PICTURES = 9
+FLASH_CUDA_MEASURED_PICTURES = 2
 FLASH_CUDA_MAX_STILLS = 2
 FLASH_CUDA_MAX_DIMENSION = 1280
 
@@ -63,4 +65,9 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     peak += len(pictures) * FLASH_CUDA_PICTURE_GIB
     if reference_track(payload):
         peak += FLASH_CUDA_AUDIO_GIB
-    return round(peak, 1)
+    figure = round(peak, 1)
+    # No run measured more rows than the large clip or more than two pictures, so a figure
+    # past either is a bound the line and the picture term infer.
+    if rows > FLASH_CUDA_LARGE_ROWS or len(pictures) > FLASH_CUDA_MEASURED_PICTURES:
+        return Bounded(figure)
+    return figure

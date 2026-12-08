@@ -15,6 +15,7 @@ above a text run of its size, and a track adds 1.0.
 
 from collections.abc import Mapping
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 
 
@@ -34,6 +35,7 @@ MINIMAX_H3_CUDA_LARGE_PEAK_GIB = 74.0
 MINIMAX_H3_CUDA_PICTURE_GIB = 3.5
 MINIMAX_H3_CUDA_AUDIO_GIB = 1.0
 MINIMAX_H3_CUDA_MAX_PICTURES = 9
+MINIMAX_H3_CUDA_MEASURED_PICTURES = 2
 MINIMAX_H3_CUDA_MAX_STILLS = 2
 MINIMAX_H3_CUDA_MAX_DIMENSION = 1280
 
@@ -83,4 +85,9 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     peak += effective * MINIMAX_H3_CUDA_PICTURE_GIB
     if has_audio:
         peak += MINIMAX_H3_CUDA_AUDIO_GIB
-    return round(peak, 1)
+    figure = round(peak, 1)
+    # No run measured more rows than the large clip or more than two pictures, so a figure
+    # past either is a bound the line and the picture term infer.
+    if rows > MINIMAX_H3_CUDA_LARGE_ROWS or effective > MINIMAX_H3_CUDA_MEASURED_PICTURES:
+        return Bounded(figure)
+    return figure

@@ -1,5 +1,6 @@
 """The H3 Flash CUDA peak moves with the packed rows of the clip."""
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_estimate import estimate_peak_gib
 
 
@@ -94,3 +95,25 @@ def test_a_drive_track_costs_what_its_clip_costs():
 
     assert estimate_peak_gib({**payload, "audio": {"data": "wav", "role": "drive"}}) == estimate_peak_gib(payload)
     assert estimate_peak_gib({**payload, "audio": {"data": "wav", "role": "reference"}}) == 55.0
+
+
+def test_the_measured_rows_stay_measured_figures():
+    for payload in (
+        {"width": 1280, "height": 704, "num_frames": 124},
+        {"width": 512, "height": 288, "num_frames": 345},
+        {"width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}] * 2},
+    ):
+        assert not isinstance(estimate_peak_gib(payload), Bounded)
+
+
+def test_a_clip_past_the_largest_measured_rows_is_a_bound():
+    assert isinstance(estimate_peak_gib({"width": 1280, "height": 704, "num_frames": 141}), Bounded)
+    assert isinstance(
+        estimate_peak_gib({"width": 1280, "height": 704, "num_frames": 124, "references": [{"image": "a"}]}), Bounded
+    )
+
+
+def test_three_to_nine_pictures_are_a_bound():
+    for count in (3, 9):
+        payload = {"width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}] * count}
+        assert isinstance(estimate_peak_gib(payload), Bounded)
