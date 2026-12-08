@@ -1,3 +1,5 @@
+import json
+import os
 import struct
 import subprocess
 import tracemalloc
@@ -216,3 +218,134 @@ def test_memory_mux_gives_the_aac_priming_the_place_of_the_first_samples(monkeyp
     samples = np.frombuffer(written[0], dtype="<i2").reshape(-1, 2)
     assert len(samples) == 4000 - 1024
     assert samples[0, 0] == int(0.5 * 32767) and not samples[1:].any()
+
+
+def clip(frames=30, fps=30, width=64, height=48, channels=2, rate=44100):
+    """A source clip as the stand-in tools read it."""
+    facts = {"frames": frames, "fps": fps, "width": width, "height": height, "channels": channels, "rate": rate}
+    return b"\0\0\0\x18ftypfake" + json.dumps(facts).encode()
+
+
+def test_source_probe_reports_what_the_engine_probe_reports(media_tools):
+    assert media.probe_media(clip()) == {
+        "width": 64,
+        "height": 48,
+        "frames": 30,
+        "fps": 30.0,
+        "duration": 1.0,
+        "has_audio": True,
+    }
+    assert media.probe_media(clip(channels=0))["has_audio"] is False
+
+
+def test_source_probe_refuses_an_unreadable_clip_or_one_without_a_picture(media_tools, monkeypatch):
+    with pytest.raises(RuntimeError, match="could not read the source"):
+        media.probe_media(b"invalid")
+    monkeypatch.setattr(
+        media.subprocess, "run", lambda *_a, **_k: subprocess.CompletedProcess([], 0, b'{"streams": []}')
+    )
+    with pytest.raises(RuntimeError, match="no picture"):
+        media.probe_media(clip())
+
+
+def test_source_decode_puts_every_frame_on_the_canvas_at_24_fps(media_tools, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    frames = media.decode_video(clip(frames=60, fps=30), 32, 16)
+
+    assert frames.shape == (48, 16, 32, 3) and frames.dtype == np.uint8
+    assert media.decode_video(clip(frames=60, fps=30), 32, 16, max_frames=5).shape == (5, 16, 32, 3)
+    assert not list(tmp_path.iterdir())
+
+
+def test_source_decode_grows_its_array_when_the_probe_counts_short(media_tools, monkeypatch):
+    real = media.probe_media
+    monkeypatch.setattr(media, "probe_media", lambda data: dict(real(data), duration=0.0))
+
+    assert media.decode_video(clip(frames=96, fps=24), 8, 8).shape == (96, 8, 8, 3)
+
+
+def test_source_decode_refuses_a_clip_it_cannot_decode(media_tools, monkeypatch):
+    real = media.probe_media
+    monkeypatch.setattr(media, "probe_media", lambda data: real(clip()))
+
+    with pytest.raises(RuntimeError, match="could not decode the source"):
+        media.decode_video(b"invalid", 8, 8)
+
+
+def test_source_sound_is_silence_for_a_clip_without_sound(media_tools):
+    assert media.decode_source_audio(clip(channels=0)).shape == (2, 0)
+    assert media.decode_source_audio(clip()).shape[0] == 2
+
+
+def test_source_mux_copies_the_picture_and_adds_the_new_sound(media_tools, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    data = media.mux_audio(clip(frames=45, fps=30, channels=0), np.zeros((2, 48000), np.float32), 32000)
+    streams = media.inspect_mp4(data)
+
+    assert streams[0]["width"] == 64 and int(streams[0]["nb_read_packets"]) == 45
+    assert streams[1]["channels"] == 2 and int(streams[1]["sample_rate"]) == 32000
+    assert not list(tmp_path.iterdir())
+
+
+def test_source_tools_are_required(monkeypatch):
+    monkeypatch.setattr(media.shutil, "which", lambda _: None)
+
+    for call in (
+        lambda: media.probe_media(clip()),
+        lambda: media.decode_video(clip(), 8, 8),
+        lambda: media.mux_audio(clip(), np.zeros((2, 1)), 32000),
+    ):
+        with pytest.raises(RuntimeError, match="source clips"):
+            call()
+
+
+def test_source_mux_refuses_an_encoder_failure_and_closes_its_pipes(monkeypatch, media_tools):
+    monkeypatch.setattr(media, "probe_media", lambda _data: {"duration": 0.0})
+    tools = dict(media_tools, ffmpeg="/usr/bin/false")
+    monkeypatch.setattr(media.shutil, "which", tools.get)
+    before = len(os.listdir("/dev/fd"))
+
+    with pytest.raises(RuntimeError, match="new sound"):
+        media.mux_audio(clip(), np.zeros((2, 10), np.float32), 32000)
+
+    assert len(os.listdir("/dev/fd")) == before
+
+
+def test_source_mux_closes_its_pipes_when_spawn_fails(monkeypatch, media_tools):
+    def refuse(*_args, **_kwargs):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(media, "probe_media", lambda _data: {"duration": 1.0})
+    monkeypatch.setattr(media.subprocess, "Popen", refuse)
+    before = len(os.listdir("/dev/fd"))
+
+    with pytest.raises(OSError, match="spawn failed"):
+        media.mux_audio(clip(), np.zeros((2, 10), np.float32), 32000)
+
+    assert len(os.listdir("/dev/fd")) == before
+
+
+def test_source_mux_reaps_a_timed_out_encoder(monkeypatch, media_tools):
+    class Slow:
+        returncode = None
+
+        def __init__(self, *_args, **_kwargs):
+            self.killed = False
+            self.calls = 0
+
+        def communicate(self, *_args, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise subprocess.TimeoutExpired("ffmpeg", 180)
+            return b"", b""
+
+        def kill(self):
+            self.killed = True
+
+    monkeypatch.setattr(media, "probe_media", lambda _data: {"duration": 1.0})
+    monkeypatch.setattr(media.subprocess, "Popen", Slow)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        media.mux_audio(clip(), np.zeros((2, 10), np.float32), 32000)

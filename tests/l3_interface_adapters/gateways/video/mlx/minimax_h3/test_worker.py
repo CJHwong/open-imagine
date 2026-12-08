@@ -525,3 +525,137 @@ def test_worker_puts_a_transparent_picture_on_white(fake_engine, tmp_path, monke
     (picture,) = seen
     assert (picture.size, picture.mode) == ((40, 160), "RGB")
     assert (picture.getpixel((0, 0)), picture.getpixel((0, 159))) == ((255, 255, 255), blue)
+
+
+def test_progress_sink_counts_on_across_the_windows_of_a_long_clip():
+    events = []
+    sink = worker.ProgressSink(events.append, 4)
+    sink.write("step 4/4: 2.3s")
+    sink.write("\n### window 2/3 ###")
+    sink.write("step 1/4: 2.3s")
+    sink.write("### window 3/3 ###")
+    sink.write("step 4/4: 2.3s")
+    sink.write("### window 9/3 ###")
+    sink.write("step 2/4: 2.3s")
+    assert events == [
+        {"event": "step", "step": 4, "total": 4},
+        {"event": "step", "step": 5, "total": 12},
+        {"event": "step", "step": 12, "total": 12},
+        {"event": "step", "step": 10, "total": 12},
+    ]
+
+
+def source_clip(frames=30, fps=30, channels=2):
+    facts = {"frames": frames, "fps": fps, "width": 64, "height": 48, "channels": channels, "rate": 44100}
+    return base64.b64encode(b"\0\0\0\x18ftypfake" + json.dumps(facts).encode()).decode()
+
+
+@pytest.mark.parametrize("channels", [2, 0])
+def test_worker_extends_a_source_clip_held_in_memory(fake_engine, tmp_path, monkeypatch, channels):
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--extend-from")
+        parser.add_argument("--extend-frames")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        assert fake_engine.Path(args.extend_from).is_file() and args.extend_frames == "4"
+        with pytest.raises(FileNotFoundError):
+            Path(args.extend_from).read_bytes()
+        seen["probe"] = fake_engine.probe_media(args.extend_from)
+        video = fake_engine.read_video_frames(args.extend_from, 32, 32)
+        seen["sound"] = fake_engine.read_audio(args.extend_from).shape
+        for read in (fake_engine.probe_media, lambda path: fake_engine.read_video_frames(path, 32, 32)):
+            with pytest.raises(RuntimeError, match="only the source clip"):
+                read("/elsewhere/clip.mp4")
+        frames = np.zeros((len(video) + 4, 32, 32, 3), dtype=np.uint8)
+        fake_engine.save_mp4(None, frames, 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+
+    data = worker.render(
+        fake_engine, tmp_path, request(source=source_clip(channels=channels), extend_frames=4), lambda _: None
+    )
+
+    assert data[4:8] == b"ftyp"
+    assert seen["probe"]["frames"] == 30 and seen["probe"]["has_audio"] is bool(channels)
+    assert seen["sound"][0] == 2 and (seen["sound"][1] > 0) is bool(channels)
+    assert not list(tmp_path.iterdir())
+
+
+def test_worker_refuses_an_extension_that_lost_frames(fake_engine, tmp_path):
+    def main():
+        video = fake_engine.read_video_frames(worker.SOURCE, 32, 32)
+        frames = np.zeros((len(video) + 3, 32, 32, 3), dtype=np.uint8)
+        fake_engine.save_mp4(None, frames, 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+
+    with pytest.raises(RuntimeError, match="does not match"):
+        worker.render(fake_engine, tmp_path, request(source=source_clip(), extend_frames=4), lambda _: None)
+
+
+def test_worker_gives_a_source_clip_new_sound_and_keeps_its_picture(fake_engine, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--video-to-audio")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        assert "--extend-from" not in sys.argv
+        assert fake_engine.Path(args.video_to_audio).is_file()
+        seen["frames"] = len(fake_engine.read_video_frames(args.video_to_audio, 32, 32))
+        fake_engine.mux_audio_onto_video(args.video_to_audio, np.zeros((2, 32000)), 32000, Path("/dev/null"))
+        seen["count"] = fake_engine.probe_video_frames(None)
+        return 0
+
+    fake_engine.main = main
+
+    data = worker.render(fake_engine, tmp_path, request(source=source_clip(frames=45)), lambda _: None)
+
+    assert data[4:8] == b"ftyp" and seen == {"frames": 36, "count": 45}
+    assert not list(tmp_path.iterdir())
+
+
+def test_worker_refuses_new_sound_that_does_not_keep_the_source_picture(fake_engine, tmp_path, monkeypatch):
+    def main():
+        fake_engine.mux_audio_onto_video(worker.SOURCE, np.zeros((2, 32000)), 32000, Path("/dev/null"))
+        return 0
+
+    fake_engine.main = main
+    media = worker.load_module(Path(worker.__file__).with_name("media.py"), "_open_imagine_h3_media")
+    real = media.inspect_mp4
+    monkeypatch.setattr(worker, "load_module", lambda path, name: media)
+    monkeypatch.setattr(media, "inspect_mp4", lambda data: real(data)[:1])
+
+    with pytest.raises(RuntimeError, match="does not keep the source picture"):
+        worker.render(fake_engine, tmp_path, request(source=source_clip()), lambda _: None)
+
+
+def test_worker_hands_an_extension_its_ending_frame(fake_engine, tmp_path):
+    seen = {}
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--last-frame")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen["last"] = Image.open(args.last_frame).size
+        video = fake_engine.read_video_frames(worker.SOURCE, 32, 32)
+        frames = np.zeros((len(video) + 4, 32, 32, 3), dtype=np.uint8)
+        fake_engine.save_mp4(None, frames, 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    payload = request(
+        source=source_clip(),
+        extend_frames=4,
+        keyframes=[{"frame": -1, "png": base64.b64encode(png(64, 64, [(0, 0, 255)])).decode()}],
+    )
+
+    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    assert seen == {"last": (32, 32)} and "--first-frame" not in sys.argv

@@ -109,6 +109,7 @@ from pathlib import Path, PosixPath
 
 MEMORY = Path("/open-imagine-memory")
 TRACK = str(MEMORY / "track")
+SOURCE = str(MEMORY / "source.mp4")
 # The base schedule: nine sigma points, so eight transformer evaluations.
 BASE_FORWARDS = 8
 
@@ -124,14 +125,23 @@ def load_module(path, name):
 
 
 class ProgressSink(io.TextIOBase):
+    """Report the engine's step lines as progress. An extension or a soundtrack for a long clip
+    renders in windows, and each window counts its steps from 1, so the sink counts on across them."""
+
     def __init__(self, emit, total=BASE_FORWARDS):
         self.emit = emit
         self.total = total
+        self.window = 0
+        self.windows = 1
 
     def write(self, text):
+        window = re.fullmatch(r"\n?### window ([0-9]+)/([0-9]+) ###", text)
+        if window and 1 <= int(window[1]) <= int(window[2]) <= 64:
+            self.window, self.windows = int(window[1]) - 1, int(window[2])
         match = re.match(r"^step ([0-9]+)/([0-9]+): [0-9.]+s(?: |$)", text)
         if match and int(match[2]) == self.total and 1 <= int(match[1]) <= self.total:
-            self.emit({"event": "step", "step": int(match[1]), "total": self.total})
+            step = self.window * self.total + int(match[1])
+            self.emit({"event": "step", "step": step, "total": self.windows * self.total})
         return len(text)
 
     def flush(self):
@@ -155,6 +165,9 @@ def render(engine, models, request, emit):
             stills[path] = ImageOps.fit(image.convert("RGB"), size, Image.Resampling.LANCZOS)
         if keyframe["frame"] == 0:
             flags += ["--first-frame", path]
+        elif keyframe["frame"] == -1:
+            # The ending frame of an extension, on the last frame of what the engine adds.
+            flags += ["--last-frame", path]
         else:
             flags += ["--keyframe", f"{path}@{keyframe['frame']}"]
     # Pictures keep their own shape: the engine sizes each one to `picture_size` on its short edge.
@@ -173,6 +186,13 @@ def render(engine, models, request, emit):
     track = base64.b64decode(request["audio"]) if request.get("audio") else None
     if track is not None:
         flags += ["--audio-drive", TRACK]
+    # A source clip: the engine extends it, or keeps its picture and makes its sound.
+    clip = base64.b64decode(request["source"]) if request.get("source") else None
+    if clip is not None and request.get("extend_frames"):
+        flags += ["--extend-from", SOURCE, "--extend-frames", str(int(request["extend_frames"]))]
+    elif clip is not None:
+        flags += ["--video-to-audio", SOURCE]
+    decoded = {}
     # Runtime adapters on the Q8 layers, in the order picked. The engine stacks them.
     for lora in request.get("loras", ()):
         flags += ["--lora", f"{lora['path']}:{lora['scale']}"]
@@ -183,7 +203,7 @@ def render(engine, models, request, emit):
         pack = "h3-flash-ref-dit-q8" if request.get("pictures") else "h3-flash-dit-q8"
         flags += load_module(Path(__file__).with_name("flash.py"), "_open_imagine_h3_flash").install(engine)
 
-    held = set(stills) | ({TRACK} if track is not None else set())
+    held = set(stills) | ({TRACK} if track is not None else set()) | ({SOURCE} if clip is not None else set())
 
     class MemoryPath(PosixPath):
         def is_file(self, *args, **kwargs):
@@ -195,6 +215,8 @@ def render(engine, models, request, emit):
         return read_image(source, *args, **kwargs)
 
     def read_audio(path, sample_rate=32000, start_seconds=0.0, duration_seconds=None):
+        if clip is not None and str(path) == SOURCE:
+            return media.decode_source_audio(clip, sample_rate)
         if track is None or str(path) != TRACK:
             raise RuntimeError("H3 reads only the audio track it was given.")
         # The engine reads the track from its start to its end. A clip uses its first seconds,
@@ -233,20 +255,44 @@ def render(engine, models, request, emit):
             item = self.data["phases"][-1]
             emit({"event": "phase", "phase": name, "seconds": item["seconds"], "peak_gib": item["peak_gib"]})
 
+    def probe_media(path):
+        if clip is None or str(path) != SOURCE:
+            raise RuntimeError("H3 reads only the source clip it was given.")
+        return media.probe_media(clip)
+
+    def read_video_frames(path, width, height, fps=24.0, max_frames=None):
+        if clip is None or str(path) != SOURCE:
+            raise RuntimeError("H3 reads only the source clip it was given.")
+        frames = media.decode_video(clip, width, height, fps, max_frames)
+        decoded["frames"] = len(frames)
+        return frames
+
     def save(_path, video, fps, audio, sample_rate, *, crf, **_options):
         nonlocal encoded, streams
         encoded = media.encode_mp4(video, fps, audio, sample_rate, crf=crf)
         streams = media.inspect_mp4(encoded)
         picture = next(stream for stream in streams if stream["codec_type"] == "video")
         sound = next(stream for stream in streams if stream["codec_type"] == "audio")
+        # An extension delivers the source, on the canvas at 24 fps, and then the new frames.
+        frames = decoded["frames"] + int(request["extend_frames"]) if "frames" in decoded else request["frames"]
         if (
             picture["width"] != request["width"]
             or picture["height"] != request["height"]
-            or int(picture["nb_read_packets"]) != request["frames"]
+            or int(picture["nb_read_packets"]) != frames
             or int(sound["sample_rate"]) != 32000
             or sound["channels"] != 2
         ):
             raise RuntimeError("H3 output does not match its requested geometry or soundtrack.")
+
+    def mux(_source, audio, sample_rate, _output):
+        # Video-to-audio: the source's own picture stream, untouched, with the sound H3 made.
+        nonlocal encoded, streams
+        encoded = media.mux_audio(clip, audio, sample_rate)
+        streams = media.inspect_mp4(encoded)
+        picture = next(stream for stream in streams if stream["codec_type"] == "video")
+        sound = next((stream for stream in streams if stream["codec_type"] == "audio"), None)
+        if int(picture["nb_read_packets"]) != media.probe_media(clip)["frames"] or sound is None:
+            raise RuntimeError("H3 output does not keep the source picture or carry its new sound.")
 
     def count(_path):
         return next(int(stream["nb_read_packets"]) for stream in streams if stream["codec_type"] == "video")
@@ -256,6 +302,9 @@ def render(engine, models, request, emit):
     engine.probe_video_frames = count
     engine.Path = MemoryPath
     engine.read_audio = read_audio
+    engine.probe_media = probe_media
+    engine.read_video_frames = read_video_frames
+    engine.mux_audio_onto_video = mux
     previous_argv = sys.argv
     sys.argv = [
         "h3-studio-worker",
