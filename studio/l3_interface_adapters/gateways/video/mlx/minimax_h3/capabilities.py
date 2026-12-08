@@ -39,10 +39,11 @@ GENERATE = VideoMode(
     placeholder="Describe the scene, the motion and the sound.",
 )
 
-# The longest source clips measured on 2026-12-08: an extend of a 145-frame source (6.0 s), and a
-# video to audio of a 124-frame one (5.2 s).
-EXTEND_SOURCE_SECONDS = 6.0
-SCORE_SOURCE_SECONDS = 5.2
+# The longest source clips measured on 2026-12-08, both at 24 fps: an extend of a 145-frame source,
+# 6.04 s, and a video to audio of a 124-frame one, 5.17 s. The gateway reads a source's length as
+# its frames over its rate, so each limit is that measured clip's own length.
+EXTEND_SOURCE_SECONDS = 145 / 24
+SCORE_SOURCE_SECONDS = 124 / 24
 EXTEND = VideoMode(
     "extend",
     "Extend",

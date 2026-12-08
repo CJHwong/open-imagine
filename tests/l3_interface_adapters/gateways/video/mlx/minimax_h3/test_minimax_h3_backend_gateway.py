@@ -990,6 +990,15 @@ def test_a_video_to_audio_run_covers_the_source_and_keeps_its_rate(ready):
     assert (result.num_frames, result.frame_rate) == (124, 30)
 
 
+@pytest.mark.parametrize(("new_frames", "frames"), [(73, 145), (0, 124)])
+def test_the_longest_measured_source_clip_of_each_mode_is_admitted(ready, new_frames, frames):
+    sent, ready.run_process = returning(clip_bytes(frames=frames + new_frames))
+
+    MinimaxH3BackendGateway(ready).run(source_job(new_frames, frames=frames))
+
+    assert len(sent) == 1
+
+
 @pytest.mark.parametrize(("frames", "window"), [(0, 73), (73, 73), (74, 90), (175, 175), (400, 175)])
 def test_a_source_window_is_the_shortest_clip_length_that_holds_the_frames(frames, window):
     assert h3_gateway._window(frames) == window
@@ -1046,8 +1055,8 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
     [
         (lambda: source_job(width=4000, height=300), "short side is at least 256 pixels"),
         (lambda: source_job(frames=0), "could not read"),
-        (lambda: source_job(frames=145), "takes a source clip of at most 6 s"),
-        (lambda: source_job(0, frames=126), "takes a source clip of at most 5.2 s"),
+        (lambda: source_job(frames=146), "at most 6.04 s"),
+        (lambda: source_job(0, frames=125), "at most 5.17 s"),
         (lambda: replace(source_job(), fast_mode=True), "no Fast mode"),
         (lambda: replace(source_job(), pictures=(VideoPicture("private.png", b"png"),)), "no pictures"),
         (lambda: replace(source_job(), audio=VideoAudio(b"wav", "private.wav")), "no pictures"),
