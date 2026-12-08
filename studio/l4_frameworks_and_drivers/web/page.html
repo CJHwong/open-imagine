@@ -1301,9 +1301,11 @@
   let videoAdapterSeed = '';
   let videoClip = {id: '', name: '', stub: false, kind: ''};
 
+  // The modes the form draws. A mode it has no inputs for, such as one that takes a source
+  // clip, runs through the API only.
   function videoModeList() {
     const capabilities = videoCapabilities();
-    return (capabilities && capabilities.modes) || [];
+    return ((capabilities && capabilities.modes) || []).filter(function (mode) { return mode.page_form !== false; });
   }
 
   // The two modes the form can draw are named here, the way the image form names its own.
@@ -1801,7 +1803,7 @@
     if (!capabilities) return;
     // The record decides which mode the form opens in, and a mode the record no longer has
     // falls back to the first one rather than leaving the form on a mode with no adapters.
-    const modes = (capabilities && capabilities.modes) || [];
+    const modes = videoModeList();
     const named = modes.some(function (mode) { return mode.id === videoMode; });
     videoMode = modes.length && named ? videoMode : (modes.length ? modes[0].id : 'generate');
     syncVideoMode();

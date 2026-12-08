@@ -525,6 +525,41 @@ on the same day read 33.1 GiB with two pictures, against 33.0 GiB for text.
 | generate, two pictures | 103.5 | Decoded |
 | generate, a first frame and one picture | 99.3 | Decoded |
 
+Extend and video to audio were measured on 2026-12-08 through the worker's own protocol, not the
+Studio API, because no gateway took a source clip yet: one request on stdin, the MP4 on stdout,
+seed 42, one run at a time with the GPU to itself. The engine ran one window of 73 frames, or two
+where the clip needed them. The peak is the worker's `phys_footprint`, sampled once a second.
+
+| Request | Peak footprint (GiB) | Time (s) | Result |
+| --- | --- | --- | --- |
+| extend a 73-frame 512 × 288 source by 72 frames | 39.62 | 105.8 | Decoded |
+| extend the same source by 72 frames, Flash | 39.62 | 80.7 | Decoded |
+| extend a 91-frame 30 fps 512 × 288 source by 72 frames | 39.61 | 104.5 | Decoded |
+| extend by 72 frames with an ending frame | 39.61 | 116.9 | Decoded |
+| extend by 144 frames, two windows | 39.74 | 208.9 | Decoded |
+| extend a 145-frame source by 72 frames | 39.65 | 101.9 | Decoded |
+| video to audio, 73-frame 512 × 288 source | 40.12 | 109.8 | Decoded |
+| video to audio, the same source, Flash | 40.12 | 88.1 | Decoded |
+| video to audio, 124-frame 768 × 448 source, two windows | 41.48 | 487.9 | Decoded |
+| a source that ffprobe cannot read | 0.03 | 1.1 | Refused |
+
+The same modes ran through the Studio API on 2026-12-08 at `62032efc`, Base, seed 42, 73-frame
+sources, one run at a time with the GPU to itself. The memory check was off. The peak is the
+`phys_footprint` of the studio's process tree. The estimate charges each mode its 1280 × 704 peak
+plus 1 GiB, because a request names no size: 41.5 GiB for an extend and 44.6 GiB for video to audio.
+
+| Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result |
+| --- | --- | --- | --- | --- |
+| extend a 512 × 288 source by 73 frames, private key | 31.17 | 38.48 | 148.6 | Decoded, 148 frames |
+| extend a 768 × 448 source by 73 frames | 38.52 | 39.82 | 336.8 | Decoded, 148 frames |
+| extend a 1280 × 704 source by 73 frames | 27.07 | 40.44 | 1272.7 | Decoded, 148 frames |
+| video to audio, 512 × 288 source | 33.31 | 40.12 | 116.5 | Decoded, 73 frames |
+| video to audio, 1280 × 704 source | 37.16 | 43.52 | 894.2 | Decoded, 73 frames |
+| video to audio, 512 × 288, cancelled at step 2 | 37.56 | 40.12 | 63.0 | Stopped 1.08 s after the cancel |
+
+The source clip held 73 packets but decoded to 75 frames, so an extend by 73 delivered 148. The
+1280 × 704 extend started with 33.5 GiB free, so its free drop reads smaller than its need.
+
 #### LTX-2.3 (`ltx_2_3`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |

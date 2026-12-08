@@ -9,6 +9,7 @@ import subprocess
 import threading
 import wave
 from contextlib import suppress
+from typing import IO, cast
 
 import numpy as np
 
@@ -162,6 +163,152 @@ def decode_audio(data, sample_rate=32000, start_seconds=0.0, duration_seconds=No
     samples = np.frombuffer(result.stdout, dtype="<f4")
     samples = samples[: samples.size - samples.size % 2]
     return np.ascontiguousarray(samples.reshape(-1, 2).T, dtype=np.float32)
+
+
+def probe_media(data):
+    """What the engine's `probe_media` reports for a file, for a clip held in memory:
+    `width`, `height`, `frames`, `fps`, `duration` and `has_audio`."""
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        raise RuntimeError("Install ffprobe for H3 source clips.")
+    command = [ffprobe, "-v", "error", "-show_streams", "-show_format", "-count_packets", "-of", "json", "pipe:0"]
+    result = subprocess.run(command, input=faststart(data), capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError("H3 could not read the source clip.")
+    found = json.loads(result.stdout or b"{}")
+    streams = found.get("streams") or []
+    picture = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
+    if picture is None:
+        raise RuntimeError("The source clip has no picture.")
+    numerator, _, denominator = str(picture.get("avg_frame_rate") or "0/1").partition("/")
+    return {
+        "width": int(picture.get("width") or 0),
+        "height": int(picture.get("height") or 0),
+        "frames": int(picture.get("nb_read_packets") or 0),
+        "fps": float(numerator) / float(denominator or 1) if float(denominator or 1) else 0.0,
+        "duration": float((found.get("format") or {}).get("duration") or 0.0),
+        "has_audio": any(stream.get("codec_type") == "audio" for stream in streams),
+    }
+
+
+def decode_video(data, width, height, fps=24.0, max_frames=None):
+    """Decode a clip held in memory as the engine's `read_video_frames` decodes a file:
+    `(frames, height, width, 3)` uint8 at `fps`, cover-scaled onto the canvas. The `fps` filter
+    drops or repeats whole frames, so every frame is a frame of the source."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("Install ffmpeg for H3 source clips.")
+    scale = (
+        f"fps={fps:g},scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
+    )
+    command = [ffmpeg, "-v", "error", "-i", "pipe:0", "-vf", scale, "-an"]
+    if max_frames is not None:
+        command += ["-frames:v", str(int(max_frames))]
+    command += ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+    source = faststart(data)
+    # One array for the frames, sized from the probe and grown only if it under-counted, so a long
+    # clip costs its frames once and not a pipe buffer plus a copy.
+    guess = round(probe_media(source)["duration"] * fps) + 2
+    if max_frames is not None:
+        guess = min(guess, int(max_frames))
+    frames = np.empty((max(1, guess), height, width, 3), dtype=np.uint8)
+    count = 0
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    # Both pipes exist, because Popen was asked for them, and default buffering reads through a
+    # BufferedReader.
+    stdin, stdout = cast("IO[bytes]", process.stdin), cast("io.BufferedReader", process.stdout)
+
+    def send():
+        with suppress(BrokenPipeError), stdin:
+            stdin.write(source)
+
+    sender = threading.Thread(target=send, daemon=True)
+    sender.start()
+    try:
+        while True:
+            if count == len(frames):
+                frames = np.concatenate([frames, np.empty_like(frames[: max(24, count // 4)])])
+            view = memoryview(frames[count]).cast("B")
+            got = 0
+            while got < len(view):
+                read = stdout.readinto(view[got:])
+                if not read:
+                    break
+                got += read
+            if got < len(view):
+                break
+            count += 1
+    finally:
+        stdout.close()
+        code = process.wait()
+        sender.join(timeout=3)
+    if code or not count:
+        raise RuntimeError("H3 could not decode the source clip.")
+    return frames[:count]
+
+
+def decode_source_audio(data, sample_rate=32000):
+    """The sound of a source clip as the engine's `read_audio` gives it, `(2, samples)` float32.
+    A clip with no sound gives `(2, 0)`, which the engine pads with silence, as it does for a file."""
+    if not probe_media(data)["has_audio"]:
+        return np.zeros((2, 0), dtype=np.float32)
+    return decode_audio(data, sample_rate)
+
+
+def mux_audio(source, audio, sample_rate):
+    """Give a source clip held in memory a new soundtrack, and copy its picture stream untouched.
+
+    The engine's `mux_audio_onto_video` does the same with files on disk. Here the clip arrives on
+    stdin and the WAV on a pipe, and a fragmented MP4 leaves on stdout. The sound is padded or cut
+    to the picture's duration."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("Install ffmpeg for H3 source clips.")
+    source = faststart(source)
+    duration = probe_media(source)["duration"]
+    trim = ["-filter:a", f"apad,atrim=duration={duration:.6f}"] if duration > 0 else ["-shortest"]
+    wave_bytes = io.BytesIO()
+    # Drop the sound's first 32 ms, so the encoder's priming takes their place and every later
+    # sample plays at its own time. Without this, an extension of the clip adds 32 ms each time.
+    audio = np.asarray(audio, dtype=np.float32)[:, AAC_PRIMING_SAMPLES:]
+    with wave.open(wave_bytes, "wb") as writer:
+        writer.setnchannels(audio.shape[0])
+        writer.setsampwidth(2)
+        writer.setframerate(sample_rate)
+        writer.writeframes((np.clip(audio.T, -1, 1) * 32767).astype("<i2").tobytes())
+    read_fd, write_fd = os.pipe()
+    command = [
+        ffmpeg, "-v", "error", "-i", "pipe:0", "-f", "wav", "-i", f"pipe:{read_fd}",
+        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *trim, "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "frag_keyframe+empty_moov", "-use_editlist", "1", "-f", "mp4", "pipe:1",
+    ]  # fmt: skip
+
+    def send_audio():
+        with suppress(BrokenPipeError), os.fdopen(write_fd, "wb") as stream:
+            stream.write(wave_bytes.getbuffer())
+
+    try:
+        process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(read_fd,)
+        )
+    except BaseException:
+        os.close(write_fd)
+        raise
+    finally:
+        os.close(read_fd)
+    sender = threading.Thread(target=send_audio, daemon=True)
+    sender.start()
+    try:
+        output, _ = process.communicate(source, timeout=180)
+    except BaseException:
+        process.kill()
+        process.communicate()
+        raise
+    finally:
+        sender.join(timeout=3)
+    if process.returncode:
+        raise RuntimeError("H3 could not put the new sound on the source clip.")
+    return output
 
 
 def faststart(data):

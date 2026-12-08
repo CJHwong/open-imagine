@@ -11,6 +11,12 @@ second, and the answer is stereo float32 with a ramp on the left and its negativ
 `-ss` and `-t` cut it as they do in ffmpeg. An MP4 whose `moov` index follows its `mdat` data
 gives no samples, as it does in ffmpeg on a pipe, because a pipe cannot go back to the data.
 ffmpeg reports "partial file" there and still exits 0.
+
+A source clip is the same header, naming its `frames`, `fps`, `width`, `height` and, when it has
+sound, `channels` and `rate`. A command with `-vf` decodes its picture onto the canvas that the
+filter crops to, at the filter's frame rate, as zeros. A command that copies the picture stream
+takes the clip on stdin and a WAV on the descriptor that `pipe:N` names. ffprobe with
+`-show_format` reports a clip's frame rate and its duration, and leaves out a sound it lacks.
 """
 
 import io
@@ -41,9 +47,41 @@ def decode(arguments: list[str]) -> None:
     sys.stdout.buffer.write(struct.pack(f"<{2 * count}f", *(value for sample in left for value in (sample, -sample))))
 
 
+def decode_picture(arguments: list[str]) -> None:
+    if arguments[arguments.index("-i") + 1] != "pipe:0" or arguments[-1] != "pipe:1":
+        sys.exit("fake ffmpeg: the clip must arrive on stdin and leave on stdout")
+    data = sys.stdin.buffer.read()
+    if not data.startswith(HEADER):
+        sys.exit("fake ffmpeg: invalid clip")
+    facts = json.loads(data[len(HEADER) :])
+    rate, _, rest = arguments[arguments.index("-vf") + 1].partition(",")
+    width, height = map(int, rest.rpartition("crop=")[2].split(":"))
+    frames = round(facts["frames"] / facts.get("fps", 24) * float(rate.removeprefix("fps=")))
+    if "-frames:v" in arguments:
+        frames = min(frames, int(arguments[arguments.index("-frames:v") + 1]))
+    sys.stdout.buffer.write(bytes(frames * width * height * 3))
+
+
+def copy_picture(arguments: list[str]) -> None:
+    inputs = [arguments[index + 1] for index, value in enumerate(arguments) if value == "-i"]
+    if len(inputs) != 2 or inputs[0] != "pipe:0" or not inputs[1].startswith("pipe:") or arguments[-1] != "pipe:1":
+        sys.exit("fake ffmpeg: every input and the output must be a pipe")
+    data = sys.stdin.buffer.read()
+    if not data.startswith(HEADER):
+        sys.exit("fake ffmpeg: invalid clip")
+    facts = json.loads(data[len(HEADER) :])
+    with os.fdopen(int(inputs[1].removeprefix("pipe:")), "rb") as stream, wave.open(io.BytesIO(stream.read())) as sound:
+        facts.update(channels=sound.getnchannels(), rate=sound.getframerate())
+    sys.stdout.buffer.write(HEADER + json.dumps(facts).encode())
+
+
 def ffmpeg(arguments: list[str]) -> None:
     if "f32le" in arguments:
         return decode(arguments)
+    if "-vf" in arguments:
+        return decode_picture(arguments)
+    if "copy" in arguments:
+        return copy_picture(arguments)
     inputs = [arguments[index + 1] for index, value in enumerate(arguments) if value == "-i"]
     if len(inputs) != 2 or inputs[0] != "pipe:0" or not inputs[1].startswith("pipe:") or arguments[-1] != "pipe:1":
         sys.exit("fake ffmpeg: every input and the output must be a pipe")
@@ -72,8 +110,14 @@ def ffprobe(arguments: list[str]) -> None:
     picture = {"codec_type": "video", "width": facts["width"], "height": facts["height"]}
     if "-count_packets" in arguments:
         picture["nb_read_packets"] = str(facts["frames"])
-    sound = {"codec_type": "audio", "sample_rate": str(facts["rate"]), "channels": facts["channels"]}
-    print(json.dumps({"streams": [picture, sound]}))
+    streams = [picture]
+    if facts.get("channels"):
+        streams.append({"codec_type": "audio", "sample_rate": str(facts["rate"]), "channels": facts["channels"]})
+    found = {"streams": streams}
+    if "-show_format" in arguments:
+        picture["avg_frame_rate"] = f"{facts.get('fps', 24)}/1"
+        found["format"] = {"duration": str(facts["frames"] / facts.get("fps", 24))}
+    print(json.dumps(found))
 
 
 if __name__ == "__main__":

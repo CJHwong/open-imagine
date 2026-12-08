@@ -315,6 +315,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": ["integer", "null"],
                     "description": "The most pictures, reference clips and audio references one run takes together. Null when each kind's own maximum is the only limit.",
                 },
+                "page_form": {
+                    "type": "boolean",
+                    "description": "True when the page's form draws this mode. False for a mode that only the API runs.",
+                },
             },
         },
         "VideoAdapter": {
