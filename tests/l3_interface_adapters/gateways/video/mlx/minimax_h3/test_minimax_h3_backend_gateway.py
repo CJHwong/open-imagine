@@ -234,6 +234,7 @@ def test_gateway_sends_the_drive_start_to_the_worker(ready, start):
         ("drive_past_end", "The soundtrack ends before its start, 1.37 s in."),
         ("drive_short", "The soundtrack holds less than 0.25 s of sound after its start, 1.37 s in."),
         ("drive_unreadable", "H3 could not read the audio track."),
+        ("drive_silent", "The audio track holds no sound this child can decode."),
     ],
 )
 def test_gateway_words_a_drive_the_worker_refused_from_the_job_s_own_start(ready, reason, words):

@@ -764,18 +764,22 @@ def test_worker_refuses_a_drive_without_enough_sound_after_its_start_before_the_
 
 
 @pytest.mark.parametrize(
-    "track",
-    [base64.b64encode(b"\0\0\0\x18ftypfake{}").decode(), sound_track(0)],
-    ids=["no sound stream", "a sound stream with no samples"],
+    ("track", "reason"),
+    [
+        (base64.b64encode(b"\0\0\0\x18ftypfake{}").decode(), "drive_unreadable"),
+        (base64.b64encode(b"invalid").decode(), "drive_unreadable"),
+        (sound_track(0), "drive_silent"),
+    ],
+    ids=["no sound stream", "not a clip", "a sound stream with no samples"],
 )
-def test_worker_refuses_a_drive_it_cannot_decode_before_the_model_loads(fake_engine, tmp_path, track):
+def test_worker_refuses_a_drive_it_cannot_decode_before_the_model_loads(fake_engine, tmp_path, track, reason):
     events = []
     fake_engine.main = Mock(side_effect=AssertionError("the model loaded"))
 
     with pytest.raises(worker.DriveRefused):
         worker.render(fake_engine, tmp_path, request(audio=track, audio_start=0), events.append)
 
-    assert events == [{"event": "rejected", "reason": "drive_unreadable"}]
+    assert events == [{"event": "rejected", "reason": reason}]
 
 
 @pytest.mark.parametrize("start", [0, 2.75])

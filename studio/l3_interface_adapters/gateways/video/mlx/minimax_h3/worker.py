@@ -136,6 +136,8 @@ def drive_refusal(media, track, start):
     first = round(start * AUDIO_RATE)
     try:
         heard = media.decode_audio(track, AUDIO_RATE, 0.0, (first + DRIVE_FLOOR) / AUDIO_RATE).shape[1]
+    except media.SilentTrack:
+        return "drive_silent"
     except RuntimeError:
         # media.decode_audio refuses a track with no sound at all, so `heard` is never 0 below.
         return "drive_unreadable"
