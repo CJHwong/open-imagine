@@ -1865,7 +1865,9 @@ def test_a_malformed_private_key_is_refused_on_reads_and_writes(served, key):
     assert status == 400
 
 
-@pytest.mark.parametrize("path", ["/api/v1/images/generate", "/api/v1/images/backend", "/api/v1/memory/release"])
+@pytest.mark.parametrize(
+    "path", ["/api/v1/images/generate", "/api/v1/images/backend", "/api/v1/memory/release", "/api/v1/videos/generate"]
+)
 def test_a_private_key_is_refused_where_the_studio_cannot_keep_it_private(served, path):
     status, _, body = post_private(served[1], path, {"prompt": "pear", "backend": "fake"})
     assert status == 400 and "only with POST /api/v1/operations" in json.loads(body)["error"]
@@ -2873,3 +2875,27 @@ def test_a_model_that_is_not_prepared_answers_409_until_its_prepare_operation_en
         server.shutdown()
         server.server_close()
         studio.shutdown()
+
+
+def test_a_source_result_answers_only_the_key_that_owns_it(served):
+    """A source that names an earlier result reads it with the caller's key, on the request.
+    The fake runtime offers no video-to-audio mode, so a source the caller may read gets past
+    the read and meets that refusal, while every other caller gets the missing answer."""
+    server = served[1]
+    clip_body = {"kind": "video", "prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "frame_rate": 24}
+    status, _, body = post_private(server, "/api/v1/operations", clip_body)
+    assert status == 202
+    finished = wait_for(server, json.loads(body)["id"], PRIVATE)
+    assert finished["status"] == "succeeded"
+    clip = finished["id"]
+    run = {"kind": "video", "mode": "video_to_audio", "source": {"result_id": clip}}
+
+    status, _, body = post_private(server, "/api/v1/operations", run)
+    assert (status, json.loads(body)["error"]) == (400, "This mode is not offered for the selected workspace")
+    other = {"Content-Type": "application/json", "X-Studio-Private-Key": "o" * 40}
+    for headers in ({"Content-Type": "application/json"}, other):
+        status, _, body = call(server, "/api/v1/operations", json.dumps(run).encode(), **headers)
+        assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")
+    for path in ("/api/v1/videos/generate", "/video/generate"):
+        status, _, body = post_json(server, path, {"prompt": "b", "source": {"result_id": clip}})
+        assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")

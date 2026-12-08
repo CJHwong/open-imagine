@@ -15,6 +15,7 @@ stays encrypted on disk for one hour and supports repeated downloads. The run it
 API.md lists the copies that a run makes.
 """
 
+import base64
 import hashlib
 import json
 import time
@@ -37,6 +38,7 @@ from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.operation import OperationOutput
 from studio.l1_entities.rewrite_progress import RewriteProgress
 from studio.l1_entities.run_progress import RunProgress
+from studio.l1_entities.video_capabilities import MAX_CLIP_MEGABYTES
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
 from studio.l2_use_cases.boundaries.model_readiness_gateway import ModelReadinessGateway
@@ -662,6 +664,48 @@ class JsonApi:
             entry.update(state=PREPARING, operation=operation_id)
         return entry
 
+    def resolve_sources(self, payload: Mapping[str, object], viewer: str = "") -> dict[str, Any]:
+        """The run body with each source that names an earlier result replaced by that
+        result's clip, for the request and for each batch item. The input is left as it was.
+
+        A result is read as `operation_result` reads it for this caller: a private result
+        answers only the key that owns it, and anyone else, like an expired or unknown id,
+        gets the answer for an operation that does not exist. A private result is decrypted
+        in memory, here, while the caller's key is at hand; the studio never keeps the key.
+
+        Only a video body is read, and a batch only within the batch limit: each read holds a
+        whole clip, so a body that reserve will refuse reads none.
+        """
+        if payload.get("kind", "video") != "video":
+            return dict(payload)
+        resolved = self._with_source(payload, viewer)
+        items = payload.get("items")
+        if isinstance(items, list) and len(items) <= BATCH_LIMIT:
+            resolved["items"] = [
+                self._with_source(item, viewer) if isinstance(item, Mapping) else item for item in items
+            ]
+        return resolved
+
+    def _with_source(self, request: Mapping[str, object], viewer: str) -> dict[str, Any]:
+        resolved = dict(request)
+        source = request.get("source")
+        if isinstance(source, Mapping) and "result_id" in source:
+            resolved["source"] = self._result_source(source, viewer)
+        return resolved
+
+    def _result_source(self, source: Mapping[str, object], viewer: str) -> dict[str, str]:
+        if set(source) != {"result_id"}:
+            raise InvalidJob("A source names a result or carries data, not both.")
+        operation_id = source["result_id"]
+        if not isinstance(operation_id, str) or not operation_id:
+            raise InvalidJob("result_id must be an operation id")
+        result = self.operation_result(operation_id, viewer)
+        if not isinstance(result, VideoResult) or not result.mp4:
+            raise InvalidJob("That result holds no video clip. Name a finished video operation.")
+        if len(result.mp4) > MAX_CLIP_MEGABYTES * 1024 * 1024:
+            raise InvalidJob(f"The source clip is larger than {MAX_CLIP_MEGABYTES:g} MB.")
+        return {"name": f"{operation_id}.mp4", "data": base64.b64encode(result.mp4).decode("ascii")}
+
     def operation_result(self, operation_id: str, viewer: str = ""):
         self._readable(operation_id, viewer)
         return self._operations.result(operation_id, private_key=viewer)
@@ -850,7 +894,7 @@ class JsonApi:
                 "settings": {
                     key: value
                     for key, value in item.items()
-                    if key not in ("references", "reference", "pictures", "audio", "reference_audio", "clip")
+                    if key not in ("references", "reference", "pictures", "audio", "reference_audio", "clip", "source")
                 },
                 "completed_at": time.time(),
             }

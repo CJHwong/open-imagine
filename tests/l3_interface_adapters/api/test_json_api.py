@@ -2696,3 +2696,181 @@ def test_admission_lets_a_declared_source_mode_through_with_no_seconds():
 
     assert operation["status"] == "running"
     assert video.plans[-1].unpriced == ("Source clip",)
+
+
+def source_api(now, reviewed=False):
+    from studio.l2_use_cases.complete_operation_use_case import CompleteOperationUseCase
+    from studio.l2_use_cases.prepare_batch_use_case import PrepareBatchUseCase
+    from studio.l3_interface_adapters.api.json_api import JsonApi
+    from studio.l3_interface_adapters.gateways.in_memory.operation_gateway import InMemoryOperationGateway
+
+    operations = InMemoryOperationGateway(clock=lambda: now[0])
+    return JsonApi(
+        FakeController(),
+        FakeVideoWithMedia(reviewed=reviewed),
+        operations=operations,
+        completion=CompleteOperationUseCase(operations),
+        batches=PrepareBatchUseCase(),
+    )
+
+
+def finished_clip(api, owner=""):
+    operation = api.reserve({"kind": "video", "prompt": "clip"}, owner=owner)
+    api.execute_operation(operation, {"kind": "video", "prompt": "clip"})
+    return operation["id"]
+
+
+def test_a_source_names_a_result_its_owner_holds():
+    import base64
+
+    now = [1000.0]
+    api = source_api(now)
+    clip = finished_clip(api, owner=OWNER)
+
+    body = api.resolve_sources({"mode": "video_to_audio", "source": {"result_id": clip}}, OWNER)
+
+    assert body["source"] == {"name": f"{clip}.mp4", "data": base64.b64encode(b"mp4").decode("ascii")}
+
+
+@pytest.mark.parametrize("viewer", ["", "b" * 64])
+def test_a_private_result_answers_another_caller_as_missing(viewer):
+    from studio.l1_entities.errors import OperationMissing
+
+    api = source_api([1000.0])
+    clip = finished_clip(api, owner=OWNER)
+
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources({"source": {"result_id": clip}}, viewer)
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources({"source": {"result_id": "no-such-operation"}}, viewer)
+
+
+def test_an_expired_private_result_is_missing():
+    from studio.l1_entities.errors import OperationMissing
+
+    now = [1000.0]
+    api = source_api(now)
+    clip = finished_clip(api, owner=OWNER)
+    now[0] += 3601
+
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources({"source": {"result_id": clip}}, OWNER)
+
+
+def test_a_public_result_needs_no_key():
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+
+    assert api.resolve_sources({"source": {"result_id": clip}})["source"]["name"] == f"{clip}.mp4"
+    assert api.resolve_sources({"source": {"result_id": clip}}, OWNER)["source"]["name"] == f"{clip}.mp4"
+
+
+def test_each_batch_item_source_is_resolved_and_other_fields_stay():
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    payload = {"items": [{"source": {"result_id": clip}}, {"prompt": "b"}, "not an item"], "prompt": "a"}
+
+    body = api.resolve_sources(payload)
+
+    assert body["items"][0]["source"]["name"] == f"{clip}.mp4"
+    assert body["items"][1:] == [{"prompt": "b"}, "not an item"]
+    assert body["prompt"] == "a"
+    assert payload["items"] == [{"source": {"result_id": clip}}, {"prompt": "b"}, "not an item"]
+
+
+def test_an_uploaded_source_passes_unchanged():
+    payload = {"source": SOURCE_CLIP}
+
+    assert source_api([1000.0]).resolve_sources(payload) == payload
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ({"result_id": "x", "data": "AAAA"}, "names a result or carries data, not both"),
+        ({"result_id": ""}, "result_id must be an operation id"),
+        ({"result_id": 7}, "result_id must be an operation id"),
+    ],
+)
+def test_a_source_result_reference_is_checked(source, message):
+    with pytest.raises(InvalidJob, match=message):
+        source_api([1000.0]).resolve_sources({"source": source})
+
+
+def test_a_source_result_must_hold_a_clip():
+    api = source_api([1000.0])
+    rewrite = api.reserve({"kind": "rewrite", "workspace": "video"})
+    api.complete(rewrite["id"], lambda: {"prompt": "longer"})
+
+    with pytest.raises(InvalidJob, match="holds no video clip"):
+        api.resolve_sources({"source": {"result_id": rewrite["id"]}})
+
+
+def test_a_body_that_reserve_refuses_reads_no_result(monkeypatch):
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    reads = []
+    monkeypatch.setattr(api, "operation_result", lambda *args: reads.append(args))
+    many = {"items": [{"source": {"result_id": clip}}] * 17}
+    nested = {"items": [{"items": [{"source": {"result_id": clip}}]}]}
+    voice = {"kind": "voice", "source": {"result_id": clip}}
+
+    assert api.resolve_sources(many) == many
+    assert api.resolve_sources(nested) == nested
+    assert api.resolve_sources(voice) == voice
+    assert reads == []
+
+
+def test_a_source_result_past_the_clip_limit_is_refused(monkeypatch):
+    from studio.l1_entities.video_job import VideoResult
+
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    limit = 64 * 1024 * 1024
+    monkeypatch.setattr(api, "operation_result", lambda *args: VideoResult(b"m" * (limit + 1), 8, 8, 1, 24, 1))
+    with pytest.raises(InvalidJob, match="The source clip is larger than 64 MB"):
+        api.resolve_sources({"source": {"result_id": clip}})
+    monkeypatch.setattr(api, "operation_result", lambda *args: VideoResult(b"m" * limit, 8, 8, 1, 24, 1))
+    assert api.resolve_sources({"source": {"result_id": clip}})["source"]["name"] == f"{clip}.mp4"
+
+
+def test_a_video_batch_item_records_no_source_bytes(monkeypatch):
+    video = FakeVideoWithMedia()
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = api_for(FakeController(), video)
+    source = {"name": "take.mp4", "data": "c291cmNlIGJ5dGVz"}
+    payload = {"kind": "video", "items": [{"prompt": "a", "mode": "extend", "source": source}]}
+
+    manifest = api.execute_operation(api.reserve(payload), payload)
+
+    assert video.payloads[-1]["source"] == source
+    assert "source" not in manifest["items"][0]["settings"]
+    assert "c291cmNlIGJ5dGVz" not in str(manifest)
+
+
+def test_a_run_from_a_private_source_is_private_under_the_same_key():
+    """Only the owner's key reads a private source, and a run that carries a key is that
+    key's private run, so the clip never reaches a public result or the shared state."""
+    import json
+
+    from studio.l1_entities.errors import OperationMissing
+
+    api = source_api([1000.0], reviewed=True)
+    clip = finished_clip(api, owner=OWNER)
+    run = {"kind": "video", "mode": "video_to_audio", "prompt": "rain", "source": {"result_id": clip}}
+
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources(run)
+    payload = api.resolve_sources(run, OWNER)
+    operation = api.reserve(payload, owner=OWNER)
+
+    assert operation["private"] is True and operation["settings"] == {} and operation["prompt"] == ""
+    assert operation["id"] not in [one["id"] for one in api.state()["operations"]]
+    assert operation["id"] in [one["id"] for one in api.state(OWNER)["operations"]]
+    assert "bXA0" not in json.dumps(api.state()) and "bXA0" not in json.dumps(api.state(OWNER))
