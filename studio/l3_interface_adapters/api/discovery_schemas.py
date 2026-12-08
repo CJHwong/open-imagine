@@ -323,6 +323,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when the page's form draws this mode. False for a mode that only the API runs.",
                 },
+                "adds_frames": {
+                    "type": "boolean",
+                    "description": "True when a source mode makes new frames after its clip, so `num_frames` counts the new frames. False when the run keeps the clip's length and refuses `num_frames`.",
+                },
             },
         },
         "VideoAdapter": {

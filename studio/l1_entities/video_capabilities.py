@@ -64,11 +64,11 @@ class VideoMode:
     """Whether a clip can take pictures and keyframes together. An engine that runs them as
     two workflows takes one kind or the other."""
     keyframes_at_ends: bool = False
+    """Whether a keyframe sits only on the first or the last frame. An engine that takes no
+    keyframe between them refuses one there, so the form places none there."""
     numbered_keyframes: bool = False
     """Whether the engine packs keyframes as pictures, so the prompt names them first as
     <Picture n> and the pictures after them."""
-    """Whether a keyframe sits only on the first or the last frame. An engine that takes no
-    keyframe between them refuses one there, so the form places none there."""
     reference_audio: bool = False
     """Whether an audio track is a reference like the pictures rather than a soundtrack. Such a
     track needs a picture beside it, the prompt names it as <Audio 1>, and it follows the
@@ -92,6 +92,10 @@ class VideoMode:
     page_form: bool = True
     """Whether the page's form draws this mode. A mode whose inputs the form has no control
     for yet, such as a source clip, stays in the API and off the form."""
+    adds_frames: bool = False
+    """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
+    the count of new frames, within the backend's own frame range. A source mode without it
+    keeps the clip's length and refuses `num_frames`."""
 
     def kind(self, name: str, role: str = "") -> ReferenceKind | None:
         """The kind this mode takes by that name, and for audio by that role, or None."""

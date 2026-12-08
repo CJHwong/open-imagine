@@ -1081,6 +1081,11 @@
      video form carries the difference itself: the gap under it has to read the same in both
      forms, and that is the one the eye measures. */
   #video-controls .modes { margin-bottom: 4px; }
+  /* One row however many modes the model has, the way the voice picker draws its own. */
+  #video-controls .modes { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  #video-controls .modes label { text-align: center; line-height: 1.15; }
+  /* Three modes share a narrow row, so their words keep the room the glyphs took. */
+  @media (max-width: 420px) { #video-controls .modes:has(> label:nth-of-type(3)) label svg { display: none; } }
   /* The adapter's selector reads as a field: the value on the left, the caret on the right. */
   .pill.select { width: 100%; justify-content: space-between; padding: 0 8px 0 10px; }
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; position: relative;
@@ -1206,6 +1211,14 @@
      the image words. The video's class sits on its own controls, and this is its rule. */
   #video-controls.video-mode-generate .edit-only,
   #video-controls.video-mode-edit .generate-only { display: none; }
+  #video-controls.video-mode-source .video-output-options .generate-only { display: none; }
+  #video-controls.video-mode-adds-frames .video-output-options .generate-only:first-child { display: block; }
+  /* A source run takes no Fast mode and no LoRA: the clip and the prompt are its inputs. */
+  #video-controls.video-mode-source #video-fast-field,
+  #video-controls.video-mode-source #video-lora-picks { display: none; }
+  .video-keyframe-labels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .video-audio-start { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); font-size: 12px; }
+  .video-audio-start input { width: 72px; }
   /* Strength means something only when there is a reference to be strong about. */
   .strength-field { display: none; }
   form.has-ref .strength-field { display: flex; }

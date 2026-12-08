@@ -44,7 +44,6 @@ from studio.l3_interface_adapters.controllers.video_media import (
     with_sound,
 )
 
-EXTEND = "extend"
 VIDEO_TO_AUDIO = "video_to_audio"
 
 
@@ -195,11 +194,11 @@ def _geometry(
 
 def _source_geometry(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> tuple[int, int, int, int]:
     sent = [name for name in ("width", "height", "frame_rate") if payload.get(name) is not None]
-    if mode.id != EXTEND and payload.get("num_frames") is not None:
+    if not mode.adds_frames and payload.get("num_frames") is not None:
         sent.append("num_frames")
     if sent:
         raise InvalidJob(f"This run takes its {', '.join(sent)} from the source clip. Leave them out.")
-    num_frames = _frame_count(payload.get("num_frames"), capabilities) if mode.id == EXTEND else 0
+    num_frames = _frame_count(payload.get("num_frames"), capabilities) if mode.adds_frames else 0
     return 0, 0, num_frames, capabilities.frame_rate
 
 

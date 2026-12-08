@@ -106,6 +106,19 @@ Custom uses the input clip as conditioning and requires no effect weights or dow
 This is experimental: preservation of the source and adherence to the change are not yet validated.
 The named effects instead load their specialized LoRAs and use their measured recipes.
 
+MiniMax H3 on the Mac adds two modes that start from a clip: **Extend** and **Video to audio**.
+Add the clip by upload or drop, or choose **Use for Extend** or **Use for Video to audio** in a Video result's action menu.
+The empty slot names the longest clip the mode takes, and the run button waits while a longer clip is in the slot.
+Extend sets the added length with the duration slider. **Add ending frame** places one image on the last new frame.
+Video to audio keeps the clip's picture and length and writes new sound from the prompt.
+Both modes take the size and frame rate from the clip, and offer no Fast mode or LoRAs.
+
+On a model that reads an audio track two ways, such as MiniMax H3 on CUDA, choose **Reference** or **Soundtrack** above the track.
+A reference track goes with pictures, and the prompt names it as `<Audio 1>`.
+A soundtrack drives the clip's sound. **Start at** sets where in the track the clip begins.
+Beside keyframes, the track can only be a soundtrack.
+Keyframes on MiniMax H3 on the Mac carry `<Picture n>` labels: tap one to put it in the prompt. The pictures continue the numbering after them.
+
 For multiple Image edits, add the images as references and choose one result per image.
 Add per-reference instructions when each image needs a different change.
 Leaving the references as one composition produces one combined image instead.
