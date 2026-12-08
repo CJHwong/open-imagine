@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE
@@ -126,17 +128,45 @@ def test_the_flash_estimate_reads_each_measured_text_clip_within_a_tenth(width, 
     assert abs(figure.total_seconds - measured) / measured <= 0.1
 
 
-def test_the_flash_estimate_reads_both_picture_runs_and_the_track():
-    """Two pictures took 142.5 s at 512 x 288 and 304.9 s at 1024 x 576; a picture and a track
-    took 82.2 s. The figure rounds to 10 s."""
+@pytest.mark.parametrize(
+    ("width", "height", "pictures", "measured"),
+    [(512, 288, 1, 99.3), (512, 288, 2, 226.7), (1024, 576, 1, 173.5)],
+)
+def test_the_flash_estimate_reads_each_measured_picture_clip_within_a_tenth(width, height, pictures, measured):
+    """73 frames on 2026-12-08; one picture at 512 x 288 is the mean of 98.4, 101.1 and 98.4 s.
+    The fit reads each within 6%, and the figure rounds to 10 s."""
     from studio.l1_entities.video_estimate import estimate_clip
 
-    estimate = flash_capabilities().estimate
-    for width, height, measured in ((512, 288, 142.5), (1024, 576, 304.9)):
-        figure = estimate_clip(estimate, width, height, 124, pictures=2).total_seconds
-        assert figure is not None and abs(figure - measured) / measured < 0.06
-    track = estimate_clip(estimate, 512, 288, 124, pictures=1, audio=True).total_seconds
-    assert track is not None and abs(track - 82.2) / 82.2 < 0.1
+    figure = estimate_clip(flash_capabilities().estimate, width, height, 73, pictures=pictures).total_seconds
+    assert figure is not None and abs(figure - measured) / measured <= 0.1
+
+
+def test_the_flash_plan_of_one_picture_reads_the_measured_100_s_within_15_percent():
+    """A picture took about 100 s at 512 x 288 x 73, with or without a track. The old fit read 60 s."""
+    picture = _flash_plan(pictures=1).total_seconds
+    assert picture is not None and abs(picture - 100) / 100 <= 0.15
+
+
+@pytest.mark.parametrize("role", ["reference", "drive"])
+def test_a_flash_plan_with_a_picture_and_a_track_is_never_below_the_picture_alone(role):
+    """The old fit priced a picture and a reference track at 50 s, below the picture alone at 60 s."""
+    for width, height, frames in ((512, 288, 73), (1024, 576, 124), (512, 288, 345)):
+        alone = _flash_plan(width, height, frames, pictures=1).total_seconds
+        tracked = _flash_plan(width, height, frames, pictures=1, audio=True, audio_role=role).total_seconds
+        assert alone is not None and tracked is not None and tracked >= alone
+
+
+def _flash_plan(width=512, height=288, frames=73, **fields):
+    from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoUseCase
+    from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gateway import (
+        InMemoryVideoBackendCatalogGateway,
+    )
+    from tests.support.fakes import FakeVideoBackendGateway
+
+    backend = FakeVideoBackendGateway("flash", capabilities=flash_capabilities())
+    plans = PlanVideoUseCase(InMemoryVideoBackendCatalogGateway({"flash": backend}, "flash", ("flash",)))
+    clip = PlanVideoRequest(backend="", mode="generate", width=width, height=height, num_frames=frames, frame_rate=24)
+    return plans.execute(replace(clip, **fields)).estimate
 
 
 def test_a_drive_adds_no_time_on_base_or_flash():

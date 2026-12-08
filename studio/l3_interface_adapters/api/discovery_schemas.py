@@ -167,6 +167,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when a drive track costs what the clip without a track costs.",
                 },
+                "track_adds_no_time": {
+                    "type": "boolean",
+                    "description": "True when a track of either role costs what the clip without a track costs, pictures included.",
+                },
                 "fixed_parts": {
                     **stages,
                     "description": "The named pieces of fixed_seconds less enhance_seconds, in seconds that add up to it.",

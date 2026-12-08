@@ -151,6 +151,16 @@ def test_a_drive_that_adds_no_time_is_priced_as_the_clip_without_a_track():
     assert referenced > silent.estimate.total_seconds
 
 
+def test_a_track_that_adds_no_time_prices_the_pictures_as_the_clip_without_it():
+    plans = PlanVideoUseCase(drive_catalog(track_adds_no_time=True, picture_tokens=4.0))
+    pictured = plans.execute(request(pictures=1))
+
+    for role in ("reference", "drive"):
+        tracked = plans.execute(request(pictures=1, audio=True, audio_role=role))
+        assert tracked.estimate.total_seconds == pictured.estimate.total_seconds
+        assert "Track role" not in tracked.estimate.excludes
+
+
 def test_an_undeclared_drive_on_a_reference_first_model_is_unpriced():
     plan = PlanVideoUseCase(drive_catalog()).execute(request(audio=True, audio_role="drive"))
 

@@ -79,7 +79,7 @@ class PlanVideoUseCase:
             references=request.references,
             pictures=request.pictures,
             loras=len(request.loras),
-            audio=request.audio and not _drive_adds_no_time(request, capabilities),
+            audio=request.audio and not _track_adds_no_time(request, capabilities),
             enhance=request.enhance,
             fast_mode=request.fast_mode,
             adapter=adapter,
@@ -119,15 +119,16 @@ class PlanVideoUseCase:
         )
 
 
-def _drive_adds_no_time(request: PlanVideoRequest, capabilities: VideoCapabilities) -> bool:
+def _track_adds_no_time(request: PlanVideoRequest, capabilities: VideoCapabilities) -> bool:
     estimate = capabilities.estimate
-    return request.audio_role == DRIVE and estimate is not None and estimate.drive_adds_no_time
+    drive_free = estimate is not None and request.audio_role == DRIVE and estimate.drive_adds_no_time
+    return drive_free or (estimate is not None and estimate.track_adds_no_time)
 
 
 def _track_unpriced(request: PlanVideoRequest, capabilities: VideoCapabilities) -> bool:
     """A fit prices a track in the role it always had on this model. A track in the other
-    role has no figure, unless the model declares that a drive adds no time."""
-    if not request.audio or _drive_adds_no_time(request, capabilities):
+    role has no figure, unless the model declares that the track adds no time."""
+    if not request.audio or _track_adds_no_time(request, capabilities):
         return False
     legacy = REFERENCE if capabilities.mode(request.mode).reference_audio else DRIVE
     return request.audio_role not in ("", legacy)

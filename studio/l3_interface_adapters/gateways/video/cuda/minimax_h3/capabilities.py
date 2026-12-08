@@ -182,12 +182,19 @@ def minimax_h3_cuda_capabilities() -> VideoCapabilities:
 # base forward. The tail pays a decode of 0.66 s per megapixel plus an audio mux of 1.178 s per
 # second of clip: the VAE is the base's, and the mux grows with the 345-frame clip's 14 s of
 # sound. The decode constant is 0: the mux carries it for a short clip. The fit reads each clip
-# within 7.2%, and the 345-frame clip 2.5% low. Two pictures took 142.5 s at 512 x 288 and
-# 304.9 s at 1024 x 576, which solve to
-# 4.44 and 4.18 thousand tokens a picture. A picture and a 5 s track took 82.2 s, 2.6 times the
-# text clip; `guided_factor` carries that track factor, as it does for base H3. Flash runs no
-# guidance. A first frame took 34.1 s and a first and last frame 36.2 s. The first clip of the
-# child took 128.6 s, about 96 s more than a warm one.
+# within 7.2%, and the 345-frame clip 2.5% low. A picture adds 7.0 thousand tokens to each
+# forward at either size, with no fixed cost. Measured on Spark on 2026-12-08 at 73 frames,
+# seed 7, warm, through the studio:
+#
+#   size          pictures  step     total                    this fit
+#   512 x 288      1        12.3 s   98.4, 101.1, 98.4 s      93.6 s
+#   512 x 288      2        30.6 s   226.7 s                  213.7 s
+#   1024 x 576     1        23.3 s   173.5 s                  183.5 s
+#
+# A picture with a 5 s reference track took 100.7 and 101.1 s, the time of the picture alone:
+# Flash runs no guidance, so a track of either role adds no time. A first frame took 34.1 s and
+# a first and last frame 36.2 s. The first clip of the child took 128.6 s, about 96 s more than
+# a warm one.
 FLASH_ESTIMATE = VideoEstimate(
     load=(0.0, 0.0),
     stage_1=(0.0, 0.0),
@@ -195,11 +202,11 @@ FLASH_ESTIMATE = VideoEstimate(
     decode=(0.0, 0.66),
     mux_seconds=1.178,
     fixed_seconds=0.6,
-    guided_factor=2.6,
-    picture_tokens=4.3,
+    picture_tokens=7.0,
     forwards=FLASH_STEPS,
     # The same runs on Flash: 15.9 s with a drive against 15.6 s without.
     drive_adds_no_time=True,
+    track_adds_no_time=True,
     excludes=("weight download", "queue wait", "the first load, about 95 s", "keyframe rows"),
 )
 
