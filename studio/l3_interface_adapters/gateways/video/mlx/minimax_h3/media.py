@@ -14,6 +14,9 @@ import numpy as np
 
 # The boxes on the path from `moov` to the chunk offset tables.
 INDEX_CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"stbl"}
+# The silent samples ffmpeg's AAC encoder puts before the sound. A fragmented MP4 carries no
+# edit list for the sound, so a player plays them and the sound starts 32 ms after the picture.
+AAC_PRIMING_SAMPLES = 1024
 
 
 def check_tools():
@@ -29,7 +32,9 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
     video = np.ascontiguousarray(video, dtype=np.uint8)
     frames, height, width, _ = video.shape
     wave_bytes = io.BytesIO()
-    audio = np.asarray(audio, dtype=np.float32)
+    # Drop the sound's first 32 ms, so the encoder's priming takes their place and every later
+    # sample plays at its own time. Without this, an extension of the clip adds 32 ms each time.
+    audio = np.asarray(audio, dtype=np.float32)[:, AAC_PRIMING_SAMPLES:]
     with wave.open(wave_bytes, "wb") as writer:
         writer.setnchannels(audio.shape[0])
         writer.setsampwidth(2)
@@ -64,12 +69,20 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
         str(frames),
         "-c:v",
         "libx264",
+        # No B-frames. A fragmented MP4 has no edit list, so B-frames would start the picture two
+        # frames (83 ms) after the sound, and an extension of the clip would add that again.
+        "-bf",
+        "0",
         "-crf",
         str(crf),
         "-pix_fmt",
         "yuv420p",
         "-movflags",
         "frag_keyframe+empty_moov",
+        # Without an edit list the picture reads one frame longer than it is, and a decode of
+        # the clip, as an extension makes, gains a frame.
+        "-use_editlist",
+        "1",
         "-f",
         "mp4",
         "pipe:1",
