@@ -68,8 +68,10 @@ def clip_payload(
     last frame go to the pipeline as its own two, and a keyframe inside the clip goes to the child,
     which places it on that frame.
 
-    A keyframe stays a keyframe. A reference track beside keyframes is refused: no released
-    conditioning path takes both, and a keyframe sent as a picture would lose its frame.
+    Pictures beside keyframes run the keyframe workflow, each picture on its own grid before the
+    clip, as the Mac engine runs them. A keyframe stays a keyframe. A reference track beside
+    keyframes is refused: no released conditioning path takes both, and a keyframe sent as a
+    picture would lose its frame.
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
@@ -102,8 +104,6 @@ def clip_payload(
         payload["references"] = [_medium(reference) for reference in job.reference_media()]
         payload["reference_edge"] = reference_edge
         return payload
-    if job.pictures and job.references:
-        raise InvalidJob(f"{name} on CUDA takes pictures or keyframes, not both.")
     if track is not None and job.references:
         raise InvalidJob(
             f"{name} on CUDA does not take keyframes with an audio reference. Remove the keyframes, "
@@ -115,7 +115,10 @@ def clip_payload(
         payload["pictures"] = [_png(picture) for picture in job.pictures]
         if track is not None:
             payload["audio"] = base64.b64encode(track.data).decode("ascii")
+    if not job.references:
         return payload
+    if job.pictures:
+        payload["reference_edge"] = reference_edge
     last = job.num_frames - 1
     frames = [reference.frame_index for reference in job.references]
     if len(set(frames)) < len(frames):

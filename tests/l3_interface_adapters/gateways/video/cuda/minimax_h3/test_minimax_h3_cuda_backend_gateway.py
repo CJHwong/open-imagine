@@ -15,7 +15,7 @@ from studio.l1_entities.video_job import (
     VideoPicture,
     VideoReference,
 )
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES, REFERENCE_EDGE
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
     clip_payload,
@@ -157,9 +157,13 @@ def test_a_drive_track_with_pictures_runs_the_reference_workflow_without_a_refer
     assert "audio" not in payload
 
 
-def test_pictures_beside_a_keyframe_are_refused_because_the_workflows_differ():
-    with pytest.raises(InvalidJob, match="pictures or keyframes, not both"):
-        clip_payload(job(pictures=(picture(),), references=(still(0),)))
+def test_pictures_beside_keyframes_go_with_them_to_the_keyframe_workflow():
+    payload = clip_payload(job(pictures=(picture(b"p"),), references=(still(0, b"a"), still(60, b"b"))))
+
+    assert payload["pictures"] == [encoded(b"p")]
+    assert payload["first"] == encoded(b"a") and payload["keyframes"] == [{"png": encoded(b"b"), "frame": 60}]
+    assert payload["reference_edge"] == REFERENCE_EDGE
+    assert "reference_edge" not in clip_payload(job(references=(still(0, b"a"),)))
 
 
 @pytest.mark.parametrize(

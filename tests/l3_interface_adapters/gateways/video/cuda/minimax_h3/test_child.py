@@ -1300,7 +1300,7 @@ def test_timed_keyframes_join_the_ends_in_the_order_of_their_frames(world):
     _, resize, _ = keyframe_steps(world)
     state = State(image="a", last_image="d", timed_keyframes=[("c", 90), ("b", 30)])
 
-    resize(None, state)
+    resize(SimpleNamespace(vae_spatial_compression_ratio=16), state)
 
     assert state["keyframe_anchors"] == ("first", "frame:30", "frame:90", "last")
     assert state["keyframes"] == ["a", "b", "c", "d"]
@@ -1459,3 +1459,109 @@ def test_a_run_with_listed_references_sets_the_reference_edge_and_skips_the_pict
     assert pipe.calls[-1]["references"] == ["listed", 1]
     assert pipe.components["canvas_short_edge"] == 288
     assert pipe.components["canvas_max_pixels"] == int(288 * 288 * 1344 / 768)
+
+
+def test_pictures_follow_the_timed_keyframes_each_named_by_its_latent_grid(world):
+    _, resize, _ = keyframe_steps(world)
+    square, wide = Image.new("RGB", (512, 512)), Image.new("RGB", (896, 512))
+    state = State(image="a", timed_keyframes=[("b", 36)], keyframe_pictures=[square, wide])
+
+    resize(SimpleNamespace(vae_spatial_compression_ratio=16), state)
+
+    assert state["keyframe_anchors"] == ("first", "frame:36", "picture:32x32", "picture:32x56")
+    assert state["keyframes"] == ["a", "b", square, wide]
+
+
+def test_pictures_beside_a_first_frame_alone_join_it_with_no_timed_keyframe(world):
+    _, resize, _ = keyframe_steps(world)
+    square = Image.new("RGB", (512, 512))
+    state = State(image="a", timed_keyframes=None, keyframe_pictures=[square])
+
+    resize(SimpleNamespace(vae_spatial_compression_ratio=16), state)
+
+    assert (state["keyframe_anchors"], state["keyframes"]) == (("first", "picture:32x32"), ["a", square])
+
+
+def test_each_picture_takes_one_slot_after_the_text_on_its_own_grid_and_the_media_clock_moves_past_them():
+    """10 text rows, then the first frame and frame 36 at 2 x 2 latent cells over a 4 x 4 frame,
+    then a 4 x 4 and a 4 x 8 picture. Two pictures start the media clock at 12."""
+    positions, tags, video, audio, condition = child.picture_positions(
+        np.full(10, 7), 3, 4, 4, 2, (1, 2, 2), 2, 5, 9, ("first", "frame:36", "picture:4x4", "picture:4x8")
+    )
+
+    assert condition == 4 + 4 + 4 + 8
+    assert list(positions[10:18:4, 0]) == [12, 12 + 36 * 5 / 3]
+    assert list(positions[18:30, 0]) == [10] * 4 + [11] * 8
+    square, _ = child.spatial_grid(4, 4, 2, 2)
+    wide, _ = child.spatial_grid(4, 8, 2, 2)
+    assert np.array_equal(positions[18:22, 1:], square) and np.array_equal(positions[22:30, 1:], wide)
+    assert list(positions[30:34, 0]) == [12, 13, 12, 13]
+    assert list(positions[34::4, 0]) == [12, 12 + 5 / 3, 12 + 5 / 3 * 5]
+    assert list(audio) == [30, 31, 32, 33] and list(video) == [*range(10, 30), *range(34, 46)]
+    assert list(tags[:10]) == [7] * 10 and set(tags[audio]) == {5} and set(tags[video]) == {9}
+
+
+def test_a_square_grid_spans_zero_to_thirty_two_and_a_wide_one_is_centred_on_its_own_area():
+    square, width = child.spatial_grid(4, 4, 2, 2)
+    assert list(width) == [0, 16] and square.tolist() == [[0, 0], [0, 16], [16, 0], [16, 16]]
+    wide, width = child.spatial_grid(2, 8, 1, 2)
+    assert list(width) == [-16, 0, 16, 32] and wide.shape == (8, 2)
+
+
+def test_the_last_frame_sits_one_frame_before_the_clips_rotary_span():
+    assert child.anchor_time("first", 7) == 0
+    assert child.anchor_time("last", 7) == pytest.approx(5 / 3 * (1 + 4 * 4 + 1 + 4) - 5 / 3)
+    assert child.anchor_time("frame:12", 7) == 20
+
+
+def test_a_layout_with_a_picture_is_built_by_the_picture_rule(world, monkeypatch):
+    _, _, layout = keyframe_steps(world)
+    monkeypatch.setattr(sys.modules["torch"], "from_numpy", lambda array: array, raising=False)
+    text = np.ones(10).view(TextTags)
+
+    packed = layout.build_packed_sequence(text, 3, 4, 4, 2, (1, 2, 2), 2, 5, 9, ("frame:6", "picture:4x4"))
+
+    expected = child.picture_positions(np.ones(10), 3, 4, 4, 2, (1, 2, 2), 2, 5, 9, ("frame:6", "picture:4x4"))
+    assert np.array_equal(packed[0], expected[0]) and list(packed[4]) == list(range(10))
+    assert packed[5:] == (8, 0)
+
+
+class TextTags(np.ndarray):
+    def numpy(self):
+        return np.asarray(self)
+
+
+def test_a_picture_is_put_on_its_own_canvas_at_the_reference_edge():
+    assert child.reference_picture(Image.new("RGB", (1600, 900)), 288).size == (512, 288)
+    same = Image.new("RGB", (512, 288))
+    assert child.reference_picture(same, 288) is same
+    assert child.reference_picture(Image.new("RGB", (40, 30)), 288).size == (384, 288)
+    with pytest.raises(ValueError, match="within 1:4 and 4:1, got 900x200"):
+        child.reference_picture(Image.new("RGB", (900, 200)), 288)
+
+
+def test_pictures_beside_the_ends_take_the_macs_sentence_whole():
+    """New conditioning, so no earlier output to keep: the sentence opens for any keyframe but a
+    lone first frame, in the Mac's two forms."""
+    assert child.aligned_prompt("A kite.", ["first"], 73, ends_too=True) == "A kite."
+    assert child.aligned_prompt("A kite.", ["last"], 73, ends_too=True) == (
+        "How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the "
+        "3.04-second mark of the target video.\n\nA kite."
+    )
+    assert child.aligned_prompt("A kite.", ["first", "last"], 73, ends_too=True).startswith(
+        "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the "
+        "0.00-second mark of the target video; Picture 2"
+    )
+
+
+def test_pictures_beside_keyframes_ride_the_keyframe_workflow_at_the_reference_edge(world):
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(pipe, {**job, "last": png(size=(40, 30)), "pictures": [png(size=(60, 30))], "reference_edge": 64})
+
+    arguments = pipe.calls[-1]
+    assert "references" not in arguments and arguments["last_image"].size == (32, 18)
+    assert [image.size for image in arguments["keyframe_pictures"]] == [(128, 64)]
+    assert arguments["prompt"].startswith("How the reference pictures align with the target video — <Picture 1>")
+    assert "timed_keyframes" not in arguments

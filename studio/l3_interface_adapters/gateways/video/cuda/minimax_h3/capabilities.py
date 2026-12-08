@@ -106,6 +106,9 @@ GENERATE = VideoMode(
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
     ),
     lists_media=True,
+    # Pictures beside keyframes run the keyframe workflow, numbered after the keyframes.
+    pictures_with_keyframes=True,
+    numbered_keyframes=True,
     placeholder="Describe the scene, the motion and the sound.",
 )
 

@@ -61,9 +61,10 @@ def test_the_fast_estimate_counts_the_measured_nineteen_forwards():
     assert "Fast mode speedup" not in figure.excludes
 
 
-def test_the_form_takes_nine_pictures_and_the_track_as_a_reference_beside_no_keyframe():
+def test_the_form_takes_nine_pictures_beside_keyframes_numbered_after_them_and_the_track_as_a_reference():
     mode = minimax_h3_cuda_capabilities().mode("generate")
-    assert (mode.max_pictures, mode.reference_audio, mode.pictures_with_keyframes) == (9, True, False)
+    assert (mode.max_pictures, mode.reference_audio, mode.pictures_with_keyframes) == (9, True, True)
+    assert mode.numbered_keyframes
     assert not mode.keyframes_at_ends
 
 
