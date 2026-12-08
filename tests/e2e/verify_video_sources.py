@@ -270,11 +270,22 @@ def check_sound_switch(browser, base, clip, failures):
         record(failures, kept == "false", f"{backend}-sound-choice-survives-a-mode", kept)
         page.locator(f'label[for="video-mode-{keeps["id"]}"]').click()
         add(page, clip)
-        if page.locator("#video-adapters-toggle").is_visible():
-            page.locator("#video-adapters-toggle").click()
-            page.locator("#video-adapters [role=menuitem]").first.click()
         page.fill("#video-prompt", "A quiet street.")
         page.wait_for_timeout(1500)
+        # An effect that waits for a style image sends no plan, so take the first that runs.
+        # The menu fills as it opens.
+        toggle = page.locator("#video-adapters-toggle")
+        effects = page.locator("#video-adapters [role=menuitem]")
+        index = 0
+        while toggle.is_visible() and last(sent, "/videos/plan").get("mode") != keeps["id"]:
+            toggle.click()
+            page.wait_for_timeout(300)
+            if index >= effects.count():
+                toggle.click()
+                break
+            effects.nth(index).click()
+            page.wait_for_timeout(1500)
+            index += 1
         plan = last(sent, "/videos/plan")
         record(
             failures,
