@@ -35,17 +35,9 @@ GENERATE = VideoMode(
     placeholder="Describe the scene, the motion and the sound.",
 )
 
-# The base schedule has nine sigma points, so eight transformer evaluations. Fast mode runs
-# four on the same weights. On 2026-11-09, on an M5 Pro with 64 GiB, seven 1024 x 576 clips of
-# 124 frames, each from one still, took about 417 s at four against 754 s at eight, with the
-# same 29.2 GiB worker peak. The engine's authors found that a shorter schedule fails first on
-# long clips. That is a risk to the quality and no limit of the machine, so Fast mode takes a
-# larger clip too: the note of the mode names the size that was measured, FAST_MEASURED_ROWS,
-# and the person judges the clip. The memory gate still refuses what the machine cannot hold.
-# A still adds one latent frame of rows.
-# The source clips of the window 2 and window 5 runs through the worker, on 2026-12-08: an extend
-# took a source of up to 217 frames (9.0 s), and a video-to-audio run one of up to 124 (5.2 s).
-EXTEND_SOURCE_SECONDS = 9.0
+# The longest source clips measured on 2026-12-08: an extend of a 145-frame source (6.0 s), and a
+# video to audio of a 124-frame one (5.2 s).
+EXTEND_SOURCE_SECONDS = 6.0
 SCORE_SOURCE_SECONDS = 5.2
 EXTEND = VideoMode(
     "extend",
@@ -69,6 +61,14 @@ VIDEO_TO_AUDIO = VideoMode(
 )
 SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
 
+# The base schedule has nine sigma points, so eight transformer evaluations. Fast mode runs
+# four on the same weights. On 2026-11-09, on an M5 Pro with 64 GiB, seven 1024 x 576 clips of
+# 124 frames, each from one still, took about 417 s at four against 754 s at eight, with the
+# same 29.2 GiB worker peak. The engine's authors found that a shorter schedule fails first on
+# long clips. That is a risk to the quality and no limit of the machine, so Fast mode takes a
+# larger clip too: the note of the mode names the size that was measured, FAST_MEASURED_ROWS,
+# and the person judges the clip. The memory gate still refuses what the machine cannot hold.
+# A still adds one latent frame of rows.
 BASE_FORWARDS = 8
 FAST_FORWARDS = 4
 FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)

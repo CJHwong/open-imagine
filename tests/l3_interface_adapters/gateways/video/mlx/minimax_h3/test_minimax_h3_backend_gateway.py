@@ -1,6 +1,7 @@
 import base64
 import json
 import shutil
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -954,7 +955,10 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
     ("job_value", "reason"),
     [
         (lambda: source_job(width=1920, height=1080), "at most"),
-        (lambda: source_job(frames=0), "at most"),
+        (lambda: source_job(frames=0), "could not read"),
+        (lambda: source_job(frames=145), "at most 6 s"),
+        (lambda: source_job(0, frames=126), "at most 5.2 s"),
+        (lambda: replace(source_job(), fast_mode=True), "no Fast mode"),
         (lambda: replace(source_job(), pictures=(VideoPicture("private.png", b"png"),)), "no pictures"),
         (lambda: replace(source_job(), audio=VideoAudio(b"wav", "private.wav")), "no pictures"),
         (lambda: replace(source_job(0), references=(still(0),)), "no keyframe"),
@@ -969,3 +973,35 @@ def test_a_source_run_refuses_what_its_mode_does_not_take_before_starting_a_chil
         MinimaxH3BackendGateway(ready).run(job_value())
 
     assert not ready.run_process.called
+
+
+def test_a_source_run_reports_the_steps_of_every_window(ready):
+    progress = Mock()
+
+    def execute(command, **options):
+        options["consume"]('{"event":"step","step":9,"total":16}\n{"event":"step","step":9,"total":12}\n')
+        options["consume_output"](clip_bytes(frames=217))
+
+    ready.run_process = execute
+
+    MinimaxH3BackendGateway(ready).run(source_job(175, frames=73), progress)
+
+    progress.assert_called_once_with(9, 16, 7)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("probe"), subprocess.TimeoutExpired("ffprobe", 120)])
+def test_a_source_probe_that_fails_or_hangs_names_no_file(ready, monkeypatch, error):
+    def fail(_data):
+        raise error
+
+    monkeypatch.setattr(h3_gateway, "probe_media", fail)
+
+    with pytest.raises(InvalidJob, match=r"^H3 could not read the source clip\.$"):
+        MinimaxH3BackendGateway(ready).run(source_job())
+
+
+def test_an_unreadable_result_of_a_source_run_is_refused(ready):
+    _sent, ready.run_process = returning(b"\0\0\0\x18ftypbroken")
+
+    with pytest.raises(InvalidJob, match="did not return a readable MP4"):
+        MinimaxH3BackendGateway(ready).run(source_job())

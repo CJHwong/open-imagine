@@ -3250,7 +3250,7 @@ with sync_playwright() as playwright:
     drawn = source_page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
     check(
         "a mode that takes a source clip stays in the API and off the video form",
-        "extend" in offered and "extend" not in drawn and "video_to_audio" not in drawn,
+        "extend" in offered and "generate" in drawn and "extend" not in drawn and "video_to_audio" not in drawn,
         f"offered {offered}, drawn {drawn}",
     )
     source_page.close()

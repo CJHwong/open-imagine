@@ -328,12 +328,15 @@ def test_source_mux_closes_its_pipes_when_spawn_fails(monkeypatch, media_tools):
 
 
 def test_source_mux_reaps_a_timed_out_encoder(monkeypatch, media_tools):
+    started = []
+
     class Slow:
         returncode = None
 
         def __init__(self, *_args, **_kwargs):
             self.killed = False
             self.calls = 0
+            started.append(self)
 
         def communicate(self, *_args, **_kwargs):
             self.calls += 1
@@ -349,3 +352,7 @@ def test_source_mux_reaps_a_timed_out_encoder(monkeypatch, media_tools):
 
     with pytest.raises(subprocess.TimeoutExpired):
         media.mux_audio(clip(), np.zeros((2, 10), np.float32), 32000)
+
+    # The encoder is killed and reaped, so it leaves no process holding the clip.
+    (encoder,) = started
+    assert encoder.killed and encoder.calls == 2

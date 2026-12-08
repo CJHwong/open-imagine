@@ -33,12 +33,13 @@ The built-in integration drives Phosphene's staged runner at commit
 - Fast mode runs four on the same weights. It was measured up to 1024 x 576 at 124 frames with one keyframe. See
   "Fast mode" below.
 - LoRA files that your settings list. See "LoRAs" below.
-- Extend: a source clip of up to 9 s, plus 73 to 175 new frames, with an optional ending frame on
-  the last frame of the result. The engine reads the source on its own size, put on the 32-pixel
+- Extend: a source clip of up to 6 s, plus 73 to 175 new frames in steps of 17, with an optional
+  ending frame on the last frame of the result. Fast mode is off for it. The engine reads the source on its own size, put on the 32-pixel
   grid, at 24 fps. A 30 fps source keeps its duration. The engine re-encodes the source part,
   and the result is the source and then the new frames.
-- Video to audio: a source clip of up to 5.2 s gets a new soundtrack. The result keeps the
-  source's picture stream byte for byte, at the source's own rate, and replaces only the sound.
+- Video to audio: a source clip of up to 5.2 s gets a new soundtrack. The result copies the
+  source's picture stream without a re-encode, at the source's own rate, and replaces only the
+  sound. In the measured runs the picture stream's MD5 matched the source's.
 - A source clip is read in memory. A clip that ffprobe cannot read is refused with "H3 could not
   read the source clip.", which names no file.
 - Ordered batches use Studio's sequential fallback. One child renders one clip.
@@ -312,7 +313,7 @@ the clip gives back exactly its frames. In ffmpeg's decode the picture and each 
 then start at their own time. On three measured clips the file grew 13 to 15%.
 A source clip takes the same path. The worker answers the engine's probe, frame read and mux of
 the source from memory, and ffmpeg decodes and muxes it through pipes. Its duration, size and crop
-appear on the ffmpeg command line while the run lasts.
+appear on the ffmpeg command line while the run lasts, with its frame rate and frame count.
 No prompt, still, picture, track, source, metrics, WAV, frames or MP4 file is written by this path.
 Only numerical step and phase metrics cross stderr, with the index and layer counts of a LoRA
 that does not fit. Engine diagnostics are suppressed.

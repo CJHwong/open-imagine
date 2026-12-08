@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import shutil
+import subprocess
 from pathlib import Path
 
 from PIL import Image
@@ -16,7 +17,14 @@ from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 
-from .capabilities import BASE, CAPABILITIES, FAST_FORWARDS, PICTURE_SIZE
+from .capabilities import (
+    BASE,
+    CAPABILITIES,
+    EXTEND_SOURCE_SECONDS,
+    FAST_FORWARDS,
+    PICTURE_SIZE,
+    SCORE_SOURCE_SECONDS,
+)
 from .launcher import uv_launcher
 from .media import probe_media
 from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, weights_ready
@@ -55,16 +63,20 @@ def _window(frames):
     return min(CAPABILITIES.max_frames, CAPABILITIES.min_frames + steps * CAPABILITIES.frame_step)
 
 
-def _source_canvas(source):
+def _source_canvas(source, max_seconds):
     """The canvas the engine reads a source clip on: its own size on the 32-pixel grid. The
-    message names no file, because the clip of a private run is part of its settings."""
+    messages name no file, because the clip of a private run is part of its settings."""
     try:
         facts = probe_media(source.data)
-    except (RuntimeError, ValueError, OSError):
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
         raise InvalidJob("H3 could not read the source clip.") from None
+    if not facts["frames"] or not facts["fps"]:
+        raise InvalidJob("H3 could not read the source clip.")
+    if facts["duration"] > max_seconds:
+        raise InvalidJob(f"This H3 run takes a source clip of at most {max_seconds:g} s. Trim the clip.")
     step = CAPABILITIES.dimension_step
     width, height = (max(step, round(side / step) * step) for side in (facts["width"], facts["height"]))
-    if not facts["frames"] or not facts["fps"] or not _fits(width, height):
+    if not _fits(width, height):
         raise InvalidJob(
             f"H3 takes a source clip of {CAPABILITIES.min_dimension}-{CAPABILITIES.max_dimension} pixels a "
             f"side, with at most {MOST_PIXELS} pixels."
@@ -190,7 +202,9 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                     and event.get("event") == "step"
                     and type(event.get("step")) is int
                     and type(event.get("total")) is int
-                    and 0 < event["step"] <= event["total"] == forwards
+                    and 0 < event["step"] <= event["total"]
+                    # A source run of more than one window counts the steps of all of them.
+                    and (event["total"] == forwards or (job.source is not None and event["total"] % forwards == 0))
                     and progress
                 ):
                     progress(event["step"], event["total"], seed)
@@ -221,7 +235,10 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             return VideoResult(bytes(output), job.width, job.height, job.num_frames, job.frame_rate, seed)
         # A source run's size, length and rate come from its clip, so the result reports what it
         # delivers. A video-to-audio run keeps the source's picture and its rate.
-        delivered = probe_media(bytes(output))
+        try:
+            delivered = probe_media(bytes(output))
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+            raise InvalidJob("H3 did not return a readable MP4 clip.") from None
         return VideoResult(
             bytes(output), delivered["width"], delivered["height"], delivered["frames"], round(delivered["fps"]), seed
         )
@@ -243,9 +260,13 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
     def _source_geometry(self, job):
         """The canvas and the window of an extend, which adds `num_frames`, or of a
         video-to-audio run, which adds none and makes the sound of every source frame."""
-        facts, width, height = _source_canvas(job.source)
+        facts, width, height = _source_canvas(
+            job.source, EXTEND_SOURCE_SECONDS if job.num_frames else SCORE_SOURCE_SECONDS
+        )
         if job.pictures or job.audio is not None or job.loras:
             raise InvalidJob("An H3 extend or video-to-audio run takes no pictures, track or LoRAs.")
+        if job.fast_mode:
+            raise InvalidJob("An H3 extend or video-to-audio run has no Fast mode. Turn Fast mode off.")
         if not job.num_frames:
             if job.references:
                 raise InvalidJob("An H3 video-to-audio run takes no keyframe.")
