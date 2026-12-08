@@ -335,20 +335,28 @@ def test_only_the_clips_go_to_the_probe_by_their_place_among_the_media():
     assert [(clip["index"], clip["data"]) for clip in probe.request.call_args.args[0]["clips"]] == [(1, "a"), (2, "b")]
 
 
-@pytest.mark.parametrize(("frames", "rate"), [(346, 24), (433, 30)])
-def test_a_clip_longer_than_the_model_takes_is_refused_before_the_run_by_the_shared_rule(frames, rate):
+@pytest.mark.parametrize(
+    ("frames", "rate", "message"),
+    [
+        (346, 24, "takes a reference clip of at most 14.38 s. Trim the clip."),
+        (433, 30, "takes a reference clip of at most 14.38 s. Trim the clip."),
+        (21, 24, "takes a reference clip of at least 0.92 s. Use a longer clip."),
+    ],
+)
+def test_a_clip_of_a_length_the_model_cannot_take_is_refused_before_the_run_by_the_shared_rule(frames, rate, message):
     """The length is the child's count on the model's clock, never the container's duration."""
     child, probe = engine(), engine(False, {"frames": frames, "rate": rate})
 
-    with pytest.raises(InvalidJob, match=re.escape("takes a reference clip of at most 14.38 s. Trim the clip.")):
+    with pytest.raises(InvalidJob, match=re.escape(message)):
         MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
 
     child.request.assert_not_called()
     probe.stop.assert_called_once()
 
 
-def test_a_clip_of_the_longest_length_the_model_takes_runs():
-    child = engine(True, {"frames": 345, "rate": 24})
+@pytest.mark.parametrize("frames", [22, 345])
+def test_the_shortest_and_longest_clip_the_model_takes_both_run(frames):
+    child = engine(True, {"frames": frames, "rate": 24})
     assert MinimaxH3CudaBackendGateway(child).run(clip_job("walk.mp4")).mp4 == b"out"
 
 

@@ -184,5 +184,5 @@ def test_a_reference_clip_is_listed_media_and_an_audio_reference_takes_a_picture
     mode = capabilities.mode("generate")
     clip, sound = mode.kind(VIDEO), mode.kind(AUDIO, REFERENCE)
     assert clip is not None and sound is not None
-    assert (clip.maximum, clip.max_seconds) == (1, 345 / 24)
+    assert (clip.maximum, clip.max_seconds, clip.min_seconds) == (1, 345 / 24, 22 / 24)
     assert sound.requires_any == (PICTURE, VIDEO) and sound.requires == ()

@@ -47,6 +47,8 @@ MAX_STILLS = 3
 # which `[minimax_h3] reference_edge` overrides.
 MAX_PICTURES = 9
 MAX_CLIPS = 1
+# The shortest reference clip, the same on the Mac: 22 frames on the model's 24 fps clock.
+MIN_CLIP_FRAMES = 22
 REFERENCE_EDGE = 288
 
 # Measured on the DGX Spark on 2026-11-21 through the Studio API: text, seed 7, sound on, Fast
@@ -101,7 +103,7 @@ GENERATE = VideoMode(
     references=(
         ReferenceKind(KEYFRAME, 0, MAX_STILLS, strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0)),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
-        ReferenceKind(VIDEO, 0, MAX_CLIPS, max_seconds=MAX_FRAMES / 24),
+        ReferenceKind(VIDEO, 0, MAX_CLIPS, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
         ReferenceKind(AUDIO, 0, 1, requires_any=(PICTURE, VIDEO), role=REFERENCE),
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
     ),
