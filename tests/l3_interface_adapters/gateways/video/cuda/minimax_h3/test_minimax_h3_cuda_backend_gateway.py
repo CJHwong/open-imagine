@@ -259,10 +259,11 @@ def test_keyframes_beside_a_reference_clip_are_refused_by_name():
         clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(0),)))
 
 
-def test_a_drive_rides_beside_listed_media():
+def test_a_drive_rides_beside_listed_media_and_a_clip_brings_no_sound_unless_asked():
     clip = VideoClipReference(name="walk.mp4", data=b"mp4")
     payload = clip_payload(job(clips=(clip,), order=(VIDEO,), audio=sound(b"song")))
-    assert payload["audio_drive"] == encoded(b"song") and payload["references"][0]["kind"] == "video"
+    assert payload["audio_drive"] == encoded(b"song")
+    assert payload["references"] == [{"kind": "video", "data": encoded(b"mp4"), "sound": False}]
 
 
 def test_the_gateway_sends_its_reference_edge():
