@@ -881,7 +881,7 @@ function growPrompt() {
 }
 
 // Templates come from the backend, tuned on its model.
-const PLACEHOLDER = /\[[^\]\n]+\]/;
+const PLACEHOLDER = globalThis.STUDIO_TEMPLATE_BLANK;
 
 // The list is rebuilt on each open, because it follows the current mode. The
 // header and the hint are not items, so arrow keys and Tab skip them.
@@ -923,7 +923,7 @@ function useTemplate(text) {
   selectPlaceholder(0);
 }
 
-// Selects the next [placeholder] at or after a position, so typing replaces
+// Selects the next {{blank}} at or after a position, so typing replaces
 // it. Returns false when none is left, and Tab then moves focus as usual.
 function selectPlaceholder(from) {
   const found = PLACEHOLDER.exec(page.el.promptInput.value.slice(from));

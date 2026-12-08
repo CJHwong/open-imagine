@@ -1,9 +1,9 @@
 """Attach a family's localized text without moving its canonical template IDs."""
 
-import re
 from dataclasses import replace
 from typing import NotRequired, TypedDict
 
+from studio.l1_entities.capabilities import TEMPLATE_BLANK
 from studio.l1_entities.template_translation import TemplateFieldTranslation, TemplateTranslation
 
 
@@ -22,8 +22,8 @@ def translate_templates(templates, translations: dict[str, TemplateTranslationSo
         if entry is None:
             result.append(template)
             continue
-        original = re.findall(r"\[([^\]\n]+)\]", template.text)
-        localized = re.findall(r"\[([^\]\n]+)\]", entry["text"])
+        original = TEMPLATE_BLANK.findall(template.text)
+        localized = TEMPLATE_BLANK.findall(entry["text"])
         if len(original) != len(localized):
             raise ValueError(f"{template.name}: translated template must preserve its placeholders")
         order = entry.get("placeholder_order", tuple(range(len(original))))
@@ -31,7 +31,7 @@ def translate_templates(templates, translations: dict[str, TemplateTranslationSo
             raise ValueError(f"{template.name}: placeholder_order must preserve every field")
         pairs = tuple((original[index], label) for index, label in zip(order, localized, strict=True))
         fields = iter(pairs)
-        canonical_text = re.sub(r"\[([^\]\n]+)\]", lambda _, fields=fields: "[" + next(fields)[0] + "]", entry["text"])
+        canonical_text = TEMPLATE_BLANK.sub(lambda _, fields=fields: "{{" + next(fields)[0] + "}}", entry["text"])
         result.append(
             replace(
                 template,

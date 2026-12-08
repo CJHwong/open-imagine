@@ -445,15 +445,20 @@ with sync_playwright() as playwright:
     check("Escape closes the menu", page.locator("#templates").is_hidden())
     page.click("#templates-toggle")
     page.get_by_role("menuitem", name="Poster with text").click()
-    check("first placeholder selected", selection(page) == "[what]", selection(page))
+    check("first placeholder selected", selection(page) == "{{what}}", selection(page))
     page.keyboard.type("a night market")
     page.keyboard.press("Tab")
-    check("Tab selects the next placeholder", selection(page) == "[lettering style]", selection(page))
+    check("Tab selects the next placeholder", selection(page) == "{{lettering style}}", selection(page))
     check(
-        "run blocked while brackets remain",
-        page.is_disabled("#go") and "brackets" in page.inner_text("#go-sub"),
+        "run blocked while blanks remain",
+        page.is_disabled("#go") and "blank" in page.inner_text("#go-sub"),
         page.inner_text("#go-sub"),
     )
+    # Square brackets are some models' own syntax, so a typed [..] is the writer's words and
+    # the run takes them as they are.
+    page.fill("#prompt", "A ceramic teapot [style: ink wash] on a table.")
+    page.dispatch_event("#prompt", "input")
+    check("a typed [..] does not block the run", not page.is_disabled("#go"), page.inner_text("#go-sub"))
 
     # Generate two small images with Cmd+Enter
     page.fill("#prompt", "A ceramic teapot on a linen tablecloth, soft window light from the left.")

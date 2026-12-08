@@ -97,6 +97,11 @@ def test_discovery_schemas_describe_fields_clients_need_to_build_a_request():
     assert schemas["Studio"]["properties"]["video"]["properties"]["capabilities"]["$ref"].endswith("/VideoCapabilities")
 
 
+def test_the_template_schema_names_the_blank_syntax_the_api_fills():
+    text = openapi_document()["components"]["schemas"]["Template"]["properties"]["text"]["description"]
+    assert "{{field}}" in text and "[field]" not in text
+
+
 def test_each_media_workspace_publishes_where_to_check_templates_before_generation():
     document = openapi_document()
     schemas = document["components"]["schemas"]

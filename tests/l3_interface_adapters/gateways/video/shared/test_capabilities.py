@@ -126,7 +126,7 @@ def test_a_plugin_pack_with_a_family_it_cannot_have_is_refused(family, options, 
 
 
 def test_new_camera_templates_keep_the_measured_scene_and_motion():
-    import re
+    from studio.l1_entities.capabilities import TEMPLATE_BLANK
 
     templates = {template.name: template for template in ltx25_mlx_capabilities().templates}
     values = {
@@ -147,12 +147,12 @@ def test_new_camera_templates_keep_the_measured_scene_and_motion():
         "Slow push-in": "The camera slowly moves toward the teapot, ending in a closer view while the teapot stays still. ",
     }
     for name, ending in endings.items():
-        prompt = re.sub(r"\[([^\]]+)\]", lambda match: values[match[1]], templates[name].text)
+        prompt = TEMPLATE_BLANK.sub(lambda match: values[match[1]], templates[name].text)
         assert prompt == scene + ending + "One continuous shot with quiet room tone."
 
 
 def test_speech_template_keeps_the_measured_dialogue_and_single_speaker():
-    import re
+    from studio.l1_entities.capabilities import TEMPLATE_BLANK
 
     template = next(item for item in ltx25_mlx_capabilities().templates if item.name == "Speak to camera")
     values = {
@@ -165,7 +165,7 @@ def test_speech_template_keeps_the_measured_dialogue_and_single_speaker():
         "dialogue": "Please bring my blue bag.",
         "sound": "quiet room tone",
     }
-    prompt = re.sub(r"\[([^\]]+)\]", lambda match: values[match[1]], template.text)
+    prompt = TEMPLATE_BLANK.sub(lambda match: values[match[1]], template.text)
     assert prompt == (
         "A front-facing medium close-up shows a woman in a blue shirt against a plain gray wall. "
         "Soft window light illuminates her face. She looks into the lens and clearly says in English, "

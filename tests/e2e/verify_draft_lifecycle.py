@@ -171,6 +171,19 @@ with sync_playwright() as tool:
     assert page.input_value("#video-seed") == "41"
     print("PASS Video completion clears words and keeps its saved settings", flush=True)
 
+    # Templates marked their blanks as [name] before they took {{name}}. A draft kept from then
+    # gets its template blanks back as {{..}}, so the run still waits for them; a bracket the
+    # writer typed is their own and stays.
+    page.fill("#video-prompt", "[Who or what] [does what] at dusk, [my own tag].")
+    flush(page)
+    page.reload()
+    ready(page)
+    restored = page.input_value("#video-prompt")
+    assert restored == "{{Who or what}} {{does what}} at dusk, [my own tag].", restored
+    assert page.is_disabled("#video-generate")
+    print("PASS A kept draft's old [blank] comes back as a {{blank}}; other brackets stay", flush=True)
+    page.fill("#video-prompt", "")
+
     page.evaluate("setKeep(false)")
     flush(page)
     page.reload()

@@ -4,7 +4,7 @@ The templates and the Look were written and tested on Qwen-Image-2.1. FLUX.2 off
 
 Qwen-Image-2.1 makes a good image from a short prompt. A longer prompt does not make it better. It gives you control over what you get. The templates below give that control with the least typing.
 
-In the page, open **Templates** above the prompt. Pick one, then press Tab to jump from one `[placeholder]` to the next. The run button stays off until no `[bracket]` is left.
+In the page, open **Templates** above the prompt. Pick one, then press Tab to jump from one `{{blank}}` to the next. The run button stays off until no `{{blank}}` is left. A template marks its blanks with double braces, so square brackets in a prompt stay the model's own syntax and reach it as typed.
 
 ## Template language
 
@@ -72,43 +72,43 @@ The edit form offers its own **Look**, and a pick adds one sentence after your i
 **Portrait photo**
 
 ```
-Close-up portrait photograph of [who: age, hair, look] in [place], at [time of day]. Wearing [clothing and colors], [pose or gaze], [expression]. [Light: direction and quality], [background, softly blurred]. 85mm lens at f/1.8, shallow depth of field, natural skin texture, [color mood].
+Close-up portrait photograph of {{who: age, hair, look}} in {{place}}, at {{time of day}}. Wearing {{clothing and colors}}, {{pose or gaze}}, {{expression}}. {{Light: direction and quality}}, {{background, softly blurred}}. 85mm lens at f/1.8, shallow depth of field, natural skin texture, {{color mood}}.
 ```
 
 **Product shot**
 
 ```
-Product photograph of [product: material, color, finish] on [surface] in [setting]. [Light: direction and quality], [one or two props] beside it. [Angle, e.g. three-quarter view at eye level], 85mm lens, empty space on the [side], [mood] mood.
+Product photograph of {{product: material, color, finish}} on {{surface}} in {{setting}}. {{Light: direction and quality}}, {{one or two props}} beside it. {{Angle, e.g. three-quarter view at eye level}}, 85mm lens, empty space on the {{side}}, {{mood}} mood.
 ```
 
 **Landscape**
 
 ```
-Wide photograph of [place] with [landmark] at [time of day and weather]. [A path, road or river] leads the eye from [where] toward [where]. [Sky and light]. Shot from [viewpoint], 24mm lens, deep focus, [detail] in the foreground, no text.
+Wide photograph of {{place}} with {{landmark}} at {{time of day and weather}}. {{A path, road or river}} leads the eye from {{where}} toward {{where}}. {{Sky and light}}. Shot from {{viewpoint}}, 24mm lens, deep focus, {{detail}} in the foreground, no text.
 ```
 
 **Poster with text**
 
 ```
-Minimalist poster for [what]. At the top, a [lettering style] title "[title text]" in [color], with "[second line]" below it in [typeface style]. In the center, [main image]. At the bottom, the text "[small text]" in small [color] letters. [Background], generous empty space, centered layout, no other text.
+Minimalist poster for {{what}}. At the top, a {{lettering style}} title "{{title text}}" in {{color}}, with "{{second line}}" below it in {{typeface style}}. In the center, {{main image}}. At the bottom, the text "{{small text}}" in small {{color}} letters. {{Background}}, generous empty space, centered layout, no other text.
 ```
 
 **Illustration**
 
 ```
-[Medium, e.g. watercolor] illustration of [subject doing what] in [setting]. Palette of [3 or 4 colors], [line or brush quality], [light]. [Where the subject sits in the frame], [mood] mood, no text.
+{{Medium, e.g. watercolor}} illustration of {{subject doing what}} in {{setting}}. Palette of {{3 or 4 colors}}, {{line or brush quality}}, {{light}}. {{Where the subject sits in the frame}}, {{mood}} mood, no text.
 ```
 
 **Deadpan absurdity** (qwen21 only)
 
 ```
-A realistic candid photograph of a completely ordinary [place] on [a weekday and time], except [one absurd thing] is calmly [doing what] beside [where]. The people carry on as if nothing unusual is happening. [3 or 4 everyday details], [ordinary light]. Shot with a 28mm lens at eye level, natural perspective, documentary photojournalism.
+A realistic candid photograph of a completely ordinary {{place}} on {{a weekday and time}}, except {{one absurd thing}} is calmly {{doing what}} beside {{where}}. The people carry on as if nothing unusual is happening. {{3 or 4 everyday details}}, {{ordinary light}}. Shot with a 28mm lens at eye level, natural perspective, documentary photojournalism.
 ```
 
 **Banner** (qwen21 only)
 
 ```
-A 16:9 [kind, e.g. video thumbnail or ad banner] on [background and colors]. [Person or product: who, clothing, pose] on the [side]. On the [other side], huge [color] [letter style, e.g. extra-bold gothic] text reads "[headline]", and below it, smaller text reads "[second line]". [A button, badge or band] reads "[short label]". [Mood].
+A 16:9 {{kind, e.g. video thumbnail or ad banner}} on {{background and colors}}. {{Person or product: who, clothing, pose}} on the {{side}}. On the {{other side}}, huge {{color}} {{letter style, e.g. extra-bold gothic}} text reads "{{headline}}", and below it, smaller text reads "{{second line}}". {{A button, badge or band}} reads "{{short label}}". {{Mood}}.
 ```
 
 Keep each line short, and check every character. One dropped or swapped kanji is common, most often in the smaller lines. A batch of several seeds gives you a clean one to pick.
@@ -120,43 +120,43 @@ The edit model keeps the rest of the image by itself. The prompt only has to nam
 **Change a color or material**
 
 ```
-Change only the [object]'s [color or material] to [new color and finish], keeping its [shape, texture, details]. Do not change the background, the lighting or the camera angle.
+Change only the {{object}}'s {{color or material}} to {{new color and finish}}, keeping its {{shape, texture, details}}. Do not change the background, the lighting or the camera angle.
 ```
 
 **Replace the background**
 
 ```
-Replace only the background with [new place, time, weather, 2 or 3 details]. Keep the [subject]'s face, expression, clothing, pose and framing exactly as they are, and match the light on the [subject] to the new scene.
+Replace only the background with {{new place, time, weather, 2 or 3 details}}. Keep the {{subject}}'s face, expression, clothing, pose and framing exactly as they are, and match the light on the {{subject}} to the new scene.
 ```
 
 **Add text**
 
 ```
-Add [a sign, label or banner] at [position] with the text "[exact text]" in [color, letter style, size], spelled exactly. Match the scene's lighting and perspective, and keep everything else unchanged.
+Add {{a sign, label or banner}} at {{position}} with the text "{{exact text}}" in {{color, letter style, size}}, spelled exactly. Match the scene's lighting and perspective, and keep everything else unchanged.
 ```
 
 **Alternate reality** (qwen21 only)
 
 ```
-Keep the camera position, the composition, the people and their poses exactly unchanged. Change only [which part of the world]: [the new reality, with 1 or 2 visible details]. Preserve the lighting, the lens and the photographic texture.
+Keep the camera position, the composition, the people and their poses exactly unchanged. Change only {{which part of the world}}: {{the new reality, with 1 or 2 visible details}}. Preserve the lighting, the lens and the photographic texture.
 ```
 
 **Add an object** (qwen21 only)
 
 ```
-Add [object or animal] [where, and how it touches the scene], [one person reacting to it]. Give it correct scale, shadows and floor contact. Do not change [what must stay], the lighting or the camera position.
+Add {{object or animal}} {{where, and how it touches the scene}}, {{one person reacting to it}}. Give it correct scale, shadows and floor contact. Do not change {{what must stay}}, the lighting or the camera position.
 ```
 
 **Turn into a skeleton** (qwen21 only)
 
 ```
-Turn the [subject] into its 3D anatomical skeleton in exactly the same pose, position and camera angle: every bone in its true place and number, ivory bone. Replace the background with a plain dark studio backdrop and soft museum lighting.
+Turn the {{subject}} into its 3D anatomical skeleton in exactly the same pose, position and camera angle: every bone in its true place and number, ivory bone. Replace the background with a plain dark studio backdrop and soft museum lighting.
 ```
 
 **Turn into a pose figure** (qwen21 only)
 
 ```
-Turn the [subject] into a 3D pose mannequin in exactly the same pose, position and camera angle: a smooth gray jointed figure with a ball joint at every joint, matching its body proportions. Replace the background with a plain light gray backdrop and even studio light.
+Turn the {{subject}} into a 3D pose mannequin in exactly the same pose, position and camera angle: a smooth gray jointed figure with a ball joint at every joint, matching its body proportions. Replace the background with a plain light gray backdrop and even studio light.
 ```
 
 On a person, both keep the face and hair. See "The skeleton test".
@@ -165,7 +165,7 @@ On a person, both keep the face and hair. See "The skeleton test".
 
 The four older video templates were sampled on 2026-10-17 and 2026-10-18. Their verdicts sit in the comment above `VIDEO_TEMPLATES` in `prompt_aids.py`, next to the template text.
 
-Three more were added on 2026-10-19, from the vendor's 2.5 prompt guide, its native-audio guide, and its audio-driven guide. The shape is theirs; the text is not, and every slot stays a bracket.
+Three more were added on 2026-10-19, from the vendor's 2.5 prompt guide, its native-audio guide, and its audio-driven guide. The shape is theirs; the text is not, and every slot stays a `{{blank}}`.
 
 | Template | Result |
 |---|---|
