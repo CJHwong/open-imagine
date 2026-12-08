@@ -23,6 +23,13 @@ TICKS = 120000
 # The samples in one AAC frame.
 AAC_FRAME = 1024
 AUDIO_ERROR = "H3 could not read the audio track."
+
+
+class SilentTrack(RuntimeError):
+    """A track that opens and holds a sound stream, but decodes to no samples. The user reads
+    the same sentence as for an unreadable track; the worker reports the two apart."""
+
+
 # The MP4 movie clock, in ticks per second. The edit list that ends the sound counts in it, and
 # FFmpeg 8's default of 1000 rounds that end up to the next millisecond: 8 samples of the
 # encoder's tail padding at 23.976 fps. 480000 holds the picture's TICKS and 32 or 48 kHz whole.
@@ -122,6 +129,8 @@ def decode_audio(data, sample_rate=32000, start_seconds=0.0, duration_seconds=No
     sound, _picture = _read_sound(data, sample_rate, end)
     if sound is None:
         raise RuntimeError(AUDIO_ERROR)
+    if not sound.shape[1]:
+        raise SilentTrack(AUDIO_ERROR)
     return np.ascontiguousarray(sound[:, first:end])
 
 
@@ -286,7 +295,7 @@ def _sound_on_the_clock(av, container, sample_rate, stop, padding):
             break
     chunks += [part.to_ndarray() for part in resampler.resample(None)]
     if found["sound"] is None:
-        return None, 0.0
+        return np.zeros((2, 0), dtype=np.float32), 0.0
     origin = min(found["sound"], found["picture"] if found["picture"] is not None else found["sound"])
     sound = np.concatenate(chunks, axis=1)[:, round(trim * sample_rate) :]
     if padding and audio.duration:

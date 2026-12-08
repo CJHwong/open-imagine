@@ -194,6 +194,18 @@ def test_memory_decode_refuses_a_track_without_sound(fake_av, data):
         media.decode_audio(data, 32000, 0.0, 1.0)
 
 
+def test_a_track_that_opens_but_holds_no_samples_is_told_apart_from_an_unreadable_one(fake_av):
+    """The worker reports a silent drive apart from an unreadable one, as Spark does; a user
+    reads the same sentence for both."""
+    with pytest.raises(media.SilentTrack, match="could not read the audio"):
+        media.decode_audio(track(seconds=0))
+    for data in (track(channels=0), b"invalid"):
+        with pytest.raises(RuntimeError) as raised:
+            media.decode_audio(data)
+        assert not isinstance(raised.value, media.SilentTrack)
+    assert media.decode_source_audio(track(seconds=0)).shape == (2, 0)
+
+
 def clip(frames=30, fps=30, width=64, height=48, channels=2, rate=44100):
     """A source clip as the stand-in tools read it."""
     facts = {"frames": frames, "fps": fps, "width": width, "height": height, "channels": channels, "rate": rate}
