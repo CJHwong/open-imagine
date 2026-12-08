@@ -31,8 +31,16 @@ from studio.l3_interface_adapters.gateways.memory.inputs import (
 )
 
 GIB = 1024**3
-# The weight bytes that stay resident while the model is loaded, for a boundary policy.
+# The weight bytes that stay resident while the model is loaded: the boundary budget of every
+# build but the 8-bit one, which takes QWEN_TURBO_Q8_RESIDENT_GIB below.
 QWEN_TURBO_WEIGHTS_GIB = 30_000_000_000 / GIB
+# The 8-bit model holds far less than its weight files between runs. The fall in free memory
+# from an empty studio to the idle model, office M5 Pro, 64 GiB, after each warm run: at most
+# 8.06 GiB on 2026-12-06, the memory check off (measured-memory-and-time.md, "Qwen Turbo warm
+# admission"), and 7.11 to 8.35 on 2026-12-08, the check on, where an edit with six references
+# held 8.35 and 8.31 and its release gave back 8.22. The budget is the 8.35 plus 0.15. A budget
+# bounds what a release returns, so admission refuses at once a run that the release could not fit.
+QWEN_TURBO_Q8_RESIDENT_GIB = 8.5
 QWEN_TURBO_CALIBRATED_QUANTIZE = None
 QWEN_TURBO_GENERATE_SMALL_GIB = 32.5
 # bf16 generate on a fresh studio, 2026-12-06, compile off, at the drop in `vm_stat` free plus

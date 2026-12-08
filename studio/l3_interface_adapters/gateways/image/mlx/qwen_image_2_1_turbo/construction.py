@@ -5,6 +5,8 @@ from functools import partial
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.memory_estimate import (
+    QWEN_TURBO_Q8,
+    QWEN_TURBO_Q8_RESIDENT_GIB,
     QWEN_TURBO_WEIGHTS_GIB,
     estimate_peak_gib,
 )
@@ -78,6 +80,13 @@ def memory_estimator(config):
     return partial(estimate_peak_gib, quantize=config.backend("qwen_image_2_1_turbo").get("quantize"))
 
 
+def resident_gib_for_config(config: ModelConfigurationGateway) -> float:
+    """The 8-bit build's measured idle, or the weight files for any other build."""
+    if config.backend("qwen_image_2_1_turbo").get("quantize") == QWEN_TURBO_Q8:
+        return QWEN_TURBO_Q8_RESIDENT_GIB
+    return QWEN_TURBO_WEIGHTS_GIB
+
+
 PROVIDER = ModelProvider(
     "qwen_image_2_1_turbo",
     "image",
@@ -89,6 +98,7 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="Qwen Turbo",
     resident_gib=QWEN_TURBO_WEIGHTS_GIB,
+    resident_gib_for_config=resident_gib_for_config,
     # The weight-file floor is not a measured resident upper, and the worker's
     # retained memory is unmeasured. It grants no admission credit.
     resident_credit_gib=0.0,
