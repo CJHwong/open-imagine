@@ -94,6 +94,10 @@ engine's own count instead and stops the run before the denoise.
 
 A request with `flash` runs a Flash pack: `flash.py` changes the loaded engine for it. A Flash
 request with pictures runs the picture pack.
+
+A request with `include_audio` false writes a clip with no sound. The joint denoise is unchanged,
+so the picture is the same, and the last window skips its audio decode. A Generate run is one
+window. An earlier window would still decode, because the next window continues from its sound.
 """
 
 import base64
@@ -107,12 +111,21 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path, PosixPath
+from types import SimpleNamespace
 
 MEMORY = Path("/open-imagine-memory")
 TRACK = str(MEMORY / "track")
 SOURCE = str(MEMORY / "source.mp4")
 # The base schedule: nine sigma points, so eight transformer evaluations.
 BASE_FORWARDS = 8
+# The audio VAE's rate, which the engine's clip carries.
+AUDIO_RATE = 32000
+
+
+class SkippedAudioVae:
+    """The audio decoder of a window whose sound nobody hears. It loads nothing."""
+
+    config = SimpleNamespace(sampling_rate=AUDIO_RATE)
 
 
 def load_module(path, name):
@@ -187,6 +200,10 @@ def render(engine, models, request, emit):
     track = base64.b64decode(request["audio"]) if request.get("audio") else None
     if track is not None:
         flags += ["--audio-drive", TRACK]
+        # The engine reads the track from this point, for the picture and for the delivered sound.
+        if request.get("audio_start"):
+            flags += ["--audio-drive-offset", repr(float(request["audio_start"]))]
+    silent = request.get("include_audio") is False
     # A source clip: the engine extends it, or keeps its picture and makes its sound.
     clip = base64.b64decode(request["source"]) if request.get("source") else None
     if clip is not None and request.get("extend_frames"):
@@ -230,6 +247,24 @@ def render(engine, models, request, emit):
     original = engine.Recorder
     encoded = None
     streams = []
+    sink = ProgressSink(emit, forwards)
+    decoding_sound = False
+    load_audio_vae = engine.load_compact_audio_vae
+    decode_sound = engine.decode_audio
+
+    def skips_sound():
+        # Only the last window: the next window reads an earlier window's sound as its history.
+        return silent and decoding_sound and sink.window == sink.windows - 1
+
+    def load_compact_audio_vae(path, *args, **kwargs):
+        return SkippedAudioVae() if skips_sound() else load_audio_vae(path, *args, **kwargs)
+
+    def decode_audio(model, rows, audio_latents, frames):
+        if isinstance(model, SkippedAudioVae):
+            import numpy as np
+
+            return np.zeros((2, round(frames / 24 * AUDIO_RATE)), dtype=np.float32)
+        return decode_sound(model, rows, audio_latents, frames)
 
     class MemoryRecorder(original):
         unfit = False
@@ -248,11 +283,16 @@ def render(engine, models, request, emit):
 
         @contextlib.contextmanager
         def phase(self, name):
+            nonlocal decoding_sound
             # The check above needs the engine's count. Without it, a LoRA goes unchecked, so stop.
             if name == "joint_denoise" and request.get("loras") and "lora_accounting" not in self.data:
                 raise RuntimeError("H3 did not count the layers of the LoRAs.")
-            with super().phase(name):
-                yield
+            decoding_sound = name.endswith("audio_vae_decode")
+            try:
+                with super().phase(name):
+                    yield
+            finally:
+                decoding_sound = False
             item = self.data["phases"][-1]
             emit({"event": "phase", "phase": name, "seconds": item["seconds"], "peak_gib": item["peak_gib"]})
 
@@ -282,17 +322,18 @@ def render(engine, models, request, emit):
             encoded = media.extend_clip(clip, fresh, tail, sample_rate, width, height, crf=crf, overlap=overlap)
             frames = media.probe_media(clip)["frames"] + int(request["extend_frames"])
         else:
-            encoded = media.encode_mp4(video, fps, audio, sample_rate, crf=crf)
+            encoded = media.encode_mp4(video, fps, None if silent else audio, sample_rate, crf=crf)
             frames = request["frames"]
         streams = media.inspect_mp4(encoded)
         picture = next(stream for stream in streams if stream["codec_type"] == "video")
-        sound = next(stream for stream in streams if stream["codec_type"] == "audio")
+        sound = next((stream for stream in streams if stream["codec_type"] == "audio"), None)
+        expected_sound = None if silent else (AUDIO_RATE, 2)
+        heard = None if sound is None else (int(sound["sample_rate"]), sound["channels"])
         if (
             picture["width"] != request["width"]
             or picture["height"] != request["height"]
             or int(picture["nb_read_packets"]) != frames
-            or int(sound["sample_rate"]) != 32000
-            or sound["channels"] != 2
+            or heard != expected_sound
         ):
             raise RuntimeError("H3 output does not match its requested geometry or soundtrack.")
 
@@ -317,6 +358,8 @@ def render(engine, models, request, emit):
     engine.probe_media = probe_media
     engine.read_video_frames = read_video_frames
     engine.mux_audio_onto_video = mux
+    engine.load_compact_audio_vae = load_compact_audio_vae
+    engine.decode_audio = decode_audio
     previous_argv = sys.argv
     sys.argv = [
         "h3-studio-worker",
@@ -351,7 +394,7 @@ def render(engine, models, request, emit):
     ]
     Image.open = open_image  # ty: ignore[invalid-assignment]
     try:
-        with contextlib.redirect_stdout(ProgressSink(emit, forwards)), contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(io.StringIO()):
             code = engine.main()
         if code != 0 or encoded is None:
             raise RuntimeError("H3 did not finish a clip.")

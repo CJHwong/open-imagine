@@ -13,7 +13,7 @@ from PIL import Image
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import with_triggers
-from studio.l1_entities.reference import SOURCE
+from studio.l1_entities.reference import REFERENCE, SOURCE
 from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
@@ -27,7 +27,7 @@ from .capabilities import (
     VIDEO_TO_AUDIO,
 )
 from .launcher import uv_launcher
-from .media import probe_media
+from .media import decode_audio, probe_media
 from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, weights_ready
 
 
@@ -87,6 +87,43 @@ def _source_canvas(source, kind):
     return facts, width, height
 
 
+# The engine refuses a drive with less sound than this after its start.
+MIN_DRIVE_SECONDS = 0.25
+
+
+def _check_drive_start(track: bytes, start: float) -> None:
+    """Refuse a drive that holds too little sound after its start, before the engine fails on it.
+    ffmpeg reads nothing past the end of a track, so a track it reads from 0 but not from the
+    start ends before the start."""
+    try:
+        heard = decode_audio(track, start_seconds=start, duration_seconds=MIN_DRIVE_SECONDS).shape[1]
+    except RuntimeError:
+        heard = 0
+    if heard >= round(MIN_DRIVE_SECONDS * 32000):
+        return
+    try:
+        decode_audio(track, duration_seconds=MIN_DRIVE_SECONDS)
+    except RuntimeError:
+        raise InvalidJob("H3 could not read the audio track.") from None
+    if not heard:
+        raise InvalidJob(f"The soundtrack ends before its start, {start:g} s in.")
+    raise InvalidJob(
+        f"The soundtrack holds less than {MIN_DRIVE_SECONDS:g} s of sound after its start, {start:g} s in."
+    )
+
+
+def _check_silence(job) -> None:
+    """A clip with no sound cannot also take a sound in. Refuse the pair rather than drop one."""
+    if job.include_audio:
+        return
+    if job.audio is not None or job.sounds:
+        raise InvalidJob("A silent H3 clip takes no audio track or audio reference. Remove it, or keep the sound.")
+    if job.source is not None and not job.num_frames:
+        raise InvalidJob("An H3 video-to-audio run makes the sound. It cannot leave the sound out.")
+    if job.source is not None:
+        raise InvalidJob("An H3 extend continues the source's sound. It cannot leave the sound out.")
+
+
 def _check_picture_shape(png: bytes) -> None:
     """The engine takes a picture within 4:1 either way, and fails the whole run on one past it."""
     with Image.open(io.BytesIO(png)) as image:
@@ -112,8 +149,9 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise Cancelled("H3 generation was cancelled.")
         if job.edit is not None:
             raise InvalidJob("H3 draws a new clip. It takes no clip to change.")
-        if not job.include_audio:
-            raise InvalidJob("An H3 clip always includes its sound.")
+        _check_silence(job)
+        if job.clips or job.sounds or (job.audio is not None and job.audio_role == REFERENCE):
+            raise InvalidJob('H3 on MLX takes no reference clip or audio reference. Send a track with "role": "drive".')
         if job.fast_mode and not self._variant.capabilities.fast_mode:
             raise InvalidJob(f"{self._variant.name} has no Fast mode. Turn Fast mode off.")
         if any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe")):
@@ -144,6 +182,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         for picture in job.pictures:
             _check_picture_shape(picture.png)
         loras = self._lora_files(job)
+        if job.audio is not None and job.audio_start_seconds:
+            _check_drive_start(job.audio.data, job.audio_start_seconds)
         forwards = FAST_FORWARDS if job.fast_mode else self._variant.forwards
         settings = self._context.settings
         engine = Path(settings.get("engine_dir", DEFAULT_ENGINE)).expanduser()
@@ -175,6 +215,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                 "pictures": [base64.b64encode(picture.png).decode() for picture in job.pictures],
                 "picture_size": PICTURE_SIZE,
                 "audio": base64.b64encode(job.audio.data).decode() if job.audio is not None else None,
+                "audio_start": job.audio_start_seconds,
+                "include_audio": job.include_audio,
                 "source": base64.b64encode(job.source.data).decode() if job.source is not None else None,
                 "loras": loras,
                 "forwards": forwards,

@@ -107,7 +107,7 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     assert PROVIDER.rewriter is None
     # The host reads the LoRA tables, so the record itself declares none.
     assert not CAPABILITIES.loras and not CAPABILITIES.loras_with_audio
-    assert not CAPABILITIES.templates and not CAPABILITIES.can_skip_audio
+    assert not CAPABILITIES.templates and CAPABILITIES.can_skip_audio
     # Fast mode is fewer steps, so the form shows H3's own note and not LTX's float16 one.
     assert CAPABILITIES.fast_mode and "half the denoise steps" in CAPABILITIES.fast_mode_note
     assert FAST_FORWARDS * 2 == BASE_FORWARDS
@@ -198,11 +198,66 @@ def test_gateway_sends_no_keyframes_and_no_track_for_a_text_clip(ready):
     def execute(_command, **options):
         request = json.loads(options["input_bytes"])
         assert request["keyframes"] == [] and request["audio"] is None
+        assert request["audio_start"] == 0 and request["include_audio"] is True
         options["consume_output"](b"\0\0\0\x18ftypisom")
 
     ready.run_process = execute
 
     MinimaxH3BackendGateway(ready).run(job())
+
+
+def test_gateway_sends_a_silent_clip_to_the_worker(ready):
+    def execute(_command, **options):
+        assert json.loads(options["input_bytes"])["include_audio"] is False
+        options["consume_output"](b"\0\0\0\x18ftypisom")
+
+    ready.run_process = execute
+
+    MinimaxH3BackendGateway(ready).run(job(include_audio=False))
+
+
+# The stand-in ffmpeg reads 1000 bytes of a track as one second of sound.
+SECOND = 1000
+
+
+@pytest.mark.parametrize("start", [1.37, 2.75])
+def test_gateway_sends_the_drive_start_once_the_track_holds_sound_after_it(ready, start):
+    def execute(_command, **options):
+        assert json.loads(options["input_bytes"])["audio_start"] == start
+        options["consume_output"](b"\0\0\0\x18ftypisom")
+
+    ready.run_process = execute
+    track = VideoAudio(b"RIFF" + bytes(3 * SECOND - 4), "private-voice.wav")
+
+    MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=start))
+
+
+@pytest.mark.parametrize(
+    "start,reason",
+    [
+        (3.0, "ends before its start, 3 s in"),
+        (7.5, "ends before its start, 7.5 s in"),
+        (2.9, "less than 0.25 s of sound after its start, 2.9 s in"),
+    ],
+)
+def test_gateway_refuses_a_drive_that_holds_too_little_sound_after_its_start(ready, start, reason):
+    track = VideoAudio(b"RIFF" + bytes(3 * SECOND - 4), "private-voice.wav")
+
+    with pytest.raises(InvalidJob, match=reason) as refusal:
+        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=start))
+
+    assert "private" not in str(refusal.value)
+    ready.run_process.assert_not_called()
+
+
+def test_gateway_refuses_an_unreadable_drive_before_its_start(ready):
+    # The index after the data: ffmpeg on a pipe reads no sound from it, from any start.
+    track = VideoAudio(b"\0\0\0\x18ftypM4A mdat private moov", "private-voice.m4a")
+
+    with pytest.raises(InvalidJob, match="could not read the audio track"):
+        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=1.0))
+
+    ready.run_process.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -216,7 +271,16 @@ def test_gateway_sends_no_keyframes_and_no_track_for_a_text_clip(ready):
         ({"num_frames": 175, "references": (still(175),)}, "its own frame"),
         ({"references": (still(True),)}, "its own frame"),
         ({"references": (still(0, strength=0.5),)}, "no strength setting"),
-        ({"include_audio": False}, "always includes its sound"),
+        ({"include_audio": False, "audio": VideoAudio(b"RIFF private", "private.wav")}, "silent H3 clip takes no"),
+        (
+            {"include_audio": False, "sounds": (VideoAudio(b"RIFF private", "private.wav"),), "order": ("audio",)},
+            "silent H3 clip",
+        ),
+        (
+            {"sounds": (VideoAudio(b"RIFF private", "private.wav"),), "order": ("audio",)},
+            "no reference clip or audio reference",
+        ),
+        ({"audio": VideoAudio(b"RIFF private", "private.wav"), "audio_role": "reference"}, '"role": "drive"'),
         ({"width": 528}, "32 pixel grid"),
         ({"width": 224}, "256-1280 pixels a side"),
         ({"width": 1280, "height": 960}, "at most 901120 pixels"),
@@ -965,6 +1029,8 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
         (lambda: replace(source_job(0), references=(still(0),)), "no keyframe"),
         (lambda: replace(source_job(), references=(still(10),)), "on its last frame"),
         (lambda: replace(source_job(), references=(still(72), still(72, "second.png"))), "on its last frame"),
+        (lambda: replace(source_job(), include_audio=False), "extend continues the source's sound"),
+        (lambda: replace(source_job(0), include_audio=False), "video-to-audio run makes the sound"),
     ],
 )
 def test_a_source_run_refuses_what_its_mode_does_not_take_before_starting_a_child(ready, job_value, reason):

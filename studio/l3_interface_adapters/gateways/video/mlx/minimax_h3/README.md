@@ -21,7 +21,15 @@ The built-in integration drives Phosphene's staged runner at commit
   the scene. Two were run. Flash takes pictures on its own picture pack: see [H3 Flash](#h3-flash).
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
   its sound. WAV, MP3, FLAC, OGG, M4A and AIFF decode in memory, including an M4A that keeps
-  its index after its audio data.
+  its index after its audio data. A track sent without a role drives the clip, as it always has.
+- A drive track can start part way in, at its `start_seconds`. The engine reads the track from
+  there for the picture and for the delivered sound alike, and pads it with silence to the
+  clip's length. A start that leaves less than 0.25 s of sound is refused before the run, with
+  "The soundtrack ends before its start" when no sound is left at all.
+- A Generate run can leave its sound out, with `include_audio` false or the page's audio switch.
+  The joint denoise runs as before, so the picture stays the same, and the run skips the audio
+  decode and writes an MP4 with no audio stream. A silent clip takes no audio track, and an
+  extend or a video-to-audio run cannot be silent. Each of these pairs is refused by name.
 - Landscape, portrait and square canvases. The initial landscape canvas is 512 x 288. The high
   quality class is 1280 x 704 and 704 x 1280, the same sizes as LTX's. On a 64 GiB Mac the
   memory gate takes them up to 158 frames. See "Memory gate" below.
