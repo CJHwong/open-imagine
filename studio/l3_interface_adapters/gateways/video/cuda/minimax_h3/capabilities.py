@@ -183,11 +183,13 @@ def minimax_h3_cuda_capabilities() -> VideoCapabilities:
 # second of clip: the VAE is the base's, and the mux grows with the 345-frame clip's 14 s of
 # sound. The decode constant is 0: the mux carries it for a short clip. The fit reads each clip
 # within 7.2%, and the 345-frame clip 2.5% low. A picture adds 7.0 thousand tokens to each
-# forward at either size, with no fixed cost. Measured on Spark on 2026-12-08 at 73 frames,
-# seed 7, warm, through the studio:
+# forward at either size. The step gaps alone solve to 6.4; 7.0 fits the totals, and so takes
+# up the tail, which grew from 20 to 41 s with a second picture. No clip had more than two.
+# The pictures were 512 x 288. Measured on Spark on 2026-12-08 at 73 frames, seed 7, warm,
+# through the studio:
 #
 #   size          pictures  step     total                    this fit
-#   512 x 288      1        12.3 s   98.4, 101.1, 98.4 s      93.6 s
+#   512 x 288      1        12.1 s   98.4, 101.1, 98.4 s      93.6 s
 #   512 x 288      2        30.6 s   226.7 s                  213.7 s
 #   1024 x 576     1        23.3 s   173.5 s                  183.5 s
 #

@@ -1524,6 +1524,21 @@ reports, read once a second.
 | generate, first and last frame, 512 × 288 | 3.0 | 36.2 | Decoded |
 | generate, 1024 × 576, cancelled at 40 s | | 41.1 | Cancelled at step 3, 1.0 s after the request |
 
+Pictures were measured again on 2026-12-08 through the Studio operations API, from commit
+`932ece86`: 512 × 288 pictures, 73 frames, seed 7, one request at a time, warm. The 5 s track had
+the reference role.
+
+| Request | Time per step (s) | Time (s) | Result |
+| --- | --- | --- | --- |
+| generate, one picture, 512 × 288 | 12.1 | 101.1, 98.4, 98.4 | Decoded |
+| generate, one picture and a 5 s audio track, 512 × 288 | 12.2 | 100.7, 101.1 | Decoded |
+| generate, two pictures, 512 × 288 | 30.6 | 226.7 | Decoded |
+| generate, one picture, 1024 × 576 | 23.3 | 173.5 | Decoded |
+| generate, one picture, 512 × 288, first clip of the child, load included | | 192.0 | Decoded |
+
+Two pictures at 512 × 288 took 17.1 s a step at 124 frames on 2026-11-24, and 30.6 s a step at
+73 frames on 2026-12-08. The cause is not known yet.
+
 The text clips' sound measured 6.8 dB quieter than base H3 at seed 7 through the same path; the
 picture clips were level. The child lifts a text-only clip's sound by 6.8 dB to match base H3.
 

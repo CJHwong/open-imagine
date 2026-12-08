@@ -134,7 +134,7 @@ def test_the_flash_estimate_reads_each_measured_text_clip_within_a_tenth(width, 
 )
 def test_the_flash_estimate_reads_each_measured_picture_clip_within_a_tenth(width, height, pictures, measured):
     """73 frames on 2026-12-08; one picture at 512 x 288 is the mean of 98.4, 101.1 and 98.4 s.
-    The fit reads each within 6%, and the figure rounds to 10 s."""
+    The fit reads each within 6%; the figure rounds to 10 s, which moves the first to 9.4%."""
     from studio.l1_entities.video_estimate import estimate_clip
 
     figure = estimate_clip(flash_capabilities().estimate, width, height, 73, pictures=pictures).total_seconds

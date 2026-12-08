@@ -698,7 +698,7 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 - The prompt enhancer, unless the request sends `enhance: false`.
 - Each LoRA, at about 10 seconds.
 - The guided path for an audio track, and for a keyframe on LTX-2.3. This path costs about 2.5 times more.
-- On MiniMax H3 on CUDA, about 3.8 thousand tokens a step for each picture, when the clip has no track. On HyperFlow H3 Flash on CUDA, about 4.3 thousand.
+- On MiniMax H3 on CUDA, about 3.8 thousand tokens a step for each picture, when the clip has no track. On HyperFlow H3 Flash on CUDA, about 7.0 thousand, with or without a track.
 - For an edit, a fit over the tokens of the output, times the effect's own `cost_factor`. An edit never costs less than the model loads.
 
 The figure counts Fast mode at the default speed and adds `Fast mode speedup` to `excludes`.

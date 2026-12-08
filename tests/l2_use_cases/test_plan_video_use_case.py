@@ -152,8 +152,11 @@ def test_a_drive_that_adds_no_time_is_priced_as_the_clip_without_a_track():
 
 
 def test_a_track_that_adds_no_time_prices_the_pictures_as_the_clip_without_it():
-    plans = PlanVideoUseCase(drive_catalog(track_adds_no_time=True, picture_tokens=4.0))
+    plans = PlanVideoUseCase(drive_catalog(track_adds_no_time=True, picture_tokens=4.0, stage_2=(1.0, 0.0)))
     pictured = plans.execute(request(pictures=1))
+    silent = plans.execute(request()).estimate.total_seconds
+    assert silent is not None and pictured.estimate.total_seconds is not None
+    assert pictured.estimate.total_seconds > silent
 
     for role in ("reference", "drive"):
         tracked = plans.execute(request(pictures=1, audio=True, audio_role=role))
