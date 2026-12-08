@@ -34,6 +34,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -3230,6 +3231,29 @@ with sync_playwright() as playwright:
             any(one["shown"] for one in icons) and not unnamed and not small and not tipless,
             f"{sum(one['shown'] for one in icons)} shown, unnamed {unnamed}, small {small}, tipless {tipless}",
         )
+
+    # A mode the form has no inputs for stays off the form, and the API keeps it. H3 takes a
+    # source clip for Extend and Video to audio, and the form has no control for one. This runs
+    # last, because it moves the video workspace to H3.
+    source_page = browser.new_page()
+    choice = urllib.request.Request(
+        URL + "api/v1/videos/backend",
+        data=json.dumps({"backend": "minimax_h3"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    urllib.request.urlopen(choice, timeout=30).close()
+    with urllib.request.urlopen(URL + "api/v1/videos/backends/minimax_h3", timeout=30) as answer:
+        offered = [mode["id"] for mode in json.load(answer)["modes"]]
+    source_page.goto(URL + "?workspace=video")
+    source_page.wait_for_timeout(1500)
+    drawn = source_page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
+    check(
+        "a mode that takes a source clip stays in the API and off the video form",
+        "extend" in offered and "extend" not in drawn and "video_to_audio" not in drawn,
+        f"offered {offered}, drawn {drawn}",
+    )
+    source_page.close()
 
     check("no page errors", not errors, str(errors)[:200])
     if session is not None:

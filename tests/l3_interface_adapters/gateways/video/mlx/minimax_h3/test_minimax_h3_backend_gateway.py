@@ -118,6 +118,8 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     generate = CAPABILITIES.mode("generate")
     assert [mode.id for mode in CAPABILITIES.modes] == ["generate", "extend", "video_to_audio"]
     assert not generate.needs_clip and CAPABILITIES.private_media_reviewed
+    # The page's form has no control for a source clip, so those modes run through the API only.
+    assert [mode.page_form for mode in CAPABILITIES.modes] == [True, False, False]
     assert generate.accepts_audio and generate.max_references == CAPABILITIES.max_references == 3
     gateway.release()
     gateway.release()

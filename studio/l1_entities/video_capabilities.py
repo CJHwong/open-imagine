@@ -89,6 +89,9 @@ class VideoMode:
     max_media_references: int | None = None
     """The most pictures, reference clips and audio references one run takes together, or
     None when each kind's own limit is the only one."""
+    page_form: bool = True
+    """Whether the page's form draws this mode. A mode whose inputs the form has no control
+    for yet, such as a source clip, stays in the API and off the form."""
 
     def kind(self, name: str, role: str = "") -> ReferenceKind | None:
         """The kind this mode takes by that name, and for audio by that role, or None."""
