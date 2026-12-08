@@ -675,7 +675,7 @@ A plan does not load the model to find out. It reads the list that the state rou
 
 A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
-For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track.
+For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track. If the estimate sets `track_adds_no_time`, a track of either role is priced as the clip without a track, pictures included.
 An edit plan needs no clip.
 
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
@@ -698,7 +698,7 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 - The prompt enhancer, unless the request sends `enhance: false`.
 - Each LoRA, at about 10 seconds.
 - The guided path for an audio track, and for a keyframe on LTX-2.3. This path costs about 2.5 times more.
-- On MiniMax H3 on CUDA, about 3.8 thousand tokens a step for each picture, when the clip has no track. On HyperFlow H3 Flash on CUDA, about 4.3 thousand.
+- On MiniMax H3 on CUDA, about 3.8 thousand tokens a step for each picture, when the clip has no track. On HyperFlow H3 Flash on CUDA, about 7.0 thousand, with or without a track.
 - For an edit, a fit over the tokens of the output, times the effect's own `cost_factor`. An edit never costs less than the model loads.
 
 The figure counts Fast mode at the default speed and adds `Fast mode speedup` to `excludes`.

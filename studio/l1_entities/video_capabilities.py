@@ -188,7 +188,7 @@ class VideoEstimate:
     stage 1: it takes that many steps of `stage_2` on all the tokens.
 
     `picture_tokens` is the thousands of tokens that one picture adds to each step of a clip
-    without a track. A picture is encoded at its own size, not the clip's, so the figure does
+    without a track, or of any clip when `track_adds_no_time` is set. A picture is encoded at its own size, not the clip's, so the figure does
     not move with the clip. A clip with a track keeps `guided_factor`, which was measured with
     a picture in it.
 
@@ -220,6 +220,9 @@ class VideoEstimate:
     drive_adds_no_time: bool = False
     """A drive track costs what the clip without a track costs, on a model whose fit prices
     a reference track. A plan with a drive then reads the fit without `guided_factor`."""
+    track_adds_no_time: bool = False
+    """A track of either role costs what the clip without a track costs: the model runs no
+    guidance. A plan with a track then reads the fit as if it had none, pictures included."""
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.fixed_seconds - self.enhance_seconds, "The fixed cost")
