@@ -1017,6 +1017,8 @@ class JsonApi:
         """What the run of this body would do, on the video model it names or the active one.
         Like an image plan, it switches nothing and records no operation."""
         mode = video_mode(payload)
+        # A plan refuses a mode the model does not declare, as its run would.
+        self._refuse_undeclared_mode(str(payload.get("backend") or ""), mode)
         return self._plan_document(self._video_backend().plan(self._plan_payload(payload, mode, "video")))
 
     def voice_plan(self, payload: Mapping[str, object]) -> dict[str, Any]:

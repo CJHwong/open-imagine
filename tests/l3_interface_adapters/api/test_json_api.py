@@ -2905,3 +2905,11 @@ def test_a_mode_beyond_generate_and_edit_is_offered_by_its_record_alone():
     assert api_for(FakeController(), Restyling()).reserve(request)["status"] == "running"
     with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
         api_for(FakeController(), FakeVideoWithMedia()).reserve(request)
+
+
+def test_a_plan_refuses_a_mode_its_model_does_not_declare_as_the_run_does():
+    request = {"kind": "video", "mode": "restyle", "backend": "video-fake", "prompt": "a"}
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), FakeVideoWithMedia()).video_plan(request)
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), FakeVideoWithMedia()).video_plan({**request, "backend": ""})

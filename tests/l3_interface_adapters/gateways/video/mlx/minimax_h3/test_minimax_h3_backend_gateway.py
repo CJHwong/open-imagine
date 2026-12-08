@@ -957,8 +957,8 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
     [
         (lambda: source_job(width=1920, height=1080), "at most"),
         (lambda: source_job(frames=0), "could not read"),
-        (lambda: source_job(frames=145), "at most 6 s"),
-        (lambda: source_job(0, frames=126), "at most 5.2 s"),
+        (lambda: source_job(frames=145), "takes a source clip of at most 6 s"),
+        (lambda: source_job(0, frames=126), "takes a source clip of at most 5.2 s"),
         (lambda: replace(source_job(), fast_mode=True), "no Fast mode"),
         (lambda: replace(source_job(), pictures=(VideoPicture("private.png", b"png"),)), "no pictures"),
         (lambda: replace(source_job(), audio=VideoAudio(b"wav", "private.wav")), "no pictures"),
