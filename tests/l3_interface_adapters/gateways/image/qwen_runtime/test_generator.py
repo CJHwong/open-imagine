@@ -454,7 +454,9 @@ def test_prompt_cache_materializes_both_arrays_before_memory_saver_frees_the_enc
     encoder = Mock()
     encoder.encode_prompt.return_value = ("embedding", "mask")
     evaluate = Mock()
-    model = SimpleNamespace(prompt_cache={}, tokenizers={"qwen_image_2_1": "tokenizer"}, text_encoder="encoder")
+    model = SimpleNamespace(
+        prompt_cache={}, tokenizers={generator_module.TOKENIZER: "tokenizer"}, text_encoder="encoder"
+    )
     with heavy_modules(
         {
             "mflux.models.qwen21.model.qwen21_text_encoder.qwen21_prompt_encoder": {"Qwen21PromptEncoder": encoder},
@@ -464,6 +466,15 @@ def test_prompt_cache_materializes_both_arrays_before_memory_saver_frees_the_enc
         generator_module._cache_prompt(model, "a pear")
     encoder.encode_prompt.assert_called_once_with("a pear", model.prompt_cache, "tokenizer", "encoder")
     evaluate.assert_called_once_with("embedding", "mask")
+
+
+def test_the_prompt_cache_reads_the_tokenizer_by_the_name_mflux_gives_it():
+    # The mock above takes whatever key the code uses, so only the library itself can
+    # say whether a batch finds its tokenizer.
+    from mflux.models.qwen21.weights.qwen_image21_weight_definition import QwenImage21WeightDefinition
+
+    names = [tokenizer.name for tokenizer in QwenImage21WeightDefinition.get_tokenizers()]
+    assert generator_module.TOKENIZER in names
 
 
 class LoraEngine(FakeEngine):
