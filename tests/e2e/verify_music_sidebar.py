@@ -73,10 +73,15 @@ def main():
                 "label => label.getBoundingClientRect().height <= parseFloat(getComputedStyle(label).fontSize) * 1.7"
             )
             assert summary.evaluate("summary => summary.scrollWidth <= summary.clientWidth")
-            summary.click()
-            expect(presets.locator(".look-pick.picked")).to_have_count(6)
+            # The section starts open, and a click on an open summary closes it.
+            if not presets.evaluate("section => section.open"):
+                summary.click()
+            # The summary counts the six style rows. Genre is its own row in the same section,
+            # outside that count, so it is checked on its own.
+            expect(presets.locator("look-rows .look-pick.picked")).to_have_count(6)
+            expect(page.locator("#music-genre-presets .look-pick")).to_have_text("Pop")
             style.fill("Keep the pulse, leave space.")
-            rows = presets.locator(".look-row")
+            rows = presets.locator("look-rows .look-row")
             genre = page.locator("#music-genre-presets")
             genre.locator(".look-row-toggle").click()
             style_menu(page, genre).get_by_role("menuitemradio", name="Pop", exact=True).click()

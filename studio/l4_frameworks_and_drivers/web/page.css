@@ -1888,7 +1888,7 @@
      words. Without the second rule it drops back to six rows the moment the
      field loses focus, which is the size the reading eye had to leave. */
   .music-lyrics-fields textarea { min-height: 148px; }
-  .music-lyrics-fields textarea:focus,
+  .music-lyrics-fields textarea:focus, .music-lyrics-fields textarea.expanded-editor,
   .music-lyrics-fields textarea:not(:placeholder-shown) { min-height: clamp(220px, 42dvh, 440px); }
   .music-lyrics-tags { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 2px; line-height: 1.45; }
   .music-lyrics-tags .music-section-tag { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-2); font: 500 11px var(--mono); }
