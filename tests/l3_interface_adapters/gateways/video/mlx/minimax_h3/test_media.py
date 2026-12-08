@@ -320,6 +320,23 @@ def test_an_extension_keeps_every_source_frame_at_its_own_time_then_adds_frames_
     assert not samples[:, head + 2000 :].any()
 
 
+def test_an_extension_lays_the_sound_before_its_first_new_frame_over_the_end_of_the_source(
+    fake_av, media_tools, monkeypatch
+):
+    """The engine fades the source's sound into the new window over the frame before the seam.
+    That fade comes first in `audio`, and it replaces the end of the source's own sound, so the
+    seam keeps its fade and every later sample stays where the picture puts it."""
+    monkeypatch.setattr(media, "decode_source_audio", lambda data, rate: np.full((2, 40000), 0.25, np.float32))
+    sound = np.concatenate([np.full((2, 100), 0.5), np.ones((2, 2000))], axis=1)
+
+    media.extend_clip(clip(frames=24, fps=24), np.zeros((2, 16, 16, 3)), sound, 32000, 16, 16, overlap=100)
+
+    samples, _ = sound_of(fake_av)
+    assert samples.shape == (2, 32000 + round(2 / 24 * 32000))
+    assert (samples[:, : 32000 - 100] == 0.25).all() and (samples[:, 32000 - 100 : 32000] == 0.5).all()
+    assert samples[:, 32000 : 32000 + 2000].all() and (samples[:, 32000:34000] == 1).all()
+
+
 def test_an_extension_hands_each_source_frame_to_the_encoder_before_it_decodes_the_next(
     fake_av, media_tools, monkeypatch
 ):

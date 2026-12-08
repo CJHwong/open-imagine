@@ -603,19 +603,22 @@ def test_worker_keeps_the_source_frames_and_takes_only_the_new_frames_and_their_
     real = media.extend_clip
     monkeypatch.setattr(worker, "load_module", lambda path, name: media)
 
-    def extend(source, video, audio, sample_rate, width, height, *, crf):
-        seen.update(source=source, video=video, audio=audio, geometry=(sample_rate, width, height, crf))
-        return real(source, video, audio, sample_rate, width, height, crf=crf)
+    def extend(source, video, audio, sample_rate, width, height, *, crf, overlap):
+        seen.update(
+            source=source, video=video, audio=audio, geometry=(sample_rate, width, height, crf), overlap=overlap
+        )
+        return real(source, video, audio, sample_rate, width, height, crf=crf, overlap=overlap)
 
     monkeypatch.setattr(media, "extend_clip", extend)
     source = source_clip()
 
     data = worker.render(fake_engine, tmp_path, request(source=source, extend_frames=4), lambda _: None)
 
-    # 30 frames at 30 fps decode to 24 at 24 fps: the new frames and sound start after one second.
+    # 30 frames at 30 fps decode to 24 at 24 fps: the new frames start after one second. Their
+    # sound starts one frame earlier, where the engine fades the source into the new window.
     assert seen["source"] == base64.b64decode(source) and seen["geometry"] == (32000, 32, 32, 21)
     assert seen["video"].shape == (4, 32, 32, 3) and (seen["video"] == 9).all()
-    assert seen["audio"].shape == (2, 8000) and seen["audio"][0, 0] == 32000
+    assert seen["overlap"] == 1333 and seen["audio"].shape == (2, 9333) and seen["audio"][0, 0] == 32000 - 1333
     # Every one of the source's 30 frames, then the 4 new ones.
     assert media.inspect_mp4(data)[0]["nb_read_packets"] == "34"
 

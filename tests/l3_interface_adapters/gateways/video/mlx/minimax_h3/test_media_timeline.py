@@ -121,6 +121,15 @@ def test_a_clip_reads_as_long_as_its_frames(av):
     assert [time for time, *_ in frames_of(av, clip)] == pytest.approx([index / FPS for index in range(FRAMES)])
 
 
+@pytest.mark.parametrize("fps", [Fraction(30000, 1001), 25])
+def test_a_clip_at_another_rate_ends_with_its_last_frame(av, fps):
+    clip = media.encode_mp4(picture(90), fps, np.zeros((2, round(90 / fps * RATE)), np.float32), RATE)
+
+    with av.open(io.BytesIO(clip)) as container:
+        stream = container.streams.video[0]
+        assert float(stream.duration * stream.time_base) == pytest.approx(float(90 / fps), abs=1e-6)
+
+
 def test_new_sound_on_a_source_picture_keeps_every_sample_to_the_end(av):
     source = media.encode_mp4(picture(), FPS, np.zeros((2, SAMPLES), np.float32), RATE)
 

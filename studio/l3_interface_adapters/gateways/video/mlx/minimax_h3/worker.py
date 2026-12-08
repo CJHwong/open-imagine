@@ -274,10 +274,12 @@ def render(engine, models, request, emit):
             # An extension delivers the source, on the canvas at 24 fps, and then the new frames.
             # A 24 fps copy of a 29.97 fps source drops a fifth of its frames, so only the new
             # frames and their sound come from here; the source keeps its own frames and times.
-            skip = decoded["frames"]
+            # The engine fades the source's sound into the new window over the last source
+            # frame, at most one frame long, so the sound starts that frame earlier.
+            skip, overlap = decoded["frames"], round(sample_rate / fps)
             width, height = request["width"], request["height"]
-            fresh, tail = video[skip:], audio[:, round(skip / fps * sample_rate) :]
-            encoded = media.extend_clip(clip, fresh, tail, sample_rate, width, height, crf=crf)
+            fresh, tail = video[skip:], audio[:, round(skip / fps * sample_rate) - overlap :]
+            encoded = media.extend_clip(clip, fresh, tail, sample_rate, width, height, crf=crf, overlap=overlap)
             frames = media.probe_media(clip)["frames"] + int(request["extend_frames"])
         else:
             encoded = media.encode_mp4(video, fps, audio, sample_rate, crf=crf)

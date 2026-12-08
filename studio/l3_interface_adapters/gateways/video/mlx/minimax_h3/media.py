@@ -1,5 +1,6 @@
 """Encode, inspect and decode media bytes without a media file on disk."""
 
+import functools
 import io
 import itertools
 import json
@@ -33,17 +34,20 @@ def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
     to the same length. The index sits in front, so a browser starts to play before the end."""
     video = np.ascontiguousarray(video, dtype=np.uint8)
     frames, height, width, _ = video.shape
-    step = TICKS / Fraction(fps).limit_denominator(1001)
-    pictures = ((frame, round(index * step)) for index, frame in enumerate(video))
-    return _encode(pictures, lambda: _fit(audio, round(frames / fps * sample_rate)), sample_rate, width, height, crf)
+    rate = Fraction(fps).limit_denominator(1001)
+    pictures = ((frame, round(index * TICKS / rate)) for index, frame in enumerate(video))
+    sound = functools.partial(_fit, audio, round(frames / fps * sample_rate))
+    return _encode(pictures, rate, sound, sample_rate, width, height, crf)
 
 
-def extend_clip(source, video, audio, sample_rate, width, height, *, crf=18):
+def extend_clip(source, video, audio, sample_rate, width, height, *, crf=18, overlap=0):
     """A source clip with new frames after it, as one variable-rate MP4 in memory.
 
     Every source frame keeps its own time, cover-scaled onto the canvas as `decode_video` does,
     and the new frames follow at 24 fps from the end of the source's last frame. The sound is
-    the source's own sound on the picture's clock, then `audio`, from the first new frame."""
+    the source's own sound on the picture's clock, then `audio`, from the first new frame.
+    The first `overlap` samples of `audio` come before that frame: they replace the end of the
+    source's sound, so the engine's fade from the source into the new window stays at the seam."""
     av = _av()
     found = {"end": 0, "count": 0}
 
@@ -70,11 +74,11 @@ def extend_clip(source, video, audio, sample_rate, width, height, *, crf=18):
             yield frame, found["end"] + round(index * TICKS / 24)
 
     def sound():
-        head = _fit(decode_source_audio(source, sample_rate), round(found["end"] / TICKS * sample_rate))
-        tail = _fit(audio, round(len(video) / 24 * sample_rate))
+        head = _fit(decode_source_audio(source, sample_rate), round(found["end"] / TICKS * sample_rate) - overlap)
+        tail = _fit(audio, overlap + round(len(video) / 24 * sample_rate))
         return np.concatenate([head, tail], axis=1)
 
-    return _encode(itertools.chain(source_pictures(), new_pictures()), sound, sample_rate, width, height, crf)
+    return _encode(itertools.chain(source_pictures(), new_pictures()), 24, sound, sample_rate, width, height, crf)
 
 
 def inspect_mp4(data):
@@ -296,14 +300,14 @@ def _cover(frame, width, height):
     return image[top : top + height, left : left + width].copy()
 
 
-def _encode(pictures, sound, sample_rate, width, height, crf):
-    """Encode `(rgb frame, time in TICKS)` pairs, then the sound that `sound()` gives from time 0,
+def _encode(pictures, rate, sound, sample_rate, width, height, crf):
+    """Encode `(rgb frame, time in TICKS)` pairs, the last one lasting `1 / rate`, then the sound that `sound()` gives from time 0,
     into a conventional MP4. The sound is asked for after the last picture, so its length can
     depend on where the pictures ended."""
     av = _av()
     output = io.BytesIO()
     with av.open(output, "w", format="mp4") as target:
-        stream = target.add_stream("libx264", rate=24, options={"crf": str(crf)})
+        stream = target.add_stream("libx264", rate=rate, options={"crf": str(crf)})
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
         stream.time_base = stream.codec_context.time_base = Fraction(1, TICKS)
         # No B-frames, so the picture's first frame is shown at time 0, with the sound's first sample.

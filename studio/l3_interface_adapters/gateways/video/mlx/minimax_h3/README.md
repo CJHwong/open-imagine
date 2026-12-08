@@ -305,15 +305,22 @@ exist on disk, and it answers the engine's three reads from memory: the file che
 ffmpeg decodes the track from a pipe. A pipe reads forward only, so the worker first moves an
 M4A index that follows the audio data to the front, the way `qt-faststart` does. The adapter replaces the engine's
 metrics writer with an in-memory recorder and disables persistent prompt caches.
-The encoder pipes video and WAV data into ffmpeg and returns a fragmented MP4.
-A fragmented MP4 gets no edit list, so the encoder writes no B-frames, which would start the
-picture 83 ms late. It drops the sound's first 32 ms, where AAC puts its 1024 silent priming
-samples. It passes `-use_editlist 1`, which makes the picture's duration read true, so a decode of
-the clip gives back exactly its frames. In ffmpeg's decode the picture and each later sound sample
-then start at their own time. On three measured clips the file grew 13 to 15%.
-A source clip takes the same path. The worker answers the engine's probe, frame read and mux of
-the source from memory, and ffmpeg decodes and muxes it through pipes. Its duration, size and crop
-appear on the ffmpeg command line while the run lasts, with its frame rate and frame count.
+The encoder writes a conventional MP4 into memory with PyAV (`av==19.0.2` in the worker's script
+header), then moves its index to the front, so a browser starts to play before the end arrives.
+ffmpeg cannot write a conventional MP4 to a pipe, and WebKit plays the sound of a fragmented one
+about 67 ms early, because it ignores the edit list that skips the AAC encoder's 1024 priming
+samples. Every sample goes to the encoder, and the edit list skips the priming and the tail
+padding. The encoder writes no B-frames, so the picture's first frame shows at time 0.
+A source clip takes the same path. The worker answers the engine's probe, frame read and audio
+read of the source from memory, through ffmpeg pipes. Its duration, size and crop appear on the
+ffmpeg command line while the run lasts, with its frame rate and frame count.
+An extension keeps every source frame at its own time: PyAV decodes the source again, one frame at
+a time, cover-scales each frame onto the canvas and hands it to the encoder, and the new frames
+follow at 24 fps from the end of the source's last frame. A 29.97 or 25 fps source keeps all of its
+frames, so the result has a variable frame rate. The sound is the source's own sound, then the
+engine's, from one frame before the seam, where the engine fades one into the other.
+Video-to-audio copies the source's picture packets as they are, with their times, and adds the new
+sound from the picture's first frame.
 No prompt, still, picture, track, source, metrics, WAV, frames or MP4 file is written by this path.
 Only numerical step and phase metrics cross stderr, with the index and layer counts of a LoRA
 that does not fit. Engine diagnostics are suppressed.
