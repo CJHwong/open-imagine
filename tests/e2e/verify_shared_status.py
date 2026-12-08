@@ -128,20 +128,20 @@ with sync_playwright() as p:
         def snapshot(route, *, active):
             route.fulfill(json={**state, "active": active})
 
-        page.route("**/api/v1/state", partial(snapshot, active=active))
+        page.route("**/api/v1/state*", partial(snapshot, active=active))
         page.wait_for_function("mode => mediaMode === mode", arg=kind)
         box = page.locator("#shared-operation-cancel").bounding_box()
         assert box and 0 <= box["y"] < 844 - box["height"], (kind, box)
         assert page.locator("#shared-operation-percent").inner_text() == ""
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.unroute("**/api/v1/state")
+        page.unroute("**/api/v1/state*")
         page.wait_for_function("!document.body.classList.contains('busy')")
     print(
         "PASS Video and Voice status/cancel remain in the mobile viewport; unknown progress stays indeterminate",
         flush=True,
     )
     active = {**active, "id": "stopping-rewrite", "kind": "rewrite", "workspace": "video", "status": "stopping"}
-    page.route("**/api/v1/state", partial(snapshot, active=active))
+    page.route("**/api/v1/state*", partial(snapshot, active=active))
     page.wait_for_function("document.getElementById('shared-operation-label').textContent === 'Stopping'")
     assert page.locator("#shared-operation-cancel").is_disabled()
     assert "Stopping" in page.locator("#shared-operation-cancel").inner_text()

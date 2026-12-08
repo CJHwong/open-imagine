@@ -61,7 +61,7 @@ def refresh_during_pending_request(browser, lifecycle):
         route.fulfill(content_type="application/json", body=idle)
 
     page.route("**/idle-power-check", lambda route: route.fulfill(content_type="text/html", body=SHELL))
-    page.route("**/api/v1/state", answer_pending)
+    page.route("**/api/v1/state*", answer_pending)
     try:
         page.goto(URL + "/idle-power-check")
         page.wait_for_function("Boolean(window.sharedPoll)")
@@ -72,7 +72,7 @@ def refresh_during_pending_request(browser, lifecycle):
             visible(page, True)
         else:
             page.evaluate("window.dispatchEvent(new Event('pagehide')); window.dispatchEvent(new Event('pageshow'))")
-        with page.expect_request("**/api/v1/state", timeout=1500) as refreshed:
+        with page.expect_request("**/api/v1/state*", timeout=1500) as refreshed:
             deferred[0].fulfill(content_type="application/json", body=idle)
         response = refreshed.value.response()
         return response is not None and response.status == 200 and len(pending_requests) == 2
@@ -93,12 +93,12 @@ def local_work_starts_fast_polling(browser, marker):
         )
 
     page.route("**/idle-power-check", lambda route: route.fulfill(content_type="text/html", body=SHELL))
-    page.route("**/api/v1/state", idle_answer)
+    page.route("**/api/v1/state*", idle_answer)
     try:
         page.goto(URL + "/idle-power-check")
         page.wait_for_function("Boolean(window.sharedPoll)")
         page.wait_for_timeout(100)
-        with page.expect_request("**/api/v1/state", timeout=1500) as refreshed:
+        with page.expect_request("**/api/v1/state*", timeout=1500) as refreshed:
             page.evaluate(
                 """marker => {
                 if (marker === 'voice') document.getElementById('voice-generate').dataset.state = 'busy';
@@ -135,7 +135,7 @@ with sync_playwright() as tool:
             failures.append(name)
 
     page.route("**/idle-power-check", lambda route: route.fulfill(content_type="text/html", body=SHELL))
-    page.route("**/api/v1/state", answer)
+    page.route("**/api/v1/state*", answer)
     page.goto(URL + "/idle-power-check")
     page.wait_for_function("Boolean(window.sharedPoll)")
     page.wait_for_timeout(100)
@@ -152,7 +152,7 @@ with sync_playwright() as tool:
     check("explicit refresh does not poll a hidden tab", len(requests) == hidden)
 
     payload["busy"] = True
-    with page.expect_response("**/api/v1/state", timeout=1500):
+    with page.expect_response("**/api/v1/state*", timeout=1500):
         visible(page, True)
     check("returning to the tab refreshes immediately", len(requests) == hidden + 1)
     active = len(requests)
@@ -160,7 +160,7 @@ with sync_playwright() as tool:
     check("busy work keeps fast polling even when private status is hidden", 2 <= len(requests) - active <= 5)
 
     payload["busy"] = False
-    with page.expect_response("**/api/v1/state"):
+    with page.expect_response("**/api/v1/state*"):
         page.evaluate("window.sharedPoll.refresh()")
     page.wait_for_timeout(100)
     idle = len(requests)
@@ -171,7 +171,7 @@ with sync_playwright() as tool:
     stopped = len(requests)
     page.wait_for_timeout(1200)
     check("leaving the page stops polling", len(requests) == stopped)
-    with page.expect_response("**/api/v1/state", timeout=1500):
+    with page.expect_response("**/api/v1/state*", timeout=1500):
         page.evaluate("window.dispatchEvent(new Event('pageshow'))")
     check("restoring the page refreshes immediately", len(requests) == stopped + 1)
     for lifecycle in ("visibility", "page"):

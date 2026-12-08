@@ -40,9 +40,11 @@ with sync_playwright() as tool:
     )
     check("the footer uses the shared caption classes", page.locator("#music-go-sub.sub.num").count() == 1)
     check("the idle run verb is the shared Generate", page.locator("#music-run-labels").inner_text() == "Generate")
+    # The caption is the run's estimate wherever the backend prices the run, as every
+    # backend does here; the mode's own sentence is only the fallback.
     check(
-        "the run caption names what this mode makes",
-        page.locator("#music-go-sub").inner_text() == "Generate a song with audio",
+        "the run caption gives the run's estimate",
+        page.locator("#music-go-sub").inner_text().startswith("about "),
     )
 
     # The empty pane is the shared one, not a bespoke illustration.
@@ -85,31 +87,35 @@ with sync_playwright() as tool:
     check("the reference field is offered in Generate", page.locator(".music-reference-fields").is_visible())
     check(
         "the reference field names what Generate does with a recording",
-        page.locator("#music-reference-note").inner_text() == "Optional. Add a recording to create a cover song.",
+        page.locator("#music-reference-note").inner_text() == "Add a recording to create a cover song.",
     )
     check(
         "the reference zone reads its lines from the left",
         page.locator("#music-reference-choose").evaluate("node => getComputedStyle(node).textAlign")
         in ("left", "start"),
     )
-    for mode, caption, hint, action, engine in [
+    # Each mode's caption is its own run estimate, so the caption moves with the mode.
+    captions = []
+    for mode, hint, action, engine in [
         (
             "generate",
-            "Generate a song with audio",
             "Describe the music style. Add lyrics, or leave them blank for instrumental music.",
             "Describe the music style",
             "generate",
         ),
         (
             "plan",
-            "Sheet music only",
             "Describe the style to create a score. Add lyrics if the score includes vocals.",
             "Describe the music style",
             "plan",
         ),
     ]:
         page.locator('label[for="music-mode-' + mode + '"]').click()
-        check("Mode " + mode + " updates the caption", page.locator("#music-go-sub").inner_text() == caption)
+        captions.append(page.locator("#music-go-sub").inner_text())
+        check(
+            "Mode " + mode + " updates the caption",
+            captions[-1].startswith("about ") and captions[-1] not in captions[:-1],
+        )
         check("Mode " + mode + " sets the engine mode", page.locator("#music-mode").input_value() == engine)
         check("Mode " + mode + " explains itself in the stage", page.locator("#music-empty-hint").inner_text() == hint)
         check("Mode " + mode + " offers one right action", page.locator("#music-write").inner_text() == action)
@@ -134,9 +140,11 @@ with sync_playwright() as tool:
     )
     check("a recording turns Compose into a transcription", page.locator("#music-mode").input_value() == "transcribe")
     check(
-        "the transcription caption names the source",
-        page.locator("#music-go-sub").inner_text() == "A score from your recording",
+        "the transcription caption gives its own estimate",
+        page.locator("#music-go-sub").inner_text().startswith("about ")
+        and page.locator("#music-go-sub").inner_text() not in captions,
     )
+    captions.append(page.locator("#music-go-sub").inner_text())
     check(
         "the stage says the recording becomes a score",
         page.locator("#music-empty-hint").inner_text()
@@ -150,8 +158,9 @@ with sync_playwright() as tool:
     page.locator('label[for="music-mode-generate"]').click()
     check("a recording turns Generate into a cover", page.locator("#music-mode").input_value() == "cover")
     check(
-        "the cover caption names the source",
-        page.locator("#music-go-sub").inner_text() == "A new song from your recording",
+        "the cover caption gives its own estimate",
+        page.locator("#music-go-sub").inner_text().startswith("about ")
+        and page.locator("#music-go-sub").inner_text() not in captions,
     )
     check(
         "the cover keeps Style and Lyrics",
@@ -174,7 +183,7 @@ with sync_playwright() as tool:
     check("Advanced shows a summary", advanced.locator("summary .values.num").count() == 1)
     check(
         "the Advanced summary names the current settings",
-        page.locator("#music-advanced-values").inner_text() == "32 steps, guidance 1, random seed",
+        page.locator("#music-advanced-values").inner_text() == "32 steps, style strength 1, random seed",
     )
     advanced.locator("summary").click()
     check(
@@ -207,8 +216,9 @@ with sync_playwright() as tool:
         "started_at": time.time() - 2,
         "progress": {"step": 50, "total": 100},
     }
+    # The poll adds the studio revision as a query, so the pattern takes any query.
     page.route(
-        "**/api/v1/state",
+        "**/api/v1/state*",
         lambda route: route.fulfill(json={"active": running, "operations": [running], "studio": {}}),
     )
     cancellations = []
@@ -230,8 +240,8 @@ with sync_playwright() as tool:
         page.locator("#music-run-labels").inner_text() == "Generate" and page.locator("#music-generate").is_disabled(),
     )
     check(
-        "a running operation keeps its mode caption",
-        page.locator("#music-go-sub").inner_text() == "Generate a song with audio",
+        "a running operation keeps its estimate",
+        page.locator("#music-go-sub").inner_text().startswith("about "),
     )
     check(
         "a run draws the player's own timeline",

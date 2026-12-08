@@ -69,7 +69,7 @@ with sync_playwright() as tool:
     check(
         "Clone names the missing transcript",
         page.locator("#voice-generate").is_disabled()
-        and "transcrib" in page.locator("#voice-go-sub").inner_text().lower(),
+        and page.locator("#voice-go-sub").inner_text() == "Enter the exact words in the reference recording",
     )
     page.locator("#voice-reference-text").fill(script)
     page.evaluate("document.getElementById('voice-studio').saved")
@@ -125,7 +125,7 @@ with sync_playwright() as tool:
         base64.b64encode(buffer.getvalue()).decode(),
     )
     check("selected exports preserve native rate and samples", native == {"rate": 44100, "samples": 26460})
-    document = context.request.get(URL + "/api/v1/voice/backends/drama3").json()
+    document = context.request.get(URL + "/api/v1/voice/backends/drama_3").json()
     check(
         "discovery describes the same default and sample rate",
         document["default_mode"] == "generate" and document["reference_sample_rate"] == 44100,
@@ -166,12 +166,12 @@ with sync_playwright() as tool:
     page.locator("#voice-param-temperature").fill("1.1")
     page.evaluate("voiceStudio.saved")
     pending = []
-    page.route("**/api/v1/state", lambda route: pending.append(route))
+    page.route("**/api/v1/state*", lambda route: pending.append(route))
     page.reload()
     page.wait_for_function("document.getElementById('voice-studio')?.loading === false")
     for route in list(pending):
         route.continue_()
-    page.unroute("**/api/v1/state")
+    page.unroute("**/api/v1/state*")
     page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
     check(
         "early draft restoration keeps model-specific settings",
