@@ -393,21 +393,26 @@ can invent details. Custom Edit remains unavailable on CUDA: two tested prompts 
 If `require_memory_estimate` is enabled, CUDA Edit checks the measured effect and geometry pairs; another pair runs unchecked.
 Other sizes and orientations have no measured memory estimate yet.
 
-Weights download when a model is prepared, as on the Mac. Two backends keep a pack of quantized weights
+Weights download when a model is prepared, as on the Mac. Three models keep a pack of quantized weights
 rather than quantizing on every start:
 
 | Pack | Size | First run | Later starts |
 |---|---|---|---|
 | MiniMax H3-Image, fp8 | 59 GiB | about 100 s to the first image, with the checkpoint on disk | 43 to 58 s to the first image |
 | YuE2, nvfp4 | 1.8 GB | about 2 minutes | 19.1 s |
+| Qwen Turbo prompt rewriter, fp8, per card | 10.9 GB | 70 to 93 s to build | 2.2 to 3.7 s to load, and about 54 s when a prepare checks its digest |
 
-Both sit under `~/.cache/open-imagine/` unless `pack_dir` says otherwise, and both are
-rebuilt when the torch, torchao or mslk versions change. Deleting one costs only its rebuild.
+All sit under `~/.cache/open-imagine/` unless `pack_dir` (`rewrite_pack_dir` for the
+rewriter) says otherwise. A pack is rebuilt when the torch, torchao or mslk versions change,
+or transformers for the rewriter. Deleting one costs only its rebuild.
 Each engine pins those versions exactly and refuses to start with others, so the studio
 compares a pack with them without starting the engine. An out-of-date pack reads as not
 out of date as soon as the model is picked, and Prepare again builds it.
 A run never builds a pack. If a pack is missing, made for another `quantize`, or out of date
 for the installed torch, the run fails and asks for a prepare, which builds it.
+
+The rewriter builds both cards in one prepare. A card's build lowered free memory by 36.0 GiB at
+its peak, and the bf16 cards it reads from stay on disk, about 18 GB each, for a later rebuild.
 
 MiniMax H3-Image needs about 65 GiB resident in fp8, and building its pack keeps at least 45
 GiB of a 121 GiB DGX Spark free. A pack built before fp8 multiplied in fp8 reads as out of date

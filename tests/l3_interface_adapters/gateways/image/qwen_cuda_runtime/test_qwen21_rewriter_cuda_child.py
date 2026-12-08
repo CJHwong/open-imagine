@@ -381,105 +381,106 @@ def test_the_script_enters_through_its_main_guard(monkeypatch):
     assert exited.value.code == 0
 
 
-class FakeLinear:
-    pass
-
-
-def fake_torchao(monkeypatch):
-    calls = []
-    quantization = types.ModuleType("torchao.quantization")
-    monkeypatch.setattr(quantization, "PerRow", lambda: "per-row", raising=False)
-    monkeypatch.setattr(
-        quantization,
-        "Float8DynamicActivationFloat8WeightConfig",
-        lambda granularity, kernel_preference: ("fp8 dynamic", granularity, kernel_preference),
-        raising=False,
-    )
-    monkeypatch.setattr(
-        quantization,
-        "quantize_",
-        lambda weights, config, filter_fn: calls.append((weights, config, filter_fn)),
-        raising=False,
-    )
-    preference = types.ModuleType("torchao.quantization.quantize_.common.kernel_preference")
-    monkeypatch.setattr(preference, "KernelPreference", SimpleNamespace(TORCH="torch"), raising=False)
-    monkeypatch.setitem(sys.modules, "torchao", types.ModuleType("torchao"))
-    monkeypatch.setitem(sys.modules, "torchao.quantization", quantization)
-    monkeypatch.setitem(
-        sys.modules, "torchao.quantization.quantize_", types.ModuleType("torchao.quantization.quantize_")
-    )
-    monkeypatch.setitem(
-        sys.modules, "torchao.quantization.quantize_.common", types.ModuleType("torchao.quantization.quantize_.common")
-    )
-    monkeypatch.setitem(sys.modules, "torchao.quantization.quantize_.common.kernel_preference", preference)
-    return calls
-
-
-def test_load_at_fp8_quantizes_the_language_model_with_fp8_matrix_multiplies(monkeypatch, capsys):
+def test_load_at_bf16_reads_the_card_itself(monkeypatch, capsys):
     torch = fake_torch(monkeypatch)
-    monkeypatch.setattr(torch, "nn", SimpleNamespace(Linear=FakeLinear), raising=False)
-    processor, model = FakeProcessor(), FakeModel()
-    fake_transformers(monkeypatch, processor, model)
-    calls = fake_torchao(monkeypatch)
+    fake_transformers(monkeypatch, FakeProcessor(), FakeModel())
+    monkeypatch.setattr(child, "load_packed", lambda model, root: pytest.fail("a bf16 card reads no pack"))
 
-    child.load("me/i2i", "fp8")
+    child.load("me/i2i", "bf16", None)
 
-    [(weights, config, filter_fn)] = calls
-    assert weights is model and config == ("fp8 dynamic", "per-row", "torch")
-    assert filter_fn is child.language_linear
+    torch.cuda.empty_cache.assert_not_called()
+    assert "loaded me/i2i as bf16" in capsys.readouterr().err
+
+
+def test_load_at_fp8_serves_the_card_from_its_pack(monkeypatch, tmp_path, capsys):
+    fake_torch(monkeypatch)
+    processor, packed = FakeProcessor(), Mock()
+    fake_transformers(monkeypatch, processor, FakeModel())
+    monkeypatch.setattr(
+        child,
+        "load_packed",
+        lambda model, root, build: packed if (model, root, build) == ("me/i2i", tmp_path, False) else None,
+    )
+
+    assert child.load("me/i2i", "fp8", tmp_path) == (processor, packed)
     assert "loaded me/i2i as fp8" in capsys.readouterr().err
 
 
-def test_load_hands_back_the_memory_the_quantize_freed(monkeypatch):
-    """The cache is emptied after the fp8 swap, or the bf16 blocks stay reserved beside it."""
-    torch = fake_torch(monkeypatch)
-    monkeypatch.setattr(torch, "nn", SimpleNamespace(Linear=FakeLinear), raising=False)
-    fake_transformers(monkeypatch, FakeProcessor(), FakeModel())
-    calls = fake_torchao(monkeypatch)
-    torch.cuda.empty_cache.side_effect = lambda: calls.append("empty")
-
-    child.load("me/t2i", "fp8")
-
-    assert calls[-1] == "empty" and len(calls) == 2
-
-
-def test_a_bf16_load_leaves_torchs_cache_as_it_was(monkeypatch):
-    torch = fake_torch(monkeypatch)
-    fake_transformers(monkeypatch, FakeProcessor(), FakeModel())
-
-    child.load("me/t2i", "bf16")
-
-    torch.cuda.empty_cache.assert_not_called()
-
-
-def test_load_at_bf16_leaves_the_weights_alone(monkeypatch):
+def test_fp8_refuses_to_run_without_a_pack_directory(monkeypatch):
     fake_torch(monkeypatch)
     fake_transformers(monkeypatch, FakeProcessor(), FakeModel())
-    calls = fake_torchao(monkeypatch)
 
-    child.load("me/i2i")
-
-    assert calls == []
+    with pytest.raises(SystemExit, match="needs --pack-dir"):
+        child.load("me/i2i", "fp8", None)
 
 
-def test_only_the_language_models_linear_layers_take_fp8(monkeypatch):
-    torch = fake_torch(monkeypatch)
-    monkeypatch.setattr(torch, "nn", SimpleNamespace(Linear=FakeLinear), raising=False)
-
-    assert child.language_linear(FakeLinear(), "model.language_model.layers.0.mlp.up_proj")
-    assert not child.language_linear(FakeLinear(), "model.visual.blocks.0.attn.qkv")
-    assert not child.language_linear(FakeLinear(), "lm_head")
-    assert not child.language_linear(object(), "model.language_model.norm")
-
-
-def test_main_holds_the_cards_at_the_precision_it_was_given(monkeypatch, capsys):
+def test_main_holds_the_cards_at_the_precision_and_pack_it_was_given(monkeypatch, tmp_path):
     fake_torch(monkeypatch)
     loaded = []
-    monkeypatch.setattr(child, "load", lambda model, quantize: loaded.append((model, quantize)) or (Mock(), Mock()))
+    monkeypatch.setattr(child, "versions", lambda: dict(child.pack_spec.RUNTIME_VERSIONS))
+    monkeypatch.setattr(child, "load", lambda *arguments: loaded.append(arguments) or (Mock(), Mock()))
     monkeypatch.setattr(child, "generate", lambda state, job: {"text": "ok"})
-    monkeypatch.setattr(sys, "argv", ["child", "--quantize", "fp8"])
+    monkeypatch.setattr(sys, "argv", ["child", "--quantize", "fp8", "--pack-dir", str(tmp_path)])
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"role": "edit", "request_id": "r1"})))
 
     assert child.main() == 0
 
-    assert loaded == [("Qwen/Qwen-Image-2.1-PE-I2I", "fp8")]
+    assert loaded == [("Qwen/Qwen-Image-2.1-PE-I2I", "fp8", tmp_path, False)]
+
+
+def test_a_prepare_reads_the_pack_against_its_digest_before_the_load(monkeypatch, tmp_path):
+    fake_torch(monkeypatch)
+    events = []
+    monkeypatch.setattr(child, "versions", lambda: dict(child.pack_spec.RUNTIME_VERSIONS))
+    monkeypatch.setattr(child, "verify_pack", lambda directory: events.append(("verify", directory)))
+    monkeypatch.setattr(
+        child, "load", lambda *arguments: events.append(("load", arguments[0], arguments[3])) or (Mock(), Mock())
+    )
+    monkeypatch.setattr(child, "generate", lambda state, job: {"text": "ok"})
+    monkeypatch.setattr(sys, "argv", ["child", "--quantize", "fp8", "--pack-dir", str(tmp_path)])
+    jobs = [{"role": "generate", "verify_pack": True}, {"role": "generate"}]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(json.dumps(job) for job in jobs)))
+
+    assert child.main() == 0
+
+    assert events == [
+        ("verify", tmp_path / "Qwen--Qwen-Image-2.1-PE-T2I"),
+        ("load", "Qwen/Qwen-Image-2.1-PE-T2I", True),
+    ]
+
+
+def test_a_prepare_that_moves_the_loaded_cards_pack_aside_loads_the_rebuild(monkeypatch, tmp_path):
+    fake_torch(monkeypatch)
+    loads = []
+    monkeypatch.setattr(child, "versions", lambda: dict(child.pack_spec.RUNTIME_VERSIONS))
+    monkeypatch.setattr(child, "verify_pack", lambda directory: True)
+    monkeypatch.setattr(child, "load", lambda *arguments: loads.append(arguments[3]) or (Mock(), Mock()))
+    monkeypatch.setattr(child, "generate", lambda state, job: {"text": "ok"})
+    monkeypatch.setattr(sys, "argv", ["child", "--quantize", "fp8", "--pack-dir", str(tmp_path)])
+    jobs = [{"role": "generate"}, {"role": "generate", "verify_pack": True}]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(json.dumps(job) for job in jobs)))
+
+    assert child.main() == 0
+
+    assert loads == [False, True]
+
+
+def test_a_bf16_prepare_has_no_pack_to_read(monkeypatch):
+    fake_torch(monkeypatch)
+    monkeypatch.setattr(child, "verify_pack", lambda directory: pytest.fail("bf16 has no pack"))
+    monkeypatch.setattr(child, "load", lambda *arguments: (Mock(), Mock()))
+    monkeypatch.setattr(child, "generate", lambda state, job: {"text": "ok"})
+    monkeypatch.setattr(sys, "argv", ["child", "--pack-dir", "/packs"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"role": "generate", "verify_pack": True})))
+
+    assert child.main() == 0
+
+
+def test_main_refuses_fp8_with_packages_the_header_does_not_declare(monkeypatch, capsys):
+    fake_torch(monkeypatch)
+    monkeypatch.setattr(child, "versions", lambda: {**child.pack_spec.RUNTIME_VERSIONS, "torchao": "0.19.0"})
+    monkeypatch.setattr(child, "load", lambda *arguments: pytest.fail("loaded"))
+    monkeypatch.setattr(sys, "argv", ["child", "--quantize", "fp8", "--pack-dir", "/packs"])
+
+    assert child.main() == 2
+    assert "torchao is 0.19.0, the header installs 0.18.0" in capsys.readouterr().err

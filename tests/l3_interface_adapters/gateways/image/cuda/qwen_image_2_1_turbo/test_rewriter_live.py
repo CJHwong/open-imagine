@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 
 from studio.l1_entities.errors import Cancelled
-from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.construction import rewriter_command
+from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.construction import (
+    rewriter_command,
+    rewriter_pack_dir,
+)
 from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.rewriter import (
     Qwen21CudaRewriter,
     rewrite_models,
@@ -28,13 +31,16 @@ def test_live_a_seeded_rewrite_repeats_and_leaves_unseeded_rewrites_random():
     Seeded, unseeded, seeded, unseeded. The seeded pair matches. The unseeded pair differs,
     which it would not if the seed stayed behind in the child: both would then follow from
     the same seeded state. A cancel kills the child, and the seeded request still matches
-    after the restart and after the other card was held in between.
+    after the restart and after the other card was held in between. The cards load from their
+    fp8 packs, so the prepare comes first.
     """
     config = load_config(Path(__file__).resolve().parents[6] / "studio.toml")
     models = rewrite_models(config, "qwen_image_2_1_turbo")
     assert models is not None
-    child = StdioChild(rewriter_command(models, "fp8"))
+    child = StdioChild(rewriter_command(models, "fp8", rewriter_pack_dir(config)))
     seeded = Qwen21CudaRewriter(child, models, seed=7)
+    # A run reads the fp8 packs and never builds them; the prepare builds any that is missing.
+    seeded.prepare()
     unseeded = Qwen21CudaRewriter(child, models)
     typed = "a cat on a table"
     try:

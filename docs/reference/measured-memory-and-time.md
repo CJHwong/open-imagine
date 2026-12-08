@@ -1175,7 +1175,7 @@ on this integrated device. They are used unchanged on a discrete card, so discre
 execution is unverified. AuK is the only provider that reads `is_integrated`; on Spark it
 declares 16.2 GiB idle and a 15.3 GiB credit. A budget is not a credit. A build that was
 not measured grants no credit, and another checkpoint grants no budget and no peak estimate
-either. The Qwen rewriter's 22.3 GiB budget and 14.1 GiB credit apply only to the two default cards
+either. The Qwen rewriter's 15.8 GiB budget and 11.8 GiB credit apply only to the two default cards
 at fp8.
 
 Source: branch `gb10-compute`, the commits that add the CUDA probes and this section.
@@ -1712,7 +1712,7 @@ took 97.28 GiB, load included; that is the 98.8 GiB estimate, the largest this m
 The footprint is the boundary budget, the most a model can hold. Admission credits and
 reclaims use a lower bound: the memory a resident model certainly holds. The YuE2 credit is
 the pre-transcription idle, 11.8 GiB on bf16, 7.2 on nvfp4 and 11.0 on fp8; the budget stays the upper
-figure. The Qwen rewriter at fp8, with its default cards, has a 22.3 GiB load-included budget and a 14.1 GiB credit. A credit is
+figure. The Qwen rewriter at fp8, with its default cards, has a 15.8 GiB load-included budget and an 11.8 GiB credit. A credit is
 the low end of a measured idle, not the budget. The AuK credit is 14.7 GiB, the low end of
 the 14.71 to 15.83 GiB studio idle measured on 2026-12-07 once the child emptied its allocator
 cache after each answer, while its 16.2 GiB budget stays above the idle measured with cuBLAS
@@ -2268,6 +2268,56 @@ row ran seed 1 only, once per request.
 - bf16 on the Spark reaches the first token sooner but decodes at 10.5 tokens/s against 15.9,
   so fp8 stays the setting.
 
+### Qwen prompt rewriter pack, 2026-12-08
+
+The fp8 rewriter now serves each card from a pack: the quantized weights, built once by a
+prepare, and loaded straight onto the GPU. The pack also quantizes the output head and runs the
+24 DeltaNet layers on fla-core's kernels. Spark, DGX Spark GB10, no other GPU job. Memory is the
+drop in `MemAvailable` from the start of the run.
+
+A pack loads bitwise-equal to the same configuration quantized at load: the output head and
+three body layers compared with `torch.equal`, and the logits of one request had a largest
+difference of 0.0.
+
+Build, through a prepare in one child (both cards):
+
+| Card | Build (s) | Peak (GiB) | Pack (bytes) | A second prepare: digest and load (s) |
+| --- | --- | --- | --- | --- |
+| generate | 92.7 | 35.5 | 10,890,833,640 | 53 to 55 |
+| edit | 70.2 | 36.0 | 10,890,833,640 | 53 to 55 |
+
+The child released the build: 2.1 GiB stayed in use after it exited.
+
+Load, through the child protocol, one fresh child per row. Cold means none of the pack was in
+the page cache (`mincore` 0.0). The first job includes the load.
+
+| Card | Page cache | Load (s) | First job (s) | Peak (GiB) | Idle (GiB) |
+| --- | --- | --- | --- | --- | --- |
+| generate, pack | cold | 3.6 | 12.2 | 13.2 | 12.3 |
+| generate, pack | warm | 2.4 | 9.5 | 12.5 | 12.4 |
+| edit, pack | cold | 3.7 | 9.7 | 11.9 | 11.8 |
+| edit, pack | warm | 2.2 | 8.9 | 12.3 | 12.3 |
+
+The card quantized at load took 7.06 s to load for generate and 4.96 s for edit, in the
+2026-12-07 rows above, and a press with its load lowered free memory by up to 20.6 GiB. A first
+pack loader copied each tensor from the pack's memory map straight to the GPU, at about 190 MB/s:
+57 s per card, with a first job of 63 to 67 s and a peak of 21.6 to 21.8 GiB. The child now
+copies each tensor into ordinary memory first.
+
+Rewrites, through the studio, one studio per session, eight requests in order with
+`rewrite_seed` 1 or 2. Seconds per request:
+
+| Session | fox | mug | cat-zh | poster | dog-ja | portrait | market | forest | Total | Peak (GiB) | Idle after (GiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| seed 1, quantized at load | 37.7 | 19.5 | 29.1 | 28.5 | 24.5 | 27.9 | 17.0 | 16.9 | 201.1 | 20.6 | 14.3 |
+| seed 1, pack | 31.4 | 15.4 | 28.6 | 25.8 | 17.7 | 25.5 | 14.3 | 13.2 | 171.9 | 14.0 | 13.8 |
+| seed 2, quantized at load | 36.4 | 19.4 | 30.5 | 29.1 | 22.5 | 26.3 | 17.8 | 13.2 | 195.2 | 22.2 | 16.7 |
+| seed 2, pack | 30.8 | 15.4 | 26.3 | 25.8 | 16.4 | 19.5 | 15.3 | 13.7 | 163.2 | 15.7 | 15.6 |
+
+The session totals fell 14.5% and 16.4%. The quantized-at-load session at seed 2 peaked at 22.2
+GiB, above that child's 20.7 GiB budget, which was fit from one press per fresh studio. That
+session peak set the in-place child's 22.3 GiB budget.
+
 ## GB10 lifecycle, 2026-12-04
 
 Every CUDA backend was read at c3f16975 and measured on the DGX Spark through a studio of its own
@@ -2282,7 +2332,7 @@ measured but not shipped. "Still open" means no run covers the question.
 | Backend | Finding | Evidence | Status |
 | --- | --- | --- | --- |
 | YuE2 | Upstream `decode()` moves the generator to the CPU every song. GB10 shares one memory between CPU and GPU, so the move frees nothing: 629 copies, 7.26 GB, 46 s of a warm song. `keep_generator()` skips the move, and every song workflow uses it. | Warm 108.5 and 114.0 s against 62.0 and 61.9 s; samples identical | Shipped in #165 |
-| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 22.4 after an Edit rewrite, until the child freed the blocks its fp8 quantize left cached (2026-12-07): then 14.1 to 14.2 and 15.6 to 16.0, with a press drop of 19.7 to 20.6, and of 20.47 to 21.19 with idles of 14.66 to 16.49 when measured again on 2026-12-08. One studio running eight rewrites in a row peaked at 22.2, which sets the budget. The boundary keeps it with a 22.3 GiB load-included budget; admission counts a 14.1 GiB credit, and a run whose peak does not fit frees it and rechecks. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom. Refit 2026-12-07: studio path, a fresh studio per press, two presses per card and one more with the memory check on. Refit 2026-12-08 the same way, without the extra press, and from two eight-rewrite sessions in one studio each | Fixed |
+| Qwen rewriter | The rewriter stays loaded after a Rewrite. It held 21.1 GiB idle after a Generate rewrite, and 22.4 after an Edit rewrite, until the child freed the blocks its fp8 quantize left cached (2026-12-07): then 14.1 to 14.2 and 15.6 to 16.0, with a press drop of 19.7 to 20.6. Served from its pack (2026-12-08) it idles at 13.06 to 14.84 GiB, 11.8 to 12.4 through the child protocol, with a press drop of 13.09 to 15.03, and 15.7 at most in an eight-rewrite session, which sets the budget. The boundary keeps it with a 15.8 GiB load-included budget; admission counts an 11.8 GiB credit, and a run whose peak does not fit frees it and rechecks. | Studio path, 1024x1024, seed 7; real run with 20 GiB simulated headroom. Refit 2026-12-07: studio path, a fresh studio per press, two presses per card and one more with the memory check on. Refit 2026-12-08 for the pack the same way, without the extra press, and from two eight-rewrite sessions in one studio each | Fixed |
 | Image cancel | A CUDA image cancel kills the child. The residency kept the entry, so the next run was credited 34 or 65 GiB it did not hold. The use case now releases the active model when the backend's cancel stops its worker. | Real cancel on a copied tree | Fixed |
 | Qwen compile cache | torch puts the inductor cache in `/tmp` (149 MB on this machine), so a reboot drops it. A fresh server with the cache took 25.59 s against 29.51 s with an empty cache, and the pixels matched. The Qwen image and LTX children now keep it under `~/.cache/open-imagine/torchinductor` unless the caller chose a path. | One pair; the LTX run created 71 MB there | Fixed |
 | LTX IC-LoRA | The adapter is an in-context LoRA, a set of weights that conditions the edit. It reached CUDA through the memory-mapped file slow path on every edit. The child now reads the file into ordinary memory and passes the state dict to diffusers. | Studio path, seed 7: Restore fell from 94.34 to 87.11 s warm and Day-to-night from 54.79 to 53.54 s, with byte-identical MP4s. All eight adapters ran, and a Generate after them returned the same pixels. | Fixed |

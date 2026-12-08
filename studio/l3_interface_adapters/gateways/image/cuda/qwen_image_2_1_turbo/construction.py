@@ -5,6 +5,7 @@ import shutil
 from functools import partial
 from pathlib import Path
 
+from studio.l1_entities.model_asset import ModelAsset
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
@@ -23,6 +24,7 @@ from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.stora
     configured_revision,
     storage_assets_for,
 )
+from studio.l3_interface_adapters.gateways.image.qwen_cuda_runtime import qwen21_rewriter_pack_spec
 from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter_configuration import (
     SECTION_KEYS as REWRITER_KEYS,
 )
@@ -32,7 +34,7 @@ from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 QUANTIZERS = {"nvfp4", "bf16"}
 
-# The cards the rewriter's 22.3 GiB budget and 14.1 GiB credit were measured with. A section
+# The cards the rewriter's 15.8 GiB budget and 11.8 GiB credit were measured with. A section
 # can name other cards, and a converted local card replaces the repo id; neither has a
 # measurement, so neither gets a slot figure.
 MEASURED_REWRITE_MODELS = {
@@ -47,25 +49,29 @@ RESIDENT_GIB = 34.0
 # 512, 57.49 for a four-reference edit at 1328, then an idle of 23.90 to 24.22 GiB.
 NVFP4_RESIDENT_GIB = 24.3
 NVFP4_CREDIT_GIB = 23.9
-# A Rewrite press with either card, in fp8, lowered free memory by 20.6 GiB at most, its load
-# included, on the DGX Spark on 2026-12-07: a fresh studio per press, two of each card, 19.7 to
-# 20.6, and one more with the memory check on. The load holds the bf16 card, 17.5 GiB in use,
-# before it quantizes, so the load set the budget: 20.6 and the same 0.1 margin as before,
-# then 20.7. On 2026-12-04 the press peaked later, at 21.9, while the card wrote beside the 18.8 GiB
-# the quantize left in torch's cache. The child now frees that cache after an fp8 load, so the
-# card writes in 12.3, the Generate card idles at 14.1 to 14.2 GiB and the Edit card at 15.6 to
-# 16.0, against 21.1 and 22.4 before. 14.1 is the guaranteed credit.
-# The same method on 2026-12-08 (one press per fresh studio, two presses per card) measured
-# 20.47 and 20.72 GiB for the Generate card and 21.19 and 21.04 for the Edit card with one
-# reference. A loaded rewriter reaches more in real use: one studio running eight rewrites in
-# a row, five Generate then three Edit, peaked at 20.6 and 22.2 GiB over two sessions on
-# 2026-12-08, as the cards swapped. The session peak sets the budget: 22.2 and the same 0.1
-# margin make 22.3. The press idles were 14.66 to 16.49, so 14.1 still holds as the credit.
-REWRITER_RESIDENT_GIB = 22.3
-REWRITER_CREDIT_GIB = 14.1
+# Each card loads from its pack already quantized, so a load no longer holds the bf16 card.
+# On the DGX Spark on 2026-12-08, through the studio, free memory fell by:
+# - one press per fresh studio, two presses per card: 13.09 and 13.20 GiB for the Generate
+#   card, 14.62 and 15.03 for the Edit card with one reference, idles 13.06 to 14.84;
+# - one studio running eight rewrites in a row, five Generate then three Edit, over two
+#   sessions: peaks 14.0 and 15.7 GiB, idles after 13.8 and 15.6.
+# The session peak sets the budget: 15.7 and the same 0.1 margin make 15.8. Through the child
+# protocol, one fresh child per card, a card idled at 11.8 to 12.4 GiB, so the credit is the
+# lower 11.8. A pack build is not a press: it lowered free memory by 36.0 GiB, once per card
+# per host and version, yet admission charges it 15.8.
+REWRITER_RESIDENT_GIB = 15.8
+REWRITER_CREDIT_GIB = 11.8
+
+DEFAULT_REWRITER_PACK_DIR = "~/.cache/open-imagine/qwen21-rewriter-fp8"
+"""Where an fp8 rewriter keeps the packed cards a prepare builds."""
 
 
-def rewriter_command(models: dict, quantize: str = "bf16") -> list[str]:
+def rewriter_pack_dir(config: ModelConfigurationGateway) -> str:
+    settings = config.backend("qwen_image_2_1_turbo")
+    return str(Path(str(settings.get("rewrite_pack_dir", DEFAULT_REWRITER_PACK_DIR))).expanduser())
+
+
+def rewriter_command(models: dict, quantize: str = "bf16", pack_dir: str = "") -> list[str]:
     """The command that runs the prompt cards on this engine, one child for both modes."""
     script = Path(__file__).parent.parent.parent / "qwen_cuda_runtime" / "qwen21_rewriter_cuda_child.py"
     return [
@@ -81,6 +87,8 @@ def rewriter_command(models: dict, quantize: str = "bf16") -> list[str]:
         models["edit"],
         "--quantize",
         quantize,
+        "--pack-dir",
+        pack_dir or str(Path(DEFAULT_REWRITER_PACK_DIR).expanduser()),
     ]
 
 
@@ -181,6 +189,36 @@ def rewriter_credit_for_config(config: ModelConfigurationGateway) -> float | Non
     return REWRITER_CREDIT_GIB if rewriter_is_measured(config) else None
 
 
+def rewriter_pack_assets(config: ModelConfigurationGateway) -> tuple[ModelAsset, ...]:
+    """The pack each card is served from at fp8, with the manifest the child will check. A
+    bf16 rewriter reads the cards themselves, and a section with no cards has no rewriter."""
+    models = rewrite_models(config, "qwen_image_2_1_turbo")
+    if not models:
+        return ()
+    try:
+        precision = rewrite_precision(config, "qwen_image_2_1_turbo")
+    except ModelConfigurationError:
+        return ()
+    if precision != "fp8":
+        return ()
+    root = rewriter_pack_dir(config)
+
+    def expected(model: str):
+        return lambda: qwen21_rewriter_pack_spec.expected_manifest(
+            model, qwen21_rewriter_pack_spec.source_revision(model)
+        )
+
+    return tuple(
+        ModelAsset(
+            f"{mode.capitalize()} rewriter pack",
+            str(qwen21_rewriter_pack_spec.pack_folder(root, model)),
+            "pack",
+            expected=expected(model),
+        )
+        for mode, model in models.items()
+    )
+
+
 def environments(config: ModelConfigurationGateway):
     runtime = Path(__file__).parent.parent.parent / "qwen_cuda_runtime"
     return (
@@ -193,11 +231,15 @@ PROVIDER = ModelProvider(
     "qwen_image_2_1_turbo",
     "image",
     qwen21_cuda_backend,
-    settings=(("qwen_image_2_1_turbo", frozenset({"model", "quantize", "revision"}) | REWRITER_KEYS),),
+    settings=(
+        ("qwen_image_2_1_turbo", frozenset({"model", "quantize", "revision", "rewrite_pack_dir"}) | REWRITER_KEYS),
+    ),
     estimator=memory_estimator,
     engine="cuda",
     storage_assets=storage_assets_for("qwen_image_2_1_turbo"),
+    ready_assets=rewriter_pack_assets,
     storage_name="Qwen-Image-2.1-Turbo",
+    storage_roots=(os.path.expanduser(DEFAULT_REWRITER_PACK_DIR),),
     rewriter=build_rewriter,
     rewriter_cache=rewriter_cache,
     resident_gib=RESIDENT_GIB,
