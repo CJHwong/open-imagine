@@ -119,8 +119,9 @@ def q8(mode="generate", **options):
     return estimate_peak_gib(payload, 64, qwen_turbo_quantize=8)
 
 
-# The highest 2026-12-06 headroom drop of each 8-bit case with compile off. The estimate
-# covers it before the 1.5 GiB margin and stays within 6 GiB of it.
+# The highest headroom drop of each 8-bit case with compile off, 2026-12-06, and for the 768
+# edits with two and three images 2026-12-08. The estimate covers it before the 1.5 GiB margin
+# and stays within 6 GiB of it.
 @pytest.mark.parametrize(
     ("mode", "options", "measured"),
     (
@@ -131,6 +132,8 @@ def q8(mode="generate", **options):
         ("edit", {"resolution": "512", "references": [reference()] * 3}, 21.37),
         ("edit", {"resolution": "512", "references": [reference()] * 6}, 22.85),
         ("edit", {"resolution": "768", "references": [reference()]}, 27.49),
+        ("edit", {"resolution": "768", "references": [reference()] * 2}, 28.41),
+        ("edit", {"resolution": "768", "references": [reference()] * 3}, 29.62),
         ("edit", {"resolution": "1024", "references": [reference()]}, 43.18),
     ),
 )
@@ -146,9 +149,9 @@ def test_an_8_bit_estimate_covers_every_clean_row(mode, options, measured):
     (
         ("generate", {"size": "1024x1024"}, 45.50),
         ("generate", {"size": "1328x1328"}, 48.55),
-        ("edit", {"resolution": "768", "references": [reference()] * 3}, 47.31),
-        # Not run; six images need at least what three did.
-        ("edit", {"resolution": "768", "references": [reference()] * 6}, 47.31),
+        # Not run; four or six images need at least what three did.
+        ("edit", {"resolution": "768", "references": [reference()] * 4}, 29.62),
+        ("edit", {"resolution": "768", "references": [reference()] * 6}, 29.62),
         ("edit", {"resolution": "1024", "references": [reference()] * 3}, 50.72),
         ("edit", {"resolution": "1024", "references": [reference()] * 6}, 51.05),
         ("edit", {"resolution": "match", "references": [reference((2048, 1536))]}, 50.86),
@@ -208,8 +211,10 @@ def test_an_8_bit_edit_takes_the_tier_of_its_size_and_image_count():
     assert q8("edit", resolution="512", references=[reference()] * 6) == 24.5
     assert q8("edit", resolution="768", references=[reference()]) == 29.1
     assert q8("edit", resolution="1024", references=[reference()]) == 44.8
-    assert q8("edit", resolution="768", references=[reference()] * 2) == estimate(
-        "image", "qwen_image_2_1_turbo", "edit", resolution="768", references=[reference()] * 2
+    assert q8("edit", resolution="768", references=[reference()] * 2) == 31.2
+    assert q8("edit", resolution="768", references=[reference()] * 3) == 31.2
+    assert q8("edit", resolution="768", references=[reference()] * 4) == estimate(
+        "image", "qwen_image_2_1_turbo", "edit", resolution="768", references=[reference()] * 4
     )
 
 
@@ -317,7 +322,7 @@ def test_a_bf16_edit_of_each_image_on_its_own_holds_one_image():
     (
         ("generate", {"size": "1024x1024"}),
         ("edit", {"resolution": "512", "references": [reference(), reference()], "mask": True}),
-        ("edit", {"resolution": "768", "references": [reference()] * 3}),
+        ("edit", {"resolution": "768", "references": [reference()] * 4}),
     ),
 )
 def test_an_8_bit_request_on_the_bf16_figure_is_a_bound(mode, options):

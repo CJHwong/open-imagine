@@ -31,8 +31,16 @@ from studio.l3_interface_adapters.gateways.memory.inputs import (
 )
 
 GIB = 1024**3
-# The weight bytes that stay resident while the model is loaded, for a boundary policy.
+# The weight bytes that stay resident while the model is loaded: the boundary budget of every
+# build but the 8-bit one, which takes QWEN_TURBO_Q8_RESIDENT_GIB below.
 QWEN_TURBO_WEIGHTS_GIB = 30_000_000_000 / GIB
+# The 8-bit model holds far less than its weight files between runs. The fall in free memory
+# from an empty studio to the idle model, office M5 Pro, 64 GiB, after each warm run: at most
+# 8.06 GiB on 2026-12-06, the memory check off (measured-memory-and-time.md, "Qwen Turbo warm
+# admission"), and 7.11 to 8.35 on 2026-12-08, the check on, where an edit with six references
+# held 8.35 and 8.31 and its release gave back 8.22. The budget is the 8.35 plus 0.15. A budget
+# bounds what a release returns, so admission refuses at once a run that the release could not fit.
+QWEN_TURBO_Q8_RESIDENT_GIB = 8.5
 QWEN_TURBO_CALIBRATED_QUANTIZE = None
 QWEN_TURBO_GENERATE_SMALL_GIB = 32.5
 # bf16 generate on a fresh studio, 2026-12-06, compile off, at the drop in `vm_stat` free plus
@@ -99,12 +107,30 @@ QWEN_TURBO_EDIT_768_ONE_REFERENCE_GIB = 34.1
 # low, and the grid stopped there. Generate 1024 left 6.6 GiB, under the 7 GiB of a clean row, and
 # an earlier 8-bit run read 45.50 there. Any other request keeps the bf16 bound, which stays above
 # each of them.
+#
+# Remeasured on 2026-12-08 on main 71b3bbab, the same way, each edit cold after a release, with 43
+# to 48 GiB free at the submit:
+#
+#   case                          drop GiB         least headroom GiB
+#   edit 768, 2 references        27.76, 28.41     14.76
+#   edit 768, 3 references        29.62, 28.77     15.23
+#   edit 1024, 1 reference        36.03            7.02
+#   generate 1024                 41.16, 42.99     5.41
+#
+# Edit 768 now has a tier up to three images, from two clean rows. The 47.31 of 2026-12-06 does
+# not match the studio's own memory: its MLX high-water mark was 14.18 GB, against 15.04 and 15.30 today, and its
+# process footprint peaked at 20.13 GiB. In the same 34 seconds the machine's compressed memory
+# rose by 31.5 GiB and swap by 13.2 GB, which the studio's own figures do not account for.
+# That run had the text-encoder drop, 8-bit weights, 8 steps, a 768 output, no model loaded and
+# 47.7 GiB free. Its references were 1024 square, as in its sibling cases (its own case file is
+# gone), against 512 today; the engine resizes each to the output before any model reads it. The 1024 edit stays on its tier. Generate 1024
+# again left under 7 GiB, so it keeps the bf16 bound.
 # Each figure below sits just above its highest row, before the margin.
 QWEN_TURBO_Q8 = 8
 QWEN_TURBO_Q8_MARGIN_GIB = 1.5
 QWEN_TURBO_Q8_GENERATE_GIB = ((512 * 512, 24.8), (960 * 640, 33.7))
 # Output side, the most images, and the peak of each measured edit tier.
-QWEN_TURBO_Q8_EDIT_GIB = ((512, 6, 23.0), (768, 1, 27.6), (1024, 1, 43.3))
+QWEN_TURBO_Q8_EDIT_GIB = ((512, 6, 23.0), (768, 1, 27.6), (768, 3, 29.7), (1024, 1, 43.3))
 
 
 def estimate_peak_gib(payload: Mapping[str, object], *, quantize: int | None = None) -> float | None:
