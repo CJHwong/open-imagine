@@ -25,8 +25,9 @@ KINDS = (IMAGE, KEYFRAME, PICTURE, CLIP, AUDIO, VIDEO, SOURCE)
 LENGTH_NAMES = {SOURCE: "source clip", VIDEO: "reference clip", AUDIO: "track"}
 
 
-def _seconds(value: float) -> str:
-    """A limit as a person reads it: 145/24 s is "6.04", not "6.04167". The comparison keeps
+def format_seconds(value: float) -> str:
+    """A time as a person reads it, in at most two decimals: 145/24 s is "6.04", not "6.04167".
+    Every time a refusal names uses it, so all runtimes word a time alike. A comparison keeps
     the exact value, so the rounding changes only the words."""
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
@@ -117,9 +118,13 @@ class ReferenceKind:
         seconds = frames / rate
         what = LENGTH_NAMES.get(self.kind, f"{self.kind} clip")
         if self.max_seconds is not None and seconds > self.max_seconds:
-            raise InvalidJob(f"This mode takes a {what} of at most {_seconds(self.max_seconds)} s. Trim the clip.")
+            raise InvalidJob(
+                f"This mode takes a {what} of at most {format_seconds(self.max_seconds)} s. Trim the clip."
+            )
         if self.min_seconds is not None and seconds < self.min_seconds:
-            raise InvalidJob(f"This mode takes a {what} of at least {_seconds(self.min_seconds)} s. Use a longer clip.")
+            raise InvalidJob(
+                f"This mode takes a {what} of at least {format_seconds(self.min_seconds)} s. Use a longer clip."
+            )
 
     def _check_role(self) -> None:
         if self.start_offset and self.role != DRIVE:
