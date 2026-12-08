@@ -243,12 +243,18 @@ def _batch_prompts(jobs: list[ImageJob], scheduler: str) -> list[str]:
     return list(prompts)
 
 
+TOKENIZER = "qwen21"
+"""The name mflux gives the Qwen 2.1 tokenizer (`QwenImage21WeightDefinition.get_tokenizers`).
+It is the library's key, not one of this repo's model ids, so a rename of our ids leaves it be.
+A package rename once turned it into "qwen_image_2_1", and every batch of two or more failed."""
+
+
 def _cache_prompt(model, prompt: str) -> None:
     import mlx.core as mx
     from mflux.models.qwen21.model.qwen21_text_encoder.qwen21_prompt_encoder import Qwen21PromptEncoder
 
     embeddings = Qwen21PromptEncoder.encode_prompt(
-        prompt, model.prompt_cache, model.tokenizers["qwen_image_2_1"], model.text_encoder
+        prompt, model.prompt_cache, model.tokenizers[TOKENIZER], model.text_encoder
     )
     mx.eval(*embeddings)
 
