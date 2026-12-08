@@ -77,14 +77,25 @@ def _source_canvas(source, kind):
     # container's duration, which can count sound that runs past the picture.
     rate = CAPABILITIES.frame_rate
     kind.check_length(round(facts["frames"] * rate / facts["fps"]), rate)
-    step = CAPABILITIES.dimension_step
-    width, height = (max(step, round(side / step) * step) for side in (facts["width"], facts["height"]))
+    width, height = _scaled_canvas(facts["width"], facts["height"])
     if not _fits(width, height):
         raise InvalidJob(
-            f"H3 takes a source clip of {CAPABILITIES.min_dimension}-{CAPABILITIES.max_dimension} pixels a "
-            f"side, with at most {MOST_PIXELS} pixels."
+            f"H3 takes a source clip whose short side is at least {CAPABILITIES.min_dimension} pixels once it "
+            f"fits in {CAPABILITIES.max_dimension} pixels a side and {MOST_PIXELS} pixels."
         )
     return facts, width, height
+
+
+def _scaled_canvas(width, height):
+    """The source's own size on the 32-pixel grid, or, past the largest side or the pixel cap,
+    the source scaled down to fit both and put on the grid. The engine reads the source onto
+    this canvas. A video-to-audio run still delivers the source's own picture."""
+    step = CAPABILITIES.dimension_step
+    grid = [max(step, round(side / step) * step) for side in (width, height)]
+    if max(grid) <= CAPABILITIES.max_dimension and grid[0] * grid[1] <= MOST_PIXELS:
+        return grid[0], grid[1]
+    scale = min(CAPABILITIES.max_dimension / max(width, height), (MOST_PIXELS / (width * height)) ** 0.5)
+    return tuple(max(step, int(side * scale) // step * step) for side in (width, height))
 
 
 # The engine refuses a drive with less sound than this after its start.

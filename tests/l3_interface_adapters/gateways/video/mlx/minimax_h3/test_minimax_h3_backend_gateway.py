@@ -995,6 +995,31 @@ def test_a_source_window_is_the_shortest_clip_length_that_holds_the_frames(frame
     assert h3_gateway._window(frames) == window
 
 
+@pytest.mark.parametrize(
+    ("size", "canvas"),
+    [
+        # A phone clip: past both the side and the pixel cap, it keeps its ratio within 1%.
+        ((1920, 1080), (1248, 704)),
+        ((1080, 1920), (704, 1248)),
+        ((3840, 2160), (1248, 704)),
+        # Within the side but past the pixel cap.
+        ((1280, 1280), (928, 928)),
+        # The largest canvas itself is not scaled.
+        ((1280, 704), (1280, 704)),
+    ],
+)
+@pytest.mark.parametrize("num_frames", [0, 73])
+def test_an_oversize_source_is_read_scaled_onto_the_largest_canvas_that_fits(ready, size, canvas, num_frames):
+    sent, ready.run_process = returning(clip_bytes(width=canvas[0], height=canvas[1]))
+
+    MinimaxH3BackendGateway(ready).run(source_job(num_frames, width=size[0], height=size[1]))
+
+    width, height = sent[0]["width"], sent[0]["height"]
+    assert (width, height) == canvas
+    assert width <= 1280 and height <= 1280 and width * height <= 1280 * 704
+    assert abs(width / height - size[0] / size[1]) < 0.02 * size[0] / size[1]
+
+
 def test_a_source_clip_is_read_on_its_size_on_the_32_pixel_grid(ready):
     sent, ready.run_process = returning(clip_bytes())
 
@@ -1019,7 +1044,7 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
 @pytest.mark.parametrize(
     ("job_value", "reason"),
     [
-        (lambda: source_job(width=1920, height=1080), "at most"),
+        (lambda: source_job(width=4000, height=300), "short side is at least 256 pixels"),
         (lambda: source_job(frames=0), "could not read"),
         (lambda: source_job(frames=145), "takes a source clip of at most 6 s"),
         (lambda: source_job(0, frames=126), "takes a source clip of at most 5.2 s"),
