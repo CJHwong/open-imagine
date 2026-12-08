@@ -1440,7 +1440,7 @@ def fake_clip_av(monkeypatch, count, rotation=0.0, rate=30, video=True, sound=No
                 yield Frame(index)
 
     decoded = []
-    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container))
+    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container, FFmpegError=FFmpegError))
     return decoded
 
 
@@ -1712,3 +1712,69 @@ def test_pictures_with_keyframes_on_ref2va_carry_the_keyframes_fitted_and_the_pi
     assert pipe.components["reference_image_short_edge"] == 288 and arguments["prompt"] == "p"
     child.run(pipe, {**job, "pictures": [png()]})
     assert pipe.components["reference_image_short_edge"] == 2048 and "reference_keyframes" not in pipe.calls[-1]
+
+
+@pytest.mark.parametrize(("rate", "count", "frames"), [(24, 10, 10), (30, 10, 8), (12, 11, 22)])
+def test_a_probe_counts_a_clips_frames_on_the_models_clock_without_cutting_it(world, monkeypatch, rate, count, frames):
+    """diffusers holds frame i until slot floor(i * 24 / rate + 0.5), so 10 frames at 30 fps
+    are 8 at 24, and 11 at 12 fps are 22. A probe counts every frame, past the clip's window."""
+    decoded = fake_clip_av(monkeypatch, count, rate=rate)
+    reply = child.probe_clips({"type": "probe", "clips": [{"index": 3, "kind": "video", "data": "AA=="}], "rate": 24})
+    assert reply == {"clips": [{"index": 3, "frames": frames, "rate": 24.0}]}
+    assert len(decoded) == count
+
+
+@pytest.mark.parametrize("settings", [{"video": False}, {"rate": 0}, {"count": 0}])
+def test_a_clip_the_probe_cannot_read_is_named_unreadable(world, monkeypatch, settings):
+    fake_clip_av(monkeypatch, **{"count": 3, **settings})
+    reply = child.probe_clips({"clips": [{"index": 0, "data": "AA=="}]})
+    assert reply == {"clips": [{"index": 0, "error": "unreadable"}]}
+
+
+def test_a_clip_pyav_cannot_open_is_named_unreadable(world, monkeypatch):
+    fake_clip_av(monkeypatch, 3)
+
+    def broken(source):
+        raise FFmpegError("Invalid data found when processing input")
+
+    monkeypatch.setattr(sys.modules["av"], "open", broken)
+    assert child.probe_clips({"clips": [{"index": 1, "data": "AA=="}]})["clips"] == [
+        {"index": 1, "error": "unreadable"}
+    ]
+
+
+def test_a_loaded_child_answers_a_probe_between_runs(world, monkeypatch, capsys):
+    fake_clip_av(monkeypatch, 5, rate=24)
+    monkeypatch.setattr(sys, "argv", ["child"])
+    monkeypatch.setattr(
+        sys,
+        "stdin",
+        io.StringIO(json.dumps({"type": "probe", "clips": [{"index": 0, "data": "AA=="}], "request_id": "p"}) + "\n"),
+    )
+    monkeypatch.setattr(child, "snapshot", lambda model, revision: "/local")
+
+    assert child.main() == 0
+
+    [reply] = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert reply == {"clips": [{"index": 0, "frames": 5, "rate": 24.0}], "request_id": "p"}
+
+
+def test_a_probe_child_loads_nothing_needs_no_gpu_and_refuses_a_run(world, monkeypatch, capsys):
+    fake_clip_av(monkeypatch, 5, rate=24)
+    sys.modules["torch"].cuda.is_available = lambda: False
+    monkeypatch.setattr(child, "load", Mock(side_effect=AssertionError("a probe child loads no weights")))
+    jobs = [
+        json.dumps({"type": "probe", "clips": [{"index": 0, "data": "AA=="}], "request_id": "p"}),
+        json.dumps({"request_id": "r"}),
+    ]
+    monkeypatch.setattr(sys, "argv", ["child", "--probe"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(jobs) + "\n"))
+
+    assert child.main() == 0
+
+    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert replies[0]["clips"] == [{"index": 0, "frames": 5, "rate": 24.0}]
+    assert replies[1] == {
+        "error": "RuntimeError: This child was started with --probe and runs no clip.",
+        "request_id": "r",
+    }

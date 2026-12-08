@@ -56,6 +56,7 @@ import base64
 import functools
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -1143,6 +1144,43 @@ def decode_clip(encoded: str, frames: int):
     return clip, fps
 
 
+def probe_clips(job: dict) -> dict:
+    """Each clip's frame count on the model's clock, for the studio's length check before a run.
+    It reads no weights, so a child started with --probe answers it as well as a loaded one."""
+    rate = float(job.get("rate", 24))
+    return {"clips": [probe_clip(entry, rate) for entry in job["clips"]]}
+
+
+def probe_clip(entry: dict, rate: float) -> dict:
+    """One clip's frames after diffusers' resample onto `rate` (before_encoder.py, the slot of
+    frame i is floor(i * rate / fps + 0.5)), counted before any cut to the window."""
+    import av
+
+    try:
+        count, fps = count_frames(entry["data"])
+    except (av.FFmpegError, ValueError, OSError):
+        return {"index": entry["index"], "error": "unreadable"}
+    frames = count if fps == rate else math.floor(count * rate / fps + 0.5)
+    return {"index": entry["index"], "frames": frames, "rate": rate}
+
+
+def count_frames(encoded: str) -> tuple[int, float]:
+    """The decoded frame count of a clip and the rate it carries, read in memory."""
+    import av
+
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.video:
+            raise ValueError("no video")
+        stream = container.streams.video[0]
+        fps = float(stream.average_rate or stream.guessed_rate or 0)
+        if fps <= 0:
+            raise ValueError("no rate")
+        count = sum(1 for _ in container.decode(stream))
+    if not count:
+        raise ValueError("no frame")
+    return count, fps
+
+
 REFERENCE_AREA = 1344 / 768
 """diffusers' canvas rule caps the area at 768 x 1344 for a 768 short edge; a smaller edge keeps
 that shape of cap."""
@@ -1275,8 +1313,12 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--revision", default=DEFAULT_REVISION)
     parser.add_argument("--flash", action="store_true")
+    parser.add_argument("--probe", action="store_true", help="Answer clip probes only, with no weights loaded.")
     arguments = parser.parse_args()
     prepare_environment()
+    if arguments.probe:
+        say("ready")
+        return serve(refuse_run)
     import torch
 
     if not torch.cuda.is_available():
@@ -1284,6 +1326,16 @@ def main() -> int:
         return 2
     pipe = load(arguments.model, arguments.revision, arguments.flash)
     say("ready")
+    # A run's peak stays in PyTorch's cache otherwise, and the next run has less room.
+    return serve(lambda job: run(pipe, job, arguments.flash), after=torch.cuda.empty_cache)
+
+
+def refuse_run(job: dict) -> dict:
+    raise RuntimeError("This child was started with --probe and runs no clip.")
+
+
+def serve(handle, after=lambda: None) -> int:
+    """Answer one JSON request per line: a probe, or whatever `handle` does with it."""
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -1291,14 +1343,14 @@ def main() -> int:
         job = {}
         try:
             job = json.loads(line)
-            answer({**run(pipe, job, arguments.flash), "request_id": job.get("request_id", "")})
+            reply = probe_clips(job) if job.get("type") == "probe" else handle(job)
+            answer({**reply, "request_id": job.get("request_id", "")})
         except Rejected as error:
             answer({"error": str(error), "kind": "rejected", "request_id": job.get("request_id", "")})
         except Exception as error:  # the parent turns this into a failed job
             answer({"error": f"{type(error).__name__}: {error}", "request_id": job.get("request_id", "")})
         finally:
-            # A run's peak stays in PyTorch's cache otherwise, and the next run has less room.
-            torch.cuda.empty_cache()
+            after()
     return 0
 
 
