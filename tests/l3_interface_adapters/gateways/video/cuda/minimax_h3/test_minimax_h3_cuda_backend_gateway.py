@@ -1,4 +1,6 @@
 import base64
+import itertools
+import re
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -270,11 +272,112 @@ def test_a_drive_rides_beside_listed_media_and_a_clip_brings_no_sound_unless_ask
 
 
 def test_the_gateway_sends_its_reference_edge():
-    child = Mock()
-    child.request.return_value = {"mp4": encoded(b"out"), "width": 512, "height": 288, "frames": 73}
+    child = engine(running=True)
     clip = VideoClipReference(name="walk.mp4", data=b"mp4")
     MinimaxH3CudaBackendGateway(child, reference_edge=320).run(job(clips=(clip,), order=(VIDEO,)))
     assert child.request.call_args.args[0]["reference_edge"] == 320
+
+
+CLIP_RESULT = {"mp4": encoded(b"out"), "width": 512, "height": 288, "frames": 73}
+
+
+def engine(running=False, *probe_replies):
+    """A child that answers each clip of a probe with the next of `probe_replies`, round again, 24
+    frames at 24 fps by default, and a run with a clip."""
+    child = Mock()
+    child.running.return_value = running
+    replies = itertools.cycle(probe_replies or ({"frames": 24, "rate": 24},))
+
+    def request(payload, on_step, cancelled):
+        if payload.get("type") == "probe":
+            return {"clips": [{"index": clip["index"], **next(replies)} for clip in payload["clips"]]}
+        return CLIP_RESULT
+
+    child.request.side_effect = request
+    return child
+
+
+def clip_job(*names):
+    clips = tuple(VideoClipReference(name=name, data=name.encode()) for name in names or ("walk.mp4",))
+    return job(clips=clips, order=(VIDEO,) * len(clips))
+
+
+def test_a_clip_is_counted_by_a_child_with_no_weights_before_the_model_loads():
+    """The probe child is stopped at once, so it holds no memory beside the model."""
+    child, probe = engine(), engine()
+
+    MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    asked = probe.request.call_args.args[0]
+    assert asked == {
+        "type": "probe",
+        "clips": [{"index": 0, "kind": "video", "data": encoded(b"walk.mp4")}],
+        "rate": 24,
+    }
+    probe.stop.assert_called_once()
+    assert child.request.call_count == 1 and "references" in child.request.call_args.args[0]
+
+
+def test_a_loaded_child_counts_the_clip_itself_and_the_probe_child_never_starts():
+    child, probe = engine(running=True), engine()
+
+    MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    assert child.request.call_args_list[0].args[0]["type"] == "probe"
+    probe.request.assert_not_called()
+    probe.stop.assert_not_called()
+
+
+def test_only_the_clips_go_to_the_probe_by_their_place_among_the_media():
+    child, probe = engine(), engine()
+    references = [{"kind": "picture", "png": "p"}, {"kind": "video", "data": "a"}, {"kind": "video", "data": "b"}]
+    MinimaxH3CudaBackendGateway(child, probe=probe)._check_clips({"references": references})
+    assert [(clip["index"], clip["data"]) for clip in probe.request.call_args.args[0]["clips"]] == [(1, "a"), (2, "b")]
+
+
+@pytest.mark.parametrize(("frames", "rate"), [(346, 24), (433, 30)])
+def test_a_clip_longer_than_the_model_takes_is_refused_before_the_run_by_the_shared_rule(frames, rate):
+    """The length is the child's count on the model's clock, never the container's duration."""
+    child, probe = engine(), engine(False, {"frames": frames, "rate": rate})
+
+    with pytest.raises(InvalidJob, match=re.escape("takes a reference clip of at most 14.38 s. Trim the clip.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    child.request.assert_not_called()
+    probe.stop.assert_called_once()
+
+
+def test_a_clip_of_the_longest_length_the_model_takes_runs():
+    child = engine(True, {"frames": 345, "rate": 24})
+    assert MinimaxH3CudaBackendGateway(child).run(clip_job("walk.mp4")).mp4 == b"out"
+
+
+def test_an_unreadable_clip_is_refused_by_the_engines_name_and_the_run_never_starts():
+    child, probe = engine(), engine(False, {"error": "unreadable"})
+
+    with pytest.raises(
+        InvalidJob, match=re.escape("MiniMax H3 could not read the reference clip. Send an MP4 or a MOV.")
+    ):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    child.request.assert_not_called()
+
+
+def test_the_probe_child_stops_even_when_it_fails():
+    probe = Mock()
+    probe.request.side_effect = RuntimeError("child died")
+
+    with pytest.raises(RuntimeError, match="child died"):
+        MinimaxH3CudaBackendGateway(engine(), probe=probe).run(clip_job("walk.mp4"))
+
+    probe.stop.assert_called_once()
+
+
+def test_a_run_without_a_clip_sends_no_probe():
+    child, probe = engine(), engine()
+    MinimaxH3CudaBackendGateway(child, probe=probe).run(job(pictures=(picture(b"a"),), audio=sound()))
+    probe.request.assert_not_called()
+    assert "type" not in child.request.call_args.args[0]
 
 
 def test_on_ref2va_every_keyframe_goes_by_its_frame_beside_the_pictures_and_a_track(monkeypatch):

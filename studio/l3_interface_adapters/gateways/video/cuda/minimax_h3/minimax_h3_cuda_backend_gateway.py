@@ -5,7 +5,7 @@ import base64
 from collections.abc import Callable
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
-from studio.l1_entities.reference import DRIVE
+from studio.l1_entities.reference import DRIVE, VIDEO
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import (
     VideoAudio,
@@ -177,8 +177,10 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         capabilities: VideoCapabilities = CAPABILITIES,
         schedule: Callable[[bool], tuple[int, int]] = base_schedule,
         reference_edge: int = REFERENCE_EDGE,
+        probe: StdioChild | None = None,
     ):
         self._child = child
+        self._probe = probe
         self._capabilities = capabilities
         self._schedule = schedule
         self._reference_edge = reference_edge
@@ -198,6 +200,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
         payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
+        self._check_clips(payload)
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:
@@ -215,3 +218,30 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
 
     def release(self) -> None:
         self._child.stop()
+
+    def _check_clips(self, payload: dict) -> None:
+        """Refuse a reference clip of a length the model does not take, before the run, from the
+        frames the child decodes on the model's clock. Only the child can read a clip here. A
+        loaded child answers between runs; otherwise a child that loads no weights answers, so a
+        refusal never costs a model load."""
+        clips = [
+            {"index": index, "kind": "video", "data": entry["data"]}
+            for index, entry in enumerate(payload.get("references", ()))
+            if entry["kind"] == "video"
+        ]
+        if not clips:
+            return
+        request = {"type": "probe", "clips": clips, "rate": self._capabilities.frame_rate}
+        if self._child.running() or self._probe is None:
+            reply = self._child.request(request, lambda step, total: None, lambda: False)
+        else:
+            try:
+                reply = self._probe.request(request, lambda step, total: None, lambda: False)
+            finally:
+                self._probe.stop()
+        kind = self._capabilities.mode("generate").kind(VIDEO)
+        assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
+        for clip in reply["clips"]:
+            if "error" in clip:
+                raise InvalidJob(f"{self._capabilities.name} could not read the reference clip. Send an MP4 or a MOV.")
+            kind.check_length(int(clip["frames"]), float(clip["rate"]))

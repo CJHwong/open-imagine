@@ -42,6 +42,13 @@ def test_the_command_runs_the_child_with_the_model_and_a_pinned_revision_only_wh
     assert command[-4:] == ["--model", "me/h3", "--revision", "abc"]
 
 
+def test_both_entries_count_clips_on_a_child_of_the_same_model_that_loads_no_weights(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    config = Config({"model": "me/h3"})
+    for gateway in (minimax_h3_cuda_backend(config), construction.minimax_h3_flash_cuda_backend(config)):
+        assert gateway._probe._command == [*construction.child_command(config), "--probe"]
+
+
 def test_a_host_without_uv_gets_a_named_refusal(monkeypatch):
     monkeypatch.setattr(construction.shutil, "which", lambda name: None)
     monkeypatch.delenv("UV", raising=False)
