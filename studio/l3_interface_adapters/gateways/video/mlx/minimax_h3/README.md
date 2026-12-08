@@ -24,8 +24,9 @@ The built-in integration drives Phosphene's staged runner at commit
   its index after its audio data. A track sent without a role drives the clip, as it always has.
 - A drive track can start part way in, at its `start_seconds`. The engine reads the track from
   there for the picture and for the delivered sound alike, and pads it with silence to the
-  clip's length. A start that leaves less than 0.25 s of sound is refused before the run, with
-  "The soundtrack ends before its start" when no sound is left at all.
+  clip's length. A start that leaves less than 0.25 s of sound is refused before the model
+  loads, with "The soundtrack ends before its start" when no sound is left at all. The worker
+  checks it on the samples the engine reads, so the check and the engine agree to the sample.
 - A Generate run can leave its sound out, with `include_audio` false or the page's audio switch.
   The joint denoise runs as before, so the picture stays the same, and the run skips the audio
   decode and writes an MP4 with no audio stream. A silent clip takes no audio track, and an

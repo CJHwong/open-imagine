@@ -122,6 +122,30 @@ BASE_FORWARDS = 8
 AUDIO_RATE = 32000
 
 
+# The engine refuses a drive with less sound than this after its start (generate_staged.py:2351).
+DRIVE_FLOOR = AUDIO_RATE // 4
+
+
+class DriveRefused(Exception):
+    """The drive cannot make a clip. The worker says why, by reason alone, before the model loads."""
+
+
+def drive_refusal(media, track, start):
+    """Why the engine would refuse this drive, or None. It decodes the samples the engine reads,
+    from the same first sample, so the two agree to the sample."""
+    first = round(start * AUDIO_RATE)
+    try:
+        heard = media.decode_audio(track, AUDIO_RATE, 0.0, (first + DRIVE_FLOOR) / AUDIO_RATE).shape[1]
+    except RuntimeError:
+        # media.decode_audio refuses a track with no sound at all, so `heard` is never 0 below.
+        return "drive_unreadable"
+    if heard <= first:
+        return "drive_past_end"
+    if heard - first < DRIVE_FLOOR:
+        return "drive_short"
+    return None
+
+
 class SkippedAudioVae:
     """The audio decoder of a window whose sound nobody hears. It loads nothing."""
 
@@ -199,6 +223,10 @@ def render(engine, models, request, emit):
         flags += ["--reference-size", str(request["picture_size"])]
     track = base64.b64decode(request["audio"]) if request.get("audio") else None
     if track is not None:
+        reason = drive_refusal(media, track, float(request.get("audio_start") or 0.0))
+        if reason:
+            emit({"event": "rejected", "reason": reason})
+            raise DriveRefused(reason)
         flags += ["--audio-drive", TRACK]
         # The engine reads the track from this point, for the picture and for the delivered sound.
         if request.get("audio_start"):

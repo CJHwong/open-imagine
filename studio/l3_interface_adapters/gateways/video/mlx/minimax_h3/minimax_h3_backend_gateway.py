@@ -27,7 +27,7 @@ from .capabilities import (
     VIDEO_TO_AUDIO,
 )
 from .launcher import uv_launcher
-from .media import decode_audio, probe_media
+from .media import probe_media
 from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, weights_ready
 
 
@@ -98,29 +98,14 @@ def _scaled_canvas(width, height):
     return tuple(max(step, int(side * scale) // step * step) for side in (width, height))
 
 
-# The engine refuses a drive with less sound than this after its start.
-MIN_DRIVE_SECONDS = 0.25
-
-
-def _check_drive_start(track: bytes, start: float) -> None:
-    """Refuse a drive that holds too little sound after its start, before the engine fails on it.
-    ffmpeg reads nothing past the end of a track, so a track it reads from 0 but not from the
-    start ends before the start."""
-    try:
-        heard = decode_audio(track, start_seconds=start, duration_seconds=MIN_DRIVE_SECONDS).shape[1]
-    except RuntimeError:
-        heard = 0
-    if heard >= round(MIN_DRIVE_SECONDS * 32000):
-        return
-    try:
-        decode_audio(track, duration_seconds=MIN_DRIVE_SECONDS)
-    except RuntimeError:
-        raise InvalidJob("H3 could not read the audio track.") from None
-    if not heard:
-        raise InvalidJob(f"The soundtrack ends before its start, {start:g} s in.")
-    raise InvalidJob(
-        f"The soundtrack holds less than {MIN_DRIVE_SECONDS:g} s of sound after its start, {start:g} s in."
-    )
+def _drive_refusal(reason, start):
+    """The words for a drive the worker refused before the model loaded. The worker sends only a
+    reason, so the start it names comes from the job and no setting crosses the pipe."""
+    if reason == "drive_past_end":
+        return f"The soundtrack ends before its start, {start:g} s in."
+    if reason == "drive_short":
+        return f"The soundtrack holds less than 0.25 s of sound after its start, {start:g} s in."
+    return "H3 could not read the audio track."
 
 
 def _check_silence(job) -> None:
@@ -193,8 +178,6 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         for picture in job.pictures:
             _check_picture_shape(picture.png)
         loras = self._lora_files(job)
-        if job.audio is not None and job.audio_start_seconds:
-            _check_drive_start(job.audio.data, job.audio_start_seconds)
         forwards = FAST_FORWARDS if job.fast_mode else self._variant.forwards
         settings = self._context.settings
         engine = Path(settings.get("engine_dir", DEFAULT_ENGINE)).expanduser()
@@ -264,6 +247,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                     and progress
                 ):
                     progress(event["step"], event["total"], seed)
+                if isinstance(event, dict) and event.get("event") == "rejected":
+                    raise InvalidJob(_drive_refusal(event.get("reason"), job.audio_start_seconds or 0.0))
                 if (
                     isinstance(event, dict)
                     and event.get("event") == "lora_unfit"

@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -723,12 +724,17 @@ def offset_main(fake_engine, seen):
     return main
 
 
+def sound_track(seconds):
+    """A stand-in track of `seconds` of sound at 32 kHz, which the stand-in PyAV decodes whole."""
+    header = {"channels": 2, "rate": 32000, "seconds": seconds, "codec": "pcm_s16le"}
+    return base64.b64encode(b"\0\0\0\x18ftypfake" + json.dumps(header).encode()).decode()
+
+
 @pytest.mark.parametrize("start", [0, 0.5, 1.37])
 def test_worker_has_the_engine_read_the_drive_from_its_start_once(fake_engine, tmp_path, start):
     seen = {}
     fake_engine.main = offset_main(fake_engine, seen)
-    # The stand-in ffmpeg reads 1000 bytes as one second, so this track is 2 s long.
-    payload = request(audio=base64.b64encode(b"\0" * 2000).decode(), audio_start=start)
+    payload = request(audio=sound_track(2), audio_start=start)
 
     with pytest.raises(RuntimeError, match="did not finish"):
         worker.render(fake_engine, tmp_path, payload, lambda _: None)
@@ -738,6 +744,50 @@ def test_worker_has_the_engine_read_the_drive_from_its_start_once(fake_engine, t
     # most the clip and one second more.
     heard = min(2 - start, 5 / 24 + 1)
     assert seen["wave"].shape == (2, round(heard * 32000))
+
+
+@pytest.mark.parametrize(
+    ("start", "reason"),
+    [(3.0, "drive_past_end"), (7.5, "drive_past_end"), (2.76, "drive_short"), (2.9, "drive_short")],
+)
+def test_worker_refuses_a_drive_without_enough_sound_after_its_start_before_the_model_loads(
+    fake_engine, tmp_path, start, reason
+):
+    events = []
+    fake_engine.main = Mock(side_effect=AssertionError("the model loaded"))
+
+    with pytest.raises(worker.DriveRefused):
+        worker.render(fake_engine, tmp_path, request(audio=sound_track(3), audio_start=start), events.append)
+
+    # The reason alone crosses the pipe: no start, no length and no word of the track.
+    assert events == [{"event": "rejected", "reason": reason}]
+
+
+@pytest.mark.parametrize(
+    "track",
+    [base64.b64encode(b"\0\0\0\x18ftypfake{}").decode(), sound_track(0)],
+    ids=["no sound stream", "a sound stream with no samples"],
+)
+def test_worker_refuses_a_drive_it_cannot_decode_before_the_model_loads(fake_engine, tmp_path, track):
+    events = []
+    fake_engine.main = Mock(side_effect=AssertionError("the model loaded"))
+
+    with pytest.raises(worker.DriveRefused):
+        worker.render(fake_engine, tmp_path, request(audio=track, audio_start=0), events.append)
+
+    assert events == [{"event": "rejected", "reason": "drive_unreadable"}]
+
+
+@pytest.mark.parametrize("start", [0, 2.75])
+def test_worker_runs_a_drive_with_a_quarter_second_after_its_start(fake_engine, tmp_path, start):
+    """2.75 s into a 3 s track leaves 8000 samples, the engine's own floor, so the edge runs."""
+    seen = {}
+    fake_engine.main = offset_main(fake_engine, seen)
+
+    with pytest.raises(RuntimeError, match="did not finish"):
+        worker.render(fake_engine, tmp_path, request(audio=sound_track(3), audio_start=start), lambda _: None)
+
+    assert seen["offset"] == start
 
 
 def decode_main(fake_engine, seen, windows):

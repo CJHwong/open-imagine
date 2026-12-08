@@ -216,48 +216,38 @@ def test_gateway_sends_a_silent_clip_to_the_worker(ready):
     MinimaxH3BackendGateway(ready).run(job(include_audio=False))
 
 
-# The stand-in ffmpeg reads 1000 bytes of a track as one second of sound.
-SECOND = 1000
-
-
 @pytest.mark.parametrize("start", [1.37, 2.75])
-def test_gateway_sends_the_drive_start_once_the_track_holds_sound_after_it(ready, start):
+def test_gateway_sends_the_drive_start_to_the_worker(ready, start):
     def execute(_command, **options):
         assert json.loads(options["input_bytes"])["audio_start"] == start
         options["consume_output"](b"\0\0\0\x18ftypisom")
 
     ready.run_process = execute
-    track = VideoAudio(b"RIFF" + bytes(3 * SECOND - 4), "private-voice.wav")
+    track = VideoAudio(b"RIFF private track", "private-voice.wav")
 
     MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=start))
 
 
 @pytest.mark.parametrize(
-    "start,reason",
+    ("reason", "words"),
     [
-        (3.0, "ends before its start, 3 s in"),
-        (7.5, "ends before its start, 7.5 s in"),
-        (2.9, "less than 0.25 s of sound after its start, 2.9 s in"),
+        ("drive_past_end", "The soundtrack ends before its start, 1.37 s in."),
+        ("drive_short", "The soundtrack holds less than 0.25 s of sound after its start, 1.37 s in."),
+        ("drive_unreadable", "H3 could not read the audio track."),
     ],
 )
-def test_gateway_refuses_a_drive_that_holds_too_little_sound_after_its_start(ready, start, reason):
-    track = VideoAudio(b"RIFF" + bytes(3 * SECOND - 4), "private-voice.wav")
+def test_gateway_words_a_drive_the_worker_refused_from_the_job_s_own_start(ready, reason, words):
+    def execute(_command, **options):
+        options["consume"](json.dumps({"event": "rejected", "reason": reason}) + "\n")
+        raise AssertionError("the worker went on after its refusal")
 
-    with pytest.raises(InvalidJob, match=reason) as refusal:
-        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=start))
+    ready.run_process = execute
+    track = VideoAudio(b"RIFF private track", "private-voice.wav")
 
-    assert "private" not in str(refusal.value)
-    ready.run_process.assert_not_called()
+    with pytest.raises(InvalidJob) as refusal:
+        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=1.37))
 
-
-def test_gateway_refuses_an_unreadable_drive_before_its_start(ready):
-    # The index after the data: ffmpeg on a pipe reads no sound from it, from any start.
-    track = VideoAudio(b"\0\0\0\x18ftypM4A mdat private moov", "private-voice.m4a")
-
-    with pytest.raises(InvalidJob, match="could not read the audio track"):
-        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=1.0))
-
-    ready.run_process.assert_not_called()
+    assert str(refusal.value) == words
 
 
 @pytest.mark.parametrize(
