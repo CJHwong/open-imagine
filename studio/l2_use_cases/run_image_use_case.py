@@ -19,6 +19,7 @@ from studio.l1_entities.errors import (
     InvalidJob,
     MissingPrompt,
     ReferenceExpired,
+    RejectedInput,
 )
 from studio.l1_entities.image_job import ImageJob, ImageResult, ReferenceImage
 from studio.l1_entities.lora import LoraUse, with_triggers
@@ -163,8 +164,10 @@ class RunImageUseCase:
         self._progress.begin("Preparing batch")
         try:
             backend.prepare_batch(jobs, lambda: cancelled() or self._progress.cancel_requested())
-        except Exception:
-            self._residency.release_active()
+        except Exception as error:
+            # A refused input left the engine as it was, so the model stays loaded.
+            if not isinstance(error, RejectedInput):
+                self._residency.release_active()
             raise
         results = []
         for index, job in enumerate(jobs, 1):
@@ -311,8 +314,10 @@ class RunImageUseCase:
             # engine's last look must still stop the next image of the batch.
             self._progress.clear_cancel()
             raise
-        except Exception:
-            self._residency.release_active()
+        except Exception as error:
+            # A refused input left the engine as it was, so the model stays loaded.
+            if not isinstance(error, RejectedInput):
+                self._residency.release_active()
             # A stop that the engine never saw is enforced by freeing it, and the engine
             # dying is how that reads here. The user asked to stop, so this reports a
             # stop rather than the engine's own account of dying.

@@ -10,6 +10,7 @@ from studio.l1_entities.errors import (
     InvalidJob,
     MissingPrompt,
     ReferenceExpired,
+    RejectedInput,
     UnsupportedMode,
 )
 from studio.l1_entities.image_job import ReferenceImage
@@ -745,3 +746,29 @@ def test_continuation_references_are_read_from_the_memory_store(studio):
     assert use_case.continuation_references(token) == (PHOTO, SECOND)
     with pytest.raises(ReferenceExpired):
         use_case.continuation_references("missing")
+
+
+@pytest.mark.parametrize("stage", ["single", "batch", "prepare"])
+@pytest.mark.parametrize(
+    ("failure", "kept"), [(RejectedInput("unreadable picture"), True), (InvalidJob("no image"), False)]
+)
+def test_only_a_rejected_input_keeps_the_image_model_loaded(stage, failure, kept, monkeypatch):
+    backend = FakeBackendGateway(fail_with=failure)
+    residency = InMemoryModelResidencyGateway({"fake": backend})
+    catalog = InMemoryBackendCatalogGateway({"fake": backend}, "fake", ("fake",))
+    run = RunImageUseCase(catalog, InMemoryProgressGateway(), InMemoryReferenceStoreGateway(), residency=residency)
+
+    def fail_preparation(*args):
+        raise failure
+
+    if stage == "prepare":
+        monkeypatch.setattr(backend, "prepare_batch", fail_preparation)
+
+    with pytest.raises(InvalidJob):
+        if stage != "single":
+            run.execute_batch([request()], lambda *args: None, lambda *args: None, lambda: False)
+        else:
+            run.execute(request())
+
+    assert residency.resident_ids() == (("fake",) if kept else ())
+    assert backend.events == ([] if kept else ["release"])

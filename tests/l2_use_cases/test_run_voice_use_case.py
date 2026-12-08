@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, Cancelled
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, RejectedInput
 from studio.l1_entities.voice_job import SpeechJob, SpeechResult
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
 from studio.l2_use_cases.boundaries.voice_backend_gateway import VoiceBackendGateway
@@ -198,3 +198,20 @@ def test_catalog_voice_run_activates_the_selected_model_and_refuses_stale_choice
     assert not lock.locked()
     use_case.execute(job(), "auk_base")
     residency.claim.assert_called_once_with("auk_base")
+
+
+@pytest.mark.parametrize("stage", ["load", "run"])
+@pytest.mark.parametrize(
+    ("failure", "kept"), [(RejectedInput("unreadable input"), True), (InvalidJob("no sound"), False)]
+)
+def test_only_a_rejected_input_keeps_the_voice_model_loaded(stage, failure, kept):
+    use_case, backend, _, _, _ = setup()
+    residency = InMemoryModelResidencyGateway({"auk_flash": backend})
+    use_case._residency = residency
+    getattr(backend, stage).side_effect = failure
+
+    with pytest.raises(InvalidJob):
+        use_case.execute(job())
+
+    assert residency.resident_ids() == (("auk_flash",) if kept else ())
+    assert backend.release.call_count == (0 if kept else 1)

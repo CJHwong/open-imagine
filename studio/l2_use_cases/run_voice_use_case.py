@@ -3,7 +3,7 @@
 import threading
 from dataclasses import replace
 
-from studio.l1_entities.errors import BackendBusy, BackendChanged, Cancelled
+from studio.l1_entities.errors import BackendBusy, BackendChanged, Cancelled, RejectedInput
 from studio.l1_entities.voice_job import SpeechJob, SpeechResult
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
 from studio.l2_use_cases.boundaries.progress_gateway import ProgressGateway
@@ -53,8 +53,10 @@ class RunVoiceUseCase:
             self._backend.load()
             self._backend.prepare_batch(jobs, self._progress.cancel_requested)
             return self._make_takes(jobs, completed, started)
-        except Exception:
-            self._residency.release_active()
+        except Exception as error:
+            # A refused input left the engine as it was, so the model stays loaded.
+            if not isinstance(error, RejectedInput):
+                self._residency.release_active()
             if self._progress.cancel_requested():
                 raise Cancelled("Voice generation was cancelled.") from None
             raise

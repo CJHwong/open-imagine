@@ -12,7 +12,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
 from studio.l3_interface_adapters.gateways import preparation, stdio_child
 from studio.l3_interface_adapters.gateways.stdio_child import EngineExited, StdioChild
 from tests.support import REPO_ROOT
@@ -587,6 +587,20 @@ def test_a_json_line_carrying_another_request_id_is_not_the_reply(child):
 def test_an_error_the_job_caused_is_a_refused_request(child):
     with pytest.raises(InvalidJob, match="no speech in this text"):
         child.request({"error": "no speech in this text", "kind": "input"}, lambda s, t: None, lambda: False)
+
+
+def test_only_a_rejected_job_reads_as_an_input_the_engine_never_touched(child):
+    """ "input" can come from inside the engine's run, so it still frees the model;
+    "rejected" says the child refused the job before its engine changed state."""
+    with pytest.raises(InvalidJob) as error:
+        child.request({"error": "no speech in this text", "kind": "input"}, lambda s, t: None, lambda: False)
+    assert not isinstance(error.value, RejectedInput)
+    engine = child._proc.pid
+    with pytest.raises(RejectedInput, match="unreadable track"):
+        child.request({"error": "unreadable track", "kind": "rejected"}, lambda s, t: None, lambda: False)
+    # The same engine answers the next job: a refusal costs no reload.
+    assert child.request({"echo": 5}, lambda s, t: None, lambda: False)["echo"] == 5
+    assert child._proc.pid == engine
 
 
 def scratch_of(runner) -> Path:

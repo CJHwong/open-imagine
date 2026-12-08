@@ -6,6 +6,12 @@ class InvalidJob(StudioError, ValueError):
     """The form asked for something the backend cannot take."""
 
 
+class RejectedInput(InvalidJob):
+    """The job's own input was refused before the engine changed state, so the loaded model
+    stays as healthy as it was. Raise it only where that is proven: any other failure frees
+    the model, because it may have left the engine broken."""
+
+
 class UnsupportedMode(InvalidJob):
     """The active backend declares no such mode."""
 

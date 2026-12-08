@@ -264,7 +264,13 @@ def fake_av(monkeypatch, planes, frames=1):
                 return [SimpleNamespace(to_ndarray=lambda: planes[:, :1] * 0)]
             return [SimpleNamespace(to_ndarray=lambda: planes)]
 
-    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container, AudioResampler=Resampler))
+    monkeypatch.setitem(
+        sys.modules, "av", fake_module("av", open=Container, AudioResampler=Resampler, FFmpegError=FFmpegError)
+    )
+
+
+class FFmpegError(Exception):
+    """PyAV's base error. Most of its subclasses are also ValueErrors; this one is not."""
 
 
 def test_prepare_environment_sets_ptxas_only_when_present(monkeypatch, tmp_path):
@@ -718,6 +724,51 @@ def test_main_answers_each_job_and_turns_a_failure_into_an_error_reply(world, mo
     assert replies[1]["request_id"] == "b" and replies[1]["error"].startswith("KeyError")
 
 
+def test_main_marks_an_undecodable_track_rejected_and_answers_the_next_job(world, monkeypatch, capsys):
+    """A refused track never reached the GPU, so the reply tells the studio to keep the model.
+    A failure past the decode stays a plain error, which frees it."""
+
+    class InvalidDataError(ValueError):
+        pass
+
+    def unreadable(source):
+        raise InvalidDataError("[Errno 1094995529] Invalid data found when processing input: '<none>'")
+
+    monkeypatch.setitem(
+        sys.modules, "av", fake_module("av", open=unreadable, AudioResampler=object, FFmpegError=FFmpegError)
+    )
+    clip = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    track = base64.b64encode(b"wav").decode()
+    jobs = [
+        {**clip, "audio_drive": track, "audio_drive_offset": 0.0, "request_id": "a"},
+        {**clip, "request_id": "b"},
+        {"request_id": "c"},
+    ]
+    monkeypatch.setattr(sys, "argv", ["child", "--model", "m", "--revision", "r"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(job) + "\n" for job in jobs)))
+    monkeypatch.setattr(child, "snapshot", lambda model, revision: "/local")
+
+    assert child.main() == 0
+
+    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert replies[0] == {
+        "error": "InvalidDataError: [Errno 1094995529] Invalid data found when processing input: '<none>'",
+        "kind": "rejected",
+        "request_id": "a",
+    }
+    assert "mp4" in replies[1]
+    assert replies[2]["error"].startswith("KeyError") and "kind" not in replies[2]
+
+
+def test_a_track_with_no_sound_from_its_start_is_rejected(world, monkeypatch):
+    fake_av(monkeypatch, np.ones((2, 1000), dtype=np.float32), frames=2)
+    with pytest.raises(child.Rejected, match=r"^ValueError: The soundtrack ends before its start, 0\.15625 s in\.$"):
+        child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100, start=5000)
+    fake_av(monkeypatch, None)
+    with pytest.raises(child.Rejected, match=r"^ValueError: The audio track holds no sound"):
+        child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100)
+
+
 def test_main_refuses_a_host_without_cuda(world, monkeypatch):
     sys.modules["torch"].cuda.is_available = lambda: False
     monkeypatch.setattr(sys, "argv", ["child"])
@@ -1108,3 +1159,21 @@ def test_a_drive_with_pictures_runs_the_reference_workflow(world, monkeypatch):
 
     assert pipe.calls[-1]["references"] == [("picture", (8, 8))]
     assert pipe.calls[-1]["drive_audio"].shape == (2, 4)
+
+
+@pytest.mark.parametrize(
+    ("failure", "rejected"),
+    [(FFmpegError("Operation not permitted"), True), (RuntimeError("decoder crashed"), False), (MemoryError(), False)],
+)
+def test_only_a_decode_error_rejects_a_track(world, monkeypatch, failure, rejected):
+    """A failure that is not about the track, such as a broken library or no memory, stays an
+    engine failure, so the studio frees the model rather than keeping a sick one."""
+
+    def failing(source):
+        raise failure
+
+    monkeypatch.setitem(
+        sys.modules, "av", fake_module("av", open=failing, AudioResampler=object, FFmpegError=FFmpegError)
+    )
+    with pytest.raises(child.Rejected if rejected else type(failure)):
+        child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100)

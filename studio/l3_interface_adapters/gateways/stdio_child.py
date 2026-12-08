@@ -26,7 +26,9 @@ child goes. Cancel kills a child with SIGKILL, so the child's own cleanup never
 runs, and a clip it wrote to its own temp folder stayed on disk.
 
 A child marks an error that the job caused with "kind": "input". The client
-then gets a refused request, not a server failure.
+then gets a refused request, not a server failure. A child marks it "rejected"
+instead only when it refused the job before its engine changed state; the studio
+then keeps the model loaded, where any other failure frees it.
 
 A child that ends on its own takes its exit code into the error, as EngineExited.
 A child can refuse in a way its gateway must tell apart, and its words cannot carry
@@ -84,7 +86,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable
 
-from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
 from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
 
 STEP_LINE = re.compile(rb"step (\d+)/(\d+)")
@@ -390,6 +392,8 @@ class StdioChild:
         # failure message instead, and the reply behind it is still the one read.
         reply = json.loads(answer)
         if "error" in reply:
+            if reply.get("kind") == "rejected":
+                raise RejectedInput(reply["error"])
             if reply.get("kind") == "input":
                 raise InvalidJob(reply["error"])
             raise RuntimeError(reply["error"])
