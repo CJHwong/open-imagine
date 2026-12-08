@@ -301,3 +301,22 @@ def test_a_declared_contract_is_not_derived():
     declared = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9),))
 
     assert replace(capabilities(), modes=(declared,)).mode("generate").derived_references is False
+
+
+def test_a_mode_leaves_its_sound_out_only_where_it_draws_a_new_clip():
+    source = VideoMode("video_to_audio", "Video to audio", references=(ReferenceKind(SOURCE, 1, 1),))
+    edit = VideoMode("edit", "Edit", needs_clip=True)
+    modes = replace(
+        fake_video_capabilities(), can_skip_audio=True, modes=(VideoMode("generate", "Generate"), edit, source)
+    )
+
+    assert [mode.can_skip_audio for mode in modes.modes] == [True, False, False]
+    # A copy with another model value fills the modes again; a declared value stays.
+    assert [mode.can_skip_audio for mode in replace(modes, can_skip_audio=False).modes] == [False, False, False]
+    declared = replace(modes, modes=(VideoMode("generate", "Generate", can_skip_audio=False),))
+    assert declared.modes[0].can_skip_audio is False
+
+
+def test_a_mode_cannot_leave_its_sound_out_on_a_model_that_cannot():
+    with pytest.raises(ValueError, match="model declares can_skip_audio"):
+        replace(fake_video_capabilities(), modes=(VideoMode("generate", "Generate", can_skip_audio=True),))

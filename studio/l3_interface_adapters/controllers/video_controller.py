@@ -44,8 +44,6 @@ from studio.l3_interface_adapters.controllers.video_media import (
     with_sound,
 )
 
-VIDEO_TO_AUDIO = "video_to_audio"
-
 
 class VideoController:
     def __init__(
@@ -118,6 +116,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     width, height, num_frames, frame_rate = _geometry(payload, mode, capabilities, adapter)
     seed = _seed(payload.get("seed"), capabilities)
     keyframes, picture_entries, listed_entries = _split_references(payload.get("references", []), mode)
+    _refuse_keyframes(len(keyframes), mode, adapter)
     references = _references(keyframes, num_frames, capabilities)
     if adapter is not None and not adapter.min_references <= len(references) <= adapter.max_references:
         raise InvalidJob(
@@ -160,7 +159,9 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         edit=_edit(payload, adapter, capabilities) if adapter else None,
         audio=audio,
         fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
-        include_audio=_include_audio(payload.get("include_audio", True), mode, audio is not None, capabilities),
+        include_audio=_include_audio(
+            payload.get("include_audio", True), mode, audio is not None or bool(listed.sounds)
+        ),
         loras=loras,
         pictures=pictures,
         audio_role=role,
@@ -266,7 +267,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         audio=audio,
         enhance=_enhance(payload.get("enhance", True), mode),
         fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
-        include_audio=_include_audio(payload.get("include_audio", True), mode, audio, capabilities),
+        include_audio=_include_audio(payload.get("include_audio", True), mode, audio or bool(counts.sounds)),
         loras=loras,
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
@@ -343,6 +344,8 @@ def _reference_count(
     """The images that the clip carries: the images themselves, checked as a run checks them,
     or `reference_count` in their place."""
     keyframes, _, _ = _split_references(payload.get("references", []), mode)
+    stand_in = payload.get("reference_count")
+    _refuse_keyframes(len(keyframes) or (stand_in if type(stand_in) is int else 0), mode, adapter)
     if "reference_count" not in payload:
         references = _references(keyframes, num_frames, capabilities)
         _check_frames(references, num_frames, mode, adapter)
@@ -454,17 +457,16 @@ def _fast_mode(value, capabilities: VideoCapabilities) -> bool:
     return value
 
 
-def _include_audio(value, mode: VideoMode, has_track: bool, capabilities: VideoCapabilities) -> bool:
-    """Whether the output keeps its audio track. A clip that follows a track keeps it."""
+def _include_audio(value, mode: VideoMode, has_audio: bool) -> bool:
+    """Whether the output keeps its sound. The mode's record says whether it can leave it out,
+    and a clip that takes audio, a track or an audio reference, keeps it."""
     if type(value) is not bool:
         raise InvalidJob("include_audio must be a boolean")
     if not value:
-        if mode.id == VIDEO_TO_AUDIO:
-            raise InvalidJob("A video-to-audio run writes the audio. It cannot leave it out.")
-        if not capabilities.can_skip_audio or mode.needs_clip:
-            raise InvalidJob("Only a Generate run on this video model can leave out its audio.")
-        if has_track:
-            raise InvalidJob("A clip that follows an audio track keeps that track in its output.")
+        if not mode.can_skip_audio:
+            raise InvalidJob("This mode keeps its sound. Turn the sound on.")
+        if has_audio:
+            raise InvalidJob("A clip that takes audio keeps its sound. Turn the sound on, or remove the audio.")
     return value
 
 
@@ -733,6 +735,15 @@ def _lists(mode: VideoMode, kind) -> bool:
     return (kind == VIDEO and mode.kind(VIDEO) is not None) or (
         kind == AUDIO and mode.kind(AUDIO, REFERENCE) is not None
     )
+
+
+def _refuse_keyframes(count: int, mode: VideoMode, adapter: VideoAdapter | None) -> None:
+    """A mode whose record declares its references and lists no keyframe kind takes none. A
+    mode whose references the studio derived keeps the model's own limit, and an effect brings
+    its own image references, so an edit with one is checked by the effect."""
+    declared = mode.references and not mode.derived_references
+    if count > 0 and declared and adapter is None and mode.kind(KEYFRAME) is None:
+        raise InvalidJob("This mode takes no keyframes. Remove them.")
 
 
 def _references(values, num_frames: int, capabilities: VideoCapabilities) -> tuple[VideoReference, ...]:

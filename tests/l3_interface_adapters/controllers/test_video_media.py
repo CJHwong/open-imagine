@@ -276,7 +276,7 @@ def test_a_video_to_audio_run_takes_its_geometry_from_the_source():
     [
         ("extend", {"num_frames": 73, "width": 960}, "takes its width from the source clip"),
         ("video_to_audio", {"num_frames": 73}, "takes its num_frames from the source clip"),
-        ("video_to_audio", {"include_audio": False}, "writes the audio"),
+        ("video_to_audio", {"include_audio": False}, "This mode keeps its sound"),
         ("video_to_audio", {"source": None}, "needs a source clip"),
         ("video_to_audio", {"source": {"name": "take.mp4"}}, "Could not read that source clip"),
         ("video_to_audio", {"source": "take.mp4"}, "source clip must be an object"),
@@ -594,3 +594,34 @@ def test_a_plan_names_stand_ins_and_numbered_keyframes():
     assert [one.labels for one in named] == [("<Picture 1>",), ("<Picture 2>",), ("<Picture 3>",)]
     with pytest.raises(InvalidJob, match="with_sound must be a boolean"):
         plan_request(body(references=[clip(with_sound="yes")]), "video-fake", capabilities())
+
+
+def test_a_silent_run_is_refused_from_the_record_in_one_wording():
+    model = capabilities(VideoMode("generate", "Generate"), EXTEND_MODE, SCORE_MODE, can_skip_audio=True)
+
+    assert video_job(body(include_audio=False), model).include_audio is False
+    for silent in (
+        source_body("extend", num_frames=73, include_audio=False),
+        source_body("video_to_audio", include_audio=False),
+    ):
+        with pytest.raises(InvalidJob, match=r"This mode keeps its sound\. Turn the sound on\."):
+            video_job(silent, model)
+
+
+def test_a_silent_run_with_an_audio_reference_is_refused_like_one_with_a_track():
+    model = capabilities(replace(REFERENCE_GENERATE, can_skip_audio=True), can_skip_audio=True)
+    listed = body(references=[picture(), sound()], include_audio=False)
+
+    with pytest.raises(InvalidJob, match="A clip that takes audio keeps its sound"):
+        video_job(listed, model)
+    with pytest.raises(InvalidJob, match="A clip that takes audio keeps its sound"):
+        plan_request(listed, "video-fake", model)
+
+
+def test_a_mode_whose_record_lists_no_keyframe_kind_refuses_one_by_name():
+    keyframe = {"kind": "keyframe", "name": "end.png", "image": png(), "frame_index": 0}
+
+    with pytest.raises(InvalidJob, match="This mode takes no keyframes"):
+        video_job(source_body("video_to_audio", references=[keyframe]), capabilities(SCORE_MODE))
+    with pytest.raises(InvalidJob, match="This mode takes no keyframes"):
+        plan_request(source_body("video_to_audio", reference_count=1), "video-fake", capabilities(SCORE_MODE))

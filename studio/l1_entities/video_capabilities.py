@@ -13,6 +13,7 @@ from studio.l1_entities.reference import (
     KEYFRAME,
     PICTURE,
     REFERENCE,
+    SOURCE,
     VIDEO,
     ReferenceKind,
     ReferenceStrength,
@@ -92,6 +93,13 @@ class VideoMode:
     page_form: bool = True
     """Whether the page's form draws this mode. A mode whose inputs the form has no control
     for yet, such as a source clip, stays in the API and off the form."""
+    can_skip_audio: bool | None = None
+    """Whether a run in this mode can leave its sound out. None takes the model's
+    `can_skip_audio` for a mode that draws a new clip, and False for a mode that reads a clip:
+    an edit or a source mode keeps the sound it works on or writes."""
+    derived_can_skip_audio: bool = False
+    """True when the studio filled `can_skip_audio` from the model's rather than the mode
+    declaring it, so a copy of the record with another model value fills it again."""
     adds_frames: bool = False
     """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
     the count of new frames, within the backend's own frame range. A source mode without it
@@ -329,7 +337,16 @@ class VideoCapabilities:
             raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
         for mode in self.modes:
             _check_listing(mode)
-        object.__setattr__(self, "modes", tuple(self._with_references(mode) for mode in self.modes))
+            if mode.can_skip_audio and not mode.derived_can_skip_audio and not self.can_skip_audio:
+                raise ValueError(f"mode {mode.id!r} leaves its sound out, so the model declares can_skip_audio")
+        modes = tuple(self._with_references(mode) for mode in self.modes)
+        object.__setattr__(self, "modes", tuple(self._with_silence(mode) for mode in modes))
+
+    def _with_silence(self, mode: VideoMode) -> VideoMode:
+        if mode.can_skip_audio is not None and not mode.derived_can_skip_audio:
+            return mode
+        reads_clip = mode.needs_clip or mode.kind(SOURCE) is not None
+        return replace(mode, can_skip_audio=self.can_skip_audio and not reads_clip, derived_can_skip_audio=True)
 
     def _with_references(self, mode: VideoMode) -> VideoMode:
         """The mode's reference contract, and the fields a client and the controller read

@@ -742,13 +742,13 @@ def test_include_audio_rejects_non_boolean_values(value):
 
 def test_include_audio_defaults_to_on_and_needs_a_model_that_can_skip_it():
     assert video_job(payload(), editing_capabilities()).include_audio is True
-    with pytest.raises(InvalidJob, match="Only a Generate run"):
+    with pytest.raises(InvalidJob, match="This mode keeps its sound"):
         video_job(payload(include_audio=False), editing_capabilities())
 
 
 def test_include_audio_is_refused_for_an_edit_and_for_a_track_driven_run():
     capabilities = editing_capabilities(can_skip_audio=True)
-    with pytest.raises(InvalidJob, match="Only a Generate run"):
+    with pytest.raises(InvalidJob, match="This mode keeps its sound"):
         video_job(
             payload(
                 mode="edit",
@@ -761,7 +761,7 @@ def test_include_audio_is_refused_for_an_edit_and_for_a_track_driven_run():
             ),
             capabilities,
         )
-    with pytest.raises(InvalidJob, match="keeps that track"):
+    with pytest.raises(InvalidJob, match="A clip that takes audio keeps its sound"):
         video_job(payload(audio=audio_payload(), include_audio=False), capabilities)
 
 
@@ -770,7 +770,7 @@ def test_a_plan_with_no_track_may_leave_out_the_audio(track):
     capabilities = editing_capabilities(can_skip_audio=True)
 
     assert plan_request(plan_payload(include_audio=False, **track), "video-fake", capabilities).include_audio is False
-    with pytest.raises(InvalidJob, match="keeps that track"):
+    with pytest.raises(InvalidJob, match="A clip that takes audio keeps its sound"):
         plan_request(plan_payload(include_audio=False, has_audio=True), "video-fake", capabilities)
 
 

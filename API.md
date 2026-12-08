@@ -204,6 +204,8 @@ Use the same numbered-image references in the prompt that the model capabilities
 
 A video accepts image keyframes, pictures, an audio track, or an effect clip as declared by its mode.
 Every mode publishes a `references` list in its capability record: each kind, its count, its allowed frames and its strength range.
+A kind with `max_seconds` or `min_seconds` takes a clip or track within those lengths, measured from the decoded media. Outside them the run is refused by the kind's name, for example "This mode takes a reference clip of at least 0.916667 s. Use a longer clip."
+A mode whose list names no keyframe kind takes no keyframes, and refuses one with "This mode takes no keyframes. Remove them."
 A request may send both visual kinds in one array:
 `references: [{"kind":"keyframe","name":"first.png","image":"<base64>","frame_index":0,"strength":1},{"kind":"picture","name":"cast.png","image":"<base64>"}]`.
 The older `pictures` field and a keyframe without `kind` still work. The audio track and the effect clip keep their own fields.
@@ -1024,15 +1026,18 @@ its setting while preserving the observer's own setting for the next render.
 
 A Generate run renders audio with the clip. Send `include_audio: false` to write a silent MP4 and
 skip the audio decode and mux. The model still generates the audio latents, so the picture does not
-change. Check the backend's `can_skip_audio` capability before using it.
+change. Check the mode's `can_skip_audio` capability before using it. The model's own
+`can_skip_audio` says that some mode can.
 
 ```json
 {"kind": "video", "prompt": "A kite over the sea.", "width": 768, "height": 448,
  "num_frames": 121, "frame_rate": 24, "seed": 7, "include_audio": false}
 ```
 
-Default true; it must be a JSON boolean. Generate only: an Edit takes no audio, and a run that
-follows an audio track keeps that track, so the pair is refused. A backend that sends
+Default true; it must be a JSON boolean. Only a mode whose `can_skip_audio` is true takes false: a
+mode that reads a clip, an Edit, Extend or Video to audio, keeps its sound, and the refusal reads
+"This mode keeps its sound. Turn the sound on." A run that takes audio, a track or an audio
+reference, keeps its sound too, so the pair is refused. A backend that sends
 `audio_track_note` in its capabilities treats the track another way, and the note says how; the
 page shows it under the switch. MiniMax H3 on CUDA reads the track as a voice or a sound to
 follow and returns the sound it generated, not timed to the track. A batch may set it per item.

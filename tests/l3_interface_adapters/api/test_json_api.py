@@ -10,7 +10,7 @@ import pytest
 from studio.l1_entities.errors import BackendBusy, InvalidJob, StudioError
 from studio.l1_entities.image_job import ImageResult
 from studio.l1_entities.run_progress import RunProgress
-from studio.l1_entities.video_capabilities import VideoCapabilities, VideoShape
+from studio.l1_entities.video_capabilities import VideoCapabilities, VideoMode, VideoShape
 from studio.l1_entities.video_job import VideoJob, VideoResult
 from studio.l2_use_cases.complete_operation_use_case import CompleteOperationUseCase
 from studio.l2_use_cases.describe_studio_use_case import StudioView
@@ -2892,3 +2892,15 @@ def test_a_run_from_a_private_source_is_private_under_the_same_key():
     assert operation["id"] not in [one["id"] for one in api.state()["operations"]]
     assert operation["id"] in [one["id"] for one in api.state(OWNER)["operations"]]
     assert "bXA0" not in json.dumps(api.state()) and "bXA0" not in json.dumps(api.state(OWNER))
+
+
+def test_a_mode_beyond_generate_and_edit_is_offered_by_its_record_alone():
+    class Restyling(FakeVideoWithMedia):
+        def capabilities(self, backend_id=""):
+            declared = super().capabilities(backend_id)
+            return replace(declared, modes=(*declared.modes, VideoMode("restyle", "Restyle")))
+
+    request = {"kind": "video", "mode": "restyle", "backend": "video-fake", "prompt": "a"}
+    assert api_for(FakeController(), Restyling()).reserve(request)["status"] == "running"
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), FakeVideoWithMedia()).reserve(request)

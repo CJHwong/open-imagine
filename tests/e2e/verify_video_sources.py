@@ -188,6 +188,66 @@ def check_source_limits(browser, base, folder, failures):
         page.context.close()
 
 
+def check_sound_switch(browser, base, clip, failures):
+    """The sound switch shows where the mode's record lets a run leave the sound out. A choice
+    made there stays on the switch through a mode that keeps its sound, and that mode's run
+    sends its sound on. Run it last: it selects another model."""
+    capable = [
+        one["id"] for one in json.load(urllib.request.urlopen(base + "/api/v1/state"))["studio"]["video"]["backends"]
+    ]
+    for backend in capable:
+        post(base, "/api/v1/videos/backend", {"backend": backend})
+        modes = h3_generate(base)["modes"]
+        silent = next((mode for mode in modes if mode["can_skip_audio"]), None)
+        keeps = next((mode for mode in modes if not mode["can_skip_audio"] and mode["page_form"]), None)
+        if silent is None or keeps is None:
+            continue
+        page, sent = open_form(browser, base)
+        page.locator("#video-advanced > summary").click()
+        switch = page.locator("#video-audio-field")
+        shown = {}
+        for mode in modes:
+            if not mode["page_form"]:
+                continue
+            page.locator(f'label[for="video-mode-{mode["id"]}"]').click()
+            page.wait_for_timeout(400)
+            shown[mode["id"]] = switch.is_visible()
+        record(
+            failures,
+            shown == {mode["id"]: mode["can_skip_audio"] for mode in modes if mode["page_form"]},
+            f"{backend}-sound-switch-from-record",
+            shown,
+        )
+        page.locator(f'label[for="video-mode-{silent["id"]}"]').click()
+        page.wait_for_timeout(300)
+        page.locator("#video-audio-track").click()
+        page.locator(f'label[for="video-mode-{keeps["id"]}"]').click()
+        page.wait_for_timeout(300)
+        page.locator(f'label[for="video-mode-{silent["id"]}"]').click()
+        page.wait_for_timeout(300)
+        kept = page.locator("#video-audio-track").get_attribute("aria-pressed")
+        record(failures, kept == "false", f"{backend}-sound-choice-survives-a-mode", kept)
+        page.locator(f'label[for="video-mode-{keeps["id"]}"]').click()
+        add(page, clip)
+        if page.locator("#video-adapters-toggle").is_visible():
+            page.locator("#video-adapters-toggle").click()
+            page.locator("#video-adapters [role=menuitem]").first.click()
+        page.fill("#video-prompt", "A quiet street.")
+        page.wait_for_timeout(1500)
+        plan = last(sent, "/videos/plan")
+        record(
+            failures,
+            plan.get("mode") == keeps["id"] and plan.get("include_audio") is True,
+            f"{backend}-kept-sound-is-sent",
+            {"mode": plan.get("mode"), "include_audio": plan.get("include_audio")},
+        )
+        page.context.close()
+        return
+    record(
+        failures, False, "sound-switch-model", "no model has a mode that can leave its sound out and one that keeps it"
+    )
+
+
 def check_mac(browser, base, fixtures, failures):
     clip, long_clip, _track, stills = fixtures
     page, sent = open_form(browser, base)
@@ -231,7 +291,8 @@ def check_mac(browser, base, fixtures, failures):
     add(page, stills[2])
     page.fill("#video-prompt", "The camera keeps moving forward.")
     page.wait_for_timeout(900)
-    record(failures, button.inner_text().strip().startswith("Extend clip"), "extend-run-label", button.inner_text())
+    run_label = next(mode["run_label"] for mode in h3_generate(base)["modes"] if mode["id"] == "extend")
+    record(failures, button.inner_text().strip().startswith(run_label), "extend-run-label", button.inner_text())
     plan = last(sent, "/videos/plan")
     record(
         failures,
@@ -452,6 +513,7 @@ def main():
         if len(roles) > 1:
             check_cuda(browser, base, fixtures, failures)
             ran.append("cuda")
+        check_sound_switch(browser, base, fixtures[0], failures)
         browser.close()
     record(failures, bool(ran), "h3-record", f"no H3 source mode and no track role on {BACKEND}")
     print(json.dumps({"ran": ran, "failures": len(failures)}))

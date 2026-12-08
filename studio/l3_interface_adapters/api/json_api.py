@@ -69,7 +69,7 @@ from studio.l3_interface_adapters.presenters.json_presenter import (
     studio_document,
 )
 
-SOURCE_MODES = ("extend", "video_to_audio")
+COMMON_VIDEO_MODES = ("generate", "edit")
 
 
 class JsonApi:
@@ -217,9 +217,9 @@ class JsonApi:
             )
 
     def _refuse_undeclared_mode(self, backend: str, mode: str) -> None:
-        """Refuse a source mode on a runtime that does not declare it, in the words every
-        mode the workspace does not offer is refused in."""
-        if mode not in SOURCE_MODES:
+        """Refuse a mode beyond Generate and Edit on a runtime that does not declare it, in the
+        words every mode the workspace does not offer is refused in."""
+        if mode in COMMON_VIDEO_MODES:
             return
         try:
             modes = self._video_backend().capabilities(backend).modes
@@ -265,9 +265,10 @@ class JsonApi:
         )
         allowed_modes = ("generate", "clone", "design", "edit") if kind == "voice" else ("generate", "edit")
         if kind == "video":
-            # Extend and video-to-audio are offered only where a runtime declares them, which
-            # is read once the model is known below.
-            allowed_modes = ("generate", "edit", *SOURCE_MODES)
+            # A mode beyond Generate and Edit is offered only where the model's record
+            # declares it, which is read once the model is known below. With no video model
+            # configured, no record declares one.
+            allowed_modes = (*COMMON_VIDEO_MODES, mode) if self._video is not None else COMMON_VIDEO_MODES
         if kind == "music":
             allowed_modes = self._music_backend().model_capabilities(payload.get("backend", "")).modes
         if mode not in allowed_modes:

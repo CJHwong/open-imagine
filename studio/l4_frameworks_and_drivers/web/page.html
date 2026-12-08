@@ -1831,14 +1831,13 @@
     syncVideoLoras();
   }
 
-  // The audio the model generates with the video. A Generate run can leave it out; an
-  // Edit has no choice, and a run that follows a track keeps that track.
+  // The audio the model generates with the video. The mode's record says whether a run can
+  // leave it out, and a run that follows a track keeps that track.
   function syncVideoAudioTrack() {
     const button = document.getElementById('video-audio-track');
-    // A model that always makes its sound takes no "off". A choice made on another model, or
-    // kept in a draft, must not reach a run on this one, which refuses it.
-    if (!videoCapabilities()?.can_skip_audio) button.setAttribute('aria-pressed', 'true');
-    const supported = Boolean(videoCapabilities()?.can_skip_audio) && videoModeInForce().id === 'generate';
+    // A mode that always makes its sound hides the switch and keeps its choice for the mode
+    // that offers it; the run reads the switch only where the mode can leave the sound out.
+    const supported = Boolean(videoModeInForce().can_skip_audio);
     document.getElementById('video-audio-field').hidden = !supported;
     // A backend whose clip does not carry the track says what the track does instead.
     const note = videoCapabilities()?.audio_track_note;
@@ -2181,7 +2180,8 @@
       // The picks themselves, so a saved clip says which Look made it.
       look: formApi && formApi.videoLookLabels ? formApi.videoLookLabels().join(', ') : '',
       enhance: true,
-      includeAudio: document.getElementById('video-audio-track').getAttribute('aria-pressed') === 'true',
+      includeAudio: !videoModeInForce().can_skip_audio
+        || document.getElementById('video-audio-track').getAttribute('aria-pressed') === 'true',
       width: width,
       height: height,
       numFrames: numFrames,

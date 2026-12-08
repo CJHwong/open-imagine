@@ -419,7 +419,7 @@ def openapi_document() -> dict[str, Any]:
                         "include_audio": {
                             "type": "boolean",
                             "default": True,
-                            "description": "Write the audio the model generated with the video. False writes a silent MP4 and skips the audio decode and mux, which is faster; the model still generates the audio latents. Generate only, and only when the backend declares can_skip_audio. A run that follows an audio track keeps that track and refuses false.",
+                            "description": "Write the audio the model generated with the video. False writes a silent MP4 and skips the audio decode and mux, which is faster; the model still generates the audio latents. Only in a mode whose can_skip_audio is true. A run that takes audio, a track or an audio reference, keeps its sound and refuses false.",
                         },
                         "enhance": {
                             "type": "boolean",

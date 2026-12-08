@@ -121,3 +121,25 @@ def test_a_run_with_nothing_named_has_no_labels():
     from studio.l1_entities.reference import reference_labels
 
     assert reference_labels((), keyframes=2, numbered_keyframes=False, reference_track=False) == ()
+
+
+def test_a_clip_kind_refuses_a_clip_outside_its_lengths_by_name():
+    from studio.l1_entities.errors import InvalidJob
+
+    reference = ReferenceKind("video", 0, 1, max_seconds=14.375, min_seconds=22 / 24)
+    source = ReferenceKind("source", 1, 1, max_seconds=6.0)
+
+    reference.check_length(22 / 24)
+    reference.check_length(14.375)
+    with pytest.raises(InvalidJob, match=r"reference clip of at least 0\.916667 s"):
+        reference.check_length(21 / 24)
+    with pytest.raises(InvalidJob, match=r"reference clip of at most 14\.375 s"):
+        reference.check_length(14.4)
+    with pytest.raises(InvalidJob, match="source clip of at most 6 s"):
+        source.check_length(6.04)
+
+
+@pytest.mark.parametrize("min_seconds", [0, -1, 20.0])
+def test_a_shortest_length_sits_above_zero_and_within_the_longest(min_seconds):
+    with pytest.raises(ValueError, match="shortest length"):
+        ReferenceKind("video", 0, 1, max_seconds=14.375, min_seconds=min_seconds)
