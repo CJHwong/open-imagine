@@ -391,7 +391,8 @@ three stills. The text encoder sets the peak.
 
 The first frame matched its still at about 31 dB PSNR. A keyframe or a last frame steers the
 picture without copying it, at about 27 dB against 24 dB without one. The clip's sound followed
-the voice track after the AAC encoder's own 1024-sample lead-in. No run left a new file under
+the voice track. Those clips played the AAC encoder's 1024-sample lead-in first, because a
+fragmented MP4 had no edit list; a clip now carries one, and its sound starts with the track. No run left a new file under
 the temp folders or the caches. The private run stayed hidden from callers without its key.
 A cancel from the page's status bar stopped a real render 0.4 seconds after the press.
 
