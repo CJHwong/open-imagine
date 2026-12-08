@@ -2,6 +2,7 @@
 
 import pytest
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.memory_estimate import estimate_peak_gib
 
 
@@ -10,11 +11,37 @@ def test_each_build_keeps_its_own_peak():
 
     assert estimate_peak_gib(payload, quantize="bf16") == 23.9
     assert estimate_peak_gib(payload, quantize="nvfp4") == 13.9
+    assert not isinstance(estimate_peak_gib(payload, quantize="bf16"), Bounded)
 
 
-def test_plan_and_transcribe_are_covered():
-    assert estimate_peak_gib({"mode": "plan", "lyrics": "la", "style": "piano"}, quantize="bf16") == 23.4
-    assert estimate_peak_gib({"mode": "transcribe"}, quantize="bf16") == 23.9
+def test_transcribe_is_measured_and_a_plan_is_bounded_by_the_generate_peak():
+    transcribe = estimate_peak_gib({"mode": "transcribe", "cfg_scale": 1}, quantize="bf16")
+    plan = estimate_peak_gib({"mode": "plan", "lyrics": "la", "style": "piano"}, quantize="bf16")
+
+    assert transcribe == 23.9 and not isinstance(transcribe, Bounded)
+    # 23.0 + 0.0045 of text + 4096 tokens of cache at 0.0001068 GiB.
+    assert plan == 23.44 and isinstance(plan, Bounded)
+
+
+def test_a_token_budget_past_the_measured_one_is_bounded_by_the_engine_cache():
+    figure = estimate_peak_gib({"mode": "generate", "sampling": {"max_tokens": 16000}}, quantize="nvfp4")
+
+    assert figure == 14.71 and isinstance(figure, Bounded)
+
+
+def test_a_guidance_other_than_one_charges_a_second_cache_and_is_bounded():
+    figure = estimate_peak_gib({"mode": "generate", "cfg_scale": 2.0}, quantize="bf16")
+    largest = estimate_peak_gib(
+        {"mode": "generate", "cfg_scale": 2, "sampling": {"max_tokens": 16000}}, quantize="bf16"
+    )
+
+    assert figure == 24.92 and isinstance(figure, Bounded)
+    assert largest == 26.42 and isinstance(largest, Bounded)
+
+
+@pytest.mark.parametrize("guidance", ("2", None, [1]))
+def test_a_guidance_that_is_not_a_number_fails_closed(guidance):
+    assert estimate_peak_gib({"mode": "generate", "cfg_scale": guidance}, quantize="bf16") is None
 
 
 def test_cover_and_instrumental_share_the_generate_peak():
