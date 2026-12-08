@@ -42,7 +42,10 @@ Admission reads each figure in one of three categories, and the operation's `mem
   - a Drama-3 CUDA clone on a reference past 12 s, or an unreadable one;
   - an AuK clone on the Mac on a reference past the rows;
   - LTX-2.5 with Fast or a LoRA and the prompt pass off or a track, keyframes past 97 frames, and
-    Layout to Render above 1280 x 704 x 49.
+    Layout to Render above 1280 x 704 x 49;
+  - YuE2 CUDA with a token budget past the default (9000, or 4096 for a plan), a guidance other
+    than 1 on a generate or a cover, or an nvfp4 plan. These charge the engine's attention cache
+    at 0.0001068 GiB a token, twice when the guidance is not 1.
 - **Unknown.** No figure. The request runs unchecked. A Linux host whose GPU has its own memory
   takes no DGX Spark peak estimate, because those figures count the GPU's work in the host's
   memory, so every request there is unknown. The resident budgets below still apply.
@@ -1585,8 +1588,8 @@ and each line continues past its largest measured clip.
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
 | AuK Flash CUDA bf16 | 20.31 | 62.20, clone from a 120 s reference at a 120 s call | 16.2 | 20.9 short; 16.8 + (0.0414 per reference second + 0.027 per call second) squared, 84.2 at 120 and 120; an edit takes the same bound at its call |
 | Base AuK CUDA bf16 | 20.06 | 24.53, 120 s design | 16.2 | 20.7 short; 16.8 + (0.053 per reference second + 0.0413 per call second) squared, 36.5 at a 64.5 s reference and a 24.8 s call; refused past a 64.5 s reference or a 60 s clone or edit call |
-| YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms |
-| YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms |
+| YuE2 CUDA bf16 | 18.35 | 7.40, 10 s cover | 14.8 | 23 + small input terms; bounded past the rows, 26.42 at 16,000 tokens and guidance 2 |
+| YuE2 CUDA nvfp4 | 9.70 | 3.83, 10 s transcription | 10.3 | 13 + small input terms; bounded past the rows, 16.42 at 16,000 tokens and guidance 2 |
 
 On 2026-12-07 cold Base clones on the DGX Spark took the Base AuK row past its first 24.5-second
 reference. Each started on a fresh child:

@@ -19,12 +19,14 @@ retained blocks. The transcriber stays for the child's life, and the post-transc
 10.3 GiB on nvfp4 and 14.8 on bf16. The provider footprints carry those. The 13.0 and 23.0
 peaks remain the measured worst-case admission bounds; this sequence stayed under both.
 
-Three requests have no measured row, so their figure is `Bounded`: a plan, a token budget past
-the default 9000, and a guidance other than 1. A plan runs only the first stage of a generate,
-with the same model and the same attention cache, so the generate peak bounds it. The engine
-(yue2-infer 0.1.6) allocates that cache once, for the prompt plus `max_tokens`, at 0.0001068 GiB
-a token, and a guidance other than 1 adds a second copy for its unconditioned branch. A bounded
-figure charges the cache at that rate for each branch, in place of the measured token term.
+The rows cover a generate or a cover at up to the default 9000 tokens with guidance 1, a bf16
+plan at its default 4096 tokens, and a transcription, which reads neither tokens nor guidance.
+Past them the figure is `Bounded`: a larger token budget, a guidance other than 1 on a generate
+or a cover, and an nvfp4 plan. The engine (yue2-infer 0.1.6) allocates its attention cache
+once, for the prompt plus `max_tokens`, at 0.0001068 GiB a token, and a guidance other than 1
+adds a second copy for the unconditioned branch. A plan runs only the score stage, which takes
+no guidance. A bounded figure charges that cache for each branch, in place of the measured
+token term, on the same measured peak.
 """
 
 from collections.abc import Mapping
@@ -37,7 +39,6 @@ YUE2_CUDA_STYLE_GIB_PER_CHARACTER = 0.0001
 YUE2_CUDA_SCORE_GIB_PER_CHARACTER = 0.00005
 YUE2_CUDA_TOKEN_GIB = 0.0001
 YUE2_CUDA_CACHE_GIB_PER_TOKEN = 0.0001068
-YUE2_CUDA_MEASURED_MAX_TOKENS = 9000
 YUE2_CUDA_MODES = ("generate", "plan", "transcribe", "cover")
 
 
@@ -61,12 +62,17 @@ def estimate_peak_gib(payload: Mapping[str, object], *, quantize: str | None = "
     guidance = payload.get("cfg_scale", 1.0)
     if type(guidance) not in (int, float):
         return None
+    if mode == "transcribe":
+        # The child transcribes before it reads the sampling or the guidance.
+        max_tokens, guidance = default_tokens, 1
+    if mode == "plan":
+        guidance = 1
     text = (
         len(lyrics) * YUE2_CUDA_LYRIC_GIB_PER_CHARACTER
         + len(style) * YUE2_CUDA_STYLE_GIB_PER_CHARACTER
         + len(score) * YUE2_CUDA_SCORE_GIB_PER_CHARACTER
     )
-    if mode != "plan" and max_tokens <= YUE2_CUDA_MEASURED_MAX_TOKENS and guidance == 1:
+    if guidance == 1 and max_tokens <= default_tokens and (mode != "plan" or quantize == "bf16"):
         return round(peak + text + max_tokens * YUE2_CUDA_TOKEN_GIB, 1)
     branches = 1 if guidance == 1 else 2
     return Bounded(round(peak + text + max_tokens * YUE2_CUDA_CACHE_GIB_PER_TOKEN * branches, 2))

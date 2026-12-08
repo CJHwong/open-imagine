@@ -14,13 +14,35 @@ def test_each_build_keeps_its_own_peak():
     assert not isinstance(estimate_peak_gib(payload, quantize="bf16"), Bounded)
 
 
-def test_transcribe_is_measured_and_a_plan_is_bounded_by_the_generate_peak():
-    transcribe = estimate_peak_gib({"mode": "transcribe", "cfg_scale": 1}, quantize="bf16")
-    plan = estimate_peak_gib({"mode": "plan", "lyrics": "la", "style": "piano"}, quantize="bf16")
+def test_a_transcription_reads_neither_tokens_nor_guidance_and_stays_measured():
+    payload = {"mode": "transcribe", "cfg_scale": 2, "sampling": {"max_tokens": 16000}}
+    figure = estimate_peak_gib(payload, quantize="bf16")
 
-    assert transcribe == 23.9 and not isinstance(transcribe, Bounded)
-    # 23.0 + 0.0045 of text + 4096 tokens of cache at 0.0001068 GiB.
-    assert plan == 23.44 and isinstance(plan, Bounded)
+    assert figure == 23.9 and not isinstance(figure, Bounded)
+
+
+def test_a_bf16_plan_at_its_default_budget_is_measured_and_an_nvfp4_plan_is_bounded():
+    payload = {"mode": "plan", "lyrics": "la", "style": "piano"}
+    measured = estimate_peak_gib(payload, quantize="bf16")
+    bounded = estimate_peak_gib(payload, quantize="nvfp4")
+
+    assert measured == 23.4 and not isinstance(measured, Bounded)
+    # 13.0 + 0.0045 of text + 4096 tokens of cache at 0.0001068 GiB.
+    assert bounded == 13.44 and isinstance(bounded, Bounded)
+
+
+def test_a_plan_takes_no_guidance_so_it_charges_one_cache():
+    figure = estimate_peak_gib({"mode": "plan", "cfg_scale": 2, "sampling": {"max_tokens": 8000}}, quantize="bf16")
+
+    assert figure == 23.85 and isinstance(figure, Bounded)
+
+
+def test_the_default_budget_is_the_last_measured_one():
+    at = estimate_peak_gib({"mode": "generate", "sampling": {"max_tokens": 9000}}, quantize="bf16")
+    past = estimate_peak_gib({"mode": "generate", "sampling": {"max_tokens": 9001}}, quantize="bf16")
+
+    assert at == 23.9 and not isinstance(at, Bounded)
+    assert past == 23.96 and isinstance(past, Bounded)
 
 
 def test_a_token_budget_past_the_measured_one_is_bounded_by_the_engine_cache():
@@ -39,7 +61,7 @@ def test_a_guidance_other_than_one_charges_a_second_cache_and_is_bounded():
     assert largest == 26.42 and isinstance(largest, Bounded)
 
 
-@pytest.mark.parametrize("guidance", ("2", None, [1]))
+@pytest.mark.parametrize("guidance", ("2", None, [1], True))
 def test_a_guidance_that_is_not_a_number_fails_closed(guidance):
     assert estimate_peak_gib({"mode": "generate", "cfg_scale": guidance}, quantize="bf16") is None
 
