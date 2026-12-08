@@ -110,10 +110,12 @@ def test_all_mode_estimates_fail_closed_outside_the_calibrated_mac_setup(
 
 
 def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch):
+    from studio.l3_interface_adapters.gateways.model_catalog import registry
     from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB
     from studio.l3_interface_adapters.gateways.voice.cuda.auk_base import construction as auk_base_construction
 
     monkeypatch.setattr(memory_catalog.sys, "platform", "linux")
+    monkeypatch.setattr(registry, "integrated_memory", lambda: True)
     monkeypatch.setattr(auk_base_construction, "integrated_memory", lambda: True)
     image = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
     video = {
@@ -130,6 +132,17 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
     assert estimate_peak_gib(video, SPARK_TOTAL_MEMORY_GIB) == 71.8
     assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 20.7
     assert estimate_peak_gib(image, 64.0) is None
+
+
+def test_a_linux_host_whose_gpu_has_its_own_memory_takes_no_spark_figure(monkeypatch):
+    from studio.l3_interface_adapters.gateways.model_catalog import registry
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB
+
+    monkeypatch.setattr(memory_catalog.sys, "platform", "linux")
+    monkeypatch.setattr(registry, "integrated_memory", lambda: False)
+    image = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
+
+    assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) is None
 
 
 def test_the_mac_catalog_answers_only_on_the_measured_machine(monkeypatch):

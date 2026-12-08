@@ -3,6 +3,7 @@
 import sys
 from functools import partial
 
+from studio.l3_interface_adapters.gateways.cuda_device import integrated_memory
 from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.construction import (
     PROVIDER as minimax_h3_image_cuda_provider,
 )
@@ -106,7 +107,8 @@ def backend_factories(kind, execute_process):
 
 SPARK_TOTAL_MEMORY_GIB = 127_598_480 * 1024 / 1024**3
 """The DGX Spark's MemTotal, the host its CUDA estimates were measured on. A Linux host with
-another total keeps no calibrated estimate."""
+another total, or a GPU with its own memory, keeps no calibrated estimate."""
+UNIFIED_MEMORY = "a CUDA device that shares the host's memory"
 
 
 def _estimator_map(config):
@@ -133,6 +135,9 @@ def build_memory_estimates(config):
             platform="linux",
             total_memory_gib=SPARK_TOTAL_MEMORY_GIB,
             tolerance_gib=0.5,
+            # The figures count the GPU's work in the host's memory, as the GB10 holds it.
+            machine=UNIFIED_MEMORY,
+            machine_name=lambda: UNIFIED_MEMORY if integrated_memory() else "",
         )
     return CatalogMemoryEstimateGateway(_estimator_map(config), ceilings=_ceiling_map(config), machine="Apple M5 Pro")
 

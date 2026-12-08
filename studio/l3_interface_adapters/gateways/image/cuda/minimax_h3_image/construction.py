@@ -87,9 +87,13 @@ BUILDS = {
 # from 92.2 to 103.1 over edits up to four references at 2048. The child now frees that pool
 # after each answer. On the DGX Spark the same sequence then idled at 62.3 GiB at most for fp8
 # and 93.6 for the mixed build, in two runs, with the warm times and the pictures unchanged.
-# The fp8 credit is its measured first idle, 60.4. NVFP4 takes the fp8 figures because its
-# pack is smaller; its idle after large edits was not measured.
+# The fp8 credit is its measured first idle, 60.4.
 H3_IMAGE_IDLE_GIB = 60.4
+# NVFP4, measured on the DGX Spark on 2026-12-08 through the studio: a 41.23 GiB cold peak at
+# 1024, 47.10 for a four-reference edit at 2048, and an idle of 36.36 before that edit and 36.94
+# after it. The budget is the larger idle plus 1.5; the credit is the smaller.
+H3_IMAGE_NVFP4_BUDGET_GIB = 38.5
+H3_IMAGE_NVFP4_IDLE_GIB = 36.3
 # The mixed build keeps the encoder at fp8 and the transformer at bf16. Its first idle was
 # 92.11 to 92.32 GiB in three runs, so the credit is 92.1. The budget is the 93.6 maximum
 # plus 1.5. A budget only lets admission refuse early; `prepare` measures the headroom after
@@ -111,21 +115,26 @@ def _quantize(config: ModelConfigurationGateway) -> str:
 
 
 def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
-    """The fp8 and fp8-encoder builds are measured. The nvfp4 pack is smaller, so the fp8
-    budget is an upper bound for it. A bf16 build is larger, and another checkpoint is unknown."""
+    """The fp8, fp8-encoder and nvfp4 builds are measured. A bf16 build and another checkpoint
+    are not."""
     if _model(config) != DEFAULT_MODEL:
         return None
-    quantize = _quantize(config)
-    if quantize == "fp8-encoder":
-        return H3_IMAGE_MIXED_BUDGET_GIB
-    return BUILDS["minimax_h3_image"][2] if quantize in {"fp8", "nvfp4"} else None
+    return {
+        "fp8": BUILDS["minimax_h3_image"][2],
+        "fp8-encoder": H3_IMAGE_MIXED_BUDGET_GIB,
+        "nvfp4": H3_IMAGE_NVFP4_BUDGET_GIB,
+    }.get(_quantize(config))
 
 
 def credit_for_config(config: ModelConfigurationGateway) -> float | None:
-    """Only the measured fp8 and fp8-encoder builds have a credit. The nvfp4 and bf16 builds do not."""
+    """Only the measured fp8, fp8-encoder and nvfp4 builds have a credit. A bf16 build does not."""
     if _model(config) != DEFAULT_MODEL:
         return None
-    return {"fp8": H3_IMAGE_IDLE_GIB, "fp8-encoder": H3_IMAGE_MIXED_IDLE_GIB}.get(_quantize(config))
+    return {
+        "fp8": H3_IMAGE_IDLE_GIB,
+        "fp8-encoder": H3_IMAGE_MIXED_IDLE_GIB,
+        "nvfp4": H3_IMAGE_NVFP4_IDLE_GIB,
+    }.get(_quantize(config))
 
 
 def pack_assets_for(backend_id: str):

@@ -2506,6 +2506,15 @@ def test_a_custom_ltx_checkpoint_does_not_inherit_the_pinned_pack_refusal(tmp_pa
     assert operation["memory_check"] == "unmeasured"
 
 
+@pytest.mark.parametrize(
+    ("changes", "coverage"), (({}, "measured"), ({"fast_mode": True, "enhance": False}, "bounded"))
+)
+def test_an_operation_names_an_inferred_bound_as_bounded_not_measured(tmp_path, monkeypatch, changes, coverage):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=True)
+
+    assert api.reserve({**LTX_SMALL, **changes})["memory_check"] == coverage
+
+
 def test_an_ltx_plugin_pack_has_no_figure_and_is_not_refused(tmp_path, monkeypatch):
     api = ltx_scope_api(tmp_path, monkeypatch, enabled=True)
 

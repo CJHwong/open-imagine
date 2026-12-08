@@ -2,6 +2,7 @@
 
 import pytest
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5 import memory_estimate as ltx_memory
 from tests.support.memory_estimates import admission_for as admission_for
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
@@ -334,3 +335,31 @@ def test_on_a_64_gib_mac_the_ceiling_figure_passes_56_gib_where_the_old_refusal_
     over = ltx_memory.ceiling_peak_gib(clip(width, height, first_over, **extra))
     assert under is not None and over is not None
     assert under <= 56 < over
+
+
+@pytest.mark.parametrize(
+    ("changes", "bounded"),
+    (
+        ({}, False),
+        ({"fast_mode": True}, False),
+        ({"loras": [{"id": "big"}]}, False),
+        ({"audio": "track"}, False),
+        ({"enhance": False}, False),
+        ({"fast_mode": True, "enhance": False}, True),
+        ({"loras": [{"id": "big"}], "enhance": False}, True),
+        ({"fast_mode": True, "audio": "track"}, True),
+        ({"loras": [{"id": "big"}], "has_audio": True}, True),
+        ({"references": [{"kind": "keyframe"}]}, False),
+        ({"references": [{"kind": "keyframe"}], "num_frames": 121}, True),
+    ),
+)
+def test_a_variant_past_the_measured_rows_is_a_bound(changes, bounded):
+    figure = estimate("video", "ltx_2_5", **{"width": 768, "height": 448, "num_frames": 97, **changes})
+
+    assert figure is not None and isinstance(figure, Bounded) is bounded
+
+
+def test_a_layout_above_what_finished_is_a_bound():
+    figure = estimate("video", "ltx_2_5", "edit", adapter="layout-to-render", width=1920, height=1088, num_frames=49)
+
+    assert isinstance(figure, Bounded)

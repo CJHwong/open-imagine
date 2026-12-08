@@ -12,12 +12,20 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
 
-from studio.l2_use_cases.boundaries.memory_estimate_gateway import MemoryEstimateGateway
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded, MemoryEstimateGateway
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
 from studio.l4_frameworks_and_drivers.json_studio_settings_gateway import JsonStudioSettingsGateway
 from studio.l4_frameworks_and_drivers.main import assemble_studio
+
+
+class FixedEstimate(MemoryEstimateGateway):
+    def __init__(self, figure):
+        self.figure = figure
+
+    def estimate(self, payload, total_memory_gib):
+        return self.figure
 
 
 class OversizedEstimate(MemoryEstimateGateway):
@@ -40,6 +48,39 @@ def serve(path, storage=None, estimates=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return studio, server
+
+
+def memory_line(browser, path, figure, locale):
+    """The Memory line the page's own Details show for one run, in one language."""
+    studio, server = serve(path, estimates=FixedEstimate(figure))
+    context = browser.new_context(viewport={"width": 1440, "height": 1000}, locale=locale)
+    page = context.new_page()
+    try:
+        page.goto(f"http://127.0.0.1:{server.server_port}/?lang={locale}")
+        page.fill("#prompt", "a pear")
+        page.click("#go")
+        page.wait_for_selector("#shared-operation-details", state="visible", timeout=20000)
+        page.click("#shared-operation-details")
+        page.wait_for_selector("#run-sheet", timeout=8000)
+        return page.evaluate("""() => [...document.querySelectorAll('#run-sheet dt')]
+          .map(term => term.textContent + ': ' + term.nextElementSibling.textContent)""")
+    finally:
+        context.close()
+        server.shutdown()
+        server.server_close()
+        studio.shutdown()
+
+
+def verify_bounded_and_measured_lines(browser, scratch):
+    bounded_en = memory_line(browser, Path(scratch) / "bounded-en.json", Bounded(10.0), "en")
+    assert "Memory: Checked against an estimated bound, not a measured run of this setup" in bounded_en, bounded_en
+    bounded_zh = memory_line(browser, Path(scratch) / "bounded-zh.json", Bounded(10.0), "zh-TW")
+    assert any("依推估的上限檢查記憶體" in row for row in bounded_zh), bounded_zh
+    measured = memory_line(browser, Path(scratch) / "measured.json", 10.0, "en")
+    assert not any(row.startswith("Memory:") for row in measured), measured
+    print(
+        "PASS a bounded run says its figure was an estimated bound, in English and Chinese; a measured run has no line"
+    )
 
 
 def verify_known_estimate(context, path):
@@ -83,7 +124,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="studio-settings-check-") as scratch, sync_playwright() as playwright:
         path = Path(scratch) / "settings.json"
         browser = playwright.chromium.launch()
-        context = browser.new_context(viewport={"width": 1440, "height": 1000}, locale="en-US")
+        context = browser.new_context(viewport={"width": 1440, "height": 1000}, locale="en")
+        verify_bounded_and_measured_lines(browser, scratch)
         studio, server = serve(path)
         try:
             url = f"http://127.0.0.1:{server.server_port}"

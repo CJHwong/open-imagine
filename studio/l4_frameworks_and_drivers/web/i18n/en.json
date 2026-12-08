@@ -1182,6 +1182,7 @@
   "run.field.text": "Text to read",
   "run.field.voice": "Voice description",
   "run.live": "Live",
+  "run.memory.bounded": "Checked against an estimated bound, not a measured run of this setup",
   "run.memory.unmeasured": "Not measured for this setup, so it ran unchecked",
   "run.sheet.close": "Close",
   "run.sheet.note": "The finished result will include its own details.",

@@ -1,5 +1,8 @@
 """The Drama-3 CUDA peak is the footprint plus a small script term."""
 
+import pytest
+
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.voice.cuda.drama_3.memory_estimate import estimate_peak_gib
 
 
@@ -27,3 +30,26 @@ def test_other_modes_are_unmeasured():
 
 def test_a_non_text_script_fails_closed():
     assert estimate_peak_gib({"mode": "generate", "text": 7}) is None
+
+
+def wav(seconds, rate=16000):
+    import base64
+    import io
+
+    import numpy as np
+    import soundfile
+
+    buffer = io.BytesIO()
+    soundfile.write(buffer, np.zeros(int(seconds * rate), dtype=np.float32), rate, format="WAV")
+    return {"wav_base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
+
+
+@pytest.mark.parametrize(("reference", "bounded"), ((wav(12), False), (wav(12.5), True), ({"wav_base64": "wav"}, True)))
+def test_a_clone_past_the_measured_12_second_reference_is_a_bound(reference, bounded):
+    figure = estimate_peak_gib({"mode": "clone", "text": "hello", "reference": reference})
+
+    assert figure == 51.0 and isinstance(figure, Bounded) is bounded
+
+
+def test_a_generate_is_measured():
+    assert not isinstance(estimate_peak_gib({"mode": "generate", "text": "hello"}), Bounded)

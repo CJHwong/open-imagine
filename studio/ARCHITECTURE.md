@@ -67,7 +67,10 @@ estimator lookup and retained batch outputs. Each model owns its measured formul
 and binds its own settings to it; there is no second concrete estimator registry or
 model-specific argument in application assembly. The app policy defaults to off. When enabled, admission checks a measured setup
 against available memory, counting a loaded model that the claim frees as free, and lets an
-unmeasured setup run with `memory_check: "unmeasured"` on its operation. When disabled, admission skips the free-memory check. In both states `refuse_never_fits` asks the catalog for a provider's `ceiling` figure, an extrapolation past the measured requests, and refuses with 400 when it passes the host's memory less the reserve. The catalog answers only on the calibrated machine, and the provider only for the calibrated pack, so another host or pack gets no figure. A request without a figure reads no memory with the check off.
+unmeasured setup run with `memory_check: "unmeasured"` on its operation. An estimator that
+returns a figure no measured row covers wraps it in `Bounded`, from the same port; admission checks
+it like a measured one and reports `memory_check: "bounded"`, so an inferred bound never reads as
+measured. When disabled, admission skips the free-memory check. In both states `refuse_never_fits` asks the catalog for a provider's `ceiling` figure, an extrapolation past the measured requests, and refuses with 400 when it passes the host's memory less the reserve. The catalog answers only on the calibrated machine, and the provider only for the calibrated pack, so another host or pack gets no figure. A request without a figure reads no memory with the check off.
 
 ## Model gateway ownership
 

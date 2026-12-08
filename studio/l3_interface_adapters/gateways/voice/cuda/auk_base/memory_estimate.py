@@ -32,6 +32,7 @@ peak has no reference term; the provider footprint follows the same choice.
 import math
 from collections.abc import Mapping
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _reference_seconds
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.cuda_memory_estimate import (
     SharedMemoryBound,
@@ -43,6 +44,9 @@ AUK_CUDA_SECONDS_GIB = 0.02
 AUK_CUDA_EDIT_MEASURED_SECONDS = 4.0
 """The measured edit uses a 4-second call and reference; a longer one has no bound."""
 AUK_CUDA_MODES = ("clone", "design", "edit")
+AUK_CUDA_EDIT_LONGEST_REFERENCE = 24.5
+"""The one Base edit measured read a 24.5 s reference. A longer one takes the clone bound on
+Flash's evidence that an edit stays under it, so its figure is a bound."""
 
 
 SHARED_MEMORY_BOUND = SharedMemoryBound(
@@ -56,9 +60,14 @@ SHARED_MEMORY_BOUND = SharedMemoryBound(
 
 
 def estimate_peak_gib(payload: Mapping[str, object], *, integrated: bool) -> float | None:
-    if integrated:
-        return shared_memory_peak_gib(payload, SHARED_MEMORY_BOUND)
-    return _discrete_peak_gib(payload)
+    if not integrated:
+        return _discrete_peak_gib(payload)
+    figure = shared_memory_peak_gib(payload, SHARED_MEMORY_BOUND)
+    if figure is None or payload.get("mode") != "edit":
+        return figure
+    reference = _reference_seconds(payload.get("reference"))
+    # An edit with a figure has a readable reference: the shared bound needs its length.
+    return Bounded(figure) if (reference or 0.0) > AUK_CUDA_EDIT_LONGEST_REFERENCE else figure
 
 
 def _discrete_peak_gib(payload: Mapping[str, object]) -> float | None:

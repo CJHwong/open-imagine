@@ -170,16 +170,16 @@ def test_the_prepare_fetch_is_the_child_command_with_the_transcription_flag(monk
     assert gateway._fetch_transcription == [*gateway._child._command, "--fetch-transcription"]
 
 
-def test_an_unmeasured_fp8_override_keeps_the_budget_and_loses_the_credit():
+def test_an_fp8_override_takes_its_own_measured_idle():
     fp8 = Config({"quantize": "fp8"})
 
     assert PROVIDER.resident_gib_for_config is not None
     assert PROVIDER.resident_credit_gib_for_config is not None
-    assert PROVIDER.resident_gib_for_config(fp8) == 14.8
-    assert PROVIDER.resident_credit_gib_for_config(fp8) is None
+    assert PROVIDER.resident_gib_for_config(fp8) == 17.6
+    assert PROVIDER.resident_credit_gib_for_config(fp8) == 11.0
     assert PROVIDER.resident_credit_gib_for_config(Config({})) == 11.8
     assert NVFP4_PROVIDER.resident_credit_gib_for_config is not None
-    assert NVFP4_PROVIDER.resident_credit_gib_for_config(Config({"quantize": "fp8"})) is None
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config(Config({"quantize": "fp8"})) == 11.0
 
 
 def test_another_checkpoint_gets_no_budget_and_no_credit():

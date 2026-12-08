@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import soundfile
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
     MLX_CHUNK_SECONDS,
     chunk_text,
@@ -255,3 +256,15 @@ def test_an_automatic_design_is_charged_for_its_longest_chunk_as_spoken():
         "the express runs every quarter hour."
     )
     assert estimate_peak_gib({"mode": "design", "text": text, "seconds": 0}) == 29.3
+
+
+@pytest.mark.parametrize(
+    ("call", "reference_seconds", "bounded"),
+    ((20, 104.5, False), (20, 105, True), (4, 115, False), (4, 116, True)),
+)
+def test_a_clone_past_the_measured_references_is_a_bound(call, reference_seconds, bounded):
+    figure = estimate_peak_gib(
+        {"mode": "clone", "text": SHORT, "seconds": call, "reference": reference(reference_seconds)}
+    )
+
+    assert figure is not None and isinstance(figure, Bounded) is bounded

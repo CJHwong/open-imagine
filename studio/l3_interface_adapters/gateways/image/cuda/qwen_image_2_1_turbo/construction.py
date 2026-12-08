@@ -43,6 +43,10 @@ MEASURED_REWRITE_MODELS = {
 # A studio idle with the model loaded had 34.0 GiB less free memory than before its first
 # request, on the DGX Spark on 2026-11-28. The model runs at bf16.
 RESIDENT_GIB = 34.0
+# NVFP4, measured on the DGX Spark on 2026-12-08 through the studio: a 35.82 GiB cold peak at
+# 512, 57.49 for a four-reference edit at 1328, then an idle of 23.90 to 24.22 GiB.
+NVFP4_RESIDENT_GIB = 24.3
+NVFP4_CREDIT_GIB = 23.9
 # A Rewrite press with either card, in fp8, lowered free memory by 20.6 GiB at most, its load
 # included, on the DGX Spark on 2026-12-07: a fresh studio per press, two of each card, 19.7 to
 # 20.6, and one more with the memory check on. The load holds the bf16 card, 17.5 GiB in use,
@@ -130,17 +134,19 @@ def _quantize(config: ModelConfigurationGateway) -> str:
 
 
 def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
-    """The bf16 idle is the larger build, so it is an upper bound for the nvfp4 pack too.
-    Another checkpoint has no measurement, and its size is not known."""
-    return RESIDENT_GIB if _model_is_measured(config) else None
+    """The measured idle of the build. Another checkpoint has no measurement, and its size is
+    not known."""
+    if not _model_is_measured(config):
+        return None
+    return NVFP4_RESIDENT_GIB if _quantize(config) == "nvfp4" else RESIDENT_GIB
 
 
 def credit_for_config(config: ModelConfigurationGateway) -> float | None:
-    """Only the measured bf16 build has a credit. An nvfp4 override has no measurement,
-    and neither has another checkpoint."""
+    """Only the measured bf16 and nvfp4 builds have a credit. Another checkpoint has no
+    measurement."""
     if not _model_is_measured(config):
         return None
-    return RESIDENT_GIB if _quantize(config) == "bf16" else None
+    return {"bf16": RESIDENT_GIB, "nvfp4": NVFP4_CREDIT_GIB}.get(_quantize(config))
 
 
 def rewriter_is_measured(config: ModelConfigurationGateway) -> bool:

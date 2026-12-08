@@ -34,12 +34,18 @@ def flux3_backend(config: ModelConfigurationGateway, *, execute_process: Process
 CHILD = Path(__file__).with_name("flux3_child.py")
 
 
+def memory_estimator(config: ModelConfigurationGateway):
+    """The figures were measured on eight-bit weights. Another quantize has none."""
+    measured = config.backend("flux_3_klein").get("quantize", 8) == 8
+    return estimate_peak_gib if measured else lambda payload: None
+
+
 PROVIDER = ModelProvider(
     "flux_3_klein",
     "image",
     flux3_backend,
     settings=(("flux_3_klein", frozenset({"model_dir", "quantize"}) | LORA_KEYS),),
-    estimator=lambda config: estimate_peak_gib,
+    estimator=memory_estimator,
     storage_assets=storage_assets,
     storage_name="FLUX3",
     environments=lambda config: (engine_environment(CHILD),),

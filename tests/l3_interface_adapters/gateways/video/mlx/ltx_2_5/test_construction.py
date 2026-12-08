@@ -3,7 +3,12 @@ import sys
 
 import pytest
 
-from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.construction import memory_ceiling, memory_estimator
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
+from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.construction import (
+    LORA_MEASURED_BYTES,
+    memory_ceiling,
+    memory_estimator,
+)
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import PACK
 from tests.support.memory_estimates import recorded_ltx25_pack as fill
 
@@ -11,11 +16,14 @@ RECORDS = os.path.join(".cache", "huggingface", "download")
 
 
 class Config:
-    def __init__(self, model):
+    def __init__(self, model, loras=None):
         self._model = model
+        self._loras = loras
 
     def backend(self, name):
-        return {"model_ltx25": self._model} if name == "mlx_video" else {}
+        if name == "mlx_video":
+            return {"model_ltx25": self._model}
+        return self._loras or {}
 
 
 CLIP = {"kind": "video", "backend": "ltx_2_5", "mode": "generate", "width": 768, "height": 448, "num_frames": 121}
@@ -120,3 +128,53 @@ def test_one_probe_serves_the_never_fits_check(tmp_path):
     ResourceAdmission(headroom, catalog, InMemoryStudioSettingsGateway(False)).refuse_never_fits(CLIP)
 
     assert probes == [1]
+
+
+def lora_section(folder, sizes, max_loras=None):
+    """A LoRA table whose files have these sizes in bytes, made sparse so no disk is spent."""
+    entries = []
+    for name, size in sizes.items():
+        path = folder / f"{name}.safetensors"
+        with open(path, "wb") as handle:
+            handle.truncate(size)
+        entries.append({"id": name, "label": name, "path": str(path)})
+    return {"loras": entries, **({"max_loras": max_loras} if max_loras else {})}
+
+
+@pytest.mark.parametrize(
+    ("sizes", "picks", "max_loras", "measured"),
+    (
+        ({"restore": LORA_MEASURED_BYTES}, ["restore"], None, True),
+        ({"big": LORA_MEASURED_BYTES + 1}, ["big"], None, False),
+        ({"a": 10, "b": 10}, ["a", "b"], 2, False),
+        ({"a": 10, "b": 10}, ["a"], 2, True),
+        ({"a": 10}, ["missing"], None, False),
+    ),
+)
+def test_a_lora_has_a_figure_only_at_the_measured_size_and_count(tmp_path, sizes, picks, max_loras, measured):
+    pack = fill(tmp_path / "pack")
+    config = Config(str(pack), lora_section(tmp_path, sizes, max_loras))
+    payload = {**CLIP, "loras": [{"id": pick} for pick in picks]}
+
+    assert (memory_estimator(config)(payload) is not None) is measured
+
+
+def test_a_lora_whose_file_is_gone_has_no_figure(tmp_path):
+    pack = fill(tmp_path / "pack")
+    section = lora_section(tmp_path, {"gone": 10})
+    os.remove(section["loras"][0]["path"])
+
+    assert memory_estimator(Config(str(pack), section))({**CLIP, "loras": [{"id": "gone"}]}) is None
+
+
+def test_a_lora_at_strength_zero_loads_nothing_and_adds_nothing(tmp_path):
+    pack = fill(tmp_path / "pack")
+    config = Config(str(pack), lora_section(tmp_path, {"a": 10}))
+    estimator = memory_estimator(config)
+    bare = estimator(CLIP)
+    off = estimator({**CLIP, "enhance": False, "loras": [{"id": "a", "strength": 0}]})
+    on = estimator({**CLIP, "loras": [{"id": "a", "strength": 1}]})
+
+    assert bare is not None and on is not None
+    assert off == estimator({**CLIP, "enhance": False}) and not isinstance(off, Bounded)
+    assert on == pytest.approx(bare + 2.0)

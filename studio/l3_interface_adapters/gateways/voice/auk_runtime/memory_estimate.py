@@ -46,6 +46,7 @@ from collections.abc import Mapping
 
 import numpy
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _reference_seconds
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
     MLX_CHUNK_SECONDS,
@@ -57,6 +58,10 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
 SHORTEST_CALL_SECONDS = 4.4
 SHORTEST_REFERENCE_SECONDS = 4.5
 LONGEST_REFERENCE_SECONDS = 120.0
+# The rows stop at a 104.5-second reference, past a 4.4-second call at 115 seconds. A clone past
+# them takes the held reference term as a bound.
+LONGEST_MEASURED_REFERENCE_SECONDS = 104.5
+LONGEST_SHORT_CALL_REFERENCE_SECONDS = 115.0
 # Clone and edit, refitted on 2026-12-06 at the figure admission reads: the drop in macOS
 # headroom, `vm_stat` free plus inactive pages, from the submit to the end of the case. The fit
 # without the margin stays above every clean row. The base covers a 13-word clone on a 4-second
@@ -110,7 +115,14 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     reference = _reference_seconds(payload.get("reference"))
     if reference is None or reference > LONGEST_REFERENCE_SECONDS:
         return None
-    return _clone_peak(call, reference)
+    figure = _clone_peak(call, reference)
+    return Bounded(figure) if _past_the_clone_rows(call, reference) else figure
+
+
+def _past_the_clone_rows(call: float, reference: float) -> bool:
+    if call <= SHORTEST_CALL_SECONDS:
+        return reference > LONGEST_SHORT_CALL_REFERENCE_SECONDS
+    return reference > LONGEST_MEASURED_REFERENCE_SECONDS
 
 
 def _edit_estimate(payload: Mapping[str, object]) -> float | None:
