@@ -32,7 +32,7 @@ from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 QUANTIZERS = {"nvfp4", "bf16"}
 
-# The cards the rewriter's 20.7 GiB budget and 14.1 GiB credit were measured with. A section
+# The cards the rewriter's 22.3 GiB budget and 14.1 GiB credit were measured with. A section
 # can name other cards, and a converted local card replaces the repo id; neither has a
 # measurement, so neither gets a slot figure.
 MEASURED_REWRITE_MODELS = {
@@ -50,12 +50,18 @@ NVFP4_CREDIT_GIB = 23.9
 # A Rewrite press with either card, in fp8, lowered free memory by 20.6 GiB at most, its load
 # included, on the DGX Spark on 2026-12-07: a fresh studio per press, two of each card, 19.7 to
 # 20.6, and one more with the memory check on. The load holds the bf16 card, 17.5 GiB in use,
-# before it quantizes, so the load sets the budget: 20.6 and the same 0.1 margin as before,
-# 20.7. On 2026-12-04 the press peaked later, at 21.9, while the card wrote beside the 18.8 GiB
+# before it quantizes, so the load set the budget: 20.6 and the same 0.1 margin as before,
+# then 20.7. On 2026-12-04 the press peaked later, at 21.9, while the card wrote beside the 18.8 GiB
 # the quantize left in torch's cache. The child now frees that cache after an fp8 load, so the
 # card writes in 12.3, the Generate card idles at 14.1 to 14.2 GiB and the Edit card at 15.6 to
 # 16.0, against 21.1 and 22.4 before. 14.1 is the guaranteed credit.
-REWRITER_RESIDENT_GIB = 20.7
+# The same method on 2026-12-08 (one press per fresh studio, two presses per card) measured
+# 20.47 and 20.72 GiB for the Generate card and 21.19 and 21.04 for the Edit card with one
+# reference. A loaded rewriter reaches more in real use: one studio running eight rewrites in
+# a row, five Generate then three Edit, peaked at 20.6 and 22.2 GiB over two sessions on
+# 2026-12-08, as the cards swapped. The session peak sets the budget: 22.2 and the same 0.1
+# margin make 22.3. The press idles were 14.66 to 16.49, so 14.1 still holds as the credit.
+REWRITER_RESIDENT_GIB = 22.3
 REWRITER_CREDIT_GIB = 14.1
 
 
