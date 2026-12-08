@@ -121,6 +121,24 @@ def test_a_clip_reads_as_long_as_its_frames(av):
     assert [time for time, *_ in frames_of(av, clip)] == pytest.approx([index / FPS for index in range(FRAMES)])
 
 
+def test_a_silent_clip_has_the_same_picture_as_the_clip_with_sound(av):
+    video = np.random.default_rng(7).integers(0, 255, (FRAMES, HEIGHT, WIDTH, 3), dtype=np.uint8)
+    loud = media.encode_mp4(video, FPS, bursts(), RATE)
+    silent = media.encode_mp4(video, FPS, None, RATE)
+
+    with av.open(io.BytesIO(silent)) as container:
+        assert [stream.type for stream in container.streams] == ["video"]
+    assert [time for time, *_ in frames_of(av, silent)] == pytest.approx([index / FPS for index in range(FRAMES)])
+    packets = []
+    for clip in (loud, silent):
+        with av.open(io.BytesIO(clip)) as container:
+            stream = container.streams.video[0]
+            packets.append(
+                [(packet.pts, bytes(packet)) for packet in container.demux(stream) if packet.pts is not None]
+            )
+    assert packets[0] == packets[1]
+
+
 @pytest.mark.parametrize("fps", [Fraction(30000, 1001), 25])
 def test_a_clip_at_another_rate_ends_with_its_last_frame(av, fps):
     clip = media.encode_mp4(picture(90), fps, np.zeros((2, round(90 / fps * RATE)), np.float32), RATE)

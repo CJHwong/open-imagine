@@ -247,6 +247,14 @@ def test_a_clip_encodes_without_b_frames_at_its_quality(fake_av, media_tools):
     assert stream.codec_context.max_b_frames == 0
 
 
+def test_a_silent_clip_has_no_sound_stream(fake_av, media_tools):
+    data = media.encode_mp4(np.zeros((3, 16, 16, 3)), 24, None, 32000)
+
+    assert not [kind for kind, _ in fake_av.log if kind == "aac"]
+    assert [stream["codec_type"] for stream in media.inspect_mp4(data)] == ["video"]
+    assert len(encoded(fake_av, "libx264")) == 3
+
+
 def test_a_clip_pads_a_short_sound_with_silence(fake_av, media_tools):
     media.encode_mp4(np.zeros((48, 16, 16, 3), np.uint8), 24, np.ones((2, 100)), 32000)
 

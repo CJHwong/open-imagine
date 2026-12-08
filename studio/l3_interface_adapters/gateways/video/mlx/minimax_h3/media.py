@@ -31,12 +31,13 @@ def check_tools():
 
 def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
     """The clip as a conventional MP4 in memory: every frame at `fps`, and the sound cut or padded
-    to the same length. The index sits in front, so a browser starts to play before the end."""
+    to the same length. The index sits in front, so a browser starts to play before the end.
+    With `audio` None, the clip has no sound stream and the same picture."""
     video = np.ascontiguousarray(video, dtype=np.uint8)
     frames, height, width, _ = video.shape
     rate = Fraction(fps).limit_denominator(1001)
     pictures = ((frame, round(index * TICKS / rate)) for index, frame in enumerate(video))
-    sound = functools.partial(_fit, audio, round(frames / fps * sample_rate))
+    sound = None if audio is None else functools.partial(_fit, audio, round(frames / fps * sample_rate))
     return _encode(pictures, rate, sound, sample_rate, width, height, crf)
 
 
@@ -301,9 +302,9 @@ def _cover(frame, width, height):
 
 
 def _encode(pictures, rate, sound, sample_rate, width, height, crf):
-    """Encode `(rgb frame, time in TICKS)` pairs, the last one lasting `1 / rate`, then the sound that `sound()` gives from time 0,
-    into a conventional MP4. The sound is asked for after the last picture, so its length can
-    depend on where the pictures ended."""
+    """Encode `(rgb frame, time in TICKS)` pairs, the last one lasting `1 / rate`, then the sound
+    that `sound()` gives from time 0, into a conventional MP4. The sound is asked for after the
+    last picture, so its length can depend on where the pictures ended. No `sound`, no sound stream."""
     av = _av()
     output = io.BytesIO()
     with av.open(output, "w", format="mp4") as target:
@@ -312,13 +313,14 @@ def _encode(pictures, rate, sound, sample_rate, width, height, crf):
         stream.time_base = stream.codec_context.time_base = Fraction(1, TICKS)
         # No B-frames, so the picture's first frame is shown at time 0, with the sound's first sample.
         stream.codec_context.max_b_frames = 0
-        audio_stream = _sound_stream(target, sample_rate)
+        audio_stream = None if sound is None else _sound_stream(target, sample_rate)
         for image, ticks in pictures:
             frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(image, dtype=np.uint8), format="rgb24")
             frame.pts, frame.time_base = ticks, stream.time_base
             target.mux(stream.encode(frame))
         target.mux(stream.encode(None))
-        _send_sound(target, audio_stream, sound(), 0)
+        if audio_stream is not None:
+            _send_sound(target, audio_stream, sound(), 0)
     return faststart(output.getvalue())
 
 
