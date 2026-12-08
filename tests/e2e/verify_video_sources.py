@@ -15,6 +15,7 @@ the H3 record the server publishes and runs the checks that record calls for:
 """
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -186,6 +187,46 @@ def check_source_limits(browser, base, folder, failures):
             waits = button.is_disabled() and f"up to {limit:.1f} s" in text
             record(failures, waits == held, f"{mode}-holds-past-{limit:.1f}s", {"frames": frames, "button": text})
         page.context.close()
+
+
+def check_result_length(browser, base, clip, failures):
+    """A finished clip's length is the one the studio reports, never its frames over a rounded
+    rate. A source run whose rate varies (138 frames at 27.6 fps, reported as 28) is 5.003 s,
+    where the division reads 4.93 s. The run is the stub's; the answer carries those facts."""
+    page, _sent = open_form(browser, base)
+    clip_bytes = clip.read_bytes()
+
+    def finished(route):
+        answer = route.fetch()
+        document = answer.json()
+        if document.get("status") == "succeeded":
+            document.update(num_frames=138, frame_rate=28, duration=5.003)
+        route.fulfill(response=answer, json=document)
+
+    def shared(route):
+        answer = route.fetch()
+        document = answer.json()
+        for operation in document.get("operations") or []:
+            if operation.get("kind") == "video" and operation.get("status") == "succeeded":
+                operation.update(num_frames=138, frame_rate=28, duration=5.003)
+        route.fulfill(response=answer, json=document)
+
+    page.route(re.compile(r".*/api/v1/operations/[0-9a-f]+(\?.*)?$"), finished)
+    page.route(re.compile(r".*/api/v1/state(\?.*)?$"), shared)
+    page.route(
+        "**/api/v1/operations/*/result",
+        lambda route: route.fulfill(status=200, content_type="video/mp4", body=clip_bytes),
+    )
+    page.fill("#video-prompt", "A red ball rolls.")
+    page.wait_for_timeout(800)
+    page.locator("#video-generate").click()
+    page.wait_for_selector("[data-action=toggle-output-menu]", timeout=90000)
+    page.wait_for_timeout(1500)
+    # The player reads the file's own length once it loads it; what the page keeps and shows
+    # about the run, its saved metadata and its details, comes from the report.
+    length = page.evaluate("() => document.getElementById('video-studio').clips[0]?.metadata?.duration")
+    record(failures, length == 5.003, "result-length-is-reported-not-divided", length)
+    page.context.close()
 
 
 def check_sound_switch(browser, base, clip, failures):
@@ -513,6 +554,7 @@ def main():
         if len(roles) > 1:
             check_cuda(browser, base, fixtures, failures)
             ran.append("cuda")
+        check_result_length(browser, base, fixtures[0], failures)
         check_sound_switch(browser, base, fixtures[0], failures)
         browser.close()
     record(failures, bool(ran), "h3-record", f"no H3 source mode and no track role on {BACKEND}")

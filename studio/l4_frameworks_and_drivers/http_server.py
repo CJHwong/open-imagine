@@ -781,6 +781,7 @@ def make_handler(
                         "height": result.height,
                         "num_frames": result.num_frames,
                         "frame_rate": result.frame_rate,
+                        "duration": round(result.seconds, 4),
                         "seed": result.seed,
                         "loras": lora_document(result.loras),
                     },

@@ -72,6 +72,7 @@ Image operations use `kind: "image"`. Prompt rewrites use `kind: "rewrite"` and 
 | `cancelled` | Cancellation ended the operation. Partial images can remain available. |
 
 Wait for `succeeded` before treating a video as complete.
+A finished video reports `width`, `height`, `num_frames`, `frame_rate` and `duration`, as delivered. Read `duration` for its length: a clip whose rate varies, such as an extended 29.97 fps source, reports `frame_rate` rounded to a whole number, and `num_frames / frame_rate` is then wrong.
 The sampler can reach its last step while decoding and saving continue.
 The page shows at most 99% during this interval.
 

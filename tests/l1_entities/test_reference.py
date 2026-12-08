@@ -1,5 +1,6 @@
 import pytest
 
+from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.reference import ReferenceKind, ReferenceStrength
 
 
@@ -124,8 +125,6 @@ def test_a_run_with_nothing_named_has_no_labels():
 
 
 def test_a_clip_kind_refuses_a_clip_outside_its_lengths_by_name():
-    from studio.l1_entities.errors import InvalidJob
-
     reference = ReferenceKind("video", 0, 1, max_seconds=14.375, min_seconds=22 / 24)
     source = ReferenceKind("source", 1, 1, max_seconds=6.0)
 

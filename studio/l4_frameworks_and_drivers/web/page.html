@@ -2485,6 +2485,12 @@
       }
       const response = await readVideoResult(outcome.result_url);
       const contentType = response.headers.get('content-type') || '';
+      // The run reports what it delivered, which a source run takes from its clip: an Extend
+      // is longer than the frames it added, and its rate may vary.
+      if (outcome.duration) {
+        Object.assign(settings, {numFrames: outcome.num_frames, frameRate: outcome.frame_rate,
+          duration: outcome.duration, width: outcome.width, height: outcome.height});
+      }
       if (contentType.indexOf('video/mp4') !== -1) {
         const video = await response.blob();
         const actualSeed = response.headers.get('X-Studio-Seed');

@@ -167,3 +167,14 @@ class VideoResult:
     loras: tuple[LoraUse, ...] = ()
     """The LoRAs the clip ran with, each at the strength used. The host fills this from the
     job, so a gateway never has to."""
+    duration: float | None = None
+    """The clip's length in seconds as decoded, when the gateway measured it. A clip whose rate
+    varies has no whole `frame_rate` that gives its length, so a reader takes `seconds` and
+    never divides `num_frames` by `frame_rate` itself."""
+
+    @property
+    def seconds(self) -> float:
+        """The clip's length: the measured one, or the frames at the clip's own rate."""
+        if self.duration is not None:
+            return self.duration
+        return self.num_frames / self.frame_rate if self.frame_rate else 0.0

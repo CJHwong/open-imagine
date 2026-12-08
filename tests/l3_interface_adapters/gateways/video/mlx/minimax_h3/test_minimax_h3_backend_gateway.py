@@ -1006,3 +1006,14 @@ def test_an_unreadable_result_of_a_source_run_is_refused(ready):
 
     with pytest.raises(InvalidJob, match="did not return a readable MP4"):
         MinimaxH3BackendGateway(ready).run(source_job())
+
+
+def test_a_source_run_whose_rate_varies_reports_its_measured_length(ready):
+    # 90 frames of a 29.97 fps source and 48 new ones at 24 fps: 138 frames in 5.003 s.
+    _, ready.run_process = returning(clip_bytes(frames=138, fps=138 / 5.003))
+
+    result = MinimaxH3BackendGateway(ready).run(source_job(0, frames=90, fps=29.97))
+
+    assert (result.num_frames, result.frame_rate) == (138, 28)
+    assert result.seconds == pytest.approx(5.003)
+    assert result.num_frames / result.frame_rate == pytest.approx(4.93, abs=0.01)

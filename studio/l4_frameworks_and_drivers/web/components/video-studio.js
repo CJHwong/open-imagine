@@ -70,10 +70,19 @@ function videoMetadata(settings, result = {}) {
     height: Number(result.height ?? settings.height ?? 0),
     numFrames: Number(result.num_frames ?? settings.numFrames ?? 0),
     frameRate: Number(result.frame_rate ?? settings.frameRate ?? 0),
+    // The length the studio measured. A clip whose rate varies has no whole rate that gives it.
+    duration: Number(result.duration ?? settings.duration ?? 0) || null,
     seed: Number.isInteger(seed) ? seed : null,
     elapsedSeconds: Number(settings.elapsedSeconds) || 0,
     references: references,
   };
+}
+
+// A clip's length: the one the studio measured, or, for a clip saved before it reported one,
+// its frames at its rate.
+function clipSeconds(metadata) {
+  if (metadata.duration) return metadata.duration;
+  return metadata.numFrames && metadata.frameRate ? metadata.numFrames / metadata.frameRate : 0;
 }
 
 async function createVideoThumbnail(sourceUrl) {
@@ -1884,7 +1893,7 @@ class VideoStudio extends LitElement {
       objectUrl: true,
       mp4Blob: blob,
       thumbnailBlob: null,
-      duration: metadata.numFrames / metadata.frameRate,
+      duration: clipSeconds(metadata),
       metadata: metadata,
       createdAt,
       nativeMetadata: settings.nativeMetadata === true,
@@ -1923,8 +1932,8 @@ class VideoStudio extends LitElement {
       }
       return existing;
     }
-    const duration = result.num_frames / result.frame_rate;
     const metadata = videoMetadata(settings, result);
+    const duration = clipSeconds(metadata);
     this.addClip({
       id,
       kind: 'generated',
@@ -1965,7 +1974,7 @@ class VideoStudio extends LitElement {
       openResultSheet({kind: 'video', model: metadata.modelName, mode: metadata.mode,
         request: {...metadata, prompt: metadata.prompt || clip?.name,
           width: metadata.width || preview?.videoWidth, height: metadata.height || preview?.videoHeight,
-          duration: metadata.numFrames && metadata.frameRate ? metadata.numFrames / metadata.frameRate : clip?.duration},
+          duration: clipSeconds(metadata) || clip?.duration},
         elapsed: metadata.elapsedSeconds, trigger: control});
     }
     if (action === 'open-output-prompt') this.openOutputPromptSheet();
@@ -2725,8 +2734,7 @@ class VideoStudio extends LitElement {
     const isSource = !pending && clip.kind === 'source';
     const generated = pending || (!isSource && clip?.kind === 'generated');
     const references = metadata?.references || [];
-    const duration = metadata?.numFrames && metadata?.frameRate
-      ? metadata.numFrames / metadata.frameRate : Number(clip?.duration) || 0;
+    const duration = clipSeconds(metadata || {}) || Number(clip?.duration) || 0;
     const seed = Number.isInteger(metadata?.seed) ? metadata.seed : null;
     const timeLabel = pending ? ''
       : clip.stub ? t('video.output.requestTime', {time: formatTime(metadata.elapsedSeconds)})

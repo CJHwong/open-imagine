@@ -915,7 +915,14 @@ def operation_schemas() -> dict[str, Any]:
             "width": {"type": ["integer", "null"]},
             "height": {"type": ["integer", "null"]},
             "num_frames": {"type": ["integer", "null"]},
-            "frame_rate": {"type": ["integer", "null"]},
+            "frame_rate": {
+                "type": ["integer", "null"],
+                "description": "The clip's rate, rounded to a whole number. A source run's rate may vary, so read duration for its length.",
+            },
+            "duration": {
+                "type": ["number", "null"],
+                "description": "A finished video's length in seconds, as the studio measured it. Read it rather than dividing num_frames by frame_rate.",
+            },
             "settings": {"type": "object", "description": "Request settings without image, clip, or audio bytes"},
             "progress": {
                 "allOf": [{"$ref": "#/components/schemas/Progress"}],

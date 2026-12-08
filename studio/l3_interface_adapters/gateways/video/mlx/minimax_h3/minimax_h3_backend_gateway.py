@@ -234,13 +234,20 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         if job.source is None:
             return VideoResult(bytes(output), job.width, job.height, job.num_frames, job.frame_rate, seed)
         # A source run's size, length and rate come from its clip, so the result reports what it
-        # delivers. A video-to-audio run keeps the source's picture and its rate.
+        # delivers. A video-to-audio run keeps the source's picture and its rate. A rate that
+        # varies rounds to no whole number that gives the length, so the length goes as measured.
         try:
             delivered = probe_media(bytes(output))
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
             raise InvalidJob("H3 did not return a readable MP4 clip.") from None
         return VideoResult(
-            bytes(output), delivered["width"], delivered["height"], delivered["frames"], round(delivered["fps"]), seed
+            bytes(output),
+            delivered["width"],
+            delivered["height"],
+            delivered["frames"],
+            round(delivered["fps"]),
+            seed,
+            duration=delivered["duration"],
         )
 
     def _geometry(self, job):

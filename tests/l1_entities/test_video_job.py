@@ -93,3 +93,9 @@ def test_a_track_starts_at_its_offset():
     for value in (-1.0, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="start"):
             job(audio_start_seconds=value)
+
+
+def test_a_result_reads_its_measured_length_before_its_frames_at_its_rate():
+    assert VideoResult(None, 512, 288, 121, 24, 7).seconds == pytest.approx(121 / 24)
+    assert VideoResult(None, 512, 288, 138, 28, 7, duration=5.003).seconds == 5.003
+    assert VideoResult(None, 512, 288, 0, 0, 7).seconds == 0.0
