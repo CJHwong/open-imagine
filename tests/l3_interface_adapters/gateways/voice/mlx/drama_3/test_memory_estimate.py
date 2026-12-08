@@ -20,7 +20,7 @@ from tests.support.memory_estimates import json_list_reference as json_list_refe
 def test_drama_uses_the_measured_mac_peak_and_prompt_length(monkeypatch):
     monkeypatch.setattr(memory_catalog.sys, "platform", "darwin")
 
-    assert estimate("voice", "drama_3", text="") == pytest.approx(47.0)
+    assert estimate("voice", "drama_3", text="") == pytest.approx(43.8)
     assert estimate("voice", "drama_3", prompt="word") > estimate("voice", "drama_3", text="")
 
 
@@ -47,3 +47,22 @@ def test_a_clone_past_the_measured_reference_has_no_estimate():
     assert drama_peak({"mode": "clone", "text": "Hello there.", "reference": reference(16)}) is None
     assert drama_peak({"mode": "clone", "text": "Hello there."}) is None
     assert drama_peak({"mode": "generate", "text": "Hello.", "reference": reference(5)}) is None
+
+
+# The largest of each Mac row set: the free-memory drop of 2026-11-12, and the footprint
+# ledger of 2026-12-08, which counts compressed pages at full size. The figure sits 1.5 GiB
+# above them, so admission needs 51.8 GiB free for a short script.
+@pytest.mark.parametrize(
+    ("payload", "measured"),
+    (
+        ({"mode": "generate", "text": "x" * 50}, 41.60),
+        ({"mode": "generate", "text": "x" * 2000}, 41.52),
+        ({"mode": "clone", "text": "x" * 50, "reference": reference(15)}, 42.24),
+        ({"mode": "clone", "text": "x" * 50, "reference": reference(15)}, 42.11),
+        ({"mode": "clone", "text": "x" * 50, "reference": reference(5)}, 41.42),
+    ),
+)
+def test_drama_covers_every_mac_row_by_the_margin(payload, measured):
+    figure = drama_peak(payload)
+
+    assert figure is not None and measured + 1.5 <= figure < measured + 3.0

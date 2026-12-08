@@ -550,6 +550,24 @@ Drama uses an 8-bit pack. The seed 11 request unexpectedly reached `max_tokens`.
 
 Drama clone takes the generate peak for references up to 15 seconds, the longest measured.
 
+Remeasured on 2026-12-08, main 71b3bbab, a fresh studio per case, the check off, two runs each.
+Every run had 27 to 37 GiB of its own memory compressed or swapped, so the drop reads low. The
+footprint ledger counts those pages at full size. Swap rose in four runs, while OrbStack grew
+from 19G to 32G.
+
+| Request | Drop (GiB) | Ledger peak (GiB) | Time (s) |
+| --- | --- | --- | --- |
+| generate, 50 characters | 40.85, 40.66 | 40.69, 41.28 | 14.3, 14.6 |
+| generate, 700 characters | 40.68, 40.59 | 41.35, 41.28 | 45.3, 45.4 |
+| generate, 2,000 characters | 40.28, 35.66 | 41.52, 41.37 | 107.0, 132.7 |
+| clone, 5 s reference | 41.17, 40.50 | 41.17, 41.42 | 14.0, 15.7 |
+| clone, 15 s reference | 37.24, 38.12 | 42.02, 42.11 | 24.9, 29.6 |
+
+Every row with a method, these and the 2026-11-12 drops, reads 42.24 GiB or lower. The figure
+is 42.24 plus 1.5, 43.8 GiB (was 47.0), so admission needs 51.8 GiB free. The old 47.0 rested
+on a coarse 44.8 GiB drop that has no rows. With 48 to 51 GiB free, a normal load on the office
+Mac, a Drama-3 run is still refused with the check on.
+
 #### AuK Flash (`auk_flash`)
 
 Measured on 2026-12-03 at `21db45c8`, 8-bit pack, through the studio API on port 8765, one job at
