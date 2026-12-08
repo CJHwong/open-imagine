@@ -857,3 +857,14 @@ def test_a_prepare_never_waits_for_a_media_admission_check():
     operation = operations.begin({"kind": "prepare"}, queued=True)
 
     assert "pending_admission" not in operation
+
+
+def test_a_finished_video_reports_its_measured_length():
+    operations = Operations()
+    varying = operations.begin({"kind": "video"})
+    operations.finish(varying["id"], VideoResult(b"x", 512, 288, 138, 28, 7, duration=5.003))
+    steady = operations.begin({"kind": "video"})
+    operations.finish(steady["id"], VideoResult(b"x", 512, 288, 121, 24, 7))
+
+    assert operations.get(varying["id"])["duration"] == 5.003
+    assert operations.get(steady["id"])["duration"] == round(121 / 24, 4)

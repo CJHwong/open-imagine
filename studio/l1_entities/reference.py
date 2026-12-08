@@ -8,6 +8,8 @@ model's flags.
 
 from dataclasses import dataclass
 
+from studio.l1_entities.errors import InvalidJob
+
 IMAGE = "image"
 KEYFRAME = "keyframe"
 PICTURE = "picture"
@@ -20,6 +22,14 @@ SOURCE = "source"
 """The clip a run keeps and works from: the clip it extends, or the clip it scores."""
 
 KINDS = (IMAGE, KEYFRAME, PICTURE, CLIP, AUDIO, VIDEO, SOURCE)
+LENGTH_NAMES = {SOURCE: "source clip", VIDEO: "reference clip", AUDIO: "track"}
+
+
+def _seconds(value: float) -> str:
+    """A limit as a person reads it: 145/24 s is "6.04", not "6.04167". The comparison keeps
+    the exact value, so the rounding changes only the words."""
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
 
 DRIVE = "drive"
 """An audio track the clip follows. The run keeps the track and returns it."""
@@ -56,7 +66,7 @@ class ReferenceKind:
 
     `role` says what an audio kind does: `drive` or `reference`. A mode that takes both
     publishes one audio kind per role. `max_seconds` is the longest clip or track the kind
-    takes, or None when the kind has no length.
+    takes, and `min_seconds` the shortest, or None when the kind has no such limit.
     """
 
     kind: str
@@ -69,6 +79,9 @@ class ReferenceKind:
     requires_any: tuple[str, ...] = ()
     role: str = ""
     max_seconds: float | None = None
+    min_seconds: float | None = None
+    """The shortest clip the kind takes. A reference clip shorter than its encoder's first
+    window reaches the model cut to a length no run has shown it can use, so it is refused."""
     start_offset: bool = False
     """Whether a drive track of this kind can start part way in, at the request's
     `start_seconds`. A runtime that has not wired the offset leaves it off, and a request
@@ -91,6 +104,22 @@ class ReferenceKind:
         self._check_role()
         if self.max_seconds is not None and self.max_seconds <= 0:
             raise ValueError(f"reference kind {self.kind!r} takes a length above 0, not {self.max_seconds:g}")
+        if self.min_seconds is not None and not 0 < self.min_seconds <= (self.max_seconds or float("inf")):
+            raise ValueError(f"reference kind {self.kind!r} takes a shortest length above 0 and within its longest")
+
+    def check_length(self, frames: int, rate: float) -> None:
+        """Refuse a clip or track outside this kind's lengths, by the kind's name, in the same
+        words on every runtime. The length is the one the model takes: `frames` is the count
+        after the clip is resampled to the model's `rate` (samples at the sample rate, for a
+        track). A container's duration is not that length. A container can read 0.92 s and hold
+        21 frames at 24 fps, which the model takes as 0.875 s. A runtime never passes a length
+        the client reported."""
+        seconds = frames / rate
+        what = LENGTH_NAMES.get(self.kind, f"{self.kind} clip")
+        if self.max_seconds is not None and seconds > self.max_seconds:
+            raise InvalidJob(f"This mode takes a {what} of at most {_seconds(self.max_seconds)} s. Trim the clip.")
+        if self.min_seconds is not None and seconds < self.min_seconds:
+            raise InvalidJob(f"This mode takes a {what} of at least {_seconds(self.min_seconds)} s. Use a longer clip.")
 
     def _check_role(self) -> None:
         if self.start_offset and self.role != DRIVE:

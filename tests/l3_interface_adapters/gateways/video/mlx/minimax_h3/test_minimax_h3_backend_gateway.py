@@ -957,8 +957,8 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
     [
         (lambda: source_job(width=1920, height=1080), "at most"),
         (lambda: source_job(frames=0), "could not read"),
-        (lambda: source_job(frames=145), "at most 6 s"),
-        (lambda: source_job(0, frames=126), "at most 5.2 s"),
+        (lambda: source_job(frames=145), "takes a source clip of at most 6 s"),
+        (lambda: source_job(0, frames=126), "takes a source clip of at most 5.2 s"),
         (lambda: replace(source_job(), fast_mode=True), "no Fast mode"),
         (lambda: replace(source_job(), pictures=(VideoPicture("private.png", b"png"),)), "no pictures"),
         (lambda: replace(source_job(), audio=VideoAudio(b"wav", "private.wav")), "no pictures"),
@@ -1006,3 +1006,28 @@ def test_an_unreadable_result_of_a_source_run_is_refused(ready):
 
     with pytest.raises(InvalidJob, match="did not return a readable MP4"):
         MinimaxH3BackendGateway(ready).run(source_job())
+
+
+def test_a_source_run_whose_rate_varies_reports_its_measured_length(ready):
+    # 90 frames of a 29.97 fps source and 48 new ones at 24 fps: 138 frames in 5.003 s.
+    _, ready.run_process = returning(clip_bytes(frames=138, fps=138 / 5.003))
+
+    result = MinimaxH3BackendGateway(ready).run(source_job(0, frames=90, fps=29.97))
+
+    assert (result.num_frames, result.frame_rate) == (138, 28)
+    assert result.seconds == pytest.approx(5.003)
+    assert result.num_frames / result.frame_rate == pytest.approx(4.93, abs=0.01)
+
+
+def test_a_source_length_is_its_frames_at_the_model_rate_not_its_container(ready, monkeypatch):
+    from studio.l1_entities.reference import SOURCE, ReferenceKind
+
+    shortest = ReferenceKind(SOURCE, 1, 1, max_seconds=5.2, min_seconds=22 / 24)
+    monkeypatch.setattr(h3_gateway, "VIDEO_TO_AUDIO", replace(h3_gateway.VIDEO_TO_AUDIO, references=(shortest,)))
+    _, ready.run_process = returning(clip_bytes(frames=22))
+    # 21 frames whose container reads 0.95 s, past 22/24 s: the model takes 0.875 s.
+    with pytest.raises(InvalidJob, match=r"source clip of at least 0\.92 s"):
+        MinimaxH3BackendGateway(ready).run(source_job(0, frames=21, container=0.95))
+    # 27 frames at 30 fps last 0.9 s, under the shortest length, and resample to 22 frames at
+    # 24 fps, which is the shortest length. The engine takes the 22.
+    MinimaxH3BackendGateway(ready).run(source_job(0, frames=27, fps=30))

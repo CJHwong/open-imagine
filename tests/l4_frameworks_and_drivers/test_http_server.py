@@ -462,6 +462,7 @@ def test_video_stub_route_returns_metadata_only(served):
         "height": 768,
         "num_frames": 145,
         "frame_rate": 24,
+        "duration": round(145 / 24, 4),
         "seed": None,
         "loras": [],
     }

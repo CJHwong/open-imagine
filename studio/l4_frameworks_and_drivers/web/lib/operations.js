@@ -235,7 +235,8 @@ async function importVideo(operation, answer, identity = operation.id) {
     frameRate: operation.frame_rate ?? operation.settings?.frame_rate,
     elapsedSeconds: elapsed(operation),
   });
-  settings.duration = settings.numFrames / settings.frameRate;
+  // The studio reports the length it measured; an older studio reports only frames and a rate.
+  settings.duration = operation.duration ?? settings.numFrames / settings.frameRate;
   const seed = answer.headers.get('X-Studio-Seed');
   if (seed !== null) settings.seed = Number(seed);
   if (contentType.includes('video/mp4')) await page.video().addGeneratedClip(await answer.blob(), settings);

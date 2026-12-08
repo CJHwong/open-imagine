@@ -220,6 +220,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": ["number", "null"],
                     "description": "The longest clip or track this kind takes, or null when it has no length.",
                 },
+                "min_seconds": {
+                    "type": ["number", "null"],
+                    "description": "The shortest clip this kind takes, or null when it has no shortest length. A shorter clip is refused by name.",
+                },
                 "start_offset": {
                     "type": "boolean",
                     "description": "True when a drive track can start part way in: send `start_seconds` on the `audio` object. The clip's sound starts there too.",
@@ -322,6 +326,14 @@ def discovery_schemas() -> dict[str, Any]:
                 "page_form": {
                     "type": "boolean",
                     "description": "True when the page's form draws this mode. False for a mode that only the API runs.",
+                },
+                "can_skip_audio": {
+                    "type": "boolean",
+                    "description": "True when a run in this mode can send include_audio: false. A mode that reads a clip keeps its sound.",
+                },
+                "derived_can_skip_audio": {
+                    "type": "boolean",
+                    "description": "True when can_skip_audio was filled from the model's own can_skip_audio rather than declared by the mode.",
                 },
                 "adds_frames": {
                     "type": "boolean",

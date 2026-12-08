@@ -419,7 +419,7 @@ def openapi_document() -> dict[str, Any]:
                         "include_audio": {
                             "type": "boolean",
                             "default": True,
-                            "description": "Write the audio the model generated with the video. False writes a silent MP4 and skips the audio decode and mux, which is faster; the model still generates the audio latents. Generate only, and only when the backend declares can_skip_audio. A run that follows an audio track keeps that track and refuses false.",
+                            "description": "Write the audio the model generated with the video. False writes a silent MP4 and skips the audio decode and mux, which is faster; the model still generates the audio latents. Only in a mode whose can_skip_audio is true. A run that takes audio, a track or an audio reference, keeps its sound and refuses false.",
                         },
                         "enhance": {
                             "type": "boolean",
@@ -915,7 +915,14 @@ def operation_schemas() -> dict[str, Any]:
             "width": {"type": ["integer", "null"]},
             "height": {"type": ["integer", "null"]},
             "num_frames": {"type": ["integer", "null"]},
-            "frame_rate": {"type": ["integer", "null"]},
+            "frame_rate": {
+                "type": ["integer", "null"],
+                "description": "The clip's rate, rounded to a whole number. A source run's rate may vary, so read duration for its length.",
+            },
+            "duration": {
+                "type": ["number", "null"],
+                "description": "A finished video's length in seconds, as the studio measured it. Read it rather than dividing num_frames by frame_rate.",
+            },
             "settings": {"type": "object", "description": "Request settings without image, clip, or audio bytes"},
             "progress": {
                 "allOf": [{"$ref": "#/components/schemas/Progress"}],

@@ -15,6 +15,7 @@ the H3 record the server publishes and runs the checks that record calls for:
 """
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -188,6 +189,117 @@ def check_source_limits(browser, base, folder, failures):
         page.context.close()
 
 
+def check_result_length(browser, base, clip, failures):
+    """A finished clip's length is the one the studio reports, never its frames over a rounded
+    rate. A source run whose rate varies (138 frames at 27.6 fps, reported as 28) is 5.003 s,
+    where the division reads 4.93 s. The run is the stub's; the answer carries those facts."""
+    page, _sent = open_form(browser, base)
+    clip_bytes = clip.read_bytes()
+
+    def finished(route):
+        answer = route.fetch()
+        document = answer.json()
+        if document.get("status") == "succeeded":
+            document.update(num_frames=138, frame_rate=28, duration=5.003)
+        route.fulfill(response=answer, json=document)
+
+    def shared(route):
+        answer = route.fetch()
+        document = answer.json()
+        for operation in document.get("operations") or []:
+            if operation.get("kind") == "video" and operation.get("status") == "succeeded":
+                operation.update(num_frames=138, frame_rate=28, duration=5.003)
+        route.fulfill(response=answer, json=document)
+
+    page.route(re.compile(r".*/api/v1/operations/[0-9a-f]+(\?.*)?$"), finished)
+    page.route(re.compile(r".*/api/v1/state(\?.*)?$"), shared)
+    page.route(
+        "**/api/v1/operations/*/result",
+        lambda route: route.fulfill(status=200, content_type="video/mp4", body=clip_bytes),
+    )
+    page.fill("#video-prompt", "A red ball rolls.")
+    page.wait_for_timeout(800)
+    page.locator("#video-generate").click()
+    page.wait_for_selector("[data-action=toggle-output-menu]", timeout=90000)
+    page.wait_for_timeout(1500)
+    # The player reads the file's own length once it loads it; what the page keeps and shows
+    # about the run, its saved metadata and its details, comes from the report.
+    length = page.evaluate("() => document.getElementById('video-studio').clips[0]?.metadata?.duration")
+    record(failures, length == 5.003, "result-length-is-reported-not-divided", length)
+    page.context.close()
+
+
+def check_sound_switch(browser, base, clip, failures):
+    """The sound switch shows where the mode's record lets a run leave the sound out. A choice
+    made there stays on the switch through a mode that keeps its sound, and that mode's run
+    sends its sound on. Run it last: it selects another model."""
+    capable = [
+        one["id"] for one in json.load(urllib.request.urlopen(base + "/api/v1/state"))["studio"]["video"]["backends"]
+    ]
+    for backend in capable:
+        post(base, "/api/v1/videos/backend", {"backend": backend})
+        modes = h3_generate(base)["modes"]
+        silent = next((mode for mode in modes if mode["can_skip_audio"]), None)
+        keeps = next((mode for mode in modes if not mode["can_skip_audio"] and mode["page_form"]), None)
+        if silent is None or keeps is None:
+            continue
+        page, sent = open_form(browser, base)
+        page.locator("#video-advanced > summary").click()
+        switch = page.locator("#video-audio-field")
+        shown = {}
+        for mode in modes:
+            if not mode["page_form"]:
+                continue
+            page.locator(f'label[for="video-mode-{mode["id"]}"]').click()
+            page.wait_for_timeout(400)
+            shown[mode["id"]] = switch.is_visible()
+        record(
+            failures,
+            shown == {mode["id"]: mode["can_skip_audio"] for mode in modes if mode["page_form"]},
+            f"{backend}-sound-switch-from-record",
+            shown,
+        )
+        page.locator(f'label[for="video-mode-{silent["id"]}"]').click()
+        page.wait_for_timeout(300)
+        page.locator("#video-audio-track").click()
+        page.locator(f'label[for="video-mode-{keeps["id"]}"]').click()
+        page.wait_for_timeout(300)
+        page.locator(f'label[for="video-mode-{silent["id"]}"]').click()
+        page.wait_for_timeout(300)
+        kept = page.locator("#video-audio-track").get_attribute("aria-pressed")
+        record(failures, kept == "false", f"{backend}-sound-choice-survives-a-mode", kept)
+        page.locator(f'label[for="video-mode-{keeps["id"]}"]').click()
+        add(page, clip)
+        page.fill("#video-prompt", "A quiet street.")
+        page.wait_for_timeout(1500)
+        # An effect that waits for a style image sends no plan, so take the first that runs.
+        # The menu fills as it opens.
+        toggle = page.locator("#video-adapters-toggle")
+        effects = page.locator("#video-adapters [role=menuitem]")
+        index = 0
+        while toggle.is_visible() and last(sent, "/videos/plan").get("mode") != keeps["id"]:
+            toggle.click()
+            page.wait_for_timeout(300)
+            if index >= effects.count():
+                toggle.click()
+                break
+            effects.nth(index).click()
+            page.wait_for_timeout(1500)
+            index += 1
+        plan = last(sent, "/videos/plan")
+        record(
+            failures,
+            plan.get("mode") == keeps["id"] and plan.get("include_audio") is True,
+            f"{backend}-kept-sound-is-sent",
+            {"mode": plan.get("mode"), "include_audio": plan.get("include_audio")},
+        )
+        page.context.close()
+        return
+    record(
+        failures, False, "sound-switch-model", "no model has a mode that can leave its sound out and one that keeps it"
+    )
+
+
 def check_mac(browser, base, fixtures, failures):
     clip, long_clip, _track, stills = fixtures
     page, sent = open_form(browser, base)
@@ -231,7 +343,8 @@ def check_mac(browser, base, fixtures, failures):
     add(page, stills[2])
     page.fill("#video-prompt", "The camera keeps moving forward.")
     page.wait_for_timeout(900)
-    record(failures, button.inner_text().strip().startswith("Extend clip"), "extend-run-label", button.inner_text())
+    run_label = next(mode["run_label"] for mode in h3_generate(base)["modes"] if mode["id"] == "extend")
+    record(failures, button.inner_text().strip().startswith(run_label), "extend-run-label", button.inner_text())
     plan = last(sent, "/videos/plan")
     record(
         failures,
@@ -452,6 +565,8 @@ def main():
         if len(roles) > 1:
             check_cuda(browser, base, fixtures, failures)
             ran.append("cuda")
+        check_result_length(browser, base, fixtures[0], failures)
+        check_sound_switch(browser, base, fixtures[0], failures)
         browser.close()
     record(failures, bool(ran), "h3-record", f"no H3 source mode and no track role on {BACKEND}")
     print(json.dumps({"ran": ran, "failures": len(failures)}))

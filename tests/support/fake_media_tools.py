@@ -16,7 +16,8 @@ A source clip is the same header, naming its `frames`, `fps`, `width`, `height` 
 sound, `channels` and `rate`. A command with `-vf` decodes its picture onto the canvas that the
 filter crops to, at the filter's frame rate, as zeros. A command that copies the picture stream
 takes the clip on stdin and a WAV on the descriptor that `pipe:N` names. ffprobe with
-`-show_format` reports a clip's frame rate and its duration, and leaves out a sound it lacks.
+`-show_format` reports a clip's frame rate and its duration, or the header's `container` seconds
+when it names them, and leaves out a sound it lacks.
 """
 
 import io
@@ -116,7 +117,7 @@ def ffprobe(arguments: list[str]) -> None:
     found = {"streams": streams}
     if "-show_format" in arguments:
         picture["avg_frame_rate"] = f"{facts.get('fps', 24)}/1"
-        found["format"] = {"duration": str(facts["frames"] / facts.get("fps", 24))}
+        found["format"] = {"duration": str(facts.get("container", facts["frames"] / facts.get("fps", 24)))}
     print(json.dumps(found))
 
 
