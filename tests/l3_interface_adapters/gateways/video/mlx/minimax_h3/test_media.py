@@ -185,3 +185,34 @@ def test_memory_decode_refuses_a_decoder_failure(monkeypatch):
 
     with pytest.raises(RuntimeError, match="could not read the audio"):
         media.decode_audio(b"\0" * 3000)
+
+
+def test_memory_mux_encodes_without_b_frames_so_the_picture_starts_with_the_sound(monkeypatch, media_tools):
+    commands = []
+    popen = media.subprocess.Popen
+
+    def record(command, *args, **kwargs):
+        commands.append(command)
+        return popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(media.subprocess, "Popen", record)
+
+    media.encode_mp4(np.zeros((17, 64, 96, 3), dtype=np.uint8), 24, np.zeros((2, 22667), dtype=np.float32), 32000)
+
+    command = commands[0]
+    assert command[command.index("-bf") + 1] == "0"
+    # With the flag the picture's duration reads true, so a decode of the clip gains no frame.
+    assert command[command.index("-use_editlist") + 1] == "1"
+
+
+def test_memory_mux_gives_the_aac_priming_the_place_of_the_first_samples(monkeypatch, media_tools):
+    written = []
+    monkeypatch.setattr(media.wave.Wave_write, "writeframes", lambda _writer, data: written.append(bytes(data)))
+    audio = np.zeros((2, 4000), dtype=np.float32)
+    audio[:, 1024] = 0.5
+
+    media.encode_mp4(np.zeros((3, 64, 96, 3), dtype=np.uint8), 24, audio, 32000)
+
+    samples = np.frombuffer(written[0], dtype="<i2").reshape(-1, 2)
+    assert len(samples) == 4000 - 1024
+    assert samples[0, 0] == int(0.5 * 32767) and not samples[1:].any()
