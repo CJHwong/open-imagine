@@ -824,7 +824,8 @@ def picture_positions(
     audio_start = text + condition_rows
     video_start = audio_start + num_audio_latents * audio_channels
     length = video_start + num_latent_frames * frame_rows
-    origin = float(text + pictures)
+    media_origin = float(text + pictures)
+    target_origin = media_origin
 
     positions = np.zeros((length, 3), dtype=np.float64)
     positions[:text, 0] = np.arange(text, dtype=np.float64)
@@ -834,18 +835,18 @@ def picture_positions(
         rows = slice(cursor, cursor + count)
         cursor = rows.stop
         if grid is None:
-            positions[rows, 0] = origin + anchor_time(anchor, num_latent_frames)
+            positions[rows, 0] = target_origin + anchor_time(anchor, num_latent_frames)
             positions[rows, 1:] = frame_grid
             continue
         positions[rows, 0] = float(text + slot)
         positions[rows, 1:] = spatial_grid(grid[0], grid[1], patch_height, patch_width)[0]
         slot += 1
     audio_rows = slice(audio_start, video_start)
-    positions[audio_rows, 0] = np.tile(origin + np.arange(num_audio_latents, dtype=np.float64), audio_channels)
+    positions[audio_rows, 0] = np.tile(target_origin + np.arange(num_audio_latents, dtype=np.float64), audio_channels)
     positions[audio_rows, 2] = np.repeat(
         [width_grid[0], width_grid[-1]], [num_audio_latents, num_audio_latents * (audio_channels - 1)]
     )
-    positions[video_start:, 0] = np.repeat(latent_times(num_latent_frames, origin), frame_rows)
+    positions[video_start:, 0] = np.repeat(latent_times(num_latent_frames, target_origin), frame_rows)
     positions[video_start:, 1:] = np.tile(frame_grid, (num_latent_frames, 1))
 
     video_indices = np.concatenate([np.arange(text, audio_start), np.arange(video_start, length)])
