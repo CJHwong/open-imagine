@@ -17,6 +17,9 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   on its own clock, so the picture is not timed to it and the clip carries the generated sound.
   The pipeline refuses a track with no picture. A track sent with keyframes and no pictures
   still runs, the older form of this run: each keyframe becomes a picture.
+- A drive track, sent with `"role": "drive"`, on text, keyframes or pictures. The clip follows
+  the track and carries it as its sound, from `start_seconds` in, padded with silence to the
+  clip's length. A track sent without a role is still the reference track above.
 - No clip as a reference. `ref2va` takes three, and the studio does not offer them: on
   2026-11-24 one clip took 22 times a text run at 512 × 288 and copied its own scene over the
   picture beside it, and three clips ran the Spark out of memory even at 288p.
@@ -106,6 +109,18 @@ those handlers no longer compute the amax as above. On 2026-12-06, base H3 at
 | Base, 512 × 288 × 73, cold | 235.9 | 232.43 |
 | Base, 512 × 288 × 73, warm | 102.21, 101.35 | 96.27, 94.7 |
 
+The drive track takes the target audio rows. The child encodes it with the audio VAE, writes it
+where the sampler would draw noise for the clip's sound, and counts those rows as conditioning,
+so every step holds them at the clean end, t = 1. It restores the count before the rows are
+unpacked. diffusers has no such input; the child inserts one step before each workflow's
+timestep plan and one before its unpack, in all three workflows. A drive adds no rows and no
+guidance. On the DGX Spark on 2026-12-08, through the studio at 512 × 288 and 73 frames, a warm
+first-frame clip with seed 42 took 101.8 s with a drive against 100.8 s without one on base, and
+15.9 s against 15.6 s on Flash. Through the child, free memory fell to 48.95 GiB on a driven base
+clip against 48.43 on a text one. On the CPU, with diffusers' real blocks, the drive rows left the loop bit-identical to the
+encoded track. Without a drive, the clips before and after this step decoded to the same frames and
+sound, base and Flash.
+
 ## HyperFlow H3 Flash
 
 `minimax_h3_flash` runs [HyperFlow H3 Flash](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash),
@@ -166,3 +181,31 @@ more, against about 135 s for base H3, and the loaded model holds 43.1 GiB again
 The clips at 1280 × 704 and at 345 frames kept one coherent subject, as did text and two pictures at
 seeds 7, 8 and 9. The MLX notes warn that a short schedule fails first on long clips; these runs
 did not show it, but none ran past 345 frames, the cap of this backend.
+
+## HyperFlow 8-step LoRA: investigated and rejected
+
+Video Rebirth's [8-step LoRA](https://huggingface.co/VideoRebirthAI/hyperflow) for the full-size
+transformers, revision `5bde94d7`, 2.8 GB, rank 256, does not ship. It was measured on the DGX
+Spark on 2026-12-08 through the child, at 512 × 288 and 124 frames, text, seeds 42, 7 and 1234,
+a kite prompt and a speaking prompt, against base H3 and Flash.
+
+| Run | Steps | Mean clip | Held |
+|---|---:|---:|---:|
+| Base H3 | 50 | 165.3 s | 69.1 GiB |
+| Base H3, Fast mode | 20 | 72.1 s (kite only) | 69.2 GiB |
+| LoRA added into the weights before NVFP4 | 8 | 37.2 s | 69.5 GiB |
+| LoRA beside the NVFP4 weights, as its release loads it | 8 | 46.0 s | 70.1 GiB |
+| LoRA'd layers kept in bf16, `t2va` transformer only | 8 | 47.4 s (kite only) | 98.1 GiB |
+| Flash | 6 | 27.0 s | 46.1 GiB |
+
+- Against Flash, the LoRA drew a clearer kite at two of three seeds, at 1.7 times Flash's time and
+  half again its memory. On the speaking prompt Flash was as good.
+- The LoRA added into the weights, the only form near Flash's time, drew the kite as a round blob
+  at one seed. The form the release uses, and the bf16 one, drew a clean kite at all three.
+  Adding the LoRA before NVFP4 rounds the weight and its low-rank delta together to four bits.
+- The LoRA kept base H3's composition at one seed in three. Fast mode kept it at all three, at
+  44% of base H3's time.
+- One LoRA forward costs what a base forward costs, about 3.2 s here, against 2.65 s for Flash,
+  read from the step counts of the runs: Flash keeps 47 of 50 blocks and runs low-rank pairs in 17.
+  The LoRA targets nearly every linear, so keeping both transformers in bf16 would hold about
+  124 GiB, more than the Spark has.

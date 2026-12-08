@@ -15,6 +15,7 @@ above a text run of its size, and a track adds 1.0.
 
 from collections.abc import Mapping
 
+from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 
 
@@ -34,8 +35,20 @@ MINIMAX_H3_CUDA_LARGE_PEAK_GIB = 74.0
 MINIMAX_H3_CUDA_PICTURE_GIB = 3.5
 MINIMAX_H3_CUDA_AUDIO_GIB = 1.0
 MINIMAX_H3_CUDA_MAX_PICTURES = 9
+MINIMAX_H3_CUDA_MEASURED_PICTURES = 2
 MINIMAX_H3_CUDA_MAX_STILLS = 2
 MINIMAX_H3_CUDA_MAX_DIMENSION = 1280
+
+
+def reference_track(payload: Mapping[str, object]) -> bool:
+    """Whether the request carries a track the model reads as a reference. A drive track takes
+    the target audio rows and holds them, so it costs nothing a text clip does not."""
+    track = payload.get("audio")
+    if isinstance(track, Mapping) and track.get("role") == "drive":
+        return False
+    if payload.get("has_audio") is True:
+        return payload.get("audio_role") != "drive"
+    return bool(track)
 
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
@@ -55,8 +68,9 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
         return None
     if len(pictures) > MINIMAX_H3_CUDA_MAX_PICTURES or len(references) > MINIMAX_H3_CUDA_MAX_STILLS:
         return None
-    has_audio = bool(payload.get("audio")) or payload.get("has_audio") is True
-    # With a track the child runs the reference workflow, and a keyframe stands as a picture.
+    has_audio = reference_track(payload)
+    # With a reference track the child runs the reference workflow, and a keyframe stands as a
+    # picture. A drive track fills rows the clip has anyway, so it adds neither.
     effective = len(pictures) or (len(references) if has_audio else 0)
     stills = len(pictures) + len(references)
     rows = _h3_rows(width, height, frames, stills)
@@ -71,4 +85,9 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     peak += effective * MINIMAX_H3_CUDA_PICTURE_GIB
     if has_audio:
         peak += MINIMAX_H3_CUDA_AUDIO_GIB
-    return round(peak, 1)
+    figure = round(peak, 1)
+    # No run measured more rows than the large clip or more than two pictures, so a figure
+    # past either is a bound the line and the picture term infer.
+    if rows > MINIMAX_H3_CUDA_LARGE_ROWS or effective > MINIMAX_H3_CUDA_MEASURED_PICTURES:
+        return Bounded(figure)
+    return figure

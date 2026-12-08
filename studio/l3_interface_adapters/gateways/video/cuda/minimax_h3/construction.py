@@ -55,7 +55,12 @@ def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
 
 
 def base_memory_estimator(config):
-    return base_estimate_peak_gib
+    """The base figure holds for the measured model only, as the footprint beside it does."""
+    return base_estimate_peak_gib if _shared_model_is_measured(config) else _unmeasured
+
+
+def _unmeasured(payload) -> None:
+    return None
 
 
 def _shared_model_is_measured(config: ModelConfigurationGateway) -> bool:
@@ -104,7 +109,7 @@ FLASH_RESIDENT_GIB = 43.8
 
 
 def flash_memory_estimator(config):
-    return estimate_peak_gib
+    return estimate_peak_gib if _shared_model_is_measured(config) else _unmeasured
 
 
 def flash_footprint_for_config(config: ModelConfigurationGateway) -> float | None:

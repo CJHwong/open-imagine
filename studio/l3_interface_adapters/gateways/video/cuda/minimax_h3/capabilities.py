@@ -9,6 +9,15 @@ through the `ref2va` workflow, which takes no keyframe and refuses a track alone
 
 from dataclasses import replace
 
+from studio.l1_entities.reference import (
+    AUDIO,
+    DRIVE,
+    KEYFRAME,
+    PICTURE,
+    REFERENCE,
+    ReferenceKind,
+    ReferenceStrength,
+)
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
 
 # 50 sigma points, which is 49 transformer calls: the default of diffusers and of SGLang alike.
@@ -73,14 +82,19 @@ ESTIMATE = VideoEstimate(
     excludes=("weight download", "queue wait", "the first load, about 135 s", "keyframe rows"),
 )
 
+# A reference track is what a track without a role has always been here, so it stays the first
+# audio kind. A drive track rides on text, keyframes or pictures, and adds no rows: it fills the
+# target audio rows at t = 1, where the noise would be. On the DGX Spark on 2026-12-08 through the
+# child, a driven first-frame clip at 512 x 288 and 73 frames took 100.7 s against 98.0 s for text.
 GENERATE = VideoMode(
     "generate",
     "Generate",
-    accepts_audio=True,
-    max_references=MAX_STILLS,
-    max_pictures=MAX_PICTURES,
-    keyframes_at_ends=True,
-    reference_audio=True,
+    references=(
+        ReferenceKind(KEYFRAME, 0, MAX_STILLS, positions=(0, -1), strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0)),
+        ReferenceKind(PICTURE, 0, MAX_PICTURES),
+        ReferenceKind(AUDIO, 0, 1, requires=(PICTURE,), role=REFERENCE),
+        ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
+    ),
     placeholder="Describe the scene, the motion and the sound.",
 )
 

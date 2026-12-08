@@ -5,6 +5,7 @@ import base64
 from collections.abc import Callable
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l1_entities.reference import DRIVE
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import VideoJob, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
@@ -40,12 +41,15 @@ def clip_payload(
 ) -> dict:
     """One job as the child's JSON.
 
-    Pictures run the reference workflow, with the track when there is one. The pipeline refuses
-    a track on its own, and takes no keyframe beside the pictures. The track steers the sound
-    the model generates; the clip is not timed to it. A track sent with keyframes and no
-    pictures is the older form of the same run: each keyframe stands for a picture, wherever it
-    was placed. Otherwise a still is a keyframe, which the pipeline takes only as the first or
-    the last frame.
+    A drive track becomes the clip's sound, from `audio_start_seconds` in, and the picture
+    follows it. It rides on any workflow, so it changes nothing else about the run.
+
+    Pictures run the reference workflow, with a reference track when there is one. The pipeline
+    refuses a reference track on its own, and takes no keyframe beside the pictures. A reference
+    track steers the sound the model generates; the clip is not timed to it. A reference track
+    sent with keyframes and no pictures is the older form of the same run: each keyframe stands
+    for a picture, wherever it was placed. Otherwise a still is a keyframe, which the pipeline
+    takes only as the first or the last frame.
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
@@ -62,15 +66,20 @@ def clip_payload(
         "forwards": forwards,
         "include_audio": job.include_audio,
     }
+    track = job.audio
+    if track is not None and job.audio_role == DRIVE:
+        payload["audio_drive"] = base64.b64encode(track.data).decode("ascii")
+        payload["audio_drive_offset"] = job.audio_start_seconds
+        track = None
     if job.pictures and job.references:
         raise InvalidJob(f"{name} on CUDA takes pictures or keyframes, not both.")
-    pictures = job.pictures or (job.references if job.audio is not None else ())
-    if job.audio is not None and not pictures:
+    pictures = job.pictures or (job.references if track is not None else ())
+    if track is not None and not pictures:
         raise InvalidJob(f"{name} on CUDA needs a picture with an audio track. Add a picture of who or what to show.")
     if pictures:
         payload["pictures"] = [_png(picture) for picture in pictures]
-        if job.audio is not None:
-            payload["audio"] = base64.b64encode(job.audio.data).decode("ascii")
+        if track is not None:
+            payload["audio"] = base64.b64encode(track.data).decode("ascii")
         return payload
     last = job.num_frames - 1
     frames = [reference.frame_index for reference in job.references]
