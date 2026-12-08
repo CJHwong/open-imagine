@@ -15,6 +15,7 @@ from studio.l1_entities.reference import (
     KEYFRAME,
     PICTURE,
     REFERENCE,
+    VIDEO,
     ReferenceKind,
     ReferenceStrength,
 )
@@ -39,10 +40,14 @@ DEFAULT_FRAMES = 124
 MAX_FRAMES = 345
 # Keyframes on any frame, three at most, the MLX backend's measured count.
 MAX_STILLS = 3
-# `ref2va` takes up to nine pictures. It also takes three clips, which the studio does not offer:
-# on 2026-11-24 one clip took 22 times a text run at 512 x 288 and copied the clip's own scene
-# over the picture beside it, and three clips ran the Spark out of memory even at 288p.
+# `ref2va` takes up to nine pictures and three clips. On 2026-11-24 one clip took 22 times a text
+# run at 512 x 288, and three clips ran the Spark out of memory even at 288p. diffusers put each
+# clip on its own 768-pixel short edge, whatever the clip being made: 1344 x 768, seven times the
+# rows of a 512 x 288 target of the same length. The child puts a clip on REFERENCE_EDGE instead,
+# which `[minimax_h3] reference_edge` overrides.
 MAX_PICTURES = 9
+MAX_CLIPS = 1
+REFERENCE_EDGE = 288
 
 # Measured on the DGX Spark on 2026-11-21 through the Studio API: text, seed 7, sound on, Fast
 # mode (19 forwards), warm, one run at a time. A step is the gap between two step reports; the
@@ -96,9 +101,11 @@ GENERATE = VideoMode(
     references=(
         ReferenceKind(KEYFRAME, 0, MAX_STILLS, strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0)),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
-        ReferenceKind(AUDIO, 0, 1, requires=(PICTURE,), role=REFERENCE),
+        ReferenceKind(VIDEO, 0, MAX_CLIPS, max_seconds=MAX_FRAMES / 24),
+        ReferenceKind(AUDIO, 0, 1, requires_any=(PICTURE, VIDEO), role=REFERENCE),
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
     ),
+    lists_media=True,
     placeholder="Describe the scene, the motion and the sound.",
 )
 

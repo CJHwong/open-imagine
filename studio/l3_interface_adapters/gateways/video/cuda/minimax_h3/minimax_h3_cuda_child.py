@@ -741,6 +741,83 @@ def drive_track(pipe, job: dict, frames: int):
     return np.pad(track, ((0, 0), (0, length - track.shape[1])))
 
 
+def media_references(pipe, listed: list[dict], frames: int) -> list:
+    """The references in the order the model reads them: pictures, reference clips with or
+    without their own soundtrack, and audio references. The prompt numbers each kind on its own,
+    as <Picture n>, <Video n> and <Audio n>. Every clip and track is decoded here, in memory."""
+    import torch
+    from diffusers.modular_pipelines.minimax_h3 import (
+        MiniMaxH3AudioReference,
+        MiniMaxH3ImageReference,
+        MiniMaxH3VideoReference,
+    )
+
+    rate = int(pipe.audio_sampling_rate)
+    length = round(frames / 24 * rate)
+    references = []
+    for entry in listed:
+        if entry["kind"] == "picture":
+            references.append(MiniMaxH3ImageReference(image=picture(entry["png"])))
+        elif entry["kind"] == "audio":
+            track = decode_track(entry["data"], rate, length)
+            references.append(MiniMaxH3AudioReference(audio=torch.from_numpy(track), sample_rate=rate))
+        else:
+            clip, fps = decode_clip(entry["data"], frames)
+            sound = None
+            if entry.get("sound"):
+                sound = torch.from_numpy(decode_track(entry["data"], rate, length))
+            references.append(
+                MiniMaxH3VideoReference(
+                    frames=clip, fps=fps, audio=sound, sample_rate=rate if sound is not None else None
+                )
+            )
+    return references
+
+
+def decode_clip(encoded: str, frames: int):
+    """A reference clip's frames as (count, height, width, 3) uint8 and the rate it carries,
+    decoded in memory, upright, and only as far as the clip being made lasts: the pipeline
+    resamples a reference to 24 fps and cuts it to the clip's length anyway. The rotation is
+    diffusers' own rule from `_decode_video_file`."""
+    import av
+    import numpy as np
+
+    pictures, rotation = [], 0.0
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.video:
+            raise ValueError("A reference clip holds no video this child can decode.")
+        stream = container.streams.video[0]
+        fps = float(stream.average_rate or stream.guessed_rate or 0)
+        if fps <= 0:
+            raise ValueError("A reference clip names no frame rate.")
+        wanted = int(np.ceil(frames / 24 * fps)) + 1
+        for frame in container.decode(stream):
+            rotation = frame.rotation
+            pictures.append(frame.to_ndarray(format="rgb24"))
+            if len(pictures) >= wanted:
+                break
+    if not pictures:
+        raise ValueError("A reference clip holds no frame this child can decode.")
+    clip = np.stack(pictures)
+    turns = round(rotation / 90.0) % 4
+    if turns:
+        clip = np.ascontiguousarray(np.rot90(clip, k=-turns, axes=(1, 2)))
+    return clip, fps
+
+
+REFERENCE_AREA = 1344 / 768
+"""diffusers' canvas rule caps the area at 768 x 1344 for a 768 short edge; a smaller edge keeps
+that shape of cap."""
+
+
+def set_reference_edge(pipe, edge: int) -> None:
+    """The short edge a reference clip is put on. diffusers puts a clip on its own canvas by the
+    rule the clip being made follows when it names no size, 768 by default, whatever size the
+    clip being made has. The child always names the size, so this rule reaches reference clips
+    and nothing else."""
+    pipe.update_components(canvas_short_edge=edge, canvas_max_pixels=int(edge * edge * REFERENCE_AREA))
+
+
 STEP = {"count": 0, "total": 0}
 """The run in progress. The modular blocks take no step callback, and a guidance-distilled
 step is one transformer call, so a hook on each transformer counts the steps. The job names
@@ -783,7 +860,10 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     drive = drive_track(pipe, job, frames) if job.get("audio_drive") else None
     if drive is not None:
         arguments["drive_audio"] = drive
-    if job.get("pictures"):
+    if job.get("references"):
+        arguments["references"] = media_references(pipe, job["references"], frames)
+        set_reference_edge(pipe, int(job["reference_edge"]))
+    elif job.get("pictures"):
         from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3AudioReference, MiniMaxH3ImageReference
 
         # The prompt names these as <Picture 1> on, and the track as <Audio 1>, in this order.

@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE
+from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, VIDEO
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
     MAX_FRAMES,
@@ -74,7 +74,7 @@ def test_a_track_is_a_reference_unless_it_is_sent_as_a_drive_that_may_start_part
     tracks = [kind for kind in mode.references if kind.kind == AUDIO]
 
     assert [kind.role for kind in tracks] == [REFERENCE, DRIVE]
-    assert not mode.derived_references and not mode.lists_media
+    assert not mode.derived_references and mode.lists_media
     assert mode.kind(AUDIO, DRIVE).start_offset and not mode.kind(AUDIO, REFERENCE).start_offset
     assert mode.kind(AUDIO, DRIVE).requires == ()
     assert (mode.max_references, mode.max_pictures, mode.accepts_audio, mode.reference_audio) == (3, 9, True, True)
@@ -176,3 +176,12 @@ def test_a_drive_adds_no_time_on_base_or_flash():
     estimates = [minimax_h3_cuda_capabilities().estimate, flash_capabilities().estimate]
 
     assert all(estimate is not None and estimate.drive_adds_no_time for estimate in estimates)
+
+
+@pytest.mark.parametrize("capabilities", [minimax_h3_cuda_capabilities(), flash_capabilities()])
+def test_a_reference_clip_is_listed_media_and_an_audio_reference_takes_a_picture_or_a_clip(capabilities):
+    mode = capabilities.mode("generate")
+    clip, sound = mode.kind(VIDEO), mode.kind(AUDIO, REFERENCE)
+    assert clip is not None and sound is not None
+    assert (clip.maximum, clip.max_seconds) == (1, 345 / 24)
+    assert sound.requires_any == (PICTURE, VIDEO) and sound.requires == ()

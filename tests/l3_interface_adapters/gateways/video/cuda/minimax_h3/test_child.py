@@ -268,6 +268,7 @@ def world(monkeypatch, tmp_path):
         MiniMaxH3Blocks=Blocks,
         MiniMaxH3ImageReference=lambda image: ("picture", image.size),
         MiniMaxH3AudioReference=lambda audio, sample_rate: ("track", audio, sample_rate),
+        MiniMaxH3VideoReference=lambda frames, fps, audio, sample_rate: ("clip", frames.shape, fps, audio, sample_rate),
     )
 
     def encode_video(frames, fps, output_path, audio, audio_sample_rate):
@@ -1358,3 +1359,103 @@ def test_a_keyframe_inside_the_clip_is_fitted_and_timed_and_the_prompt_says_when
     assert "1.50-second mark" in arguments["prompt"] and arguments["prompt"].endswith("\n\np")
     child.run(pipe, {**job, "first": png(size=(40, 30))})
     assert "timed_keyframes" not in pipe.calls[-1] and pipe.calls[-1]["prompt"] == "p"
+
+
+def fake_clip_av(monkeypatch, count, rotation=0.0, rate=30, video=True, sound=None):
+    """PyAV over a clip of `count` 4 x 6 frames at `rate`, each frame's red value its index."""
+
+    class Frame:
+        def __init__(self, index):
+            self.index = index
+            self.rotation = rotation
+
+        def to_ndarray(self, format):
+            assert format == "rgb24"
+            frame = np.zeros((4, 6, 3), dtype=np.uint8)
+            frame[..., 0] = self.index
+            return frame
+
+    class Container:
+        def __init__(self, source):
+            self.read = 0
+            stream = SimpleNamespace(average_rate=rate, guessed_rate=None)
+            self.streams = SimpleNamespace(video=[stream] if video else [])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def decode(self, stream):
+            for index in range(count):
+                self.read += 1
+                decoded.append(index)
+                yield Frame(index)
+
+    decoded = []
+    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container))
+    return decoded
+
+
+def test_a_reference_clip_is_decoded_in_memory_only_as_far_as_the_clip_being_made_lasts(world, monkeypatch):
+    """73 frames at 24 fps last 3.04 s, which is 92 frames of a 30 fps clip, and one more."""
+    decoded = fake_clip_av(monkeypatch, 400, rate=30)
+    clip, fps = child.decode_clip(base64.b64encode(b"mp4").decode(), 73)
+    assert (clip.shape, fps, len(decoded)) == ((93, 4, 6, 3), 30.0, 93)
+
+
+@pytest.mark.parametrize("rotation", [90.0, -90.0])
+def test_a_reference_clip_with_a_display_rotation_is_turned_upright(world, monkeypatch, rotation):
+    fake_clip_av(monkeypatch, 5, rotation=rotation, rate=24)
+    clip, _ = child.decode_clip(base64.b64encode(b"mp4").decode(), 73)
+    assert clip.shape == (5, 6, 4, 3)
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"video": False}, "holds no video"),
+        ({"rate": 0}, "names no frame rate"),
+        ({"count": 0}, "holds no frame"),
+    ],
+)
+def test_a_reference_clip_the_child_cannot_read_is_refused_by_what_is_missing(world, monkeypatch, settings, message):
+    fake_clip_av(monkeypatch, **{"count": 3, **settings})
+    with pytest.raises(ValueError, match=message):
+        child.decode_clip(base64.b64encode(b"mp4").decode(), 73)
+
+
+def test_listed_references_keep_their_order_and_a_clip_carries_its_sound_only_when_asked(world, monkeypatch):
+    pipe = child.load("m", "/local")
+    pipe.components["audio_sampling_rate"] = 32000
+    tracks = []
+    monkeypatch.setattr(child, "decode_clip", lambda encoded, frames: (np.zeros((9, 4, 6, 3)), 25.0))
+    monkeypatch.setattr(
+        child, "decode_track", lambda encoded, rate, limit: tracks.append((encoded, limit)) or np.zeros((2, 4))
+    )
+    listed = [
+        {"kind": "video", "data": "c1", "sound": True},
+        {"kind": "picture", "png": png()},
+        {"kind": "video", "data": "c2", "sound": False},
+        {"kind": "audio", "data": "a1"},
+    ]
+
+    references = child.media_references(pipe, listed, 73)
+
+    assert [reference[0] for reference in references] == ["clip", "picture", "clip", "track"]
+    assert references[0][3] == ("tensor", (2, 4)) and references[0][4] == 32000
+    assert references[2][3:] == (None, None)
+    assert tracks == [("c1", 97333), ("a1", 97333)]
+
+
+def test_a_run_with_listed_references_sets_the_reference_edge_and_skips_the_picture_form(world, monkeypatch):
+    pipe = child.load("m", "/local")
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: ["listed", len(listed)])
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(pipe, {**job, "references": [{"kind": "picture", "png": png()}], "reference_edge": 288})
+
+    assert pipe.calls[-1]["references"] == ["listed", 1]
+    assert pipe.components["canvas_short_edge"] == 288
+    assert pipe.components["canvas_max_pixels"] == int(288 * 288 * 1344 / 768)

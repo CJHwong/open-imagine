@@ -7,19 +7,34 @@ from collections.abc import Callable
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.reference import DRIVE
 from studio.l1_entities.video_capabilities import VideoCapabilities
-from studio.l1_entities.video_job import VideoJob, VideoResult
+from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoJob, VideoPicture, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
     FAST_STEPS,
     FLASH_STEPS,
+    REFERENCE_EDGE,
     STEPS,
 )
 
 
 def _png(reference) -> str:
     return base64.b64encode(reference.png).decode("ascii")
+
+
+def _bytes(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _medium(reference: VideoPicture | VideoClipReference | VideoAudio) -> dict:
+    """One reference as the child reads it: its kind, its bytes, and for a clip whether its own
+    soundtrack is a reference too."""
+    if isinstance(reference, VideoPicture):
+        return {"kind": "picture", "png": _png(reference)}
+    if isinstance(reference, VideoClipReference):
+        return {"kind": "video", "data": _bytes(reference.data), "sound": reference.with_sound}
+    return {"kind": "audio", "data": _bytes(reference.data)}
 
 
 def base_schedule(fast_mode: bool) -> tuple[int, int]:
@@ -37,7 +52,10 @@ def flash_schedule(fast_mode: bool) -> tuple[int, int]:
 
 
 def clip_payload(
-    job: VideoJob, name: str = CAPABILITIES.name, schedule: Callable[[bool], tuple[int, int]] = base_schedule
+    job: VideoJob,
+    name: str = CAPABILITIES.name,
+    schedule: Callable[[bool], tuple[int, int]] = base_schedule,
+    reference_edge: int = REFERENCE_EDGE,
 ) -> dict:
     """One job as the child's JSON.
 
@@ -73,6 +91,17 @@ def clip_payload(
         payload["audio_drive"] = base64.b64encode(track.data).decode("ascii")
         payload["audio_drive_offset"] = job.audio_start_seconds
         track = None
+    if job.clips or job.sounds:
+        # Every listed reference in the model's order, with a reference track last. The clips
+        # go on a canvas of `reference_edge` on its short side.
+        if job.references:
+            raise InvalidJob(
+                f"{name} on CUDA does not take keyframes with a reference clip or an audio reference. "
+                "Remove the keyframes, or the clips and audio references."
+            )
+        payload["references"] = [_medium(reference) for reference in job.reference_media()]
+        payload["reference_edge"] = reference_edge
+        return payload
     if job.pictures and job.references:
         raise InvalidJob(f"{name} on CUDA takes pictures or keyframes, not both.")
     if track is not None and job.references:
@@ -113,10 +142,12 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         child: StdioChild,
         capabilities: VideoCapabilities = CAPABILITIES,
         schedule: Callable[[bool], tuple[int, int]] = base_schedule,
+        reference_edge: int = REFERENCE_EDGE,
     ):
         self._child = child
         self._capabilities = capabilities
         self._schedule = schedule
+        self._reference_edge = reference_edge
 
     def capabilities(self) -> VideoCapabilities:
         return self._capabilities
@@ -132,7 +163,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     ) -> VideoResult:
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
-        payload = clip_payload(job, self._capabilities.name, self._schedule)
+        payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:

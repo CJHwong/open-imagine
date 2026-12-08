@@ -115,3 +115,12 @@ def test_an_unmeasured_model_or_revision_has_no_memory_figure(provider, section)
     payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
     assert provider.estimator(Config({}))(payload) is not None
     assert provider.estimator(Config(section))(payload) is None
+
+
+def test_a_reference_clips_edge_comes_from_the_section_or_the_measured_default(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    assert minimax_h3_cuda_backend(Config({}))._reference_edge == construction.REFERENCE_EDGE
+    assert construction.minimax_h3_flash_cuda_backend(Config({"reference_edge": 384}))._reference_edge == 384
+    for edge in (224, 300):
+        with pytest.raises(ModelConfigurationError, match="reference_edge is a multiple of 32, at least 256"):
+            minimax_h3_cuda_backend(Config({"reference_edge": edge}))

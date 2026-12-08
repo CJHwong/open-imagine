@@ -6,8 +6,15 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import LoraUse
-from studio.l1_entities.reference import REFERENCE
-from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference
+from studio.l1_entities.reference import AUDIO, PICTURE, REFERENCE, VIDEO
+from studio.l1_entities.video_job import (
+    VideoAudio,
+    VideoClipReference,
+    VideoEdit,
+    VideoJob,
+    VideoPicture,
+    VideoReference,
+)
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
@@ -211,3 +218,52 @@ def test_load_waits_for_the_child_and_release_stops_it():
     gateway.release()
     child.wait_ready.assert_called_once()
     child.stop.assert_called_once()
+
+
+def test_listed_media_go_to_the_child_in_the_models_order_with_a_reference_track_last():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4", with_sound=True)
+    payload = clip_payload(
+        job(
+            pictures=(picture(b"a"),),
+            clips=(clip,),
+            sounds=(sound(b"voice"),),
+            order=(VIDEO, PICTURE, AUDIO),
+            audio=sound(b"track"),
+            audio_role=REFERENCE,
+        ),
+        reference_edge=384,
+    )
+
+    assert payload["references"] == [
+        {"kind": "video", "data": encoded(b"mp4"), "sound": True},
+        {"kind": "picture", "png": encoded(b"a")},
+        {"kind": "audio", "data": encoded(b"voice")},
+        {"kind": "audio", "data": encoded(b"track")},
+    ]
+    assert payload["reference_edge"] == 384
+    assert "pictures" not in payload and "audio" not in payload
+
+
+def test_a_run_without_a_clip_or_an_audio_reference_keeps_the_picture_form():
+    payload = clip_payload(job(pictures=(picture(b"a"),), audio=sound(), audio_role=REFERENCE))
+    assert "references" not in payload and "reference_edge" not in payload
+
+
+def test_keyframes_beside_a_reference_clip_are_refused_by_name():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    with pytest.raises(InvalidJob, match="does not take keyframes with a reference clip or an audio reference"):
+        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(0),)))
+
+
+def test_a_drive_rides_beside_listed_media():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    payload = clip_payload(job(clips=(clip,), order=(VIDEO,), audio=sound(b"song")))
+    assert payload["audio_drive"] == encoded(b"song") and payload["references"][0]["kind"] == "video"
+
+
+def test_the_gateway_sends_its_reference_edge():
+    child = Mock()
+    child.request.return_value = {"mp4": encoded(b"out"), "width": 512, "height": 288, "frames": 73}
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    MinimaxH3CudaBackendGateway(child, reference_edge=320).run(job(clips=(clip,), order=(VIDEO,)))
+    assert child.request.call_args.args[0]["reference_edge"] == 320
