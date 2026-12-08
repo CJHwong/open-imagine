@@ -7,16 +7,30 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
 
 ## What it takes
 
-- Text, with a still on the first frame, the last frame, or both. A still on any other frame
-  is refused: the pipeline takes keyframes only at the ends. The still that sets the canvas is
-  cover-cropped to it, because the pipeline would stretch it.
+- Text, with up to three stills on any frames. The prompt names them `<Picture 1>` on, in time
+  order. Every still is cover-cropped to the canvas, because the pipeline would stretch it.
+  diffusers takes keyframes only at the ends, so the child adds the frames between: a still on
+  frame i sits at the rotary time of pixel frame i, the text length plus i times 5/3, which is
+  the rule of the Mac engine and of Phosphene. A first and last frame pack as diffusers packs
+  them, bit for bit.
+- MiniMax's alignment sentence opens the prompt when a still sits inside the clip: "How the
+  reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the
+  0.00-second mark ...". MiniMax-H3's prompt guide writes it for a first and last frame and
+  for a last frame alone; its code never adds it. The Mac adds it for every run but a first
+  frame alone. Here a run on its ends alone keeps its prompt as it was, so it draws the same
+  clip as before, and differs from the Mac there. A prompt that opens with the sentence
+  already keeps it as written.
 - Up to nine pictures of who or what to show, on no frame. The prompt names them as
-  `<Picture 1>` on, in the order sent. The pipeline takes no keyframe beside them.
+  `<Picture 1>` on, in the order sent, after the stills when there are stills. Without stills
+  they run `ref2va`. With stills they run `fl2va` as the Mac runs them: each picture on its own
+  canvas, at `reference_edge` on its short side, on one rotary slot after the text. The Mac
+  packs the picture rows before the stills and this child packs them after. Attention has no
+  mask, so that changes only the order the conditioning noise is drawn in.
 - An audio track with at least one picture, named `<Audio 1>`. The track steers the sound the
   model generates, as a voice or a sound to follow, but the pipeline places it before the clip
   on its own clock, so the picture is not timed to it and the clip carries the generated sound.
-  The pipeline refuses a track with no picture. A track sent with keyframes and no pictures
-  still runs, the older form of this run: each keyframe becomes a picture.
+  The pipeline refuses a track with no picture, and a track beside stills: no released
+  workflow takes both, and a still sent as a picture would lose its frame.
 - A drive track, sent with `"role": "drive"`, on text, keyframes or pictures. The clip follows
   the track and carries it as its sound, from `start_seconds` in, padded with silence to the
   clip's length. A track sent without a role is still the reference track above.
