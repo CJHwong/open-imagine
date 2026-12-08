@@ -816,7 +816,7 @@ with sync_playwright() as playwright:
     # The video prompt's own templates. The record decides the menu, and a template that names
     # the reference image is offered only while the video carries one: the page reads that
     # from the phrase, so this drives it with a record of its own and then puts the real one
-    # back. The fill is checked on the real record, bracket selected for the first Tab.
+    # back. The fill is checked on the real record, blank selected for the first Tab.
     template_menu = page.evaluate(
         """() => {
           const capabilities = videoCapabilities();
@@ -860,11 +860,11 @@ with sync_playwright() as playwright:
             rewriteAwake: !button.matches(':disabled, [aria-disabled="true"]'),
             rewriteHelp: document.getElementById('video-rewrite-toggle-help').textContent,
             // Read here, because this block empties the box on its way out and the run
-            // button is dead the moment it is empty. A template leaves its brackets for the
+            // button is dead the moment it is empty. A template leaves its blanks for the
             // user to fill, so the run waits, the way the image form's does.
             runAwake: !document.getElementById('video-generate').disabled,
           };
-          prompt.value = prompt.value.replace(/\\[[^\\]\\n]+\\]/g, 'a cyclist');
+          prompt.value = prompt.value.replace(/\\{\\{[^{}\\n]+\\}\\}/g, 'a cyclist');
           prompt.dispatchEvent(new Event('input', { bubbles: true }));
           result.runAwakeWhenFilled = !document.getElementById('video-generate').disabled;
           // The checks below read an empty prompt, so this puts it back the way it found it,
@@ -875,15 +875,15 @@ with sync_playwright() as playwright:
         }"""
     )
     check(
-        "the video prompt menu lists the model's templates and fills one with its bracket selected",
+        "the video prompt menu lists the model's templates and fills one with its blank selected",
         template_menu["declared"][:1] == ["Camera move"]
         and filled["value"] == template_menu["first"]
-        and filled["selected"].startswith("[")
-        and filled["selected"].endswith("]"),
+        and filled["selected"].startswith("{{")
+        and filled["selected"].endswith("}}"),
         json.dumps(filled),
     )
     check(
-        "a template wakes the rewrite button, and the run waits until its brackets are filled",
+        "a template wakes the rewrite button, and the run waits until its blanks are filled",
         filled["rewriteAwake"]
         and "longer instruction" in filled["rewriteHelp"]
         and not filled["runAwake"]

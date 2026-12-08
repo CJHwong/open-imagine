@@ -52,7 +52,7 @@ def discovery_schemas() -> dict[str, Any]:
                 "min_references": {"type": "integer", "minimum": 0, "default": 0},
                 "text": {
                     "type": "string",
-                    "description": "Every [field] needs a template_values entry. Preserve capitalization. Use template and template_values instead of copying this text into prompt.",
+                    "description": "Every {{field}} needs a template_values entry, keyed by its name without the braces. Square brackets are the model's words, except [the region you marked], which is filled under that name. Preserve capitalization. Use template and template_values instead of copying this text into prompt.",
                 },
             },
         },

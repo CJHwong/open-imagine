@@ -7,6 +7,7 @@
 <script src="/page/lib/identity.js"></script>
 <script src="/page/lib/image-data.js"></script>
 <script src="/page/lib/fetch-limits.js"></script>
+<script src="/page/lib/template-blanks.js"></script>
 <link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"> <rect x="18" y="8" width="92" height="112" rx="12" fill="%234d3e3b"/> <rect x="23" y="13" width="82" height="102" rx="8" fill="%23d2cbc4"/> <rect x="30" y="20" width="68" height="88" fill="%23f7e7d7"/> <rect x="35" y="25" width="58" height="42" fill="%23c80600"/> <rect x="35" y="67" width="58" height="20" fill="%236b0100"/> <circle cx="64" cy="44" r="8" fill="%23fd3800"/> </svg>'>
 <script>
   // The saved theme applies before the first paint, so the page never flashes the default.
@@ -642,9 +643,9 @@
       template.display_name = translated.name;
       template.hint = translated.hint;
       let placeholder = 0;
-      template.text = translated.text.replace(/\[([^\]\n]+)\]/g, match => {
+      template.text = translated.text.replace(new RegExp(STUDIO_TEMPLATE_BLANK.source, 'g'), match => {
         const field = translated.placeholders?.[placeholder++];
-        return field ? '[' + field[1] + ']' : match;
+        return field ? '{{' + field[1] + '}}' : match;
       });
       (template.fields || []).forEach(field => {
         const content = (translated.fields || []).find(item => item.id === field.id);
@@ -937,7 +938,7 @@
     if (pictures && (videoStudio.imageReferences || []).length && !mode.pictures_with_keyframes) return t('page.video.reason.picturesOrKeyframes');
     if (mode.reference_audio && videoStudio.audio && !pictures && !(videoStudio.imageReferences || []).length) return t('page.video.reason.audioPicture');
     if (!prompt) return mode.needs_clip ? t('page.video.reason.describeChange') : t('page.video.reason.writePrompt');
-    if (/\[[^\]\n]+\]/.test(prompt)) return t('page.video.reason.brackets');
+    if (STUDIO_TEMPLATE_BLANK.test(prompt)) return t('page.video.reason.brackets');
     return '';
   }
 
@@ -952,11 +953,11 @@
     const rewriting = document.body.classList.contains('rewriting');
     // An edit changes a clip, so the words are not enough: it waits for a clip in the strip
     // that is not a stub, which is the one thing about an edit a person can see is missing.
-    // A template writes [brackets] the user has to fill, and a run on the raw text hands them
+    // A template writes {{blanks}} the user has to fill, and a run on the raw text hands them
     // to the model as words. The image form has waited for them since it shipped, so the same
-    // rule holds here: no brackets left, in either mode.
+    // rule holds here: no blanks left, in either mode.
     const mode = videoModeInForce();
-    const unfilled = /\[[^\]\n]+\]/.test(prompt);
+    const unfilled = STUDIO_TEMPLATE_BLANK.test(prompt);
     const ready = mode.needs_clip
       ? Boolean(prompt && !unfilled && videoClip.id && !videoClip.stub && videoAdapterInForce() && !videoRunReason())
       : Boolean(prompt && !unfilled);
@@ -1558,10 +1559,10 @@
     selectVideoPlaceholder(prompt, 0);
   }
 
-  // Selects the next [placeholder] at or after a position, so typing replaces it. Returns
+  // Selects the next {{blank}} at or after a position, so typing replaces it. Returns
   // false when none is left, and Tab then moves focus as usual.
   function selectVideoPlaceholder(prompt, from) {
-    const found = /\[[^\]]+\]/.exec(prompt.value.slice(from));
+    const found = STUDIO_TEMPLATE_BLANK.exec(prompt.value.slice(from));
     if (!found) return false;
     prompt.setSelectionRange(from + found.index, from + found.index + found[0].length);
     return true;
@@ -3063,6 +3064,14 @@
       assets: videoStudio.inputSnapshot()};
   }
 
+  // The blank names a draft for this workspace can hold, from the templates its model offers.
+  function draftBlankNames(workspace) {
+    const templates = workspace === 'image'
+      ? (STUDIO.modes || []).flatMap(mode => mode.templates || [])
+      : (STUDIO.video?.capabilities?.templates || []);
+    return studioTemplateBlankNames(templates);
+  }
+
   function restoreImageDraft(snapshot) {
     formApi.observeMode(snapshot.mode);
     formApi.reserveReferenceIds(snapshot.references);
@@ -3176,7 +3185,8 @@
       backend: function (workspace) { return workspace === 'image' ? STUDIO.backend.id : STUDIO.video?.backend?.id; },
       snapshot: function (workspace) { return workspace === 'image' ? imageDraft() : videoDraft(); },
       restore: function (workspace, snapshot) {
-        if (workspace === 'image') restoreImageDraft(snapshot); else restoreVideoDraft(snapshot);
+        const upgraded = {...snapshot, prompt: studioUpgradeDraftBlanks(snapshot.prompt, draftBlankNames(workspace))};
+        if (workspace === 'image') restoreImageDraft(upgraded); else restoreVideoDraft(upgraded);
       },
       empty: function (workspace, snapshot) {
         if (workspace === 'video') return {...snapshot, prompt: '', assets: {...snapshot.assets, imageReferences: [], pictures: [], audio: null}};

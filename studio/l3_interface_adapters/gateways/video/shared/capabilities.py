@@ -161,31 +161,31 @@ def video_estimate(family: str, precision: str) -> VideoEstimate:
 # These three first fills reproduce the API probes from 2026-10-20. The sideways and
 # orbit probes also moved forward, so they do not earn separate templates.
 _CAMERA_SCENE = (
-    "[Subject] rests on [surface]. [Foreground object] stands closer to the camera, "
-    "and [background object] stands behind [subject name]. [light]. "
+    "{{Subject}} rests on {{surface}}. {{Foreground object}} stands closer to the camera, "
+    "and {{background object}} stands behind {{subject name}}. {{light}}. "
 )
 LTX25_TEMPLATES = (
     *VIDEO_TEMPLATES,
     Template(
         "Speak to camera",
         "One speaker, quoted words, fixed camera",
-        "A front-facing medium close-up shows [speaker] against [background]. [light]. "
-        '[Subject pronoun] looks into the lens and clearly says in [language], "[dialogue]" '
-        "[Possessive pronoun] lips and jaw move naturally with each word. "
+        "A front-facing medium close-up shows {{speaker}} against {{background}}. {{light}}. "
+        '{{Subject pronoun}} looks into the lens and clearly says in {{language}}, "{{dialogue}}" '
+        "{{Possessive pronoun}} lips and jaw move naturally with each word. "
         "The camera stays fixed throughout the continuous shot. "
-        "[Possessive pronoun] voice is clear over [sound].",
+        "{{Possessive pronoun}} voice is clear over {{sound}}.",
     ),
     Template(
         "Fixed composition",
         "A still subject with a fixed camera",
-        _CAMERA_SCENE + "The camera stays fixed, holding the same composition. One continuous shot with [sound].",
+        _CAMERA_SCENE + "The camera stays fixed, holding the same composition. One continuous shot with {{sound}}.",
     ),
     Template(
         "Slow push-in",
         "Move closer while the subject stays still",
         _CAMERA_SCENE
-        + "The camera slowly moves toward [subject name], ending in a closer view while [subject name] stays still. "
-        "One continuous shot with [sound].",
+        + "The camera slowly moves toward {{subject name}}, ending in a closer view while {{subject name}} stays still. "
+        "One continuous shot with {{sound}}.",
     ),
 )
 

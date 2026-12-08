@@ -5,6 +5,7 @@ a mode or a parameter simply does not show it. The same declaration checks every
 job before it reaches the backend.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -91,8 +92,19 @@ class LookRow:
     avoids: tuple[tuple[str, str], ...] = ()
 
 
+TEMPLATE_BLANK = re.compile(r"\{\{([^{}\n]+)\}\}")
+"""A blank in a template's text: `{{name}}`. Square brackets stay free for the prompt, where
+some models read them as their own syntax."""
+REGION_MARKER = "[the region you marked]"
+"""The page's token for a drawn region. It is not a blank: the page writes the number of the
+image that holds the mark in its place before a run, so it never reaches a model. A client of
+the API has no page, so it fills the marker in `template_values` under this name."""
+
+
 @dataclass(frozen=True)
 class Template:
+    """A tested starting prompt. Its text marks each blank to fill as `{{name}}`."""
+
     name: str
     hint: str
     text: str

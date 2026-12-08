@@ -15,39 +15,39 @@ GENERATE_TEMPLATES = (
     Template(
         "Portrait photo",
         "A person, with light and lens",
-        "Close-up portrait photograph of [who: age, hair, look] in [place], at [time of day]. Wearing [clothing and colors], [pose or gaze], [expression]. [Light: direction and quality], [background, softly blurred]. 85mm lens at f/1.8, shallow depth of field, natural skin texture, [color mood].",
+        "Close-up portrait photograph of {{who: age, hair, look}} in {{place}}, at {{time of day}}. Wearing {{clothing and colors}}, {{pose or gaze}}, {{expression}}. {{Light: direction and quality}}, {{background, softly blurred}}. 85mm lens at f/1.8, shallow depth of field, natural skin texture, {{color mood}}.",
     ),
     Template(
         "Product shot",
         "An object on a surface, with space for copy",
-        "Product photograph of [product: material, color, finish] on [surface] in [setting]. [Light: direction and quality], [one or two props] beside it. [Angle, e.g. three-quarter view at eye level], 85mm lens, empty space on the [side], [mood] mood.",
+        "Product photograph of {{product: material, color, finish}} on {{surface}} in {{setting}}. {{Light: direction and quality}}, {{one or two props}} beside it. {{Angle, e.g. three-quarter view at eye level}}, 85mm lens, empty space on the {{side}}, {{mood}} mood.",
     ),
     Template(
         "Landscape",
         "A place, with the time and the view",
-        "Wide photograph of [place] with [landmark] at [time of day and weather]. [A path, road or river] leads the eye from [where] toward [where]. [Sky and light]. Shot from [viewpoint], 24mm lens, deep focus, [detail] in the foreground, no text.",
+        "Wide photograph of {{place}} with {{landmark}} at {{time of day and weather}}. {{A path, road or river}} leads the eye from {{where}} toward {{where}}. {{Sky and light}}. Shot from {{viewpoint}}, 24mm lens, deep focus, {{detail}} in the foreground, no text.",
     ),
     Template(
         "Poster with text",
         "Exact lettering, in any language",
-        'Minimalist poster for [what]. At the top, a [lettering style] title "[title text]" in [color], with "[second line]" below it in [typeface style]. In the center, [main image]. At the bottom, the text "[small text]" in small [color] letters. [Background], generous empty space, centered layout, no other text.',
+        'Minimalist poster for {{what}}. At the top, a {{lettering style}} title "{{title text}}" in {{color}}, with "{{second line}}" below it in {{typeface style}}. In the center, {{main image}}. At the bottom, the text "{{small text}}" in small {{color}} letters. {{Background}}, generous empty space, centered layout, no other text.',
     ),
     Template(
         "Illustration",
         "A drawn or painted style",
-        "[Medium, e.g. watercolor] illustration of [subject doing what] in [setting]. Palette of [3 or 4 colors], [line or brush quality], [light]. [Where the subject sits in the frame], [mood] mood, no text.",
+        "{{Medium, e.g. watercolor}} illustration of {{subject doing what}} in {{setting}}. Palette of {{3 or 4 colors}}, {{line or brush quality}}, {{light}}. {{Where the subject sits in the frame}}, {{mood}} mood, no text.",
     ),
     Template(
         "Deadpan absurdity",
         "One absurd thing in an ordinary scene",
-        "A realistic candid photograph of a completely ordinary [place] on [a weekday and time], except [one absurd thing] is calmly [doing what] beside [where]. The people carry on as if nothing unusual is happening. [3 or 4 everyday details], [ordinary light]. Shot with a 28mm lens at eye level, natural perspective, documentary photojournalism.",
+        "A realistic candid photograph of a completely ordinary {{place}} on {{a weekday and time}}, except {{one absurd thing}} is calmly {{doing what}} beside {{where}}. The people carry on as if nothing unusual is happening. {{3 or 4 everyday details}}, {{ordinary light}}. Shot with a 28mm lens at eye level, natural perspective, documentary photojournalism.",
     ),
     # Short copy only: small, dense lines come out garbled, and a line in a
     # label form such as "Main: ..." gets drawn with its label.
     Template(
         "Banner",
         "An ad or a thumbnail, with at most 3 short lines",
-        'A 16:9 [kind, e.g. video thumbnail or ad banner] on [background and colors]. [Person or product: who, clothing, pose] on the [side]. On the [other side], huge [color] [letter style, e.g. extra-bold gothic] text reads "[headline]", and below it, smaller text reads "[second line]". [A button, badge or band] reads "[short label]". [Mood].',
+        'A 16:9 {{kind, e.g. video thumbnail or ad banner}} on {{background and colors}}. {{Person or product: who, clothing, pose}} on the {{side}}. On the {{other side}}, huge {{color}} {{letter style, e.g. extra-bold gothic}} text reads "{{headline}}", and below it, smaller text reads "{{second line}}". {{A button, badge or band}} reads "{{short label}}". {{Mood}}.',
     ),
 )
 
@@ -55,27 +55,27 @@ EDIT_TEMPLATES = (
     Template(
         "Change a color or material",
         "One object, the rest untouched",
-        "Change only the [object]'s [color or material] to [new color and finish], keeping its [shape, texture, details]. Do not change the background, the lighting or the camera angle.",
+        "Change only the {{object}}'s {{color or material}} to {{new color and finish}}, keeping its {{shape, texture, details}}. Do not change the background, the lighting or the camera angle.",
     ),
     Template(
         "Replace the background",
         "Keep the subject, move the scene",
-        "Replace only the background with [new place, time, weather, 2 or 3 details]. Keep the [subject]'s face, expression, clothing, pose and framing exactly as they are, and match the light on the [subject] to the new scene.",
+        "Replace only the background with {{new place, time, weather, 2 or 3 details}}. Keep the {{subject}}'s face, expression, clothing, pose and framing exactly as they are, and match the light on the {{subject}} to the new scene.",
     ),
     Template(
         "Add text",
         "A sign, label or banner",
-        'Add [a sign, label or banner] at [position] with the text "[exact text]" in [color, letter style, size], spelled exactly. Match the scene\'s lighting and perspective, and keep everything else unchanged.',
+        'Add {{a sign, label or banner}} at {{position}} with the text "{{exact text}}" in {{color, letter style, size}}, spelled exactly. Match the scene\'s lighting and perspective, and keep everything else unchanged.',
     ),
     Template(
         "Alternate reality",
         "Same shot, a different world",
-        "Keep the camera position, the composition, the people and their poses exactly unchanged. Change only [which part of the world]: [the new reality, with 1 or 2 visible details]. Preserve the lighting, the lens and the photographic texture.",
+        "Keep the camera position, the composition, the people and their poses exactly unchanged. Change only {{which part of the world}}: {{the new reality, with 1 or 2 visible details}}. Preserve the lighting, the lens and the photographic texture.",
     ),
     Template(
         "Add an object",
         "Something new that touches the scene",
-        "Add [object or animal] [where, and how it touches the scene], [one person reacting to it]. Give it correct scale, shadows and floor contact. Do not change [what must stay], the lighting or the camera position.",
+        "Add {{object or animal}} {{where, and how it touches the scene}}, {{one person reacting to it}}. Give it correct scale, shadows and floor contact. Do not change {{what must stay}}, the lighting or the camera position.",
     ),
     # On a person both keep the face and hair: the edit model protects a
     # person's identity. Asking for a figure "of its species" changed the
@@ -83,12 +83,12 @@ EDIT_TEMPLATES = (
     Template(
         "Turn into a skeleton",
         "The bones of any person or animal, in its pose",
-        "Turn the [subject] into its 3D anatomical skeleton in exactly the same pose, position and camera angle: every bone in its true place and number, ivory bone. Replace the background with a plain dark studio backdrop and soft museum lighting.",
+        "Turn the {{subject}} into its 3D anatomical skeleton in exactly the same pose, position and camera angle: every bone in its true place and number, ivory bone. Replace the background with a plain dark studio backdrop and soft museum lighting.",
     ),
     Template(
         "Turn into a pose figure",
         "A jointed figure in the same pose, as a reference",
-        "Turn the [subject] into a 3D pose mannequin in exactly the same pose, position and camera angle: a smooth gray jointed figure with a ball joint at every joint, matching its body proportions. Replace the background with a plain light gray backdrop and even studio light.",
+        "Turn the {{subject}} into a 3D pose mannequin in exactly the same pose, position and camera angle: a smooth gray jointed figure with a ball joint at every joint, matching its body proportions. Replace the background with a plain light gray backdrop and even studio light.",
     ),
     # Needs the page's draw tool: the region travels as the last image of the
     # run, and the page replaces [the region you marked] with its number.
@@ -98,7 +98,7 @@ EDIT_TEMPLATES = (
         # The page pins the rest of the picture after every prompt that carries a mask, so
         # this one does not say it too. The region token becomes the number of the image
         # holding the mask, and a row is optional while this sentence names the area.
-        "Change only [what changes] in the area marked in [the region you marked].",
+        "Change only {{what changes}} in the area marked in [the region you marked].",
     ),
 )
 

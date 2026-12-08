@@ -111,9 +111,10 @@ Use it to remake a small concept at a larger size with the same composition (see
 flow](brief-to-final.md)).
 
 `looks` maps offered row names to option labels. `template` is an exact offered name;
-`template_values` maps each complete bracket name in its text to replacement text. For `[product:
-…]`, the key includes `product: …`, not just `product`. Templates supply the prompt; do not assume a
-separate `prompt` is appended. Looks are appended afterward and some Image Looks also add negatives
+`template_values` maps each complete `{{blank}}` name in its text to replacement text. For
+`{{product: …}}`, the key includes `product: …`, not just `product`. Square brackets in a template
+are the model's words, sent as written; only `[the region you marked]` is filled, under that name.
+Templates supply the prompt; do not assume a separate `prompt` is appended. Looks are appended afterward and some Image Looks also add negatives
 and adjust guidance.
 
 For region edits, use only the model's advertised `region_marking` path, with one picture. The Image

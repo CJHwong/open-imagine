@@ -181,8 +181,11 @@ Send `looks` as a mapping from each offered row name to one option label.
 The API appends the corresponding text after the prompt. Image Looks also apply their declared avoid text.
 
 Send `template` as an offered template name.
-Send `template_values` as a mapping from bracket names to replacement text.
-For example, `[subject]` uses `{"subject":"a blue teapot"}`.
+Send `template_values` as a mapping from blank names to replacement text.
+A template marks each blank as `{{name}}`, so `{{subject}}` uses `{"subject":"a blue teapot"}`.
+Square brackets in a template are the model's own words and are sent as written. The one exception
+is the page's region token `[the region you marked]`, which a client fills under the key
+`the region you marked`.
 Unknown options and missing replacements fail explicitly.
 
 `template_locale` selects the template language and defaults to `en`. Built-in templates also offer

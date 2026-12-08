@@ -49,7 +49,7 @@ Field names preserve capitalization. `looks` maps exact row names to exact optio
 For a video effect, select its adapter ID and follow its declared prompt, strength, dimensions, and frame count.
 Effects use different recipes. The named effect examples show measured settings.
 
-Voice templates use `{field}` placeholders, unlike image and video templates.
+Image and video templates mark each blank as `{{field}}`. Voice templates use `{field}`.
 Send the offered name as `template` and its field values as `template_values`.
 Check `target`: Design templates fill `voice` and preserve spoken `text`; Edit and Drama delivery templates fill `text`.
 AuK/AuK Flash offer Design, Clone, and Edit. Drama-3 offers Generate and Clone, with automatic duration.
@@ -1041,7 +1041,7 @@ def prompt_aid_properties() -> dict[str, Any]:
         "template_values": {
             "type": "object",
             "additionalProperties": {"type": "string"},
-            "description": "Replace each bracket field by its name without brackets",
+            "description": "Fill each {{blank}} in the template text, keyed by its name without the braces",
         },
         "per_reference_prompts": {
             "type": "array",

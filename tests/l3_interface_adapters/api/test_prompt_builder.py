@@ -1,5 +1,6 @@
 import pytest
 
+from studio.l1_entities.capabilities import TEMPLATE_BLANK
 from studio.l1_entities.errors import InvalidJob
 from studio.l3_interface_adapters.api.prompt_builder import prepare_prompt
 
@@ -11,7 +12,7 @@ MODE = {
             "avoids": [("Soft", "harsh shadows")],
         }
     ],
-    "templates": [{"name": "Portrait", "text": "A portrait of [subject] in [place]."}],
+    "templates": [{"name": "Portrait", "text": "A portrait of {{subject}} in {{place}}."}],
     "params": [{"id": "negative", "default": ""}, {"id": "guidance", "default": 1, "with_negative": 2.5}],
     "each_reference": True,
 }
@@ -141,9 +142,8 @@ def test_localized_image_template_uses_canonical_field_ids_even_when_order_chang
     from studio.l3_interface_adapters.gateways.image.qwen_runtime.prompt_aids import GENERATE_TEMPLATES
 
     template = GENERATE_TEMPLATES[0]
-    import re
 
-    values = {key: "VALUE:" + key for key in re.findall(r"\[([^\]\n]+)\]", template.text)}
+    values = {key: "VALUE:" + key for key in TEMPLATE_BLANK.findall(template.text)}
     result = prepare_prompt(
         {"template": template.name, "template_locale": "zh-TW", "template_values": values},
         {"templates": [asdict(template)]},
@@ -155,7 +155,7 @@ def test_localized_image_template_uses_canonical_field_ids_even_when_order_chang
 def test_unknown_template_language_falls_back_to_canonical_text_and_rejects_bad_type():
     from studio.l1_entities.errors import InvalidJob
 
-    mode = {"templates": [{"name": "sample", "text": "A [subject]"}]}
+    mode = {"templates": [{"name": "sample", "text": "A {{subject}}"}]}
     assert (
         prepare_prompt(
             {"template": "sample", "template_locale": "unknown", "template_values": {"subject": "teapot"}}, mode
@@ -164,3 +164,25 @@ def test_unknown_template_language_falls_back_to_canonical_text_and_rejects_bad_
     )
     with pytest.raises(InvalidJob, match="template_locale"):
         prepare_prompt({"template": "sample", "template_locale": True}, mode)
+
+
+def test_square_brackets_in_a_template_are_the_models_words_not_blanks():
+    """Some models read [..] as their own syntax, so a template keeps it as written."""
+    mode = {"templates": [{"name": "tagged", "text": "A {{subject}} [style: ink]"}]}
+
+    result = prepare_prompt({"template": "tagged", "template_values": {"subject": "teapot"}}, mode)
+
+    assert result["prompt"] == "A teapot [style: ink]"
+
+
+def test_the_region_marker_is_filled_from_template_values_like_before():
+    from studio.l1_entities.errors import InvalidJob
+
+    mode = {"templates": [{"name": "Mark a region", "text": "Change only {{what}} in [the region you marked]."}]}
+    values = {"what": "the hat", "the region you marked": "the orange area of <image2>"}
+
+    result = prepare_prompt({"template": "Mark a region", "template_values": values}, mode)
+
+    assert result["prompt"] == "Change only the hat in the orange area of <image2>."
+    with pytest.raises(InvalidJob, match="Fill template field: the region you marked"):
+        prepare_prompt({"template": "Mark a region", "template_values": {"what": "the hat"}}, mode)

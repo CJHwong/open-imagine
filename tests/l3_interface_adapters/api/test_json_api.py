@@ -627,7 +627,7 @@ def test_structured_image_looks_and_templates_use_the_requested_capabilities(mon
     mode = replace(
         original.mode("generate"),
         looks=(LookRow("Light", (("Soft", "Soft window light."),)),),
-        templates=(Template("Portrait", "", "A portrait of [subject]."),),
+        templates=(Template("Portrait", "", "A portrait of {{subject}}."),),
     )
     capabilities = replace(original, modes=(mode,))
     requested = []
@@ -691,7 +691,7 @@ def test_video_prompt_aids_follow_its_mode_and_templates(monkeypatch):
             VideoMode("generate", "Generate", looks=(LookRow("Camera", (("Fixed", "Fixed camera."),)),)),
             VideoMode("edit", "Edit"),
         ),
-        templates=(Template("Scene", "", "A [subject] rests on a table."),),
+        templates=(Template("Scene", "", "A {{subject}} rests on a table."),),
     )
     video = FakeVideo()
     monkeypatch.setattr(video, "capabilities", lambda backend: capabilities)
@@ -1230,7 +1230,7 @@ def test_an_image_plan_reads_the_body_of_a_run_through_its_prompt_step():
     original = FakeController().page().active
     mode = replace(
         original.mode("generate"),
-        templates=(Template("Portrait", "", "A portrait of [subject]."),),
+        templates=(Template("Portrait", "", "A portrait of {{subject}}."),),
         each_reference=True,
     )
     controller = PlanningController(replace(original, modes=(mode,)))
@@ -1760,8 +1760,8 @@ def test_resource_admission_composes_localized_template_before_image_form_valida
     template = Template(
         "Portrait",
         "",
-        "A portrait of [subject].",
-        translations=(TemplateTranslation("zh-TW", "人像", "", "[subject]的人像。"),),
+        "A portrait of {{subject}}.",
+        translations=(TemplateTranslation("zh-TW", "人像", "", "{{subject}}的人像。"),),
     )
     capabilities = replace(original, modes=(replace(original.mode("generate"), templates=(template,)),))
     controller = PlanningController(capabilities)

@@ -19,11 +19,11 @@ def main():
         page.locator("#templates-toggle").click()
         page.get_by_role("menuitem", name=re.compile("^人像照")).click()
         prompt = page.locator("#prompt")
-        assert prompt.input_value().startswith("在[地點]、[一天中的時刻]拍攝[人物：年齡、髮型、外貌]")  # noqa: RUF001
-        assert prompt.evaluate("input => input.value.slice(input.selectionStart,input.selectionEnd)") == "[地點]"
+        assert prompt.input_value().startswith("在{{地點}}、{{一天中的時刻}}拍攝{{人物：年齡、髮型、外貌}}")  # noqa: RUF001
+        assert prompt.evaluate("input => input.value.slice(input.selectionStart,input.selectionEnd)") == "{{地點}}"
         prompt.press("Tab")
         assert (
-            prompt.evaluate("input => input.value.slice(input.selectionStart,input.selectionEnd)") == "[一天中的時刻]"
+            prompt.evaluate("input => input.value.slice(input.selectionStart,input.selectionEnd)") == "{{一天中的時刻}}"
         )
         expect(page.locator("#go")).to_be_disabled()
         print("PASS Image template text and fillable placeholders follow the UI language", flush=True)
@@ -32,7 +32,7 @@ def main():
         page.locator("#video-templates-toggle").click()
         expect(page.get_by_role("menuitem", name="第一格", exact=True)).to_have_count(0)
         page.get_by_role("menuitem", name=re.compile("^運鏡")).click()
-        assert page.locator("#video-prompt").input_value().startswith("[人物或物件]在[地點]")
+        assert page.locator("#video-prompt").input_value().startswith("{{人物或物件}}在{{地點}}")
         print("PASS Video template text is localized and reference-only templates stay hidden", flush=True)
 
         context.request.post(BASE + "/api/v1/voice/backend", data={"backend": "auk_base"})
@@ -61,7 +61,7 @@ def main():
         page.locator("#templates-toggle").click()
         page.get_by_role("menuitem", name=re.compile("^Portrait photo")).click()
         assert (
-            page.locator("#prompt").input_value().startswith("Close-up portrait photograph of [who: age, hair, look]")
+            page.locator("#prompt").input_value().startswith("Close-up portrait photograph of {{who: age, hair, look}}")
         )
         print("PASS English template text remains unchanged", flush=True)
         assert not errors, errors
