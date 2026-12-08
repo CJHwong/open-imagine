@@ -8,6 +8,7 @@
 #   "annotated-doc==0.0.5",
 #   "annotated-types==0.8.0",
 #   "anyio==4.15.1",
+#   "av==19.0.2",
 #   "attrs==26.1.0",
 #   "certifi==2026.10.18",
 #   "cffi==2.1.1",
@@ -269,12 +270,21 @@ def render(engine, models, request, emit):
 
     def save(_path, video, fps, audio, sample_rate, *, crf, **_options):
         nonlocal encoded, streams
-        encoded = media.encode_mp4(video, fps, audio, sample_rate, crf=crf)
+        if "frames" in decoded:
+            # An extension delivers the source, on the canvas at 24 fps, and then the new frames.
+            # A 24 fps copy of a 29.97 fps source drops a fifth of its frames, so only the new
+            # frames and their sound come from here; the source keeps its own frames and times.
+            skip = decoded["frames"]
+            width, height = request["width"], request["height"]
+            fresh, tail = video[skip:], audio[:, round(skip / fps * sample_rate) :]
+            encoded = media.extend_clip(clip, fresh, tail, sample_rate, width, height, crf=crf)
+            frames = media.probe_media(clip)["frames"] + int(request["extend_frames"])
+        else:
+            encoded = media.encode_mp4(video, fps, audio, sample_rate, crf=crf)
+            frames = request["frames"]
         streams = media.inspect_mp4(encoded)
         picture = next(stream for stream in streams if stream["codec_type"] == "video")
         sound = next(stream for stream in streams if stream["codec_type"] == "audio")
-        # An extension delivers the source, on the canvas at 24 fps, and then the new frames.
-        frames = decoded["frames"] + int(request["extend_frames"]) if "frames" in decoded else request["frames"]
         if (
             picture["width"] != request["width"]
             or picture["height"] != request["height"]

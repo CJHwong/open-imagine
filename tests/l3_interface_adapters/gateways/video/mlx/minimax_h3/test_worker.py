@@ -16,7 +16,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import E
 
 
 @pytest.fixture
-def fake_engine(media_tools):
+def fake_engine(media_tools, fake_av):
     class Recorder:
         def __init__(self, path, settings):
             self.path = path
@@ -583,6 +583,41 @@ def test_worker_extends_a_source_clip_held_in_memory(fake_engine, tmp_path, monk
     assert seen["probe"]["frames"] == 30 and seen["probe"]["has_audio"] is bool(channels)
     assert seen["sound"][0] == 2 and (seen["sound"][1] > 0) is bool(channels)
     assert not list(tmp_path.iterdir())
+
+
+def test_worker_keeps_the_source_frames_and_takes_only_the_new_frames_and_their_sound(
+    fake_engine, tmp_path, monkeypatch
+):
+    seen = {}
+
+    def main():
+        video = fake_engine.read_video_frames(worker.SOURCE, 32, 32)
+        frames = np.zeros((len(video) + 4, 32, 32, 3), dtype=np.uint8)
+        frames[len(video) :] = 9
+        audio = np.tile(np.arange(40000, dtype=np.float32), (2, 1))
+        fake_engine.save_mp4(None, frames, 24, audio, 32000, crf=21)
+        return 0
+
+    fake_engine.main = main
+    media = worker.load_module(Path(worker.__file__).with_name("media.py"), "_open_imagine_h3_media")
+    real = media.extend_clip
+    monkeypatch.setattr(worker, "load_module", lambda path, name: media)
+
+    def extend(source, video, audio, sample_rate, width, height, *, crf):
+        seen.update(source=source, video=video, audio=audio, geometry=(sample_rate, width, height, crf))
+        return real(source, video, audio, sample_rate, width, height, crf=crf)
+
+    monkeypatch.setattr(media, "extend_clip", extend)
+    source = source_clip()
+
+    data = worker.render(fake_engine, tmp_path, request(source=source, extend_frames=4), lambda _: None)
+
+    # 30 frames at 30 fps decode to 24 at 24 fps: the new frames and sound start after one second.
+    assert seen["source"] == base64.b64decode(source) and seen["geometry"] == (32000, 32, 32, 21)
+    assert seen["video"].shape == (4, 32, 32, 3) and (seen["video"] == 9).all()
+    assert seen["audio"].shape == (2, 8000) and seen["audio"][0, 0] == 32000
+    # Every one of the source's 30 frames, then the 4 new ones.
+    assert media.inspect_mp4(data)[0]["nb_read_packets"] == "34"
 
 
 def test_worker_refuses_an_extension_that_lost_frames(fake_engine, tmp_path):

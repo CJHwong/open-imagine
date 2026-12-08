@@ -1,10 +1,9 @@
 """A stand-in ffmpeg and ffprobe for the H3 media tests, so the suite needs no media tools.
 
-The first argument names the tool. As ffmpeg, it checks the command that the plugin builds:
-raw RGB frames on stdin, a WAV on the descriptor that `pipe:N` names, and the MP4 on stdout,
-with no file path. `-frames:v` caps the frame count, as it does in ffmpeg. The answer is a
-header that names what arrived. As ffprobe, it reads that header back in ffprobe's JSON shape,
-and it counts packets only when the command asks for them.
+The first argument names the tool. ffmpeg only decodes here: H3 writes its clips with PyAV, and
+the stand-in PyAV in the tests writes the same header that names what arrived. As ffprobe, it
+reads that header back in ffprobe's JSON shape, and it counts packets only when the command asks
+for them.
 
 A command that asks for `f32le` decodes a track from stdin. Each 1000 bytes of the track are one
 second, and the answer is stereo float32 with a ramp on the left and its negative on the right.
@@ -14,18 +13,14 @@ ffmpeg reports "partial file" there and still exits 0.
 
 A source clip is the same header, naming its `frames`, `fps`, `width`, `height` and, when it has
 sound, `channels` and `rate`. A command with `-vf` decodes its picture onto the canvas that the
-filter crops to, at the filter's frame rate, as zeros. A command that copies the picture stream
-takes the clip on stdin and a WAV on the descriptor that `pipe:N` names. ffprobe with
+filter crops to, at the filter's frame rate, as zeros. ffprobe with
 `-show_format` reports a clip's frame rate and its duration, or the header's `container` seconds
 when it names them, and leaves out a sound it lacks.
 """
 
-import io
 import json
-import os
 import struct
 import sys
-import wave
 
 HEADER = b"\0\0\0\x18ftypfake"
 
@@ -63,44 +58,12 @@ def decode_picture(arguments: list[str]) -> None:
     sys.stdout.buffer.write(bytes(frames * width * height * 3))
 
 
-def copy_picture(arguments: list[str]) -> None:
-    inputs = [arguments[index + 1] for index, value in enumerate(arguments) if value == "-i"]
-    if len(inputs) != 2 or inputs[0] != "pipe:0" or not inputs[1].startswith("pipe:") or arguments[-1] != "pipe:1":
-        sys.exit("fake ffmpeg: every input and the output must be a pipe")
-    data = sys.stdin.buffer.read()
-    if not data.startswith(HEADER):
-        sys.exit("fake ffmpeg: invalid clip")
-    facts = json.loads(data[len(HEADER) :])
-    with os.fdopen(int(inputs[1].removeprefix("pipe:")), "rb") as stream, wave.open(io.BytesIO(stream.read())) as sound:
-        facts.update(channels=sound.getnchannels(), rate=sound.getframerate())
-    sys.stdout.buffer.write(HEADER + json.dumps(facts).encode())
-
-
 def ffmpeg(arguments: list[str]) -> None:
     if "f32le" in arguments:
         return decode(arguments)
     if "-vf" in arguments:
         return decode_picture(arguments)
-    if "copy" in arguments:
-        return copy_picture(arguments)
-    inputs = [arguments[index + 1] for index, value in enumerate(arguments) if value == "-i"]
-    if len(inputs) != 2 or inputs[0] != "pipe:0" or not inputs[1].startswith("pipe:") or arguments[-1] != "pipe:1":
-        sys.exit("fake ffmpeg: every input and the output must be a pipe")
-    width, height = map(int, arguments[arguments.index("-s") + 1].split("x"))
-    frame = width * height * 3
-    video = sys.stdin.buffer.read()
-    with os.fdopen(int(inputs[1].removeprefix("pipe:")), "rb") as stream, wave.open(io.BytesIO(stream.read())) as sound:
-        channels, rate = sound.getnchannels(), sound.getframerate()
-    if not video or len(video) % frame:
-        sys.exit("fake ffmpeg: the video pipe holds no whole frames")
-    facts = {
-        "width": width,
-        "height": height,
-        "frames": min(len(video) // frame, int(arguments[arguments.index("-frames:v") + 1])),
-        "channels": channels,
-        "rate": rate,
-    }
-    sys.stdout.buffer.write(HEADER + json.dumps(facts).encode())
+    sys.exit("fake ffmpeg: H3 writes its clips with PyAV, so ffmpeg only decodes")
 
 
 def ffprobe(arguments: list[str]) -> None:

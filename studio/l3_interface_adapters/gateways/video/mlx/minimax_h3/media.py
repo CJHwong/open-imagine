@@ -1,25 +1,25 @@
 """Encode, inspect and decode media bytes without a media file on disk."""
 
 import io
+import itertools
 import json
-import os
 import shutil
 import struct
 import subprocess
 import threading
-import wave
 from contextlib import suppress
+from fractions import Fraction
 from typing import IO, cast
 
 import numpy as np
 
 # The boxes on the path from `moov` to the chunk offset tables.
 INDEX_CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"stbl"}
-# A fragmented MP4 on a pipe, with edit lists. `empty_moov` alone writes none, so a player plays
-# the AAC encoder's 1024 priming samples and the sound starts 32 ms late. `delay_moov` holds the
-# index until the first fragment, so it carries the edit list that skips them, and every sample
-# plays at its own time with none of the sound cut.
-FRAGMENTED_MP4 = "frag_keyframe+empty_moov+delay_moov"
+# The clock of an encoded picture, in ticks per second: 24, 25, 30 and their 1000/1001 rates
+# each land on whole ticks, so a variable-rate clip keeps every frame's time exactly.
+TICKS = 120000
+# The samples in one AAC frame.
+AAC_FRAME = 1024
 
 
 def check_tools():
@@ -29,84 +29,52 @@ def check_tools():
 
 
 def encode_mp4(video, fps, audio, sample_rate, *, crf=18):
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        raise RuntimeError("Install ffmpeg for H3 video encoding.")
+    """The clip as a conventional MP4 in memory: every frame at `fps`, and the sound cut or padded
+    to the same length. The index sits in front, so a browser starts to play before the end."""
     video = np.ascontiguousarray(video, dtype=np.uint8)
     frames, height, width, _ = video.shape
-    wave_bytes = _wave(audio, sample_rate)
-    read_fd, write_fd = os.pipe()
-    command = [
-        ffmpeg,
-        "-v",
-        "error",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        f"{width}x{height}",
-        "-r",
-        str(fps),
-        "-i",
-        "pipe:0",
-        "-f",
-        "wav",
-        "-i",
-        f"pipe:{read_fd}",
-        "-filter:a",
-        f"apad,atrim=duration={frames / fps:.6f}",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-frames:v",
-        str(frames),
-        "-c:v",
-        "libx264",
-        # No B-frames, so the picture's first frame is shown at time 0, with the sound's first sample.
-        "-bf",
-        "0",
-        "-crf",
-        str(crf),
-        "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        FRAGMENTED_MP4,
-        "-use_editlist",
-        "1",
-        "-f",
-        "mp4",
-        "pipe:1",
-    ]
+    step = TICKS / Fraction(fps).limit_denominator(1001)
+    pictures = ((frame, round(index * step)) for index, frame in enumerate(video))
+    return _encode(pictures, lambda: _fit(audio, round(frames / fps * sample_rate)), sample_rate, width, height, crf)
 
-    def send_audio():
-        with suppress(BrokenPipeError), os.fdopen(write_fd, "wb") as stream:
-            stream.write(wave_bytes.getbuffer())
 
-    try:
-        process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(read_fd,)
-        )
-    except BaseException:
-        os.close(write_fd)
-        raise
-    finally:
-        os.close(read_fd)
-    sender = threading.Thread(target=send_audio, daemon=True)
-    sender.start()
-    try:
-        # Python 3.12 writes buffer views in chunks; its type stub accepts only bytes.
-        output, _ = process.communicate(memoryview(video).cast("B"), timeout=180)  # ty: ignore[invalid-argument-type]
-    except BaseException:
-        process.kill()
-        process.communicate()
-        raise
-    finally:
-        sender.join(timeout=3)
-    if process.returncode:
-        raise RuntimeError("H3 MP4 encoding failed.")
-    return output
+def extend_clip(source, video, audio, sample_rate, width, height, *, crf=18):
+    """A source clip with new frames after it, as one variable-rate MP4 in memory.
+
+    Every source frame keeps its own time, cover-scaled onto the canvas as `decode_video` does,
+    and the new frames follow at 24 fps from the end of the source's last frame. The sound is
+    the source's own sound on the picture's clock, then `audio`, from the first new frame."""
+    av = _av()
+    found = {"end": 0, "count": 0}
+
+    def source_pictures():
+        # One source frame at a time, straight to the encoder. A list would hold a second copy of
+        # the whole source beside the engine's own array: about 5 GB for a 10 s 60 fps phone clip.
+        # PyAV seeks in memory, so it reads an index at the end of the clip as it is.
+        with av.open(io.BytesIO(source)) as container:
+            stream = container.streams.video[0]
+            origin = None
+            for frame in container.decode(stream):
+                time = Fraction(frame.pts) * frame.time_base
+                origin = time if origin is None else origin
+                ticks = round((time - origin) * TICKS)
+                yield _cover(frame, width, height), ticks
+                length = frame.duration * frame.time_base if frame.duration else 1 / stream.average_rate
+                found["end"], found["count"] = max(found["end"], ticks + round(length * TICKS)), found["count"] + 1
+        if not found["count"]:
+            raise RuntimeError("H3 could not decode the source clip.")
+
+    def new_pictures():
+        # Read lazily: the source's end is known once its last frame has gone to the encoder.
+        for index, frame in enumerate(video):
+            yield frame, found["end"] + round(index * TICKS / 24)
+
+    def sound():
+        head = _fit(decode_source_audio(source, sample_rate), round(found["end"] / TICKS * sample_rate))
+        tail = _fit(audio, round(len(video) / 24 * sample_rate))
+        return np.concatenate([head, tail], axis=1)
+
+    return _encode(itertools.chain(source_pictures(), new_pictures()), sound, sample_rate, width, height, crf)
 
 
 def inspect_mp4(data):
@@ -280,63 +248,93 @@ def _picture_start(data):
 
 
 def mux_audio(source, audio, sample_rate):
-    """Give a source clip held in memory a new soundtrack, and copy its picture stream untouched.
+    """Give a source clip held in memory a new soundtrack, and copy its picture packets untouched,
+    each at its own time, so a variable-rate source stays variable-rate.
 
-    The engine's `mux_audio_onto_video` does the same with files on disk. Here the clip arrives on
-    stdin and the WAV on a pipe, and a fragmented MP4 leaves on stdout. The sound is padded or cut
-    to the picture's duration."""
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg is None:
-        raise RuntimeError("Install ffmpeg for H3 source clips.")
-    source = faststart(source)
-    duration = probe_media(source)["duration"]
-    trim = ["-filter:a", f"apad,atrim=duration={duration:.6f}"] if duration > 0 else ["-shortest"]
-    wave_bytes = _wave(audio, sample_rate)
-    read_fd, write_fd = os.pipe()
-    command = [
-        ffmpeg, "-v", "error", "-i", "pipe:0", "-f", "wav", "-i", f"pipe:{read_fd}",
-        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", *trim, "-c:a", "aac", "-b:a", "192k",
-        "-movflags", FRAGMENTED_MP4, "-use_editlist", "1", "-f", "mp4", "pipe:1",
-    ]  # fmt: skip
+    The engine's `mux_audio_onto_video` does the same with files on disk. The sound starts at the
+    picture's first frame and is padded or cut to the picture's length."""
+    av = _av()
+    output = io.BytesIO()
+    with av.open(io.BytesIO(source)) as container, av.open(output, "w", format="mp4") as target:
+        picture = container.streams.video[0]
+        copy = target.add_stream_from_template(picture)
+        sound = _sound_stream(target, sample_rate)
+        # The packets go out as they come in, with their own timestamps; the sound waits for them.
+        packets = [packet for packet in container.demux(picture) if packet.dts is not None]
+        if not packets:
+            raise RuntimeError("H3 could not read the source clip.")
+        start = min(packet.pts * packet.time_base for packet in packets)
+        end = max((packet.pts + packet.duration) * packet.time_base for packet in packets)
+        for packet in packets:
+            packet.stream = copy
+            target.mux(packet)
+        _send_sound(target, sound, _fit(audio, round((end - start) * sample_rate)), round(start * sample_rate))
+    return faststart(output.getvalue())
 
-    def send_audio():
-        with suppress(BrokenPipeError), os.fdopen(write_fd, "wb") as stream:
-            stream.write(wave_bytes.getbuffer())
 
-    try:
-        process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(read_fd,)
+def _av():
+    # PyAV lives in the worker's environment only; the studio's own environment has none.
+    import av  # ty: ignore[unresolved-import]
+
+    return av
+
+
+def _fit(audio, samples):
+    """The sound as float32 stereo, exactly `samples` long: cut, or padded with silence."""
+    audio = np.asarray(audio, dtype=np.float32)[:, :samples]
+    return np.pad(audio, ((0, 0), (0, samples - audio.shape[1])))
+
+
+def _cover(frame, width, height):
+    """A decoded frame cover-scaled onto the canvas and centre-cropped, as `decode_video`'s
+    `scale=...:force_original_aspect_ratio=increase:flags=lanczos,crop=...` does it."""
+    scaled_width = max(width, round(height * frame.width / frame.height))
+    scaled_height = max(height, round(width * frame.height / frame.width))
+    image = frame.to_ndarray(width=scaled_width, height=scaled_height, format="rgb24", interpolation="LANCZOS")
+    left, top = (scaled_width - width) // 2, (scaled_height - height) // 2
+    # A copy, so the crop does not keep the whole scaled frame alive.
+    return image[top : top + height, left : left + width].copy()
+
+
+def _encode(pictures, sound, sample_rate, width, height, crf):
+    """Encode `(rgb frame, time in TICKS)` pairs, then the sound that `sound()` gives from time 0,
+    into a conventional MP4. The sound is asked for after the last picture, so its length can
+    depend on where the pictures ended."""
+    av = _av()
+    output = io.BytesIO()
+    with av.open(output, "w", format="mp4") as target:
+        stream = target.add_stream("libx264", rate=24, options={"crf": str(crf)})
+        stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        stream.time_base = stream.codec_context.time_base = Fraction(1, TICKS)
+        # No B-frames, so the picture's first frame is shown at time 0, with the sound's first sample.
+        stream.codec_context.max_b_frames = 0
+        audio_stream = _sound_stream(target, sample_rate)
+        for image, ticks in pictures:
+            frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(image, dtype=np.uint8), format="rgb24")
+            frame.pts, frame.time_base = ticks, stream.time_base
+            target.mux(stream.encode(frame))
+        target.mux(stream.encode(None))
+        _send_sound(target, audio_stream, sound(), 0)
+    return faststart(output.getvalue())
+
+
+def _sound_stream(target, sample_rate):
+    sound = target.add_stream("aac", rate=int(sample_rate), layout="stereo")
+    sound.bit_rate = 192000
+    return sound
+
+
+def _send_sound(target, stream, audio, start):
+    """Encode every sample, from sample `start` on the clip's clock. The encoder's priming is not
+    cut here: the muxer writes the edit list that skips it."""
+    av = _av()
+    for offset in range(0, audio.shape[1], AAC_FRAME):
+        frame = av.AudioFrame.from_ndarray(
+            np.ascontiguousarray(audio[:, offset : offset + AAC_FRAME]), format="fltp", layout="stereo"
         )
-    except BaseException:
-        os.close(write_fd)
-        raise
-    finally:
-        os.close(read_fd)
-    sender = threading.Thread(target=send_audio, daemon=True)
-    sender.start()
-    try:
-        output, _ = process.communicate(source, timeout=180)
-    except BaseException:
-        process.kill()
-        process.communicate()
-        raise
-    finally:
-        sender.join(timeout=3)
-    if process.returncode:
-        raise RuntimeError("H3 could not put the new sound on the source clip.")
-    return output
-
-
-def _wave(audio, sample_rate):
-    """The sound as a 16-bit WAV in memory, every sample of it."""
-    audio = np.asarray(audio, dtype=np.float32)
-    wave_bytes = io.BytesIO()
-    with wave.open(wave_bytes, "wb") as writer:
-        writer.setnchannels(audio.shape[0])
-        writer.setsampwidth(2)
-        writer.setframerate(sample_rate)
-        writer.writeframes((np.clip(audio.T, -1, 1) * 32767).astype("<i2").tobytes())
-    return wave_bytes
+        frame.sample_rate, frame.pts, frame.time_base = stream.rate, start + offset, Fraction(1, stream.rate)
+        target.mux(stream.encode(frame))
+    target.mux(stream.encode(None))
 
 
 def faststart(data):
