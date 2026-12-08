@@ -1,7 +1,7 @@
 import pytest
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.reference import ReferenceKind, ReferenceStrength
+from studio.l1_entities.reference import ReferenceKind, ReferenceStrength, format_seconds
 
 
 def test_a_strength_range_opens_inside_itself():
@@ -154,3 +154,10 @@ def test_a_limit_reads_in_two_decimals_and_compares_exactly():
 def test_a_shortest_length_sits_above_zero_and_within_the_longest(min_seconds):
     with pytest.raises(ValueError, match="shortest length"):
         ReferenceKind("video", 0, 1, max_seconds=14.375, min_seconds=min_seconds)
+
+
+@pytest.mark.parametrize(
+    ("value", "words"), [(145 / 24, "6.04"), (6.0, "6"), (0.16, "0.16"), (22 / 24, "0.92"), (5.2, "5.2")]
+)
+def test_a_time_reads_in_at_most_two_decimals(value, words):
+    assert format_seconds(value) == words
