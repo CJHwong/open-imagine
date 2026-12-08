@@ -33,7 +33,8 @@ from tests.support.memory_estimates import json_list_reference as json_list_refe
         {"enhance": False, "references": [{"kind": "keyframe"}]},
         {"fast_mode": True, "references": [{"kind": "keyframe"}]},
         {"loras": [{"id": "big"}], "references": [{"kind": "keyframe"}]},
-        {"audio": "track", "width": 1280, "height": 704, "num_frames": 201},
+        {"audio": "track", "width": 1920, "height": 1088, "num_frames": 113},
+        {"width": 1920, "height": 1088, "num_frames": 161},
     ),
 )
 def test_ltx_fails_closed_for_unmeasured_modes_and_inputs(changes):
@@ -41,15 +42,27 @@ def test_ltx_fails_closed_for_unmeasured_modes_and_inputs(changes):
     assert estimate("video", "ltx_2_5", **request) is None
 
 
-def test_ltx_estimates_its_largest_measured_clip_on_the_line():
-    assert estimate("video", "ltx_2_5", width=1280, height=704, num_frames=361) == pytest.approx(
-        22.1 + 0.46 * (40.48 - 0.576) + 1.5, abs=0.01
+def test_ltx_estimates_the_top_of_its_line():
+    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=153) == pytest.approx(
+        22.1 + 0.46 * (40.8 - 0.576) + 1.5, abs=0.01
     )
     assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=97) == pytest.approx(35.53, abs=0.01)
 
 
-def test_ltx_fails_closed_past_the_largest_measured_clip(monkeypatch):
-    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=153) is None
+# 1920x1088x193 and 241 finished on 2026-12-08 under heavy memory compression, with about 7 GiB
+# free left, so the line covers them but they keep no figure. 161 and 265 were not run.
+@pytest.mark.parametrize("frames", (193, 241))
+def test_ltx_gives_no_figure_to_a_clip_that_finished_only_under_heavy_compression(frames):
+    assert estimate("video", "ltx_2_5", width=1920, height=1088, num_frames=frames) is None
+
+
+# Sizes the API takes off the page's menu, just past each top: 40.82 and 28.60 thousand tokens.
+def test_an_api_size_just_past_either_top_has_no_figure():
+    assert estimate("video", "ltx_2_5", width=896, height=1728, num_frames=209) is None
+    assert estimate("video", "ltx_2_5", width=1600, height=704, num_frames=201, audio="track") is None
+
+
+def test_ltx_fails_closed_past_the_top_of_its_line(monkeypatch):
     monkeypatch.setattr(ltx_memory, "tokens", lambda *args: ltx_memory.NO_ENHANCE_LAST_TOKENS + 0.001)
 
     assert estimate("video", "ltx_2_5", width=384, height=384, num_frames=25) is None
@@ -169,7 +182,13 @@ def test_a_clip_with_the_prompt_pass_stays_under_the_plain_line_less_the_margin(
 # The 2026-12-07 rows past 26.5 k tokens, the prompt pass on, the process tree's footprint peak.
 @pytest.mark.parametrize(
     ("shape", "measured"),
-    (((1280, 704, 241), 32.28), ((1920, 1088, 121), 33.99), ((1280, 704, 361), 37.21)),
+    (
+        ((1280, 704, 241), 32.28),
+        ((1920, 1088, 121), 33.99),
+        ((1280, 704, 361), 37.21),
+        # 2026-12-08: each process's own kernel peak, the higher of the two ledger figures.
+        ((1920, 1088, 153), 38.21),
+    ),
 )
 def test_the_line_covers_the_largest_clips_measured(shape, measured):
     width, height, frames = shape
@@ -180,7 +199,16 @@ def test_the_line_covers_the_largest_clips_measured(shape, measured):
 
 @pytest.mark.parametrize(
     ("shape", "measured"),
-    (((1024, 576, 153), 37.82), ((1024, 576, 241), 39.96), ((1280, 704, 193), 38.24)),
+    (
+        ((1024, 576, 153), 37.82),
+        ((1024, 576, 241), 39.96),
+        ((1280, 704, 193), 38.24),
+        # 2026-12-08, each process's own kernel peak. 1024x576x361 was held out of the extension.
+        ((1280, 704, 209), 40.86),
+        ((1024, 576, 361), 42.90),
+        ((1920, 1088, 97), 38.75),
+        ((1920, 1088, 105), 39.27),
+    ),
 )
 def test_the_track_line_covers_the_largest_clips_measured_with_a_track(shape, measured):
     width, height, frames = shape
@@ -198,15 +226,15 @@ def test_fast_mode_and_a_lora_add_their_measured_share_to_either_line():
 
 
 def test_a_track_has_its_own_line_up_to_the_largest_clip_measured_with_one():
-    track = {"width": 1280, "height": 704, "num_frames": 193, "audio": "track"}
-    assert estimate("video", "ltx_2_5", **track) == pytest.approx(27.5 + 0.96 * (22.0 - 0.576) + 1.5, abs=0.01)
+    track = {"width": 1920, "height": 1088, "num_frames": 105, "audio": "track"}
+    assert estimate("video", "ltx_2_5", **track) == pytest.approx(27.5 + 0.96 * (28.56 - 0.576) + 1.5, abs=0.01)
     assert estimate("video", "ltx_2_5", fast_mode=True, **track) == pytest.approx(
         estimate("video", "ltx_2_5", **track) + 0.1
     )
     assert estimate("video", "ltx_2_5", loras=[{"id": "big"}], **track) == pytest.approx(
         estimate("video", "ltx_2_5", **track) + 2.0
     )
-    assert estimate("video", "ltx_2_5", **{**track, "num_frames": 201}) is None
+    assert estimate("video", "ltx_2_5", **{**track, "num_frames": 113}) is None
 
 
 LOOK = [{"name": "look.png", "image": "png", "frame_index": 0, "strength": 1}]
