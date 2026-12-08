@@ -120,6 +120,11 @@ def say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+class Rejected(ValueError):
+    """The job's input was refused before the GPU saw any of it. The reply marks it
+    "rejected", and the studio keeps the model loaded rather than starting a new child."""
+
+
 def answer(document: dict) -> None:
     print(json.dumps(document), flush=True)
 
@@ -513,8 +518,20 @@ def fitted(image, width: int, height: int):
 def decode_track(encoded: str, rate: int, limit: int, start: int = 0):
     """The track as stereo float samples at the audio VAE's rate, decoded in memory, from sample
     `start` and only as far as `limit` samples after it: the pipeline cuts a reference to the
-    clip's length anyway, and a drive covers the clip and no more."""
+    clip's length anyway, and a drive covers the clip and no more.
+
+    A track PyAV cannot read, or one with no sound from its start, refuses the job. Decoding runs
+    on the CPU, before the audio VAE or the pipeline touches the GPU, so the loaded model is as
+    it was. Any other failure, a missing library among them, stays an engine failure."""
     import av
+
+    try:
+        return _decoded(av, encoded, rate, limit, start)
+    except (ValueError, av.FFmpegError) as error:
+        raise Rejected(f"{type(error).__name__}: {error}") from None
+
+
+def _decoded(av, encoded: str, rate: int, limit: int, start: int):
     import numpy as np
 
     pieces, kept = [], 0
@@ -656,6 +673,8 @@ def main() -> int:
         try:
             job = json.loads(line)
             answer({**run(pipe, job, arguments.flash), "request_id": job.get("request_id", "")})
+        except Rejected as error:
+            answer({"error": str(error), "kind": "rejected", "request_id": job.get("request_id", "")})
         except Exception as error:  # the parent turns this into a failed job
             answer({"error": f"{type(error).__name__}: {error}", "request_id": job.get("request_id", "")})
         finally:

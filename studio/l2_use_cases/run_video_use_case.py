@@ -4,7 +4,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 
-from studio.l1_entities.errors import BackendBusy, BackendChanged, Cancelled
+from studio.l1_entities.errors import BackendBusy, BackendChanged, Cancelled, RejectedInput
 from studio.l1_entities.video_job import VideoJob, VideoResult
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
 from studio.l2_use_cases.boundaries.progress_gateway import ProgressGateway
@@ -42,8 +42,10 @@ class RunVideoUseCase:
                 self._residency.release_active()
                 self._progress.clear_cancel()
                 raise
-            except Exception:
-                self._residency.release_active()
+            except Exception as error:
+                # A refused input left the engine as it was, so the model stays loaded.
+                if not isinstance(error, RejectedInput):
+                    self._residency.release_active()
                 if self._progress.cancel_requested():
                     self._progress.clear_cancel()
                     raise Cancelled("video generation was cancelled") from None
@@ -91,8 +93,10 @@ class RunVideoUseCase:
                     self._progress.set_step,
                     lambda: cancelled() or self._progress.cancel_requested(),
                 )
-            except Exception:
-                self._residency.release_active()
+            except Exception as error:
+                # A refused input left the engine as it was, so the model stays loaded.
+                if not isinstance(error, RejectedInput):
+                    self._residency.release_active()
                 raise
             return [replace(result, loras=jobs[0].loras) for result in results]
         except Exception:

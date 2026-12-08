@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, BackendChanged, Cancelled
+from studio.l1_entities.errors import BackendBusy, BackendChanged, Cancelled, InvalidJob, RejectedInput
 from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.run_progress import RunProgress
 from studio.l1_entities.video_job import VideoJob
@@ -344,3 +344,44 @@ def test_video_cancel_only_matches_the_active_request_id():
     assert progress.cancel_requested() is False
     assert use_case.cancel("run-a") is True
     assert progress.cancel_requested() is True
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize(
+    ("failure", "kept"), [(RejectedInput("unreadable track"), True), (InvalidJob("no clip"), False)]
+)
+def test_only_a_rejected_input_keeps_the_video_model_loaded(batch, failure, kept):
+    """A refused input leaves the engine as it was, so the next job runs warm. Any other
+    failure, a bad-input one the engine itself reported included, still frees the model."""
+    use_case, _, _, video, _, residency, _ = setup(failure)
+
+    with pytest.raises(InvalidJob):
+        if batch:
+            use_case.execute_batch([job()], "video-fake", "run", lambda *args: None, lambda *args: None, lambda: False)
+        else:
+            use_case.execute(job(), "video-fake", "run")
+
+    assert residency.resident_ids() == (("video-fake",) if kept else ())
+    assert video.releases == (0 if kept else 1)
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_a_refusal_that_meets_a_cancel_reports_the_cancel_and_keeps_the_model(batch):
+    """A stop pressed while the input is refused reads as a stop, as it did before, and leaves no
+    stop pending for the next run. Only the release changes."""
+    use_case, _, _, video, progress, residency, _ = setup()
+
+    def refuse(job, step=None, stop=None):
+        assert progress.request_cancel("run")
+        raise RejectedInput("unreadable track")
+
+    video.run = refuse
+
+    with pytest.raises(Cancelled):
+        if batch:
+            use_case.execute_batch([job()], "video-fake", "run", lambda *args: None, lambda *args: None, lambda: False)
+        else:
+            use_case.execute(job(), "video-fake", "run")
+
+    assert residency.resident_ids() == ("video-fake",)
+    assert not progress.cancel_requested()
