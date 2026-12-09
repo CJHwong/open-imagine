@@ -101,7 +101,8 @@ fetch_loras = false
 # H3 Flash, minimax_h3_flash, reads this section too, and Video opens on it. It needs the
 # h3-flash-dit-q8 pack in model_dir before its first run.
 # Flash takes pictures only with a second pack, h3-flash-ref-dit-q8, in model_dir. It is optional.
-# Flash offers the [[minimax_h3.loras]] tables too. No run tried a LoRA or a track on its weights.
+# Flash offers the [[minimax_h3.loras]] tables too, except one that names a transformer (Remake,
+# Base only). No run tried a LoRA or a track on its weights.
 engine_dir = "~/Library/Caches/open-imagine/engines/minimax-h3-63893b3"
 model_dir = "~/Library/Caches/models/minimax-h3"
 

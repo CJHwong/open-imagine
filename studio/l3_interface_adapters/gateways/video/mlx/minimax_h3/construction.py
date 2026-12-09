@@ -95,11 +95,14 @@ def minimax_h3_backend(config, *, execute_process, **_):
 def minimax_h3_flash_backend(config, *, execute_process, **_):
     """Flash runs on the engine and the model folder of the [minimax_h3] section. It offers the
     LoRAs of that section's tables. They were trained on base H3, and none was tried on Flash.
+    A table that names a transformer is left out: its LoRA runs on H3 Base only, and Flash
+    refuses it at run time.
 
     It offers pictures when the folder holds the picture pack at start. The pack is a second
     download, so a folder without it keeps every other kind of clip."""
     settings = config.backend("minimax_h3")
-    loras = lora_tables(settings)
+    tables = lora_tables(settings)
+    loras = replace(tables, files=tuple(item for item in tables.files if not item.transformer))
     models = Path(settings.get("model_dir", DEFAULT_MODELS)).expanduser()
     record = flash_capabilities(weights_ready(models, FLASH_PICTURE_PACK))
     return MinimaxH3FlashBackendGateway(
