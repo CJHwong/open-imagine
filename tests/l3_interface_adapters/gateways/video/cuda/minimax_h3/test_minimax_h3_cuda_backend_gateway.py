@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
-from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput, StudioError
+from studio.l1_entities.lora import LoraSkip, LoraUse, lora_unfit
 from studio.l1_entities.reference import AUDIO, PICTURE, REFERENCE, VIDEO
 from studio.l1_entities.video_job import (
     VideoAudio,
@@ -25,6 +25,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda
     clip_payload,
     flash_schedule,
 )
+from tests.support.loras import lora_table
 
 
 def job(**overrides):
@@ -167,16 +168,90 @@ def test_a_drive_track_with_pictures_runs_the_reference_workflow_without_a_refer
     assert "audio" not in payload
 
 
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"edit": VideoEdit(adapter="a", strength=1.0, lora_file="", clip=b"", clip_name="c")}, "Edit"),
-        ({"loras": (LoraUse("style", 1.0),)}, "LoRAs"),
-    ],
-)
-def test_what_this_engine_cannot_run_is_refused(change, message):
-    with pytest.raises(InvalidJob, match=message):
-        clip_payload(job(**change))
+def test_an_edit_is_refused():
+    with pytest.raises(InvalidJob, match="Edit"):
+        clip_payload(job(edit=VideoEdit(adapter="a", strength=1.0, lora_file="", clip=b"", clip_name="c")))
+
+
+def reply():
+    return {"mp4": encoded(b"mp4"), "width": 512, "height": 288, "frames": 124}
+
+
+def test_each_picked_lora_goes_to_the_child_as_its_file_and_strength_with_its_trigger(tmp_path):
+    table = lora_table(tmp_path, "old_film", "warm_tone", trigger="gulliv3r")
+    child = Mock()
+    child.request.return_value = reply()
+    gateway = MinimaxH3CudaBackendGateway(child, table.offer_video(CAPABILITIES), loras=table)
+
+    gateway.run(job(loras=(LoraUse("warm_tone", 0.5), LoraUse("old_film", 1.0))))
+
+    payload = child.request.call_args.args[0]
+    assert payload["loras"] == [
+        {"id": "warm_tone", "path": str(tmp_path / "warm_tone.safetensors"), "scale": 0.5},
+        {"id": "old_film", "path": str(tmp_path / "old_film.safetensors"), "scale": 1.0},
+    ]
+    assert payload["prompt"] == "a fox, gulliv3r"
+    assert [lora.id for lora in gateway.capabilities().loras] == ["old_film", "warm_tone"]
+
+
+def test_a_job_without_loras_sends_none(tmp_path):
+    table = lora_table(tmp_path, "old_film")
+    child = Mock()
+    child.request.return_value = reply()
+    MinimaxH3CudaBackendGateway(child, loras=table).run(job())
+    assert "loras" not in child.request.call_args.args[0]
+
+
+def test_a_lora_whose_file_is_gone_is_refused_by_its_id_before_the_child(tmp_path):
+    table = lora_table(tmp_path, "old_film")
+    (tmp_path / "old_film.safetensors").unlink()
+    child = Mock()
+    with pytest.raises(StudioError, match="LoRA old_film are not on disk"):
+        MinimaxH3CudaBackendGateway(child, loras=table).run(job(loras=(LoraUse("old_film", 1.0),)))
+    child.request.assert_not_called()
+
+
+def test_a_lora_with_an_audio_track_is_refused_as_on_the_mac(tmp_path):
+    # No run has tried a LoRA beside a track, so CUDA refuses it in the Mac's words.
+    table = lora_table(tmp_path, "old_film")
+    child = Mock()
+    with pytest.raises(InvalidJob, match="H3 applies no LoRA to a clip that follows a track"):
+        MinimaxH3CudaBackendGateway(child, loras=table).run(
+            job(pictures=(picture(),), audio=sound(), audio_role=REFERENCE, loras=(LoraUse("old_film", 1.0),))
+        )
+    child.request.assert_not_called()
+
+
+def test_a_lora_run_in_part_reports_its_skipped_layers_and_a_full_one_reports_none(tmp_path):
+    table = lora_table(tmp_path, "old_film", "warm_tone")
+    child = Mock()
+    child.request.return_value = {
+        **reply(),
+        "loras": [
+            {"id": "old_film", "skipped": 12, "total": 208, "blocks": [6, 21, 22]},
+            {"id": "warm_tone", "skipped": 0, "total": 104, "blocks": []},
+        ],
+    }
+    result = MinimaxH3CudaBackendGateway(child, loras=table).run(
+        job(loras=(LoraUse("old_film", 1.0), LoraUse("warm_tone", 0.5)))
+    )
+    assert result.lora_skips == (LoraSkip("old_film", 12, 208, (6, 21, 22)),)
+
+
+def test_a_lora_the_model_cannot_take_is_refused_in_the_shared_words(tmp_path):
+    table = lora_table(tmp_path, "old_film")
+    child = Mock()
+    child.request.side_effect = RejectedInput('{"lora_unfit": ["old_film", 3, 208]}')
+    with pytest.raises(RejectedInput) as refused:
+        MinimaxH3CudaBackendGateway(child, loras=table).run(job(loras=(LoraUse("old_film", 1.0),)))
+    assert str(refused.value) == str(lora_unfit("old_film", 3, 208))
+
+
+def test_any_other_refusal_from_the_child_passes_through_unchanged(tmp_path):
+    child = Mock()
+    child.request.side_effect = RejectedInput("LoRA old_film was not trained for a clip with pictures.")
+    with pytest.raises(RejectedInput, match="was not trained for a clip with pictures"):
+        MinimaxH3CudaBackendGateway(child).run(job())
 
 
 def test_a_run_reports_steps_and_returns_the_clip():
@@ -492,3 +567,111 @@ def test_a_source_run_has_no_fast_mode_as_on_the_mac():
             InvalidJob, match=r"^An H3 extend or video-to-audio run has no Fast mode\. Turn Fast mode off\.$"
         ):
             clip_payload(scoring(fast_mode=True), name, schedule)
+
+
+def test_a_lora_that_declares_the_fl2va_transformer_runs_on_it_with_viggles_grid_and_pin_release(tmp_path):
+    child = Mock()
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
+    remake_gateway(tmp_path, child).run(remake())
+
+    payload = child.request.call_args_list[-1].args[0]
+    assert {key: payload[key] for key in ("ref_transformer", "sigmas", "pins_until", "steps", "forwards")} == {
+        "ref_transformer": "fl2va",
+        "sigmas": "swap",
+        "pins_until": 0.9,
+        "steps": 7,
+        "forwards": 6,
+    }
+
+
+def test_a_lora_without_a_declared_transformer_runs_the_released_schedule(tmp_path):
+    table = lora_table(tmp_path, "remake", "old_film")
+    child = Mock()
+    child.request.return_value = reply()
+    gateway = MinimaxH3CudaBackendGateway(child, loras=table, transformers={"remake": "fl2va"})
+
+    gateway.run(job(loras=(LoraUse("old_film", 1.0),)))
+
+    payload = child.request.call_args.args[0]
+    assert not {"ref_transformer", "sigmas", "pins_until"} & set(payload)
+    released = clip_payload(job())
+    assert (payload["steps"], payload["forwards"]) == (released["steps"], released["forwards"])
+
+
+def test_flash_refuses_a_lora_that_needs_the_fl2va_transformer(tmp_path):
+    # Remake was measured on Base only, and Flash has no FL2VA transformer of its own.
+    table = lora_table(tmp_path, "remake")
+    child = Mock()
+    gateway = MinimaxH3CudaBackendGateway(
+        child, FLASH_CAPABILITIES, flash_schedule, loras=table, transformers={"remake": "fl2va"}
+    )
+    with pytest.raises(InvalidJob, match="LoRA remake runs on H3 Base only"):
+        gateway.run(job(pictures=(picture(),), loras=(LoraUse("remake", 1.0),)))
+    child.request.assert_not_called()
+
+
+def remake(**overrides):
+    """A Remake job as the controller makes it: the source clip, painted frames on their frames,
+    and the LoRA that declares FL2VA."""
+    source = VideoClipReference(name="source.mp4", data=b"source", with_sound=True)
+    settings = {
+        "width": 832,
+        "height": 480,
+        "num_frames": 226,
+        "clips": (source,),
+        "order": ("video",),
+        "references": (still(184, b"second"), still(12, b"first")),
+        "loras": (LoraUse("remake", 1.0),),
+    }
+    return job(**{**settings, **overrides})
+
+
+def remake_gateway(tmp_path, child):
+    table = lora_table(tmp_path, "remake")
+    return MinimaxH3CudaBackendGateway(child, loras=table, transformers={"remake": "fl2va"})
+
+
+def test_remake_sends_the_source_first_each_painted_frame_as_a_picture_and_a_pin_and_the_source_sound(tmp_path):
+    child = Mock()
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
+    remake_gateway(tmp_path, child).run(remake())
+
+    payload = child.request.call_args_list[-1].args[0]
+    assert payload["references"] == [
+        {"kind": "video", "data": encoded(b"source"), "sound": False},
+        {"kind": "picture", "png": encoded(b"first")},
+        {"kind": "picture", "png": encoded(b"second")},
+    ]
+    assert payload["reference_keyframes"] == [
+        {"png": encoded(b"first"), "frame": 12},
+        {"png": encoded(b"second"), "frame": 184},
+    ]
+    assert (payload["audio_drive"], payload["audio_drive_offset"]) == (encoded(b"source"), 0.0)
+    # The source and the pictures sit on the output's short edge, as the Mac reads them.
+    assert (payload["reference_edge"], payload["picture_edge"]) == (480, 480)
+
+
+def test_remake_of_a_source_without_its_sound_sends_no_drive(tmp_path):
+    child = Mock()
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
+    source = VideoClipReference(name="source.mp4", data=b"source")
+    remake_gateway(tmp_path, child).run(remake(clips=(source,)))
+    assert "audio_drive" not in child.request.call_args_list[-1].args[0]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"clips": (), "order": ()},
+        {
+            "clips": (VideoClipReference(name="a.mp4", data=b"a"), VideoClipReference(name="b.mp4", data=b"b")),
+            "order": ("video", "video"),
+        },
+        {"sounds": (sound(),), "order": ("video", "audio")},
+    ],
+)
+def test_remake_takes_one_source_clip_and_no_other_sound(tmp_path, change):
+    child = Mock()
+    with pytest.raises(InvalidJob, match="LoRA remake takes one source clip and its painted frames"):
+        remake_gateway(tmp_path, child).run(remake(**change))
+    child.request.assert_not_called()

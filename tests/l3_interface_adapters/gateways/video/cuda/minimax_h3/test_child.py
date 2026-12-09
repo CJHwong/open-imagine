@@ -1644,6 +1644,20 @@ def test_a_run_with_listed_references_sets_the_reference_edge_and_skips_the_pict
     assert pipe.components["canvas_max_pixels"] == int(288 * 288 * 1344 / 768)
 
 
+def test_pins_beside_listed_references_go_in_fitted_on_their_frames(world, monkeypatch):
+    # Remake lists its source clip and painted frames, and pins each painted frame as well.
+    pipe = child.load("m", "/local")
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: ["listed", len(listed)])
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+    listed = {"references": [{"kind": "picture", "png": png()}], "reference_edge": 288, "picture_edge": 512}
+
+    child.run(pipe, {**job, **listed, "reference_keyframes": [{"png": png(size=(40, 30)), "frame": 36}]})
+    [(image, frame)] = pipe.calls[-1]["reference_keyframes"]
+    assert (image.size, frame) == ((32, 18), 36)
+    child.run(pipe, {**job, **listed})
+    assert "reference_keyframes" not in pipe.calls[-1]
+
+
 def test_a_square_grid_spans_zero_to_thirty_two_and_a_wide_one_is_centred_on_its_own_area():
     square, width = child.spatial_grid(4, 4, 2, 2)
     assert list(width) == [0, 16] and square.tolist() == [[0, 0], [0, 16], [16, 0], [16, 16]]
@@ -1755,6 +1769,18 @@ def test_pictures_with_keyframes_on_ref2va_carry_the_keyframes_fitted_and_the_pi
     assert pipe.components["reference_image_short_edge"] == 512 and arguments["prompt"] == "p"
     child.run(pipe, {**job, "pictures": [png()], "picture_edge": 384})
     assert pipe.components["reference_image_short_edge"] == 384 and "reference_keyframes" not in pipe.calls[-1]
+
+
+def test_a_job_that_lets_its_pins_go_installs_the_release_and_a_plain_job_holds_them(world, monkeypatch):
+    installed = []
+    monkeypatch.setattr(child, "install_pin_release", lambda: installed.append(child.PINS["until"]))
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(pipe, {**job, "pictures": [png()], "picture_edge": 512, "pins_until": 0.9})
+    assert installed == [0.9]
+    child.run(pipe, {**job, "pictures": [png()], "picture_edge": 512})
+    assert installed == [0.9] and child.PINS["until"] is None
 
 
 @pytest.mark.parametrize(("rate", "count", "frames"), [(24, 10, 10), (30, 10, 8), (12, 11, 22)])
