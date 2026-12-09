@@ -10,11 +10,13 @@ from studio.l2_use_cases.model_readiness_gate import ReadyModelResidency, ReadyP
 
 
 class Readiness(ModelReadinessGateway):
-    def __init__(self, ready=()):
+    def __init__(self, ready=(), setups=None):
         self.ready = set(ready)
+        self.setups = setups or {}
 
     def readiness(self, backend_id):
-        return ModelReadiness(backend_id, READY if backend_id in self.ready else MISSING)
+        state = READY if backend_id in self.ready else MISSING
+        return ModelReadiness(backend_id, state, setup=self.setups.get(backend_id, ""))
 
     def mark_prepared(self, backend_id):
         self.ready.add(backend_id)
@@ -88,6 +90,21 @@ def test_a_run_on_a_model_that_is_not_prepared_is_refused_before_anything_loads(
         ReadyModelResidency(inner, Readiness()).claim("qwen")
 
     assert refused.value.backend_id == "qwen"
+    assert inner.calls == []
+
+
+def test_a_model_whose_weights_a_prepare_cannot_fetch_names_its_setup_and_not_a_prepare():
+    inner = Residency()
+    readiness = Readiness(setups={"h3": 'Install them as "Install the pack" says.'})
+
+    with pytest.raises(ModelNotReady) as refused:
+        ReadyModelResidency(inner, readiness).claim("h3")
+
+    assert str(refused.value) == (
+        'h3 is not installed, and a prepare does not fetch its weights. Install them as "Install the pack" says.'
+    )
+    # The page still prepares it and sends the run again: a prepare builds its engine environment.
+    assert refused.value.backend_id == "h3"
     assert inner.calls == []
 
 

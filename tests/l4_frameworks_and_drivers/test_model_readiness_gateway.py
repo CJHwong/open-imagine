@@ -23,6 +23,15 @@ def gateway(tmp_path, bundles):
     return FileModelReadinessGateway(bundles, tmp_path / "hub")
 
 
+def test_a_model_carries_the_setup_its_provider_declares(tmp_path):
+    readiness = FileModelReadinessGateway(
+        {"h3": (ModelAsset("Weights", str(tmp_path / "absent")),)}, tmp_path / "hub", setups={"h3": "Install it."}
+    )
+
+    assert readiness.readiness("h3") == ModelReadiness("h3", MISSING, missing=("Weights",), setup="Install it.")
+    assert readiness.readiness("other").setup == ""
+
+
 def test_a_model_that_declares_nothing_is_ready(tmp_path):
     assert gateway(tmp_path, {}).readiness("plugin") == ModelReadiness("plugin", READY)
 

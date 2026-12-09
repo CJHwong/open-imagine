@@ -26,6 +26,9 @@ class ModelProvider:
     storage_assets: Callable[[ModelConfigurationGateway], tuple[ModelAsset, ...]] | None = None
     storage_name: str = ""
     storage_roots: tuple[str, ...] = ()
+    setup: str = ""
+    """For a model whose weights a prepare does not fetch, the sentence that says how to install
+    them. A run on the model without them names this instead of a prepare."""
     resident_gib: float | Callable[[], float | None] | None = None
     """The memory this model holds while it is loaded and idle, from its weight size.
     A boundary policy can keep only a model with this figure, because it cannot count

@@ -220,11 +220,17 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         engine = Path(settings.get("engine_dir", DEFAULT_ENGINE)).expanduser()
         models = Path(settings.get("model_dir", DEFAULT_MODELS)).expanduser()
         if not (engine / "scripts" / "generate_staged.py").is_file():
-            raise InvalidJob("Install the pinned H3 engine source first. See the H3 setup guide.")
+            raise InvalidJob(
+                'Install the pinned H3 engine source first, as "Install the engine" in the H3 setup guide says. '
+                "Or pick another Video model."
+            )
         uv = uv_launcher()
         name = self._variant.name
         if not weights_ready(models, self._variant.pack):
-            raise InvalidJob(f"{name} weights are incomplete. Complete the {name} weight setup before generating.")
+            raise InvalidJob(
+                f'{name} weights are incomplete. Complete them as "{self._variant.setup_step}" in the H3 setup '
+                "guide says. Or pick another Video model."
+            )
         if picture_pack and (refusal := missing_pack(models, picture_pack)):
             raise InvalidJob(f"{refusal} Or remove the pictures.")
         # Remake runs on the first pack, which the check above found whole.
