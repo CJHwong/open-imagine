@@ -1757,6 +1757,18 @@ def test_pictures_with_keyframes_on_ref2va_carry_the_keyframes_fitted_and_the_pi
     assert pipe.components["reference_image_short_edge"] == 384 and "reference_keyframes" not in pipe.calls[-1]
 
 
+def test_a_job_that_lets_its_pins_go_installs_the_release_and_a_plain_job_holds_them(world, monkeypatch):
+    installed = []
+    monkeypatch.setattr(child, "install_pin_release", lambda: installed.append(child.PINS["until"]))
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(pipe, {**job, "pictures": [png()], "picture_edge": 512, "pins_until": 0.9})
+    assert installed == [0.9]
+    child.run(pipe, {**job, "pictures": [png()], "picture_edge": 512})
+    assert installed == [0.9] and child.PINS["until"] is None
+
+
 @pytest.mark.parametrize(("rate", "count", "frames"), [(24, 10, 10), (30, 10, 8), (12, 11, 22)])
 def test_a_probe_counts_a_clips_frames_on_the_models_clock_without_cutting_it(world, monkeypatch, rate, count, frames):
     """diffusers holds frame i until slot floor(i * 24 / rate + 0.5), so 10 frames at 30 fps

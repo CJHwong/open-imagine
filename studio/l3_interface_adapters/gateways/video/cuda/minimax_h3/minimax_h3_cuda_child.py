@@ -53,6 +53,7 @@ a 16-wide input, which the NVFP4 kernel refused on the DGX Spark on 2026-11-24.
 
 import argparse
 import base64
+import contextlib
 import functools
 import io
 import json
@@ -590,9 +591,12 @@ def keyframed_reference_layout(layout):
             count = len(self.frames)
             plain = condition_latents[: len(condition_latents) - count]
             packed = build(text_token_tags, references, plain, *rest)
+            latent_height, latent_width, patch_size = rest[2], rest[3], rest[5]
+            # A Remake run lets these rows go part way through; it reads how many there are here.
+            grid, _ = spatial_grid(latent_height, latent_width, patch_size[1], patch_size[2])
+            PINS["rows"] = count * len(grid)
             if not count:
                 return packed
-            latent_height, latent_width, patch_size = rest[2], rest[3], rest[5]
             return splice_keyframes(
                 packed, self.frames, text_token_tags.shape[0], latent_height, latent_width, patch_size, rest[8]
             )
@@ -1653,6 +1657,111 @@ def score(pipe, job: dict) -> dict:
     }
 
 
+REMAKE_SIGMAS = {
+    "swap": [1, 0.990476, 0.965243, 0.923077, 0.8, 0.631579, 0],
+    "edit": [1, 0.983607, 0.96, 0.923077, 0.857143, 0.705882, 0],
+}
+"""Viggle Remake's six-step grids, `inference/sample.py` at `7e5be143`, in the video stream's sigma."""
+
+
+def stream_sigmas(grid: list[float], shift: float) -> list[float]:
+    """A grid in the video stream's sigma, as the stream with this shift runs it. Viggle turns
+    each video sigma back into its unshifted time, then shifts that time by the stream's own shift."""
+    times = [sigma / (12 - 11 * sigma) for sigma in grid]
+    return [shift * time / (1 + (shift - 1) * time) for time in times]
+
+
+@contextlib.contextmanager
+def remade(pipe, job: dict):
+    """Run one job as Remake asks, and put the pipeline back after it.
+
+    `ref_transformer: "fl2va"` puts the FL2VA transformer, the one that carries the job's LoRA
+    hooks, in the picture slot, as Viggle loads Remake. It is the same module, so FL2VA stays in
+    memory once. `sigmas` names a Viggle grid that replaces both schedules. Yields the partition
+    the job's LoRAs run on."""
+    stock = pipe.transformer_ref
+    swapped = job.get("ref_transformer") == "fl2va"
+    schedulers = ((pipe.scheduler, 12.0), (pipe.audio_scheduler, 3.0)) if job.get("sigmas") else ()
+    try:
+        if swapped:
+            pipe.transformer_ref = pipe.transformer
+        for scheduler, shift in schedulers:
+            grid = stream_sigmas(REMAKE_SIGMAS[job["sigmas"]], shift)
+            stock_set = scheduler.set_timesteps
+            scheduler.set_timesteps = functools.partial(_fixed_grid, stock_set, grid)
+        pictures = job.get("pictures") or job.get("references")
+        yield "transformer" if swapped or not pictures else "transformer_ref"
+    finally:
+        pipe.transformer_ref = stock
+        for scheduler, _ in schedulers:
+            vars(scheduler).pop("set_timesteps", None)
+
+
+def _fixed_grid(set_timesteps, grid, *_args, **keywords):
+    return set_timesteps(sigmas=grid, device=keywords.get("device"))
+
+
+PINS: dict = {"rows": 0, "until": None}
+"""The keyframe pins of the `ref2va` run in progress: the rows the layout spliced in for them, and
+the noise level below which they let go. No level holds them for every step."""
+
+
+def install_pin_release() -> None:
+    """Route diffusers' `ref2va` denoiser through `release_pins`, as Viggle patches it, reading
+    the run's pins from PINS. Installing twice changes nothing."""
+    from diffusers.modular_pipelines.minimax_h3.denoise import MiniMaxH3Ref2VALoopDenoiser
+
+    stock = MiniMaxH3Ref2VALoopDenoiser.__call__
+    if getattr(stock, "releases_pins", False):
+        return
+
+    def call(self, components, block_state, i, t):
+        return release_pins(stock, PINS["rows"], PINS["until"])(self, components, block_state, i, t)
+
+    call.releases_pins = True
+    MiniMaxH3Ref2VALoopDenoiser.__call__ = call
+
+
+def release_pins(denoise, pinned_rows: int, until: float | None):
+    """Viggle's `kf_release`: a denoiser step that holds the keyframe pins while the noise is at
+    least `until`, and below it runs the step without their rows. The pins are the last
+    `pinned_rows` conditioning video rows, packed right before the target audio. Their velocity
+    comes back as zeros, which the scheduler never reads for a conditioning row."""
+    import torch
+
+    def step(self, components, state, index, t):
+        if not pinned_rows or until is None or 1 - float(t) >= until:
+            return denoise(self, components, state, index, t)
+        conditioning = state.num_condition_video_rows
+        fields = state.denoiser_input_fields
+        video, audio = fields["video_indices"], fields["audio_indices"]
+        low, high = int(video[conditioning - pinned_rows]), int(video[conditioning - 1]) + 1
+        keep = torch.ones(fields["position_ids"].shape[0], dtype=torch.bool, device=video.device)
+        keep[low:high] = False
+        plan = list(state.row_timestep_plan)
+        plan[index] = (plan[index][0], plan[index][1][keep])
+        full = state.latents, fields, state.row_timestep_plan
+        state.latents = torch.cat([state.latents[: conditioning - pinned_rows], state.latents[conditioning:]])
+        state.denoiser_input_fields = dict(
+            fields,
+            position_ids=fields["position_ids"][keep],
+            token_tags=fields["token_tags"][keep],
+            video_indices=torch.cat([video[: conditioning - pinned_rows], video[conditioning:] - pinned_rows]),
+            audio_indices=audio - pinned_rows * (audio >= high),
+        )
+        state.row_timestep_plan = plan
+        components, state = denoise(self, components, state, index, t)
+        state.latents, state.denoiser_input_fields, state.row_timestep_plan = full
+        prediction = state.noise_pred
+        zeros = prediction.new_zeros(1, pinned_rows, prediction.shape[2])
+        state.noise_pred = torch.cat(
+            [prediction[:, : conditioning - pinned_rows], zeros, prediction[:, conditioning - pinned_rows :]], 1
+        )
+        return components, state
+
+    return step
+
+
 def run(pipe, job: dict, flash: bool = False) -> dict:
     import torch
 
@@ -1716,10 +1825,14 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
             ]
             anchors += ["last"] * bool(job.get("last"))
             arguments["prompt"] = aligned_prompt(job["prompt"], anchors, frames)
-    # Pictures and reference clips run the `ref2va` workflow, on `transformer_ref`.
-    partition = "transformer_ref" if job.get("pictures") or job.get("references") else "transformer"
-    loras = apply_loras(pipe, job.get("loras", []), partition)
-    result = pipe(**arguments)
+    # Pictures and reference clips run the `ref2va` workflow, on `transformer_ref`, unless the
+    # job's LoRA asks for the FL2VA transformer there.
+    PINS["until"] = job.get("pins_until")
+    if PINS["until"] is not None:
+        install_pin_release()
+    with remade(pipe, job) as partition:
+        loras = apply_loras(pipe, job.get("loras", []), partition)
+        result = pipe(**arguments)
     video = result["videos"][0]
     rate = int(result["sampling_rate"])
     sound = result["audio"][0] if job.get("include_audio", True) else None
