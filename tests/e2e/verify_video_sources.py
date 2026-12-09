@@ -123,15 +123,22 @@ def add(page, *paths):
     page.wait_for_timeout(1200)
 
 
+EVICT_SECONDS = 180
+
+
 def evict(base, operation_id):
     """Push a public result out of the studio the way time does. The studio keeps 32 public
     operations, so runs past that limit evict the oldest, but it never evicts its newest kept
     result. One image run takes that place first. After it, a run the backend refuses at once
-    (one step on a model that takes eight) still counts, and costs no stub time. Those runs go
+    still counts, and costs no stub time. Zero steps is that run on every image model; one step
+    is a real run on a model that takes 1 to 100, such as a stub opened on Qwen-Image-2.1.
+    The wait is a clock, not a count of polls: that model's first run takes 40 s on the stub,
+    longer than 120 polls of 0.2 s. Those runs go
     through the page's own route under a library no page holds, so no page that opens on this
     studio later reports them as failures."""
     post(base, "/api/v1/operations", {"kind": "image", "prompt": "a dot", "width": 256, "height": 256})
-    for _ in range(120):
+    deadline = time.monotonic() + EVICT_SECONDS
+    while time.monotonic() < deadline:
         state = json.load(urllib.request.urlopen(base + "/api/v1/state"))["operations"]
         if not any(one["id"] == operation_id for one in state):
             return
@@ -141,7 +148,7 @@ def evict(base, operation_id):
         post(
             base,
             "/image/operations",
-            {"kind": "image", "prompt": "a dot", "width": 256, "height": 256, "steps": 1},
+            {"kind": "image", "prompt": "a dot", "width": 256, "height": 256, "steps": 0},
             {"X-Studio-Library": "evict-suite", "Origin": base},
         )
     raise RuntimeError(f"operation {operation_id} was not evicted")
