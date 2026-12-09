@@ -56,10 +56,19 @@ The built-in integration drives Phosphene's staged runner at commit
   few percent: a 1920 x 1080 phone clip is read at 1248 x 704. An extend delivers that size. A video-to-audio run reads the scaled copy and
   still delivers the source's own picture. A source whose short side ends under 256 pixels is
   refused. Time and memory follow the scaled size.
+- Edit: a source clip of 0.92 to 7.29 s is remade at the size and length the person picks, as on
+  Generate, with up to nine pictures. The source must be at least as long as the clip it makes.
+  The prompt opens with "The target video is an edited version of <Video 1>.", once. The edit
+  runs on the [reference pack](#the-reference-pack), and Flash's on its picture pack; without
+  the pack, the run is refused with the step that fetches it. Fast mode is off for it.
+- Remake: a LoRA whose table says `transformer = "fl2va"`, such as Viggle Remake, runs an edit
+  on the first pack, `h3-dit-q8`, with 1 to 4 painted keyframes and the source's own sound. It
+  runs six forwards and lets the keyframes go once the noise falls below 0.9. It runs on Base
+  only; Flash refuses it.
 - Ordered batches use Studio's sequential fallback. One child renders one clip.
 - Cancellation stops the owned process group, including its media encoder.
 
-Video edits, prompt rewriting, Looks, templates, clips longer than 175 frames and
+Prompt rewriting, Looks, templates, clips longer than 175 frames and
 distilled Fast adapters are not offered in this version. A keyframe has no strength setting.
 Base H3 and H3 Flash each publish a time estimate fitted to text runs on an M5 Pro
 with 64 GiB. Base H3's table is in `capabilities.py`. Its runs reach 1024 x 576 at 175 frames;
@@ -295,6 +304,19 @@ path = "~/Library/Caches/models/minimax-h3/loras/example-style.safetensors"
 strength = 0.7
 recommended = [0.5, 0.9]
 trigger = "example trigger"
+```
+
+A Remake LoRA names its transformer and its keyframes, and runs in the edit mode only:
+
+```toml
+[[minimax_h3.loras]]
+id = "viggle_remake"
+label = "Viggle Remake"
+path = "~/Library/Caches/models/minimax-h3/loras/viggle_remake_swap_r128.safetensors"
+modes = ["edit"]
+keyframes = [1, 4]
+pictures = false
+transformer = "fl2va"
 ```
 
 The page and the API show the id and the label, never the path. If the names of your LoRAs

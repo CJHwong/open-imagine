@@ -80,6 +80,7 @@ EDIT = VideoMode(
     placeholder="Describe what changes in the clip, and what stays.",
     run_label="Edit video",
     source_label=True,
+    sized_source=True,
     references=(
         ReferenceKind(SOURCE, 1, 1, min_seconds=22 / 24, max_seconds=EDIT_SOURCE_SECONDS),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
@@ -96,6 +97,9 @@ EDIT = VideoMode(
 # A still adds one latent frame of rows.
 BASE_FORWARDS = 8
 FAST_FORWARDS = 4
+# A LoRA that declares the FL2VA transformer, Viggle Remake, runs its own six forwards. The worker
+# holds the same number as REMAKE_FORWARDS; the gateway counts the steps it reports by this one.
+REMAKE_FORWARDS = 6
 FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
 
 
@@ -183,7 +187,7 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 175),
     default_frames=73,
     frame_rate=24,
-    modes=(GENERATE, *SOURCE_MODES),
+    modes=(GENERATE, *SOURCE_MODES, EDIT),
     max_references=MAX_KEYFRAMES,
     min_reference_strength=1.0,
     max_reference_strength=1.0,
@@ -267,7 +271,9 @@ FLASH_ESTIMATE = VideoEstimate(
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
     # The record of a folder without the picture pack. `flash_capabilities` gives the other one.
-    modes=(replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False), *SOURCE_MODES),
+    # Flash offers an edit without its picture pack too, and the run names the pack it lacks. The
+    # [minimax_h3] LoRA tables serve both models, so a table scoped to edit must find the mode here.
+    modes=(replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False), *SOURCE_MODES, EDIT),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",
     badge="Q8 · 6 steps · 24 fps",
@@ -294,7 +300,9 @@ class Variant:
 
 def flash_capabilities(pictures: bool) -> VideoCapabilities:
     """The Flash record: with pictures when the model folder holds the picture pack."""
-    return replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE, *SOURCE_MODES)) if pictures else FLASH_CAPABILITIES
+    return (
+        replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE, *SOURCE_MODES, EDIT)) if pictures else FLASH_CAPABILITIES
+    )
 
 
 BASE = Variant(CAPABILITIES, "H3", "h3-dit-q8", BASE_FORWARDS)

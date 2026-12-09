@@ -29,6 +29,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction imp
     FLASH_PROVIDER,
     PROVIDER,
     minimax_h3_backend,
+    minimax_h3_flash_backend,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (
     MinimaxH3BackendGateway,
@@ -117,6 +118,7 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
         "generate": True,
         "extend": False,
         "video_to_audio": False,
+        "edit": False,
     }
     # Fast mode is fewer steps, so the form shows H3's own note and not LTX's float16 one.
     assert CAPABILITIES.fast_mode and "half the denoise steps" in CAPABILITIES.fast_mode_note
@@ -127,11 +129,13 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     assert CAPABILITIES.frame_step == 17
     assert all((frames - 5) % 17 == 0 for frames in (CAPABILITIES.min_frames, CAPABILITIES.max_frames))
     generate = CAPABILITIES.mode("generate")
-    assert [mode.id for mode in CAPABILITIES.modes] == ["generate", "extend", "video_to_audio"]
+    assert [mode.id for mode in CAPABILITIES.modes] == ["generate", "extend", "video_to_audio", "edit"]
     assert not generate.needs_clip and CAPABILITIES.private_media_reviewed
-    # The page's form draws every mode, and only Extend makes new frames after its clip.
-    assert [mode.page_form for mode in CAPABILITIES.modes] == [True, True, True]
-    assert [mode.adds_frames for mode in CAPABILITIES.modes] == [False, True, False]
+    # The page's form draws every mode, and only Extend makes new frames after its clip. Only an
+    # edit takes the size and length that the person picks, as Generate does.
+    assert [mode.page_form for mode in CAPABILITIES.modes] == [True, True, True, True]
+    assert [mode.adds_frames for mode in CAPABILITIES.modes] == [False, True, False, False]
+    assert [mode.sized_source for mode in CAPABILITIES.modes] == [False, False, False, True]
     assert generate.accepts_audio and generate.max_references == CAPABILITIES.max_references == 3
     gateway.release()
     gateway.release()
@@ -999,8 +1003,14 @@ def clip_bytes(**facts):
 
 
 def source_job(num_frames=73, **changes):
+    # The studio names the mode; a source job that adds frames is an extend.
     return replace(
-        job(), width=0, height=0, num_frames=num_frames, source=VideoSource("private-source.mp4", clip_bytes(**changes))
+        job(),
+        width=0,
+        height=0,
+        num_frames=num_frames,
+        mode="extend" if num_frames else "video_to_audio",
+        source=VideoSource("private-source.mp4", clip_bytes(**changes)),
     )
 
 
@@ -1256,3 +1266,97 @@ def test_a_flash_edit_needs_the_flash_reference_pack(flash_ready):
 def test_an_edit_has_no_fast_mode(media_tools):
     with pytest.raises(InvalidJob, match=r"^An H3 edit has no Fast mode\. Turn Fast mode off\.$"):
         h3_gateway._edit_references(replace(edit_job(), fast_mode=True))
+
+
+def test_an_edit_run_sends_its_size_its_references_and_the_edit_prompt(ready):
+    write_flash_pack(Path(ready.settings["model_dir"]), REFERENCE_PACK, [])
+    (Path(ready.settings["model_dir"]) / REFERENCE_PACK / "flash.json").unlink()
+    sent, ready.run_process = returning(clip_bytes(frames=73, fps=24))
+    pictures = (picture("private-a.png", 64, 64),)
+    edit = replace(edit_job(width=768, height=448, frames=90), mode="edit", pictures=pictures, prompt="Make it night.")
+
+    MinimaxH3BackendGateway(ready).run(edit)
+
+    request = sent[0]
+    # The size and length the person picked, as on Generate, and not the source's own.
+    assert (request["width"], request["height"], request["frames"]) == (768, 448, 73)
+    assert [entry["kind"] for entry in request["references"]] == ["clip", "picture"]
+    assert request["reference_edge"] == 448
+    # The source goes as a reference only: the worker would read `source` as a clip to extend.
+    assert request["source"] is None and request["pictures"] == [] and request["transformer"] is None
+    assert request["prompt"] == "The target video is an edited version of <Video 1>. Make it night."
+    assert request["forwards"] == 8
+
+
+def test_an_edit_without_the_reference_pack_refuses_before_the_worker(ready):
+    edit = replace(edit_job(frames=90), mode="edit")
+
+    with pytest.raises(InvalidJob, match=r"^The h3-ref-dit-q8 folder in the H3 model folder is incomplete\. Fetch it"):
+        MinimaxH3BackendGateway(ready).run(edit)
+    ready.run_process.assert_not_called()
+
+
+@pytest.fixture
+def remake(offered):
+    """The gateway as the host builds it from a table that declares Remake's transformer."""
+    return MinimaxH3BackendGateway(offered, transformers={"motion": "fl2va"})
+
+
+def test_a_remake_runs_on_its_transformer_with_its_painted_keyframes_and_six_forwards(remake, offered):
+    sent, offered.run_process = returning(clip_bytes(frames=73, fps=24))
+    steps = []
+    painted = replace(edit_job(frames=90), mode="edit", references=(still(12), still(40)))
+    picks = (LoraUse("motion", 1.0),)
+
+    def execute(command, **options):
+        sent.append(json.loads(options["input_bytes"]))
+        options["consume"]('{"event":"step","step":1,"total":6}\n')
+        options["consume_output"](clip_bytes(frames=73, fps=24))
+
+    offered.run_process = execute
+    # No reference pack in the folder: Remake runs on the first pack.
+    remake.run(replace(painted, loras=picks), progress=lambda *step: steps.append(step))
+
+    request = sent[0]
+    assert request["transformer"] == "fl2va" and request["forwards"] == 6
+    # Painted keyframes keep their own frames; only an extend's ending one reads -1.
+    assert [keyframe["frame"] for keyframe in request["keyframes"]] == [12, 40]
+    assert [entry["kind"] for entry in request["references"]] == ["clip"]
+    assert steps and steps[0][:2] == (1, 6)
+
+
+def test_flash_refuses_a_lora_that_declares_its_own_transformer(flash_ready):
+    flash_ready.lora_paths = {"motion": __file__}
+    gateway = MinimaxH3FlashBackendGateway(flash_ready, transformers={"motion": "fl2va"})
+
+    with pytest.raises(InvalidJob, match=r"^LoRA motion runs on H3 Base only\. Switch the model to H3 Base"):
+        gateway.run(replace(edit_job(frames=90), mode="edit", loras=(LoraUse("motion", 1.0),)))
+    flash_ready.run_process.assert_not_called()
+
+
+def test_a_source_run_follows_its_named_mode_and_not_its_frame_count(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=73, fps=24))
+
+    # A frame count reads as an extend by its shape. The named mode makes it a video-to-audio run.
+    MinimaxH3BackendGateway(ready).run(replace(source_job(73), mode="video_to_audio"))
+
+    assert "extend_frames" not in sent[0] and sent[0]["source"] is not None
+
+
+def test_the_host_passes_the_transformer_each_lora_table_declares(tmp_path):
+    adapter = tmp_path / "private-remake.safetensors"
+    adapter.write_bytes(b"fixture adapter")
+    table = {"id": "remake", "label": "Remake", "path": str(adapter), "modes": ["edit"], "transformer": "fl2va"}
+    config = Config("", (), "", (), {"minimax_h3": {"loras": [table]}})
+
+    for factory in (minimax_h3_backend, minimax_h3_flash_backend):
+        gateway = factory(config, execute_process=Mock())
+        assert gateway._transformers == {"remake": "fl2va"}
+
+
+def test_a_lora_that_names_an_unknown_transformer_is_refused(offered):
+    gateway = MinimaxH3BackendGateway(offered, transformers={"motion": "ref2va"})
+
+    with pytest.raises(InvalidJob, match=r"^LoRA motion names a transformer H3 does not have, ref2va\. "):
+        gateway.run(replace(edit_job(frames=90), mode="edit", loras=(LoraUse("motion", 1.0),)))
+    offered.run_process.assert_not_called()

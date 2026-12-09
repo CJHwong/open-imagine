@@ -41,7 +41,8 @@ def minimax_h3_backend(config, *, execute_process, **_):
             execute_process,
             capabilities=loras.offer_video(CAPABILITIES),
             lora_paths=MappingProxyType({item.lora.id: item.path for item in loras.files}),
-        )
+        ),
+        transformers=loras.transformers(),
     )
 
 
@@ -61,7 +62,8 @@ def minimax_h3_flash_backend(config, *, execute_process, **_):
             execute_process,
             capabilities=loras.offer_video(record),
             lora_paths=MappingProxyType({item.lora.id: item.path for item in loras.files}),
-        )
+        ),
+        transformers=loras.transformers(),
     )
 
 

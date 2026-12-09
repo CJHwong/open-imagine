@@ -7,5 +7,5 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backe
 
 
 class MinimaxH3FlashBackendGateway(MinimaxH3BackendGateway):
-    def __init__(self, context):
-        super().__init__(context, FLASH)
+    def __init__(self, context, transformers=None):
+        super().__init__(context, FLASH, transformers)
