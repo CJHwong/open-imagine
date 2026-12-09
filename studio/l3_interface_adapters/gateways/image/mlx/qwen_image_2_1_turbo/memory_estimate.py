@@ -140,8 +140,9 @@ QWEN_TURBO_Q8_EDIT_GIB = ((512, 6, 23.0), (768, 1, 27.6), (768, 3, 29.7), (1024,
 #   mask edit 768, 2 images       28.91, 28.58, 28.64     19.07                24.8 to 27.0
 #
 # Each sits under the tier of an edit without a mask at its size, so a mask edit of the picture
-# and its mask takes that tier. A mask edit above 768 or with more pictures keeps the bf16 bound.
-QWEN_TURBO_Q8_MASK_EDIT_MOST_IMAGES = 2
+# and its mask takes that tier. A mask edit above 768, or with any other image count, keeps the
+# bf16 bound.
+QWEN_TURBO_Q8_MASK_EDIT_IMAGES = 2
 QWEN_TURBO_Q8_MASK_EDIT_LARGEST_SIDE = 768
 
 
@@ -185,8 +186,11 @@ def _q8_edit(
         return None
     count = 1 if payload.get("each_reference") else len(references)
     megapixels = cast(float, _largest_edit_megapixels(payload, references))
+    # The rows had exactly one picture and its mask, so the images sent count here, also when
+    # each picture is edited on its own.
     if payload.get("mask") and (
-        count > QWEN_TURBO_Q8_MASK_EDIT_MOST_IMAGES or megapixels > QWEN_TURBO_Q8_MASK_EDIT_LARGEST_SIDE**2 / 1_000_000
+        len(references) != QWEN_TURBO_Q8_MASK_EDIT_IMAGES
+        or megapixels > QWEN_TURBO_Q8_MASK_EDIT_LARGEST_SIDE**2 / 1_000_000
     ):
         return Bounded(bf16_peak)
     for side, most_images, peak in QWEN_TURBO_Q8_EDIT_GIB:

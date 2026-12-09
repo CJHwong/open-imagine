@@ -208,6 +208,7 @@ def test_an_8_bit_mask_edit_of_a_picture_and_its_mask_takes_the_measured_tier():
     (
         {"resolution": "512", "references": [reference()] * 3},
         {"resolution": "1024", "references": [reference(), reference()]},
+        {"resolution": "512", "references": [reference()] * 3, "each_reference": True},
     ),
 )
 def test_an_unmeasured_8_bit_mask_edit_keeps_the_bf16_bound(options):
