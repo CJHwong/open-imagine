@@ -889,6 +889,14 @@ def test_a_run_counts_the_calls_its_job_names(world, capsys):
     assert "step 5/6" in capsys.readouterr().err
 
 
+def test_a_run_hands_the_cache_back_before_it_makes_the_mp4(world):
+    pipe = child.load("m", "/local")
+    encoded_at_release = []
+    sys.modules["torch"].cuda.empty_cache = lambda: encoded_at_release.append(len(world.encoded))
+    child.run(pipe, {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0})
+    assert encoded_at_release[-1] == 0 and len(world.encoded) == 1
+
+
 def test_main_passes_the_flash_flag_to_the_loader(world, monkeypatch):
     seen = []
     monkeypatch.setattr(sys, "argv", ["child", "--flash"])

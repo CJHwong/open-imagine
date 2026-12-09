@@ -2452,6 +2452,10 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     with remade(pipe, job) as partition:
         loras = apply_loras(pipe, job.get("loras", []), partition)
         result = pipe(**arguments)
+    # The mp4 is made on the CPU, from the same unified memory. The denoise's peak stays in
+    # PyTorch's cache until it is handed back, and a bf16 Remake on the DGX Spark fell from 9.2 to
+    # 6.6 GiB available while that cache held about 22 GiB.
+    torch.cuda.empty_cache()
     video = result["videos"][0]
     rate = int(result["sampling_rate"])
     sound = result["audio"][0] if job.get("include_audio", True) else None
