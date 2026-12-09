@@ -1229,16 +1229,6 @@ def test_an_edit_takes_a_source_as_long_as_the_clip_it_makes_and_refuses_one_pas
         h3_gateway._edit_references(edit_job(frames=21))
 
 
-@pytest.mark.parametrize(
-    "prompt",
-    ["The man becomes a bear.", "The target video is an edited version of <Video 1>. The man becomes a bear."],
-)
-def test_an_edit_prompt_opens_with_the_guide_s_summary_once(prompt):
-    assert h3_gateway._edit_prompt(prompt) == (
-        "The target video is an edited version of <Video 1>. The man becomes a bear."
-    )
-
-
 def test_a_base_edit_needs_the_reference_pack_and_names_it(ready):
     models = Path(ready.settings["model_dir"])
     gateway = MinimaxH3BackendGateway(ready)

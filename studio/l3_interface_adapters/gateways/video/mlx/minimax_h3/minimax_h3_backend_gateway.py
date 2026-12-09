@@ -114,16 +114,6 @@ def _scaled_canvas(width, height):
     return tuple(max(step, int(side * scale) // step * step) for side in (width, height))
 
 
-# MiniMax's prompt guide opens the summary of a video edit with this sentence, and only an edit's:
-# a run that makes a new clip from references is not labelled an edit.
-EDIT_SUMMARY = "The target video is an edited version of <Video 1>."
-
-
-def _edit_prompt(prompt):
-    """The prompt of an edit, opened with the guide's sentence once."""
-    return prompt if prompt.lstrip().startswith(EDIT_SUMMARY) else f"{EDIT_SUMMARY} {prompt}"
-
-
 def _edit_references(job):
     """What an edit sends the worker: the source as the first reference clip, then the pictures,
     in the order the prompt numbers them. The worker reads the clip at the output's short edge and
