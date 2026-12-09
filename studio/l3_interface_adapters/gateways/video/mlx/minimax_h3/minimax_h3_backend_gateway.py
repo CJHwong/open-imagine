@@ -13,7 +13,7 @@ from PIL import Image
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import with_triggers
-from studio.l1_entities.reference import SOURCE
+from studio.l1_entities.reference import REFERENCE, SOURCE, format_seconds
 from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
@@ -77,14 +77,37 @@ def _source_canvas(source, kind):
     # container's duration, which can count sound that runs past the picture.
     rate = CAPABILITIES.frame_rate
     kind.check_length(round(facts["frames"] * rate / facts["fps"]), rate)
-    step = CAPABILITIES.dimension_step
-    width, height = (max(step, round(side / step) * step) for side in (facts["width"], facts["height"]))
+    width, height = _scaled_canvas(facts["width"], facts["height"])
     if not _fits(width, height):
         raise InvalidJob(
-            f"H3 takes a source clip of {CAPABILITIES.min_dimension}-{CAPABILITIES.max_dimension} pixels a "
-            f"side, with at most {MOST_PIXELS} pixels."
+            f"H3 takes a source clip whose short side is at least {CAPABILITIES.min_dimension} pixels once it "
+            f"fits in {CAPABILITIES.max_dimension} pixels a side and {MOST_PIXELS} pixels."
         )
     return facts, width, height
+
+
+def _scaled_canvas(width, height):
+    """The source's own size on the 32-pixel grid, or, past the largest side or the pixel cap,
+    the source scaled down to fit both and put on the grid. The engine reads the source onto
+    this canvas. A video-to-audio run still delivers the source's own picture."""
+    step = CAPABILITIES.dimension_step
+    grid = [max(step, round(side / step) * step) for side in (width, height)]
+    if max(grid) <= CAPABILITIES.max_dimension and grid[0] * grid[1] <= MOST_PIXELS:
+        return grid[0], grid[1]
+    scale = min(CAPABILITIES.max_dimension / max(width, height), (MOST_PIXELS / (width * height)) ** 0.5)
+    return tuple(max(step, int(side * scale) // step * step) for side in (width, height))
+
+
+def _drive_refusal(reason, start):
+    """The words for a drive the worker refused before the model loaded. The worker sends only a
+    reason, so the start it names comes from the job and no setting crosses the pipe."""
+    if reason == "drive_past_end":
+        return f"The soundtrack ends before its start, {format_seconds(start)} s in."
+    if reason == "drive_silent":
+        return "The audio track holds no sound H3 can decode."
+    if reason == "drive_short":
+        return f"The soundtrack holds less than 0.25 s of sound after its start, {format_seconds(start)} s in."
+    return "H3 could not read the audio track."
 
 
 def _check_picture_shape(png: bytes) -> None:
@@ -112,8 +135,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise Cancelled("H3 generation was cancelled.")
         if job.edit is not None:
             raise InvalidJob("H3 draws a new clip. It takes no clip to change.")
-        if not job.include_audio:
-            raise InvalidJob("An H3 clip always includes its sound.")
+        if job.clips or job.sounds or (job.audio is not None and job.audio_role == REFERENCE):
+            raise InvalidJob('H3 on MLX takes no reference clip or audio reference. Send a track with "role": "drive".')
         if job.fast_mode and not self._variant.capabilities.fast_mode:
             raise InvalidJob(f"{self._variant.name} has no Fast mode. Turn Fast mode off.")
         if any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe")):
@@ -175,6 +198,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                 "pictures": [base64.b64encode(picture.png).decode() for picture in job.pictures],
                 "picture_size": PICTURE_SIZE,
                 "audio": base64.b64encode(job.audio.data).decode() if job.audio is not None else None,
+                "audio_start": job.audio_start_seconds,
+                "include_audio": job.include_audio,
                 "source": base64.b64encode(job.source.data).decode() if job.source is not None else None,
                 "loras": loras,
                 "forwards": forwards,
@@ -211,6 +236,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                     and progress
                 ):
                     progress(event["step"], event["total"], seed)
+                if isinstance(event, dict) and event.get("event") == "rejected":
+                    raise InvalidJob(_drive_refusal(event.get("reason"), job.audio_start_seconds or 0.0))
                 if (
                     isinstance(event, dict)
                     and event.get("event") == "lora_unfit"

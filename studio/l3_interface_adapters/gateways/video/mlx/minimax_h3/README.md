@@ -21,7 +21,16 @@ The built-in integration drives Phosphene's staged runner at commit
   the scene. Two were run. Flash takes pictures on its own picture pack: see [H3 Flash](#h3-flash).
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
   its sound. WAV, MP3, FLAC, OGG, M4A and AIFF decode in memory, including an M4A that keeps
-  its index after its audio data.
+  its index after its audio data. A track sent without a role drives the clip, as it always has.
+- A drive track can start part way in, at its `start_seconds`. The engine reads the track from
+  there for the picture and for the delivered sound alike, and pads it with silence to the
+  clip's length. A start that leaves less than 0.25 s of sound is refused before the model
+  loads, with "The soundtrack ends before its start" when no sound is left at all. The worker
+  checks it on the samples the engine reads, so the check and the engine agree to the sample.
+- A Generate run can leave its sound out, with `include_audio` false or the page's audio switch.
+  The joint denoise runs as before, so the picture stays the same, and the run skips the audio
+  decode and writes an MP4 with no audio stream. A silent clip takes no audio track, and an
+  extend or a video-to-audio run cannot be silent. Each of these pairs is refused by name.
 - Landscape, portrait and square canvases. The initial landscape canvas is 512 x 288. The high
   quality class is 1280 x 704 and 704 x 1280, the same sizes as LTX's. On a 64 GiB Mac the
   memory gate takes them up to 158 frames. See "Memory gate" below.
@@ -33,15 +42,20 @@ The built-in integration drives Phosphene's staged runner at commit
 - Fast mode runs four on the same weights. It was measured up to 1024 x 576 at 124 frames with one keyframe. See
   "Fast mode" below.
 - LoRA files that your settings list. See "LoRAs" below.
-- Extend: a source clip of up to 6 s, plus 73 to 175 new frames in steps of 17, with an optional
+- Extend: a source clip of up to 6.04 s (145 frames at 24 fps), plus 73 to 175 new frames in steps of 17, with an optional
   ending frame on the last frame of the result. Fast mode is off for it. The engine reads the source on its own size, put on the 32-pixel
   grid, at 24 fps. A 30 fps source keeps its duration. The engine re-encodes the source part,
   and the result is the source and then the new frames.
-- Video to audio: a source clip of up to 5.2 s gets a new soundtrack. The result copies the
+- Video to audio: a source clip of up to 5.17 s (124 frames at 24 fps) gets a new soundtrack. The result copies the
   source's picture stream without a re-encode, at the source's own rate, and replaces only the
   sound. In the measured runs the picture stream's MD5 matched the source's.
 - A source clip is read in memory. A clip that ffprobe cannot read is refused with "H3 could not
   read the source clip.", which names no file.
+- A source larger than the largest canvas is scaled down to fit 1280 pixels a side and the pixels
+  of 1280 x 704, keeping its ratio, and then put on the 32-pixel grid, which can move the ratio a
+  few percent: a 1920 x 1080 phone clip is read at 1248 x 704. An extend delivers that size. A video-to-audio run reads the scaled copy and
+  still delivers the source's own picture. A source whose short side ends under 256 pixels is
+  refused. Time and memory follow the scaled size.
 - Ordered batches use Studio's sequential fallback. One child renders one clip.
 - Cancellation stops the owned process group, including its media encoder.
 

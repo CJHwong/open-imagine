@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -35,7 +36,12 @@ def fake_engine(media_tools, fake_av):
                 self.data["phases"].append({"seconds": 1, "peak_gib": 2})
                 self.flush()
 
-    engine = SimpleNamespace(Recorder=Recorder)
+    # The audio decoder as the engine loads it, and what it decodes: a loud, recognisable sound.
+    engine = SimpleNamespace(
+        Recorder=Recorder,
+        load_compact_audio_vae=lambda path: SimpleNamespace(config=SimpleNamespace(sampling_rate=32000), path=path),
+        decode_audio=lambda model, rows, latents, frames: np.ones((2, round(frames / 24 * 32000)), np.float32),
+    )
 
     def main():
         assert sys.argv[-2:] == ["--", "private test words"]
@@ -700,3 +706,138 @@ def test_worker_hands_an_extension_its_ending_frame(fake_engine, tmp_path):
     worker.render(fake_engine, tmp_path, payload, lambda _: None)
 
     assert seen == {"last": (32, 32)} and "--first-frame" not in sys.argv
+
+
+def offset_main(fake_engine, seen):
+    """The engine's own reading of a drive: from `--audio-drive-offset`, for the picture and the sound."""
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--audio-drive")
+        parser.add_argument("--audio-drive-offset", type=float, default=0.0)
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen["offset"] = args.audio_drive_offset
+        seen["flags"] = sys.argv.count("--audio-drive-offset")
+        seen["wave"] = fake_engine.read_audio(args.audio_drive, start_seconds=args.audio_drive_offset)
+        return 1
+
+    return main
+
+
+def sound_track(seconds):
+    """A stand-in track of `seconds` of sound at 32 kHz, which the stand-in PyAV decodes whole."""
+    header = {"channels": 2, "rate": 32000, "seconds": seconds, "codec": "pcm_s16le"}
+    return base64.b64encode(b"\0\0\0\x18ftypfake" + json.dumps(header).encode()).decode()
+
+
+@pytest.mark.parametrize("start", [0, 0.5, 1.37])
+def test_worker_has_the_engine_read_the_drive_from_its_start_once(fake_engine, tmp_path, start):
+    seen = {}
+    fake_engine.main = offset_main(fake_engine, seen)
+    payload = request(audio=sound_track(2), audio_start=start)
+
+    with pytest.raises(RuntimeError, match="did not finish"):
+        worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    assert seen["offset"] == start and seen["flags"] == (1 if start else 0)
+    # The worker passes the engine's start to the decoder and adds none of its own. It reads at
+    # most the clip and one second more.
+    heard = min(2 - start, 5 / 24 + 1)
+    assert seen["wave"].shape == (2, round(heard * 32000))
+
+
+@pytest.mark.parametrize(
+    ("start", "reason"),
+    [(3.0, "drive_past_end"), (7.5, "drive_past_end"), (2.76, "drive_short"), (2.9, "drive_short")],
+)
+def test_worker_refuses_a_drive_without_enough_sound_after_its_start_before_the_model_loads(
+    fake_engine, tmp_path, start, reason
+):
+    events = []
+    fake_engine.main = Mock(side_effect=AssertionError("the model loaded"))
+
+    with pytest.raises(worker.DriveRefused):
+        worker.render(fake_engine, tmp_path, request(audio=sound_track(3), audio_start=start), events.append)
+
+    # The reason alone crosses the pipe: no start, no length and no word of the track.
+    assert events == [{"event": "rejected", "reason": reason}]
+
+
+@pytest.mark.parametrize(
+    ("track", "reason"),
+    [
+        (base64.b64encode(b"\0\0\0\x18ftypfake{}").decode(), "drive_unreadable"),
+        (base64.b64encode(b"invalid").decode(), "drive_unreadable"),
+        (sound_track(0), "drive_silent"),
+    ],
+    ids=["no sound stream", "not a clip", "a sound stream with no samples"],
+)
+def test_worker_refuses_a_drive_it_cannot_decode_before_the_model_loads(fake_engine, tmp_path, track, reason):
+    events = []
+    fake_engine.main = Mock(side_effect=AssertionError("the model loaded"))
+
+    with pytest.raises(worker.DriveRefused):
+        worker.render(fake_engine, tmp_path, request(audio=track, audio_start=0), events.append)
+
+    assert events == [{"event": "rejected", "reason": reason}]
+
+
+@pytest.mark.parametrize("start", [0, 2.75])
+def test_worker_runs_a_drive_with_a_quarter_second_after_its_start(fake_engine, tmp_path, start):
+    """2.75 s into a 3 s track leaves 8000 samples, the engine's own floor, so the edge runs."""
+    seen = {}
+    fake_engine.main = offset_main(fake_engine, seen)
+
+    with pytest.raises(RuntimeError, match="did not finish"):
+        worker.render(fake_engine, tmp_path, request(audio=sound_track(3), audio_start=start), lambda _: None)
+
+    assert seen["offset"] == start
+
+
+def decode_main(fake_engine, seen, windows):
+    """The engine's audio decode, once in each window, which it heads with its window line when a
+    run has more than one."""
+
+    def main():
+        record = fake_engine.Recorder(Path("unused.json"), {})
+        record.flush = lambda: None
+        seen["sound"] = []
+        for index in range(windows):
+            if windows > 1:
+                print(f"\n### window {index + 1}/{windows} ###")
+            with record.phase(f"w{index}_audio_vae_decode" if index else "audio_vae_decode"):
+                model = fake_engine.load_compact_audio_vae("audio_vae.safetensors")
+                seen["sound"].append(fake_engine.decode_audio(model, None, 3, 5).max())
+                seen["rate"] = model.config.sampling_rate
+        model = fake_engine.load_compact_audio_vae("audio_vae.safetensors")
+        seen["encode"] = getattr(model, "path", None)
+        return 1
+
+    return main
+
+
+@pytest.mark.parametrize("windows", [1, 2, 3])
+def test_a_silent_clip_skips_only_the_last_window_s_sound(fake_engine, tmp_path, windows):
+    seen = {}
+    fake_engine.main = decode_main(fake_engine, seen, windows)
+
+    with pytest.raises(RuntimeError, match="did not finish"):
+        worker.render(fake_engine, tmp_path, request(include_audio=False), lambda _: None)
+
+    # An earlier window decodes its sound, which the next window continues. The last one makes silence.
+    assert seen["sound"] == [1.0] * (windows - 1) + [0.0]
+    assert seen["rate"] == 32000
+    # Outside the decode the engine loads the decoder as ever, for an encode.
+    assert seen["encode"] == "audio_vae.safetensors"
+
+
+@pytest.mark.parametrize("include_audio", [True, None])
+def test_a_clip_with_sound_decodes_every_window(fake_engine, tmp_path, include_audio):
+    seen = {}
+    fake_engine.main = decode_main(fake_engine, seen, 2)
+    payload = request() if include_audio is None else request(include_audio=include_audio)
+
+    with pytest.raises(RuntimeError, match="did not finish"):
+        worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    assert seen["sound"] == [1.0, 1.0]

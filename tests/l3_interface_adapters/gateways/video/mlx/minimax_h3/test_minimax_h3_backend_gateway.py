@@ -107,7 +107,13 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     assert PROVIDER.rewriter is None
     # The host reads the LoRA tables, so the record itself declares none.
     assert not CAPABILITIES.loras and not CAPABILITIES.loras_with_audio
-    assert not CAPABILITIES.templates and not CAPABILITIES.can_skip_audio
+    assert not CAPABILITIES.templates and CAPABILITIES.can_skip_audio
+    # Only Generate leaves its sound out. A mode that reads a clip keeps the clip's sound.
+    assert {mode.id: mode.can_skip_audio for mode in CAPABILITIES.modes} == {
+        "generate": True,
+        "extend": False,
+        "video_to_audio": False,
+    }
     # Fast mode is fewer steps, so the form shows H3's own note and not LTX's float16 one.
     assert CAPABILITIES.fast_mode and "half the denoise steps" in CAPABILITIES.fast_mode_note
     assert FAST_FORWARDS * 2 == BASE_FORWARDS
@@ -198,11 +204,73 @@ def test_gateway_sends_no_keyframes_and_no_track_for_a_text_clip(ready):
     def execute(_command, **options):
         request = json.loads(options["input_bytes"])
         assert request["keyframes"] == [] and request["audio"] is None
+        assert request["audio_start"] == 0 and request["include_audio"] is True
         options["consume_output"](b"\0\0\0\x18ftypisom")
 
     ready.run_process = execute
 
     MinimaxH3BackendGateway(ready).run(job())
+
+
+def test_gateway_sends_a_silent_clip_to_the_worker(ready):
+    def execute(_command, **options):
+        assert json.loads(options["input_bytes"])["include_audio"] is False
+        options["consume_output"](b"\0\0\0\x18ftypisom")
+
+    ready.run_process = execute
+
+    MinimaxH3BackendGateway(ready).run(job(include_audio=False))
+
+
+@pytest.mark.parametrize("start", [1.37, 2.75])
+def test_gateway_sends_the_drive_start_to_the_worker(ready, start):
+    def execute(_command, **options):
+        assert json.loads(options["input_bytes"])["audio_start"] == start
+        options["consume_output"](b"\0\0\0\x18ftypisom")
+
+    ready.run_process = execute
+    track = VideoAudio(b"RIFF private track", "private-voice.wav")
+
+    MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=start))
+
+
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [
+        ("drive_past_end", "The soundtrack ends before its start, 1.37 s in."),
+        ("drive_short", "The soundtrack holds less than 0.25 s of sound after its start, 1.37 s in."),
+        ("drive_unreadable", "H3 could not read the audio track."),
+        ("drive_silent", "The audio track holds no sound H3 can decode."),
+    ],
+)
+def test_gateway_words_a_drive_the_worker_refused_from_the_job_s_own_start(ready, reason, words):
+    """The start reads in two decimals, as every runtime words a time."""
+
+    def execute(_command, **options):
+        options["consume"](json.dumps({"event": "rejected", "reason": reason}) + "\n")
+        raise AssertionError("the worker went on after its refusal")
+
+    ready.run_process = execute
+    track = VideoAudio(b"RIFF private track", "private-voice.wav")
+
+    with pytest.raises(InvalidJob) as refusal:
+        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=1.3742))
+
+    assert str(refusal.value) == words
+
+
+def test_gateway_words_a_refused_drive_with_no_start_as_0_s_in(ready):
+    def execute(_command, **options):
+        options["consume"](json.dumps({"event": "rejected", "reason": "drive_short"}) + "\n")
+        raise AssertionError("the worker went on after its refusal")
+
+    ready.run_process = execute
+    track = VideoAudio(b"RIFF private track", "private-voice.wav")
+
+    with pytest.raises(InvalidJob) as refusal:
+        MinimaxH3BackendGateway(ready).run(job(audio=track))
+
+    assert str(refusal.value) == "The soundtrack holds less than 0.25 s of sound after its start, 0 s in."
 
 
 @pytest.mark.parametrize(
@@ -216,7 +284,11 @@ def test_gateway_sends_no_keyframes_and_no_track_for_a_text_clip(ready):
         ({"num_frames": 175, "references": (still(175),)}, "its own frame"),
         ({"references": (still(True),)}, "its own frame"),
         ({"references": (still(0, strength=0.5),)}, "no strength setting"),
-        ({"include_audio": False}, "always includes its sound"),
+        (
+            {"sounds": (VideoAudio(b"RIFF private", "private.wav"),), "order": ("audio",)},
+            "no reference clip or audio reference",
+        ),
+        ({"audio": VideoAudio(b"RIFF private", "private.wav"), "audio_role": "reference"}, '"role": "drive"'),
         ({"width": 528}, "32 pixel grid"),
         ({"width": 224}, "256-1280 pixels a side"),
         ({"width": 1280, "height": 960}, "at most 901120 pixels"),
@@ -926,9 +998,47 @@ def test_a_video_to_audio_run_covers_the_source_and_keeps_its_rate(ready):
     assert (result.num_frames, result.frame_rate) == (124, 30)
 
 
+@pytest.mark.parametrize(
+    ("new_frames", "frames", "fps"), [(73, 145, 24), (0, 124, 24), (73, 290, 48), (0, 248, 48), (73, 181, 30)]
+)
+def test_the_longest_measured_source_clip_of_each_mode_is_admitted(ready, new_frames, frames, fps):
+    """A clip of exactly the limit passes at any rate. The limit is a frame count over a rate, and
+    so is a clip's length, so the two agree to the last bit and no rounding moves the edge."""
+    sent, ready.run_process = returning(clip_bytes(frames=frames + new_frames))
+
+    MinimaxH3BackendGateway(ready).run(source_job(new_frames, frames=frames, fps=fps))
+
+    assert len(sent) == 1
+
+
 @pytest.mark.parametrize(("frames", "window"), [(0, 73), (73, 73), (74, 90), (175, 175), (400, 175)])
 def test_a_source_window_is_the_shortest_clip_length_that_holds_the_frames(frames, window):
     assert h3_gateway._window(frames) == window
+
+
+@pytest.mark.parametrize(
+    ("size", "canvas"),
+    [
+        # A phone clip: past both the side and the pixel cap, it keeps its ratio within 1%.
+        ((1920, 1080), (1248, 704)),
+        ((1080, 1920), (704, 1248)),
+        ((3840, 2160), (1248, 704)),
+        # Within the side but past the pixel cap.
+        ((1280, 1280), (928, 928)),
+        # The largest canvas itself is not scaled.
+        ((1280, 704), (1280, 704)),
+    ],
+)
+@pytest.mark.parametrize("num_frames", [0, 73])
+def test_an_oversize_source_is_read_scaled_onto_the_largest_canvas_that_fits(ready, size, canvas, num_frames):
+    sent, ready.run_process = returning(clip_bytes(width=canvas[0], height=canvas[1]))
+
+    MinimaxH3BackendGateway(ready).run(source_job(num_frames, width=size[0], height=size[1]))
+
+    width, height = sent[0]["width"], sent[0]["height"]
+    assert (width, height) == canvas
+    assert width <= 1280 and height <= 1280 and width * height <= 1280 * 704
+    assert abs(width / height - size[0] / size[1]) < 0.02 * size[0] / size[1]
 
 
 def test_a_source_clip_is_read_on_its_size_on_the_32_pixel_grid(ready):
@@ -955,10 +1065,11 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
 @pytest.mark.parametrize(
     ("job_value", "reason"),
     [
-        (lambda: source_job(width=1920, height=1080), "at most"),
+        (lambda: source_job(width=4000, height=300), "short side is at least 256 pixels"),
         (lambda: source_job(frames=0), "could not read"),
-        (lambda: source_job(frames=145), "takes a source clip of at most 6 s"),
-        (lambda: source_job(0, frames=126), "takes a source clip of at most 5.2 s"),
+        (lambda: source_job(frames=146), "at most 6.04 s"),
+        (lambda: source_job(frames=291, fps=48), "at most 6.04 s"),
+        (lambda: source_job(0, frames=125), "at most 5.17 s"),
         (lambda: replace(source_job(), fast_mode=True), "no Fast mode"),
         (lambda: replace(source_job(), pictures=(VideoPicture("private.png", b"png"),)), "no pictures"),
         (lambda: replace(source_job(), audio=VideoAudio(b"wav", "private.wav")), "no pictures"),

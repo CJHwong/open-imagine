@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from studio.l1_entities.reference import KEYFRAME, SOURCE, ReferenceKind
+from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, SOURCE, ReferenceKind, ReferenceStrength
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
 
 # A still at frame 0 is the first frame, and a still on any later frame is a keyframe there.
@@ -23,28 +23,35 @@ PICTURE_SIZE = 512
 # 64 x 16 cells of 32 pixels.
 PICTURE_ROWS = (4 * PICTURE_SIZE // 32) * (PICTURE_SIZE // 32)
 
+# A still keeps its full weight: the engine takes no strength.
+KEYFRAMES = ReferenceKind(KEYFRAME, 0, MAX_KEYFRAMES, strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0))
+# A track drives the clip and is its sound. The engine reads it from `start_seconds` in, for the
+# picture and for the delivered sound alike, and pads it with silence to the clip's length.
+DRIVE_TRACK = ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True)
+
 GENERATE = VideoMode(
     "generate",
     "Generate",
-    accepts_audio=True,
-    max_references=MAX_KEYFRAMES,
-    max_pictures=MAX_PICTURES,
+    references=(KEYFRAMES, ReferenceKind(PICTURE, 0, MAX_PICTURES), DRIVE_TRACK),
     pictures_with_keyframes=True,
     # The gateway sends the pictures after the keyframes, which the prompt numbers first.
     numbered_keyframes=True,
     placeholder="Describe the scene, the motion and the sound.",
 )
 
-# The longest source clips measured on 2026-12-08: an extend of a 145-frame source (6.0 s), and a
-# video to audio of a 124-frame one (5.2 s).
-EXTEND_SOURCE_SECONDS = 6.0
-SCORE_SOURCE_SECONDS = 5.2
+# The longest source clips measured on 2026-12-08, both at 24 fps: an extend of a 145-frame source,
+# 6.04 s, and a video to audio of a 124-frame one, 5.17 s. The gateway reads a source's length as
+# its frames over its rate, so each limit is that measured clip's own length.
+EXTEND_SOURCE_SECONDS = 145 / 24
+SCORE_SOURCE_SECONDS = 124 / 24
 EXTEND = VideoMode(
     "extend",
     "Extend",
     placeholder="Describe what happens next, and how it sounds.",
     run_label="Extend video",
     adds_frames=True,
+    # The new frames continue the source's own sound.
+    can_skip_audio=False,
     references=(
         ReferenceKind(SOURCE, 1, 1, max_seconds=EXTEND_SOURCE_SECONDS),
         # An ending frame, on the last frame of the extended clip.
@@ -56,6 +63,8 @@ VIDEO_TO_AUDIO = VideoMode(
     "Video to audio",
     placeholder="Describe the sound: the voices, the effects and the music.",
     run_label="Generate soundtrack",
+    # The sound is what this mode makes.
+    can_skip_audio=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
 )
 SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
@@ -133,6 +142,11 @@ BASE_ESTIMATE = VideoEstimate(
 )
 
 
+AUDIO_TRACK_NOTE = (
+    "Turn off to make a clip with no sound. The picture stays the same, and the run skips the sound's "
+    "decode. A clip that follows an audio track keeps that track as its sound."
+)
+
 # 175 frames is 7.3 s at 24 fps. Measured on 2026-11-07 on the same machine through the Studio API,
 # at 512 x 288: text took 187 s, and a first frame, a last frame and a voice track took 209 s.
 # One page run each at 175 frames: 1024 x 576 took 1,258 s with a 32.9 GiB worker footprint in the
@@ -169,6 +183,12 @@ CAPABILITIES = VideoCapabilities(
     # the process list and scanned the machine for the run's bytes. API.md lists what remains.
     private_media_reviewed=True,
     estimate=BASE_ESTIMATE,
+    # Generate only, which is one engine window. The joint denoise runs as before, so the picture
+    # stays the same, and the window skips its audio decode.
+    can_skip_audio=True,
+    # The page's i18n tables repeat this text under label.audiotrack.minimax_h3 and
+    # label.audiotrack.minimax_h3_flash. Change all of them.
+    audio_track_note=AUDIO_TRACK_NOTE,
     fast_mode=True,
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3. Change both.
     fast_mode_note=(
@@ -230,7 +250,7 @@ FLASH_ESTIMATE = VideoEstimate(
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
     # The record of a folder without the picture pack. `flash_capabilities` gives the other one.
-    modes=(replace(GENERATE, max_pictures=0, pictures_with_keyframes=False), *SOURCE_MODES),
+    modes=(replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False), *SOURCE_MODES),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",
     badge="Q8 · 6 steps · 24 fps",
