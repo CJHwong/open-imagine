@@ -468,6 +468,7 @@
   "label.mode.edit.hint.qwen_image_2_1_turbo": "For example: make it night, with the lights on",
   "label.mode.edit.hint.viggle_turbo": "For example: make it night, with the lights on",
   "label.mode.edit.placeholder": "Pick an effect, then describe the change.",
+  "label.mode.edit.sized.placeholder": "Describe the edited video: what changes, and what stays as it is.",
   "label.mode.edit.prompt": "What to change",
   "label.mode.edit.run": "Edit clip",
   "label.mode.generate": "Generate",

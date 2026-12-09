@@ -722,9 +722,22 @@ def check_cuda(browser, base, fixtures, failures):
     record(failures, plan.get("audio_role") == "reference", "cuda-plan-role", plan.get("audio_role"))
     page.context.close()
 
+    # A model that takes one kind of image per run asks what the next image becomes. A model that
+    # runs pictures beside keyframes takes the still as a picture, and its switch moves it to the
+    # timeline. The record says which, so the check reads it.
+    mixes = bool(h3_generate(base)["modes"][0].get("pictures_with_keyframes"))
     page, sent = open_form(browser, base)
-    page.locator("[data-action=choose-image-kind][data-kind=keyframe]").click()
+    if not mixes:
+        page.locator("[data-action=choose-image-kind][data-kind=keyframe]").click()
     add(page, stills[0])
+    if mixes:
+        page.locator("#video-pictures [data-action=picture-to-keyframe]").first.click()
+        page.wait_for_timeout(300)
+    kinds = page.evaluate(
+        "() => { const studio = document.getElementById('video-studio');"
+        " return [studio.imageReferences.length, studio.pictures.length]; }"
+    )
+    record(failures, kinds == [1, 0], "cuda-still-is-keyframe", f"keyframes and pictures {kinds}")
     add(page, track)
     reference = page.locator("#video-audio-role [data-role=reference]")
     record(
@@ -752,7 +765,9 @@ def main():
     base = f"http://127.0.0.1:{sys.argv[1]}"
     post(base, "/api/v1/videos/backend", {"backend": BACKEND})
     capabilities = h3_generate(base)
-    mode_ids = [mode["id"] for mode in capabilities["modes"]]
+    # The Mac checks drive the source modes on the form. A record can offer extend to the API
+    # alone, as H3 on CUDA does, and then the form has no extend to press.
+    mode_ids = [mode["id"] for mode in capabilities["modes"] if mode.get("page_form", True)]
     generate = capabilities["modes"][0]
     roles = [kind["role"] for kind in generate["references"] if kind["kind"] == "audio"]
     failures = []

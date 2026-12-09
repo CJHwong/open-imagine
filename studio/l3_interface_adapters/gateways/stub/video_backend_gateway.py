@@ -62,7 +62,7 @@ def with_sized_edit(capabilities: VideoCapabilities) -> VideoCapabilities:
         references=(ReferenceKind(SOURCE, 1, 1, max_seconds=sources[0].max_seconds), ReferenceKind(PICTURE, 0, 2)),
         max_pictures=2,
         prompt_label="What to change",
-        placeholder="Describe what changes in the clip, and what stays.",
+        placeholder="Describe the edited video: what changes, and what stays as it is.",
         run_label="Edit video",
         takes_loras=False,
         source_label=True,

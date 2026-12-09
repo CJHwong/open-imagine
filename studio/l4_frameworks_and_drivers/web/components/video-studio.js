@@ -1079,8 +1079,9 @@ class VideoStudio extends LitElement {
   roleChoice() {
     const box = document.getElementById('video-audio-role');
     if (!box) return;
-    // A reference track goes with pictures, so beside keyframes the track can only drive.
-    const keyframesOnly = this.imageReferences.length && !this.picturesWithKeyframes;
+    // A reference track goes with pictures, so on keyframes alone the track can only drive. A
+    // model that mixes the kinds takes a reference once a picture joins the keyframes.
+    const keyframesOnly = this.imageReferences.length && !this.pictures.length;
     if (keyframesOnly && this.audioRole === 'reference' && this.audioRoles.includes('drive')) {
       this.audioRole = 'drive';
       this.referenceAudio = false;
