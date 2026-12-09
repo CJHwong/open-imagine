@@ -83,6 +83,14 @@ model = "MiniMaxAI/MiniMax-H3"
 # adds its own two transformers, 52 GiB in bf16, pinned in the child. It has no section.
 # The short edge a reference clip is conditioned at: a multiple of 32, at least 256. 288 is the measured default; a larger edge costs more per step.
 # reference_edge = 288
+# Base and Flash take your own LoRAs, one table each. The CUDA H3 README lists the LoRAs that
+# were run, and which ones damage Base at their card's scale.
+# max_loras = 1
+# [[minimax_h3.loras]]
+# id = "studio_1939"
+# label = "Studio 1939"
+# path = "~/.cache/open-imagine/h3-loras/studio1939-strong.safetensors"
+# trigger = "gulliv3r"
 
 # Asynchronous operations wait their turn instead of returning 409 while another one
 # runs. max_size counts the requests waiting behind the running one. 0 keeps the old

@@ -131,3 +131,38 @@ def test_a_reference_clips_edge_comes_from_the_section_or_the_measured_default(m
     for edge in (224, 300):
         with pytest.raises(ModelConfigurationError, match="reference_edge is a multiple of 32, at least 256"):
             minimax_h3_cuda_backend(Config({"reference_edge": edge}))
+
+
+@pytest.mark.parametrize("factory", ["minimax_h3_cuda_backend", "minimax_h3_flash_cuda_backend"])
+def test_base_and_flash_offer_the_lora_tables_of_the_h3_section(monkeypatch, tmp_path, factory):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    path = tmp_path / "old_film.safetensors"
+    path.write_bytes(b"weights")
+    section = {"loras": [{"id": "old_film", "label": "Old film", "path": str(path)}], "max_loras": 2}
+
+    gateway = getattr(construction, factory)(Config(section))
+
+    assert [lora.id for lora in gateway.capabilities().loras] == ["old_film"]
+    assert gateway.capabilities().max_loras == 2
+    assert gateway._loras.paths(()) == ()
+    assert "loras" in construction.H3_KEYS and "max_loras" in construction.H3_KEYS
+
+
+@pytest.mark.parametrize("factory", ["minimax_h3_cuda_backend", "minimax_h3_flash_cuda_backend"])
+def test_a_table_with_modes_and_a_credit_loads_as_on_the_mac(monkeypatch, tmp_path, factory):
+    # One [[minimax_h3.loras]] list serves the Mac and CUDA, so CUDA reads the same keys.
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    path = tmp_path / "old_film.safetensors"
+    path.write_bytes(b"weights")
+    table = {"id": "old_film", "label": "Old film", "path": str(path), "modes": ["generate"], "credit": "by someone"}
+
+    lora = getattr(construction, factory)(Config({"loras": [table]})).capabilities().loras[0]
+
+    assert lora.modes == ("generate",)
+    assert lora.credit == "by someone"
+
+
+def test_without_tables_neither_offers_a_lora(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    assert construction.minimax_h3_cuda_backend(Config({})).capabilities().loras == ()
+    assert construction.minimax_h3_flash_cuda_backend(Config({})).capabilities().loras == ()

@@ -2,9 +2,11 @@
 same child and the same form, with its own transformers and schedule."""
 
 import base64
+import json
 from collections.abc import Callable
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
+from studio.l1_entities.lora import LoraSkip, lora_unfit
 from studio.l1_entities.reference import DRIVE, VIDEO, format_seconds
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import (
@@ -17,6 +19,7 @@ from studio.l1_entities.video_job import (
     VideoSource,
 )
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
+from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
@@ -122,8 +125,6 @@ def clip_payload(
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
-    if job.loras:
-        raise InvalidJob(f"{name} on CUDA does not support LoRAs.")
     if job.source is not None:
         return source_payload(job, job.source, name, schedule)
     steps, forwards = schedule(job.fast_mode)
@@ -219,12 +220,14 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         schedule: Callable[[bool], tuple[int, int]] = base_schedule,
         reference_edge: int = REFERENCE_EDGE,
         probe: StdioChild | None = None,
+        loras: LoraFiles | None = None,
     ):
         self._child = child
         self._probe = probe
         self._capabilities = capabilities
         self._schedule = schedule
         self._reference_edge = reference_edge
+        self._loras = loras or LoraFiles()
 
     def capabilities(self) -> VideoCapabilities:
         return self._capabilities
@@ -240,8 +243,18 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     ) -> VideoResult:
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
+        if job.loras and job.audio is not None and not self._capabilities.loras_with_audio:
+            raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
         payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
         self._check_clips(payload)
+        if job.loras:
+            # The child loads each file itself. The path goes to it on stdin and nowhere else.
+            files = self._loras.paths(job.loras)
+            payload["prompt"] = self._loras.with_triggers(job.prompt, job.loras)
+            payload["loras"] = [
+                {"id": pick.id, "path": path, "scale": scale}
+                for pick, (path, scale) in zip(job.loras, files, strict=True)
+            ]
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:
@@ -252,7 +265,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         except RejectedInput as error:
             sentence = drive_refusal(str(error), job.audio_start_seconds)
             if sentence is None:
-                raise
+                raise unfit_refusal(error) from None
             raise RejectedInput(sentence) from None
         return VideoResult(
             mp4=base64.b64decode(reply["mp4"]),
@@ -262,6 +275,11 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             # A video-to-audio clip keeps the source's own rate.
             frame_rate=round(reply.get("frame_rate", job.frame_rate)),
             seed=job.seed,
+            lora_skips=tuple(
+                LoraSkip(report["id"], report["skipped"], report["total"], tuple(report["blocks"]))
+                for report in reply.get("loras", ())
+                if report["skipped"]
+            ),
         )
 
     def release(self) -> None:
@@ -293,3 +311,13 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the reference clip. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))
+
+
+def unfit_refusal(refused: RejectedInput) -> RejectedInput:
+    """The child refuses a LoRA it cannot take with the counts only, as JSON, and the studio's
+    `lora_unfit` words it, so CUDA and the Mac say the same. Any other refusal passes through."""
+    try:
+        values = json.loads(str(refused))["lora_unfit"]
+    except (ValueError, TypeError, KeyError):
+        return refused
+    return RejectedInput(str(lora_unfit(*values)))

@@ -7,9 +7,19 @@ from pathlib import Path
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import (
+    VIDEO_OPTION_FIELDS,
+    LoraTablePolicy,
+)
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES, REFERENCE_EDGE
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
+    CAPABILITIES,
+    FLASH_CAPABILITIES,
+    REFERENCE_EDGE,
+)
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (
     estimate_peak_gib as base_estimate_peak_gib,
@@ -51,18 +61,34 @@ def reference_edge(config: ModelConfigurationGateway) -> int:
     return edge
 
 
+LORA_POLICY = LoraTablePolicy(mode_scoped=True, supported_options=VIDEO_OPTION_FIELDS)
+"""The [[minimax_h3.loras]] tables, read as the Mac reads them, `modes` and `credit` included."""
+
+
 def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):
+    loras = parse_lora_tables(config.backend("minimax_h3"), "minimax_h3", policy=LORA_POLICY)
     return MinimaxH3CudaBackendGateway(
-        StdioChild(child_command(config)), reference_edge=reference_edge(config), probe=probe_child(config)
+        StdioChild(child_command(config)),
+        loras.offer_video(CAPABILITIES),
+        reference_edge=reference_edge(config),
+        probe=probe_child(config),
+        loras=loras,
     )
 
 
 def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
     """Flash runs on the child of base H3 and reads the encoder and the VAEs of the model that the
-    [minimax_h3] section names. Only its two transformers and its schedule differ."""
+    [minimax_h3] section names, and its LoRA tables. Only its two transformers and its schedule
+    differ."""
     command = [*child_command(config), "--flash"]
+    loras = parse_lora_tables(config.backend("minimax_h3"), "minimax_h3", policy=LORA_POLICY)
     return MinimaxH3CudaBackendGateway(
-        StdioChild(command), FLASH_CAPABILITIES, flash_schedule, reference_edge(config), probe_child(config)
+        StdioChild(command),
+        loras.offer_video(FLASH_CAPABILITIES),
+        flash_schedule,
+        reference_edge(config),
+        probe_child(config),
+        loras,
     )
 
 
@@ -101,7 +127,7 @@ def environments(config: ModelConfigurationGateway):
     return (engine_environment(Path(__file__).with_name("minimax_h3_cuda_child.py"), "3.12"),)
 
 
-H3_KEYS = frozenset({"model", "revision", "reference_edge"})
+H3_KEYS = frozenset({"model", "revision", "reference_edge"}) | LORA_KEYS
 """H3 and H3 Flash both read [minimax_h3] on CUDA."""
 
 PROVIDER = ModelProvider(
