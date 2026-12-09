@@ -3273,6 +3273,121 @@ with sync_playwright() as playwright:
     )
     source_page.close()
 
+    # A source mode with `sized_source` remakes its clip on a canvas the person picks: the form
+    # shows the size and the length for it and sends them, and the run still names its source.
+    # The stub gives a model that reads a source clip such an edit, so this runs with no model.
+    sized = [mode for mode in modes if mode.get("sized_source") and mode.get("page_form", True)]
+    check("a model that reads a source clip offers a sized source mode on the stub", bool(sized), str(offered))
+    if sized:
+        sized_page = browser.new_page()
+        # The clip is recorded in the browser, the way verify_media_studio makes its own, so the
+        # check needs no ffmpeg on the runner.
+        clip = SCRATCH / "sized-source.webm"
+        clip.write_bytes(
+            bytes(
+                sized_page.evaluate(
+                    """async () => {
+                      const canvas = document.createElement('canvas');
+                      canvas.width = 128;
+                      canvas.height = 72;
+                      const context = canvas.getContext('2d');
+                      const stream = canvas.captureStream(12);
+                      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+                        ? 'video/webm;codecs=vp8' : 'video/webm';
+                      const recorder = new MediaRecorder(stream, {mimeType: mime});
+                      const chunks = [];
+                      recorder.addEventListener('dataavailable', (event) => chunks.push(event.data));
+                      const stopped = new Promise((resolve) => recorder.addEventListener('stop', resolve, {once: true}));
+                      recorder.start();
+                      for (let frame = 0; frame < 12; frame += 1) {
+                        context.fillStyle = frame < 6 ? '#c2562a' : '#3779a8';
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                        await new Promise((resolve) => setTimeout(resolve, 70));
+                      }
+                      recorder.stop();
+                      await stopped;
+                      stream.getTracks().forEach((track) => track.stop());
+                      return Array.from(new Uint8Array(await new Blob(chunks, {type: mime}).arrayBuffer()));
+                    }"""
+                )
+            )
+        )
+        bodies = []
+        sized_page.on(
+            "request",
+            lambda request: (
+                bodies.append((request.url, json.loads(request.post_data or "{}")))
+                if request.method == "POST" and request.url.endswith(("/video/operations", "/videos/plan"))
+                else None
+            ),
+        )
+        sized_page.goto(URL + "?workspace=video")
+        sized_page.wait_for_timeout(1500)
+        sized_page.locator(f'label[for="video-mode-{sized[0]["id"]}"]').click()
+        sized_page.wait_for_timeout(500)
+        shown = sized_page.evaluate(
+            """() => ['#video-duration', '.video-ratios', '#video-resolutions'].map((selector) => {
+                 const field = document.querySelector('#video-controls ' + selector).closest('.field');
+                 return Boolean(field && field.offsetParent);
+               })"""
+        )
+        check("a sized source mode shows the length, the shape and the resolution", all(shown), str(shown))
+        # Its words are its own: an edit that changes a clip in place has the same id, and its
+        # translated hint must not stand in for this mode's.
+        hint = sized_page.locator("#video-prompt").get_attribute("placeholder")
+        check(
+            "a sized source mode keeps its own prompt hint, not another mode's of the same id",
+            hint == sized[0]["placeholder"],
+            f"{hint!r} against the record's {sized[0]['placeholder']!r}",
+        )
+        sized_page.set_input_files("#video-media-upload", [str(clip)])
+        sized_page.wait_for_timeout(1500)
+        sized_page.fill("#video-prompt", "The ball turns blue, and nothing else changes.")
+        sized_page.wait_for_timeout(1200)
+        plan = next((body for url, body in reversed(bodies) if url.endswith("/videos/plan")), {})
+        check(
+            "the plan of a sized source run names its size and length",
+            all(plan.get(name) for name in ("width", "height", "num_frames", "frame_rate")),
+            str({name: plan.get(name) for name in ("mode", "width", "height", "num_frames", "frame_rate")}),
+        )
+        sized_page.click("#video-generate")
+        sized_page.wait_for_timeout(2500)
+        run = next((body for url, body in reversed(bodies) if url.endswith("/video/operations")), {})
+        check(
+            "a sized source run sends its source with the size and length the form shows",
+            run.get("mode") == sized[0]["id"]
+            and bool((run.get("source") or {}).get("data") or (run.get("source") or {}).get("result_id"))
+            and all(run.get(name) for name in ("width", "height", "num_frames", "frame_rate")),
+            str({name: run.get(name) for name in ("mode", "width", "height", "num_frames", "frame_rate")}),
+        )
+        sized_page.close()
+        # Every mode label stays on one line inside the switch: on the desktop panel, and on the
+        # narrowest phone this suite opens.
+        for width in (1440, 280):
+            narrow = browser.new_context(viewport={"width": width, "height": 900}).new_page()
+            narrow.goto(URL + "?workspace=video")
+            if narrow.locator(".pane-switch").is_visible():
+                narrow.locator('.pane-switch [data-pane="controls"]').click()
+            narrow.wait_for_timeout(1200)
+            fit = narrow.evaluate(
+                """() => {
+                  const box = document.getElementById('video-modes');
+                  const edge = box.getBoundingClientRect().right;
+                  return [...box.querySelectorAll('label')].map((label) => {
+                    const words = document.createRange();
+                    words.selectNodeContents(label);
+                    const lines = new Set([...words.getClientRects()].map((rect) => Math.round(rect.top))).size;
+                    return {label: label.textContent.trim(), lines, inside: label.getBoundingClientRect().right <= edge};
+                  });
+                }"""
+            )
+            check(
+                f"every video mode label keeps one line inside the switch at {width} px",
+                len(fit) >= 4 and all(one["lines"] == 1 and one["inside"] for one in fit),
+                str(fit),
+            )
+            narrow.context.close()
+
     check("no page errors", not errors, str(errors)[:200])
     if session is not None:
         js_coverage.report(session)
