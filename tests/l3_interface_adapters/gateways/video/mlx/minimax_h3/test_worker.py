@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import worker
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import REMAKE_FORWARDS
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import ENGINE_COMMIT
 
 
@@ -1008,7 +1009,7 @@ def test_worker_runs_a_remake_on_the_fl2va_pack_with_its_painted_frames(fake_eng
         height=48,
         frames=73,
         transformer="fl2va",
-        forwards=8,
+        forwards=6,
         references=[
             {"kind": "clip", "data": source_clip(frames=73, fps=24), "with_sound": True},
             {"kind": "picture", "data": base64.b64encode(png(32, 32, [red])).decode()},
@@ -1018,8 +1019,9 @@ def test_worker_runs_a_remake_on_the_fl2va_pack_with_its_painted_frames(fake_eng
 
     worker.render(fake_engine, tmp_path, payload, lambda _: None)
 
-    # The adapter was trained on FL2VA, so its clip goes in the ref2va layout on that pack, at
-    # Remake's six forwards, with each painted frame read at the canvas' short edge.
+    # The adapter was trained on FL2VA, so its clip goes in the ref2va layout on that pack, at the
+    # six forwards the studio sends, which are the knots' six, with each painted frame read at the
+    # canvas' short edge.
     assert seen["argv"] == ("h3-dit-q8", "7", "48", worker.TRACK)
     flags = seen["flags"]
     start = flags.index("--sigma-knots")
@@ -1061,6 +1063,7 @@ def test_a_remake_drives_with_the_source_sound_from_its_first_picture(fake_engin
         height=48,
         frames=73,
         transformer="fl2va",
+        forwards=6,
         references=[{"kind": "clip", "data": source, "with_sound": True}],
         keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
     )
@@ -1090,6 +1093,7 @@ def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, 
         height=48,
         frames=73,
         transformer="fl2va",
+        forwards=6,
         references=[{"kind": "clip", "data": source_clip(frames=73, fps=24), "with_sound": False}],
         keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
     )
@@ -1173,6 +1177,7 @@ def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, 
         (
             {
                 "transformer": "fl2va",
+                "forwards": 6,
                 "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
                 "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
             },
@@ -1181,6 +1186,16 @@ def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, 
         (
             {
                 "transformer": "fl2va",
+                "forwards": 8,
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+            },
+            "forwards of its schedule",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "forwards": 6,
                 "references": [{"kind": "clip", "data": source_clip(channels=0), "with_sound": True}],
                 "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
             },
@@ -1196,3 +1211,9 @@ def test_worker_refuses_references_it_cannot_read_before_the_engine_runs(fake_en
 
     with pytest.raises(RuntimeError, match=message):
         worker.render(fake_engine, tmp_path, request(frames=73, picture_size=512, **changes), lambda _: None)
+
+
+def test_the_studio_sends_remake_the_forwards_its_knots_make():
+    # The worker runs as its own script and cannot read the studio's record, so it refuses any
+    # other count. This holds the record to the knots before a run would find the difference.
+    assert len(worker.REMAKE_KNOTS.split(",")) - 1 == REMAKE_FORWARDS

@@ -70,6 +70,22 @@ VIDEO_TO_AUDIO = VideoMode(
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
 )
 SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
+# An edit reads its source as <Video 1>, a reference on the Ref2VA transformer, and makes a clip of
+# the chosen size and length. The source is cut to that length. No edit has been measured yet, so
+# the source limit is the longest clip the engine reads in one window.
+EDIT_SOURCE_SECONDS = 175 / 24
+EDIT = VideoMode(
+    "edit",
+    "Edit",
+    placeholder="Describe what changes in the clip, and what stays.",
+    run_label="Edit video",
+    source_label=True,
+    sized_source=True,
+    references=(
+        ReferenceKind(SOURCE, 1, 1, min_seconds=22 / 24, max_seconds=EDIT_SOURCE_SECONDS),
+        ReferenceKind(PICTURE, 0, MAX_PICTURES),
+    ),
+)
 
 # The base schedule has nine sigma points, so eight transformer evaluations. Fast mode runs
 # four on the same weights. On 2026-11-09, on an M5 Pro with 64 GiB, seven 1024 x 576 clips of
@@ -81,6 +97,14 @@ SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
 # A still adds one latent frame of rows.
 BASE_FORWARDS = 8
 FAST_FORWARDS = 4
+# A LoRA that declares the FL2VA transformer, Viggle Remake, runs its own six forwards. The worker
+# holds the same number as REMAKE_FORWARDS; the gateway counts the steps it reports by this one.
+REMAKE_FORWARDS = 6
+# The transformers a LoRA table may name. FL2VA is the first pack, in the ref2va layout.
+TRANSFORMERS = ("fl2va",)
+# A transformer LoRA remakes a source clip from 1 to 4 painted frames, so its table scopes it to
+# edit with keyframes in this range. The worker holds the same range as REMAKE_PAINTED.
+REMAKE_KEYFRAMES = (1, 4)
 FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
 
 
@@ -168,7 +192,7 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 175),
     default_frames=73,
     frame_rate=24,
-    modes=(GENERATE, *SOURCE_MODES),
+    modes=(GENERATE, *SOURCE_MODES, EDIT),
     max_references=MAX_KEYFRAMES,
     min_reference_strength=1.0,
     max_reference_strength=1.0,
@@ -252,7 +276,9 @@ FLASH_ESTIMATE = VideoEstimate(
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
     # The record of a folder without the picture pack. `flash_capabilities` gives the other one.
-    modes=(replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False), *SOURCE_MODES),
+    # Flash offers an edit without its picture pack too, and the run names the pack it lacks. The
+    # [minimax_h3] LoRA tables serve both models, so a table scoped to edit must find the mode here.
+    modes=(replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False), *SOURCE_MODES, EDIT),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",
     badge="Q8 · 6 steps · 24 fps",
@@ -279,7 +305,9 @@ class Variant:
 
 def flash_capabilities(pictures: bool) -> VideoCapabilities:
     """The Flash record: with pictures when the model folder holds the picture pack."""
-    return replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE, *SOURCE_MODES)) if pictures else FLASH_CAPABILITIES
+    return (
+        replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE, *SOURCE_MODES, EDIT)) if pictures else FLASH_CAPABILITIES
+    )
 
 
 BASE = Variant(CAPABILITIES, "H3", "h3-dit-q8", BASE_FORWARDS)

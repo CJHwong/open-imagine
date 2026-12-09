@@ -17,18 +17,29 @@ from studio.l1_entities.reference import REFERENCE, SOURCE, format_seconds
 from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
+from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
 
 from .capabilities import (
     BASE,
     CAPABILITIES,
+    EDIT,
     EXTEND,
     FAST_FORWARDS,
     PICTURE_SIZE,
+    REMAKE_FORWARDS,
     VIDEO_TO_AUDIO,
 )
 from .launcher import uv_launcher
 from .media import probe_media
-from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, missing_pack, weights_ready
+from .runtime import (
+    DEFAULT_ENGINE,
+    DEFAULT_MODELS,
+    FLASH_PICTURE_PACK,
+    MAX_RESULT_BYTES,
+    REFERENCE_PACK,
+    missing_pack,
+    weights_ready,
+)
 
 
 def unfit(lora_id, applied, unaccounted):
@@ -64,9 +75,9 @@ def _window(frames):
     return min(CAPABILITIES.max_frames, CAPABILITIES.min_frames + steps * CAPABILITIES.frame_step)
 
 
-def _source_canvas(source, kind):
-    """The canvas the engine reads a source clip on: its own size on the 32-pixel grid. The
-    messages name no file, because the clip of a private run is part of its settings."""
+def _probe_source(source, kind):
+    """The source's facts, and its length in frames at H3's rate, checked against the mode's
+    limit. The messages name no file, because the clip of a private run is part of its settings."""
     try:
         facts = probe_media(source.data)
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
@@ -76,7 +87,14 @@ def _source_canvas(source, kind):
     # The length the engine takes: the source's frames resampled to H3's rate, not the
     # container's duration, which can count sound that runs past the picture.
     rate = CAPABILITIES.frame_rate
-    kind.check_length(round(facts["frames"] * rate / facts["fps"]), rate)
+    frames = round(facts["frames"] * rate / facts["fps"])
+    kind.check_length(frames, rate)
+    return facts, frames
+
+
+def _source_canvas(source, kind):
+    """The canvas the engine reads a source clip on: its own size on the 32-pixel grid."""
+    facts, _ = _probe_source(source, kind)
     width, height = _scaled_canvas(facts["width"], facts["height"])
     if not _fits(width, height):
         raise InvalidJob(
@@ -96,6 +114,27 @@ def _scaled_canvas(width, height):
         return grid[0], grid[1]
     scale = min(CAPABILITIES.max_dimension / max(width, height), (MOST_PIXELS / (width * height)) ** 0.5)
     return tuple(max(step, int(side * scale) // step * step) for side in (width, height))
+
+
+def _edit_references(job):
+    """What an edit sends the worker: the source as the first reference clip, then the pictures,
+    in the order the prompt numbers them. The worker reads the clip at the output's short edge and
+    cuts it to the output's length, so a source shorter than the output is refused here."""
+    if job.fast_mode:
+        raise InvalidJob("An H3 edit has no Fast mode. Turn Fast mode off.")
+    facts, frames = _probe_source(job.source, EDIT.kind(SOURCE))
+    # The worker reads the clip on its own ratio and refuses past 4:1 only after the child starts.
+    if not 0.25 <= facts["width"] / facts["height"] <= 4:
+        raise InvalidJob("The source clip is wider than 4:1 or taller than 1:4. Crop it, or choose another.")
+    if frames < job.num_frames:
+        rate = CAPABILITIES.frame_rate
+        raise InvalidJob(
+            f"The source clip runs {format_seconds(frames / rate)} s, shorter than the "
+            f"{format_seconds(job.num_frames / rate)} s clip to make. Choose a shorter clip, or a longer source."
+        )
+    clip = {"kind": "clip", "data": base64.b64encode(job.source.data).decode(), "with_sound": facts["has_audio"]}
+    pictures = [{"kind": "picture", "data": base64.b64encode(picture.png).decode()} for picture in job.pictures]
+    return {"references": [clip, *pictures], "reference_edge": min(job.width, job.height)}
 
 
 def _drive_refusal(reason, start):
@@ -119,8 +158,10 @@ def _check_picture_shape(png: bytes) -> None:
 
 
 class MinimaxH3BackendGateway(VideoBackendGateway):
-    def __init__(self, context, variant=BASE):
+    def __init__(self, context, variant=BASE, transformers=None):
         self._context = context
+        # The transformer a LoRA's table declares, by LoRA id: "fl2va" for Viggle Remake.
+        self._transformers = transformers or {}
         # Base H3 or Flash. Both have one envelope of sizes and frames, so the checks below
         # read CAPABILITIES for either.
         self._variant = variant
@@ -141,7 +182,14 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob(f"{self._variant.name} has no Fast mode. Turn Fast mode off.")
         if any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe")):
             raise InvalidJob("Install ffmpeg and ffprobe before generating an H3 clip.")
-        geometry = self._source_geometry(job) if job.source is not None else self._geometry(job)
+        edit = job.mode == EDIT.id
+        transformer = self._transformer(job)
+        if edit:
+            geometry = {**self._geometry(job), **_edit_references(job)}
+        elif job.source is not None:
+            geometry = self._source_geometry(job)
+        else:
+            geometry = self._geometry(job)
         frames = [reference.frame_index for reference in job.references]
         if (
             len(frames) > CAPABILITIES.max_references
@@ -167,7 +215,7 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         for picture in job.pictures:
             _check_picture_shape(picture.png)
         loras = self._lora_files(job)
-        forwards = FAST_FORWARDS if job.fast_mode else self._variant.forwards
+        forwards = REMAKE_FORWARDS if transformer else FAST_FORWARDS if job.fast_mode else self._variant.forwards
         settings = self._context.settings
         engine = Path(settings.get("engine_dir", DEFAULT_ENGINE)).expanduser()
         models = Path(settings.get("model_dir", DEFAULT_MODELS)).expanduser()
@@ -179,13 +227,17 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob(f"{name} weights are incomplete. Complete the {name} weight setup before generating.")
         if picture_pack and (refusal := missing_pack(models, picture_pack)):
             raise InvalidJob(f"{refusal} Or remove the pictures.")
+        # Remake runs on the first pack, which the check above found whole.
+        if edit and not transformer:
+            self._check_reference_pack(models)
         seed = job.seed if job.seed is not None else secrets.randbelow(2**32)
         # On an extend, the one keyframe ends the clip, and the worker reads -1 as that frame.
-        ending = job.source is not None
+        ending = job.mode == EXTEND.id
+        prompt = with_triggers(job.prompt, job.loras, self._capabilities.loras)
         # The stills and the track travel without their names, which the engine has no use for.
         request = json.dumps(
             {
-                "prompt": with_triggers(job.prompt, job.loras, self._capabilities.loras),
+                "prompt": edit_prompt(prompt) if edit else prompt,
                 **geometry,
                 "seed": seed,
                 "keyframes": [
@@ -193,12 +245,15 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                     for reference in sorted(job.references, key=lambda reference: reference.frame_index)
                 ],
                 # In the order the prompt numbers them, after the keyframes.
-                "pictures": [base64.b64encode(picture.png).decode() for picture in job.pictures],
+                # An edit sends its pictures in its ordered references, after the source.
+                "pictures": [] if edit else [base64.b64encode(picture.png).decode() for picture in job.pictures],
                 "picture_size": PICTURE_SIZE,
                 "audio": base64.b64encode(job.audio.data).decode() if job.audio is not None else None,
                 "audio_start": job.audio_start_seconds,
                 "include_audio": job.include_audio,
-                "source": base64.b64encode(job.source.data).decode() if job.source is not None else None,
+                # The clip an extend or a video-to-audio run continues. An edit's goes in its references.
+                "source": base64.b64encode(job.source.data).decode() if job.source is not None and not edit else None,
+                "transformer": transformer,
                 "loras": loras,
                 "forwards": forwards,
                 "flash": self._variant.flash,
@@ -295,13 +350,13 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
     def _source_geometry(self, job):
         """The canvas and the window of an extend, which adds `num_frames`, or of a
         video-to-audio run, which adds none and makes the sound of every source frame."""
-        mode = EXTEND if job.num_frames else VIDEO_TO_AUDIO
+        mode = EXTEND if job.mode == EXTEND.id else VIDEO_TO_AUDIO
         facts, width, height = _source_canvas(job.source, mode.kind(SOURCE))
         if job.pictures or job.audio is not None or job.loras:
             raise InvalidJob("An H3 extend or video-to-audio run takes no pictures, track or LoRAs.")
         if job.fast_mode:
             raise InvalidJob("An H3 extend or video-to-audio run has no Fast mode. Turn Fast mode off.")
-        if not job.num_frames:
+        if mode is VIDEO_TO_AUDIO:
             if job.references:
                 raise InvalidJob("An H3 video-to-audio run takes no keyframe.")
             return {"width": width, "height": height, "frames": _window(round(facts["duration"] * 24))}
@@ -309,6 +364,22 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob("An H3 extend takes one keyframe, on its last frame.")
         window = _window(job.num_frames + 1)
         return {"width": width, "height": height, "frames": window, "extend_frames": job.num_frames}
+
+    def _transformer(self, job):
+        """The transformer the job's LoRAs declare, or None for the model's own."""
+        declared = [(pick.id, self._transformers[pick.id]) for pick in job.loras if pick.id in self._transformers]
+        if not declared:
+            return None
+        lora_id, transformer = declared[0]
+        if self._variant.flash:
+            raise InvalidJob(f"LoRA {lora_id} runs on H3 Base only. Switch the model to H3 Base or remove the LoRA.")
+        return transformer
+
+    def _check_reference_pack(self, models):
+        """An edit reads its source on the Ref2VA transformer, a second download for either model."""
+        pack = FLASH_PICTURE_PACK if self._variant.flash else REFERENCE_PACK
+        if refusal := missing_pack(models, pack):
+            raise InvalidJob(refusal)
 
     def _lora_files(self, job):
         """Each pick as the file and the scale the engine loads, in the order picked.
