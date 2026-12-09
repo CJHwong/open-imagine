@@ -4,8 +4,8 @@ same child and the same form, with its own transformers and schedule."""
 import base64
 from collections.abc import Callable
 
-from studio.l1_entities.errors import Cancelled, InvalidJob
-from studio.l1_entities.reference import DRIVE, VIDEO
+from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
+from studio.l1_entities.reference import DRIVE, VIDEO, format_seconds
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import (
     VideoAudio,
@@ -14,6 +14,7 @@ from studio.l1_entities.video_job import (
     VideoPicture,
     VideoReference,
     VideoResult,
+    VideoSource,
 )
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
@@ -21,10 +22,23 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     CAPABILITIES,
     FAST_STEPS,
     FLASH_STEPS,
+    MOST_PIXELS,
     PICTURE_EDGE,
     REFERENCE_EDGE,
+    SCORE_SOURCE_SECONDS,
     STEPS,
 )
+
+
+def drive_refusal(reason: str, start: float) -> str | None:
+    """The sentence for a drive track the child refused, worded here from the job's own start,
+    so the CUDA and Mac gateways read the same. None for a reason that is not about a drive."""
+    sentences = {
+        "drive_past_end": f"The soundtrack ends before its start, {format_seconds(start)} s in.",
+        "drive_silent": "The audio track holds no sound H3 can decode.",
+        "drive_unreadable": "H3 could not read the audio track.",
+    }
+    return sentences.get(reason)
 
 
 def _png(reference) -> str:
@@ -110,6 +124,8 @@ def clip_payload(
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
     if job.loras:
         raise InvalidJob(f"{name} on CUDA does not support LoRAs.")
+    if job.source is not None:
+        return source_payload(job, job.source, name, schedule)
     steps, forwards = schedule(job.fast_mode)
     payload = {
         "prompt": job.prompt,
@@ -166,6 +182,35 @@ def clip_payload(
     return payload
 
 
+def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Callable[[bool], tuple[int, int]]) -> dict:
+    """A video-to-audio job: the source clip, and the sizes the child may read it on. The child
+    decodes the clip and holds its own facts to these limits, because the studio has no decoder
+    on this host and a client's account of a clip is not evidence."""
+    if job.num_frames:
+        raise InvalidJob(f"{name} on CUDA does not extend a clip yet.")
+    if job.references or job.pictures or job.audio is not None or job.clips or job.sounds:
+        raise InvalidJob(f"A video-to-audio run on {name} takes its source clip and a prompt, nothing else.")
+    # As on the Mac: a source run's cost and quality are measured on the full schedule only.
+    if job.fast_mode:
+        raise InvalidJob("An H3 extend or video-to-audio run has no Fast mode. Turn Fast mode off.")
+    steps, forwards = schedule(job.fast_mode)
+    capabilities = CAPABILITIES
+    return {
+        "prompt": job.prompt,
+        "source": base64.b64encode(source.data).decode("ascii"),
+        "canvas": {
+            "min": capabilities.min_dimension,
+            "max": capabilities.max_dimension,
+            "step": capabilities.dimension_step,
+            "most_pixels": MOST_PIXELS,
+        },
+        "max_seconds": SCORE_SOURCE_SECONDS,
+        "seed": job.seed if job.seed is not None else 0,
+        "steps": steps,
+        "forwards": forwards,
+    }
+
+
 class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     def __init__(
         self,
@@ -202,13 +247,20 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             if progress is not None:
                 progress(step, total, 1)
 
-        reply = self._child.request(payload, on_step, cancelled or (lambda: False))
+        try:
+            reply = self._child.request(payload, on_step, cancelled or (lambda: False))
+        except RejectedInput as error:
+            sentence = drive_refusal(str(error), job.audio_start_seconds)
+            if sentence is None:
+                raise
+            raise RejectedInput(sentence) from None
         return VideoResult(
             mp4=base64.b64decode(reply["mp4"]),
             width=int(reply["width"]),
             height=int(reply["height"]),
             num_frames=int(reply["frames"]),
-            frame_rate=job.frame_rate,
+            # A video-to-audio clip keeps the source's own rate.
+            frame_rate=round(reply.get("frame_rate", job.frame_rate)),
             seed=job.seed,
         )
 

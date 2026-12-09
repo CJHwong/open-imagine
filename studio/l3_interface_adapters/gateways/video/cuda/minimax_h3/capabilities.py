@@ -15,19 +15,18 @@ from studio.l1_entities.reference import (
     KEYFRAME,
     PICTURE,
     REFERENCE,
+    SOURCE,
     VIDEO,
     ReferenceKind,
     ReferenceStrength,
 )
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
 
-# 50 sigma points, which is 49 transformer calls: the default of diffusers and of SGLang alike.
-# It is a default, not a limit of the weights: the MLX backend runs the same base checkpoint at
-# eight calls. No shorter schedule was tried here. Fast mode runs 20 on the same weights.
-# Measured on the DGX Spark on 2026-11-20, seed 42, a first and last frame at 20 steps looked no
-# worse than text at 50.
-STEPS = 50
-FAST_STEPS = 20
+# Sigma points, the unit diffusers' MiniMaxH3Scheduler counts: n points make n - 1 transformer
+# calls. 9 and 5 points are 8 calls and 4 in Fast mode, the counts the MLX backend runs on the
+# same base checkpoint, so both platforms run one schedule. diffusers' own default is 50 points.
+STEPS = 9
+FAST_STEPS = 5
 # HyperFlow H3 Flash samples 4, 6 or 8 transformer calls on its own grid, 6 by default. On the
 # DGX Spark on 2026-11-24, at 512 x 288 and 124 frames, through the child directly, a call took
 # 2.8 s for text and 17.0 s for two pictures, against 3.3 s and 18.8 s for a base call.
@@ -71,8 +70,8 @@ PICTURE_EDGE = 512
 #
 # A forward costs 1.248 N + 0.0781 N^2 seconds over N thousand latent tokens, counted on the
 # LTX grid of `video_estimate.tokens`. The decode costs 4.9 s plus 0.70 s per megapixel of all
-# the frames. The fit reads each run within 8%. The figure counts the 49 forwards of a full run;
-# `fast_forwards` counts Fast mode's 19. A picture and a track ran 4.4
+# the frames. The fit reads each run within 8%. The figure counts the 8 forwards of a full run;
+# `fast_forwards` counts Fast mode's 4. A picture and a track ran 4.4
 # times a text clip at 512 x 288 (360.6 s against 82.3 s), and a first and last frame added 8%.
 #
 # Pictures without a track, seed 7, two 512 x 512 pictures, through a scratch copy of the child
@@ -98,7 +97,7 @@ ESTIMATE = VideoEstimate(
     guided_factor=4.4,
     picture_tokens=PICTURE_TOKENS,
     forwards=STEPS - 1,
-    fast_forwards=19,
+    fast_forwards=FAST_STEPS - 1,
     # A drive fills audio rows the clip has anyway. Through the studio on 2026-12-08, warm, first
     # frame, 512 x 288 x 73, seed 42: 101.8 s with a drive against 100.8 s without.
     drive_adds_no_time=True,
@@ -126,6 +125,19 @@ GENERATE = VideoMode(
     placeholder="Describe the scene, the motion and the sound.",
 )
 
+# A video-to-audio run holds the source's picture in one clip, so the source runs at most as long
+# as the longest clip, 345 frames at 24 fps. It is read on its own size on the 32-pixel grid, as
+# the MLX backend reads it, within the sizes below and the pipeline's area cap.
+SCORE_SOURCE_SECONDS = MAX_FRAMES / 24
+MOST_PIXELS = 768 * 1344
+VIDEO_TO_AUDIO = VideoMode(
+    "video_to_audio",
+    "Video to audio",
+    placeholder="Describe the sound: the voices, the effects and the music.",
+    run_label="Make the sound",
+    page_form=False,
+    references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
+)
 # The MLX backend's canvases. 1280 x 704 stays under the pipeline's area cap, 768 x 1344.
 SHAPES = (
     VideoShape("16:9", 512, 288),
@@ -162,7 +174,7 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 243, 345),
     default_frames=DEFAULT_FRAMES,
     frame_rate=24,
-    modes=(GENERATE,),
+    modes=(GENERATE, VIDEO_TO_AUDIO),
     max_references=MAX_STILLS,
     min_reference_strength=1.0,
     max_reference_strength=1.0,
@@ -177,7 +189,7 @@ CAPABILITIES = VideoCapabilities(
     precision="nvfp4",
     fast_mode=True,
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3_cuda. Change both.
-    fast_mode_note="Runs 20 denoise steps instead of 50 on the same weights. Faster; details and motion may differ.",
+    fast_mode_note="Runs 4 denoise steps instead of 8 on the same weights. Faster; details and motion may differ.",
     audio_track_note=(
         "Turn off to generate a silent video and skip audio processing. An audio track steers the sound the "
         "model generates; the clip is not timed to the track and does not carry it."

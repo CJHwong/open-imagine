@@ -127,6 +127,13 @@ class Rejected(ValueError):
     "rejected", and the studio keeps the model loaded rather than starting a new child."""
 
 
+DRIVE_PAST_END = "drive_past_end"
+DRIVE_SILENT = "drive_silent"
+DRIVE_UNREADABLE = "drive_unreadable"
+"""Why a drive track was refused. The child sends only the reason, and the gateway words it
+from the job's own start, so the Mac and CUDA read the same."""
+
+
 def answer(document: dict) -> None:
     print(json.dumps(document), flush=True)
 
@@ -323,6 +330,9 @@ def build_pipeline(path: str, flash: bool = False):
     insert_drive_steps(blocks, *drive_steps())
     insert_keyframe_steps(blocks)
     insert_reference_keyframe_steps(blocks)
+    hold, pin, release, decode = source_steps()
+    insert_source_steps(blocks, hold, pin, release)
+    blocks.sub_blocks["decode"].sub_blocks["video"] = decode()
     return blocks.init_pipeline(path)
 
 
@@ -330,18 +340,14 @@ DRIVE_WORKFLOWS = 3
 """`t2va`, `fl2va` and `ref2va`: each runs its own denoise sequence, and each takes the drive."""
 
 
-def insert_drive_steps(blocks, hold, release) -> None:
-    """Put `hold` before the timestep plan and `release` before the rows are unpacked, in each
-    workflow's denoise sequence. The plan reads the count of held rows, and the unpacking drops
-    that many leading audio rows, so the count goes back to the references' own after the loop."""
+def denoise_sequences(blocks) -> list:
+    """Each workflow's denoise sequence: the steps from the timestep plan to the unpacking."""
     sequences = []
 
     def visit(container) -> None:
         steps = getattr(container, "sub_blocks", None) or {}
         if "set_timesteps" in steps and "after_denoise" in steps:
-            steps.insert("hold_drive", hold(), list(steps).index("set_timesteps"))
-            steps.insert("release_drive", release(), list(steps).index("after_denoise"))
-            sequences.append(container)
+            sequences.append(steps)
             return
         for block in list(steps.values()):
             visit(block)
@@ -349,6 +355,25 @@ def insert_drive_steps(blocks, hold, release) -> None:
     visit(blocks)
     if len(sequences) != DRIVE_WORKFLOWS:
         raise RuntimeError(f"The pipeline has {len(sequences)} denoise sequences, where this child expects 3.")
+    return sequences
+
+
+def insert_drive_steps(blocks, hold, release) -> None:
+    """Put `hold` before the timestep plan and `release` before the rows are unpacked, in each
+    workflow's denoise sequence. The plan reads the count of held rows, and the unpacking drops
+    that many leading audio rows, so the count goes back to the references' own after the loop."""
+    for steps in denoise_sequences(blocks):
+        steps.insert("hold_drive", hold(), list(steps).index("set_timesteps"))
+        steps.insert("release_drive", release(), list(steps).index("after_denoise"))
+
+
+def insert_source_steps(blocks, hold, pin, release) -> None:
+    """Put `hold` before the timestep plan, `pin` right after it, and `release` before the rows
+    are unpacked, in each workflow's denoise sequence."""
+    for steps in denoise_sequences(blocks):
+        steps.insert("hold_source", hold(), list(steps).index("set_timesteps"))
+        steps.insert("pin_source", pin(), list(steps).index("set_timesteps") + 1)
+        steps.insert("release_source", release(), list(steps).index("after_denoise"))
 
 
 def drive_steps():
@@ -764,6 +789,350 @@ def anchor_seconds(anchor: str, frames: int) -> float:
     return int(anchor.split(":", 1)[1]) / 24
 
 
+FROZEN_TIMESTEP = 1.0
+"""The time of a source picture's rows: clean, as the MLX engine holds them (FROZEN_VIDEO_TIMESTEP
+at minimax-h3-mlx 63893b3). The keyframe level, 0.999, is the plan's own for conditioning rows."""
+
+
+def source_steps():
+    """The steps that keep a source clip's picture in the clip's own video rows, so only its sound
+    is generated: video to audio.
+
+    The hold writes the encoded picture over the drawn noise of the target video rows and counts
+    them as conditioning, so the scheduler step leaves them as they are. The noise is still drawn
+    first, so a seed keeps its sound noise. The plan gives conditioning rows the keyframe level,
+    and the pin moves the picture's rows to t = 1, with r = 1 on Flash. It does not move
+    `video_timestep` itself: the plan gives that to the text rows as well, and the MLX engine
+    leaves them on the schedule. The release puts the count back before the rows are unpacked.
+    Without a source the four steps change nothing.
+    """
+    import torch
+    from diffusers.modular_pipelines import InputParam, ModularPipelineBlocks, OutputParam
+    from diffusers.modular_pipelines.minimax_h3.decoders import MiniMaxH3VideoDecodeStep
+
+    class HoldSourceVideo(ModularPipelineBlocks):
+        model_name = "minimax-h3"
+
+        @property
+        def inputs(self):
+            return [
+                InputParam("source_video_rows", description="The source picture as packed video rows."),
+                InputParam("latents", required=True),
+                InputParam("num_condition_video_rows", default=0),
+            ]
+
+        @property
+        def intermediate_outputs(self):
+            return [
+                OutputParam("latents"),
+                OutputParam("num_condition_video_rows"),
+                OutputParam("num_keyframe_video_rows"),
+            ]
+
+        @torch.no_grad()
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            block_state.num_keyframe_video_rows = block_state.num_condition_video_rows
+            rows = block_state.source_video_rows
+            if rows is not None:
+                kept = block_state.num_condition_video_rows
+                if rows.shape[0] != block_state.latents.shape[0] - kept:
+                    raise ValueError(
+                        f"The source encodes to {rows.shape[0]} rows, where the clip has "
+                        f"{block_state.latents.shape[0] - kept}."
+                    )
+                block_state.latents[kept:] = rows.to(block_state.latents)
+                block_state.num_condition_video_rows = block_state.latents.shape[0]
+            self.set_block_state(state, block_state)
+            return components, state
+
+    class PinSourceVideo(ModularPipelineBlocks):
+        model_name = "minimax-h3"
+
+        @property
+        def inputs(self):
+            return [
+                InputParam("source_video_rows"),
+                InputParam("row_timestep_plan", required=True),
+                InputParam("video_indices", required=True),
+                InputParam("num_keyframe_video_rows", default=0),
+            ]
+
+        @property
+        def intermediate_outputs(self):
+            return [OutputParam("row_timestep_plan")]
+
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            if block_state.source_video_rows is not None:
+                target = block_state.video_indices[block_state.num_keyframe_video_rows :].cpu().numpy()
+                block_state.row_timestep_plan = [pinned_plan(entry, target) for entry in block_state.row_timestep_plan]
+            self.set_block_state(state, block_state)
+            return components, state
+
+    class ReleaseSourceVideo(ModularPipelineBlocks):
+        model_name = "minimax-h3"
+
+        @property
+        def inputs(self):
+            return [InputParam("num_keyframe_video_rows", default=0)]
+
+        @property
+        def intermediate_outputs(self):
+            return [OutputParam("num_condition_video_rows")]
+
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            block_state.num_condition_video_rows = block_state.num_keyframe_video_rows
+            self.set_block_state(state, block_state)
+            return components, state
+
+    class SkipSourceDecode(MiniMaxH3VideoDecodeStep):
+        """The video decode, skipped when the picture is the source's: the delivery copies the
+        source's own frames, so a decode would only cost time and memory."""
+
+        @property
+        def inputs(self):
+            return [*super().inputs, InputParam("source_video_rows")]
+
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            if block_state.source_video_rows is None:
+                return super().__call__(components, state)
+            block_state.videos = None
+            self.set_block_state(state, block_state)
+            return components, state
+
+    return HoldSourceVideo, PinSourceVideo, ReleaseSourceVideo, SkipSourceDecode
+
+
+def pinned_plan(entry, target):
+    """One step of the row timestep plan with the `target` rows at t = 1.
+
+    A base step is `(timesteps, indices)`; a Flash step is `(timesteps, endpoints, indices)`. Each
+    row's values are read back, the target rows are set to 1 in every column, and the rows are
+    made unique again as tuples, sorted, the way both planners reduce them."""
+    import numpy as np
+    import torch
+
+    *columns, indices = entry
+    found = indices.cpu().numpy()
+    rows = np.stack([column.cpu().numpy()[found] for column in columns], axis=1)
+    rows[target] = FROZEN_TIMESTEP
+    unique, inverse = np.unique(rows, axis=0, return_inverse=True)
+    device = indices.device
+    pinned = [torch.from_numpy(np.ascontiguousarray(unique[:, index])).to(device) for index in range(len(columns))]
+    return (*pinned, torch.from_numpy(inverse.reshape(-1)).to(device))
+
+
+COPYABLE_CODECS = frozenset({"h264", "hevc", "av1", "vp9", "mpeg4"})
+"""The picture codecs an MP4 carries as they are. A video-to-audio clip keeps the source's own
+packets, so a source in another codec is refused by name rather than re-encoded."""
+
+
+def source_canvas(width: int, height: int, canvas: dict[str, int]) -> tuple[int, int]:
+    """The canvas the model reads a source on: its own size on the grid, as the MLX backend reads
+    it. A source past this host's largest side or area is fitted inside both with its ratio
+    kept: the short side is scaled and floored onto the grid, and the long side follows the
+    ratio from it, floored too. The copy is a fit, cropped by less than one grid step on the
+    long side. The model reads only this copy; the delivered clip keeps the source's own
+    picture. A source too small for the model is refused."""
+    step, low, high, most = (int(canvas[name]) for name in ("step", "min", "max", "most_pixels"))
+    sides = tuple(max(step, round(side / step) * step) for side in (width, height))
+    if max(sides) > high or sides[0] * sides[1] > most:
+        scale = min(high / max(width, height), math.sqrt(most / (width * height)))
+        short, long = sorted((width, height))
+        fitted_short = max(step, math.floor(short * scale / step) * step)
+        fitted_long = max(step, math.floor(fitted_short * long / short / step) * step)
+        sides = (fitted_long, fitted_short) if width >= height else (fitted_short, fitted_long)
+    if min(sides) < low:
+        raise Rejected(
+            f"This run takes a source clip of at least {low} pixels a side on the model's canvas; "
+            f"this one is {width} x {height}."
+        )
+    return sides
+
+
+def read_source(encoded: str, canvas: dict[str, int], max_seconds: float) -> dict:
+    """A source clip decoded in memory: its picture facts, and its frames at 24 fps on the canvas.
+
+    The frame shown at each 24 fps instant is the one the source shows then, so a 30 fps source
+    drops frames and a 20 fps source repeats them, and no frame is blended. Anything PyAV cannot
+    read, and any clip past `max_seconds`, is refused before the GPU sees it."""
+    import av
+
+    try:
+        return _read_source(av, base64.b64decode(encoded), canvas, max_seconds)
+    except (ValueError, av.FFmpegError) as error:
+        if isinstance(error, Rejected):
+            raise
+        raise Rejected(f"The source clip cannot be read: {type(error).__name__}: {error}") from None
+
+
+def _read_source(av, data: bytes, canvas: dict[str, int], max_seconds: float) -> dict:
+    import numpy as np
+
+    with av.open(io.BytesIO(data)) as container:
+        if not container.streams.video:
+            raise Rejected("The source clip has no picture.")
+        stream = container.streams.video[0]
+        codec = stream.codec_context.name
+        if codec not in COPYABLE_CODECS:
+            raise Rejected(f"The source clip's picture is {codec}, which an MP4 cannot carry as it is.")
+        size = (stream.codec_context.width, stream.codec_context.height)
+        width, height = source_canvas(*size, canvas)
+        rate = float(stream.average_rate or 0)
+        times, lasting, frames = [], [], []
+        for frame in container.decode(stream):
+            if frame.time is None:
+                continue
+            times.append(float(frame.time))
+            lasting.append(float(frame.duration * frame.time_base) if frame.duration else 0.0)
+            frames.append(np.asarray(fitted(frame.to_image(), width, height)))
+    if len(frames) < 2:
+        raise Rejected("The source clip has fewer than two frames.")
+    order = np.argsort(times, kind="stable")
+    start = min(times)
+    last = lasting[order[-1]] or (1 / rate if rate else 0.0) or (max(times) - start) / (len(times) - 1)
+    times = np.asarray(times)[order] - start
+    # The picture ends when its last frame ends: its own duration, or one frame at the stated rate.
+    duration = float(times[-1] + last)
+    if duration > max_seconds:
+        raise Rejected(f"This run takes a source clip of at most {max_seconds:g} s; this one is {duration:.2f} s.")
+    count = max(1, round(duration * 24))
+    shown = np.searchsorted(times, np.arange(count) / 24 + 1e-6, side="right") - 1
+    return {
+        "frames": np.stack([frames[order[index]] for index in shown]),
+        "width": width,
+        "height": height,
+        "duration": duration,
+        "fps": rate or (len(times) - 1) / float(times[-1]),
+        "picture_width": size[0],
+        "picture_height": size[1],
+        "picture_frames": len(times),
+    }
+
+
+def window_frames(count: int) -> int:
+    """The shortest `17n + 5` clip, of at least `MIN_SECONDS`, that holds `count` frames."""
+    least = max(count, int(MIN_SECONDS * 24))
+    return 17 * max(4, -(-(least - 5) // 17)) + 5
+
+
+def held_window(frames, length: int):
+    """The source frames as a clip of `length` frames, the last one repeated to fill it."""
+    import numpy as np
+
+    if len(frames) > length:
+        raise Rejected(f"The source clip runs {len(frames)} frames at 24 fps, past the {length} this run takes.")
+    return np.concatenate([frames, np.repeat(frames[-1:], length - len(frames), axis=0)])
+
+
+def source_rows(pipe, frames):
+    """The source picture as the clip's video rows: the video VAE's posterior mean, normalized and
+    packed, as the MLX engine holds a picture (`sample=False`). The keyframe encoder samples and
+    rounds to float16, which suits an anchor that is noised anyway, not a picture kept as it is."""
+    import torch
+    from diffusers.modular_pipelines.minimax_h3.before_denoise import patchify_video_latents
+
+    vae = component(pipe, "vae")
+    device = next(vae.parameters()).device
+    shape = (1, -1, 1, 1, 1)
+    with torch.no_grad():
+        pixels = torch.from_numpy(frames).to(device).permute(3, 0, 1, 2)[None].float().div(255.0)
+        pixels = (pixels - torch.tensor(pipe.pixel_mean, device=device).view(shape)) / torch.tensor(
+            pipe.pixel_std, device=device
+        ).view(shape)
+        latents = vae.encode(pixels, return_dict=False)[0].mode().float()
+        del pixels
+        mean = torch.tensor(vae.config.latents_mean, device=device).view(shape)
+        spread = torch.tensor(vae.config.latents_std, device=device).view(shape)
+        return patchify_video_latents((latents - mean) / spread, pipe.patch_size)
+
+
+def mux_sound(data: bytes, sound, rate: int, duration: float) -> bytes:
+    """The source's own picture packets, copied, and `sound` as the new AAC track: a conventional
+    MP4 with its index first, written in memory. The packets keep their times from the picture's
+    first frame, which becomes time 0, and the sound starts there and lasts as long as the
+    picture. Every sample goes to the encoder; the muxer's edit list skips the encoder's priming,
+    so nothing is cut by hand. A clip that starts late, such as a remux of a transport stream at
+    1.4 s, would otherwise keep the priming in front of its picture.
+
+    The muxer's `faststart` reopens the file by name, which a memory buffer has none of, so the
+    clip is written twice: once to learn the size of its index, then with that much room kept
+    before the media for the index to land in."""
+    import numpy as np
+
+    want = round(duration * rate)
+    wave = np.zeros((2, want), dtype=np.float32)
+    kept = np.asarray(sound, dtype=np.float32)[:, :want]
+    wave[:, : kept.shape[1]] = np.clip(kept, -1.0, 1.0)
+    first = _muxed(data, wave, rate, {})
+    index = next(size for kind, size in mp4_boxes(first) if kind == b"moov")
+    return _muxed(data, wave, rate, {"moov_size": str(index + 4096)})
+
+
+def _muxed(data: bytes, wave, rate: int, options: dict) -> bytes:
+    import av
+
+    target = io.BytesIO()
+    with av.open(io.BytesIO(data)) as source, av.open(target, "w", format="mp4", options=options) as output:
+        picture = source.streams.video[0]
+        copied = output.add_stream_from_template(picture)
+        track = output.add_stream("aac", rate=rate, layout="stereo")
+        frame = av.AudioFrame.from_ndarray(wave, format="fltp", layout="stereo")
+        frame.sample_rate, frame.pts = rate, 0
+        shift = picture.start_time or 0
+        for packet in source.demux(picture):
+            if packet.dts is None:
+                continue
+            packet.pts, packet.dts, packet.stream = packet.pts - shift, packet.dts - shift, copied
+            output.mux(packet)
+        for packet in (*track.encode(frame), *track.encode(None)):
+            output.mux(packet)
+    return target.getvalue()
+
+
+def mp4_boxes(data: bytes) -> list[tuple[bytes, int]]:
+    """The kind and size of each top-level box of an MP4, in file order."""
+    boxes, at = [], 0
+    while at + 8 <= len(data):
+        size = int.from_bytes(data[at : at + 4], "big")
+        if size == 1:
+            size = int.from_bytes(data[at + 8 : at + 16], "big")
+        boxes.append((data[at + 4 : at + 8], size or len(data) - at))
+        at += boxes[-1][1]
+    return boxes
+
+
+def picture_packets(data: bytes) -> list[tuple[float, bytes]]:
+    """Each picture packet of a clip, in the order it stores them: its time from the picture's
+    start, to the microsecond, and its bytes."""
+    import av
+
+    with av.open(io.BytesIO(data)) as clip:
+        picture = clip.streams.video[0]
+        start = picture.start_time or 0
+        return [
+            (round(float((packet.pts - start) * packet.time_base), 6), bytes(packet))
+            for packet in clip.demux(picture)
+            if packet.dts is not None
+        ]
+
+
+def checked_mux(data: bytes, delivered: bytes) -> None:
+    """The delivered clip carries the source's picture packets unchanged, each at its own time from
+    the picture's start, and one sound track."""
+    import av
+
+    with av.open(io.BytesIO(delivered)) as clip:
+        tracks = len(clip.streams.audio)
+    if tracks != 1:
+        raise RuntimeError(f"The clip carries {tracks} sound tracks, where it should carry its new one.")
+    if picture_packets(delivered) != picture_packets(data):
+        raise RuntimeError("The clip's picture packets differ from the source's.")
+
+
 def land_flash_transformer(pipe, name: str, path: str) -> None:
     import torch
     from hyperflow_h3_flash.transformer import (
@@ -843,39 +1212,87 @@ def fitted(image, width: int, height: int):
 
 def decode_track(encoded: str, rate: int, limit: int, start: int = 0):
     """The track as stereo float samples at the audio VAE's rate, decoded in memory, from sample
-    `start` and only as far as `limit` samples after it: the pipeline cuts a reference to the
-    clip's length anyway, and a drive covers the clip and no more.
+    `start` of the file and only as far as `limit` samples after it: the pipeline cuts a
+    reference to the clip's length anyway, and a drive covers the clip and no more.
 
-    A track PyAV cannot read, or one with no sound from its start, refuses the job. Decoding runs
-    on the CPU, before the audio VAE or the pipeline touches the GPU, so the loaded model is as
-    it was. Any other failure, a missing library among them, stays an engine failure."""
+    The samples sit on the file's own clock, which starts at the earliest first sample of any of
+    its streams, as on the Mac. A sound that starts later keeps that silence in front, and an
+    offset counts from that start. An AAC encoder's lead-in never counts as sound: see `priming`.
+
+    A track PyAV cannot read, one with no sound, or one that ends before its start refuses the
+    job with the reason alone. Decoding runs on the CPU, before the audio VAE or the pipeline
+    touches the GPU, so the loaded model is as it was. Any other failure, a missing library among them, stays an engine failure."""
     import av
 
     try:
         return _decoded(av, encoded, rate, limit, start)
+    except Rejected:
+        raise
     except (ValueError, av.FFmpegError) as error:
-        raise Rejected(f"{type(error).__name__}: {error}") from None
+        # FFmpeg's own words go to the log; the person sees one fixed sentence.
+        say(f"The drive track could not be read: {type(error).__name__}: {error}")
+        raise Rejected(DRIVE_UNREADABLE) from None
+
+
+def priming(stream) -> float:
+    """The seconds of lead-in at the front of a stream that its decoder still hands out.
+
+    An AAC encoder puts one frame of lead-in before the sound. When the file's edit list says so,
+    FFmpeg sets the stream's `initial_padding` and its decoder drops the lead-in itself. When the
+    edit list does not, as in a file whose sound starts late or that has no edit list, the
+    decoder keeps it, and its first frame's time is the lead-in's time, 32 ms early at 32 kHz.
+
+    One frame, `frame_size` (1024) samples, is an assumption about the encoder: FFmpeg's primes
+    1024, Apple's 2112. A bare ADTS track or an m4a with no edit list from an Apple encoder
+    therefore starts 1088 samples of its own rate late, 25 ms at 44.1 kHz. Nothing in such a
+    file names its encoder reliably, so the child does not guess."""
+    context = stream.codec_context
+    if stream.type != "audio" or context.name != "aac" or context.initial_padding:
+        return 0.0
+    return context.frame_size / context.sample_rate
+
+
+def file_origin(container) -> float | None:
+    """The file's start: the earliest first sample of any of its streams, lead-in trimmed. None
+    when no stream records its start, as in a bare ADTS track."""
+    starts = [
+        float(stream.start_time * stream.time_base) + priming(stream)
+        for stream in container.streams
+        if stream.start_time is not None
+    ]
+    return min(starts, default=None)
 
 
 def _decoded(av, encoded: str, rate: int, limit: int, start: int):
     import numpy as np
 
-    pieces, kept = [], 0
+    pieces, kept, lead, cut = [], 0, None, 0
     with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        origin = file_origin(container)
+        stream = container.streams.audio[0]
+        primed = priming(stream)
         resampler = av.AudioResampler(format="fltp", layout="stereo", rate=rate)
-        for frame in container.decode(audio=0):
+        for frame in container.decode(stream):
+            if lead is None:
+                # Where the first sound sample sits on the file's clock, in samples.
+                first = None if frame.time is None else frame.time + primed
+                origin = first if origin is None else origin
+                lead = 0 if first is None else round((first - origin) * rate)
+                cut = round(primed * rate)
             for resampled in resampler.resample(frame):
                 pieces.append(resampled.to_ndarray())
                 kept += pieces[-1].shape[1]
-            if kept >= start + limit:
+            if lead + kept - cut >= start + limit:
                 break
         else:
             pieces.extend(resampled.to_ndarray() for resampled in resampler.resample(None))
-    track = np.concatenate(pieces, axis=1)[:, start : start + limit] if pieces else None
-    if track is None or track.shape[1] == 0:
-        if kept and start:
-            raise ValueError(f"The soundtrack ends before its start, {start / rate:g} s in.")
-        raise ValueError("The audio track holds no sound this child can decode.")
+    if not pieces:
+        raise Rejected(DRIVE_SILENT)
+    sound = np.concatenate(pieces, axis=1)[:, cut:]
+    placed = np.pad(sound, ((0, 0), (lead, 0))) if lead > 0 else sound[:, -lead:]
+    track = placed[:, start : start + limit]
+    if track.shape[1] == 0:
+        raise Rejected(DRIVE_PAST_END if start else DRIVE_SILENT)
     return track.astype("float32")
 
 
@@ -1029,9 +1446,48 @@ def encode(frames, audio, rate: int | None) -> bytes:
         return target.read_bytes()
 
 
+def score(pipe, job: dict) -> dict:
+    """Video to audio: the source's picture held in the clip's video rows, its first frame shown
+    as the first frame too, as the MLX engine shows it, and the sound generated. The clip is the
+    source's own picture stream with the new sound."""
+    import torch
+
+    data = base64.b64decode(job["source"])
+    source = read_source(job["source"], job["canvas"], float(job["max_seconds"]))
+    frames = held_window(source["frames"], window_frames(len(source["frames"])))
+    STEP.update(count=0, total=int(job["forwards"]))
+    say("step 0/0")
+    from PIL import Image
+
+    result = pipe(
+        prompt=job["prompt"],
+        height=source["height"],
+        width=source["width"],
+        num_frames=len(frames),
+        num_inference_steps=int(job["steps"]),
+        generator=torch.Generator().manual_seed(int(job["seed"])),
+        image=Image.fromarray(frames[0]),
+        source_video_rows=source_rows(pipe, frames),
+        output=["audio", "sampling_rate"],
+    )
+    sound = result["audio"][0].float().cpu().numpy()
+    delivered = mux_sound(data, sound, int(result["sampling_rate"]), source["duration"])
+    checked_mux(data, delivered)
+    return {
+        "mp4": base64.b64encode(delivered).decode("ascii"),
+        "width": int(source["picture_width"]),
+        "height": int(source["picture_height"]),
+        "frames": int(source["picture_frames"]),
+        "frame_rate": source["fps"],
+        "steps": STEP["count"],
+    }
+
+
 def run(pipe, job: dict, flash: bool = False) -> dict:
     import torch
 
+    if job.get("source"):
+        return score(pipe, job)
     steps = int(job["steps"])
     frames = int(job["frames"])
     STEP.update(count=0, total=int(job["forwards"]))

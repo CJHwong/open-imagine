@@ -2,11 +2,13 @@ from dataclasses import replace
 
 import pytest
 
-from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, VIDEO
+from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, SOURCE, VIDEO
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
+    FLASH_CAPABILITIES,
     MAX_FRAMES,
     MIN_FRAMES,
+    MOST_PIXELS,
     flash_capabilities,
     minimax_h3_cuda_capabilities,
 )
@@ -40,24 +42,25 @@ def test_the_audio_note_says_the_clip_does_not_carry_the_track():
     assert "does not carry it" in minimax_h3_cuda_capabilities().audio_track_note
 
 
-def test_the_estimate_reads_the_measured_full_run_from_its_fast_runs():
-    """1024 x 576 at 124 frames took 380.8 s in Fast mode: 19 forwards of 17.86 s and a 40.9 s
-    tail. The figure counts the 49 forwards of a full run, about 920 s."""
+def test_the_estimate_reads_a_full_run_from_its_measured_forward():
+    """1024 x 576 at 124 frames took 380.8 s at 19 forwards: 17.86 s each and a 40.9 s tail. A
+    full run is 8 forwards, as on the Mac, so about 184 s. The tail is a fifth of so short a run,
+    and the plan rounds to 10 s, so the fit's 8% reads as 10% here."""
     from studio.l1_entities.video_estimate import estimate_clip
 
     figure = estimate_clip(minimax_h3_cuda_capabilities().estimate, 1024, 576, 124)
-    assert figure.steps == 49 and figure.total_seconds is not None
-    assert abs(figure.total_seconds - (19 * 17.86 + 30 * 17.86 + 40.9)) / figure.total_seconds < 0.08
+    assert figure.steps == 8 and figure.total_seconds is not None
+    assert abs(figure.total_seconds - (8 * 17.86 + 40.9)) / figure.total_seconds < 0.1
 
 
-def test_the_fast_estimate_counts_the_measured_nineteen_forwards():
-    """Fast mode took 716.7 s at 1280 x 704: 19 forwards of 33.09 s and an 87.5 s tail. The plan
-    now counts the 19 forwards and names no speedup in its excludes."""
+def test_the_fast_estimate_counts_four_forwards():
+    """1280 x 704 took 716.7 s at 19 forwards: 33.09 s each and an 87.5 s tail. Fast mode is 4
+    forwards, so about 220 s, and the plan names no speedup in its excludes."""
     from studio.l1_entities.video_estimate import estimate_clip
 
     figure = estimate_clip(minimax_h3_cuda_capabilities().estimate, 1280, 704, 124, fast_mode=True)
-    assert figure.steps == 19 and figure.total_seconds is not None
-    assert abs(figure.total_seconds - 716.7) / 716.7 < 0.02
+    assert figure.steps == 4 and figure.total_seconds is not None
+    assert abs(figure.total_seconds - (4 * 33.09 + 87.5)) / figure.total_seconds < 0.08
     assert "Fast mode speedup" not in figure.excludes
 
 
@@ -158,21 +161,32 @@ def test_a_reference_clip_is_listed_media_and_an_audio_reference_takes_a_picture
 
 
 def test_a_picture_on_its_512_edge_costs_at_most_one_rounding_step_over_text():
-    """W4, 2026-12-09, warm, 512 x 288 x 73, one 512 x 512 picture alone on a 512 short edge:
-    Flash 17.6 s and base in Fast mode 45.2 s, both at the text figure of their fits."""
+    """Flash, W4, 2026-12-09, warm: one 512 x 512 picture alone on a 512 short edge, 512 x 288 x 73,
+    took 17.6 s. Base in Fast mode, S4, 2026-12-09, warm, on Fast's 4 forwards: a 512 x 288 x 124
+    text clip took 24.65 s. Each figure is at most its fit, and a picture adds one rounding step."""
     from studio.l1_entities.video_estimate import estimate_clip
 
-    for estimate, fast, measured in (
-        (flash_capabilities().estimate, False, 17.6),
-        (minimax_h3_cuda_capabilities().estimate, True, 45.2),
-    ):
-        text = estimate_clip(estimate, 512, 288, 73, fast_mode=fast).total_seconds
-        picture = estimate_clip(estimate, 512, 288, 73, pictures=1, fast_mode=fast).total_seconds
-        assert text is not None and picture is not None
-        assert 0 <= picture - text <= 10 and picture >= measured
+    def figures(estimate, frames, fast):
+        text = estimate_clip(estimate, 512, 288, frames, fast_mode=fast).total_seconds
+        picture = estimate_clip(estimate, 512, 288, frames, pictures=1, fast_mode=fast).total_seconds
+        assert text is not None and picture is not None and 0 <= picture - text <= 10
+        return text, picture
+
+    _, flash_picture = figures(flash_capabilities().estimate, 73, False)
+    base_text, _ = figures(minimax_h3_cuda_capabilities().estimate, 124, True)
+    assert flash_picture >= 17.6 and base_text >= 24.65
 
 
 def test_a_picture_is_priced_as_a_16_by_9_picture_on_the_512_edge():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import PICTURE_EDGE, PICTURE_TOKENS
 
     assert (PICTURE_EDGE, PICTURE_TOKENS) == (512, 0.448)
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_video_to_audio_takes_one_source_no_longer_than_the_longest_clip(capabilities):
+    mode = capabilities.mode("video_to_audio")
+    source = mode.kind(SOURCE)
+    assert (source.minimum, source.maximum, source.max_seconds) == (1, 1, MAX_FRAMES / 24)
+    assert [kind.kind for kind in mode.references] == [SOURCE]
+    assert MOST_PIXELS == 768 * 1344

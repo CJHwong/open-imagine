@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
 from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.reference import AUDIO, PICTURE, REFERENCE, VIDEO
 from studio.l1_entities.video_job import (
@@ -16,10 +16,12 @@ from studio.l1_entities.video_job import (
     VideoJob,
     VideoPicture,
     VideoReference,
+    VideoSource,
 )
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES, FLASH_CAPABILITIES
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
+    base_schedule,
     clip_payload,
     flash_schedule,
 )
@@ -45,20 +47,21 @@ def sound(data=b"wav"):
     return VideoAudio(data=data, name="voice.wav")
 
 
-def test_text_runs_the_released_fifty_steps_and_fast_mode_twenty():
+def test_text_runs_eight_transformer_calls_and_fast_mode_four_as_on_the_mac():
+    """diffusers counts sigma points, one more than the calls: 9 points are 8 calls."""
     assert clip_payload(job()) == {
         "prompt": "a fox",
         "width": 512,
         "height": 288,
         "frames": 124,
         "seed": 7,
-        "steps": 50,
-        "forwards": 49,
+        "steps": 9,
+        "forwards": 8,
         "include_audio": True,
         "picture_edge": 512,
     }
     fast = clip_payload(job(fast_mode=True))
-    assert (fast["steps"], fast["forwards"]) == (20, 19)
+    assert (fast["steps"], fast["forwards"]) == (5, 4)
     assert clip_payload(job(seed=None))["seed"] == 0
 
 
@@ -193,6 +196,34 @@ def test_a_run_reports_steps_and_returns_the_clip():
     progress.assert_called_once_with(1, 49, 1)
     assert gateway.run(job()).mp4 == b"mp4"
     assert gateway.capabilities().backend_id == "minimax_h3"
+
+
+@pytest.mark.parametrize(
+    ("reason", "start", "sentence"),
+    [
+        ("drive_past_end", 0.15625, "The soundtrack ends before its start, 0.16 s in."),
+        ("drive_past_end", 6.0, "The soundtrack ends before its start, 6 s in."),
+        ("drive_silent", 0.0, "The audio track holds no sound H3 can decode."),
+        ("drive_unreadable", 0.0, "H3 could not read the audio track."),
+    ],
+)
+def test_a_refused_drive_reads_one_sentence_worded_from_the_jobs_own_start(reason, start, sentence):
+    """The Mac gateway words the same reasons the same way; the child sends the reason only."""
+    child = Mock()
+    child.request.side_effect = RejectedInput(reason)
+
+    with pytest.raises(RejectedInput) as refused:
+        MinimaxH3CudaBackendGateway(child).run(replace(job(), audio_start_seconds=start))
+
+    assert str(refused.value) == sentence
+
+
+def test_a_refusal_that_is_not_about_a_drive_passes_through_as_the_child_said_it():
+    child = Mock()
+    child.request.side_effect = RejectedInput("The source clip has no picture.")
+
+    with pytest.raises(RejectedInput, match=r"^The source clip has no picture\.$"):
+        MinimaxH3CudaBackendGateway(child).run(job())
 
 
 def test_the_flash_gateway_offers_its_own_form_and_sends_its_own_schedule():
@@ -399,3 +430,65 @@ def test_keyframes_beside_pictures_go_by_their_frames_to_the_reference_workflow_
         clip_payload(job(pictures=(picture(),), references=(still(5), still(5))))
     payload = clip_payload(job(pictures=(picture(b"p"),), references=(still(5, b"m"),)))
     assert "audio" not in payload and payload["reference_keyframes"] == [{"png": encoded(b"m"), "frame": 5}]
+
+
+def scoring(**overrides):
+    """A video-to-audio job as the controller makes it: no size, no frames, the source's clip."""
+    settings = {"width": 0, "height": 0, "num_frames": 0, "source": VideoSource(name="clip.mp4", data=b"clip")}
+    return job(**{**settings, **overrides})
+
+
+def test_video_to_audio_sends_the_source_and_the_sizes_the_child_may_read_it_on():
+    assert clip_payload(scoring()) == {
+        "prompt": "a fox",
+        "source": encoded(b"clip"),
+        "canvas": {"min": 256, "max": 1280, "step": 32, "most_pixels": 768 * 1344},
+        "max_seconds": 345 / 24,
+        "seed": 7,
+        "steps": 9,
+        "forwards": 8,
+    }
+    assert clip_payload(scoring(seed=None))["seed"] == 0
+    assert clip_payload(scoring(), FLASH_CAPABILITIES.name, flash_schedule)["forwards"] == 6
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"num_frames": 17}, "does not extend a clip yet"),
+        ({"references": (still(0),)}, "takes its source clip and a prompt"),
+        ({"pictures": (picture(),)}, "takes its source clip and a prompt"),
+        ({"audio": sound()}, "takes its source clip and a prompt"),
+        (
+            {"clips": (VideoClipReference(name="ref.mp4", data=b"ref"),), "order": ("video",)},
+            "source clip and a prompt",
+        ),
+        ({"sounds": (sound(),), "order": ("audio",)}, "takes its source clip and a prompt"),
+    ],
+)
+def test_video_to_audio_takes_nothing_beside_its_source(change, message):
+    with pytest.raises(InvalidJob, match=message):
+        clip_payload(scoring(**change))
+
+
+def test_a_video_to_audio_clip_reports_the_sources_own_size_length_and_rate():
+    child = Mock()
+    child.request.return_value = {
+        "mp4": encoded(b"mp4"),
+        "width": 1920,
+        "height": 1080,
+        "frames": 120,
+        "frame_rate": 29.97,
+    }
+
+    result = MinimaxH3CudaBackendGateway(child).run(scoring())
+
+    assert (result.width, result.height, result.num_frames, result.frame_rate) == (1920, 1080, 120, 30)
+
+
+def test_a_source_run_has_no_fast_mode_as_on_the_mac():
+    for name, schedule in ((CAPABILITIES.name, base_schedule), (FLASH_CAPABILITIES.name, flash_schedule)):
+        with pytest.raises(
+            InvalidJob, match=r"^An H3 extend or video-to-audio run has no Fast mode\. Turn Fast mode off\.$"
+        ):
+            clip_payload(scoring(fast_mode=True), name, schedule)

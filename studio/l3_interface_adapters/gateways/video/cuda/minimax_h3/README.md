@@ -48,9 +48,9 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   property that only its two input checks read. The child lowers it to 3 s, the Mac backend's
   floor. On the DGX Spark on 2026-12-02, at 512 × 288 and 73 frames, Flash text, Flash first and
   last frame, and base text each made a 73-frame clip with 3.05 s of audio.
-- 50 steps, the default of diffusers and SGLang, or 20 in Fast mode. 50 is not a limit of the
-  weights: the MLX backend runs the same base checkpoint at eight transformer calls. No shorter
-  schedule was tried here.
+- 8 transformer calls, or 4 in Fast mode, the counts the MLX backend runs on the same base
+  checkpoint. diffusers counts sigma points, one more than the calls, so the child asks it for 9
+  and 5. diffusers' own default is 50 points.
 
 Edit, LoRAs, the 2K regenerate and the release's prompt system (Context-IR) are not offered.
 
@@ -93,8 +93,8 @@ The time estimate is fitted on five Fast text runs from 512 × 288 to 1280 × 70
 At the pipeline's 2048 edge a picture added about 3.78 thousand tokens to each step. Two pictures
 solved to 3.77 at 512 × 288 and 3.79 at 1024 × 576, so the cost does not move with the clip: the
 picture is encoded at its own size. On the 512 edge the studio uses, a 16:9 picture is 448 rows. A clip with a track keeps the measured 4.4 factor instead.
-The slow figure counts the 49 forwards of a full run; `fast_forwards` counts Fast's 19, so a
-Fast clip is planned at its own size.
+The figure counts the 8 forwards of a full run; `fast_forwards` counts Fast's 4, so a Fast clip
+is planned at its own size.
 
 The rotary embedding stays eager. diffusers applies it to 96 of each head's 128 channels with
 cos and sin broadcast over the heads, so PyTorch runs it through strided bf16 kernels. One
