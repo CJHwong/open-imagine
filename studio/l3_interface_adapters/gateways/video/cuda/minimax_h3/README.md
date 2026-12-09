@@ -121,6 +121,9 @@ clip against 48.43 on a text one. On the CPU, with diffusers' real blocks, the d
 encoded track. Without a drive, the clips before and after this step decoded to the same frames and
 sound, base and Flash.
 
+Video edit runs without pinned frames. On 2026-12-09, a 9.4 s subject swap at 512 × 288, 50 steps, seed 0, two painted frames pinned over sigma 1.0 to 0.80 moved the released weights from camera r 0.61, motion r 0.58 and SSIM 0.46 against the source to 0.56, 0.60 and 0.48.
+The Remake LoRA on the Mac, at 832 × 480 with its own pins, scored 0.95, 0.95 and 0.73 on the same source. The gap is not the pins, so Remake ships as a LoRA.
+
 ## HyperFlow H3 Flash
 
 `minimax_h3_flash` runs [HyperFlow H3 Flash](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash),
