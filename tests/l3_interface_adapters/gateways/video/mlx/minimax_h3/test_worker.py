@@ -858,9 +858,10 @@ def ordered_references(monkeypatch):
         if "references" not in name:
             return module
         recorder = SimpleNamespace(**vars(module))
-        recorder.install = lambda engine, entries, paths: seen.update(
+        recorder.install = lambda engine, entries, paths, remake: seen.update(
             entries=entries,
             paths=paths,
+            remake=remake,
             # The install reads each entry by its class, so the entries must be of its own module.
             own=all(entry is None or isinstance(entry, (module.Clip, module.Sound)) for entry in entries),
         )
@@ -958,30 +959,86 @@ def test_worker_runs_flash_references_on_the_picture_pack(fake_engine, tmp_path,
     assert seen == ["h3-flash-ref-dit-q8"]
 
 
-def test_worker_runs_a_lora_that_asks_for_fl2va_on_the_text_pack(fake_engine, tmp_path, monkeypatch):
-    ordered_references(monkeypatch)
-    seen = []
+def test_worker_runs_a_remake_on_the_fl2va_pack_with_its_painted_frames(fake_engine, tmp_path, monkeypatch):
+    seen = ordered_references(monkeypatch)
+    red, blue = (255, 0, 0), (0, 0, 255)
 
     def main():
         parser = argparse.ArgumentParser()
         parser.add_argument("--dit")
-        args, _ = parser.parse_known_args(sys.argv[1:])
-        seen.append(Path(args.dit).name)
-        fake_engine.save_mp4(None, np.zeros((73, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        parser.add_argument("--steps")
+        parser.add_argument("--keyframe", action="append")
+        parser.add_argument("--reference", action="append")
+        parser.add_argument("--reference-size")
+        parser.add_argument("--audio-drive")
+        args, rest = parser.parse_known_args(sys.argv[1:])
+        seen["argv"] = (Path(args.dit).name, args.steps, args.reference_size, args.audio_drive)
+        seen["flags"] = rest
+        seen["keyframes"] = [spec.rpartition("@")[2] for spec in args.keyframe]
+        seen["pictures"] = [Image.open(path).size for path in args.reference[1:]]
+        seen["sound"] = fake_engine.read_audio(args.audio_drive, 32000, 0.0, 0.5)
+        fake_engine.save_mp4(None, np.zeros((73, 48, 64, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
         return 0
 
     fake_engine.main = main
-    references = [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}]
-
-    worker.render(
-        fake_engine,
-        tmp_path,
-        request(frames=73, transformer="fl2va", references=references, picture_size=512),
-        lambda _: None,
+    painted = [base64.b64encode(png(64, 48, [red])).decode(), base64.b64encode(png(48, 64, [blue])).decode()]
+    payload = request(
+        width=64,
+        height=48,
+        frames=73,
+        transformer="fl2va",
+        forwards=8,
+        references=[
+            {"kind": "clip", "data": source_clip(frames=60, fps=24), "with_sound": True},
+            {"kind": "picture", "data": base64.b64encode(png(32, 32, [red])).decode()},
+        ],
+        keyframes=[{"frame": 12, "png": painted[0]}, {"frame": 40, "png": painted[1]}],
     )
 
-    # The adapter was trained on FL2VA, so its clip goes in the ref2va layout on that pack.
-    assert seen == ["h3-dit-q8"]
+    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    # The adapter was trained on FL2VA, so its clip goes in the ref2va layout on that pack, at
+    # Remake's six forwards, with each painted frame read at the canvas' short edge.
+    assert seen["argv"] == ("h3-dit-q8", "7", "48", worker.TRACK)
+    flags = seen["flags"]
+    start = flags.index("--sigma-knots")
+    assert flags[start : start + len(worker.REMAKE_FLAGS)] == worker.REMAKE_FLAGS
+    assert seen["keyframes"] == ["12", "40"]
+    # The painted frames come right after the clip, in keyframe order, then the plain picture.
+    assert seen["pictures"] == [(64, 48), (48, 64), (32, 32)]
+    assert seen["remake"] is True
+    clip = seen["entries"][0]
+    # On the target canvas, 60 frames cut to 56, and its sound held in the target, not shown.
+    assert clip.frames.shape == (56, 48, 64, 3) and clip.sound is None
+    assert seen["sound"].shape == (2, 16000)
+    assert "soundtracks" not in seen
+
+
+def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, monkeypatch):
+    ordered_references(monkeypatch)
+    seen = {}
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--audio-drive")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen["drive"] = args.audio_drive
+        fake_engine.save_mp4(None, np.zeros((73, 48, 64, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    payload = request(
+        width=64,
+        height=48,
+        frames=73,
+        transformer="fl2va",
+        references=[{"kind": "clip", "data": source_clip(frames=60, fps=24), "with_sound": False}],
+        keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
+    )
+
+    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    assert seen == {"drive": None}
 
 
 @pytest.mark.parametrize(
@@ -1005,10 +1062,54 @@ def test_worker_runs_a_lora_that_asks_for_fl2va_on_the_text_pack(fake_engine, tm
             },
             "not on Flash",
         ),
-        ({"transformer": "fl2va"}, "needs a source clip"),
+        ({"transformer": "fl2va"}, "needs one source clip"),
         (
             {"transformer": "fl2va", "references": [{"kind": "audio", "data": base64.b64encode(b"x").decode()}]},
-            "needs a source clip",
+            "needs one source clip",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [
+                    {"kind": "picture", "data": ""},
+                    {"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False},
+                ],
+            },
+            "needs one source clip",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [
+                    {"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False},
+                    {"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False},
+                ],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+            },
+            "needs one source clip",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+            },
+            "1 to 4 painted frames",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}] * 5,
+            },
+            "1 to 4 painted frames",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(channels=0), "with_sound": True}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+            },
+            "has none",
         ),
     ],
 )

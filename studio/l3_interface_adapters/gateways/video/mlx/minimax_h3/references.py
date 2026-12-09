@@ -58,6 +58,16 @@ MAX_PICTURES, MAX_CLIPS, MAX_SOUNDS, MAX_REFERENCES = 9, 3, 3, 12
 # Mac with 64 GB, and held its subject at each; on the CUDA machine, 288 followed the reference's
 # motion within 2 pixels and 768 cost seven times as much per step.
 REFERENCE_EDGE = 288
+# Viggle Remake, as h3-upstream measured it on 2026-12-09 through Phosphene's overlay (MIT,
+# `scripts/h3_remake_overlay/generate_staged.py` and `packing.py`, on engine 26010372): its LoRA
+# on the FL2VA transformer, the source clip on the target canvas as `<Video 1>`, labelled by text
+# alone, and the painted frames as pictures and as keyframes, which leave the sequence once the
+# video sigma falls under 0.9.
+REMAKE_RELEASE_SIGMA = 0.9
+# The MLX buffer cache a Remake run may keep. Uncapped, at 832x480 and 226 frames, it held 14 GiB
+# over 34 GiB of live tensors in the denoise and 26 GiB in the reference encode, and left 2.95 GiB
+# of a 64 GB Mac free.
+REMAKE_CACHE_BYTES = 4 * 2**30
 
 
 @dataclass(eq=False)
@@ -213,6 +223,14 @@ def _patches(stack, pixels_counted, low, high, kind):
     return flat, (grid_t, grid_h, grid_w)
 
 
+def remake_segments(times, pictures, prompt):
+    """The text a Remake run shows the encoder, with no vision block: the source as `<Video 1>` and
+    one `<t seconds>` stamp per merged pair of its frames, then a label per picture, then the
+    prompt. The keyframes carry no label."""
+    stamps = [f"<{time:.1f} seconds>" for time in times]
+    return ["<Video 1>: ", *stamps, *[f"<Picture {index + 1}>: " for index in range(pictures)], prompt]
+
+
 def presentation(tokenizer, prompt, keyframes, entries, picture_tokens, block_tokens, block_times):
     """Token ids and tags of the request: each keyframe and picture as `<Picture i>` and its vision
     block, then each reference in order, then the prompt.
@@ -317,13 +335,14 @@ def _anchor_time(anchor, origin, frames):
     return origin + int(anchor.split(":")[1]) * ROPE_FRAME_RESCALE
 
 
-def build_layout(text_tags, entries, target, patch, anchors=()):
+def build_layout(text_tags, entries, target, patch, anchors=(), span=_sequential_span):
     """The packed layout of a request with ordered references.
 
     `target` is `(latent_frames, latent_height, latent_width, audio_latents)`. Returns a dict with
     `positions` (float64), `tags`, `video_indices`, `audio_indices`, `text_indices` and the counts of
     the leading conditioning rows. Video conditioning rows are the pictures and clips in order, then
-    the keyframes. Audio conditioning rows are the sounds and clip soundtracks in order.
+    the keyframes. Audio conditioning rows are the sounds and clip soundtracks in order. `span` is
+    the time a clip moves the clock on.
     """
     frames, latent_h, latent_w, target_audio = target
     _, patch_h, patch_w = patch
@@ -367,7 +386,7 @@ def build_layout(text_tags, entries, target, patch, anchors=()):
         positions[cursor : cursor + rows, 0] = np.repeat(times, len(grid))
         positions[cursor : cursor + rows, 1:] = np.tile(grid, (count, 1))
         cursor += rows
-        clock += max(float(sound), _sequential_span(count)) if kind == "clip" else 1.0
+        clock += max(float(sound), span(count)) if kind == "clip" else 1.0
 
     target_frames = (frames - 2) // LATENTS_PER_CHUNK * FRAMES_PER_CHUNK + LATENTS_PER_CHUNK
     for anchor in anchors:
@@ -398,19 +417,35 @@ def build_layout(text_tags, entries, target, patch, anchors=()):
         "text_indices": text_indices,
         "condition_video_rows": reference_video + keyframe_rows,
         "condition_audio_rows": reference_audio,
+        "keyframe_rows": keyframe_rows,
     }
 
 
 # -- the changes to the loaded engine -------------------------------------------------------
 
 
-def install(engine, entries, paths):
+def released_rows(layout, text_rows):
+    """The packed rows and the video rows of the keyframes in `layout`, which come right after the
+    references. Returns a mask over packed rows that keeps every other row, and the keyframes'
+    `(start, stop)` among the video rows."""
+    reference_video = layout["condition_video_rows"] - layout["keyframe_rows"]
+    start = text_rows + reference_video + layout["condition_audio_rows"]
+    keep = np.ones(len(layout["positions"]), dtype=bool)
+    keep[start : start + layout["keyframe_rows"]] = False
+    return keep, (reference_video, reference_video + layout["keyframe_rows"])
+
+
+def install(engine, entries, paths, remake=False):
     """Change the loaded runner module so it reads `entries` in order.
 
     `entries` holds each clip and sound in request order, and `None` where a picture goes. `paths`
     maps the path of each `--reference` flag to its index, so the runner's own reference list holds
     every entry in that order. The runner reads a picture itself, and that picture takes its slot
-    here. It then encodes, labels and lays out the entries through the six names changed here."""
+    here. It then encodes, labels and lays out the entries through the six names changed here.
+
+    With `remake`, the first entry is the source clip on the target canvas. The clip moves the clock
+    on by the engine's keyframe rule, the encoder sees text alone, the keyframes leave the sequence
+    under `REMAKE_RELEASE_SIGMA`, and the LoRA also takes the two layers Remake trained."""
     import mlx.core as mx
 
     # The engine's package lives in its checkout, which only the worker puts on the path.
@@ -459,7 +494,21 @@ def install(engine, entries, paths):
             or list(extra.get("reference_grids", ())) != expected
         ):
             raise RuntimeError("H3 did not pass its references as this request ordered them.")
-        layout = build_layout(text_tags, entries, (frames, height, width, audio), patch, anchors)
+        target = (frames, height, width, audio)
+        span = _pairwise_span if remake else _sequential_span
+        layout = build_layout(text_tags, entries, target, patch, anchors, span)
+        packed = packed_sequence(layout)
+        if remake and anchors:
+            keep, rows = released_rows(layout, len(text_tags))
+            state.update(
+                full=packed,
+                released=packed_sequence(build_layout(text_tags, entries, target, patch, (), span)),
+                keep=mx.array(np.flatnonzero(keep).astype(np.int32)),
+                keyframe_video_rows=rows,
+            )
+        return packed
+
+    def packed_sequence(layout):
         return PackedSequence(
             sequence_length=len(layout["positions"]),
             position_ids=mx.array(layout["positions"].astype(np.float32)),
@@ -470,6 +519,8 @@ def install(engine, entries, paths):
             num_condition_video_rows=layout["condition_video_rows"],
             num_condition_audio_rows=layout["condition_audio_rows"],
         )
+
+    state = {}
 
     class Conditioning(engine.WindowConditioning):
         def __init__(self, *args, **kwargs):
@@ -484,11 +535,68 @@ def install(engine, entries, paths):
     engine.encode_audio_rows = encode_audio
     engine.build_packed_sequence = pack
     engine.WindowConditioning = Conditioning
-    engine.MiniMaxH3TextEncoder = text_encoder(engine.MiniMaxH3TextEncoder, entries)
+    engine.MiniMaxH3TextEncoder = text_encoder(engine.MiniMaxH3TextEncoder, entries, remake)
+    if remake:
+        install_remake(state)
 
 
-def text_encoder(base, entries):
-    """The engine's text encoder, with a presentation that shows clips and names sounds."""
+def install_remake(state):
+    """The two engine changes only Remake needs: the keyframes leave the sequence under
+    `REMAKE_RELEASE_SIGMA`, and the LoRA reaches the patch projection and the output layer."""
+    import mlx.core as mx
+
+    dit_class = importlib.import_module("minimax_h3_mlx.dit").MiniMaxH3DiT
+    lora_module = importlib.import_module("minimax_h3_mlx.lora")
+    forward = dit_class.__call__
+    targets = lora_module._iter_targets
+
+    def released_forward(model, video, audio, text, table, plan, tags, positions, video_at, audio_at, text_at, **extra):
+        full = state.get("full")
+        # The target's last row carries this step's timestep, which is one minus its sigma.
+        if (
+            full is None
+            or positions is not full.position_ids
+            or 1.0 - float(table[plan[-1]].item()) >= REMAKE_RELEASE_SIGMA
+        ):
+            return forward(
+                model, video, audio, text, table, plan, tags, positions, video_at, audio_at, text_at, **extra
+            )
+        released, (start, stop) = state["released"], state["keyframe_video_rows"]
+        # Without the keyframes the rows keep their places and their timesteps, so the released
+        # sequence is the full one with those rows taken out.
+        video = mx.concatenate([video[:, :start], video[:, stop:]], axis=1)
+        video_out, audio_out = forward(
+            model,
+            video,
+            audio,
+            text,
+            table,
+            plan[state["keep"]],
+            released.token_tags,
+            released.position_ids,
+            released.video_indices,
+            released.audio_indices,
+            released.text_indices,
+            **extra,
+        )
+        # The engine steps only the target rows, so the keyframes' places need no prediction.
+        held = mx.zeros((video_out.shape[0], stop - start, video_out.shape[2]), dtype=video_out.dtype)
+        return mx.concatenate([video_out[:, :start], held, video_out[:, start:]], axis=1), audio_out
+
+    def remake_targets(model):
+        found = targets(model)
+        found["video_patch_proj"] = (model, "video_patch_proj")
+        found["final_layer.video_out"] = (model.final_layer, "video_out")
+        return found
+
+    dit_class.__call__ = released_forward
+    setattr(lora_module, "_iter_targets", remake_targets)  # noqa: B010
+    mx.set_cache_limit(REMAKE_CACHE_BYTES)
+
+
+def text_encoder(base, entries, remake=False):
+    """The engine's text encoder, with a presentation that shows clips and names sounds. With
+    `remake` it shows the text of `remake_segments` alone."""
     import mlx.core as mx
 
     _masked_scatter = importlib.import_module("minimax_h3_mlx.text_encoder")._masked_scatter
@@ -501,6 +609,8 @@ def text_encoder(base, entries):
             keyframes = len(images) - len(entries)
             if keyframes < 0 or any(a is not b for a, b in zip(images[keyframes:], entries, strict=True)):
                 raise RuntimeError("H3 did not show its references in the order of the request.")
+            if remake:
+                return self.encode_text(prompt)
             pictures = images[:keyframes] + [e for e in entries if not isinstance(e, (Clip, Sound))]
             clips = [entry for entry in entries if isinstance(entry, Clip)]
             merge = self.merge_size**2
@@ -543,6 +653,22 @@ def text_encoder(base, entries):
             )
             mx.eval(hidden)
             return hidden, np.array(tags, dtype=np.int64)
+
+        def encode_text(self, prompt):
+            from mlx_vlm.models.qwen3_vl.language import LanguageModel
+
+            _, times = sample_vision_frames(entries[0].frames)
+            pictures = sum(1 for entry in entries if not isinstance(entry, (Clip, Sound)))
+            ids = []
+            for segment in remake_segments(times, pictures, prompt):
+                ids.extend(self.tokenizer(segment, add_special_tokens=False)["input_ids"])
+            input_ids = mx.array(np.array([ids], dtype=np.int32))
+            position_ids, _ = LanguageModel.get_rope_index(
+                self, input_ids, image_grid_thw=None, video_grid_thw=None, attention_mask=None
+            )
+            hidden = self._hidden_states(input_ids, position_ids)
+            mx.eval(hidden)
+            return hidden, np.full(len(ids), TAG_TEXT, dtype=np.int64)
 
         def _merge_vision(self, input_ids, vision):
             """Put each kind's vision rows into its pad tokens, and join the deepstack rows of both

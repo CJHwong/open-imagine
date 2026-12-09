@@ -118,6 +118,24 @@ TRACK = str(MEMORY / "track")
 SOURCE = str(MEMORY / "source.mp4")
 # The base schedule: nine sigma points, so eight transformer evaluations.
 BASE_FORWARDS = 8
+# Viggle Remake's swap schedule, as Phosphene's overlay runs it: seven knots on the 1000 grid,
+# so six Euler forwards, under a video shift of 12 and an audio shift of 3.
+REMAKE_KNOTS = "1000,896.549851,698.273997,500,250,125,0"
+REMAKE_FLAGS = [
+    "--sigma-knots",
+    REMAKE_KNOTS,
+    "--sampler",
+    "euler",
+    "--video-shift",
+    "12",
+    "--audio-shift",
+    "3",
+    "--keyframe-alignment",
+    "off",
+]
+REMAKE_FORWARDS = 6
+REMAKE_PAINTED = range(1, 5)
+
 # The audio VAE's rate, which the engine's clip carries.
 AUDIO_RATE = 32000
 
@@ -200,9 +218,10 @@ def on_white(data):
         return ground
 
 
-def read_references(media, references, request, stills):
+def read_references(media, references, request, stills, canvas=None):
     """Decode the ordered references in memory. A picture goes into `stills`, where the engine
-    reads it, and holds its slot as `None`; a clip and a sound become entries of their own.
+    reads it, and holds its slot as `None`; a clip and a sound become entries of their own. A clip
+    is read on `canvas` when one is given, and on its own canvas otherwise.
 
     Returns the entries and, in the same order, the path the engine is given for each one."""
     if request.get("pictures"):
@@ -221,7 +240,7 @@ def read_references(media, references, request, stills):
             entries.append(None)
         elif item["kind"] == "clip":
             found = media.probe_media(data)
-            width, height = references.clip_canvas(found["width"], found["height"], references.REFERENCE_EDGE)
+            width, height = canvas or references.clip_canvas(found["width"], found["height"], references.REFERENCE_EDGE)
             picture = media.decode_video(data, width, height, references.FPS, frames)
             sound = None
             if item["with_sound"]:
@@ -237,6 +256,33 @@ def read_references(media, references, request, stills):
         else:
             raise RuntimeError("H3 takes a picture, a clip or a sound as a reference.")
     return entries, paths
+
+
+def remake_request(media, request):
+    """The request a Remake run reads, and the source's own sound, or `None`.
+
+    The source clip comes first. Each painted frame is a keyframe, and it also goes in as a picture
+    right after the clip, in keyframe order, so the prompt's `<Picture 1>` is the first painted
+    frame. The source's sound is held in the target's audio rows rather than shown as a reference."""
+    references = request.get("references", ())
+    if not references or references[0]["kind"] != "clip" or any(item["kind"] == "clip" for item in references[1:]):
+        raise RuntimeError("H3 needs one source clip, first, for this LoRA.")
+    if len(request.get("keyframes", ())) not in REMAKE_PAINTED:
+        raise RuntimeError("H3 takes 1 to 4 painted frames for this LoRA.")
+    source = references[0]
+    sound = None
+    if source["with_sound"]:
+        sound = base64.b64decode(source["data"])
+        if not media.probe_media(sound)["has_audio"]:
+            raise RuntimeError("H3 was asked for the sound of a clip that has none.")
+    painted = [{"kind": "picture", "data": keyframe["png"]} for keyframe in request["keyframes"]]
+    changed = {
+        **request,
+        "references": [{**source, "with_sound": False}, *painted, *references[1:]],
+        "picture_size": min(request["width"], request["height"]),
+        "forwards": REMAKE_FORWARDS,
+    }
+    return changed, sound
 
 
 def render(engine, models, request, emit):
@@ -273,8 +319,10 @@ def render(engine, models, request, emit):
     fl2va = request.get("transformer") == "fl2va"
     if fl2va and request.get("flash"):
         raise RuntimeError("H3 runs this LoRA on the base model, not on Flash.")
-    if fl2va and not any(entry["kind"] == "clip" for entry in request.get("references", ())):
-        raise RuntimeError("H3 needs a source clip for this LoRA.")
+    source_sound = None
+    if fl2va:
+        request, source_sound = remake_request(media, request)
+        flags += REMAKE_FLAGS
     # One load of the module serves the reading and the install: a second load makes new classes,
     # and the install would not know the clips and sounds of the first.
     references = (
@@ -282,12 +330,13 @@ def render(engine, models, request, emit):
         if request.get("references")
         else None
     )
-    entries, paths = read_references(media, references, request, stills) if references else ([], {})
+    canvas = (request["width"], request["height"]) if fl2va else None
+    entries, paths = read_references(media, references, request, stills, canvas) if references else ([], {})
     for path in paths:
         flags += ["--reference", path]
     if entries:
         flags += ["--reference-size", str(request["picture_size"])]
-    track = base64.b64decode(request["audio"]) if request.get("audio") else None
+    track = source_sound or (base64.b64decode(request["audio"]) if request.get("audio") else None)
     if track is not None:
         reason = drive_refusal(media, track, float(request.get("audio_start") or 0.0))
         if reason:
@@ -315,7 +364,7 @@ def render(engine, models, request, emit):
         pack = "h3-flash-ref-dit-q8" if request.get("pictures") or entries else "h3-flash-dit-q8"
         flags += load_module(Path(__file__).with_name("flash.py"), "_open_imagine_h3_flash").install(engine)
     if references:
-        references.install(engine, entries, paths)
+        references.install(engine, entries, paths, fl2va)
 
     held = (
         set(stills) | set(paths) | ({TRACK} if track is not None else set()) | ({SOURCE} if clip is not None else set())

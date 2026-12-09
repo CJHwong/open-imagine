@@ -575,3 +575,194 @@ def test_the_encoder_refuses_a_count_of_rows_the_request_did_not_reserve(conditi
     encoder = references.text_encoder(Short, entries)()
     with pytest.raises(ValueError, match="count of vision rows"):
         encoder.encode("go", entries)
+
+
+# -- Viggle Remake ---------------------------------------------------------------------------
+
+# Digests of what Phosphene's overlay (`scripts/h3_remake_overlay/packing.py`, MIT, at 2923645)
+# packs for a source clip, its pictures and keyframes: the row count, the conditioning rows, and
+# the first 16 hex digits of the sha256 of `position_ids` (float32), `video_indices`,
+# `audio_indices` and `token_tags` (int32). The last case is run B's own geometry.
+REMAKE_LAYOUTS = [
+    (
+        (5, 22, [(64, 48), (48, 64)], ("frame:3", "frame:30"), (12, 6, 8, 30)),
+        (321, 112, "ccf33632037f4acb", "a5fe8c09750a24fa", "dc6e33092db88f5a", "1bfca49daf2670b5"),
+    ),
+    (
+        (3, 73, [(64, 64)], ("frame:0",), (22, 4, 4, 100)),
+        (387, 96, "04be9eb82fbf3bcc", "75d7ae4dc6ebadcc", "1aa5e7cc85880030", "8a30237ee0898c8b"),
+    ),
+    (
+        (9, 226, [(832, 480), (832, 480)], ("frame:12", "frame:184"), (67, 30, 52, 377)),
+        (54583, 27690, "7aad9271c8b938cd", "2d2db3b5ec9f937e", "bfa19d7df9cd2f5b", "0af977cc51e19135"),
+    ),
+]
+
+
+def digest(values, dtype):
+    import hashlib
+
+    return hashlib.sha256(np.ascontiguousarray(np.asarray(values).astype(dtype)).tobytes()).hexdigest()[:16]
+
+
+def remake_layout(text, clip, pictures, anchors, target):
+    _, latent_h, latent_w, _ = target
+    source = Clip(np.zeros((clip, latent_h * 16, latent_w * 16, 3), np.uint8), None)
+    entries = [source, *(Picture(width, height) for width, height in pictures)]
+    tags = np.ones(text, np.int64)
+    return references.build_layout(tags, entries, target, (1, 2, 2), anchors, references._pairwise_span), entries
+
+
+@pytest.mark.parametrize(("case", "expected"), REMAKE_LAYOUTS, ids=["small", "first-frame", "run-b"])
+def test_the_remake_layout_is_the_one_the_overlay_packs(case, expected):
+    layout, _ = remake_layout(*case)
+    found = (
+        len(layout["positions"]),
+        layout["condition_video_rows"],
+        digest(layout["positions"], np.float32),
+        digest(layout["video_indices"], np.int32),
+        digest(layout["audio_indices"], np.int32),
+        digest(layout["tags"], np.int32),
+    )
+    assert found == expected
+
+
+@pytest.mark.parametrize(("case", "_"), REMAKE_LAYOUTS, ids=["small", "first-frame", "run-b"])
+def test_the_released_layout_is_the_full_one_without_its_keyframes(case, _):
+    text, _, _, anchors, target = case
+    layout, entries = remake_layout(*case)
+    released = references.build_layout(
+        np.ones(text, np.int64), entries, target, (1, 2, 2), (), references._pairwise_span
+    )
+    keep, (start, stop) = references.released_rows(layout, text)
+    np.testing.assert_array_equal(released["positions"], layout["positions"][keep])
+    assert released["tags"].tolist() == layout["tags"][keep].tolist()
+    per_frame = (target[1] // 2) * (target[2] // 2)
+    assert stop - start == len(anchors) * per_frame == (~keep).sum()
+    # The rows taken out are the keyframes, the last of the conditioning video rows.
+    assert stop == layout["condition_video_rows"]
+    assert set(layout["video_indices"][start:stop]) == set(np.flatnonzero(~keep))
+
+
+def test_remake_shows_the_source_by_its_stamps_and_the_pictures_by_their_labels():
+    _, times = references.sample_vision_frames(np.zeros((226, 32, 32, 3), np.uint8))
+    stamps = [f"<{time:.1f} seconds>" for time in (0.25, 1.25, 2.25, 3.25, 4.25, 5.25, 6.25, 7.25, 8.25, 9.0)]
+    assert references.remake_segments(times, 2, "swap her coat") == [
+        "<Video 1>: ",
+        *stamps,
+        "<Picture 1>: ",
+        "<Picture 2>: ",
+        "swap her coat",
+    ]
+    assert stamps[0] == "<0.2 seconds>" and stamps[-1] == "<9.0 seconds>"
+
+
+class Forward:
+    """The DiT's own call: it records what it got and predicts one row per video row it got."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, model, video, audio, text, table, plan, tags, positions, *indices, **extra):
+        self.calls.append({"video": video, "plan": plan, "tags": tags, "positions": positions, "extra": extra})
+        return video + 1, audio + 1
+
+
+@pytest.fixture
+def remake_engine(runner, monkeypatch):
+    engine, reference, _ = runner
+    forward = Forward()
+    dit = ModuleType("minimax_h3_mlx.dit")
+    monkeypatch.setattr(dit, "MiniMaxH3DiT", type("DiT", (), {"__call__": forward}), raising=False)
+    lora = ModuleType("minimax_h3_mlx.lora")
+    monkeypatch.setattr(lora, "_iter_targets", lambda model: {"blocks.0.attn.qkv_proj": (model, "qkv")}, raising=False)
+    limits = []
+    monkeypatch.setattr(mx, "set_cache_limit", limits.append)
+    for module in (dit, lora):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    return engine, reference, dit, lora, forward, limits
+
+
+def test_remake_takes_the_keyframes_out_under_its_release_sigma(remake_engine):
+    engine, reference, dit, lora, forward, limits = remake_engine
+    clip = Clip(np.zeros((22, 96, 128, 3), np.uint8), None)
+    entries, paths = [clip, None], {"/m/0": 0, "/m/1": 1}
+    references.install(engine, entries, paths, remake=True)
+    reference.prepare_reference_image("/m/1", 96)
+    text = 5
+    full = engine.build_packed_sequence(
+        np.ones(text, np.int64),
+        7,
+        6,
+        8,
+        30,
+        (1, 2, 2),
+        ("frame:3",),
+        history_latent_frames=0,
+        history_audio_latents=0,
+        history_audio_offset=0.0,
+        reference_grids=[(6, 8), (6, 6)],
+    )
+    layout = references.build_layout(
+        np.ones(text), entries, (7, 6, 8, 30), (1, 2, 2), ("frame:3",), references._pairwise_span
+    )
+    keep, (start, stop) = references.released_rows(layout, text)
+    video = mx.arange(full.num_condition_video_rows + 7 * 12)[None, :, None].astype(mx.float32)
+    audio = mx.zeros((1, 60, 1))
+    plan = mx.zeros(full.sequence_length, dtype=mx.int32)
+    model = dit.MiniMaxH3DiT()
+    rest = (full.video_indices, full.audio_indices, full.text_indices)
+
+    # Sigma 0.95: the keyframes stay.
+    held = model(video, audio, "text", mx.array([0.05]), plan, full.token_tags, full.position_ids, *rest)
+    assert forward.calls[-1]["video"] is video and forward.calls[-1]["positions"] is full.position_ids
+    np.testing.assert_array_equal(np.array(held[0]), np.array(video) + 1)
+
+    # Sigma 0.8: the released sequence, and the keyframes' places come back without a prediction.
+    out, _ = model(video, audio, "text", mx.array([0.2]), plan, full.token_tags, full.position_ids, *rest, mask=None)
+    call = forward.calls[-1]
+    np.testing.assert_array_equal(np.array(call["positions"]), layout["positions"][keep].astype(np.float32))
+    assert np.array(call["video"])[0, :, 0].tolist() == [i for i in range(video.shape[1]) if not start <= i < stop]
+    assert np.array(call["plan"]).shape == (int(keep.sum()),)
+    assert call["extra"] == {"mask": None}
+    expected = np.array(video)[0, :, 0] + 1
+    expected[start:stop] = 0
+    np.testing.assert_array_equal(np.array(out)[0, :, 0], expected)
+
+    # Another sequence than the one packed here passes through.
+    other = mx.zeros_like(full.position_ids)
+    model(video, audio, "text", mx.array([0.2]), plan, full.token_tags, other, *rest)
+    assert forward.calls[-1]["positions"] is other
+
+    model.final_layer = SimpleNamespace()
+    found = lora._iter_targets(model)
+    assert set(found) == {"blocks.0.attn.qkv_proj", "video_patch_proj", "final_layer.video_out"}
+    assert limits == [references.REMAKE_CACHE_BYTES]
+
+
+def test_a_reference_run_changes_neither_the_dit_nor_the_lora(remake_engine):
+    engine, _, dit, lora, _, limits = remake_engine
+    call, targets = dit.MiniMaxH3DiT.__call__, lora._iter_targets
+    references.install(engine, [Clip(np.zeros((22, 32, 32, 3), np.uint8), None)], {"/m/0": 0})
+    assert dit.MiniMaxH3DiT.__call__ is call and lora._iter_targets is targets and limits == []
+
+
+def test_remake_encodes_its_segments_as_text_alone(conditioner):
+    class TextOnly(Conditioner):
+        def _hidden_states(
+            self, input_ids, position_ids, inputs_embeds=None, visual_pos_masks=None, deepstack_visual_embeds=None
+        ):
+            self.seen = {"ids": np.array(input_ids)[0].tolist(), "embeds": inputs_embeds}
+            return mx.zeros((1, input_ids.shape[1], 3))
+
+    clip = Clip(clip_frames(26), None)
+    picture = still(30)
+    encoder = references.text_encoder(TextOnly, [clip, picture], remake=True)()
+    hidden, tags = encoder.encode("go", [still(10), clip, picture])
+
+    words = references.remake_segments([0.25, 1.0], 1, "go")
+    assert encoder.seen["ids"] == [ord(c) for c in "".join(words)]
+    assert encoder.seen["embeds"] is None
+    assert tags.tolist() == [references.TAG_TEXT] * len("".join(words)) and hidden.shape[1] == len(tags)
+    assert conditioner == [(None, None)]
+    assert encoder.vision.calls == []
