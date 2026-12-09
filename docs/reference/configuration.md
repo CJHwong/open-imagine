@@ -97,6 +97,7 @@ each file under the model's section. These models take them:
 | A Qwen checkpoint plugin | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
 | `flux_3_klein` | mflux, in its own script environment | Generate and Edit; `modes` limits a LoRA to some of them |
 | `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate, but not with an audio track. The memory gate takes one LoRA per clip; `modes` limits a LoRA to some modes |
+| `minimax_h3` on CUDA, for [Base and Flash](../../studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/README.md#loras) | diffusers, with each LoRA as a hook beside the NVFP4 weights | Generate, but not with an audio track |
 
 `flux_2_klein`, `krea_2` and `minimax_h3_image` take no LoRAs, and a table under any of them stops the studio at start.
 

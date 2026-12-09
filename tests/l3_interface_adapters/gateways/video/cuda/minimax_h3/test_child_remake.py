@@ -1,0 +1,197 @@
+"""The child's Remake pieces: the FL2VA transformer in the picture slot, Viggle's sigma grid,
+the keyframe release and the hook on full-precision layers."""
+
+import pytest
+import torch
+from torch import nn
+
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import minimax_h3_cuda_child as child
+
+
+def test_the_swap_grid_gives_each_stream_the_sigmas_viggle_logged():
+    # Logged by the Remake run on office: video at shift 12, audio at shift 3.
+    video = child.stream_sigmas(child.REMAKE_SIGMAS["swap"], 12.0)
+    audio = child.stream_sigmas(child.REMAKE_SIGMAS["swap"], 3.0)
+    assert video == pytest.approx([1.0, 0.990476, 0.965243, 0.923077, 0.8, 0.631579, 0.0], abs=1e-6)
+    assert audio == pytest.approx([1.0, 0.963, 0.8741, 0.75, 0.5, 0.3, 0.0], abs=1e-3)
+
+
+class Scheduler:
+    def __init__(self):
+        self.calls = []
+
+    def set_timesteps(self, steps=None, device=None, sigmas=None):
+        self.calls.append((steps, device, sigmas))
+
+
+class Pipe:
+    def __init__(self):
+        self.transformer = nn.Linear(2, 2)
+        self.transformer_ref = nn.Linear(2, 2)
+        self.scheduler = Scheduler()
+        self.audio_scheduler = Scheduler()
+
+
+def test_a_remake_job_runs_the_fl2va_transformer_in_the_picture_slot_and_puts_it_back():
+    pipe = Pipe()
+    stock = pipe.transformer_ref
+    with child.remade(pipe, {"ref_transformer": "fl2va"}) as partition:
+        assert pipe.transformer_ref is pipe.transformer
+        assert partition == "transformer"
+    assert pipe.transformer_ref is stock
+
+
+def test_a_job_without_remake_keeps_the_stock_slot_and_the_default_schedule():
+    pipe = Pipe()
+    stock = pipe.transformer_ref
+    with child.remade(pipe, {"pictures": ["png"]}) as partition:
+        assert pipe.transformer_ref is stock
+        assert partition == "transformer_ref"
+        pipe.scheduler.set_timesteps(6, device="cpu")
+    assert pipe.scheduler.calls == [(6, "cpu", None)]
+
+
+def test_a_sigma_grid_replaces_each_schedule_for_the_job_only():
+    pipe = Pipe()
+    with child.remade(pipe, {"sigmas": "swap"}):
+        pipe.scheduler.set_timesteps(6, device="cpu")
+        pipe.audio_scheduler.set_timesteps(6, device="cpu")
+    pipe.scheduler.set_timesteps(6, device="cpu")
+    video, audio, after = pipe.scheduler.calls[0], pipe.audio_scheduler.calls[0], pipe.scheduler.calls[1]
+    assert video[2] == pytest.approx(child.stream_sigmas(child.REMAKE_SIGMAS["swap"], 12.0))
+    assert audio[2] == pytest.approx(child.stream_sigmas(child.REMAKE_SIGMAS["swap"], 3.0))
+    assert after == (6, "cpu", None)
+
+
+def test_the_slot_and_the_schedule_come_back_after_a_failed_run():
+    pipe = Pipe()
+    stock = pipe.transformer_ref
+    with pytest.raises(RuntimeError), child.remade(pipe, {"ref_transformer": "fl2va", "sigmas": "swap"}):
+        raise RuntimeError("out of memory")
+    assert pipe.transformer_ref is stock
+    assert "set_timesteps" not in vars(pipe.scheduler)
+
+
+class State:
+    """The denoiser's block state: 2 references, 2 keyframe rows, 3 target rows, then audio."""
+
+    def __init__(self):
+        self.num_condition_video_rows = 4
+        self.num_condition_audio_rows = 0
+        self.latents = torch.arange(7.0).reshape(7, 1)
+        self.denoiser_input_fields = {
+            "video_indices": torch.tensor([1, 2, 3, 4, 6, 7, 8]),
+            "audio_indices": torch.tensor([5, 9]),
+            "position_ids": torch.arange(10).reshape(10, 1),
+            "token_tags": torch.arange(10),
+        }
+        self.row_timestep_plan = [(torch.tensor([0.5]), torch.zeros(10, dtype=torch.long))]
+        self.noise_pred: torch.Tensor | None = None
+
+
+def test_pins_hold_while_the_noise_is_at_or_above_the_release_level():
+    seen = []
+
+    def denoise(_self, _components, state, _index, _t):
+        seen.append(state.latents.shape[0])
+        state.noise_pred = torch.ones(1, state.latents.shape[0], 1)
+        return _components, state
+
+    step = child.release_pins(denoise, pinned_rows=2, until=0.9)
+    state = State()
+    step(None, None, state, 0, torch.tensor(0.05))  # noise 0.95
+    assert seen == [7]
+
+
+def test_below_the_release_level_the_pins_leave_the_sequence_and_come_back_as_zero_velocity():
+    seen = {}
+
+    def denoise(_self, _components, state, index, _t):
+        fields = state.denoiser_input_fields
+        seen.update(
+            latents=state.latents.flatten().tolist(),
+            video=fields["video_indices"].tolist(),
+            audio=fields["audio_indices"].tolist(),
+            rows=fields["position_ids"].flatten().tolist(),
+            plan=state.row_timestep_plan[index][1].numel(),
+        )
+        state.noise_pred = torch.ones(1, state.latents.shape[0], 1)
+        return _components, state
+
+    step = child.release_pins(denoise, pinned_rows=2, until=0.9)
+    state = State()
+    fields = state.denoiser_input_fields
+    step(None, None, state, 0, torch.tensor(0.2))  # noise 0.8
+
+    assert seen == {
+        "latents": [0, 1, 4, 5, 6],
+        "video": [1, 2, 4, 5, 6],
+        "audio": [3, 7],
+        "rows": [0, 1, 2, 5, 6, 7, 8, 9],
+        "plan": 8,
+    }
+    assert state.latents.flatten().tolist() == list(range(7))
+    assert state.denoiser_input_fields is fields
+    assert state.noise_pred is not None
+    assert state.noise_pred.flatten().tolist() == [1, 1, 0, 0, 1, 1, 1]
+
+
+def test_no_release_level_holds_the_pins_for_every_step():
+    calls = []
+
+    def denoise(_self, components, state, _index, _t):
+        calls.append(state.latents.shape[0])
+        return components, state
+
+    child.release_pins(denoise, pinned_rows=2, until=None)(None, None, State(), 0, torch.tensor(0.5))
+    assert calls == [7]
+
+
+class LayoutStep:
+    """diffusers' `ref2va` layout: its builder takes the latents and the geometry."""
+
+    @staticmethod
+    def build_ref2va_packed_sequence(tags, references, latents, *rest):
+        return ("built", tuple(latents))
+
+    def __call__(self, components, state):
+        return components, state
+
+
+def test_the_keyframe_layout_tells_the_release_how_many_rows_the_pins_take(monkeypatch):
+    monkeypatch.setattr(child, "splice_keyframes", lambda packed, *rest: "spliced")
+    layout = child.keyframed_reference_layout(LayoutStep)()
+    layout.frames = (0, 36)
+    geometry = (22, 4, 4, 6, 122, (1, 2, 2), 2, 2, 0)  # latent 4 x 6 under a 2 x 2 patch: 6 rows a frame
+
+    layout.build_ref2va_packed_sequence(torch.ones(3), [], ["ref", "kf 0", "kf 36"], *geometry)
+    assert child.PINS["rows"] == 12
+
+    layout.frames = ()
+    layout.build_ref2va_packed_sequence(torch.ones(3), [], ["ref"], *geometry)
+    assert child.PINS["rows"] == 0
+
+
+def test_the_release_goes_into_diffusers_ref2va_denoiser_once(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+
+    class Denoiser:
+        def __call__(self, components, state, index, t):
+            calls.append(state.latents.shape[0])
+            state.noise_pred = torch.ones(1, state.latents.shape[0], 1)
+            return components, state
+
+    module = types.ModuleType("diffusers.modular_pipelines.minimax_h3.denoise")
+    monkeypatch.setattr(module, "MiniMaxH3Ref2VALoopDenoiser", Denoiser, raising=False)
+    monkeypatch.setitem(sys.modules, "diffusers.modular_pipelines.minimax_h3.denoise", module)
+    monkeypatch.setitem(child.PINS, "rows", 2)
+    monkeypatch.setitem(child.PINS, "until", 0.9)
+
+    child.install_pin_release()
+    child.install_pin_release()
+    Denoiser()(None, State(), 0, torch.tensor(0.05))  # noise 0.95: held
+    Denoiser()(None, State(), 0, torch.tensor(0.2))  # noise 0.8: released
+    assert calls == [7, 5]

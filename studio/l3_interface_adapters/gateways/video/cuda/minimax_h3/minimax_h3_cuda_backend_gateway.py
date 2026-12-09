@@ -2,9 +2,12 @@
 same child and the same form, with its own transformers and schedule."""
 
 import base64
-from collections.abc import Callable
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
+from studio.l1_entities.lora import LoraSkip, lora_unfit
 from studio.l1_entities.reference import DRIVE, SOURCE, VIDEO, format_seconds
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import (
@@ -17,6 +20,7 @@ from studio.l1_entities.video_job import (
     VideoSource,
 )
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
+from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
@@ -137,8 +141,6 @@ def clip_payload(
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
-    if job.loras:
-        raise InvalidJob(f"{name} on CUDA does not support LoRAs.")
     if job.mode == "edit" and job.fast_mode:
         raise InvalidJob(f"{name} on CUDA has no Fast mode for Edit. Turn Fast mode off.")
     if job.mode == VIDEO_TO_AUDIO.id:
@@ -231,6 +233,52 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
     }
 
 
+TRANSFORMER_RUNS = {
+    "fl2va": {"ref_transformer": "fl2va", "sigmas": "swap", "pins_until": 0.9, "steps": 7, "forwards": 6},
+}
+"""How a LoRA that declares a transformer runs, by Viggle Remake (Viggle/Viggle-Remake@7e5be143,
+inference/sample.py): the FL2VA transformer in the `ref2va` slot, the 6-step swap grid, and the
+keyframe pins let go once the noise falls below 0.9. Seven sigma points make six transformer calls."""
+
+
+def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -> dict:
+    """The child fields for the transformer the job's LoRAs declare, or none."""
+    declared = [(pick.id, transformers[pick.id]) for pick in job.loras if pick.id in transformers]
+    if not declared:
+        return {}
+    lora_id, transformer = declared[0]
+    if name != CAPABILITIES.name:
+        raise InvalidJob(f"LoRA {lora_id} runs on H3 Base only. Switch the model to H3 Base or remove the LoRA.")
+    return TRANSFORMER_RUNS[transformer]
+
+
+def remake_payload(job: VideoJob, name: str, schedule: Callable[[bool], tuple[int, int]]) -> dict:
+    """A Remake job as Viggle runs it: the source clip first, then each painted frame as a picture
+    in frame order, so the prompt's <Picture 1> is the first; each painted frame is also a pin on
+    its frame, and the source's own sound is held in the clip as its drive. The source and the
+    pictures sit on the output's short edge, as the Mac reads them."""
+    lora_id = job.loras[0].id
+    if len(job.clips) != 1 or job.sounds or job.audio is not None:
+        raise InvalidJob(f"LoRA {lora_id} takes one source clip and its painted frames, and no other sound.")
+    by_frame = stills_by_frame(job, name)
+    painted = [by_frame[frame] for frame in sorted(by_frame)]
+    # The rest of the job is a plain clip: the source and the painted frames are placed here.
+    payload = clip_payload(replace(job, clips=(), order=(), references=()), name, schedule)
+    source = job.clips[0]
+    edge = min(job.width, job.height)
+    payload["references"] = [
+        {"kind": "video", "data": _bytes(source.data), "sound": False},
+        *({"kind": "picture", "png": _png(still)} for still in painted),
+    ]
+    payload["reference_keyframes"] = [{"png": _png(still), "frame": still.frame_index} for still in painted]
+    payload["reference_edge"] = edge
+    payload["picture_edge"] = edge
+    if source.with_sound:
+        payload["audio_drive"] = _bytes(source.data)
+        payload["audio_drive_offset"] = 0.0
+    return payload
+
+
 class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     def __init__(
         self,
@@ -239,12 +287,16 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         schedule: Callable[[bool], tuple[int, int]] = base_schedule,
         reference_edge: int = REFERENCE_EDGE,
         probe: StdioChild | None = None,
+        loras: LoraFiles | None = None,
+        transformers: Mapping[str, str] | None = None,
     ):
         self._child = child
         self._probe = probe
         self._capabilities = capabilities
         self._schedule = schedule
         self._reference_edge = reference_edge
+        self._loras = loras or LoraFiles()
+        self._transformers = transformers or {}
 
     def capabilities(self) -> VideoCapabilities:
         return self._capabilities
@@ -260,8 +312,23 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     ) -> VideoResult:
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
-        payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
+        if job.loras and job.audio is not None and not self._capabilities.loras_with_audio:
+            raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
+        remake = transformer_run(job, self._transformers, self._capabilities.name)
+        if remake:
+            payload = remake_payload(job, self._capabilities.name, self._schedule)
+        else:
+            payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
         self._check_clips(payload, job.mode)
+        payload.update(remake)
+        if job.loras:
+            # The child loads each file itself. The path goes to it on stdin and nowhere else.
+            files = self._loras.paths(job.loras)
+            payload["prompt"] = self._loras.with_triggers(payload["prompt"], job.loras)
+            payload["loras"] = [
+                {"id": pick.id, "path": path, "scale": scale}
+                for pick, (path, scale) in zip(job.loras, files, strict=True)
+            ]
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:
@@ -272,7 +339,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         except RejectedInput as error:
             sentence = drive_refusal(str(error), job.audio_start_seconds)
             if sentence is None:
-                raise
+                raise unfit_refusal(error) from None
             raise RejectedInput(sentence) from None
         return VideoResult(
             mp4=base64.b64decode(reply["mp4"]),
@@ -282,6 +349,11 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             # A video-to-audio clip keeps the source's own rate.
             frame_rate=round(reply.get("frame_rate", job.frame_rate)),
             seed=job.seed,
+            lora_skips=tuple(
+                LoraSkip(report["id"], report["skipped"], report["total"], tuple(report["blocks"]))
+                for report in reply.get("loras", ())
+                if report["skipped"]
+            ),
         )
 
     def release(self) -> None:
@@ -316,3 +388,13 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))
+
+
+def unfit_refusal(refused: RejectedInput) -> RejectedInput:
+    """The child refuses a LoRA it cannot take with the counts only, as JSON, and the studio's
+    `lora_unfit` words it, so CUDA and the Mac say the same. Any other refusal passes through."""
+    try:
+        values = json.loads(str(refused))["lora_unfit"]
+    except (ValueError, TypeError, KeyError):
+        return refused
+    return RejectedInput(str(lora_unfit(*values)))

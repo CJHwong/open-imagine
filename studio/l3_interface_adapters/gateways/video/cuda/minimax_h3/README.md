@@ -61,7 +61,8 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   SGLang warns that `ref2va` treats the source as reference material, not a pixel-aligned edit
   source, so motion and cuts can change.
 
-LoRAs, the 2K regenerate and the release's prompt system (Context-IR) are not offered.
+The 2K regenerate and the release's prompt system (Context-IR) are not offered. LoRAs are, as
+[LoRAs](#loras) describes.
 
 ## Why it looks like this
 
@@ -267,6 +268,65 @@ more, against about 135 s for base H3, and the loaded model holds 43.1 GiB again
 The clips at 1280 × 704 and at 345 frames kept one coherent subject, as did text and two pictures at
 seeds 7, 8 and 9. The MLX notes warn that a short schedule fails first on long clips; these runs
 did not show it, but none ran past 345 frames, the cap of this backend.
+
+## LoRAs
+
+Base and Flash take LoRA files for the transformer. List each file in a `[[minimax_h3.loras]]`
+table under `[minimax_h3]`. The keys are the ones in
+[the configuration reference](../../../../../../docs/reference/configuration.md#loras), with
+`credit`, as on the Mac. `modes` can name only `generate` here, the one mode CUDA offers; a table
+that names a Mac-only mode stops the studio at start. Flash reads the same tables.
+
+The child reads a file with diffusers 0.43's `MiniMaxH3LoraLoaderMixin.lora_state_dict`, which
+converts each known layout to diffusers' module names. It then adds each pair as a forward hook
+on its module: the output plus scale × B(A x), with A and B in bf16 beside the NVFP4 weight. It
+does not add the LoRA into the weights:
+
+- A merge into bf16 already loses most of a small update. SGLang's H3 documentation
+  (`sglang_h3.mdx`, lines 865 to 867): "Distilled adapters such as the Larry Turbo LoRA sit below
+  a BF16 ulp of most weights, and a merge drops 77–97% of their update in typical layers".
+- A merge before NVFP4 rounds the weight and its delta together to four bits. The HyperFlow
+  LoRA added that way drew a round blob, where the same LoRA beside the weights drew a clean
+  kite (the section below).
+- A merge would reload the transformer for each change of LoRA. A hook goes on and off in
+  under 2 s.
+
+PEFT also runs on NVFP4 weights unmerged, but it cannot wrap Flash's low-rank pairs.
+
+Measured on the DGX Spark on 2026-12-09, at 512 × 288 and 73 frames, with seed 7:
+
+| Run | Layers | Memory added | Clip |
+|---|---:|---:|---:|
+| Base, no LoRA, 50 steps | | | 96.5 to 106.9 s |
+| Base, studio1939-strong | 208 | 0.31 GiB | 108.0 s |
+| Base, LineartAnime | 363 | 0.63 GiB | 126.0 s |
+| Flash, no LoRA | | | 16.0 to 17.0 s |
+| Flash, studio1939-strong | 196, and 12 in removed blocks | 0.29 GiB | 17.7 s |
+
+Taking a LoRA off frees what it took, and the next clip without it is byte for byte the clip
+from before, on Base and on Flash.
+
+What a job gets:
+
+- A part in a block that Flash removed is skipped. The rest of the LoRA applies, and the result
+  lists the LoRA with its skipped layers and the removed blocks they sat in.
+- A part with no layer in the model, or with a layer of another width, refuses the job: "LoRA
+  {id} has parts this model cannot take (n of m). No clip was made." The Mac says the same. For
+  example, LineartAnime trains the AdaLN projections at Base's 2688 wide, and Flash reads 16, so
+  Flash refuses it.
+- A file trained for clips without pictures does not run in a clip with pictures, and the
+  reverse. A file in diffusers' own names, with no partition, is a file for clips without
+  pictures.
+- A LoRA beside an audio track is refused, as on the Mac. No run has tried one.
+
+Some community LoRAs damage Base at the scale their card names. The table lists the LoRAs that
+were run. It is an example, not a default. Read each license before you use a LoRA.
+
+| LoRA | Repository and revision | License | Size | Base | Flash |
+|---|---|---|---:|---|---|
+| studio1939-strong | `lovis93/studio-1939-old-animation-lora-minimax-h3` @ `19214d4c` | MiniMax H3 Community License | 262 MB | At 1.0 the subject melts. At 0.25 it holds, with a weak style | At 1.0 the style holds, and the subject distorts at one seed of two |
+| Realism-People | `fal/MiniMax-H3-Realism-People-LoRA` @ `039cc857` | MiniMax H3 Community License | 131 MB | At 0.7 the scene smears | Not run |
+| LineartAnime | `DiffSynth-Studio/MiniMax-H3-LoRA-LineartAnime` @ `6277f8b6` | Apache-2.0 | 1.26 GB | Clean | Refused, by its AdaLN parts |
 
 ## HyperFlow 8-step LoRA: investigated and rejected
 

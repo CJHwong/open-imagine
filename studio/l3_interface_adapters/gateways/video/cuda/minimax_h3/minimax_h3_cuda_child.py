@@ -53,6 +53,7 @@ a 16-wide input, which the NVFP4 kernel refused on the DGX Spark on 2026-11-24.
 
 import argparse
 import base64
+import contextlib
 import functools
 import io
 import json
@@ -590,9 +591,12 @@ def keyframed_reference_layout(layout):
             count = len(self.frames)
             plain = condition_latents[: len(condition_latents) - count]
             packed = build(text_token_tags, references, plain, *rest)
+            latent_height, latent_width, patch_size = rest[2], rest[3], rest[5]
+            # A Remake run lets these rows go part way through; it reads how many there are here.
+            grid, _ = spatial_grid(latent_height, latent_width, patch_size[1], patch_size[2])
+            PINS["rows"] = count * len(grid)
             if not count:
                 return packed
-            latent_height, latent_width, patch_size = rest[2], rest[3], rest[5]
             return splice_keyframes(
                 packed, self.frames, text_token_tags.shape[0], latent_height, latent_width, patch_size, rest[8]
             )
@@ -1426,6 +1430,176 @@ def set_reference_edge(pipe, edge: int, pixels: int | None = None) -> None:
     pipe.update_components(canvas_short_edge=edge, canvas_max_pixels=area)
 
 
+ADAPTERS: dict = {"key": (), "handles": [], "partitions": {}}
+"""The LoRAs on the transformers now: the picks they came from, the hooks that add them, and
+which partitions each pick targets. A job with the same picks keeps them."""
+
+
+def lora_pairs(path: str) -> dict[str, dict]:
+    """The file's modules under diffusers' names, each with its `A.weight` and `B.weight`.
+    diffusers converts the file: it de-interleaves a fused qkv, names the AdaLN projections,
+    folds the alphas in, and prefixes each name with the partition it targets. A file already in
+    diffusers' names comes back unprefixed, and diffusers' own loader puts it on `transformer`."""
+    from diffusers.loaders.lora_pipeline import MiniMaxH3LoraLoaderMixin
+
+    state = MiniMaxH3LoraLoaderMixin.lora_state_dict(path)
+    state = state[0] if isinstance(state, tuple) else state
+    pairs: dict[str, dict] = {}
+    for key, tensor in state.items():
+        name, _, tag = key.rpartition(".lora_")
+        if name.partition(".")[0] not in TRANSFORMERS:
+            name = f"transformer.{name}"
+        pairs.setdefault(name, {})[tag] = tensor
+    return pairs
+
+
+def _removed_block(model, name: str) -> bool:
+    """Whether `name` sits in a block that the model replaced with a pass-through, as Flash
+    does with the blocks it removed."""
+    parts = name.split(".")
+    if parts[0] != "transformer_blocks" or len(parts) < 2 or not parts[1].isdigit():
+        return False
+    blocks = model.transformer_blocks
+    index = int(parts[1])
+    return index < len(blocks) and type(blocks[index]).__name__ == "DroppedBlock"
+
+
+def lora_hook(down, up, scale: float):
+    """Add `scale * B(A x)` to the module's output. The pair stays in bf16 beside a module of
+    any kind: an NVFP4 linear, a bf16 one, or Flash's low-rank pair."""
+    import torch.nn.functional as F
+
+    def hook(_module, args, output):
+        low = F.linear(F.linear(args[0].to(down.dtype), down), up)
+        return output + (scale * low).to(output.dtype)
+
+    return hook
+
+
+def lora_dtype(module):
+    """bf16 beside an NVFP4 or bf16 layer. A layer kept in float32, as H3's `proj_in` and
+    `proj_out` are, takes its pair in float32 too, as Remake's file stores them."""
+    import torch
+
+    weight = getattr(module, "weight", None)
+    return torch.float32 if isinstance(weight, torch.Tensor) and weight.dtype == torch.float32 else torch.bfloat16
+
+
+REMOVED = object()
+"""The target of a LoRA part that sits in a block the model removed."""
+
+
+def _target(pipe, module_name: str):
+    """The module a LoRA part lands on, `REMOVED` for a block the model removed, or None."""
+    partition, _, inner = module_name.partition(".")
+    model = getattr(pipe, partition, None) if partition in TRANSFORMERS else None
+    if model is None:
+        return None
+    try:
+        return model.get_submodule(inner)
+    except AttributeError:
+        return REMOVED if _removed_block(model, inner) else None
+
+
+def attach_lora(pipe, pick: dict, handles: list) -> dict:
+    """Hook one LoRA onto the partitions it targets. Every part lands on a module or in a block
+    the model removed; anything else refuses the job before a hook goes on."""
+
+    name = pick["id"]
+    try:
+        pairs = lora_pairs(pick["path"])
+    except Exception:
+        # A read or parse error names the file, and a private pick's path must reach no caller.
+        raise Rejected(f"LoRA {name} could not be read. No clip was made.") from None
+    targets = {
+        module_name: _target(pipe, module_name)
+        for module_name, pair in pairs.items()
+        if {"A.weight", "B.weight"} <= set(pair)
+    }
+    if not targets:
+        raise Rejected(f"LoRA {name} holds no layer that H3 can load. H3 reads lora_A and lora_B weights.")
+    # A missing layer and a layer of another shape refuse alike, as on the Mac. A part in
+    # a removed block does not refuse: it counts in the total and is reported as skipped.
+    unmatched = len(pairs) - len(targets)
+    unmatched += sum(
+        1
+        for module_name, target in targets.items()
+        if target is None or (target is not REMOVED and not _fits(target, pairs[module_name]))
+    )
+    if unmatched:
+        # The gateway words this refusal with the studio's `lora_unfit`, so it gets the values only.
+        raise Rejected(json.dumps({"lora_unfit": [name, unmatched, len(pairs)]}))
+    blocks = set()
+    for module_name, target in targets.items():
+        if target is REMOVED:
+            blocks.add(int(module_name.split(".")[2]))
+            continue
+        pair = pairs[module_name]
+        device = next(target.parameters()).device
+        dtype = lora_dtype(target)
+        down = pair["A.weight"].to(device, dtype)
+        up = pair["B.weight"].to(device, dtype)
+        handles.append(target.register_forward_hook(lora_hook(down, up, float(pick["scale"]))))
+    removed = sum(1 for target in targets.values() if target is REMOVED)
+    partitions = sorted({module_name.partition(".")[0] for module_name in targets})
+    return {
+        "id": name,
+        "skipped": removed,
+        "total": len(targets),
+        "blocks": sorted(blocks),
+        "partitions": partitions,
+    }
+
+
+def _fits(module, pair: dict) -> bool:
+    """Whether the pair's input and output widths are the module's. Flash keeps a module's name
+    where it changed its shape: its per-block AdaLN projection reads a 16-wide input, where the
+    base one reads 2688, so a base LoRA's AdaLN part has nowhere to go on Flash."""
+    widths = (getattr(module, "in_features", None), getattr(module, "out_features", None))
+    return widths == (pair["A.weight"].shape[1], pair["B.weight"].shape[0])
+
+
+def remove_loras() -> None:
+    for handle in ADAPTERS["handles"]:
+        handle.remove()
+    ADAPTERS.update(key=(), handles=[], partitions={})
+
+
+def _stamp(path: str) -> tuple[int, int] | None:
+    """The file's modification time and size, so a file replaced at the same path is read again."""
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size
+
+
+def apply_loras(pipe, picks: list[dict], partition: str) -> list[dict]:
+    """Put the job's LoRAs on the transformers, keeping them when the picks are the last job's.
+
+    A LoRA runs on the partition its file targets, as diffusers routes it: a picture job runs
+    `transformer_ref`, any other job `transformer`. A pick that does not target the job's
+    partition refuses the job."""
+    key = tuple((pick["id"], pick["path"], float(pick["scale"]), _stamp(pick["path"])) for pick in picks)
+    if key != ADAPTERS["key"]:
+        remove_loras()
+        reports, handles = [], []
+        try:
+            for pick in picks:
+                reports.append(attach_lora(pipe, pick, handles))
+        except BaseException:
+            for handle in handles:
+                handle.remove()
+            raise
+        ADAPTERS.update(key=key, handles=handles, partitions={report["id"]: report for report in reports})
+    reports = list(ADAPTERS["partitions"].values())
+    for report in reports:
+        if partition not in report["partitions"]:
+            workflow = "a clip with pictures" if partition == "transformer_ref" else "a clip without pictures"
+            raise Rejected(f"LoRA {report['id']} was not trained for {workflow}. Remove it or change the inputs.")
+    return [{key: report[key] for key in ("id", "skipped", "total", "blocks")} for report in reports]
+
+
 STEP = {"count": 0, "total": 0}
 """The run in progress. The modular blocks take no step callback, and a guidance-distilled
 step is one transformer call, so a hook on each transformer counts the steps. The job names
@@ -1485,6 +1659,110 @@ def score(pipe, job: dict) -> dict:
     }
 
 
+REMAKE_SIGMAS = {
+    "swap": [1, 0.990476, 0.965243, 0.923077, 0.8, 0.631579, 0],
+}
+"""Viggle Remake's six-step swap grid, `inference/sample.py` at `7e5be143`, in the video stream's sigma."""
+
+
+def stream_sigmas(grid: list[float], shift: float) -> list[float]:
+    """A grid in the video stream's sigma, as the stream with this shift runs it. Viggle turns
+    each video sigma back into its unshifted time, then shifts that time by the stream's own shift."""
+    times = [sigma / (12 - 11 * sigma) for sigma in grid]
+    return [shift * time / (1 + (shift - 1) * time) for time in times]
+
+
+@contextlib.contextmanager
+def remade(pipe, job: dict):
+    """Run one job as Remake asks, and put the pipeline back after it.
+
+    `ref_transformer: "fl2va"` puts the FL2VA transformer, the one that carries the job's LoRA
+    hooks, in the picture slot, as Viggle loads Remake. It is the same module, so FL2VA stays in
+    memory once. `sigmas` names a Viggle grid that replaces both schedules. Yields the partition
+    the job's LoRAs run on."""
+    stock = pipe.transformer_ref
+    swapped = job.get("ref_transformer") == "fl2va"
+    schedulers = ((pipe.scheduler, 12.0), (pipe.audio_scheduler, 3.0)) if job.get("sigmas") else ()
+    try:
+        if swapped:
+            pipe.transformer_ref = pipe.transformer
+        for scheduler, shift in schedulers:
+            grid = stream_sigmas(REMAKE_SIGMAS[job["sigmas"]], shift)
+            stock_set = scheduler.set_timesteps
+            scheduler.set_timesteps = functools.partial(_fixed_grid, stock_set, grid)
+        pictures = job.get("pictures") or job.get("references")
+        yield "transformer" if swapped or not pictures else "transformer_ref"
+    finally:
+        pipe.transformer_ref = stock
+        for scheduler, _ in schedulers:
+            vars(scheduler).pop("set_timesteps", None)
+
+
+def _fixed_grid(set_timesteps, grid, *_args, **keywords):
+    return set_timesteps(sigmas=grid, device=keywords.get("device"))
+
+
+PINS: dict = {"rows": 0, "until": None}
+"""The keyframe pins of the `ref2va` run in progress: the rows the layout spliced in for them, and
+the noise level below which they let go. No level holds them for every step."""
+
+
+def install_pin_release() -> None:
+    """Route diffusers' `ref2va` denoiser through `release_pins`, as Viggle patches it, reading
+    the run's pins from PINS. Installing twice changes nothing."""
+    from diffusers.modular_pipelines.minimax_h3.denoise import MiniMaxH3Ref2VALoopDenoiser
+
+    stock = MiniMaxH3Ref2VALoopDenoiser.__call__
+    if getattr(stock, "releases_pins", False):
+        return
+
+    def call(self, components, block_state, i, t):
+        return release_pins(stock, PINS["rows"], PINS["until"])(self, components, block_state, i, t)
+
+    call.releases_pins = True
+    MiniMaxH3Ref2VALoopDenoiser.__call__ = call
+
+
+def release_pins(denoise, pinned_rows: int, until: float | None):
+    """Viggle's `kf_release`: a denoiser step that holds the keyframe pins while the noise is at
+    least `until`, and below it runs the step without their rows. The pins are the last
+    `pinned_rows` conditioning video rows, packed right before the target audio. Their velocity
+    comes back as zeros, which the scheduler never reads for a conditioning row."""
+    import torch
+
+    def step(self, components, state, index, t):
+        if not pinned_rows or until is None or 1 - float(t) >= until:
+            return denoise(self, components, state, index, t)
+        conditioning = state.num_condition_video_rows
+        fields = state.denoiser_input_fields
+        video, audio = fields["video_indices"], fields["audio_indices"]
+        low, high = int(video[conditioning - pinned_rows]), int(video[conditioning - 1]) + 1
+        keep = torch.ones(fields["position_ids"].shape[0], dtype=torch.bool, device=video.device)
+        keep[low:high] = False
+        plan = list(state.row_timestep_plan)
+        plan[index] = (plan[index][0], plan[index][1][keep])
+        full = state.latents, fields, state.row_timestep_plan
+        state.latents = torch.cat([state.latents[: conditioning - pinned_rows], state.latents[conditioning:]])
+        state.denoiser_input_fields = dict(
+            fields,
+            position_ids=fields["position_ids"][keep],
+            token_tags=fields["token_tags"][keep],
+            video_indices=torch.cat([video[: conditioning - pinned_rows], video[conditioning:] - pinned_rows]),
+            audio_indices=audio - pinned_rows * (audio >= high),
+        )
+        state.row_timestep_plan = plan
+        components, state = denoise(self, components, state, index, t)
+        state.latents, state.denoiser_input_fields, state.row_timestep_plan = full
+        prediction = state.noise_pred
+        zeros = prediction.new_zeros(1, pinned_rows, prediction.shape[2])
+        state.noise_pred = torch.cat(
+            [prediction[:, : conditioning - pinned_rows], zeros, prediction[:, conditioning - pinned_rows :]], 1
+        )
+        return components, state
+
+    return step
+
+
 def run(pipe, job: dict, flash: bool = False) -> dict:
     import torch
 
@@ -1507,6 +1785,14 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     drive = drive_track(pipe, job, frames) if job.get("audio_drive") else None
     if drive is not None:
         arguments["drive_audio"] = drive
+    # Keyframes beside pictures or listed references ride the `ref2va` layout, each fitted to the
+    # canvas. Remake lists its source clip and painted frames, and pins each painted frame too.
+    timed = [
+        (fitted(picture(entry["png"]), width, height), int(entry["frame"]))
+        for entry in job.get("reference_keyframes", ())
+    ]
+    if timed:
+        arguments["reference_keyframes"] = timed
     if job.get("references"):
         arguments["references"] = media_references(pipe, job["references"], frames)
         pixels = job.get("reference_pixels")
@@ -1523,13 +1809,6 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
             track = decode_track(job["audio"], rate, round(frames / 24 * rate))
             references.append(MiniMaxH3AudioReference(audio=torch.from_numpy(track), sample_rate=rate))
         arguments["references"] = references
-        # Keyframes beside the references ride the `ref2va` layout, each fitted to the canvas.
-        timed = [
-            (fitted(picture(entry["png"]), width, height), int(entry["frame"]))
-            for entry in job.get("reference_keyframes", ())
-        ]
-        if timed:
-            arguments["reference_keyframes"] = timed
     else:
         # The still that sets the canvas is the first, or the last when it is alone. The
         # pipeline crops the other one of a pair itself, by the released arithmetic.
@@ -1549,7 +1828,14 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
             ]
             anchors += ["last"] * bool(job.get("last"))
             arguments["prompt"] = aligned_prompt(job["prompt"], anchors, frames)
-    result = pipe(**arguments)
+    # Pictures and reference clips run the `ref2va` workflow, on `transformer_ref`, unless the
+    # job's LoRA asks for the FL2VA transformer there.
+    PINS["until"] = job.get("pins_until")
+    if PINS["until"] is not None:
+        install_pin_release()
+    with remade(pipe, job) as partition:
+        loras = apply_loras(pipe, job.get("loras", []), partition)
+        result = pipe(**arguments)
     video = result["videos"][0]
     rate = int(result["sampling_rate"])
     sound = result["audio"][0] if job.get("include_audio", True) else None
@@ -1570,6 +1856,7 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         "height": height,
         "frames": len(video),
         "steps": STEP["count"],
+        "loras": loras,
     }
 
 
