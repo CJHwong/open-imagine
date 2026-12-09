@@ -3,7 +3,7 @@ same child and the same form, with its own transformers and schedule."""
 
 import base64
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
 from studio.l1_entities.lora import LoraSkip, lora_unfit
@@ -212,6 +212,25 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
     }
 
 
+TRANSFORMER_RUNS = {
+    "fl2va": {"ref_transformer": "fl2va", "sigmas": "swap", "pins_until": 0.9, "steps": 7, "forwards": 6},
+}
+"""How a LoRA that declares a transformer runs, by Viggle Remake (Viggle/Viggle-Remake@7e5be143,
+inference/sample.py): the FL2VA transformer in the `ref2va` slot, the 6-step swap grid, and the
+keyframe pins let go once the noise falls below 0.9. Seven sigma points make six transformer calls."""
+
+
+def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -> dict:
+    """The child fields for the transformer the job's LoRAs declare, or none."""
+    declared = [(pick.id, transformers[pick.id]) for pick in job.loras if pick.id in transformers]
+    if not declared:
+        return {}
+    lora_id, transformer = declared[0]
+    if name != CAPABILITIES.name:
+        raise InvalidJob(f"LoRA {lora_id} runs on H3 Base only. Switch the model to H3 Base or remove the LoRA.")
+    return TRANSFORMER_RUNS[transformer]
+
+
 class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     def __init__(
         self,
@@ -221,6 +240,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         reference_edge: int = REFERENCE_EDGE,
         probe: StdioChild | None = None,
         loras: LoraFiles | None = None,
+        transformers: Mapping[str, str] | None = None,
     ):
         self._child = child
         self._probe = probe
@@ -228,6 +248,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         self._schedule = schedule
         self._reference_edge = reference_edge
         self._loras = loras or LoraFiles()
+        self._transformers = transformers or {}
 
     def capabilities(self) -> VideoCapabilities:
         return self._capabilities
@@ -245,8 +266,10 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             raise Cancelled("Video generation was cancelled.")
         if job.loras and job.audio is not None and not self._capabilities.loras_with_audio:
             raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
+        remake = transformer_run(job, self._transformers, self._capabilities.name)
         payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
         self._check_clips(payload)
+        payload.update(remake)
         if job.loras:
             # The child loads each file itself. The path goes to it on stdin and nowhere else.
             files = self._loras.paths(job.loras)

@@ -567,3 +567,47 @@ def test_a_source_run_has_no_fast_mode_as_on_the_mac():
             InvalidJob, match=r"^An H3 extend or video-to-audio run has no Fast mode\. Turn Fast mode off\.$"
         ):
             clip_payload(scoring(fast_mode=True), name, schedule)
+
+
+def test_a_lora_that_declares_the_fl2va_transformer_runs_on_it_with_viggles_grid_and_pin_release(tmp_path):
+    table = lora_table(tmp_path, "remake", "old_film")
+    child = Mock()
+    child.request.return_value = reply()
+    gateway = MinimaxH3CudaBackendGateway(child, loras=table, transformers={"remake": "fl2va"})
+
+    gateway.run(job(pictures=(picture(),), loras=(LoraUse("remake", 1.0),)))
+
+    payload = child.request.call_args.args[0]
+    assert {key: payload[key] for key in ("ref_transformer", "sigmas", "pins_until", "steps", "forwards")} == {
+        "ref_transformer": "fl2va",
+        "sigmas": "swap",
+        "pins_until": 0.9,
+        "steps": 7,
+        "forwards": 6,
+    }
+
+
+def test_a_lora_without_a_declared_transformer_runs_the_released_schedule(tmp_path):
+    table = lora_table(tmp_path, "remake", "old_film")
+    child = Mock()
+    child.request.return_value = reply()
+    gateway = MinimaxH3CudaBackendGateway(child, loras=table, transformers={"remake": "fl2va"})
+
+    gateway.run(job(loras=(LoraUse("old_film", 1.0),)))
+
+    payload = child.request.call_args.args[0]
+    assert not {"ref_transformer", "sigmas", "pins_until"} & set(payload)
+    released = clip_payload(job())
+    assert (payload["steps"], payload["forwards"]) == (released["steps"], released["forwards"])
+
+
+def test_flash_refuses_a_lora_that_needs_the_fl2va_transformer(tmp_path):
+    # Remake was measured on Base only, and Flash has no FL2VA transformer of its own.
+    table = lora_table(tmp_path, "remake")
+    child = Mock()
+    gateway = MinimaxH3CudaBackendGateway(
+        child, FLASH_CAPABILITIES, flash_schedule, loras=table, transformers={"remake": "fl2va"}
+    )
+    with pytest.raises(InvalidJob, match="LoRA remake runs on H3 Base only"):
+        gateway.run(job(pictures=(picture(),), loras=(LoraUse("remake", 1.0),)))
+    child.request.assert_not_called()
