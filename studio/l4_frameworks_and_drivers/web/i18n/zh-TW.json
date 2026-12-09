@@ -470,6 +470,7 @@
   "label.mode.edit.hint.qwen_image_2_1_turbo": "例如：改成夜晚，開著燈。",
   "label.mode.edit.hint.viggle_turbo": "例如：改成夜晚，開著燈。",
   "label.mode.edit.placeholder": "先選一個效果，再描述要改的地方。",
+  "label.mode.edit.sized.placeholder": "描述編輯後的影片：哪裡改變，哪裡保持原樣。",
   "label.mode.edit.prompt": "要改什麼",
   "label.mode.edit.run": "編輯片段",
   "label.mode.generate": "生成",
