@@ -190,7 +190,8 @@ This pack is optional. Only a clip with pictures needs it. Base H3 reads picture
 weights of every other clip, but HyperFlow distilled `ref2va` on its own, so Flash has a second
 transformer for pictures. It has one block fewer than base H3, where the first pack has three.
 
-Download it at the same revision. It is about 16 GB, and the converted pack is about 20 GB.
+Download it at the same revision. It is about 16 GB, and the converted pack is about 20 GB. The
+terms are the MiniMax H3 Community License, in the `LICENSE` that the Flash pack recipe downloads.
 
 ```sh
 hf download VideoRebirthAI/hyperflow-h3-flash \

@@ -40,6 +40,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import (
     FLASH_PICTURE_PACK,
     MAX_RESULT_BYTES,
     REFERENCE_PACK,
+    missing_pack,
     model_files,
     weights_ready,
 )
@@ -672,8 +673,11 @@ def test_the_reference_pack_is_ready_without_a_flash_record(tmp_path):
     (folder / "quant_config.json").write_text('{"bits":8,"group_size":64}')
     (folder / "model.safetensors.index.json").write_text('{"weight_map":{"test.weight":"model-00001.safetensors"}}')
     assert not weights_ready(tmp_path, REFERENCE_PACK)
+    # The edit gateway refuses a clip with these words before it starts the worker.
+    assert missing_pack(tmp_path, REFERENCE_PACK) == "The h3-ref-dit-q8 folder in the H3 model folder is incomplete."
     (folder / "model-00001.safetensors").write_bytes(b"fixture weights")
     assert weights_ready(tmp_path, REFERENCE_PACK)
+    assert missing_pack(tmp_path, REFERENCE_PACK) is None
     assert not (folder / "flash.json").exists()
 
 
@@ -942,7 +946,7 @@ def test_flash_refuses_a_picture_when_its_picture_pack_left_the_folder_after_sta
     (models / FLASH_PICTURE_PACK / "model-1.safetensors").unlink()
     gateway = MinimaxH3FlashBackendGateway(flash_pictures_ready)
 
-    with pytest.raises(InvalidJob, match="The H3 Flash picture pack is incomplete"):
+    with pytest.raises(InvalidJob, match="The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete"):
         gateway.run(job(pictures=(picture(),)))
     flash_pictures_ready.run_process.assert_not_called()
     # The first pack is whole, so a clip without pictures still runs.

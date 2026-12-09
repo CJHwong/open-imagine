@@ -61,3 +61,12 @@ def weights_ready(root: Path, pack: str = BASE_PACK) -> bool:
         )
     except (OSError, ValueError):
         return False
+
+
+def missing_pack(root: Path, pack: str) -> str | None:
+    """The refusal for a job that needs `pack` while its folder is incomplete, or None when it is ready.
+
+    The picture and reference packs are separate downloads, so the refusal names the folder."""
+    if weights_ready(root, pack):
+        return None
+    return f"The {pack} folder in the H3 model folder is incomplete."
