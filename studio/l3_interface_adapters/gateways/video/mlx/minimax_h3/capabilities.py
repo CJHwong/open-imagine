@@ -102,6 +102,9 @@ FAST_FORWARDS = 4
 REMAKE_FORWARDS = 6
 # The transformers a LoRA table may name. FL2VA is the first pack, in the ref2va layout.
 TRANSFORMERS = ("fl2va",)
+# A transformer LoRA remakes a source clip from 1 to 4 painted frames, so its table scopes it to
+# edit with keyframes in this range. The worker holds the same range as REMAKE_PAINTED.
+REMAKE_KEYFRAMES = (1, 4)
 FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
 
 

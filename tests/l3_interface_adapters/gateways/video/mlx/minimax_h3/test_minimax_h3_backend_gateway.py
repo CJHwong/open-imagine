@@ -1217,6 +1217,11 @@ def test_an_edit_sends_its_source_first_then_its_pictures_read_at_the_output_s_s
     assert sent["references"][0]["with_sound"] is True
 
 
+def sourced(**facts):
+    """An edit whose source clip has these facts."""
+    return replace(edit_job(), source=VideoSource("private-source.mp4", clip_bytes(**facts)))
+
+
 def test_an_edit_says_whether_its_source_has_sound(media_tools):
     assert h3_gateway._edit_references(edit_job(channels=0))["references"][0]["with_sound"] is False
 
@@ -1262,6 +1267,18 @@ def test_a_flash_edit_needs_the_flash_reference_pack(flash_ready):
 
     write_flash_pack(models, FLASH_PICTURE_PACK, [9])
     gateway._check_reference_pack(models)
+
+
+@pytest.mark.parametrize(("width", "height"), [(1000, 200), (200, 1000)])
+def test_an_edit_refuses_a_source_past_4_to_1_before_the_worker(media_tools, width, height):
+    with pytest.raises(
+        InvalidJob, match=r"^The source clip is wider than 4:1 or taller than 1:4\. Crop it, or choose another\.$"
+    ):
+        h3_gateway._edit_references(sourced(width=width, height=height))
+
+
+def test_an_edit_takes_a_source_at_exactly_4_to_1(media_tools):
+    assert h3_gateway._edit_references(sourced(width=1024, height=256))["references"]
 
 
 def test_an_edit_has_no_fast_mode(media_tools):
@@ -1347,12 +1364,44 @@ def test_a_source_run_follows_its_named_mode_and_not_its_frame_count(ready):
 def test_the_host_passes_the_transformer_each_lora_table_declares(tmp_path):
     adapter = tmp_path / "private-remake.safetensors"
     adapter.write_bytes(b"fixture adapter")
-    table = {"id": "remake", "label": "Remake", "path": str(adapter), "modes": ["edit"], "transformer": "fl2va"}
+    table = {
+        "id": "remake",
+        "label": "Remake",
+        "path": str(adapter),
+        "modes": ["edit"],
+        "keyframes": [1, 4],
+        "transformer": "fl2va",
+    }
     config = Config("", (), "", (), {"minimax_h3": {"loras": [table]}})
 
     for factory in (minimax_h3_backend, minimax_h3_flash_backend):
         gateway = factory(config, execute_process=Mock())
         assert gateway._transformers == {"remake": "fl2va"}
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {"keyframes": [1, 4]},
+        {"modes": ["edit", "generate"], "keyframes": [1, 4]},
+        {"modes": ["edit"]},
+        {"modes": ["edit"], "keyframes": [0, 4]},
+        {"modes": ["edit"], "keyframes": [1, 5]},
+    ],
+)
+def test_a_transformer_table_outside_edit_with_1_to_4_painted_frames_stops_the_start(tmp_path, scope):
+    adapter = tmp_path / "private-remake.safetensors"
+    adapter.write_bytes(b"fixture adapter")
+    table = {"id": "remake", "label": "Remake", "path": str(adapter), "transformer": "fl2va", **scope}
+    config = Config("", (), "", (), {"minimax_h3": {"loras": [table]}})
+    refusal = (
+        r"^\[\[minimax_h3\.loras\]\] remake: a LoRA with transformer fl2va runs on edit with 1 to 4 "
+        r'painted frames, so set modes = \["edit"\] and keyframes within \[1, 4\]$'
+    )
+
+    for factory in (minimax_h3_backend, minimax_h3_flash_backend):
+        with pytest.raises(ModelConfigurationError, match=refusal):
+            factory(config, execute_process=Mock())
 
 
 def test_a_lora_table_that_names_an_unknown_transformer_stops_the_start(tmp_path):

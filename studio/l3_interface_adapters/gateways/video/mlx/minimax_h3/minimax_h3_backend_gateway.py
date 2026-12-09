@@ -123,6 +123,9 @@ def _edit_references(job):
     if job.fast_mode:
         raise InvalidJob("An H3 edit has no Fast mode. Turn Fast mode off.")
     facts, frames = _probe_source(job.source, EDIT.kind(SOURCE))
+    # The worker reads the clip on its own ratio and refuses past 4:1 only after the child starts.
+    if not 0.25 <= facts["width"] / facts["height"] <= 4:
+        raise InvalidJob("The source clip is wider than 4:1 or taller than 1:4. Crop it, or choose another.")
     if frames < job.num_frames:
         rate = CAPABILITIES.frame_rate
         raise InvalidJob(

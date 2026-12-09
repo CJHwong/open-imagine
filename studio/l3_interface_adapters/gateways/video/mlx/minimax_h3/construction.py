@@ -15,6 +15,8 @@ from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
     CAPABILITIES,
+    EDIT,
+    REMAKE_KEYFRAMES,
     TRANSFORMERS,
     flash_capabilities,
 )
@@ -39,15 +41,29 @@ LORA_POLICY = LoraTablePolicy(mode_scoped=True, supported_options=VIDEO_OPTION_F
 
 
 def lora_tables(settings):
-    """The section's LoRA tables, refused at start when one names a transformer H3 does not have."""
+    """The section's LoRA tables, refused at start when one names a transformer H3 does not have,
+    or scopes a transformer LoRA to anything but an edit the worker can run: the worker refuses
+    the run only after the child starts, with words the person never sees."""
     loras = parse_lora_tables(settings, "minimax_h3", policy=LORA_POLICY)
-    for lora_id, transformer in loras.transformers().items():
-        if transformer not in TRANSFORMERS:
-            raise ModelConfigurationError(
-                f"[[minimax_h3.loras]] {lora_id}: transformer must be one of {', '.join(TRANSFORMERS)}, "
-                f"not {transformer!r}"
-            )
+    for item in loras.files:
+        if item.transformer:
+            _check_transformer(item)
     return loras
+
+
+def _check_transformer(item):
+    transformer, keyframes = item.transformer, item.lora.keyframes
+    where = f"[[minimax_h3.loras]] {item.lora.id}"
+    if transformer not in TRANSFORMERS:
+        raise ModelConfigurationError(
+            f"{where}: transformer must be one of {', '.join(TRANSFORMERS)}, not {transformer!r}"
+        )
+    fewest, most = REMAKE_KEYFRAMES
+    if item.modes != (EDIT.id,) or keyframes[0] < fewest or keyframes[1] > most:
+        raise ModelConfigurationError(
+            f"{where}: a LoRA with transformer {transformer} runs on edit with {fewest} to {most} painted frames, "
+            f'so set modes = ["edit"] and keyframes within [{fewest}, {most}]'
+        )
 
 
 def minimax_h3_backend(config, *, execute_process, **_):
