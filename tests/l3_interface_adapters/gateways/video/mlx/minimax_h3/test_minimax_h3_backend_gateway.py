@@ -1258,3 +1258,8 @@ def test_a_flash_edit_needs_the_flash_reference_pack(flash_ready):
 
     write_flash_pack(models, FLASH_PICTURE_PACK, [9])
     gateway._check_reference_pack(models)
+
+
+def test_an_edit_has_no_fast_mode(media_tools):
+    with pytest.raises(InvalidJob, match=r"^An H3 edit has no Fast mode\. Turn Fast mode off\.$"):
+        h3_gateway._edit_references(replace(edit_job(), fast_mode=True))

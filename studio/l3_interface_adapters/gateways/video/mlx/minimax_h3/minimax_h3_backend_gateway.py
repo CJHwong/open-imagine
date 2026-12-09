@@ -128,6 +128,8 @@ def _edit_references(job):
     """What an edit sends the worker: the source as the first reference clip, then the pictures,
     in the order the prompt numbers them. The worker reads the clip at the output's short edge and
     cuts it to the output's length, so a source shorter than the output is refused here."""
+    if job.fast_mode:
+        raise InvalidJob("An H3 edit has no Fast mode. Turn Fast mode off.")
     facts, frames = _probe_source(job.source, EDIT.kind(SOURCE))
     if frames < job.num_frames:
         rate = CAPABILITIES.frame_rate
