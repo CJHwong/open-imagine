@@ -39,7 +39,9 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import (
     FLASH_PACK,
     FLASH_PICTURE_PACK,
     MAX_RESULT_BYTES,
+    REFERENCE_PACK,
     model_files,
+    weights_ready,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.storage_assets import flash_storage_assets
 from studio.l4_frameworks_and_drivers.config import Config
@@ -659,6 +661,20 @@ def write_flash_pack(models, pack, dropped):
     (models / pack / "model.safetensors.index.json").write_text('{"weight_map":{"test.weight":"model-1.safetensors"}}')
     (models / pack / "model-1.safetensors").write_bytes(b"fixture weights")
     (models / pack / "flash.json").write_text(json.dumps({"hyperflow_gate": 0.25, "dropped_blocks": dropped}))
+
+
+def test_the_reference_pack_is_ready_without_a_flash_record(tmp_path):
+    # The Ref2VA pack is an 8-bit pack like the base one: no flash.json, and every shard present.
+    for path in model_files(tmp_path, REFERENCE_PACK):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture weights")
+    folder = tmp_path / REFERENCE_PACK
+    (folder / "quant_config.json").write_text('{"bits":8,"group_size":64}')
+    (folder / "model.safetensors.index.json").write_text('{"weight_map":{"test.weight":"model-00001.safetensors"}}')
+    assert not weights_ready(tmp_path, REFERENCE_PACK)
+    (folder / "model-00001.safetensors").write_bytes(b"fixture weights")
+    assert weights_ready(tmp_path, REFERENCE_PACK)
+    assert not (folder / "flash.json").exists()
 
 
 @pytest.fixture

@@ -14,6 +14,10 @@ FLASH_PACK = "h3-flash-dit-q8"
 # picture needs these weights: the pack above reads a picture, but it does not hold the subject.
 FLASH_PICTURE_PACK = "h3-flash-ref-dit-q8"
 FLASH_PACKS = (FLASH_PACK, FLASH_PICTURE_PACK)
+# The Ref2VA transformer for a clip or a sound as a reference, and for an edit's source clip:
+# MiniMax's own `Ref2VA/transformer`, pruned and quantized to 8 bits by blackestk. A second
+# download, so a folder without it keeps every other kind of clip.
+REFERENCE_PACK = "h3-ref-dit-q8"
 
 
 def model_files(root: Path, pack: str = BASE_PACK) -> tuple[Path, ...]:

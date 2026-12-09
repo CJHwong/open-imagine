@@ -95,6 +95,29 @@ config. The utility also fetches the Q8 text encoder, the compact VAEs and token
 upstream text configuration. It never loads a model. The engine's own download script follows
 branch tips, so use this utility for reproducibility.
 
+### The reference pack
+
+A clip or a sound as a reference, an edit and a Remake run on a second transformer: MiniMax's own
+`Ref2VA/transformer`, which reads pictures, clips and sounds in order. Remake runs on `h3-dit-q8`.
+Fetch the pack with `--reference`:
+
+```sh
+uv run python -m studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.download --reference
+```
+
+It downloads
+[`blackestk/MiniMax-H3-Ref2VA-MLX-pruned-Q8`](https://huggingface.co/blackestk/MiniMax-H3-Ref2VA-MLX-pruned-Q8/tree/01ae4a8369511dfe0c26f631ee9d6b67b83e2945)
+at revision `01ae4a8369511dfe0c26f631ee9d6b67b83e2945` into `h3-ref-dit-q8`: five shards, 21 GB,
+with its index, configs, `LICENSE`, `NOTICE` and model card. blackestk pruned the AdaLN
+projections onto a 64-wide timestep curve and quantized the core to eight bits; the files are
+modified, as the `NOTICE` says. The terms are the MiniMax H3 Community License, as for the other
+weights; its territory excludes the EU, the UK, the Republic of Korea and the USA.
+
+A reference clip reads at 288 on its short edge; an edit reads its source at the output's short
+edge, and Remake on the output's canvas. The vision tower reads a reference with the released
+processor's statistics, 0.5 and 0.5, where a keyframe outside references keeps the engine's CLIP
+statistics.
+
 ## Run in Studio
 
 ```sh
