@@ -7,6 +7,7 @@ from pathlib import Path
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import (
@@ -25,6 +26,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate
     estimate_peak_gib as base_estimate_peak_gib,
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+    TRANSFORMER_RUNS,
     MinimaxH3CudaBackendGateway,
     flash_schedule,
 )
@@ -65,8 +67,22 @@ LORA_POLICY = LoraTablePolicy(mode_scoped=True, supported_options=VIDEO_OPTION_F
 """The [[minimax_h3.loras]] tables, read as the Mac reads them, `modes` and `credit` included."""
 
 
-def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):
+def lora_tables(config: ModelConfigurationGateway) -> LoraFiles:
+    """The [[minimax_h3.loras]] tables, each transformer one H3 on CUDA knows. Base and Flash read
+    the same list, so a transformer that only Base runs still starts Flash; Flash refuses the
+    LoRA when a job picks it."""
     loras = parse_lora_tables(config.backend("minimax_h3"), "minimax_h3", policy=LORA_POLICY)
+    for lora_id, transformer in loras.transformers().items():
+        if transformer not in TRANSFORMER_RUNS:
+            known = ", ".join(sorted(TRANSFORMER_RUNS))
+            raise ModelConfigurationError(
+                f"[[minimax_h3.loras]] {lora_id} names transformer {transformer}. H3 on CUDA knows {known}."
+            )
+    return loras
+
+
+def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):
+    loras = lora_tables(config)
     return MinimaxH3CudaBackendGateway(
         StdioChild(child_command(config)),
         loras.offer_video(CAPABILITIES),
@@ -82,7 +98,7 @@ def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
     [minimax_h3] section names, and its LoRA tables. Only its two transformers and its schedule
     differ."""
     command = [*child_command(config), "--flash"]
-    loras = parse_lora_tables(config.backend("minimax_h3"), "minimax_h3", policy=LORA_POLICY)
+    loras = lora_tables(config)
     return MinimaxH3CudaBackendGateway(
         StdioChild(command),
         loras.offer_video(FLASH_CAPABILITIES),

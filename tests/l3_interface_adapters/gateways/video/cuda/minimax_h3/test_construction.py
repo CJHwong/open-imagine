@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
@@ -179,3 +181,19 @@ def test_the_gateway_gets_each_tables_declared_transformer(monkeypatch, tmp_path
     ]
     gateway = getattr(construction, factory)(Config({"loras": tables}))
     assert gateway._transformers == {"remake": "fl2va"}
+
+
+@pytest.mark.parametrize("factory", ["minimax_h3_cuda_backend", "minimax_h3_flash_cuda_backend"])
+def test_a_table_naming_a_transformer_h3_does_not_have_stops_the_studio_at_start(monkeypatch, tmp_path, factory):
+    # Base and Flash read one list, so both refuse it, and both start with a known one.
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    (tmp_path / "remake.safetensors").write_bytes(b"weights")
+    table = {"id": "remake", "label": "Remake", "path": str(tmp_path / "remake.safetensors")}
+    with pytest.raises(
+        ModelConfigurationError,
+        match=re.escape("[[minimax_h3.loras]] remake names transformer ref2va. H3 on CUDA knows fl2va."),
+    ):
+        getattr(construction, factory)(Config({"loras": [{**table, "transformer": "ref2va"}]}))
+    assert getattr(construction, factory)(Config({"loras": [{**table, "transformer": "fl2va"}]}))._transformers == {
+        "remake": "fl2va"
+    }
