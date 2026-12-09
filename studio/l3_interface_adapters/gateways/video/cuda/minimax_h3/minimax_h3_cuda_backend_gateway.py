@@ -190,6 +190,9 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
         raise InvalidJob(f"{name} on CUDA does not extend a clip yet.")
     if job.references or job.pictures or job.audio is not None or job.clips or job.sounds:
         raise InvalidJob(f"A video-to-audio run on {name} takes its source clip and a prompt, nothing else.")
+    # As on the Mac: a source run's cost and quality are measured on the full schedule only.
+    if job.fast_mode:
+        raise InvalidJob("An H3 extend or video-to-audio run has no Fast mode. Turn Fast mode off.")
     steps, forwards = schedule(job.fast_mode)
     capabilities = CAPABILITIES
     return {

@@ -18,9 +18,10 @@ from studio.l1_entities.video_job import (
     VideoReference,
     VideoSource,
 )
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES, FLASH_CAPABILITIES
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
+    base_schedule,
     clip_payload,
     flash_schedule,
 )
@@ -447,7 +448,7 @@ def test_video_to_audio_sends_the_source_and_the_sizes_the_child_may_read_it_on(
         "steps": 9,
         "forwards": 8,
     }
-    assert clip_payload(scoring(fast_mode=True, seed=None))["forwards"] == 4
+    assert clip_payload(scoring(seed=None))["seed"] == 0
     assert clip_payload(scoring(), FLASH_CAPABILITIES.name, flash_schedule)["forwards"] == 6
 
 
@@ -483,3 +484,11 @@ def test_a_video_to_audio_clip_reports_the_sources_own_size_length_and_rate():
     result = MinimaxH3CudaBackendGateway(child).run(scoring())
 
     assert (result.width, result.height, result.num_frames, result.frame_rate) == (1920, 1080, 120, 30)
+
+
+def test_a_source_run_has_no_fast_mode_as_on_the_mac():
+    for name, schedule in ((CAPABILITIES.name, base_schedule), (FLASH_CAPABILITIES.name, flash_schedule)):
+        with pytest.raises(
+            InvalidJob, match=r"^An H3 extend or video-to-audio run has no Fast mode\. Turn Fast mode off\.$"
+        ):
+            clip_payload(scoring(fast_mode=True), name, schedule)
