@@ -1644,6 +1644,21 @@ def test_a_run_with_listed_references_sets_the_reference_edge_and_skips_the_pict
     assert pipe.components["canvas_max_pixels"] == int(288 * 288 * 1344 / 768)
 
 
+def test_an_edit_puts_its_source_on_the_canvas_of_the_clip_it_makes(world, monkeypatch):
+    pipe = child.load("m", "/local")
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: ["listed", len(listed)])
+    job = {"prompt": "p", "width": 1024, "height": 576, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+    source = {"kind": "video", "data": "c291cmNl", "sound": True}
+
+    child.run(
+        pipe,
+        {**job, "references": [source], "reference_edge": 576, "reference_pixels": 1024 * 576, "picture_edge": 512},
+    )
+
+    assert pipe.components["canvas_short_edge"] == 576
+    assert pipe.components["canvas_max_pixels"] == 1024 * 576
+
+
 def test_a_square_grid_spans_zero_to_thirty_two_and_a_wide_one_is_centred_on_its_own_area():
     square, width = child.spatial_grid(4, 4, 2, 2)
     assert list(width) == [0, 16] and square.tolist() == [[0, 0], [0, 16], [16, 0], [16, 16]]

@@ -1416,12 +1416,14 @@ REFERENCE_AREA = 1344 / 768
 that shape of cap."""
 
 
-def set_reference_edge(pipe, edge: int) -> None:
-    """The short edge a reference clip is put on. diffusers puts a clip on its own canvas by the
-    rule the clip being made follows when it names no size, 768 by default, whatever size the
-    clip being made has. The child always names the size, so this rule reaches reference clips
-    and nothing else."""
-    pipe.update_components(canvas_short_edge=edge, canvas_max_pixels=int(edge * edge * REFERENCE_AREA))
+def set_reference_edge(pipe, edge: int, pixels: int | None = None) -> None:
+    """The short edge a reference clip is put on, and the most pixels it keeps. diffusers puts a
+    clip on its own canvas by the rule the clip being made follows when it names no size, 768 by
+    default, whatever size the clip being made has. The child always names the size, so this rule
+    reaches reference clips and nothing else. An edit sends the size of the clip it makes, so its
+    source keeps the detail the output can show."""
+    area = pixels if pixels is not None else int(edge * edge * REFERENCE_AREA)
+    pipe.update_components(canvas_short_edge=edge, canvas_max_pixels=area)
 
 
 STEP = {"count": 0, "total": 0}
@@ -1507,7 +1509,8 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         arguments["drive_audio"] = drive
     if job.get("references"):
         arguments["references"] = media_references(pipe, job["references"], frames)
-        set_reference_edge(pipe, int(job["reference_edge"]))
+        pixels = job.get("reference_pixels")
+        set_reference_edge(pipe, int(job["reference_edge"]), int(pixels) if pixels is not None else None)
         set_picture_edge(pipe, int(job["picture_edge"]))
     elif job.get("pictures"):
         from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3AudioReference, MiniMaxH3ImageReference
