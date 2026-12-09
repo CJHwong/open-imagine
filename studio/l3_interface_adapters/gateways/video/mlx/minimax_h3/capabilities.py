@@ -70,6 +70,21 @@ VIDEO_TO_AUDIO = VideoMode(
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
 )
 SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
+# An edit reads its source as <Video 1>, a reference on the Ref2VA transformer, and makes a clip of
+# the chosen size and length. The source is cut to that length. No edit has been measured yet, so
+# the source limit is the longest clip the engine reads in one window.
+EDIT_SOURCE_SECONDS = 175 / 24
+EDIT = VideoMode(
+    "edit",
+    "Edit",
+    placeholder="Describe what changes in the clip, and what stays.",
+    run_label="Edit video",
+    source_label=True,
+    references=(
+        ReferenceKind(SOURCE, 1, 1, max_seconds=EDIT_SOURCE_SECONDS),
+        ReferenceKind(PICTURE, 0, MAX_PICTURES),
+    ),
+)
 
 # The base schedule has nine sigma points, so eight transformer evaluations. Fast mode runs
 # four on the same weights. On 2026-11-09, on an M5 Pro with 64 GiB, seven 1024 x 576 clips of

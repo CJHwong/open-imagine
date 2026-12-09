@@ -1184,3 +1184,54 @@ def test_a_source_length_is_its_frames_at_the_model_rate_not_its_container(ready
     # 27 frames at 30 fps last 0.9 s, under the shortest length, and resample to 22 frames at
     # 24 fps, which is the shortest length. The engine takes the 22.
     MinimaxH3BackendGateway(ready).run(source_job(0, frames=27, fps=30))
+
+
+def edit_job(num_frames=73, width=1024, height=576, **facts):
+    source = VideoSource("private-source.mp4", clip_bytes(**facts))
+    return replace(job(), width=width, height=height, num_frames=num_frames, source=source)
+
+
+def test_an_edit_sends_its_source_first_then_its_pictures_read_at_the_output_s_short_edge(media_tools):
+    pictures = (VideoPicture("private-a.png", b"png a"), VideoPicture("private-b.png", b"png b"))
+    edit = replace(edit_job(width=576, height=1024, frames=90), pictures=pictures)
+
+    sent = h3_gateway._edit_references(edit)
+
+    assert sent["reference_edge"] == 576
+    assert [(entry["kind"], base64.b64decode(entry["data"])) for entry in sent["references"]] == [
+        ("clip", edit.source.data),
+        ("picture", b"png a"),
+        ("picture", b"png b"),
+    ]
+    assert sent["references"][0]["with_sound"] is True
+
+
+def test_an_edit_says_whether_its_source_has_sound(media_tools):
+    assert h3_gateway._edit_references(edit_job(channels=0))["references"][0]["with_sound"] is False
+
+
+@pytest.mark.parametrize(("frames", "fps"), [(72, 24), (90, 30)])
+def test_an_edit_refuses_a_source_shorter_than_the_clip_it_makes(media_tools, frames, fps):
+    with pytest.raises(InvalidJob) as refusal:
+        h3_gateway._edit_references(edit_job(frames=frames, fps=fps))
+
+    # 90 frames at 30 fps are 72 frames at H3's 24, one short of a 73-frame clip.
+    assert str(refusal.value) == (
+        "The source clip runs 3 s, shorter than the 3.04 s clip to make. Choose a shorter clip, or a longer source."
+    )
+
+
+def test_an_edit_takes_a_source_as_long_as_the_clip_it_makes_and_refuses_one_past_its_limit(media_tools):
+    assert h3_gateway._edit_references(edit_job(frames=73))["references"]
+    with pytest.raises(InvalidJob, match=r"at most 7\.29 s"):
+        h3_gateway._edit_references(edit_job(frames=176))
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    ["The man becomes a bear.", "The target video is an edited version of <Video 1>. The man becomes a bear."],
+)
+def test_an_edit_prompt_opens_with_the_guide_s_summary_once(prompt):
+    assert h3_gateway._edit_prompt(prompt) == (
+        "The target video is an edited version of <Video 1>. The man becomes a bear."
+    )

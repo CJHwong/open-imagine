@@ -21,6 +21,7 @@ from studio.l3_interface_adapters.gateways.preparation import build_script_envir
 from .capabilities import (
     BASE,
     CAPABILITIES,
+    EDIT,
     EXTEND,
     FAST_FORWARDS,
     PICTURE_SIZE,
@@ -64,9 +65,9 @@ def _window(frames):
     return min(CAPABILITIES.max_frames, CAPABILITIES.min_frames + steps * CAPABILITIES.frame_step)
 
 
-def _source_canvas(source, kind):
-    """The canvas the engine reads a source clip on: its own size on the 32-pixel grid. The
-    messages name no file, because the clip of a private run is part of its settings."""
+def _probe_source(source, kind):
+    """The source's facts, and its length in frames at H3's rate, checked against the mode's
+    limit. The messages name no file, because the clip of a private run is part of its settings."""
     try:
         facts = probe_media(source.data)
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
@@ -76,7 +77,14 @@ def _source_canvas(source, kind):
     # The length the engine takes: the source's frames resampled to H3's rate, not the
     # container's duration, which can count sound that runs past the picture.
     rate = CAPABILITIES.frame_rate
-    kind.check_length(round(facts["frames"] * rate / facts["fps"]), rate)
+    frames = round(facts["frames"] * rate / facts["fps"])
+    kind.check_length(frames, rate)
+    return facts, frames
+
+
+def _source_canvas(source, kind):
+    """The canvas the engine reads a source clip on: its own size on the 32-pixel grid."""
+    facts, _ = _probe_source(source, kind)
     width, height = _scaled_canvas(facts["width"], facts["height"])
     if not _fits(width, height):
         raise InvalidJob(
@@ -96,6 +104,32 @@ def _scaled_canvas(width, height):
         return grid[0], grid[1]
     scale = min(CAPABILITIES.max_dimension / max(width, height), (MOST_PIXELS / (width * height)) ** 0.5)
     return tuple(max(step, int(side * scale) // step * step) for side in (width, height))
+
+
+# MiniMax's prompt guide opens the summary of a video edit with this sentence, and only an edit's:
+# a run that makes a new clip from references is not labelled an edit.
+EDIT_SUMMARY = "The target video is an edited version of <Video 1>."
+
+
+def _edit_prompt(prompt):
+    """The prompt of an edit, opened with the guide's sentence once."""
+    return prompt if prompt.lstrip().startswith(EDIT_SUMMARY) else f"{EDIT_SUMMARY} {prompt}"
+
+
+def _edit_references(job):
+    """What an edit sends the worker: the source as the first reference clip, then the pictures,
+    in the order the prompt numbers them. The worker reads the clip at the output's short edge and
+    cuts it to the output's length, so a source shorter than the output is refused here."""
+    facts, frames = _probe_source(job.source, EDIT.kind(SOURCE))
+    if frames < job.num_frames:
+        rate = CAPABILITIES.frame_rate
+        raise InvalidJob(
+            f"The source clip runs {format_seconds(frames / rate)} s, shorter than the "
+            f"{format_seconds(job.num_frames / rate)} s clip to make. Choose a shorter clip, or a longer source."
+        )
+    clip = {"kind": "clip", "data": base64.b64encode(job.source.data).decode(), "with_sound": facts["has_audio"]}
+    pictures = [{"kind": "picture", "data": base64.b64encode(picture.png).decode()} for picture in job.pictures]
+    return {"references": [clip, *pictures], "reference_edge": min(job.width, job.height)}
 
 
 def _drive_refusal(reason, start):
