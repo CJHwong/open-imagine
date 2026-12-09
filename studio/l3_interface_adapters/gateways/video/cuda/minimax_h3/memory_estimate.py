@@ -18,6 +18,7 @@ of the run (`h3_layout.H3Cost`): measured at a measured run's rows, Bounded betw
 them, None past them. Until a run sets a line, it is None and the run is unmeasured.
 """
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
@@ -364,3 +365,59 @@ def _on_line(line: PeakLine | None, cost: H3Cost) -> float | None:
     if figure is None:
         return None
     return figure if cost.exact else Bounded(figure)
+
+
+# A Remake swaps both NVFP4 transformers for FL2VA in bf16, and frees the encoder once it has
+# encoded. Measured on the same DGX Spark through the studio on 2026-12-09: a cold 832 by 480,
+# 226-frame Remake with two painted frames held 92.1 GiB while it encoded, 109.9 GiB through its
+# six forwards and its decode, and idled 87.2 GiB below the baseline afterwards. The peak is the
+# forwards' 109.9, about 1.5 GiB above what was read as the other figures are. Past that clip
+# the transient above the idle grows straight in rows, as the base line does, and the figure is
+# a bound.
+MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB = 87.2
+MINIMAX_H3_CUDA_REMAKE_PEAK_GIB = 111.4
+MINIMAX_H3_CUDA_REMAKE_ROWS = h3_rows(832, 480, 226, 0)
+
+
+def picked_lora_ids(raw: object) -> set[str] | None:
+    """The ids of the request's LoRA picks, or None for a value this cannot read."""
+    if raw in (None, "", [], ()):
+        return set()
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(raw, list) or not all(isinstance(pick, Mapping) for pick in raw):
+        return None
+    return {str(pick.get("id")) for pick in raw}
+
+
+def remake_peak_gib(payload: Mapping[str, object]) -> float | None:
+    width = _positive_integer(payload.get("width", 832))
+    height = _positive_integer(payload.get("height", 480))
+    frames = _positive_integer(payload.get("num_frames", 124))
+    if width is None or height is None or frames is None or frames < 5:
+        return None
+    if max(width, height) > MINIMAX_H3_CUDA_MAX_DIMENSION:
+        return None
+    rows = h3_rows(width, height, frames, 0)
+    if rows <= MINIMAX_H3_CUDA_REMAKE_ROWS:
+        return MINIMAX_H3_CUDA_REMAKE_PEAK_GIB
+    transient = MINIMAX_H3_CUDA_REMAKE_PEAK_GIB - MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB
+    return Bounded(round(MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB + transient * rows / MINIMAX_H3_CUDA_REMAKE_ROWS, 1))
+
+
+def estimator_with_remake(remake_ids: frozenset[str], reference_edge: int = REFERENCE_EDGE):
+    """The base figure on `reference_edge`, and the Remake figure for an edit that picks a LoRA on
+    bf16 FL2VA."""
+
+    def estimate(payload: Mapping[str, object]) -> float | None:
+        if not remake_ids or payload.get("mode") != "edit":
+            return estimate_peak_gib(payload, reference_edge)
+        picked = picked_lora_ids(payload.get("loras"))
+        if picked is None:
+            return None
+        return remake_peak_gib(payload) if picked & remake_ids else estimate_peak_gib(payload, reference_edge)
+
+    return estimate

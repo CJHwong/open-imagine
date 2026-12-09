@@ -574,3 +574,62 @@ def test_each_block_b_and_l1_row_reads_at_least_its_measured_point(name):
 
     assert base_figure is not None and base_figure >= base
     assert flash_figure is not None and flash_figure >= flash
+
+
+REMAKE = {"mode": "edit", "width": 832, "height": 480, "num_frames": 226, "loras": [{"id": "remake"}]}
+
+
+def test_a_remake_of_the_measured_clip_or_smaller_takes_the_measured_peak():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
+
+    assert remake_peak_gib(REMAKE) == 111.4
+    assert remake_peak_gib({**REMAKE, "num_frames": 124}) == 111.4
+    assert not isinstance(remake_peak_gib(REMAKE), Bounded)
+
+
+def test_a_larger_remake_grows_its_transient_with_its_rows_as_a_bound():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
+
+    # 1280 x 704 x 226 has 67 x 40 x 22 rows against 67 x 26 x 15: the 24.2 GiB transient
+    # above the 87.2 idle grows by that ratio.
+    figure = remake_peak_gib({**REMAKE, "width": 1280, "height": 704})
+    assert isinstance(figure, Bounded) and figure == round(87.2 + 24.2 * (40 * 22) / (26 * 15), 1)
+
+
+def test_a_remake_the_estimate_cannot_read_has_no_figure():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
+
+    assert remake_peak_gib({**REMAKE, "width": "wide"}) is None
+    assert remake_peak_gib({**REMAKE, "num_frames": 4}) is None
+    assert remake_peak_gib({**REMAKE, "width": 1408}) is None
+
+
+def test_an_edit_that_picks_a_remake_table_takes_the_remake_figure():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import estimator_with_remake
+
+    estimate = estimator_with_remake(frozenset({"remake"}))
+    assert estimate(REMAKE) == 111.4
+    assert estimate({**REMAKE, "loras": '[{"id": "remake", "strength": 1.0}]'}) == 111.4
+    # Another pick, no pick and an unreadable pick keep the base figure, which has none for an edit.
+    assert estimate({**REMAKE, "loras": [{"id": "old_film"}]}) is None
+    assert estimate({**REMAKE, "loras": []}) is None
+    assert estimate({**REMAKE, "loras": "not json"}) is None
+    assert estimate({**REMAKE, "loras": [{"id": "remake"}, "remake"]}) is None
+    # A generate never runs on FL2VA.
+    generate = {**REMAKE, "mode": "generate", "num_frames": 124, "width": 512, "height": 288}
+    assert estimate(generate) == 71.8
+    assert estimator_with_remake(frozenset())(REMAKE) is None
+
+
+def test_the_remake_wrapper_reads_every_other_run_on_the_configured_edge(monkeypatch):
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import memory_estimate
+
+    seen = []
+    monkeypatch.setattr(memory_estimate, "estimate_with", lambda fit, payload, edge: seen.append(edge))
+    estimate = memory_estimate.estimator_with_remake(frozenset({"remake"}), 448)
+
+    estimate({"mode": "generate"})
+    estimate({**REMAKE, "loras": [{"id": "old_film"}]})
+    assert estimate(REMAKE) == 111.4
+
+    assert seen == [448, 448]

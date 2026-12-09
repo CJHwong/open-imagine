@@ -262,3 +262,41 @@ def test_each_entry_estimates_a_clip_on_the_configured_reference_edge(provider, 
     provider.estimator(Config({}))({"mode": "generate"})
 
     assert seen == [448, 288]
+
+
+def remake_config(tmp_path, transformer="fl2va"):
+    (tmp_path / "remake.safetensors").write_bytes(b"weights")
+    table = {"id": "remake", "label": "Remake", "path": str(tmp_path / "remake.safetensors")}
+    return Config({"loras": [{**table, "transformer": transformer}]})
+
+
+def test_a_remake_table_budgets_the_bf16_idle_and_keeps_the_nvfp4_credit(tmp_path):
+    assert PROVIDER.resident_gib_for_config is not None and PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(remake_config(tmp_path)) == 87.2
+    assert PROVIDER.resident_credit_gib_for_config(remake_config(tmp_path)) == 62.3
+    assert PROVIDER.resident_gib_for_config(Config({})) == 62.3
+
+
+def test_the_base_estimator_prices_an_edit_on_a_remake_table_at_the_remake_peak(tmp_path):
+    payload = {"mode": "edit", "width": 832, "height": 480, "num_frames": 226, "loras": [{"id": "remake"}]}
+    factory = PROVIDER.estimator
+    assert factory is not None
+    assert factory(remake_config(tmp_path))(payload) == 111.4
+    assert factory(Config({}))(payload) is None
+
+
+def test_a_remake_table_keeps_the_configured_reference_edge_for_other_runs(tmp_path, monkeypatch):
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import memory_estimate
+
+    seen = []
+    monkeypatch.setattr(memory_estimate, "estimate_with", lambda fit, payload, edge: seen.append(edge))
+    config = Config({**remake_config(tmp_path)._section, "reference_edge": 448})
+    factory = PROVIDER.estimator
+    assert factory is not None
+    estimate = factory(config)
+
+    estimate({"mode": "generate"})
+    payload = {"mode": "edit", "width": 832, "height": 480, "num_frames": 226, "loras": [{"id": "remake"}]}
+    assert estimate(payload) == 111.4
+
+    assert seen == [448]
