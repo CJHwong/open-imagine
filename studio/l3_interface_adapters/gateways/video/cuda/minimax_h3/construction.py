@@ -71,8 +71,8 @@ LORA_POLICY = LoraTablePolicy(mode_scoped=True, supported_options=VIDEO_OPTION_F
 
 def lora_tables(config: ModelConfigurationGateway) -> LoraFiles:
     """The [[minimax_h3.loras]] tables, each transformer one H3 on CUDA knows. Base and Flash read
-    the same list, so a transformer that only Base runs still starts Flash; Flash refuses the
-    LoRA when a job picks it."""
+    the same list, so a transformer that only Base runs still starts Flash; Flash does not offer
+    the LoRA, and refuses it when a job names it."""
     loras = parse_lora_tables(config.backend("minimax_h3"), "minimax_h3", policy=LORA_POLICY)
     for lora_id, transformer in loras.transformers().items():
         if transformer not in TRANSFORMER_RUNS:
@@ -92,6 +92,13 @@ def offer(loras: LoraFiles, capabilities: VideoCapabilities) -> VideoCapabilitie
         for lora in offered.loras
     )
     return replace(offered, loras=priced)
+
+
+def base_only_left_out(capabilities: VideoCapabilities, loras: LoraFiles) -> VideoCapabilities:
+    """Flash without the tables that declare a transformer. Only Base runs one, so a Flash run
+    refuses the pick, and its record must not offer it."""
+    transformers = loras.transformers()
+    return replace(capabilities, loras=tuple(lora for lora in capabilities.loras if lora.id not in transformers))
 
 
 def on_edge(capabilities: VideoCapabilities, edge: int) -> VideoCapabilities:
@@ -122,7 +129,7 @@ def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
     edge = reference_edge(config)
     return MinimaxH3CudaBackendGateway(
         StdioChild(command),
-        offer(loras, on_edge(FLASH_CAPABILITIES, edge)),
+        base_only_left_out(offer(loras, on_edge(FLASH_CAPABILITIES, edge)), loras),
         flash_schedule,
         edge,
         probe_child(config),

@@ -224,3 +224,21 @@ def test_a_remake_table_is_offered_at_the_forwards_its_run_takes(monkeypatch, tm
     }
     assert offered == {"remake": TRANSFORMER_RUNS["fl2va"]["forwards"], "old_film": 0}
     assert TRANSFORMER_RUNS["fl2va"]["forwards"] == 6
+
+
+def test_flash_offers_no_table_whose_transformer_only_base_runs(monkeypatch, tmp_path):
+    # Flash refuses a Remake pick at its run, so its record does not offer one. Base keeps it.
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    for name in ("remake", "old_film"):
+        (tmp_path / f"{name}.safetensors").write_bytes(b"weights")
+    tables = [
+        {"id": "remake", "label": "Remake", "path": str(tmp_path / "remake.safetensors"), "transformer": "fl2va"},
+        {"id": "old_film", "label": "Old film", "path": str(tmp_path / "old_film.safetensors")},
+    ]
+    config = Config({"loras": tables})
+    flash = construction.minimax_h3_flash_cuda_backend(config)
+
+    assert [lora.id for lora in flash.capabilities().loras] == ["old_film"]
+    assert [lora.id for lora in minimax_h3_cuda_backend(config).capabilities().loras] == ["remake", "old_film"]
+    # A caller that names it anyway still gets the run's refusal, which needs the declaration.
+    assert flash._transformers == {"remake": "fl2va"}
