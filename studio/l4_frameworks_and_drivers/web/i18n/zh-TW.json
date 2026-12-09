@@ -1339,6 +1339,8 @@
   "video.monitor.sourceVideo": "來源影片",
   "video.monitor.video": "影片",
   "video.output.addons": "附加模型 {loras}",
+  "video.output.loraSkip": "{id}：{total} 層中有 {skipped} 層未套用（區塊 {blocks}）",
+  "video.output.loraSkipNoBlocks": "{id}：{total} 層中有 {skipped} 層未套用",
   "video.output.download": "下載影片",
   "video.output.downloadTitle": "下載",
   "video.output.duration": "長度 {time}",

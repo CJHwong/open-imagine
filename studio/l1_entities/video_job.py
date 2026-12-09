@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass, field
 
-from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.lora import LoraSkip, LoraUse
 from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, ROLES, VIDEO
 
 
@@ -171,6 +171,8 @@ class VideoResult:
     """The clip's length in seconds as decoded, when the gateway measured it. A clip whose rate
     varies has no whole `frame_rate` that gives its length, so a reader takes `seconds` and
     never divides `num_frames` by `frame_rate` itself."""
+    lora_skips: tuple[LoraSkip, ...] = ()
+    """The LoRAs the run applied only in part, because the model removed blocks they reach."""
 
     @property
     def seconds(self) -> float:

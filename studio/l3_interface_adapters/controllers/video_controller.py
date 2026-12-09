@@ -291,7 +291,8 @@ def _labels(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[Lab
     _, picture_entries, listed = _split_references(payload.get("references", []), mode)
     leading = ((PICTURE, False),) * (counts.pictures - len(picture_entries))
     media = tuple((entry.get("kind"), entry.get("kind") == VIDEO and with_sound(entry)) for entry in listed)
-    return reference_labels(leading + media, counts.keyframes, mode.numbered_keyframes, counts.reference_track)
+    pictures = sum(kind == PICTURE for kind, _ in leading + media)
+    return reference_labels(leading + media, counts.keyframes, mode.numbers_keyframes(pictures), counts.reference_track)
 
 
 def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, reference_track: bool) -> MediaCounts:

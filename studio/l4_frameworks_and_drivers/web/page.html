@@ -2494,6 +2494,7 @@
         Object.assign(settings, {numFrames: outcome.num_frames, frameRate: outcome.frame_rate,
           duration: outcome.duration, width: outcome.width, height: outcome.height});
       }
+      settings.loraSkips = outcome.lora_skips || [];
       if (contentType.indexOf('video/mp4') !== -1) {
         const video = await response.blob();
         const actualSeed = response.headers.get('X-Studio-Seed');

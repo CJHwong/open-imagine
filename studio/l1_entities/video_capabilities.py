@@ -70,6 +70,10 @@ class VideoMode:
     numbered_keyframes: bool = False
     """Whether the engine packs keyframes as pictures, so the prompt names them first as
     <Picture n> and the pictures after them."""
+    numbered_keyframes_beside_pictures: bool = True
+    """Whether numbered keyframes keep their numbers when the run also takes pictures. An
+    engine that puts keyframes into the video rows when pictures are present shows only the
+    pictures to its vision tower, so there only the pictures are numbered."""
     reference_audio: bool = False
     """Whether an audio track is a reference like the pictures rather than a soundtrack. Such a
     track needs a picture beside it, the prompt names it as <Audio 1>, and it follows the
@@ -104,6 +108,10 @@ class VideoMode:
     """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
     the count of new frames, within the backend's own frame range. A source mode without it
     keeps the clip's length and refuses `num_frames`."""
+
+    def numbers_keyframes(self, pictures: int) -> bool:
+        """Whether a run with this many pictures names its keyframes as <Picture n>."""
+        return self.numbered_keyframes and (self.numbered_keyframes_beside_pictures or not pictures)
 
     def kind(self, name: str, role: str = "") -> ReferenceKind | None:
         """The kind this mode takes by that name, and for audio by that role, or None."""

@@ -72,6 +72,9 @@ function videoMetadata(settings, result = {}) {
     frameRate: Number(result.frame_rate ?? settings.frameRate ?? 0),
     // The length the studio measured. A clip whose rate varies has no whole rate that gives it.
     duration: Number(result.duration ?? settings.duration ?? 0) || null,
+    // The LoRAs the run applied only in part, as the studio reported them.
+    loraSkips: Array.isArray(result.lora_skips) ? result.lora_skips
+      : Array.isArray(settings.loraSkips) ? settings.loraSkips : [],
     seed: Number.isInteger(seed) ? seed : null,
     elapsedSeconds: Number(settings.elapsedSeconds) || 0,
     references: references,
@@ -210,6 +213,7 @@ class VideoStudio extends LitElement {
   audioStart = 0;
   driveKind = null;
   numberedKeyframes = false;
+  numberedKeyframesBesidePictures = true;
   // The modes a gallery clip can go to, and the word a source mode's bar uses for its own.
   clipModes = [];
   clipActionLabel = '';
@@ -907,6 +911,7 @@ class VideoStudio extends LitElement {
     if (!this.audioRoles.includes(this.audioRole)) this.audioRole = this.audioRoles[0] || '';
     this.referenceAudio = this.audioRoles.length > 1 ? this.audioRole === 'reference' : Boolean(mode.reference_audio);
     this.numberedKeyframes = Boolean(mode.numbered_keyframes);
+    this.numberedKeyframesBesidePictures = mode.numbered_keyframes_beside_pictures !== false;
     this.keyframesAtEnds = Boolean(mode.keyframes_at_ends);
     if (this.keyframesAtEnds) this.moveKeyframesToEnds();
     this.renderPictures();
@@ -918,7 +923,11 @@ class VideoStudio extends LitElement {
     if (!tray) return;
     const busy = this.importingPicture ? importBusyTile(this.importingPicture) : null;
     const audio = this.referenceAudio && !this.needsClip ? this.audio : null;
-    const first = this.picturesWithKeyframes ? this.imageReferences.length + 1 : 1;
+    const first = this.picturesWithKeyframes && this.keyframesNumbered() ? this.imageReferences.length + 1 : 1;
+    // An engine that hides keyframes from its vision tower beside pictures names only the
+    // pictures, so the keyframes' labels go while a picture is in the tray.
+    const labels = this.referencesPanel?.querySelector('.video-keyframe-labels');
+    if (labels) labels.hidden = !this.keyframesNumbered();
     // A model that mixes the kinds switches one picture from its row. One that takes a kind per
     // run switches every image with the choice above the trays.
     const pictures = this.needsClip ? [] : this.pictures;
@@ -1236,9 +1245,15 @@ class VideoStudio extends LitElement {
 
   // A model that numbers its keyframes as pictures names each one in the prompt the same way,
   // in the order the request lists them.
+  // Whether the prompt names the keyframes as <Picture n>, as the plan's labels do.
+  keyframesNumbered() {
+    return this.numberedKeyframes && (this.numberedKeyframesBesidePictures || !this.pictures.length);
+  }
+
   keyframeLabels() {
     const row = document.createElement('div');
     row.className = 'video-keyframe-labels';
+    row.hidden = !this.keyframesNumbered();
     this.imageReferences.forEach((reference, position) => {
       const label = pictureLabel(position);
       const button = document.createElement('button');
@@ -2747,6 +2762,11 @@ class VideoStudio extends LitElement {
       if (metadata.numFrames) facts.push(plural(metadata.numFrames, t('video.output.frames')));
       if (metadata.fastMode) facts.push(t('video.output.fastMode'));
       if (metadata.loras) facts.push(t('video.output.addons', {loras: metadata.loras}));
+      for (const skip of metadata.loraSkips || []) {
+        const blocks = (skip.blocks || []).join(', ');
+        facts.push(t(blocks ? 'video.output.loraSkip' : 'video.output.loraSkipNoBlocks',
+          {id: skip.id, skipped: skip.skipped, total: skip.total, blocks}));
+      }
       facts.push(seed === null ? t('video.output.randomSeed') : t('video.output.seed', {seed}));
       if (timeLabel) facts.push(timeLabel);
       if (references.length) {

@@ -923,6 +923,19 @@ def operation_schemas() -> dict[str, Any]:
                 "type": ["number", "null"],
                 "description": "A finished video's length in seconds, as the studio measured it. Read it rather than dividing num_frames by frame_rate.",
             },
+            "lora_skips": {
+                "type": "array",
+                "description": "The LoRAs a finished video applied only in part, because the model removed blocks they reach. skipped and total count layers as this engine loads them, so do not compare them across platforms. A layer that fails for any other reason refuses the run instead.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "skipped": {"type": "integer"},
+                        "total": {"type": "integer"},
+                        "blocks": {"type": "array", "items": {"type": "integer"}},
+                    },
+                },
+            },
             "settings": {"type": "object", "description": "Request settings without image, clip, or audio bytes"},
             "progress": {
                 "allOf": [{"$ref": "#/components/schemas/Progress"}],

@@ -465,6 +465,7 @@ def test_video_stub_route_returns_metadata_only(served):
         "duration": round(145 / 24, 4),
         "seed": None,
         "loras": [],
+        "lora_skips": [],
     }
 
 

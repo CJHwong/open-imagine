@@ -868,3 +868,13 @@ def test_a_finished_video_reports_its_measured_length():
 
     assert operations.get(varying["id"])["duration"] == 5.003
     assert operations.get(steady["id"])["duration"] == round(121 / 24, 4)
+
+
+def test_a_finished_video_reports_the_loras_it_applied_only_in_part():
+    from studio.l1_entities.lora import LoraSkip
+
+    operations = Operations()
+    run = operations.begin({"kind": "video"})
+    operations.finish(run["id"], VideoResult(b"x", 8, 8, 9, 24, 7, lora_skips=(LoraSkip("remake", 12, 208, (6, 21)),)))
+
+    assert operations.get(run["id"])["lora_skips"] == [{"id": "remake", "skipped": 12, "total": 208, "blocks": [6, 21]}]

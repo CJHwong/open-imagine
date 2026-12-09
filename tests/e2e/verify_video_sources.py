@@ -210,7 +210,12 @@ def check_result_length(browser, base, clip, failures):
         answer = route.fetch()
         document = answer.json()
         if document.get("status") == "succeeded":
-            document.update(num_frames=138, frame_rate=28, duration=5.003)
+            document.update(
+                num_frames=138,
+                frame_rate=28,
+                duration=5.003,
+                lora_skips=[{"id": "remake", "skipped": 12, "total": 208, "blocks": [6, 21, 22]}],
+            )
         route.fulfill(response=answer, json=document)
 
     def shared(route):
@@ -236,6 +241,14 @@ def check_result_length(browser, base, clip, failures):
     # about the run, its saved metadata and its details, comes from the report.
     length = page.evaluate("() => document.getElementById('video-studio').clips[0]?.metadata?.duration")
     record(failures, length == 5.003, "result-length-is-reported-not-divided", length)
+    # A LoRA the run applied only in part is named beside the result, with its removed blocks.
+    facts = page.locator(".video-output-facts").first.inner_text()
+    record(
+        failures,
+        "remake: 12 of 208 layers not applied (blocks 6, 21, 22)" in facts,
+        "lora-skip-shown-beside-the-result",
+        facts,
+    )
     page.context.close()
 
 
@@ -578,6 +591,20 @@ def check_mac(browser, base, fixtures, failures):
         "mac-labels-match-plan",
         {"tray": tray, "plan": named},
     )
+    # A mode whose engine hides keyframes beside pictures names only the picture. No model on
+    # this stub declares one yet, so the page's copy of the flag is turned here.
+    page.evaluate(
+        """() => {
+          const studio = document.getElementById('video-studio');
+          studio.numberedKeyframesBesidePictures = false;
+          studio.renderImageReferences();
+        }"""
+    )
+    page.wait_for_timeout(300)
+    hidden = page.locator(
+        ".video-keyframe-labels:visible .video-picture-label, #video-pictures .video-picture-label"
+    ).all_inner_texts()
+    record(failures, hidden == ["<Picture 1>"], "keyframes-unnamed-beside-pictures", hidden)
     page.context.close()
 
 

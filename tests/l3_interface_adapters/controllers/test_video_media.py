@@ -625,3 +625,23 @@ def test_a_mode_whose_record_lists_no_keyframe_kind_refuses_one_by_name():
         video_job(source_body("video_to_audio", references=[keyframe]), capabilities(SCORE_MODE))
     with pytest.raises(InvalidJob, match="This mode takes no keyframes"):
         plan_request(source_body("video_to_audio", reference_count=1), "video-fake", capabilities(SCORE_MODE))
+
+
+def test_keyframes_beside_pictures_lose_their_numbers_where_the_engine_hides_them():
+    hidden = VideoMode(
+        "generate",
+        "Generate",
+        max_references=3,
+        max_pictures=9,
+        pictures_with_keyframes=True,
+        numbered_keyframes=True,
+        numbered_keyframes_beside_pictures=False,
+    )
+
+    # Two keyframes and one cast picture: only the picture is <Picture 1>.
+    beside = plan_request(body(reference_count=2, picture_count=1), "video-fake", capabilities(hidden))
+    # With no picture, the keyframes are the pictures, in time order.
+    alone = plan_request(body(reference_count=3), "video-fake", capabilities(hidden))
+
+    assert [(one.kind, one.labels) for one in beside.reference_labels] == [("picture", ("<Picture 1>",))]
+    assert [one.labels for one in alone.reference_labels] == [("<Picture 1>",), ("<Picture 2>",), ("<Picture 3>",)]

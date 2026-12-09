@@ -686,7 +686,7 @@ An edit plan needs no clip.
 
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
 
-1. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`.
+1. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
 2. The pictures of the `pictures` field, or `picture_count` of them.
 3. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
 4. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
@@ -1071,6 +1071,15 @@ or no field, means no LoRA.
 
 The result records the LoRAs that ran, each at the strength it got: `loras` on each image and
 each batch item, and the `X-Studio-Loras` header, a JSON list, on a video's MP4.
+
+A finished video also reports `lora_skips`: each LoRA the run applied only in part, as
+`{"id", "skipped", "total", "blocks"}`. A distilled model can remove whole transformer blocks,
+and an adapter trained on the full model has layers there that never run. `skipped` counts
+only those layers, `total` counts all of the adapter's layers, and `blocks` lists the removed
+blocks they belong to. Both counts are layers as that engine loads them, so do not compare
+them across platforms. A LoRA with nothing skipped has no entry. A layer that fails for any
+other reason refuses the run: "LoRA {id} has parts this model cannot take ({n} of {m}). No clip
+was made."
 
 Every item of a video batch must pick the same LoRAs. Set `loras` once at the top level. A
 video model with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`.

@@ -307,6 +307,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when the prompt names the keyframes first as <Picture n>, so the pictures start after them.",
                 },
+                "numbered_keyframes_beside_pictures": {
+                    "type": "boolean",
+                    "description": "False when numbered keyframes lose their numbers in a run that also takes pictures: then only the pictures are <Picture n>, in their listed order.",
+                },
                 "reference_audio": {
                     "type": "boolean",
                     "description": "True when an audio track is a reference: it needs a picture, the prompt names it as <Audio 1>, and it follows the pictures' rule for keyframes.",

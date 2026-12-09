@@ -1350,6 +1350,8 @@
   "video.monitor.sourceVideo": "SOURCE VIDEO",
   "video.monitor.video": "Video",
   "video.output.addons": "Add-ons {loras}",
+  "video.output.loraSkip": "{id}: {skipped} of {total} layers not applied (blocks {blocks})",
+  "video.output.loraSkipNoBlocks": "{id}: {skipped} of {total} layers not applied",
   "video.output.download": "Download video",
   "video.output.downloadTitle": "Download",
   "video.output.duration": "Duration {time}",

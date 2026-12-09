@@ -62,6 +62,37 @@ class LoraUse:
     strength: float
 
 
+@dataclass(frozen=True)
+class LoraSkip:
+    """The part of a LoRA that a run did not apply, because the model removed the blocks that
+    part belongs to. A distilled pack can drop whole transformer blocks, and an adapter
+    trained on the full model has layers there that nothing runs.
+
+    `skipped` counts only the layers in removed blocks. A layer that does not match for any
+    other reason refuses the job (`lora_unfit`), so it never reaches a result. `total` counts
+    all the adapter's layers. Both are layers as this engine loads them: one engine can split
+    a fused layer that another keeps whole, so the counts are not comparable across
+    platforms. `blocks` lists the removed blocks that held this adapter's layers. A LoRA with
+    nothing skipped has no entry."""
+
+    id: str
+    skipped: int
+    total: int
+    blocks: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not 0 < self.skipped <= self.total:
+            raise ValueError(f"LoRA {self.id!r} skips {self.skipped} of {self.total} layers")
+
+
+def lora_unfit(lora_id: str, unfit: int, total: int) -> InvalidJob:
+    """The refusal of a LoRA with parts this model cannot take: `unfit` of its `total` parts
+    have no matching layer, or a layer of another shape. A part in a block the model removed
+    is not unfit; it is skipped and reported. Every runtime words it here, so a gateway that
+    learns the counts from a child process builds the same text."""
+    return InvalidJob(f"LoRA {lora_id} has parts this model cannot take ({unfit} of {total}). No clip was made.")
+
+
 def check_offer(loras: tuple[Lora, ...], max_loras: int, owner: str) -> None:
     """A model that offers LoRAs has to take at least one, and each id once."""
     ids = [lora.id for lora in loras]

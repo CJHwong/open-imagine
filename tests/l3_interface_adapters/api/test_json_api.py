@@ -862,6 +862,7 @@ def test_explicit_batches_keep_each_result(kind):
         assert manifest["items"][0]["num_frames"] == 9
         assert manifest["items"][0]["frame_rate"] == 24
         assert manifest["items"][0]["duration"] == round(9 / 24, 4)
+        assert manifest["items"][0]["lora_skips"] == []
         assert manifest["items"][0]["seed"] == 7
     if kind == "voice":
         assert manifest["items"][0]["seconds"] == 1.2
