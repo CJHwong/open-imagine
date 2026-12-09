@@ -17,10 +17,7 @@ from studio.l1_entities.video_job import (
     VideoPicture,
     VideoReference,
 )
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import (
-    minimax_h3_cuda_backend_gateway as gateway_module,
-)
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES, REFERENCE_EDGE
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
     clip_payload,
@@ -110,10 +107,14 @@ def test_two_stills_on_one_frame_are_refused_rather_than_one_dropped():
         clip_payload(job(references=(still(0, b"a"), still(0, b"b"))))
 
 
-def test_keyframes_beside_a_reference_track_are_refused_and_never_sent_as_pictures():
-    """No released path takes a keyframe and a reference track together, and a keyframe sent as a
-    picture would lose its frame. A drive track still rides on keyframes."""
-    with pytest.raises(InvalidJob, match="does not take keyframes with an audio reference"):
+def test_keyframes_beside_a_reference_track_with_no_picture_are_refused_with_the_requests_that_run():
+    """The pipeline refuses a reference track on its own, and a keyframe sent as a picture would
+    lose its frame. A drive track still rides on keyframes."""
+    message = (
+        "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. "
+        "Add a picture of who or what to show, or send the track with role drive."
+    )
+    with pytest.raises(InvalidJob, match=re.escape(message)):
         clip_payload(job(audio=sound(), audio_role=REFERENCE, references=(still(60, b"a"), still(0, b"b"))))
     driven = clip_payload(job(audio=sound(), references=(still(60, b"a"), still(0, b"b"))))
     assert "pictures" not in driven and driven["first"] == encoded(b"b")
@@ -160,15 +161,6 @@ def test_a_drive_track_with_pictures_runs_the_reference_workflow_without_a_refer
 
     assert (payload["pictures"], payload["audio_drive"]) == ([encoded(b"a")], encoded(b"drive"))
     assert "audio" not in payload
-
-
-def test_pictures_beside_keyframes_go_with_them_to_the_keyframe_workflow():
-    payload = clip_payload(job(pictures=(picture(b"p"),), references=(still(0, b"a"), still(60, b"b"))))
-
-    assert payload["pictures"] == [encoded(b"p")]
-    assert payload["first"] == encoded(b"a") and payload["keyframes"] == [{"png": encoded(b"b"), "frame": 60}]
-    assert payload["reference_edge"] == REFERENCE_EDGE
-    assert "reference_edge" not in clip_payload(job(references=(still(0, b"a"),)))
 
 
 @pytest.mark.parametrize(
@@ -388,8 +380,7 @@ def test_a_run_without_a_clip_sends_no_probe():
     assert "type" not in child.request.call_args.args[0]
 
 
-def test_on_ref2va_every_keyframe_goes_by_its_frame_beside_the_pictures_and_a_track(monkeypatch):
-    monkeypatch.setattr(gateway_module, "KEYFRAMES_BESIDE_PICTURES", "ref2va")
+def test_keyframes_beside_pictures_go_by_their_frames_to_the_reference_workflow_with_a_track():
     payload = clip_payload(
         job(
             pictures=(picture(b"p"),),

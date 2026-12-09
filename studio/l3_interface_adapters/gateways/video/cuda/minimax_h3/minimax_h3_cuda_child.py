@@ -634,7 +634,6 @@ def timed_resize(resize):
             return [
                 *super().inputs,
                 InputParam("timed_keyframes", description="(image, frame) pairs, fitted to the canvas."),
-                InputParam("keyframe_pictures", description="Pictures beside the keyframes, at their own size."),
             ]
 
         def __call__(self, components, state):
@@ -642,16 +641,11 @@ def timed_resize(resize):
             # The anchors and keyframes are this step's outputs, which a block state does not read
             # back, so they are merged on the pipeline state.
             timed = [(f"frame:{frame}", image) for image, frame in state.get("timed_keyframes") or ()]
-            pictures = state.get("keyframe_pictures") or ()
-            if timed or pictures:
+            if timed:
                 entries = sorted(
                     [*zip(state.get("keyframe_anchors"), state.get("keyframes"), strict=True), *timed],
                     key=lambda entry: anchor_order(entry[0]),
                 )
-                # The pictures follow the keyframes, so the vision presentation numbers them
-                # after the keyframes, as the Mac does, and each is encoded at its own size.
-                ratio = components.vae_spatial_compression_ratio
-                entries += [(f"picture:{image.size[1] // ratio}x{image.size[0] // ratio}", image) for image in pictures]
                 state.set("keyframe_anchors", tuple(anchor for anchor, _ in entries))
                 state.set("keyframes", [image for _, image in entries])
             return components, state
@@ -666,24 +660,6 @@ RELEASED_PICTURE_EDGE = 2048
 def set_picture_edge(pipe, edge: int) -> None:
     """The short edge of a `ref2va` picture for this run. The pipe is resident, so every run sets it."""
     pipe.update_components(reference_image_short_edge=edge)
-
-
-def keyframed(job: dict) -> bool:
-    return bool(job.get("first") or job.get("last") or job.get("keyframes"))
-
-
-def reference_picture(image, edge: int):
-    """A picture on its own canvas: `edge` on its short side, both sides on the 32-pixel grid,
-    within 1:4 and 4:1. The Mac engine's rule (minimax-h3-mlx 63893b3f, reference.py), which is
-    diffusers' `ref2va` rule at the reference edge a reference clip takes too."""
-    from PIL import Image
-
-    width, height = image.size
-    if max(width, height) > 4 * min(width, height):
-        raise ValueError(f"A picture must be within 1:4 and 4:1, got {width}x{height}.")
-    scale = edge / min(width, height)
-    size = (max(32, round(width * scale / 32) * 32), max(32, round(height * scale / 32) * 32))
-    return image if image.size == size else image.resize(size, Image.Resampling.LANCZOS)
 
 
 def anchor_order(anchor: str) -> float:
@@ -714,19 +690,6 @@ def timed_layout(build):
         video_tag,
         keyframe_anchors=(),
     ):
-        if any(anchor.startswith("picture:") for anchor in keyframe_anchors):
-            return picture_layout(
-                text_token_tags,
-                num_latent_frames,
-                latent_height,
-                latent_width,
-                num_audio_latents,
-                patch_size,
-                audio_channels,
-                audio_tag,
-                video_tag,
-                keyframe_anchors,
-            )
         plain = tuple("first" if anchor.startswith("frame:") else anchor for anchor in keyframe_anchors)
         packed = build(
             text_token_tags,
@@ -751,120 +714,8 @@ def timed_layout(build):
     return build_packed_sequence
 
 
-def picture_layout(
-    text_token_tags,
-    num_latent_frames,
-    latent_height,
-    latent_width,
-    num_audio_latents,
-    patch_size,
-    audio_channels,
-    audio_tag,
-    video_tag,
-    keyframe_anchors,
-):
-    """The `fl2va` layout with pictures beside the keyframes, as tensors."""
-    import numpy as np
-    import torch
-
-    position_ids, token_tags, video_indices, audio_indices, condition_rows = picture_positions(
-        text_token_tags.numpy(),
-        num_latent_frames,
-        latent_height,
-        latent_width,
-        num_audio_latents,
-        patch_size,
-        audio_channels,
-        audio_tag,
-        video_tag,
-        keyframe_anchors,
-    )
-    text_indices = np.arange(len(text_token_tags))
-    tensors = [
-        torch.from_numpy(array) for array in (position_ids, token_tags, video_indices, audio_indices, text_indices)
-    ]
-    return (*tensors, condition_rows, 0)
-
-
 ROPE_SPATIAL_SCALE = 32.0
 ROPE_FRAME_RESCALE = 5.0 / 3.0
-ROPE_FRAMES_PER_LATENT = (1, 4, 4, 4, 4)
-
-
-def picture_positions(
-    text_tags,
-    num_latent_frames,
-    latent_height,
-    latent_width,
-    num_audio_latents,
-    patch_size,
-    audio_channels,
-    audio_tag,
-    video_tag,
-    anchors,
-):
-    """The rows of a keyframe run with pictures, by the rule of the Mac engine (minimax-h3-mlx
-    63893b3f, packing.py `build_packed_sequence` with `reference_grids`) and of Phosphene's
-    packing.py (2923645a). Each picture takes one integer rotary slot after the text, on its own
-    spatial grid, and the keyframes, the sound and the clip start after the pictures.
-
-    One difference from the Mac: the rows are [text | keyframes | pictures | sound | clip], where
-    the Mac packs the pictures before the keyframes. diffusers encodes and presents its keyframe
-    list in one order, and the Mac presents the keyframes first too. Attention is full over every
-    row with no mask, so the row order changes only the order the conditioning noise is drawn in,
-    and the Mac's MLX generator draws other noise anyway."""
-    import numpy as np
-
-    _, patch_height, patch_width = patch_size
-    text = len(text_tags)
-    grids = [picture_grid(anchor) for anchor in anchors]
-    pictures = sum(grid is not None for grid in grids)
-    frame_rows = (latent_height // patch_height) * (latent_width // patch_width)
-    blocks = [frame_rows if grid is None else (grid[0] // patch_height) * (grid[1] // patch_width) for grid in grids]
-    condition_rows = sum(blocks)
-    audio_start = text + condition_rows
-    video_start = audio_start + num_audio_latents * audio_channels
-    length = video_start + num_latent_frames * frame_rows
-    media_origin = float(text + pictures)
-    target_origin = media_origin
-
-    positions = np.zeros((length, 3), dtype=np.float64)
-    positions[:text, 0] = np.arange(text, dtype=np.float64)
-    frame_grid, width_grid = spatial_grid(latent_height, latent_width, patch_height, patch_width)
-    cursor, slot = text, 0
-    for anchor, grid, count in zip(anchors, grids, blocks, strict=True):
-        rows = slice(cursor, cursor + count)
-        cursor = rows.stop
-        if grid is None:
-            positions[rows, 0] = target_origin + anchor_time(anchor, num_latent_frames)
-            positions[rows, 1:] = frame_grid
-            continue
-        positions[rows, 0] = float(text + slot)
-        positions[rows, 1:] = spatial_grid(grid[0], grid[1], patch_height, patch_width)[0]
-        slot += 1
-    audio_rows = slice(audio_start, video_start)
-    positions[audio_rows, 0] = np.tile(target_origin + np.arange(num_audio_latents, dtype=np.float64), audio_channels)
-    positions[audio_rows, 2] = np.repeat(
-        [width_grid[0], width_grid[-1]], [num_audio_latents, num_audio_latents * (audio_channels - 1)]
-    )
-    positions[video_start:, 0] = np.repeat(latent_times(num_latent_frames, target_origin), frame_rows)
-    positions[video_start:, 1:] = np.tile(frame_grid, (num_latent_frames, 1))
-
-    video_indices = np.concatenate([np.arange(text, audio_start), np.arange(video_start, length)])
-    audio_indices = np.arange(audio_start, video_start)
-    tags = np.empty(length, dtype=np.int64)
-    tags[:text] = text_tags
-    tags[audio_indices] = audio_tag
-    tags[video_indices] = video_tag
-    return positions, tags, video_indices, audio_indices, condition_rows
-
-
-def picture_grid(anchor: str) -> tuple[int, int] | None:
-    """The latent (height, width) a "picture:<h>x<w>" anchor names, or None for a keyframe."""
-    if not anchor.startswith("picture:"):
-        return None
-    height, width = anchor.split(":", 1)[1].split("x")
-    return int(height), int(width)
 
 
 def spatial_grid(height: int, width: int, patch_height: int, patch_width: int):
@@ -883,57 +734,22 @@ def spatial_grid(height: int, width: int, patch_height: int, patch_width: int):
     return np.stack([rows.reshape(-1), columns.reshape(-1)], axis=-1), axis(width, patch_width)
 
 
-def latent_spans(num_latent_frames: int):
-    import numpy as np
-
-    spans = np.ones(num_latent_frames, dtype=np.float64) * ROPE_FRAME_RESCALE
-    for offset in range(len(ROPE_FRAMES_PER_LATENT)):
-        spans[offset :: len(ROPE_FRAMES_PER_LATENT)] *= ROPE_FRAMES_PER_LATENT[offset]
-    return spans
-
-
-def latent_times(num_latent_frames: int, origin: float):
-    """The rotary time of each generated latent frame: the spans summed in order from `origin`."""
-    import numpy as np
-
-    return origin + np.concatenate([np.zeros(1), np.cumsum(latent_spans(num_latent_frames)[:-1])])
-
-
-def anchor_time(anchor: str, num_latent_frames: int) -> float:
-    """A keyframe's rotary time after the media origin. The last frame's span is summed pairwise,
-    as diffusers and the released code sum it."""
-    if anchor == "first":
-        return 0.0
-    if anchor == "last":
-        return float(latent_spans(num_latent_frames).sum()) - ROPE_FRAME_RESCALE
-    return int(anchor.split(":", 1)[1]) * ROPE_FRAME_RESCALE
-
-
 ALIGNMENT_PREFIXES = ("for the target video", "how the reference pictures")
 
 
-def aligned_prompt(prompt: str, anchors: list[str], frames: int, ends_too: bool = False) -> str:
+def aligned_prompt(prompt: str, anchors: list[str], frames: int) -> str:
     """The prompt opened by MiniMax's sentence that says when each keyframe falls, when a keyframe
     sits inside the clip. MiniMax's prompt guide writes the sentence for a first and last frame
     (MiniMax-H3 199b7d0e, skills/h3-prompt-writing/references/base-en.txt:23-31), and the Mac
     engine extends it to a keyframe on any frame (minimax-h3-mlx 63893b3f, generate_staged.py,
     `alignment_line`); this is the Mac's sentence. A clip on its ends alone keeps its prompt, so
-    it runs as it did before, unless `ends_too`: pictures beside keyframes are new here, so they
-    take the Mac's rule whole, the sentence for any keyframe but a lone first frame. The guide's
-    dash is the model's own text and stays as it is."""
-    opened_by_ends = ends_too and any(anchor != "first" for anchor in anchors)
-    if all(anchor in ("first", "last") for anchor in anchors) and not opened_by_ends:
+    it runs as it did before. The guide's dash is the model's own text and stays as it is."""
+    if all(anchor in ("first", "last") for anchor in anchors):
         return prompt
     if prompt.lstrip().lower().startswith(ALIGNMENT_PREFIXES):
         return prompt
     shots = [int(number) for number in re.findall(r"\[Shot (\d+)\]", prompt)]
     final_shot = max(shots) if shots else 1
-    if anchors == ["last"]:
-        line = (
-            f"How the reference pictures align with the target video — <Picture 1> (from [Shot {final_shot}]) "
-            f"aligns with the {anchor_seconds('last', frames):.2f}-second mark of the target video."
-        )
-        return f"{line}\n\n{prompt.lstrip()}"
     parts = [
         f"Picture {index} (from Shot {1 if anchor == 'first' else final_shot}) aligns with the "
         f"{anchor_seconds(anchor, frames):.2f}-second mark of the target video"
@@ -1240,7 +1056,7 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         arguments["references"] = media_references(pipe, job["references"], frames)
         set_reference_edge(pipe, int(job["reference_edge"]))
         set_picture_edge(pipe, RELEASED_PICTURE_EDGE)
-    elif job.get("pictures") and not keyframed(job):
+    elif job.get("pictures"):
         from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3AudioReference, MiniMaxH3ImageReference
 
         # The prompt names these as <Picture 1> on, and the track as <Audio 1>, in this order.
@@ -1272,18 +1088,11 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         ]
         if timed:
             arguments["timed_keyframes"] = timed
-        # Pictures beside keyframes run on the keyframe workflow, each on its own canvas.
-        pictures = [
-            reference_picture(picture(encoded), int(job["reference_edge"])) for encoded in job.get("pictures", ())
-        ]
-        if pictures:
-            arguments["keyframe_pictures"] = pictures
-        if timed or pictures:
             anchors = ["first"] * bool(job.get("first")) + [
                 f"frame:{frame}" for _, frame in sorted(timed, key=lambda e: e[1])
             ]
             anchors += ["last"] * bool(job.get("last"))
-            arguments["prompt"] = aligned_prompt(job["prompt"], anchors, frames, ends_too=bool(pictures))
+            arguments["prompt"] = aligned_prompt(job["prompt"], anchors, frames)
     result = pipe(**arguments)
     video = result["videos"][0]
     rate = int(result["sampling_rate"])

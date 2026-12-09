@@ -44,11 +44,6 @@ def _medium(reference: VideoPicture | VideoClipReference | VideoAudio) -> dict:
     return {"kind": "audio", "data": _bytes(reference.data)}
 
 
-KEYFRAMES_BESIDE_PICTURES = "fl2va"
-"""Which workflow takes keyframes beside pictures: "fl2va", as the Mac does, or "ref2va", as
-Viggle Remake does. A measured A/B decides; the loser goes."""
-
-
 def stills_by_frame(job: VideoJob, name: str) -> dict[int, VideoReference]:
     """The keyframes by frame, refused when two share a frame or one falls off the clip."""
     last = job.num_frames - 1
@@ -64,7 +59,8 @@ def stills_by_frame(job: VideoJob, name: str) -> dict[int, VideoReference]:
 
 
 def reference_keyframes(payload: dict, job: VideoJob, name: str, track, reference_edge: int) -> dict:
-    """Pictures, an optional reference track, and every keyframe by its frame, on `ref2va`."""
+    """Pictures, an optional reference track, and every keyframe by its frame, on `ref2va`, as
+    Viggle Remake runs them. The pictures go on a short edge of `reference_edge`."""
     by_frame = stills_by_frame(job, name)
     payload["pictures"] = [_png(picture) for picture in job.pictures]
     if track is not None:
@@ -105,10 +101,10 @@ def clip_payload(
     last frame go to the pipeline as its own two, and a keyframe inside the clip goes to the child,
     which places it on that frame.
 
-    Pictures beside keyframes run the keyframe workflow, each picture on its own grid before the
-    clip, as the Mac engine runs them. A keyframe stays a keyframe. A reference track beside
-    keyframes is refused: no released conditioning path takes both, and a keyframe sent as a
-    picture would lose its frame.
+    Keyframes beside pictures run the reference workflow too, each keyframe held on its frame,
+    with a reference track when there is one. A reference track beside keyframes needs a picture:
+    the pipeline refuses a reference track on its own, and a keyframe sent as a picture would lose
+    its frame.
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
@@ -141,12 +137,12 @@ def clip_payload(
         payload["references"] = [_medium(reference) for reference in job.reference_media()]
         payload["reference_edge"] = reference_edge
         return payload
-    if job.references and job.pictures and KEYFRAMES_BESIDE_PICTURES == "ref2va":
+    if job.references and job.pictures:
         return reference_keyframes(payload, job, name, track, reference_edge)
     if track is not None and job.references:
         raise InvalidJob(
-            f"{name} on CUDA does not take keyframes with an audio reference. Remove the keyframes, "
-            "or send the track as a drive soundtrack."
+            f"{name} on CUDA does not take keyframes with an audio reference and no picture. "
+            "Add a picture of who or what to show, or send the track with role drive."
         )
     if track is not None and not job.pictures:
         raise InvalidJob(f"{name} on CUDA needs a picture with an audio track. Add a picture of who or what to show.")
@@ -156,8 +152,6 @@ def clip_payload(
             payload["audio"] = base64.b64encode(track.data).decode("ascii")
     if not job.references:
         return payload
-    if job.pictures:
-        payload["reference_edge"] = reference_edge
     by_frame = stills_by_frame(job, name)
     last = job.num_frames - 1
     if 0 in by_frame:
