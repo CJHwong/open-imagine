@@ -2,9 +2,11 @@
 
 import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
+from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
@@ -20,13 +22,13 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     CAPABILITIES,
     FLASH_CAPABILITIES,
     REFERENCE_EDGE,
+    TRANSFORMER_RUNS,
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (
     estimate_peak_gib as base_estimate_peak_gib,
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
-    TRANSFORMER_RUNS,
     MinimaxH3CudaBackendGateway,
     flash_schedule,
 )
@@ -81,11 +83,22 @@ def lora_tables(config: ModelConfigurationGateway) -> LoraFiles:
     return loras
 
 
+def offer(loras: LoraFiles, capabilities: VideoCapabilities) -> VideoCapabilities:
+    """The model with its LoRA tables, each one that declares a transformer at its run's forwards."""
+    offered = loras.offer_video(capabilities)
+    transformers = loras.transformers()
+    priced = tuple(
+        replace(lora, forwards=TRANSFORMER_RUNS[transformers[lora.id]]["forwards"]) if lora.id in transformers else lora
+        for lora in offered.loras
+    )
+    return replace(offered, loras=priced)
+
+
 def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):
     loras = lora_tables(config)
     return MinimaxH3CudaBackendGateway(
         StdioChild(child_command(config)),
-        loras.offer_video(CAPABILITIES),
+        offer(loras, CAPABILITIES),
         reference_edge=reference_edge(config),
         probe=probe_child(config),
         loras=loras,
@@ -101,7 +114,7 @@ def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
     loras = lora_tables(config)
     return MinimaxH3CudaBackendGateway(
         StdioChild(command),
-        loras.offer_video(FLASH_CAPABILITIES),
+        offer(loras, FLASH_CAPABILITIES),
         flash_schedule,
         reference_edge(config),
         probe_child(config),

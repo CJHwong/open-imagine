@@ -34,6 +34,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     REFERENCE_EDGE,
     SCORE_SOURCE_SECONDS,
     STEPS,
+    TRANSFORMER_RUNS,
     VIDEO_TO_AUDIO,
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
@@ -250,14 +251,6 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
     return payload
 
 
-TRANSFORMER_RUNS = {
-    "fl2va": {"ref_transformer": "fl2va", "sigmas": "swap", "pins_until": 0.9, "steps": 7, "forwards": 6},
-}
-"""How a LoRA that declares a transformer runs, by Viggle Remake (Viggle/Viggle-Remake@7e5be143,
-inference/sample.py): the FL2VA transformer in the `ref2va` slot, the 6-step swap grid, and the
-keyframe pins let go once the noise falls below 0.9. Seven sigma points make six transformer calls."""
-
-
 def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -> dict:
     """The child fields for the transformer the job's LoRAs declare, or none."""
     declared = [(pick.id, transformers[pick.id]) for pick in job.loras if pick.id in transformers]
@@ -266,7 +259,9 @@ def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -
     lora_id, transformer = declared[0]
     if name != CAPABILITIES.name:
         raise InvalidJob(f"LoRA {lora_id} runs on H3 Base only. Switch the model to H3 Base or remove the LoRA.")
-    return TRANSFORMER_RUNS[transformer]
+    run = TRANSFORMER_RUNS[transformer]
+    # diffusers counts sigma points, one more than the transformer calls.
+    return {**run, "steps": run["forwards"] + 1}
 
 
 def remake_payload(job: VideoJob, name: str, schedule: Callable[[bool], tuple[int, int]]) -> dict:

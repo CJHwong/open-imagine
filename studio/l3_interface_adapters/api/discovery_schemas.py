@@ -118,6 +118,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "False when the LoRA takes its modes' plain pictures away.",
                 },
+                "forwards": {
+                    "type": "integer",
+                    "description": "The transformer calls a run with this LoRA takes. 0 keeps the model's.",
+                },
             },
             "description": 'A LoRA the model offers. Send it as {"id": id, "strength": number} in loras.',
         },

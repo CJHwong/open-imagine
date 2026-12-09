@@ -8,6 +8,7 @@ through the `ref2va` workflow, which takes no keyframe and refuses a track alone
 """
 
 from dataclasses import replace
+from typing import Any
 
 from studio.l1_entities.reference import (
     AUDIO,
@@ -324,3 +325,12 @@ FLASH_CAPABILITIES = replace(
 
 def flash_capabilities() -> VideoCapabilities:
     return FLASH_CAPABILITIES
+
+
+TRANSFORMER_RUNS: dict[str, dict[str, Any]] = {
+    "fl2va": {"ref_transformer": "fl2va", "sigmas": "swap", "pins_until": 0.9, "forwards": 6},
+}
+"""How a LoRA that declares a transformer runs, by Viggle Remake (Viggle/Viggle-Remake@7e5be143,
+inference/sample.py): the FL2VA transformer in the `ref2va` slot, the 6-step swap grid, and the
+keyframe pins let go once the noise falls below 0.9. The gateway sends these fields, and the
+offered LoRA carries `forwards`, so the plan prices the run the gateway sends."""

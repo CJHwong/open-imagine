@@ -183,3 +183,15 @@ def test_a_plan_returns_the_labels_it_was_given():
     labels = (Labelled("picture", ("<Picture 1>",)),)
 
     assert PlanVideoUseCase(catalog_with()).execute(request(reference_labels=labels)).reference_labels == labels
+
+
+def test_a_picked_lora_with_its_own_forwards_prices_the_clip_at_them():
+    remake = Lora(id="remake", label="Remake", forwards=6)
+    capabilities = replace(
+        fake_video_capabilities(), loras=(Lora(id="motion", label="Motion"), remake), max_loras=1, estimate=MODEL
+    )
+    backends = {"video-fake": FakeVideoBackendGateway(capabilities=capabilities)}
+    use_case = PlanVideoUseCase(InMemoryVideoBackendCatalogGateway(backends, "video-fake", ("video-fake",)))
+
+    assert use_case.execute(request(loras=(LoraUse("remake", 1.0),))).estimate.steps == 6
+    assert use_case.execute(request(loras=(LoraUse("motion", 1.0),))).estimate.steps != 6

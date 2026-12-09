@@ -35,6 +35,9 @@ class Lora:
     A LoRA can change what its modes take. `keyframes` is the (fewest, most) keyframes it adds
     to them, pinned on the clip's timeline; (0, 0) adds none. `pictures` False takes the mode's
     plain pictures away, for a LoRA that was trained on its keyframes alone.
+
+    `forwards` is the transformer calls a run with this LoRA takes; 0 keeps the model's. A plan
+    prices the clip at it, so a LoRA with its own schedule is not priced at the model's.
     """
 
     id: str
@@ -50,6 +53,7 @@ class Lora:
     credit: str = ""
     keyframes: tuple[int, int] = (0, 0)
     pictures: bool = True
+    forwards: int = 0
 
     def __post_init__(self) -> None:
         if not LORA_ID.fullmatch(self.id):
@@ -58,6 +62,8 @@ class Lora:
             raise ValueError(f"LoRA {self.id!r} needs a strength range from 0 or below to above 0")
         if not 0 <= self.keyframes[0] <= self.keyframes[1]:
             raise ValueError(f"LoRA {self.id!r} needs keyframes as (fewest, most), from 0")
+        if self.forwards < 0:
+            raise ValueError(f"LoRA {self.id!r} needs forwards of 0 or more")
         if not self.min_strength <= self.strength <= self.max_strength:
             raise ValueError(f"LoRA {self.id!r} starts outside its own strength range")
         if self.strength_step <= 0:

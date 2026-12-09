@@ -83,6 +83,7 @@ class PlanVideoUseCase:
             enhance=request.enhance,
             fast_mode=request.fast_mode,
             adapter=adapter,
+            forwards=_lora_forwards(request.loras, capabilities),
         )
         estimate = replace(estimate, load_seconds=capabilities.load_seconds, may_add=capabilities.may_add)
         unpriced = request.unpriced + ((TRACK_ROLE,) if _track_unpriced(request, capabilities) else ())
@@ -132,3 +133,9 @@ def _track_unpriced(request: PlanVideoRequest, capabilities: VideoCapabilities) 
         return False
     legacy = REFERENCE if capabilities.mode(request.mode).reference_audio else DRIVE
     return request.audio_role not in ("", legacy)
+
+
+def _lora_forwards(picks: tuple[LoraUse, ...], capabilities: VideoCapabilities) -> int:
+    """The transformer calls a picked LoRA runs, or 0 when none names its own."""
+    picked = {pick.id for pick in picks}
+    return next((lora.forwards for lora in capabilities.loras if lora.id in picked and lora.forwards), 0)

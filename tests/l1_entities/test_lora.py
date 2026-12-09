@@ -151,3 +151,10 @@ def test_a_lora_adds_keyframes_as_fewest_then_most():
     for wrong in ((4, 1), (-1, 2)):
         with pytest.raises(ValueError, match="fewest, most"):
             Lora("remake", "Remake", keyframes=wrong)
+
+
+def test_a_lora_takes_the_model_s_forwards_unless_it_names_its_own():
+    assert Lora(id="style", label="Style").forwards == 0
+    assert Lora(id="remake", label="Remake", forwards=6).forwards == 6
+    with pytest.raises(ValueError, match="forwards"):
+        Lora(id="remake", label="Remake", forwards=-1)

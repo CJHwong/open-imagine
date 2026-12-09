@@ -245,3 +245,13 @@ def test_the_stages_add_up_to_the_rounded_total_and_none_is_negative(frames, sid
     assert round(sum(stage.seconds for stage in estimate.stages), 1) == estimate.total_seconds
     assert round(sum(stage.seconds for stage in estimate.stages[:-1]), 1) == estimate.setup_seconds
     assert all(stage.seconds >= 0 for stage in estimate.stages)
+
+
+def test_a_lora_s_forwards_replace_the_model_s_in_the_steps_and_the_time():
+    model = replace(FLAT, forwards=8, stage_2=(1.0, 0.0))
+    plain = estimate_clip(model, 960, 544, 121)
+    fewer = estimate_clip(model, 960, 544, 121, forwards=6)
+    assert fewer.steps == 6 and plain.steps != 6
+    assert fewer.total_seconds is not None and plain.total_seconds is not None
+    assert fewer.total_seconds < plain.total_seconds
+    assert estimate_clip(None, 960, 544, 121, forwards=6).steps == 6
