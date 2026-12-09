@@ -1242,7 +1242,7 @@ def test_an_edit_prompt_opens_with_the_guide_s_summary_once(prompt):
 def test_a_base_edit_needs_the_reference_pack_and_names_it(ready):
     models = Path(ready.settings["model_dir"])
     gateway = MinimaxH3BackendGateway(ready)
-    with pytest.raises(InvalidJob, match=r"^An H3 edit needs the reference pack, h3-ref-dit-q8\. "):
+    with pytest.raises(InvalidJob, match=r"^The h3-ref-dit-q8 folder in the H3 model folder is incomplete\. Fetch it"):
         gateway._check_reference_pack(models)
 
     write_flash_pack(models, REFERENCE_PACK, [])
@@ -1253,7 +1253,10 @@ def test_a_base_edit_needs_the_reference_pack_and_names_it(ready):
 def test_a_flash_edit_needs_the_flash_reference_pack(flash_ready):
     models = Path(flash_ready.settings["model_dir"])
     gateway = MinimaxH3FlashBackendGateway(flash_ready)
-    with pytest.raises(InvalidJob, match=r"^An H3 Flash edit needs the reference pack, h3-flash-ref-dit-q8\. "):
+    with pytest.raises(
+        InvalidJob,
+        match=r"^The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete\. ",
+    ):
         gateway._check_reference_pack(models)
 
     write_flash_pack(models, FLASH_PICTURE_PACK, [9])

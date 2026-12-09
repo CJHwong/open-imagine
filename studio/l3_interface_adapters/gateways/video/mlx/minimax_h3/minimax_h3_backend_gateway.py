@@ -358,7 +358,7 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         """An edit reads its source on the Ref2VA transformer, a second download for either model."""
         pack = FLASH_PICTURE_PACK if self._variant.flash else REFERENCE_PACK
         if refusal := missing_pack(models, pack):
-            raise InvalidJob(f"{refusal} An {self._variant.name} edit needs it. Complete the reference pack setup.")
+            raise InvalidJob(refusal)
 
     def _lora_files(self, job):
         """Each pick as the file and the scale the engine loads, in the order picked.
