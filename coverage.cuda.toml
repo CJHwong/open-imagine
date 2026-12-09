@@ -38,6 +38,9 @@ omit = [
     # Layout's runtime builds diffusers classes and an ancestral scheduler with torch, which
     # lives in the child's environment. Its test skips here; the Mac suite covers it.
     "studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/layout.py",
+    # The H3 child's LoRA hook and Remake pieces run on real torch tensors, and torch lives in
+    # the child's environment. Their tests skip here; the Mac suite covers the child at 100%.
+    "studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/minimax_h3_cuda_child.py",
     "studio/l3_interface_adapters/gateways/image/mlx/qwen_image_2_1_turbo/official_qwen_turbo_backend_gateway.py",
     "studio/l3_interface_adapters/gateways/image/qwen_runtime/edit.py",
     "studio/l3_interface_adapters/gateways/image/qwen_runtime/generator.py",
