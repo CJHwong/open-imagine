@@ -115,21 +115,127 @@ class Steps(dict):
 
 
 class Sequence:
-    def __init__(self, *names):
-        self.sub_blocks = Steps((name, object()) for name in names)
+    def __init__(self, *names, **blocks):
+        self.sub_blocks = Steps((name, blocks.get(name, object())) for name in names)
+
+
+class MiniMaxH3ResizeStep:
+    """diffusers' `fl2va` resize step: it resolves the keyframes and their anchors from `image`
+    and `last_image`."""
+
+    @property
+    def inputs(self):
+        return [("input", "image"), ("input", "last_image")]
+
+    def __call__(self, components, state):
+        pairs = [("first", state.get("image")), ("last", state.get("last_image"))]
+        state.set("keyframe_anchors", tuple(anchor for anchor, image in pairs if image is not None))
+        state.set("keyframes", [image for _, image in pairs if image is not None])
+        return components, state
+
+
+class MiniMaxH3PrepareLayoutStep:
+    """diffusers' `t2va` and `fl2va` layout step: one rotary time per row, keyframe blocks after
+    the text, each at the text length."""
+
+    @staticmethod
+    def build_packed_sequence(tags, frames, height, width, audio, patch, channels, audio_tag, video_tag, anchors=()):
+        rows = (height // patch[1]) * (width // patch[2])
+        times = np.zeros((len(tags) + len(anchors) * rows, 3))
+        for index, anchor in enumerate(anchors):
+            if anchor not in ("first", "last"):
+                raise ValueError(f"A keyframe anchor must be 'first' or 'last', got {anchor!r}.")
+            times[len(tags) + index * rows : len(tags) + (index + 1) * rows, 0] = len(tags) + (
+                999 if anchor == "last" else 0
+            )
+        return times, "tags", "video", "audio", "text", len(anchors) * rows, 0
+
+
+class Switch:
+    """diffusers' `ConditionalPipelineBlocks`: a branch per workflow, picked from the inputs."""
+
+    def __init__(self, keyframe_branch, **branches):
+        self.block_trigger_inputs = ["references", "image", "last_image"]
+        self.sub_blocks = Steps(branches)
+        self.keyframe_branch = keyframe_branch
+
+    def select_block(self, **inputs):
+        if inputs.get("references") is not None:
+            return "ref2va"
+        if inputs.get("image") is not None or inputs.get("last_image") is not None:
+            return self.keyframe_branch
+        return None
+
+
+class MiniMaxH3Ref2VAReferenceEncoderStep:
+    """diffusers' `ref2va` encoder: one latent per visual reference."""
+
+    @property
+    def inputs(self):
+        return [("input", "references")]
+
+    def __call__(self, components, state):
+        state.set("condition_latents", [f"ref {index}" for index, _ in enumerate(state.get("references") or ())])
+        return components, state
+
+
+class MiniMaxH3Ref2VAPrepareLayoutStep:
+    """diffusers' `ref2va` layout step. Its builder names what it was given, so a test reads it."""
+
+    @staticmethod
+    def build_ref2va_packed_sequence(tags, references, latents, *rest):
+        return ("built", tuple(latents))
+
+    def __call__(self, components, state):
+        geometry = (22, 4, 6, 122, (1, 2, 2), 2, 2, 0)
+        state.set(
+            "packed", self.build_ref2va_packed_sequence(state["tags"], [], state["condition_latents"], [], *geometry)
+        )
+        return components, state
+
+
+class Arrays(np.ndarray):
+    """A tensor's `.numpy()`, on numpy."""
+
+    def numpy(self):
+        return np.asarray(self)
 
 
 def workflow_blocks():
-    """`MiniMaxH3Blocks`' shape: three denoise sequences under one conditional step, beside steps
-    that hold none."""
-    denoise = SimpleNamespace(
+    """`MiniMaxH3Blocks`' shape: four workflow switches, the last of which holds the three denoise
+    sequences, beside steps that hold none."""
+    denoise = Switch(
+        "fl2va",
+        t2va=Sequence(
+            "prepare_layout",
+            "prepare_latents",
+            "set_timesteps",
+            "denoise",
+            "after_denoise",
+            prepare_layout=MiniMaxH3PrepareLayoutStep(),
+        ),
+        fl2va=Sequence(
+            "prepare_layout", "set_timesteps", "denoise", "after_denoise", prepare_layout=MiniMaxH3PrepareLayoutStep()
+        ),
+        ref2va=Sequence(
+            "prepare_layout",
+            "prepare_latents_ref2va",
+            "set_timesteps",
+            "denoise",
+            "after_denoise",
+            prepare_layout=MiniMaxH3Ref2VAPrepareLayoutStep(),
+        ),
+    )
+    return SimpleNamespace(
         sub_blocks=Steps(
-            t2va=Sequence("prepare_layout", "prepare_latents", "set_timesteps", "denoise", "after_denoise"),
-            fl2va=Sequence("prepare_layout", "set_timesteps", "denoise", "after_denoise"),
-            ref2va=Sequence("prepare_layout", "prepare_latents_ref2va", "set_timesteps", "denoise", "after_denoise"),
+            before_encode=Switch("keyframes", ref2va=object(), keyframes=MiniMaxH3ResizeStep()),
+            text_encoder=Sequence("encode"),
+            text_switch=Switch("fl2va", ref2va=object(), fl2va=object(), t2va=object()),
+            vae_encoder=Switch("keyframes", ref2va=MiniMaxH3Ref2VAReferenceEncoderStep(), keyframes=object()),
+            denoise=denoise,
+            decode=object(),
         )
     )
-    return SimpleNamespace(sub_blocks=Steps(text_encoder=Sequence("encode"), denoise=denoise, decode=object()))
 
 
 class NoGrad:
@@ -203,6 +309,7 @@ def world(monkeypatch, tmp_path):
         MiniMaxH3Blocks=Blocks,
         MiniMaxH3ImageReference=lambda image: ("picture", image.size),
         MiniMaxH3AudioReference=lambda audio, sample_rate: ("track", audio, sample_rate),
+        MiniMaxH3VideoReference=lambda frames, fps, audio, sample_rate: ("clip", frames.shape, fps, audio, sample_rate),
     )
 
     def encode_video(frames, fps, output_path, audio, audio_sample_rate):
@@ -210,10 +317,17 @@ def world(monkeypatch, tmp_path):
         Path(output_path).write_bytes(b"mp4")
 
     exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
+    layout = fake_module("diffusers.modular_pipelines.minimax_h3.before_denoise", _ROPE_FRAME_RESCALE=5.0 / 3.0)
+    encoders = fake_module(
+        "diffusers.modular_pipelines.minimax_h3.encoders",
+        encode_vae_condition=lambda vae, pixels, mean, std, seed: ("keyframe latent", seed),
+    )
     for name, module in (
+        ("diffusers.modular_pipelines.minimax_h3.encoders", encoders),
         ("diffusers", diffusers),
         ("diffusers.modular_pipelines", modular),
         ("diffusers.modular_pipelines.minimax_h3", references),
+        ("diffusers.modular_pipelines.minimax_h3.before_denoise", layout),
         ("diffusers.utils", types.ModuleType("diffusers.utils")),
         ("diffusers.utils.export_utils", exporter),
     ):
@@ -581,7 +695,16 @@ def test_flash_lifts_only_its_text_clip_sound_to_the_base_level(flash):
 def test_flash_leaves_its_picture_clip_sound_alone(flash):
     pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
     flash.pipe.sound = np.ones((2, 10), dtype=np.float32)
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 6,
+        "forwards": 6,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png()]}, flash=True)
     assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
 
@@ -663,7 +786,16 @@ def test_a_track_runs_the_reference_workflow_and_the_clip_carries_the_generated_
     to the track; the sound generated with the frames is the one that matches them."""
     fake_av(monkeypatch, np.ones((2, 32000 * 10), dtype=np.float32))
     pipe = child.load("m", "/local")
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 2,
+        "forwards": 1,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png(), png((0, 0, 255))], "audio": base64.b64encode(b"wav").decode()})
 
     references = pipe.calls[-1]["references"]
@@ -675,7 +807,16 @@ def test_a_track_runs_the_reference_workflow_and_the_clip_carries_the_generated_
 
 def test_pictures_without_a_track_run_the_reference_workflow_with_pictures_only(world):
     pipe = child.load("m", "/local")
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 2,
+        "forwards": 1,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png(), png((0, 0, 255))]})
 
     assert pipe.calls[-1]["references"] == [("picture", (8, 8)), ("picture", (8, 8))]
@@ -1154,7 +1295,16 @@ def test_a_silent_driven_clip_stays_silent(flash, monkeypatch):
 def test_a_drive_with_pictures_runs_the_reference_workflow(world, monkeypatch):
     monkeypatch.setattr(child, "drive_track", lambda pipe, job, frames: np.zeros((2, 4), dtype=np.float32))
     pipe = child.load("m", "/local")
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 2,
+        "forwards": 1,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png()], "audio_drive": "a"})
 
     assert pipe.calls[-1]["references"] == [("picture", (8, 8))]
@@ -1177,3 +1327,399 @@ def test_only_a_decode_error_rejects_a_track(world, monkeypatch, failure, reject
     )
     with pytest.raises(child.Rejected if rejected else type(failure)):
         child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100)
+
+
+class State(dict):
+    """diffusers' `PipelineState`: values read and written by name."""
+
+    def set(self, key, value):
+        self[key] = value
+
+
+def keyframe_steps(world):
+    child.load("m", "/local")
+    tree = world.blocks.sub_blocks
+    return (
+        tree,
+        tree["before_encode"].sub_blocks["keyframes"],
+        tree["denoise"].sub_blocks["fl2va"].sub_blocks["prepare_layout"],
+    )
+
+
+def test_every_switch_picks_the_keyframe_branch_for_a_timed_keyframe_alone(world):
+    tree, _, _ = keyframe_steps(world)
+    switches = [tree[name] for name in ("before_encode", "text_switch", "vae_encoder", "denoise")]
+
+    assert [switch.select_block(timed_keyframes=[("image", 36)]) for switch in switches] == [
+        "keyframes",
+        "fl2va",
+        "keyframes",
+        "fl2va",
+    ]
+    assert all(switch.select_block() is None for switch in switches)
+    assert all(switch.select_block(references=[1], timed_keyframes=[("image", 36)]) == "ref2va" for switch in switches)
+    assert all("timed_keyframes" in switch.block_trigger_inputs for switch in switches)
+
+
+def test_only_the_resize_step_is_replaced_and_the_keyframe_encoder_is_kept(world):
+    """The VAE encoder's switch names its keyframe branch "keyframes" as well."""
+    encoder = workflow_blocks().sub_blocks["vae_encoder"].sub_blocks["keyframes"]
+    tree, resize, _ = keyframe_steps(world)
+
+    assert isinstance(resize, MiniMaxH3ResizeStep) and type(resize) is not MiniMaxH3ResizeStep
+    assert type(tree["vae_encoder"].sub_blocks["keyframes"]) is type(encoder)
+    assert ("input", "timed_keyframes") in resize.inputs
+
+
+def test_a_pipeline_with_another_count_of_switches_is_refused(world):
+    blocks = workflow_blocks()
+    del blocks.sub_blocks["text_switch"]
+    with pytest.raises(RuntimeError, match="3 workflow switches, 1 keyframe resize steps and 2 keyframe layouts"):
+        child.insert_keyframe_steps(blocks)
+
+
+def test_timed_keyframes_join_the_ends_in_the_order_of_their_frames(world):
+    _, resize, _ = keyframe_steps(world)
+    state = State(image="a", last_image="d", timed_keyframes=[("c", 90), ("b", 30)])
+
+    resize(SimpleNamespace(vae_spatial_compression_ratio=16), state)
+
+    assert state["keyframe_anchors"] == ("first", "frame:30", "frame:90", "last")
+    assert state["keyframes"] == ["a", "b", "c", "d"]
+
+
+def test_a_clip_without_a_timed_keyframe_keeps_the_resize_steps_own_result(world):
+    _, resize, _ = keyframe_steps(world)
+    state = State(image="a", last_image="d", timed_keyframes=None)
+
+    resize(None, state)
+
+    assert (state["keyframe_anchors"], state["keyframes"]) == (("first", "last"), ["a", "d"])
+
+
+def test_a_timed_keyframe_sits_on_its_frames_rotary_time_and_the_ends_stay_diffusers_own(world):
+    """Frame i sits at the text length plus i times 5/3, the clock each generated frame is on."""
+    _, _, layout = keyframe_steps(world)
+    tags, geometry = np.ones(10), (22, 4, 4, 122, (1, 2, 2), 2, 2, 0)
+
+    timed = layout.build_packed_sequence(tags, *geometry, ("first", "frame:36", "last"))
+    ends = MiniMaxH3PrepareLayoutStep.build_packed_sequence(tags, *geometry, ("first", "first", "last"))
+
+    assert list(timed[0][10::4, 0]) == [10, 10 + 36 * 5 / 3, 10 + 999]
+    assert np.array_equal(np.delete(timed[0], range(14, 18), 0), np.delete(ends[0], range(14, 18), 0))
+    assert timed[5] == 12
+    plain = MiniMaxH3PrepareLayoutStep.build_packed_sequence(tags, *geometry, ("first", "last"))
+    assert np.array_equal(layout.build_packed_sequence(tags, *geometry, ("first", "last"))[0], plain[0])
+
+
+def test_the_alignment_sentence_opens_a_prompt_only_when_a_keyframe_sits_inside_the_clip():
+    assert child.aligned_prompt("A kite.", ["first", "last"], 73) == "A kite."
+    assert child.aligned_prompt("A kite.", ["last"], 73) == "A kite."
+    assert child.aligned_prompt(" A kite.", ["first", "frame:36", "last"], 73) == (
+        "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the "
+        "0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 1.50-second mark of the "
+        "target video; Picture 3 (from Shot 1) aligns with the 3.04-second mark of the target video.\n\nA kite."
+    )
+
+
+def test_the_alignment_sentence_names_the_final_shot_and_is_not_written_twice():
+    shots = child.aligned_prompt("[Shot 1] a kite. [Shot 2] a lake.", ["frame:12"], 73)
+    assert shots.startswith("How the reference pictures align with the target video — Picture 1 (from Shot 2)")
+    written = "How the reference pictures align with the target video — mine.\n\nA kite."
+    assert child.aligned_prompt(written, ["frame:12"], 73) == written
+
+
+def test_a_keyframe_inside_the_clip_is_fitted_and_timed_and_the_prompt_says_when(world):
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(pipe, {**job, "first": png(size=(40, 30)), "keyframes": [{"png": png(size=(20, 20)), "frame": 36}]})
+
+    arguments = pipe.calls[-1]
+    [(image, frame)] = arguments["timed_keyframes"]
+    assert (image.size, frame) == ((32, 18), 36)
+    assert "1.50-second mark" in arguments["prompt"] and arguments["prompt"].endswith("\n\np")
+    child.run(pipe, {**job, "first": png(size=(40, 30))})
+    assert "timed_keyframes" not in pipe.calls[-1] and pipe.calls[-1]["prompt"] == "p"
+
+
+def fake_clip_av(monkeypatch, count, rotation=0.0, rate=30, video=True, sound=None):
+    """PyAV over a clip of `count` 4 x 6 frames at `rate`, each frame's red value its index."""
+
+    class Frame:
+        def __init__(self, index):
+            self.index = index
+            self.rotation = rotation
+
+        def to_ndarray(self, format):
+            assert format == "rgb24"
+            frame = np.zeros((4, 6, 3), dtype=np.uint8)
+            frame[..., 0] = self.index
+            return frame
+
+    class Container:
+        def __init__(self, source):
+            self.read = 0
+            stream = SimpleNamespace(average_rate=rate, guessed_rate=None)
+            self.streams = SimpleNamespace(video=[stream] if video else [])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def decode(self, stream):
+            for index in range(count):
+                self.read += 1
+                decoded.append(index)
+                yield Frame(index)
+
+    decoded = []
+    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container, FFmpegError=FFmpegError))
+    return decoded
+
+
+def test_a_reference_clip_is_decoded_in_memory_only_as_far_as_the_clip_being_made_lasts(world, monkeypatch):
+    """73 frames at 24 fps last 3.04 s, which is 92 frames of a 30 fps clip, and one more."""
+    decoded = fake_clip_av(monkeypatch, 400, rate=30)
+    clip, fps = child.decode_clip(base64.b64encode(b"mp4").decode(), 73)
+    assert (clip.shape, fps, len(decoded)) == ((93, 4, 6, 3), 30.0, 93)
+
+
+@pytest.mark.parametrize("rotation", [90.0, -90.0])
+def test_a_reference_clip_with_a_display_rotation_is_turned_upright(world, monkeypatch, rotation):
+    fake_clip_av(monkeypatch, 5, rotation=rotation, rate=24)
+    clip, _ = child.decode_clip(base64.b64encode(b"mp4").decode(), 73)
+    assert clip.shape == (5, 6, 4, 3)
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"video": False}, "holds no video"),
+        ({"rate": 0}, "names no frame rate"),
+        ({"count": 0}, "holds no frame"),
+    ],
+)
+def test_a_reference_clip_the_child_cannot_read_is_refused_by_what_is_missing(world, monkeypatch, settings, message):
+    fake_clip_av(monkeypatch, **{"count": 3, **settings})
+    with pytest.raises(ValueError, match=message):
+        child.decode_clip(base64.b64encode(b"mp4").decode(), 73)
+
+
+def test_listed_references_keep_their_order_and_a_clip_carries_its_sound_only_when_asked(world, monkeypatch):
+    pipe = child.load("m", "/local")
+    pipe.components["audio_sampling_rate"] = 32000
+    tracks = []
+    monkeypatch.setattr(child, "decode_clip", lambda encoded, frames: (np.zeros((9, 4, 6, 3)), 25.0))
+    monkeypatch.setattr(
+        child, "decode_track", lambda encoded, rate, limit: tracks.append((encoded, limit)) or np.zeros((2, 4))
+    )
+    listed = [
+        {"kind": "video", "data": "c1", "sound": True},
+        {"kind": "picture", "png": png()},
+        {"kind": "video", "data": "c2", "sound": False},
+        {"kind": "audio", "data": "a1"},
+    ]
+
+    references = child.media_references(pipe, listed, 73)
+
+    assert [reference[0] for reference in references] == ["clip", "picture", "clip", "track"]
+    assert references[0][3] == ("tensor", (2, 4)) and references[0][4] == 32000
+    assert references[2][3:] == (None, None)
+    assert tracks == [("c1", 97333), ("a1", 97333)]
+
+
+def test_a_run_with_listed_references_sets_the_reference_edge_and_skips_the_picture_form(world, monkeypatch):
+    pipe = child.load("m", "/local")
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: ["listed", len(listed)])
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(
+        pipe, {**job, "references": [{"kind": "picture", "png": png()}], "reference_edge": 288, "picture_edge": 512}
+    )
+
+    assert pipe.calls[-1]["references"] == ["listed", 1]
+    assert pipe.components["canvas_short_edge"] == 288
+    assert pipe.components["reference_image_short_edge"] == 512
+    assert pipe.components["canvas_max_pixels"] == int(288 * 288 * 1344 / 768)
+
+
+def test_a_square_grid_spans_zero_to_thirty_two_and_a_wide_one_is_centred_on_its_own_area():
+    square, width = child.spatial_grid(4, 4, 2, 2)
+    assert list(width) == [0, 16] and square.tolist() == [[0, 0], [0, 16], [16, 0], [16, 16]]
+    wide, width = child.spatial_grid(2, 8, 1, 2)
+    assert list(width) == [-16, 0, 16, 32] and wide.shape == (8, 2)
+
+
+class TextTags(np.ndarray):
+    def numpy(self):
+        return np.asarray(self)
+
+
+def reference_steps(world):
+    child.load("m", "/local")
+    tree = world.blocks.sub_blocks
+    return tree["vae_encoder"].sub_blocks["ref2va"], tree["denoise"].sub_blocks["ref2va"].sub_blocks["prepare_layout"]
+
+
+def test_keyframes_beside_references_are_encoded_after_them_and_the_layout_is_told_their_frames(world, monkeypatch):
+    encoder, layout = reference_steps(world)
+    monkeypatch.setattr(sys.modules["torch"], "from_numpy", lambda array: FakeTensorish(array), raising=False)
+    components = SimpleNamespace(
+        _execution_device="cuda", vae="vae", pixel_mean=0, pixel_std=1, keyframe_encode_seed=42
+    )
+    state = State(
+        references=["picture"], reference_keyframes=[(Image.new("RGB", (4, 2)), 0), (Image.new("RGB", (4, 2)), 36)]
+    )
+
+    encoder(components, state)
+    seen = []
+    monkeypatch.setattr(child, "splice_keyframes", lambda packed, *rest: seen.append((packed, rest)) or "spliced")
+    laid = State(state, tags=np.ones(3))
+    layout(None, laid)
+
+    assert state["condition_latents"] == ["ref 0", ("keyframe latent", 42), ("keyframe latent", 42)]
+    assert seen == [(("built", ("ref 0",)), ((0, 36), 3, 4, 6, (1, 2, 2), 0))] and laid["packed"] == "spliced"
+    assert ("input", "reference_keyframes") in encoder.inputs
+
+
+class FakeTensorish:
+    def __init__(self, array):
+        self.array = array
+
+    def to(self, device):
+        return self
+
+    def permute(self, *order):
+        return self
+
+    def __getitem__(self, index):
+        return self
+
+
+def test_a_run_without_reference_keyframes_encodes_and_packs_as_diffusers_does(world):
+    encoder, layout = reference_steps(world)
+    state = State(references=["picture"], reference_keyframes=None, tags=np.ones(3))
+    encoder(None, state)
+    layout(None, state)
+    assert state["condition_latents"] == ["ref 0"]
+    assert state["packed"] == ("built", ("ref 0",)) and layout.frames == ()
+
+
+def test_a_keyframe_block_goes_in_at_the_first_target_audio_row_on_the_targets_clock(monkeypatch):
+    """3 text rows, a 4-row picture, then 2 target audio rows from time 4 and 4 target video rows.
+    A keyframe on frame 6 over a 4 x 4 latent frame adds 4 rows at 4 + 6 x 5/3."""
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(from_numpy=lambda array: array))
+    positions = np.zeros((13, 3))
+    positions[7:9, 0] = 4
+    tags = np.array([1, 1, 1, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0])
+    packed = tuple(
+        array.view(Arrays) for array in (positions, tags, np.array([3, 4, 5, 6, 9, 10, 11, 12]), np.array([7, 8]))
+    )
+
+    spliced = child.splice_keyframes((*packed, "text", 4, 0), (6,), 3, 4, 4, (1, 2, 2), 0)
+
+    positions, tags, video, audio, text, video_rows, audio_rows = spliced
+    assert list(positions[7:11, 0]) == [14.0] * 4
+    grid, _ = child.spatial_grid(4, 4, 2, 2)
+    assert np.array_equal(positions[7:11, 1:], grid)
+    assert list(tags[7:11]) == [0] * 4 and list(tags[11:13]) == [2, 2]
+    assert list(video) == [3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16] and list(audio) == [11, 12]
+    assert (text, video_rows, audio_rows) == ("text", 8, 0)
+
+
+def test_a_tree_without_one_reference_encoder_and_one_reference_layout_is_refused(world):
+    blocks = workflow_blocks()
+    blocks.sub_blocks["vae_encoder"].sub_blocks["ref2va"] = object()
+    with pytest.raises(RuntimeError, match="0 reference encoders and 1 reference layouts"):
+        child.insert_reference_keyframe_steps(blocks)
+
+
+def test_pictures_with_keyframes_on_ref2va_carry_the_keyframes_fitted_and_the_picture_edge(world):
+    pipe = child.load("m", "/local")
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
+
+    child.run(
+        pipe,
+        {
+            **job,
+            "pictures": [png()],
+            "reference_keyframes": [{"png": png(size=(40, 30)), "frame": 36}],
+            "picture_edge": 512,
+        },
+    )
+
+    arguments = pipe.calls[-1]
+    [(image, frame)] = arguments["reference_keyframes"]
+    assert (image.size, frame, len(arguments["references"])) == ((32, 18), 36, 1)
+    assert pipe.components["reference_image_short_edge"] == 512 and arguments["prompt"] == "p"
+    child.run(pipe, {**job, "pictures": [png()], "picture_edge": 384})
+    assert pipe.components["reference_image_short_edge"] == 384 and "reference_keyframes" not in pipe.calls[-1]
+
+
+@pytest.mark.parametrize(("rate", "count", "frames"), [(24, 10, 10), (30, 10, 8), (12, 11, 22)])
+def test_a_probe_counts_a_clips_frames_on_the_models_clock_without_cutting_it(world, monkeypatch, rate, count, frames):
+    """diffusers holds frame i until slot floor(i * 24 / rate + 0.5), so 10 frames at 30 fps
+    are 8 at 24, and 11 at 12 fps are 22. A probe counts every frame, past the clip's window."""
+    decoded = fake_clip_av(monkeypatch, count, rate=rate)
+    reply = child.probe_clips({"type": "probe", "clips": [{"index": 3, "kind": "video", "data": "AA=="}], "rate": 24})
+    assert reply == {"clips": [{"index": 3, "frames": frames, "rate": 24.0}]}
+    assert len(decoded) == count
+
+
+@pytest.mark.parametrize("settings", [{"video": False}, {"rate": 0}, {"count": 0}])
+def test_a_clip_the_probe_cannot_read_is_named_unreadable(world, monkeypatch, settings):
+    fake_clip_av(monkeypatch, **{"count": 3, **settings})
+    reply = child.probe_clips({"clips": [{"index": 0, "data": "AA=="}]})
+    assert reply == {"clips": [{"index": 0, "error": "unreadable"}]}
+
+
+def test_a_clip_pyav_cannot_open_is_named_unreadable(world, monkeypatch):
+    fake_clip_av(monkeypatch, 3)
+
+    def broken(source):
+        raise FFmpegError("Invalid data found when processing input")
+
+    monkeypatch.setattr(sys.modules["av"], "open", broken)
+    assert child.probe_clips({"clips": [{"index": 1, "data": "AA=="}]})["clips"] == [
+        {"index": 1, "error": "unreadable"}
+    ]
+
+
+def test_a_loaded_child_answers_a_probe_between_runs(world, monkeypatch, capsys):
+    fake_clip_av(monkeypatch, 5, rate=24)
+    monkeypatch.setattr(sys, "argv", ["child"])
+    monkeypatch.setattr(
+        sys,
+        "stdin",
+        io.StringIO(json.dumps({"type": "probe", "clips": [{"index": 0, "data": "AA=="}], "request_id": "p"}) + "\n"),
+    )
+    monkeypatch.setattr(child, "snapshot", lambda model, revision: "/local")
+
+    assert child.main() == 0
+
+    [reply] = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert reply == {"clips": [{"index": 0, "frames": 5, "rate": 24.0}], "request_id": "p"}
+
+
+def test_a_probe_child_loads_nothing_needs_no_gpu_and_refuses_a_run(world, monkeypatch, capsys):
+    fake_clip_av(monkeypatch, 5, rate=24)
+    sys.modules["torch"].cuda.is_available = lambda: False
+    monkeypatch.setattr(child, "load", Mock(side_effect=AssertionError("a probe child loads no weights")))
+    jobs = [
+        json.dumps({"type": "probe", "clips": [{"index": 0, "data": "AA=="}], "request_id": "p"}),
+        json.dumps({"request_id": "r"}),
+    ]
+    monkeypatch.setattr(sys, "argv", ["child", "--probe"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(jobs) + "\n"))
+
+    assert child.main() == 0
+
+    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert replies[0]["clips"] == [{"index": 0, "frames": 5, "rate": 24.0}]
+    assert replies[1] == {
+        "error": "RuntimeError: This child was started with --probe and runs no clip.",
+        "request_id": "r",
+    }

@@ -5,21 +5,69 @@ import base64
 from collections.abc import Callable
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
-from studio.l1_entities.reference import DRIVE
+from studio.l1_entities.reference import DRIVE, VIDEO
 from studio.l1_entities.video_capabilities import VideoCapabilities
-from studio.l1_entities.video_job import VideoJob, VideoResult
+from studio.l1_entities.video_job import (
+    VideoAudio,
+    VideoClipReference,
+    VideoJob,
+    VideoPicture,
+    VideoReference,
+    VideoResult,
+)
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
     FAST_STEPS,
     FLASH_STEPS,
+    PICTURE_EDGE,
+    REFERENCE_EDGE,
     STEPS,
 )
 
 
 def _png(reference) -> str:
     return base64.b64encode(reference.png).decode("ascii")
+
+
+def _bytes(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _medium(reference: VideoPicture | VideoClipReference | VideoAudio) -> dict:
+    """One reference as the child reads it: its kind, its bytes, and for a clip whether its own
+    soundtrack is a reference too."""
+    if isinstance(reference, VideoPicture):
+        return {"kind": "picture", "png": _png(reference)}
+    if isinstance(reference, VideoClipReference):
+        return {"kind": "video", "data": _bytes(reference.data), "sound": reference.with_sound}
+    return {"kind": "audio", "data": _bytes(reference.data)}
+
+
+def stills_by_frame(job: VideoJob, name: str) -> dict[int, VideoReference]:
+    """The keyframes by frame, refused when two share a frame or one falls off the clip."""
+    last = job.num_frames - 1
+    frames = [reference.frame_index for reference in job.references]
+    if len(set(frames)) < len(frames):
+        raise InvalidJob(f"{name} on CUDA takes one still per frame. Remove the second still on the same frame.")
+    for reference in job.references:
+        if not 0 <= reference.frame_index <= last:
+            raise InvalidJob(
+                f"{name} on CUDA places a still on frame 0 to {last}. Move the still at frame {reference.frame_index}."
+            )
+    return {reference.frame_index: reference for reference in job.references}
+
+
+def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
+    """Pictures, an optional reference track, and every keyframe by its frame, on `ref2va`, as
+    Viggle Remake runs them."""
+    by_frame = stills_by_frame(job, name)
+    payload["pictures"] = [_png(picture) for picture in job.pictures]
+    if track is not None:
+        payload["audio"] = base64.b64encode(track.data).decode("ascii")
+    payload["reference_keyframes"] = [{"png": _png(by_frame[frame]), "frame": frame} for frame in sorted(by_frame)]
+    return payload
 
 
 def base_schedule(fast_mode: bool) -> tuple[int, int]:
@@ -37,7 +85,10 @@ def flash_schedule(fast_mode: bool) -> tuple[int, int]:
 
 
 def clip_payload(
-    job: VideoJob, name: str = CAPABILITIES.name, schedule: Callable[[bool], tuple[int, int]] = base_schedule
+    job: VideoJob,
+    name: str = CAPABILITIES.name,
+    schedule: Callable[[bool], tuple[int, int]] = base_schedule,
+    reference_edge: int = REFERENCE_EDGE,
 ) -> dict:
     """One job as the child's JSON.
 
@@ -45,11 +96,15 @@ def clip_payload(
     follows it. It rides on any workflow, so it changes nothing else about the run.
 
     Pictures run the reference workflow, with a reference track when there is one. The pipeline
-    refuses a reference track on its own, and takes no keyframe beside the pictures. A reference
-    track steers the sound the model generates; the clip is not timed to it. A reference track
-    sent with keyframes and no pictures is the older form of the same run: each keyframe stands
-    for a picture, wherever it was placed. Otherwise a still is a keyframe, which the pipeline
-    takes only as the first or the last frame.
+    refuses a reference track on its own. A reference track steers the sound the model generates;
+    the clip is not timed to it. Otherwise a still is a keyframe on its frame: the first and the
+    last frame go to the pipeline as its own two, and a keyframe inside the clip goes to the child,
+    which places it on that frame.
+
+    Keyframes beside pictures run the reference workflow too, each keyframe held on its frame,
+    with a reference track when there is one. A reference track beside keyframes needs a picture:
+    the pipeline refuses a reference track on its own, and a keyframe sent as a picture would lose
+    its frame.
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
@@ -65,37 +120,49 @@ def clip_payload(
         "steps": steps,
         "forwards": forwards,
         "include_audio": job.include_audio,
+        # Every picture, on any workflow, goes on this short edge.
+        "picture_edge": PICTURE_EDGE,
     }
     track = job.audio
     if track is not None and job.audio_role == DRIVE:
         payload["audio_drive"] = base64.b64encode(track.data).decode("ascii")
         payload["audio_drive_offset"] = job.audio_start_seconds
         track = None
-    if job.pictures and job.references:
-        raise InvalidJob(f"{name} on CUDA takes pictures or keyframes, not both.")
-    pictures = job.pictures or (job.references if track is not None else ())
-    if track is not None and not pictures:
+    if job.clips or job.sounds:
+        # Every listed reference in the model's order, with a reference track last. The clips
+        # go on a canvas of `reference_edge` on its short side.
+        if job.references:
+            raise InvalidJob(
+                f"{name} on CUDA does not take keyframes with a reference clip or an audio reference. "
+                "Remove the keyframes, or the clips and audio references."
+            )
+        payload["references"] = [_medium(reference) for reference in job.reference_media()]
+        payload["reference_edge"] = reference_edge
+        return payload
+    if job.references and job.pictures:
+        return reference_keyframes(payload, job, name, track)
+    if track is not None and job.references:
+        raise InvalidJob(
+            f"{name} on CUDA does not take keyframes with an audio reference and no picture. "
+            "Add a picture of who or what to show, or send the track with role drive."
+        )
+    if track is not None and not job.pictures:
         raise InvalidJob(f"{name} on CUDA needs a picture with an audio track. Add a picture of who or what to show.")
-    if pictures:
-        payload["pictures"] = [_png(picture) for picture in pictures]
+    if job.pictures:
+        payload["pictures"] = [_png(picture) for picture in job.pictures]
         if track is not None:
             payload["audio"] = base64.b64encode(track.data).decode("ascii")
+    if not job.references:
         return payload
+    by_frame = stills_by_frame(job, name)
     last = job.num_frames - 1
-    frames = [reference.frame_index for reference in job.references]
-    if len(set(frames)) < len(frames):
-        raise InvalidJob(f"{name} on CUDA takes one still per frame. Remove the second still on the same frame.")
-    for reference in job.references:
-        if reference.frame_index not in (0, last):
-            raise InvalidJob(
-                f"{name} on CUDA places a still only on the first or the last frame. "
-                f"Move the still at frame {reference.frame_index} to frame 0 or {last}."
-            )
-    by_frame = {reference.frame_index: reference for reference in job.references}
     if 0 in by_frame:
         payload["first"] = _png(by_frame[0])
     if last in by_frame and last != 0:
         payload["last"] = _png(by_frame[last])
+    inside = sorted(frame for frame in by_frame if 0 < frame < last)
+    if inside:
+        payload["keyframes"] = [{"png": _png(by_frame[frame]), "frame": frame} for frame in inside]
     return payload
 
 
@@ -105,10 +172,14 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         child: StdioChild,
         capabilities: VideoCapabilities = CAPABILITIES,
         schedule: Callable[[bool], tuple[int, int]] = base_schedule,
+        reference_edge: int = REFERENCE_EDGE,
+        probe: StdioChild | None = None,
     ):
         self._child = child
+        self._probe = probe
         self._capabilities = capabilities
         self._schedule = schedule
+        self._reference_edge = reference_edge
 
     def capabilities(self) -> VideoCapabilities:
         return self._capabilities
@@ -124,7 +195,8 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     ) -> VideoResult:
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
-        payload = clip_payload(job, self._capabilities.name, self._schedule)
+        payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
+        self._check_clips(payload)
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:
@@ -142,3 +214,30 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
 
     def release(self) -> None:
         self._child.stop()
+
+    def _check_clips(self, payload: dict) -> None:
+        """Refuse a reference clip of a length the model does not take, before the run, from the
+        frames the child decodes on the model's clock. Only the child can read a clip here. A
+        loaded child answers between runs; otherwise a child that loads no weights answers, so a
+        refusal never costs a model load."""
+        clips = [
+            {"index": index, "kind": "video", "data": entry["data"]}
+            for index, entry in enumerate(payload.get("references", ()))
+            if entry["kind"] == "video"
+        ]
+        if not clips:
+            return
+        request = {"type": "probe", "clips": clips, "rate": self._capabilities.frame_rate}
+        if self._child.running() or self._probe is None:
+            reply = self._child.request(request, lambda step, total: None, lambda: False)
+        else:
+            try:
+                reply = self._probe.request(request, lambda step, total: None, lambda: False)
+            finally:
+                self._probe.stop()
+        kind = self._capabilities.mode("generate").kind(VIDEO)
+        assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
+        for clip in reply["clips"]:
+            if "error" in clip:
+                raise InvalidJob(f"{self._capabilities.name} could not read the reference clip. Send an MP4 or a MOV.")
+            kind.check_length(int(clip["frames"]), float(clip["rate"]))

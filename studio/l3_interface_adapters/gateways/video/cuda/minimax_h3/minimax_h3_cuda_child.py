@@ -56,7 +56,9 @@ import base64
 import functools
 import io
 import json
+import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -319,6 +321,8 @@ def build_pipeline(path: str, flash: bool = False):
         if counts != FLASH_SWAPS:
             raise RuntimeError(f"HyperFlow H3 Flash replaced {counts} blocks, where this child expects {FLASH_SWAPS}.")
     insert_drive_steps(blocks, *drive_steps())
+    insert_keyframe_steps(blocks)
+    insert_reference_keyframe_steps(blocks)
     return blocks.init_pipeline(path)
 
 
@@ -436,6 +440,328 @@ def drive_rows(audio_vae, waveform, latents: int):
     spread = np.asarray(settings.latents_std, dtype=np.float32).reshape(1, 1, -1)
     rows = ((found - mean) / spread).reshape(-1, settings.latent_channels)
     return torch.from_numpy(np.ascontiguousarray(rows))
+
+
+KEYFRAME_SELECTORS = 4
+"""The four switches that pick a workflow from the inputs: media preparation, the text encoder,
+the VAE encoder and the denoise sequence. Each picks `fl2va` on a first or last frame only."""
+KEYFRAME_LAYOUTS = 2
+"""The `t2va` and `fl2va` layout steps, one class. `t2va` anchors nothing, so the patch is inert there."""
+
+
+def insert_keyframe_steps(blocks) -> None:
+    """Let `fl2va` take a keyframe on any frame of the clip, not only on its ends.
+
+    diffusers' `fl2va` already carries a list of keyframes through the vision presentation, the
+    keyframe encode, the conditioning noise and the per-row timesteps. Three places tie it to the
+    ends: the switches, which see only `image` and `last_image`; the resize step, which builds the
+    anchors from those two; and the layout, which places only "first" and "last". This adds a
+    `timed_keyframes` input to all three. A clip without one runs exactly as before."""
+    selectors, layouts, resizes = [], [], []
+
+    def visit(container) -> None:
+        steps = getattr(container, "sub_blocks", None) or {}
+        if list(getattr(container, "block_trigger_inputs", ())) == ["references", "image", "last_image"]:
+            take_timed_keyframes(container)
+            selectors.append(container)
+            # The VAE encoder's switch names its keyframe branch "keyframes" too; only the resize
+            # step is replaced.
+            if type(steps.get("keyframes")).__name__ == "MiniMaxH3ResizeStep":
+                steps["keyframes"] = timed_resize(type(steps["keyframes"]))()
+                resizes.append(steps["keyframes"])
+        for block in list(steps.values()):
+            if type(block).__name__ == "MiniMaxH3PrepareLayoutStep":
+                block.build_packed_sequence = timed_layout(type(block).build_packed_sequence)
+                layouts.append(block)
+            visit(block)
+
+    visit(blocks)
+    found = (len(selectors), len(resizes), len(layouts))
+    if found != (KEYFRAME_SELECTORS, 1, KEYFRAME_LAYOUTS):
+        raise RuntimeError(
+            f"The pipeline has {found[0]} workflow switches, {found[1]} keyframe resize steps and {found[2]} "
+            f"keyframe layouts, where this child expects {KEYFRAME_SELECTORS}, 1 and {KEYFRAME_LAYOUTS}."
+        )
+
+
+def insert_reference_keyframe_steps(blocks) -> None:
+    """Let `ref2va` take keyframes beside its references, by the rule of Viggle Remake
+    (Viggle/Viggle-Remake@7e5be143, inference/sample.py, Apache-2.0): each keyframe is encoded
+    after the references and packed right before the target audio, on the target's clock at its
+    pixel frame times 5/3. The vision tower does not see it, so the prompt's <Picture n> names
+    the pictures only. Viggle lets its keyframes go at 1 - t = 0.9 for its LoRA; here they hold
+    for every step, as `fl2va` holds its keyframes. A run without `reference_keyframes` packs as
+    before."""
+    encoders, layouts = [], []
+
+    def visit(container) -> None:
+        steps = getattr(container, "sub_blocks", None) or {}
+        for name, block in list(steps.items()):
+            kind = type(block).__name__
+            if kind == "MiniMaxH3Ref2VAReferenceEncoderStep":
+                steps[name] = keyframed_references(type(block))()
+                encoders.append(steps[name])
+            elif kind == "MiniMaxH3Ref2VAPrepareLayoutStep":
+                steps[name] = keyframed_reference_layout(type(block))()
+                layouts.append(steps[name])
+            else:
+                visit(block)
+
+    visit(blocks)
+    if (len(encoders), len(layouts)) != (1, 1):
+        raise RuntimeError(
+            f"The pipeline has {len(encoders)} reference encoders and {len(layouts)} reference layouts, "
+            "where this child expects one of each."
+        )
+
+
+def keyframed_references(encode):
+    """diffusers' reference encoder, then each keyframe encoded the way `fl2va` encodes one."""
+    from diffusers.modular_pipelines import InputParam
+    from diffusers.modular_pipelines.minimax_h3.encoders import encode_vae_condition
+
+    class KeyframedReferences(encode):
+        @property
+        def inputs(self):
+            return [*super().inputs, InputParam("reference_keyframes", description="(image, frame) pairs.")]
+
+        def __call__(self, components, state):
+            import numpy as np
+            import torch
+
+            components, state = super().__call__(components, state)
+            keyframes = state.get("reference_keyframes") or ()
+            if keyframes:
+                encoded = [
+                    encode_vae_condition(
+                        components.vae,
+                        torch.from_numpy(np.array(image))
+                        .to(components._execution_device)
+                        .permute(2, 0, 1)[None, :, None],
+                        components.pixel_mean,
+                        components.pixel_std,
+                        components.keyframe_encode_seed,
+                    )
+                    for image, _ in keyframes
+                ]
+                state.set("condition_latents", [*state.get("condition_latents"), *encoded])
+            return components, state
+
+    return KeyframedReferences
+
+
+def keyframed_reference_layout(layout):
+    """diffusers' `ref2va` layout over the references, with the keyframe blocks spliced in."""
+
+    class KeyframedReferenceLayout(layout):
+        frames: tuple[int, ...] = ()
+
+        def __call__(self, components, state):
+            self.frames = tuple(frame for _, frame in state.get("reference_keyframes") or ())
+            return super().__call__(components, state)
+
+        def build_ref2va_packed_sequence(self, text_token_tags, references, condition_latents, *rest):
+            build = layout.build_ref2va_packed_sequence
+            count = len(self.frames)
+            plain = condition_latents[: len(condition_latents) - count]
+            packed = build(text_token_tags, references, plain, *rest)
+            if not count:
+                return packed
+            latent_height, latent_width, patch_size = rest[2], rest[3], rest[5]
+            return splice_keyframes(
+                packed, self.frames, text_token_tags.shape[0], latent_height, latent_width, patch_size, rest[8]
+            )
+
+    return KeyframedReferenceLayout
+
+
+def splice_keyframes(packed, frames, text, latent_height, latent_width, patch_size, video_tag):
+    """Viggle's splice: the keyframe blocks go in at the first target audio row, each at the
+    target's rotary origin plus its pixel frame times 5/3, and count as conditioning rows."""
+    import numpy as np
+    import torch
+
+    position_ids, tags, video_indices, audio_indices, text_indices, video_rows, audio_rows = packed
+    position_ids, tags = position_ids.numpy(), tags.numpy()
+    video_indices, audio_indices = video_indices.numpy(), audio_indices.numpy()
+    start = text + video_rows + audio_rows
+    origin = float(position_ids[start, 0])
+    grid, _ = spatial_grid(latent_height, latent_width, patch_size[1], patch_size[2])
+    blocks = []
+    for frame in frames:
+        block = np.zeros((len(grid), 3), dtype=np.float64)
+        block[:, 0] = origin + frame * ROPE_FRAME_RESCALE
+        block[:, 1:] = grid
+        blocks.append(block)
+    added = len(grid) * len(frames)
+    position_ids = np.concatenate([position_ids[:start], *blocks, position_ids[start:]])
+    tags = np.concatenate([tags[:start], np.full(added, video_tag, dtype=tags.dtype), tags[start:]])
+    video_indices = np.concatenate(
+        [
+            video_indices[video_indices < start],
+            np.arange(start, start + added),
+            video_indices[video_indices >= start] + added,
+        ]
+    )
+    audio_indices = np.where(audio_indices >= start, audio_indices + added, audio_indices)
+    arrays = [torch.from_numpy(array) for array in (position_ids, tags, video_indices, audio_indices)]
+    return (*arrays, text_indices, video_rows + added, audio_rows)
+
+
+def take_timed_keyframes(selector) -> None:
+    """Make one workflow switch pick the keyframe branch on a timed keyframe as well."""
+    original = selector.select_block
+    branch = "keyframes" if "keyframes" in selector.sub_blocks else "fl2va"
+
+    def select_block(**kwargs):
+        chosen = original(**kwargs)
+        if chosen is None and kwargs.get("timed_keyframes"):
+            return branch
+        return chosen
+
+    selector.select_block = select_block
+    selector.block_trigger_inputs = [*selector.block_trigger_inputs, "timed_keyframes"]
+
+
+def timed_resize(resize):
+    """diffusers' resize step, then each timed keyframe placed among the first and last frames by
+    its frame. The child fits a timed keyframe to the canvas before it gets here."""
+    from diffusers.modular_pipelines import InputParam
+
+    class TimedResize(resize):
+        @property
+        def inputs(self):
+            return [
+                *super().inputs,
+                InputParam("timed_keyframes", description="(image, frame) pairs, fitted to the canvas."),
+            ]
+
+        def __call__(self, components, state):
+            components, state = super().__call__(components, state)
+            # The anchors and keyframes are this step's outputs, which a block state does not read
+            # back, so they are merged on the pipeline state.
+            timed = [(f"frame:{frame}", image) for image, frame in state.get("timed_keyframes") or ()]
+            if timed:
+                entries = sorted(
+                    [*zip(state.get("keyframe_anchors"), state.get("keyframes"), strict=True), *timed],
+                    key=lambda entry: anchor_order(entry[0]),
+                )
+                state.set("keyframe_anchors", tuple(anchor for anchor, _ in entries))
+                state.set("keyframes", [image for _, image in entries])
+            return components, state
+
+    return TimedResize
+
+
+def set_picture_edge(pipe, edge: int) -> None:
+    """The short edge of a `ref2va` picture for this run, in place of diffusers' 2048
+    (before_encoder.py:222). The pipe is resident, so every run sets it."""
+    pipe.update_components(reference_image_short_edge=edge)
+
+
+def anchor_order(anchor: str) -> float:
+    if anchor == "first":
+        return float("-inf")
+    if anchor == "last":
+        return float("inf")
+    return float(anchor.split(":", 1)[1])
+
+
+def timed_layout(build):
+    """diffusers' layout, with each "frame:<i>" block moved from the first frame's rotary time to
+    pixel frame i's: the text length plus i times 5/3, the clock every generated latent frame sits
+    on. This is the rule of Phosphene's packing.py (2923645a, lines 431-445) and of the Mac engine
+    (minimax-h3-mlx 63893b3f, packing.py). The ends keep diffusers' own anchors, so a first and
+    last frame clip packs bit for bit as before."""
+    from diffusers.modular_pipelines.minimax_h3.before_denoise import _ROPE_FRAME_RESCALE
+
+    def build_packed_sequence(
+        text_token_tags,
+        num_latent_frames,
+        latent_height,
+        latent_width,
+        num_audio_latents,
+        patch_size,
+        audio_channels,
+        audio_tag,
+        video_tag,
+        keyframe_anchors=(),
+    ):
+        plain = tuple("first" if anchor.startswith("frame:") else anchor for anchor in keyframe_anchors)
+        packed = build(
+            text_token_tags,
+            num_latent_frames,
+            latent_height,
+            latent_width,
+            num_audio_latents,
+            patch_size,
+            audio_channels,
+            audio_tag,
+            video_tag,
+            plain,
+        )
+        rows = (latent_height // patch_size[1]) * (latent_width // patch_size[2])
+        start = text_token_tags.shape[0]
+        for index, anchor in enumerate(keyframe_anchors):
+            if anchor.startswith("frame:"):
+                frame = int(anchor.split(":", 1)[1])
+                packed[0][start + index * rows : start + (index + 1) * rows, 0] = start + frame * _ROPE_FRAME_RESCALE
+        return packed
+
+    return build_packed_sequence
+
+
+ROPE_SPATIAL_SCALE = 32.0
+ROPE_FRAME_RESCALE = 5.0 / 3.0
+
+
+def spatial_grid(height: int, width: int, patch_height: int, patch_width: int):
+    """The (h, w) rotary cells of one latent frame, each axis centred and scaled by 32 over the
+    frame's own area, and the width axis. numpy's linspace, as diffusers and the Mac build it."""
+    import numpy as np
+
+    area = np.sqrt(height * width)
+
+    def axis(size: int, patch: int):
+        ratio = size / area
+        left = (1.0 - ratio) / 2.0
+        return np.linspace(left, left + ratio, size // patch, endpoint=False) * ROPE_SPATIAL_SCALE
+
+    rows, columns = np.meshgrid(axis(height, patch_height), axis(width, patch_width), indexing="ij")
+    return np.stack([rows.reshape(-1), columns.reshape(-1)], axis=-1), axis(width, patch_width)
+
+
+ALIGNMENT_PREFIXES = ("for the target video", "how the reference pictures")
+
+
+def aligned_prompt(prompt: str, anchors: list[str], frames: int) -> str:
+    """The prompt opened by MiniMax's sentence that says when each keyframe falls, when a keyframe
+    sits inside the clip. MiniMax's prompt guide writes the sentence for a first and last frame
+    (MiniMax-H3 199b7d0e, skills/h3-prompt-writing/references/base-en.txt:23-31), and the Mac
+    engine extends it to a keyframe on any frame (minimax-h3-mlx 63893b3f, generate_staged.py,
+    `alignment_line`); this is the Mac's sentence. A clip on its ends alone keeps its prompt, so
+    it runs as it did before. The guide's dash is the model's own text and stays as it is."""
+    if all(anchor in ("first", "last") for anchor in anchors):
+        return prompt
+    if prompt.lstrip().lower().startswith(ALIGNMENT_PREFIXES):
+        return prompt
+    shots = [int(number) for number in re.findall(r"\[Shot (\d+)\]", prompt)]
+    final_shot = max(shots) if shots else 1
+    parts = [
+        f"Picture {index} (from Shot {1 if anchor == 'first' else final_shot}) aligns with the "
+        f"{anchor_seconds(anchor, frames):.2f}-second mark of the target video"
+        for index, anchor in enumerate(anchors, 1)
+    ]
+    line = "How the reference pictures align with the target video — " + "; ".join(parts) + "."
+    return f"{line}\n\n{prompt.lstrip()}"
+
+
+def anchor_seconds(anchor: str, frames: int) -> float:
+    if anchor == "first":
+        return 0.0
+    if anchor == "last":
+        return frames / 24
+    return int(anchor.split(":", 1)[1]) / 24
 
 
 def land_flash_transformer(pipe, name: str, path: str) -> None:
@@ -567,6 +893,120 @@ def drive_track(pipe, job: dict, frames: int):
     return np.pad(track, ((0, 0), (0, length - track.shape[1])))
 
 
+def media_references(pipe, listed: list[dict], frames: int) -> list:
+    """The references in the order the model reads them: pictures, reference clips with or
+    without their own soundtrack, and audio references. The prompt numbers each kind on its own,
+    as <Picture n>, <Video n> and <Audio n>. Every clip and track is decoded here, in memory."""
+    import torch
+    from diffusers.modular_pipelines.minimax_h3 import (
+        MiniMaxH3AudioReference,
+        MiniMaxH3ImageReference,
+        MiniMaxH3VideoReference,
+    )
+
+    rate = int(pipe.audio_sampling_rate)
+    length = round(frames / 24 * rate)
+    references = []
+    for entry in listed:
+        if entry["kind"] == "picture":
+            references.append(MiniMaxH3ImageReference(image=picture(entry["png"])))
+        elif entry["kind"] == "audio":
+            track = decode_track(entry["data"], rate, length)
+            references.append(MiniMaxH3AudioReference(audio=torch.from_numpy(track), sample_rate=rate))
+        else:
+            clip, fps = decode_clip(entry["data"], frames)
+            sound = None
+            if entry.get("sound"):
+                sound = torch.from_numpy(decode_track(entry["data"], rate, length))
+            references.append(
+                MiniMaxH3VideoReference(
+                    frames=clip, fps=fps, audio=sound, sample_rate=rate if sound is not None else None
+                )
+            )
+    return references
+
+
+def decode_clip(encoded: str, frames: int):
+    """A reference clip's frames as (count, height, width, 3) uint8 and the rate it carries,
+    decoded in memory, upright, and only as far as the clip being made lasts: the pipeline
+    resamples a reference to 24 fps and cuts it to the clip's length anyway. The rotation is
+    diffusers' own rule from `_decode_video_file`."""
+    import av
+    import numpy as np
+
+    pictures, rotation = [], 0.0
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.video:
+            raise ValueError("A reference clip holds no video this child can decode.")
+        stream = container.streams.video[0]
+        fps = float(stream.average_rate or stream.guessed_rate or 0)
+        if fps <= 0:
+            raise ValueError("A reference clip names no frame rate.")
+        wanted = int(np.ceil(frames / 24 * fps)) + 1
+        for frame in container.decode(stream):
+            rotation = frame.rotation
+            pictures.append(frame.to_ndarray(format="rgb24"))
+            if len(pictures) >= wanted:
+                break
+    if not pictures:
+        raise ValueError("A reference clip holds no frame this child can decode.")
+    clip = np.stack(pictures)
+    turns = round(rotation / 90.0) % 4
+    if turns:
+        clip = np.ascontiguousarray(np.rot90(clip, k=-turns, axes=(1, 2)))
+    return clip, fps
+
+
+def probe_clips(job: dict) -> dict:
+    """Each clip's frame count on the model's clock, for the studio's length check before a run.
+    It reads no weights, so a child started with --probe answers it as well as a loaded one."""
+    rate = float(job.get("rate", 24))
+    return {"clips": [probe_clip(entry, rate) for entry in job["clips"]]}
+
+
+def probe_clip(entry: dict, rate: float) -> dict:
+    """One clip's frames after diffusers' resample onto `rate` (before_encoder.py, the slot of
+    frame i is floor(i * rate / fps + 0.5)), counted before any cut to the window."""
+    import av
+
+    try:
+        count, fps = count_frames(entry["data"])
+    except (av.FFmpegError, ValueError, OSError):
+        return {"index": entry["index"], "error": "unreadable"}
+    frames = count if fps == rate else math.floor(count * rate / fps + 0.5)
+    return {"index": entry["index"], "frames": frames, "rate": rate}
+
+
+def count_frames(encoded: str) -> tuple[int, float]:
+    """The decoded frame count of a clip and the rate it carries, read in memory."""
+    import av
+
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.video:
+            raise ValueError("no video")
+        stream = container.streams.video[0]
+        fps = float(stream.average_rate or stream.guessed_rate or 0)
+        if fps <= 0:
+            raise ValueError("no rate")
+        count = sum(1 for _ in container.decode(stream))
+    if not count:
+        raise ValueError("no frame")
+    return count, fps
+
+
+REFERENCE_AREA = 1344 / 768
+"""diffusers' canvas rule caps the area at 768 x 1344 for a 768 short edge; a smaller edge keeps
+that shape of cap."""
+
+
+def set_reference_edge(pipe, edge: int) -> None:
+    """The short edge a reference clip is put on. diffusers puts a clip on its own canvas by the
+    rule the clip being made follows when it names no size, 768 by default, whatever size the
+    clip being made has. The child always names the size, so this rule reaches reference clips
+    and nothing else."""
+    pipe.update_components(canvas_short_edge=edge, canvas_max_pixels=int(edge * edge * REFERENCE_AREA))
+
+
 STEP = {"count": 0, "total": 0}
 """The run in progress. The modular blocks take no step callback, and a guidance-distilled
 step is one transformer call, so a hook on each transformer counts the steps. The job names
@@ -609,16 +1049,28 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     drive = drive_track(pipe, job, frames) if job.get("audio_drive") else None
     if drive is not None:
         arguments["drive_audio"] = drive
-    if job.get("pictures"):
+    if job.get("references"):
+        arguments["references"] = media_references(pipe, job["references"], frames)
+        set_reference_edge(pipe, int(job["reference_edge"]))
+        set_picture_edge(pipe, int(job["picture_edge"]))
+    elif job.get("pictures"):
         from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3AudioReference, MiniMaxH3ImageReference
 
         # The prompt names these as <Picture 1> on, and the track as <Audio 1>, in this order.
+        set_picture_edge(pipe, int(job["picture_edge"]))
         references = [MiniMaxH3ImageReference(image=picture(encoded)) for encoded in job["pictures"]]
         if job.get("audio"):
             rate = int(pipe.audio_sampling_rate)
             track = decode_track(job["audio"], rate, round(frames / 24 * rate))
             references.append(MiniMaxH3AudioReference(audio=torch.from_numpy(track), sample_rate=rate))
         arguments["references"] = references
+        # Keyframes beside the references ride the `ref2va` layout, each fitted to the canvas.
+        timed = [
+            (fitted(picture(entry["png"]), width, height), int(entry["frame"]))
+            for entry in job.get("reference_keyframes", ())
+        ]
+        if timed:
+            arguments["reference_keyframes"] = timed
     else:
         # The still that sets the canvas is the first, or the last when it is alone. The
         # pipeline crops the other one of a pair itself, by the released arithmetic.
@@ -627,6 +1079,17 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         if job.get("last"):
             last = picture(job["last"])
             arguments["last_image"] = last if job.get("first") else fitted(last, width, height)
+        # A keyframe inside the clip is fitted here, as the still that sets the canvas is.
+        timed = [
+            (fitted(picture(entry["png"]), width, height), int(entry["frame"])) for entry in job.get("keyframes", ())
+        ]
+        if timed:
+            arguments["timed_keyframes"] = timed
+            anchors = ["first"] * bool(job.get("first")) + [
+                f"frame:{frame}" for _, frame in sorted(timed, key=lambda e: e[1])
+            ]
+            anchors += ["last"] * bool(job.get("last"))
+            arguments["prompt"] = aligned_prompt(job["prompt"], anchors, frames)
     result = pipe(**arguments)
     video = result["videos"][0]
     rate = int(result["sampling_rate"])
@@ -656,8 +1119,12 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--revision", default=DEFAULT_REVISION)
     parser.add_argument("--flash", action="store_true")
+    parser.add_argument("--probe", action="store_true", help="Answer clip probes only, with no weights loaded.")
     arguments = parser.parse_args()
     prepare_environment()
+    if arguments.probe:
+        say("ready")
+        return serve(refuse_run)
     import torch
 
     if not torch.cuda.is_available():
@@ -665,6 +1132,16 @@ def main() -> int:
         return 2
     pipe = load(arguments.model, arguments.revision, arguments.flash)
     say("ready")
+    # A run's peak stays in PyTorch's cache otherwise, and the next run has less room.
+    return serve(lambda job: run(pipe, job, arguments.flash), after=torch.cuda.empty_cache)
+
+
+def refuse_run(job: dict) -> dict:
+    raise RuntimeError("This child was started with --probe and runs no clip.")
+
+
+def serve(handle, after=lambda: None) -> int:
+    """Answer one JSON request per line: a probe, or whatever `handle` does with it."""
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -672,14 +1149,14 @@ def main() -> int:
         job = {}
         try:
             job = json.loads(line)
-            answer({**run(pipe, job, arguments.flash), "request_id": job.get("request_id", "")})
+            reply = probe_clips(job) if job.get("type") == "probe" else handle(job)
+            answer({**reply, "request_id": job.get("request_id", "")})
         except Rejected as error:
             answer({"error": str(error), "kind": "rejected", "request_id": job.get("request_id", "")})
         except Exception as error:  # the parent turns this into a failed job
             answer({"error": f"{type(error).__name__}: {error}", "request_id": job.get("request_id", "")})
         finally:
-            # A run's peak stays in PyTorch's cache otherwise, and the next run has less room.
-            torch.cuda.empty_cache()
+            after()
     return 0
 
 

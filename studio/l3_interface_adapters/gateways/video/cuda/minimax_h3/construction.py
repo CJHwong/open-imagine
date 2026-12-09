@@ -9,7 +9,7 @@ from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConf
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES, REFERENCE_EDGE
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (
     estimate_peak_gib as base_estimate_peak_gib,
@@ -43,15 +43,32 @@ def child_command(config: ModelConfigurationGateway) -> list[str]:
     return command
 
 
+def reference_edge(config: ModelConfigurationGateway) -> int:
+    """The short edge a reference clip is conditioned at. The default is the measured one."""
+    edge = int(config.backend("minimax_h3").get("reference_edge", REFERENCE_EDGE))
+    if edge < 256 or edge % 32:
+        raise ModelConfigurationError("[minimax_h3] reference_edge is a multiple of 32, at least 256.")
+    return edge
+
+
 def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):
-    return MinimaxH3CudaBackendGateway(StdioChild(child_command(config)))
+    return MinimaxH3CudaBackendGateway(
+        StdioChild(child_command(config)), reference_edge=reference_edge(config), probe=probe_child(config)
+    )
 
 
 def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
     """Flash runs on the child of base H3 and reads the encoder and the VAEs of the model that the
     [minimax_h3] section names. Only its two transformers and its schedule differ."""
     command = [*child_command(config), "--flash"]
-    return MinimaxH3CudaBackendGateway(StdioChild(command), FLASH_CAPABILITIES, flash_schedule)
+    return MinimaxH3CudaBackendGateway(
+        StdioChild(command), FLASH_CAPABILITIES, flash_schedule, reference_edge(config), probe_child(config)
+    )
+
+
+def probe_child(config: ModelConfigurationGateway) -> StdioChild:
+    """The child that counts a reference clip's frames before the model loads: it loads no weights."""
+    return StdioChild([*child_command(config), "--probe"])
 
 
 def base_memory_estimator(config):
@@ -84,7 +101,7 @@ def environments(config: ModelConfigurationGateway):
     return (engine_environment(Path(__file__).with_name("minimax_h3_cuda_child.py"), "3.12"),)
 
 
-H3_KEYS = frozenset({"model", "revision"})
+H3_KEYS = frozenset({"model", "revision", "reference_edge"})
 """H3 and H3 Flash both read [minimax_h3] on CUDA."""
 
 PROVIDER = ModelProvider(

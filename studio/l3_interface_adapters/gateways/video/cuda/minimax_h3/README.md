@@ -7,22 +7,43 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
 
 ## What it takes
 
-- Text, with a still on the first frame, the last frame, or both. A still on any other frame
-  is refused: the pipeline takes keyframes only at the ends. The still that sets the canvas is
-  cover-cropped to it, because the pipeline would stretch it.
-- Up to nine pictures of who or what to show, on no frame. The prompt names them as
-  `<Picture 1>` on, in the order sent. The pipeline takes no keyframe beside them.
+- Text, with up to three stills on any frames. The prompt names them `<Picture 1>` on, in time
+  order. Every still is cover-cropped to the canvas, because the pipeline would stretch it.
+  diffusers takes keyframes only at the ends, so the child adds the frames between: a still on
+  frame i sits at the rotary time of pixel frame i, the text length plus i times 5/3, which is
+  the rule of the Mac engine and of Phosphene. A first and last frame pack as diffusers packs
+  them, bit for bit.
+- MiniMax's alignment sentence opens the prompt when a still sits inside the clip: "How the
+  reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the
+  0.00-second mark ...". MiniMax-H3's prompt guide writes it for a first and last frame and
+  for a last frame alone; its code never adds it. The Mac adds it for every run but a first
+  frame alone. Here a run on its ends alone keeps its prompt as it was, so it draws the same
+  clip as before, and differs from the Mac there. A prompt that opens with the sentence
+  already keeps it as written.
+- Up to nine pictures of who or what to show, on no frame. They run `ref2va`, and the prompt
+  names them as `<Picture 1>` on, in the order sent. Stills beside pictures run `ref2va` too, as
+  Viggle Remake runs them (`inference/sample.py`, 7e5be143): each still is encoded on the canvas
+  and spliced in at the first target audio row, at the target's rotary origin plus its frame
+  times 5/3, and counts as conditioning, so every step holds it. The stills take no picture
+  number there, so `<Picture 1>` is the first picture, and the prompt gets no alignment
+  sentence. Every picture goes on a 512-pixel short edge, as on the Mac, in place of the
+  pipeline's 2048. The Mac runs pictures beside stills on its keyframe layout and numbers the
+  stills first.
 - An audio track with at least one picture, named `<Audio 1>`. The track steers the sound the
   model generates, as a voice or a sound to follow, but the pipeline places it before the clip
   on its own clock, so the picture is not timed to it and the clip carries the generated sound.
-  The pipeline refuses a track with no picture. A track sent with keyframes and no pictures
-  still runs, the older form of this run: each keyframe becomes a picture.
+  The pipeline refuses a track with no picture. A track beside stills needs a picture too: a
+  still sent as a picture would lose its frame. Send the track with `"role": "drive"` to follow
+  it on stills alone.
 - A drive track, sent with `"role": "drive"`, on text, keyframes or pictures. The clip follows
   the track and carries it as its sound, from `start_seconds` in, padded with silence to the
   clip's length. A track sent without a role is still the reference track above.
-- No clip as a reference. `ref2va` takes three, and the studio does not offer them: on
-  2026-11-24 one clip took 22 times a text run at 512 × 288 and copied its own scene over the
-  picture beside it, and three clips ran the Spark out of memory even at 288p.
+- One reference clip, 22 to 345 frames on the model's 24 fps clock, beside pictures and audio
+  references in the order the request lists them, with a reference track last. No stills beside
+  it. The clip goes on a canvas of `reference_edge` on its short side, 288 by default. Before a
+  run the gateway asks the child for the clip's frame count after the resample to 24 fps, and
+  refuses a clip outside those lengths before any weight loads. `ref2va` takes three clips;
+  three ran the Spark out of memory at 288p on 2026-11-24.
 - 73 to 345 frames at 24 fps, which is 3 to 14.4 s. The pipeline's own floor is 5 s, a class
   property that only its two input checks read. The child lowers it to 3 s, the Mac backend's
   floor. On the DGX Spark on 2026-12-02, at 512 × 288 and 73 frames, Flash text, Flash first and
@@ -69,9 +90,9 @@ A studio idle with the model loaded had 62.3 GiB less free memory than before it
 read on 2026-11-28. A cold run peaked at 70.34 GiB, and the warm 1280 × 704 clip at 72.48 GiB;
 admission charges 71.8 to 74.0 GiB on a line in packed rows.
 The time estimate is fitted on five Fast text runs from 512 × 288 to 1280 × 704, and reads each within 8%.
-A picture adds about 3.78 thousand tokens to each step. Two pictures solved to 3.77 at 512 × 288
-and 3.79 at 1024 × 576, so the cost does not move with the clip: the picture is encoded at its own
-size. A clip with a track keeps the measured 4.4 factor instead.
+At the pipeline's 2048 edge a picture added about 3.78 thousand tokens to each step. Two pictures
+solved to 3.77 at 512 × 288 and 3.79 at 1024 × 576, so the cost does not move with the clip: the
+picture is encoded at its own size. On the 512 edge the studio uses, a 16:9 picture is 448 rows. A clip with a track keeps the measured 4.4 factor instead.
 The slow figure counts the 49 forwards of a full run; `fast_forwards` counts Fast's 19, so a
 Fast clip is planned at its own size.
 
@@ -123,6 +144,59 @@ sound, base and Flash.
 
 Video edit runs without pinned frames. On 2026-12-09, a 9.4 s subject swap at 512 × 288, 50 steps, seed 0, two painted frames pinned over sigma 1.0 to 0.80 moved the released weights from camera r 0.61, motion r 0.58 and SSIM 0.46 against the source to 0.56, 0.60 and 0.48.
 The Remake LoRA on the Mac, at 832 × 480 with its own pins, scored 0.95, 0.95 and 0.73 on the same source. The gap is not the pins, so Remake ships as a LoRA.
+
+A reference clip goes on a 288-pixel short edge. On the DGX Spark on 2026-12-09, Flash at
+512 × 288 × 73 with one 73-frame clip of a ball rolling on a curve, seed 7, through the studio:
+
+| Clip short edge | Clip rows | Seconds per step | The ball's path |
+|---:|---:|---:|---|
+| 288 | 3,168 | 3.4 | follows the clip within 2 px |
+| 384 | 5,544 | 5.1 | follows |
+| 512 | 9,856 | 9.2 | two ghost balls and a flat copy of the clip, one seed |
+| 768, the pipeline's own | 22,176 | 25.1 | follows |
+
+A text run of the same size takes 1.5 s per step, and base H3 with the clip at 288 takes 4.0.
+The source clip was 512 × 288, so the edges above 288 are upscales. The Mac measured its own
+ladder and agrees. With a sharp 1080p source, Flash at 1280 × 704 × 73 on the Mac kept the person
+at both 288 (3,168 rows, 615.7 s) and 448 (7,700 rows, 820.5 s), and 288 kept a sweater's band
+better, so 448 bought nothing.
+
+Stills beside pictures had two candidate layouts, tried on one build on 2026-12-09: `fl2va` with
+each picture on its own rotary slot after the text, as the Mac packs them, against Viggle's
+`ref2va` splice. The case was a red ball pinned by stills at frames 0, 36 and 72, and a picture
+of a blue cube that no still shows, at 512 × 288 × 73, seed 7, on Flash and on base in Fast mode.
+Both put the ball within 6 px of its still on every pinned frame of all 12 cases. Both kept the
+cube poorly, because the stills contradict it: it showed between stills and was gone at the next
+pinned frame. Share of sampled frames that show the cube:
+
+| Case | `fl2va` | `ref2va` | `fl2va` s | `ref2va` s |
+|---|---:|---:|---:|---:|
+| Flash, frames 0, 36 and 72 | 0.00 | 0.31 | 20.1 | 18.8 |
+| Flash, the same with a drive track | 0.00 | 0.08 | 20.8 | 19.3 |
+| Flash, the same with nine pictures | 0.23 | 0.00 | 27.8 | 24.4 |
+| Flash, frame 36 alone, first run of the child | 0.46 | 0.46 | 112.0 | 105.0 |
+| Base, frames 0, 36 and 72 | 0.00 | 0.00 | 53.7 | 49.1 |
+| Base, frames 0 and 72 | 0.00 | 0.00 | 50.9 | 45.4 |
+| Base, the same with nine pictures | 0.00 | 0.00 | 73.1 | 64.0 |
+
+`ref2va` ships. Placement tied, it is 3 to 12% faster because the stills are not in the vision
+presentation, and only it runs stills with a picture and a reference track: ball within 1 px,
+19.2 s on Flash and 51.4 s on base. Viggle releases each still from 1 - t = 0.9; this child holds
+every still through every step, and the release is untested on these weights.
+
+A picture goes on a 512-pixel short edge. On 2026-12-09, through the studio, 512 × 288 × 73,
+seeds 7 and 42, one picture alone at three edges: a mug printed with "OI 42", a 20-pixel line of
+text, a star and a stripe kept every mark at 512 and at 2048, and at 288 the small line broke into
+other letters. A plain blue cube kept its look at all three. Warm seconds:
+
+| Picture short edge | Flash | Base, Fast mode |
+|---:|---:|---:|
+| 288 | 16.7 | 43.3 |
+| 512 | 17.6 | 45.2 |
+| 2048, the pipeline's own | 57 | 157 |
+
+In the same window, stills that show the picture's cube kept it in every sampled frame, with the
+picture and without it, on both models and both seeds, so the stills carry what they show.
 
 ## HyperFlow H3 Flash
 

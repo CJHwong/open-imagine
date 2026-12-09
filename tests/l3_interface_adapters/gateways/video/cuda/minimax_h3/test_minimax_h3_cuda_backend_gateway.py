@@ -1,4 +1,6 @@
 import base64
+import itertools
+import re
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -6,8 +8,15 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import LoraUse
-from studio.l1_entities.reference import REFERENCE
-from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference
+from studio.l1_entities.reference import AUDIO, PICTURE, REFERENCE, VIDEO
+from studio.l1_entities.video_job import (
+    VideoAudio,
+    VideoClipReference,
+    VideoEdit,
+    VideoJob,
+    VideoPicture,
+    VideoReference,
+)
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import FLASH_CAPABILITIES
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
@@ -46,6 +55,7 @@ def test_text_runs_the_released_fifty_steps_and_fast_mode_twenty():
         "steps": 50,
         "forwards": 49,
         "include_audio": True,
+        "picture_edge": 512,
     }
     fast = clip_payload(job(fast_mode=True))
     assert (fast["steps"], fast["forwards"]) == (20, 19)
@@ -67,8 +77,8 @@ def test_flash_runs_its_six_step_grid_and_counts_six_transformer_calls():
 def test_flash_refuses_fast_mode_and_names_itself_in_a_refusal():
     with pytest.raises(InvalidJob, match="HyperFlow H3 Flash on CUDA does not support Fast mode"):
         flash(fast_mode=True)
-    with pytest.raises(InvalidJob, match="HyperFlow H3 Flash on CUDA places a still only"):
-        flash(references=(still(60),))
+    with pytest.raises(InvalidJob, match="HyperFlow H3 Flash on CUDA does not take keyframes with an audio reference"):
+        flash(references=(still(60),), audio=sound(), audio_role=REFERENCE)
 
 
 def test_a_still_on_the_first_or_last_frame_is_that_keyframe():
@@ -80,9 +90,17 @@ def test_a_still_on_the_first_or_last_frame_is_that_keyframe():
     assert "first" not in clip_payload(job(references=(still(123),)))
 
 
-def test_a_still_between_the_ends_is_refused_with_where_it_may_go():
-    with pytest.raises(InvalidJob, match="Move the still at frame 60 to frame 0 or 123"):
-        clip_payload(job(references=(still(60),)))
+def test_a_still_between_the_ends_is_a_keyframe_on_its_frame_and_the_ends_stay_the_pipelines_own():
+    payload = clip_payload(job(references=(still(90, b"c"), still(123, b"d"), still(30, b"b"), still(0, b"a"))))
+
+    assert (payload["first"], payload["last"]) == (encoded(b"a"), encoded(b"d"))
+    assert payload["keyframes"] == [{"png": encoded(b"b"), "frame": 30}, {"png": encoded(b"c"), "frame": 90}]
+    assert "keyframes" not in clip_payload(job(references=(still(0), still(123))))
+
+
+def test_a_still_off_the_clip_is_refused_with_the_frames_it_may_take():
+    with pytest.raises(InvalidJob, match=r"places a still on frame 0 to 123\. Move the still at frame 124"):
+        clip_payload(job(references=(still(124),)))
 
 
 def test_two_stills_on_one_frame_are_refused_rather_than_one_dropped():
@@ -90,12 +108,17 @@ def test_two_stills_on_one_frame_are_refused_rather_than_one_dropped():
         clip_payload(job(references=(still(0, b"a"), still(0, b"b"))))
 
 
-def test_a_track_turns_every_still_into_a_picture_and_carries_the_track():
-    payload = clip_payload(job(audio=sound(), audio_role=REFERENCE, references=(still(60, b"a"), still(0, b"b"))))
-
-    assert payload["audio"] == encoded(b"wav")
-    assert payload["pictures"] == [encoded(b"a"), encoded(b"b")]
-    assert "first" not in payload
+def test_keyframes_beside_a_reference_track_with_no_picture_are_refused_with_the_requests_that_run():
+    """The pipeline refuses a reference track on its own, and a keyframe sent as a picture would
+    lose its frame. A drive track still rides on keyframes."""
+    message = (
+        "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. "
+        "Add a picture of who or what to show, or send the track with role drive."
+    )
+    with pytest.raises(InvalidJob, match=re.escape(message)):
+        clip_payload(job(audio=sound(), audio_role=REFERENCE, references=(still(60, b"a"), still(0, b"b"))))
+    driven = clip_payload(job(audio=sound(), references=(still(60, b"a"), still(0, b"b"))))
+    assert "pictures" not in driven and driven["first"] == encoded(b"b")
 
 
 def test_a_track_without_a_picture_is_refused_before_the_child_sees_it():
@@ -139,11 +162,6 @@ def test_a_drive_track_with_pictures_runs_the_reference_workflow_without_a_refer
 
     assert (payload["pictures"], payload["audio_drive"]) == ([encoded(b"a")], encoded(b"drive"))
     assert "audio" not in payload
-
-
-def test_pictures_beside_a_keyframe_are_refused_because_the_workflows_differ():
-    with pytest.raises(InvalidJob, match="pictures or keyframes, not both"):
-        clip_payload(job(pictures=(picture(),), references=(still(0),)))
 
 
 @pytest.mark.parametrize(
@@ -202,3 +220,182 @@ def test_load_waits_for_the_child_and_release_stops_it():
     gateway.release()
     child.wait_ready.assert_called_once()
     child.stop.assert_called_once()
+
+
+def test_listed_media_go_to_the_child_in_the_models_order_with_a_reference_track_last():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4", with_sound=True)
+    payload = clip_payload(
+        job(
+            pictures=(picture(b"a"),),
+            clips=(clip,),
+            sounds=(sound(b"voice"),),
+            order=(VIDEO, PICTURE, AUDIO),
+            audio=sound(b"track"),
+            audio_role=REFERENCE,
+        ),
+        reference_edge=384,
+    )
+
+    assert payload["references"] == [
+        {"kind": "video", "data": encoded(b"mp4"), "sound": True},
+        {"kind": "picture", "png": encoded(b"a")},
+        {"kind": "audio", "data": encoded(b"voice")},
+        {"kind": "audio", "data": encoded(b"track")},
+    ]
+    assert payload["reference_edge"] == 384
+    assert "pictures" not in payload and "audio" not in payload
+
+
+def test_a_run_without_a_clip_or_an_audio_reference_keeps_the_picture_form():
+    payload = clip_payload(job(pictures=(picture(b"a"),), audio=sound(), audio_role=REFERENCE))
+    assert "references" not in payload and "reference_edge" not in payload
+
+
+def test_keyframes_beside_a_reference_clip_are_refused_by_name():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    with pytest.raises(InvalidJob, match="does not take keyframes with a reference clip or an audio reference"):
+        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(0),)))
+
+
+def test_a_drive_rides_beside_listed_media_and_a_clip_brings_no_sound_unless_asked():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    payload = clip_payload(job(clips=(clip,), order=(VIDEO,), audio=sound(b"song")))
+    assert payload["audio_drive"] == encoded(b"song")
+    assert payload["references"] == [{"kind": "video", "data": encoded(b"mp4"), "sound": False}]
+
+
+def test_the_gateway_sends_its_reference_edge():
+    child = engine(running=True)
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    MinimaxH3CudaBackendGateway(child, reference_edge=320).run(job(clips=(clip,), order=(VIDEO,)))
+    assert child.request.call_args.args[0]["reference_edge"] == 320
+
+
+CLIP_RESULT = {"mp4": encoded(b"out"), "width": 512, "height": 288, "frames": 73}
+
+
+def engine(running=False, *probe_replies):
+    """A child that answers each clip of a probe with the next of `probe_replies`, round again, 24
+    frames at 24 fps by default, and a run with a clip."""
+    child = Mock()
+    child.running.return_value = running
+    replies = itertools.cycle(probe_replies or ({"frames": 24, "rate": 24},))
+
+    def request(payload, on_step, cancelled):
+        if payload.get("type") == "probe":
+            return {"clips": [{"index": clip["index"], **next(replies)} for clip in payload["clips"]]}
+        return CLIP_RESULT
+
+    child.request.side_effect = request
+    return child
+
+
+def clip_job(*names):
+    clips = tuple(VideoClipReference(name=name, data=name.encode()) for name in names or ("walk.mp4",))
+    return job(clips=clips, order=(VIDEO,) * len(clips))
+
+
+def test_a_clip_is_counted_by_a_child_with_no_weights_before_the_model_loads():
+    """The probe child is stopped at once, so it holds no memory beside the model."""
+    child, probe = engine(), engine()
+
+    MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    asked = probe.request.call_args.args[0]
+    assert asked == {
+        "type": "probe",
+        "clips": [{"index": 0, "kind": "video", "data": encoded(b"walk.mp4")}],
+        "rate": 24,
+    }
+    probe.stop.assert_called_once()
+    assert child.request.call_count == 1 and "references" in child.request.call_args.args[0]
+
+
+def test_a_loaded_child_counts_the_clip_itself_and_the_probe_child_never_starts():
+    child, probe = engine(running=True), engine()
+
+    MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    assert child.request.call_args_list[0].args[0]["type"] == "probe"
+    probe.request.assert_not_called()
+    probe.stop.assert_not_called()
+
+
+def test_only_the_clips_go_to_the_probe_by_their_place_among_the_media():
+    child, probe = engine(), engine()
+    references = [{"kind": "picture", "png": "p"}, {"kind": "video", "data": "a"}, {"kind": "video", "data": "b"}]
+    MinimaxH3CudaBackendGateway(child, probe=probe)._check_clips({"references": references})
+    assert [(clip["index"], clip["data"]) for clip in probe.request.call_args.args[0]["clips"]] == [(1, "a"), (2, "b")]
+
+
+@pytest.mark.parametrize(
+    ("frames", "rate", "message"),
+    [
+        (346, 24, "takes a reference clip of at most 14.38 s. Trim the clip."),
+        (433, 30, "takes a reference clip of at most 14.38 s. Trim the clip."),
+        (21, 24, "takes a reference clip of at least 0.92 s. Use a longer clip."),
+    ],
+)
+def test_a_clip_of_a_length_the_model_cannot_take_is_refused_before_the_run_by_the_shared_rule(frames, rate, message):
+    """The length is the child's count on the model's clock, never the container's duration."""
+    child, probe = engine(), engine(False, {"frames": frames, "rate": rate})
+
+    with pytest.raises(InvalidJob, match=re.escape(message)):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    child.request.assert_not_called()
+    probe.stop.assert_called_once()
+
+
+@pytest.mark.parametrize("frames", [22, 345])
+def test_the_shortest_and_longest_clip_the_model_takes_both_run(frames):
+    child = engine(True, {"frames": frames, "rate": 24})
+    assert MinimaxH3CudaBackendGateway(child).run(clip_job("walk.mp4")).mp4 == b"out"
+
+
+def test_an_unreadable_clip_is_refused_by_the_engines_name_and_the_run_never_starts():
+    child, probe = engine(), engine(False, {"error": "unreadable"})
+
+    with pytest.raises(
+        InvalidJob, match=re.escape("MiniMax H3 could not read the reference clip. Send an MP4 or a MOV.")
+    ):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(clip_job("walk.mp4"))
+
+    child.request.assert_not_called()
+
+
+def test_the_probe_child_stops_even_when_it_fails():
+    probe = Mock()
+    probe.request.side_effect = RuntimeError("child died")
+
+    with pytest.raises(RuntimeError, match="child died"):
+        MinimaxH3CudaBackendGateway(engine(), probe=probe).run(clip_job("walk.mp4"))
+
+    probe.stop.assert_called_once()
+
+
+def test_a_run_without_a_clip_sends_no_probe():
+    child, probe = engine(), engine()
+    MinimaxH3CudaBackendGateway(child, probe=probe).run(job(pictures=(picture(b"a"),), audio=sound()))
+    probe.request.assert_not_called()
+    assert "type" not in child.request.call_args.args[0]
+
+
+def test_keyframes_beside_pictures_go_by_their_frames_to_the_reference_workflow_with_a_track():
+    payload = clip_payload(
+        job(
+            pictures=(picture(b"p"),),
+            references=(still(72, b"z"), still(0, b"a")),
+            audio=sound(b"t"),
+            audio_role=REFERENCE,
+        ),
+    )
+
+    assert payload["reference_keyframes"] == [{"png": encoded(b"a"), "frame": 0}, {"png": encoded(b"z"), "frame": 72}]
+    assert (payload["pictures"], payload["audio"], payload["picture_edge"]) == ([encoded(b"p")], encoded(b"t"), 512)
+    assert "reference_edge" not in payload
+    assert not {"first", "last", "keyframes"} & set(payload)
+    with pytest.raises(InvalidJob, match="one still per frame"):
+        clip_payload(job(pictures=(picture(),), references=(still(5), still(5))))
+    payload = clip_payload(job(pictures=(picture(b"p"),), references=(still(5, b"m"),)))
+    assert "audio" not in payload and payload["reference_keyframes"] == [{"png": encoded(b"m"), "frame": 5}]
