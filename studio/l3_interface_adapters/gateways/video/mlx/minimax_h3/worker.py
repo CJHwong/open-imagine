@@ -240,7 +240,9 @@ def read_references(media, references, request, stills, canvas=None):
             entries.append(None)
         elif item["kind"] == "clip":
             found = media.probe_media(data)
-            width, height = canvas or references.clip_canvas(found["width"], found["height"], references.REFERENCE_EDGE)
+            # An edit reads its source at the clip's own short edge; a reference clip at the fixed one.
+            edge = request.get("reference_edge", references.REFERENCE_EDGE)
+            width, height = canvas or references.clip_canvas(found["width"], found["height"], edge)
             picture = media.decode_video(data, width, height, references.FPS, frames)
             sound = None
             if item["with_sound"]:

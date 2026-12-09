@@ -928,6 +928,27 @@ def test_worker_hands_the_ordered_references_to_the_engine_from_memory(fake_engi
     assert not list(tmp_path.iterdir())
 
 
+def test_worker_reads_a_clip_at_the_edge_the_request_names(fake_engine, tmp_path, monkeypatch):
+    seen = ordered_references(monkeypatch)
+
+    def main():
+        fake_engine.save_mp4(None, np.zeros((73, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    references = [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}]
+
+    worker.render(
+        fake_engine,
+        tmp_path,
+        request(frames=73, references=references, picture_size=512, reference_edge=576),
+        lambda _: None,
+    )
+
+    # A 4:3 clip at 576 on its short edge: 768 x 576, within the 1.75 budget.
+    assert seen["entries"][0].frames.shape[1:] == (576, 768, 3)
+
+
 def test_worker_runs_flash_references_on_the_picture_pack(fake_engine, tmp_path, monkeypatch):
     ordered_references(monkeypatch)
     seen = []
