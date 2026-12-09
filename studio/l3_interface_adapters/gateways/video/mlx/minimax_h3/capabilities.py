@@ -77,7 +77,7 @@ EDIT_SOURCE_SECONDS = 175 / 24
 EDIT = VideoMode(
     "edit",
     "Edit",
-    placeholder="Describe what changes in the clip, and what stays.",
+    placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",
     source_label=True,
     sized_source=True,
