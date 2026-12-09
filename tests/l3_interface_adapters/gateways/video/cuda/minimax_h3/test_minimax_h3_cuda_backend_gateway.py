@@ -509,7 +509,13 @@ def test_keyframes_beside_pictures_go_by_their_frames_to_the_reference_workflow_
 
 def scoring(**overrides):
     """A video-to-audio job as the controller makes it: no size, no frames, the source's clip."""
-    settings = {"width": 0, "height": 0, "num_frames": 0, "source": VideoSource(name="clip.mp4", data=b"clip")}
+    settings = {
+        "mode": "video_to_audio",
+        "width": 0,
+        "height": 0,
+        "num_frames": 0,
+        "source": VideoSource(name="clip.mp4", data=b"clip"),
+    }
     return job(**{**settings, **overrides})
 
 
@@ -530,15 +536,14 @@ def test_video_to_audio_sends_the_source_and_the_sizes_the_child_may_read_it_on(
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"num_frames": 17}, "does not extend a clip yet"),
-        ({"references": (still(0),)}, "takes its source clip and a prompt"),
-        ({"pictures": (picture(),)}, "takes its source clip and a prompt"),
-        ({"audio": sound()}, "takes its source clip and a prompt"),
+        ({"references": (still(0),)}, "^An H3 video-to-audio run takes no keyframe\\.$"),
+        ({"pictures": (picture(),)}, "^An H3 extend or video-to-audio run takes no pictures, track or LoRAs\\.$"),
+        ({"audio": sound()}, "takes no pictures, track or LoRAs"),
         (
             {"clips": (VideoClipReference(name="ref.mp4", data=b"ref"),), "order": ("video",)},
-            "source clip and a prompt",
+            "takes no pictures, track or LoRAs",
         ),
-        ({"sounds": (sound(),), "order": ("audio",)}, "takes its source clip and a prompt"),
+        ({"sounds": (sound(),), "order": ("audio",)}, "takes no pictures, track or LoRAs"),
     ],
 )
 def test_video_to_audio_takes_nothing_beside_its_source(change, message):
@@ -567,6 +572,43 @@ def test_a_source_run_has_no_fast_mode_as_on_the_mac():
             InvalidJob, match=r"^An H3 extend or video-to-audio run has no Fast mode\. Turn Fast mode off\.$"
         ):
             clip_payload(scoring(fast_mode=True), name, schedule)
+        with pytest.raises(InvalidJob, match="has no Fast mode"):
+            clip_payload(scoring(fast_mode=True, mode="extend", num_frames=48), name, schedule)
+
+
+def test_an_extend_sends_its_source_the_frames_it_adds_and_its_ending_frame():
+    payload = clip_payload(scoring(mode="extend", num_frames=48, references=(still(47, b"end"),)))
+
+    assert payload["extend_frames"] == 48 and payload["max_seconds"] == 145 / 24
+    assert payload["last"] == encoded(b"end") and (payload["steps"], payload["forwards"]) == (9, 8)
+    assert "last" not in clip_payload(scoring(mode="extend", num_frames=48))
+    assert clip_payload(scoring(mode="extend", num_frames=48), FLASH_CAPABILITIES.name, flash_schedule)["forwards"] == 6
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"references": (still(10),)}, "^An H3 extend takes one keyframe, on its last frame\\.$"),
+        ({"references": (still(47), still(47, b"again"))}, "^An H3 extend takes one keyframe, on its last frame\\.$"),
+        ({"num_frames": 345}, "^MiniMax H3 on CUDA extends a clip by at most 328 frames\\.$"),
+        ({"pictures": (picture(),)}, "^An H3 extend or video-to-audio run takes no pictures, track or LoRAs\\.$"),
+    ],
+)
+def test_an_extend_refuses_what_it_cannot_place(change, message):
+    with pytest.raises(InvalidJob, match=message):
+        clip_payload(scoring(**{"mode": "extend", "num_frames": 48, **change}))
+
+
+def test_both_h3_backends_offer_extend_with_an_ending_frame():
+    for capabilities in (CAPABILITIES, FLASH_CAPABILITIES):
+        mode = next(mode for mode in capabilities.modes if mode.id == "extend")
+        assert mode.adds_frames and not mode.can_skip_audio and not mode.page_form
+        assert [kind.kind for kind in mode.references] == ["source", "keyframe"]
+
+
+def test_the_mode_decides_a_source_run_not_the_source():
+    """An edit carries a source as well, so a source on another mode does not make a source run."""
+    assert "source" not in clip_payload(job(source=VideoSource(name="clip.mp4", data=b"clip")))
 
 
 def test_a_lora_that_declares_the_fl2va_transformer_runs_on_it_with_viggles_grid_and_pin_release(tmp_path):

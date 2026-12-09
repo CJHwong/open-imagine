@@ -333,6 +333,7 @@ def build_pipeline(path: str, flash: bool = False):
     insert_reference_keyframe_steps(blocks)
     hold, pin, release, decode = source_steps()
     insert_source_steps(blocks, hold, pin, release)
+    insert_history_steps(blocks, *history_steps())
     blocks.sub_blocks["decode"].sub_blocks["video"] = decode()
     return blocks.init_pipeline(path)
 
@@ -929,6 +930,440 @@ def pinned_plan(entry, target):
     return (*pinned, torch.from_numpy(inverse.reshape(-1)).to(device))
 
 
+HISTORY_FRAMES = 17
+"""An extend carries the 17 source frames before the source's last one: one whole clip of the
+video VAE, as the MLX engine carries them (`CONTEXT_FRAME_STEP` at minimax-h3-mlx 63893b3). A
+source of 17 frames or fewer carries none."""
+ROPE_FRAME = 5.0 / 3.0
+ROPE_FRAMES_PER_LATENT = (1, 4, 4, 4, 4)
+ROPE_SPATIAL = 32
+AUDIO_LATENTS_PER_SECOND = 40
+
+
+def rope_span(latents: int) -> float:
+    """The rotary time `latents` video latents span, summed pairwise as the release sums it."""
+    import numpy as np
+
+    spans = np.ones(latents, dtype=np.float64) * ROPE_FRAME
+    for offset, frames in enumerate(ROPE_FRAMES_PER_LATENT):
+        spans[offset :: len(ROPE_FRAMES_PER_LATENT)] *= frames
+    return float(spans.sum())
+
+
+def rope_times(latents: int, origin: float):
+    """The rotary time of each of `latents` video latents, the first at `origin`."""
+    import numpy as np
+
+    spans = np.array(
+        [ROPE_FRAME * ROPE_FRAMES_PER_LATENT[index % len(ROPE_FRAMES_PER_LATENT)] for index in range(latents)],
+        dtype=np.float64,
+    )
+    return origin + np.concatenate([np.zeros(1, dtype=np.float64), np.cumsum(spans[:-1])])
+
+
+def rope_axis(size: int, patch: int, area: float):
+    import numpy as np
+
+    ratio = size / area
+    left = (1.0 - ratio) / 2.0
+    return np.linspace(left, left + ratio, size // patch, endpoint=False) * ROPE_SPATIAL
+
+
+def anchor_time(anchor: str, latents: int, origin: float) -> float:
+    """Where a keyframe sits on the clock: "first", "last", or "frame:i", pixel frame i."""
+    if anchor == "first":
+        return origin
+    if anchor == "last":
+        return origin + rope_span(latents) - ROPE_FRAME
+    return origin + int(anchor.split(":")[1]) * ROPE_FRAME
+
+
+def carried_layout(text: int, layout: dict, anchors: tuple, carried: dict) -> dict:
+    """The packed layout of a window that carries a source's tail, `[text | carried picture |
+    keyframes | carried sound | sound | picture]`, as the MLX engine builds it
+    (`build_packed_sequence` at minimax-h3-mlx 63893b3). diffusers' own layout has no carried rows.
+
+    `layout` holds the window's `frames`, `height` and `width` in latents, its `audio` latents,
+    its `patch` and its audio `channels`. `carried` holds the carried picture's `frames` in
+    latents, the carried sound's `audio` latents, and its `offset`: the carried sound starts with
+    the carried picture, that many latents later when its span is not a whole number of latents.
+    The carried rows sit on the clock just before the window, so every time in the window moves
+    later by their span. Positions are float64."""
+    import numpy as np
+
+    _, patch_h, patch_w = layout["patch"]
+    channels = layout["channels"]
+    per_frame = (layout["height"] // patch_h) * (layout["width"] // patch_w)
+    history = carried["frames"] * per_frame
+    condition_video = history + len(anchors) * per_frame
+    condition_audio = carried["audio"] * channels
+    audio_condition_start = text + condition_video
+    audio_start = audio_condition_start + condition_audio
+    video_start = audio_start + layout["audio"] * channels
+    length = video_start + layout["frames"] * per_frame
+    origin = float(text)
+    target = origin + (rope_span(carried["frames"]) if carried["frames"] else 0.0)
+
+    area = np.sqrt(layout["height"] * layout["width"])
+    across = rope_axis(layout["width"], patch_w, area)
+    down, over = np.meshgrid(rope_axis(layout["height"], patch_h, area), across, indexing="ij")
+    grid = np.stack([down.reshape(-1), over.reshape(-1)], axis=-1)
+    positions = np.zeros((length, 3), dtype=np.float64)
+    positions[:text, 0] = np.arange(text, dtype=np.float64)
+    if history:
+        positions[text : text + history, 0] = np.repeat(rope_times(carried["frames"], origin), per_frame)
+        positions[text : text + history, 1:] = np.tile(grid, (carried["frames"], 1))
+    for index, anchor in enumerate(anchors):
+        start = text + history + index * per_frame
+        positions[start : start + per_frame, 0] = anchor_time(anchor, layout["frames"], target)
+        positions[start : start + per_frame, 1:] = grid
+    for start, count, at in (
+        (audio_condition_start, carried["audio"], origin + carried["offset"]),
+        (audio_start, layout["audio"], target),
+    ):
+        stop = start + count * channels
+        positions[start:stop, 0] = np.tile(at + np.arange(count, dtype=np.float64), channels)
+        positions[start:stop, 2] = np.concatenate(
+            [np.full(count, across[0]), np.full(count * (channels - 1), across[-1])]
+        )
+    positions[video_start:, 0] = np.repeat(rope_times(layout["frames"], target), per_frame)
+    positions[video_start:, 1:] = np.tile(grid, (layout["frames"], 1))
+    return {
+        "positions": positions,
+        "video": np.concatenate([np.arange(text, audio_condition_start), np.arange(video_start, length)]),
+        "audio": np.arange(audio_condition_start, video_start),
+        "condition_video": condition_video,
+        "condition_audio": condition_audio,
+    }
+
+
+def history_steps():
+    """The three steps that carry a source's tail into an extend's window, in the `fl2va`
+    workflow: the layout with the carried rows placed, the carried picture put first among the
+    conditioning latents, and the carried sound put before the window's own audio rows.
+
+    The carried picture is noised to the keyframe level and held there, as a keyframe is. The
+    carried sound counts as conditioning audio, which the plan holds clean at t = 1 and the
+    scheduler step never writes, as the MLX engine holds it. The layout is the one `fl2va` layout:
+    without carried rows or a moved last keyframe it is `timed_layout` over diffusers' own, so a
+    keyframe on any frame packs as before, and the other two steps change nothing. With carried
+    rows it places every anchor itself, a keyframe inside the clip on the same clock."""
+    import torch
+    from diffusers.modular_pipelines import InputParam, ModularPipelineBlocks, OutputParam
+    from diffusers.modular_pipelines.minimax_h3.before_denoise import MiniMaxH3PrepareLayoutStep
+
+    timed = timed_layout(MiniMaxH3PrepareLayoutStep.build_packed_sequence)
+
+    class CarriedLayout(MiniMaxH3PrepareLayoutStep):
+        def __init__(self):
+            super().__init__()
+            self.carried = {"frames": 0, "audio": 0, "offset": 0.0, "last": None}
+
+        @property
+        def inputs(self):
+            return [
+                *super().inputs,
+                InputParam("history_latents", description="The carried picture's conditioning latents."),
+                InputParam("history_audio_rows", description="The carried sound as channel-major rows."),
+                InputParam("history_audio_offset", default=0.0),
+                InputParam("last_frame", description="The window frame a last keyframe anchors, if not its last."),
+            ]
+
+        @torch.no_grad()
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            latents, rows = block_state.history_latents, block_state.history_audio_rows
+            self.carried = {
+                "frames": 0 if latents is None else int(latents.shape[2]),
+                "audio": 0 if rows is None else int(rows.shape[0]) // components.audio_channels,
+                "offset": float(block_state.history_audio_offset or 0.0),
+                "last": block_state.last_frame,
+            }
+            return super().__call__(components, state)
+
+        def build_packed_sequence(
+            self,
+            text_token_tags,
+            num_latent_frames,
+            latent_height,
+            latent_width,
+            num_audio_latents,
+            patch_size,
+            audio_channels,
+            audio_tag,
+            video_tag,
+            keyframe_anchors=(),
+        ):
+            carried = self.carried
+            arguments = (
+                text_token_tags,
+                num_latent_frames,
+                latent_height,
+                latent_width,
+                num_audio_latents,
+                patch_size,
+                audio_channels,
+                audio_tag,
+                video_tag,
+            )
+            if not carried["frames"] and not carried["audio"] and carried["last"] is None:
+                return timed(*arguments, keyframe_anchors)
+            last = carried["last"]
+            anchors = tuple(
+                f"frame:{last}" if anchor == "last" and last is not None else anchor for anchor in keyframe_anchors
+            )
+            text = int(text_token_tags.shape[0])
+            window = {
+                "frames": num_latent_frames,
+                "height": latent_height,
+                "width": latent_width,
+                "audio": num_audio_latents,
+                "patch": patch_size,
+                "channels": audio_channels,
+            }
+            layout = carried_layout(text, window, anchors, carried)
+            video = torch.from_numpy(layout["video"])
+            audio = torch.from_numpy(layout["audio"])
+            tags = torch.empty(layout["positions"].shape[0], dtype=torch.long)
+            tags[:text] = text_token_tags.to(torch.long)
+            tags[audio] = audio_tag
+            tags[video] = video_tag
+            return (
+                torch.from_numpy(layout["positions"]),
+                tags,
+                video,
+                audio,
+                torch.arange(text),
+                layout["condition_video"],
+                layout["condition_audio"],
+            )
+
+    class PrependHistory(ModularPipelineBlocks):
+        model_name = "minimax-h3"
+
+        @property
+        def inputs(self):
+            return [InputParam("history_latents"), InputParam("condition_latents", required=True)]
+
+        @property
+        def intermediate_outputs(self):
+            return [OutputParam("condition_latents")]
+
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            if block_state.history_latents is not None:
+                block_state.condition_latents = [block_state.history_latents, *block_state.condition_latents]
+            self.set_block_state(state, block_state)
+            return components, state
+
+    class HoldHistoryAudio(ModularPipelineBlocks):
+        model_name = "minimax-h3"
+
+        @property
+        def inputs(self):
+            return [InputParam("history_audio_rows"), InputParam("audio_latents", required=True)]
+
+        @property
+        def intermediate_outputs(self):
+            return [OutputParam("audio_latents")]
+
+        def __call__(self, components, state):
+            block_state = self.get_block_state(state)
+            rows = block_state.history_audio_rows
+            if rows is not None:
+                block_state.audio_latents = torch.cat([rows.to(block_state.audio_latents), block_state.audio_latents])
+            self.set_block_state(state, block_state)
+            return components, state
+
+    return CarriedLayout, PrependHistory, HoldHistoryAudio
+
+
+def insert_history_steps(blocks, layout, prepend, hold) -> None:
+    """Put the carried layout in place of the `fl2va` layout, `prepend` before its conditioning
+    is noised, and `hold` after its noise is packed around the keyframes. It runs after
+    `insert_keyframe_steps`, whose check counts diffusers' own layout class, and the carried
+    layout takes over that step's timing for `fl2va`."""
+    steps = blocks.sub_blocks["denoise"].sub_blocks["fl2va"].sub_blocks
+    steps["prepare_layout"] = layout()
+    steps.insert("prepend_history", prepend(), list(steps).index("prepare_condition_latents"))
+    steps.insert("hold_history_audio", hold(), list(steps).index("prepare_latents_fl2va") + 1)
+
+
+def history_latents(pipe, frames):
+    """The carried frames as conditioning latents: one clip of the video VAE with all five of its
+    latents, the posterior sampled under the keyframe seed and rounded through float16, as
+    diffusers encodes a keyframe and the MLX engine encodes carried history
+    (`encode_video_rows(sample=True)`). diffusers' own encode drops the last three latents of a
+    clip, which a window needs and carried history does not."""
+    import torch
+    from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
+
+    vae = component(pipe, "vae")
+    device = next(vae.parameters()).device
+    shape = (1, -1, 1, 1, 1)
+    with torch.no_grad():
+        pixels = torch.from_numpy(frames).to(device).permute(3, 0, 1, 2)[None].float().div(255.0)
+        pixels = (pixels - torch.tensor(pipe.pixel_mean, device=device).view(shape)) / torch.tensor(
+            pipe.pixel_std, device=device
+        ).view(shape)
+        posterior = DiagonalGaussianDistribution(vae._encode_clip(pixels))
+        del pixels
+        seed = torch.Generator().manual_seed(pipe.keyframe_encode_seed)
+        latents = posterior.sample(generator=seed).to(torch.float16).float().cpu()
+    mean = torch.tensor(vae.config.latents_mean).view(shape)
+    spread = torch.tensor(vae.config.latents_std).view(shape)
+    return (latents - mean) / spread
+
+
+def frame_samples(frames: int, rate: int) -> int:
+    """The sample at which 24 fps frame `frames` starts."""
+    return round(frames / 24 * rate)
+
+
+def fit(wave, length: int):
+    """`wave` cut or silence-padded to `length` samples."""
+    import numpy as np
+
+    kept = wave[:, :length]
+    return np.pad(kept, ((0, 0), (0, length - kept.shape[1])))
+
+
+def source_sound(encoded: str, source: dict, rate: int):
+    """A source's own sound at `rate`, on its picture's clock: the sound before the first picture
+    frame is dropped and a later start keeps its silence. A source with no sound, or none from its
+    first picture on, gives silence, as the MLX engine pads it; an unreadable one is refused as a
+    drive is."""
+    import numpy as np
+
+    silence = np.zeros((2, 0), dtype=np.float32)
+    if not source["has_sound"]:
+        return silence
+    try:
+        return decode_track(
+            encoded, rate, round((source["duration"] + 1) * rate), round(source["picture_start"] * rate)
+        )
+    except Rejected as error:
+        if str(error) == DRIVE_UNREADABLE:
+            raise
+        return silence
+
+
+def carried_sound(pipe, sound, frames: int) -> dict:
+    """The sound of the carried frames and the window's first frame, as conditioning rows: whole
+    1/40 s latents that end where the first frame ends, so the first one starts a fraction of a
+    latent late (`--extend-from` at minimax-h3-mlx 63893b3)."""
+    rate = int(pipe.audio_sampling_rate)
+    audio_vae = component(pipe, "audio_vae")
+    heard = fit(sound, frame_samples(frames, rate))[:, -frame_samples(HISTORY_FRAMES + 1, rate) :]
+    units = heard.shape[1] / rate * AUDIO_LATENTS_PER_SECOND
+    latents = math.floor(units + 1e-6)
+    tail = heard[:, heard.shape[1] - latents * audio_vae.hop_length :]
+    return {"history_audio_rows": drive_rows(audio_vae, tail, latents), "history_audio_offset": units - latents}
+
+
+TICKS = 120000
+"""The clock of an extended clip, in ticks per second: 24, 25, 30 and their 1000/1001 rates each
+land on whole ticks, so a variable-rate source keeps every frame's time exactly."""
+
+
+def extend_pictures(data: bytes, new, width: int, height: int) -> tuple[bytes, int]:
+    """The source's frames at their own times from its first frame, each cover-cropped onto the
+    canvas, then the `new` frames at 24 fps from the end of the source's last frame, as one
+    variable-rate H.264 stream with no B-frames. Each source frame goes to the encoder as it is
+    decoded. The end is the last frame's time plus its own duration, or one frame at the stated
+    rate when the file records none. Returns the picture-only MP4 and that end, in ticks."""
+    from fractions import Fraction
+
+    import av
+
+    target, end = io.BytesIO(), 0
+    with av.open(target, "w", format="mp4") as output:
+        stream = output.add_stream("libx264", rate=24, options={"crf": "18", "bf": "0"})
+        stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        stream.codec_context.time_base = Fraction(1, TICKS)
+
+        def write(image, ticks: int) -> None:
+            frame = av.VideoFrame.from_image(image)
+            frame.pts, frame.time_base = ticks, Fraction(1, TICKS)
+            for packet in stream.encode(frame):
+                output.mux(packet)
+
+        with av.open(io.BytesIO(data)) as source:
+            picture = source.streams.video[0]
+            origin = None
+            for frame in source.decode(picture):
+                if frame.pts is None:
+                    continue
+                time_at = Fraction(frame.pts) * frame.time_base
+                origin = time_at if origin is None else origin
+                ticks = round((time_at - origin) * TICKS)
+                write(fitted(frame.to_image(), width, height), ticks)
+                length = frame.duration * frame.time_base if frame.duration else 1 / picture.average_rate
+                end = max(end, ticks + round(length * TICKS))
+        for index, image in enumerate(new):
+            write(image, end + round(index * TICKS / 24))
+        for packet in stream.encode(None):
+            output.mux(packet)
+    return target.getvalue(), end
+
+
+def extend(pipe, job: dict) -> dict:
+    """Extend, as the MLX engine extends (`--extend-from` at minimax-h3-mlx 63893b3): the source's
+    last frame anchors the window's first frame, the 17 frames before it and their sound ride as
+    carried rows before the window, and the window's frames after its first are the new frames.
+    A last keyframe anchors the clip's last new frame.
+
+    The clip is every source frame at its own time, then the new frames from the end of the
+    source. Its sound is the source's own up to one frame before that end, then the generated
+    sound from that frame on: the engine fades the source's sound into the window over the frame
+    before the seam, so that frame's sound is the generated one."""
+    import numpy as np
+    import torch
+    from PIL import Image
+
+    data = base64.b64decode(job["source"])
+    source = read_source(job["source"], job["canvas"], float(job["max_seconds"]))
+    frames, added = source["frames"], int(job["extend_frames"])
+    window = window_frames(added + 1)
+    rate = int(pipe.audio_sampling_rate)
+    sound = source_sound(job["source"], source, rate)
+    arguments = {
+        "prompt": job["prompt"],
+        "height": source["height"],
+        "width": source["width"],
+        "num_frames": window,
+        "num_inference_steps": int(job["steps"]),
+        "generator": torch.Generator().manual_seed(int(job["seed"])),
+        "image": Image.fromarray(frames[-1]),
+        "output": ["videos", "audio", "sampling_rate"],
+    }
+    if job.get("last"):
+        # The pipeline crops a follower to the first still's canvas itself, by the released arithmetic.
+        arguments["last_image"] = picture(job["last"])
+        if added != window - 1:
+            arguments["last_frame"] = added
+    if len(frames) > HISTORY_FRAMES:
+        arguments["history_latents"] = history_latents(pipe, frames[-HISTORY_FRAMES - 1 : -1])
+        arguments.update(carried_sound(pipe, sound, len(frames)))
+    STEP.update(count=0, total=int(job["forwards"]))
+    say("step 0/0")
+    result = pipe(**arguments)
+    made = int(result["sampling_rate"])
+    overlap = round(made / 24)
+    generated = result["audio"][0].float().cpu().numpy()
+    pictures, end = extend_pictures(data, result["videos"][0][1 : added + 1], source["width"], source["height"])
+    head = fit(sound, round(end / TICKS * made) - overlap)
+    tail = fit(generated, overlap + frame_samples(added, made))
+    delivered = mux_sound(pictures, np.concatenate([head, tail], axis=1), made, end / TICKS + added / 24)
+    return {
+        "mp4": base64.b64encode(delivered).decode("ascii"),
+        "width": int(source["width"]),
+        "height": int(source["height"]),
+        "frames": int(source["picture_frames"]) + added,
+        "steps": STEP["count"],
+    }
+
+
 COPYABLE_CODECS = frozenset({"h264", "hevc", "av1", "vp9", "mpeg4"})
 """The picture codecs an MP4 carries as they are. A video-to-audio clip keeps the source's own
 packets, so a source in another codec is refused by name rather than re-encoded."""
@@ -993,6 +1428,8 @@ def _read_source(av, data: bytes, canvas: dict[str, int], max_seconds: float) ->
             times.append(float(frame.time))
             lasting.append(float(frame.duration * frame.time_base) if frame.duration else 0.0)
             frames.append(np.asarray(fitted(frame.to_image(), width, height)))
+        origin = file_origin(container)
+        has_sound = bool(container.streams.audio)
     if len(frames) < 2:
         raise Rejected("The source clip has fewer than two frames.")
     order = np.argsort(times, kind="stable")
@@ -1014,6 +1451,9 @@ def _read_source(av, data: bytes, canvas: dict[str, int], max_seconds: float) ->
         "picture_width": size[0],
         "picture_height": size[1],
         "picture_frames": len(times),
+        # Where the picture starts on the file's clock, which a sound track is read on.
+        "picture_start": start - (start if origin is None else origin),
+        "has_sound": has_sound,
     }
 
 
@@ -1765,7 +2205,7 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     import torch
 
     if job.get("source"):
-        return score(pipe, job)
+        return extend(pipe, job) if job.get("extend_frames") else score(pipe, job)
     steps = int(job["steps"])
     frames = int(job["frames"])
     STEP.update(count=0, total=int(job["forwards"]))

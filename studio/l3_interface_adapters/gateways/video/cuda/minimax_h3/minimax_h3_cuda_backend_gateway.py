@@ -24,13 +24,17 @@ from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
+    EXTEND,
+    EXTEND_SOURCE_SECONDS,
     FAST_STEPS,
     FLASH_STEPS,
+    MAX_EXTEND_FRAMES,
     MOST_PIXELS,
     PICTURE_EDGE,
     REFERENCE_EDGE,
     SCORE_SOURCE_SECONDS,
     STEPS,
+    VIDEO_TO_AUDIO,
 )
 
 
@@ -126,7 +130,11 @@ def clip_payload(
     """
     if job.edit is not None:
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
-    if job.source is not None:
+    if job.mode == VIDEO_TO_AUDIO.id:
+        assert job.source is not None  # the controller refuses a video-to-audio run without its source
+        return source_payload(job, job.source, name, schedule)
+    if job.mode == EXTEND.id:
+        assert job.source is not None  # the controller refuses an extend without its source
         return source_payload(job, job.source, name, schedule)
     steps, forwards = schedule(job.fast_mode)
     payload = {
@@ -185,19 +193,18 @@ def clip_payload(
 
 
 def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Callable[[bool], tuple[int, int]]) -> dict:
-    """A video-to-audio job: the source clip, and the sizes the child may read it on. The child
-    decodes the clip and holds its own facts to these limits, because the studio has no decoder
-    on this host and a client's account of a clip is not evidence."""
-    if job.num_frames:
-        raise InvalidJob(f"{name} on CUDA does not extend a clip yet.")
-    if job.references or job.pictures or job.audio is not None or job.clips or job.sounds:
-        raise InvalidJob(f"A video-to-audio run on {name} takes its source clip and a prompt, nothing else.")
+    """An extend, which adds `num_frames`, or a video-to-audio job, which adds none: the source
+    clip, and the sizes the child may read it on. The child decodes the clip and holds its own
+    facts to these limits, because the studio has no decoder on this host and a client's account
+    of a clip is not evidence."""
+    if job.pictures or job.audio is not None or job.clips or job.sounds:
+        raise InvalidJob("An H3 extend or video-to-audio run takes no pictures, track or LoRAs.")
     # As on the Mac: a source run's cost and quality are measured on the full schedule only.
     if job.fast_mode:
         raise InvalidJob("An H3 extend or video-to-audio run has no Fast mode. Turn Fast mode off.")
     steps, forwards = schedule(job.fast_mode)
     capabilities = CAPABILITIES
-    return {
+    payload = {
         "prompt": job.prompt,
         "source": base64.b64encode(source.data).decode("ascii"),
         "canvas": {
@@ -211,6 +218,18 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
         "steps": steps,
         "forwards": forwards,
     }
+    if job.mode == VIDEO_TO_AUDIO.id:
+        if job.references:
+            raise InvalidJob("An H3 video-to-audio run takes no keyframe.")
+        return payload
+    if job.num_frames > MAX_EXTEND_FRAMES:
+        raise InvalidJob(f"{name} on CUDA extends a clip by at most {MAX_EXTEND_FRAMES} frames.")
+    if len(job.references) > 1 or any(reference.frame_index != job.num_frames - 1 for reference in job.references):
+        raise InvalidJob("An H3 extend takes one keyframe, on its last frame.")
+    payload.update(max_seconds=EXTEND_SOURCE_SECONDS, extend_frames=job.num_frames)
+    if job.references:
+        payload["last"] = _png(job.references[0])
+    return payload
 
 
 TRANSFORMER_RUNS = {
