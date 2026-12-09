@@ -36,7 +36,11 @@ from studio.l3_interface_adapters.controllers.image_import_controller import (
 )
 from studio.l3_interface_adapters.controllers.video_controller import VideoController
 from studio.l3_interface_adapters.presenters.html_presenter import HtmlPresenter
-from studio.l3_interface_adapters.presenters.json_presenter import lora_document, rewrite_document
+from studio.l3_interface_adapters.presenters.json_presenter import (
+    lora_document,
+    lora_skip_document,
+    rewrite_document,
+)
 from studio.l4_frameworks_and_drivers.connect import ConnectTransport, pair_url, qr_svg
 
 # Where the page's own files live. GET /page/<name> serves one of them, and a
@@ -784,6 +788,7 @@ def make_handler(
                         "duration": round(result.seconds, 4),
                         "seed": result.seed,
                         "loras": lora_document(result.loras),
+                        "lora_skips": lora_skip_document(result.lora_skips),
                     },
                     headers=headers,
                 )

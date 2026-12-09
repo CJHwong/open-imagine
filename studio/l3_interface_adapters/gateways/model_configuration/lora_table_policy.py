@@ -19,6 +19,11 @@ OPTION_FIELDS = frozenset(
 )
 
 
+VIDEO_OPTION_FIELDS = OPTION_FIELDS | {"credit", "keyframes", "pictures", "transformer"}
+"""A video model also takes a credit line, which the page shows beside the clip, the keyframes a
+LoRA adds and whether it keeps plain pictures, and the transformer its gateway loads for it."""
+
+
 @dataclass(frozen=True)
 class LoraTablePolicy:
     mode_scoped: bool

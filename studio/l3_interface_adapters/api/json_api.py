@@ -61,6 +61,7 @@ from studio.l3_interface_adapters.controllers.voice_controller import VoiceContr
 from studio.l3_interface_adapters.presenters.json_presenter import (
     image_document,
     lora_document,
+    lora_skip_document,
     native_image_progress,
     operation_document,
     plan_document,
@@ -911,6 +912,7 @@ class JsonApi:
                     seed=result.seed,
                     stub=result.stub,
                     loras=lora_document(result.loras),
+                    lora_skips=lora_skip_document(result.lora_skips),
                 )
             if isinstance(result, MusicResult):
                 metadata.update(

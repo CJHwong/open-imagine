@@ -942,7 +942,9 @@
     if (mode.needs_clip && !mode.source && !videoAdapterInForce()) return t('page.video.reason.effect');
     const tooLong = sourceTooLong(mode);
     if (tooLong) return tooLong;
-    if (mode.min_references && (videoStudio.imageReferences || []).length < mode.min_references) return t('page.video.reason.lookImage');
+    if (mode.min_references && (videoStudio.imageReferences || []).length < mode.min_references) {
+      return mode.keyframes_from_lora ? t('page.video.reason.keyframes', {count: mode.min_references}) : t('page.video.reason.lookImage');
+    }
     if (mode.max_references && (videoStudio.imageReferences || []).length > mode.max_references) return t('page.video.reason.oneLookImage');
     if (mode.reference_frame_index != null && videoStudio.imageReferences?.[0]?.frameIndex !== mode.reference_frame_index) return t('page.video.reason.frameZero');
     const pictures = mode.needs_clip ? 0 : (videoStudio.pictures || []).length;
@@ -959,8 +961,17 @@
   function sourceTooLong(mode) {
     if (!mode.source || !mode.source.max_seconds) return '';
     const clip = (videoStudio.clips || []).find(function (one) { return one.id === videoClip.id; });
-    if (!clip || !(clip.duration > mode.source.max_seconds)) return '';
-    return t('page.video.reason.sourceLong', {seconds: clip.duration.toFixed(2), limit: mode.source.max_seconds.toFixed(1)});
+    if (!clip || !clip.duration) return '';
+    // The run counts the clip's frames at the model's rate, so the page does too: a clip of
+    // exactly the limit's frames passes, though its container may read a hair longer.
+    const rate = videoCapabilities()?.frame_rate || 24;
+    if (!(Math.round(clip.duration * rate) / rate > mode.source.max_seconds)) return '';
+    return t('page.video.reason.sourceLong', {seconds: secondsText(clip.duration), limit: secondsText(mode.source.max_seconds)});
+  }
+
+  // Seconds as the studio writes them: at most two decimals, and no trailing zero.
+  function secondsText(seconds) {
+    return String(Number(seconds.toFixed(2)));
   }
 
   function syncVideoGenerateButton() {
@@ -981,7 +992,7 @@
     const unfilled = STUDIO_TEMPLATE_BLANK.test(prompt);
     const ready = mode.needs_clip
       ? Boolean(prompt && !unfilled && videoClip.id && !videoClip.stub && (mode.source || videoAdapterInForce()) && !videoRunReason())
-      : Boolean(prompt && !unfilled);
+      : Boolean(prompt && !unfilled && !(mode.keyframes_from_lora && videoStudio.imageReferences.length < mode.min_references));
     // The run's only Cancel is the status bar's, as in the other three workspaces, so this
     // button keeps its verb and waits, disabled, until the run ends.
     button.disabled = sharedBusy() || running || rewriting || !ready;
@@ -1336,7 +1347,27 @@
     return mode.id === 'generate' || mode.id === 'edit' ? t('page.mode.' + mode.id) : mode.label;
   }
 
+  // The mode with the inputs its picked LoRAs add or take away, as the controller reads it: a
+  // LoRA's keyframes in place of the mode's own, and no plain pictures under a LoRA without them.
   function videoModeInForce() {
+    const mode = videoBaseMode();
+    const offered = videoCapabilities()?.loras || [];
+    // The picks the run sends: none while an audio track holds them.
+    const picks = videoLoraPicks();
+    const chosen = offered.filter((lora) => picks.some((pick) => pick.id === lora.id));
+    const added = chosen.filter((lora) => lora.keyframes && lora.keyframes[1]);
+    const kept = chosen.every((lora) => lora.pictures !== false);
+    if (!added.length && kept) return mode;
+    const references = (mode.references || []).filter((kind) => !(kind.kind === 'keyframe' && added.length) && !(kind.kind === 'picture' && !kept));
+    const changed = {...mode, references, max_pictures: kept ? mode.max_pictures : 0};
+    if (!added.length) return changed;
+    const fewest = Math.max(...added.map((lora) => lora.keyframes[0]));
+    const most = Math.min(...added.map((lora) => lora.keyframes[1]));
+    references.push({kind: 'keyframe', minimum: fewest, maximum: most, positions: null});
+    return {...changed, min_references: fewest, max_references: most, keyframes_from_lora: true};
+  }
+
+  function videoBaseMode() {
     const list = videoModeList();
     if (!list.length) return {id: 'generate', label: t('page.mode.generate'), hint: '', needs_clip: false};
     const mode = list.find(function (mode) { return mode.id === videoMode; }) || list[0];
@@ -1472,7 +1503,7 @@
     mediaZone.querySelector('strong').textContent = source ? t('page.video.addSource') : mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
       ? t('page.video.addClip') : t('page.video.addRefOrAudio');
     mediaZone.querySelector('span').textContent = source && source.max_seconds
-      ? t('page.video.sourceLimit', {seconds: source.max_seconds.toFixed(1)}) : mode.needs_clip
+      ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds)}) : mode.needs_clip
       ? t('page.video.dropPasteClip') : t('page.video.addMediaHint');
     const panelHead = document.getElementById('video-source-panel').querySelector('.video-source-panel-head strong');
     document.querySelector('label[for="video-duration"]').textContent = source && mode.adds_frames ? t('page.video.addedLength') : t('page.video.duration');
@@ -1782,18 +1813,26 @@
   function videoLoraHeld() {
     const capabilities = videoCapabilities();
     if (!capabilities || capabilities.loras_with_audio) return '';
-    if (videoModeInForce().needs_clip || !videoStudio.audio) return '';
+    if (videoBaseMode().needs_clip || !videoStudio.audio) return '';
     return t('page.video.loraHeld');
   }
 
   function useVideoLoras(door) {
     videoLoraDoor = door;
     door.configure('video', {
-      offer: function () { return videoCapabilities()?.loras || []; },
+      // A LoRA that names its modes is offered only in them. A pick made in another mode stays
+      // stored, and comes back with the mode.
+      offer: function () {
+        const mode = videoBaseMode();
+        if (mode.takes_loras === false) return [];
+        return (videoCapabilities()?.loras || []).filter((lora) => !(lora.modes || []).length || lora.modes.includes(mode.id));
+      },
       max: function () { return videoCapabilities()?.max_loras || 0; },
       held: videoLoraHeld,
       changed: function () {
         syncVideoLoras();
+        // A LoRA can add keyframes or take the pictures away, so the form redraws its mode.
+        syncVideoMode();
         document.dispatchEvent(new CustomEvent('draft-change', {detail: 'video'}));
       },
     });
@@ -1804,6 +1843,11 @@
     if (videoLoraDoor) videoLoraDoor.refresh('video');
     // A studio with no video model has no summary to write.
     if (videoCapabilities()) syncVideoSeedSummary();
+  }
+
+  function videoLoraCredits() {
+    const offered = videoCapabilities()?.loras || [];
+    return videoLoraPicks().map((pick) => offered.find((lora) => lora.id === pick.id)?.credit).filter(Boolean);
   }
 
   function videoLoraPicks() {
@@ -2171,6 +2215,9 @@
     const duration = numFrames / capabilities.frame_rate;
     const [width, height] = clipGeometry ? [clipGeometry.width, clipGeometry.height] : selectedVideoShape();
     const seed = selectedVideoSeed();
+    // A mode that takes no keyframes sends none, so the rail an earlier mode left is not
+    // checked against a length this mode does not have.
+    const sentReferences = videoModeInForce().max_references > 0 ? videoStudio.imageReferences : [];
     const settings = {
       nativeMetadata: true,
       fastMode: document.getElementById('video-fast-mode').getAttribute('aria-pressed') === 'true',
@@ -2202,7 +2249,8 @@
       audioName: videoStudio.audio ? videoStudio.audio.name : '',
       loras: videoLoraPicks(),
       loraLabel: videoLoraPicks().length && videoLoraDoor ? videoLoraDoor.summary('video') : '',
-      references: videoStudio.imageReferences.map(function (reference) {
+      loraCredits: videoLoraCredits(),
+      references: sentReferences.map(function (reference) {
         return {
           name: reference.name,
           frameIndex: reference.frameIndex,
@@ -2210,7 +2258,7 @@
         };
       }),
     };
-    const invalidReference = videoStudio.imageReferences.find(function (reference) {
+    const invalidReference = sentReferences.find(function (reference) {
       return reference.frameIndex < 0 || reference.frameIndex >= numFrames;
     });
     if (invalidReference) {
@@ -2235,7 +2283,7 @@
       frame_rate: settings.frameRate,
       seed: settings.seed,
       // The media stays on the page: the plan reads the count, not the pictures.
-      reference_count: (videoStudio.imageReferences || []).length,
+      reference_count: settings.references.length,
       picture_count: videoModeInForce().max_pictures ? (videoStudio.pictures || []).length : 0,
       has_audio: Boolean(videoStudio.audio),
       audio_role: videoStudio.audio && videoStudio.audioRoles.length > 1 ? videoStudio.audioRole : undefined,
@@ -2254,7 +2302,9 @@
       mode: mode.id,
       num_frames: mode.adds_frames ? settings.numFrames : undefined,
       seed: settings.seed,
-      reference_count: (videoStudio.imageReferences || []).length,
+      reference_count: settings.references.length,
+      picture_count: mode.max_pictures ? (videoStudio.pictures || []).length : 0,
+      loras: settings.loras,
     };
   }
 
@@ -2262,7 +2312,9 @@
   // refuses goes at all. A clip this page made is named by its operation while that lives, so
   // its bytes need not go twice.
   function sourceRunBody(payload, mode, clipPayload) {
-    const body = {...payload, source: clipPayload, include_audio: true, fast_mode: false, loras: [], pictures: []};
+    // A LoRA or a picture goes only where the mode takes it; the offer and the tray follow the record.
+    const body = {...payload, source: clipPayload, include_audio: true, fast_mode: false};
+    if (!mode.max_pictures) body.pictures = [];
     ['clip', 'audio', 'adapter', 'adapter_strength', 'width', 'height', 'frame_rate'].forEach(function (name) { delete body[name]; });
     if (!mode.adds_frames) delete body.num_frames;
     return body;
@@ -2491,6 +2543,7 @@
         Object.assign(settings, {numFrames: outcome.num_frames, frameRate: outcome.frame_rate,
           duration: outcome.duration, width: outcome.width, height: outcome.height});
       }
+      settings.loraSkips = outcome.lora_skips || [];
       if (contentType.indexOf('video/mp4') !== -1) {
         const video = await response.blob();
         const actualSeed = response.headers.get('X-Studio-Seed');

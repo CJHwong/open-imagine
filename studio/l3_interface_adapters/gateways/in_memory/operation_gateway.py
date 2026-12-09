@@ -393,6 +393,12 @@ class InMemoryOperationGateway(OperationGateway):
                     frame_rate=result.frame_rate,
                     duration=round(result.seconds, 4),
                     seed=result.seed,
+                    # The LoRAs the run applied only in part, which the page shows beside
+                    # the result. A private run's record is never shown to another caller.
+                    lora_skips=[
+                        {"id": skip.id, "skipped": skip.skipped, "total": skip.total, "blocks": list(skip.blocks)}
+                        for skip in result.lora_skips
+                    ],
                 )
             if isinstance(result, MusicResult):
                 record.update(

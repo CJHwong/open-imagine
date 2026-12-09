@@ -237,6 +237,7 @@ async function importVideo(operation, answer, identity = operation.id) {
   });
   // The studio reports the length it measured; an older studio reports only frames and a rate.
   settings.duration = operation.duration ?? settings.numFrames / settings.frameRate;
+  settings.loraSkips = operation.lora_skips || [];
   const seed = answer.headers.get('X-Studio-Seed');
   if (seed !== null) settings.seed = Number(seed);
   if (contentType.includes('video/mp4')) await page.video().addGeneratedClip(await answer.blob(), settings);

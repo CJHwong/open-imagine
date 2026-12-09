@@ -27,12 +27,16 @@ from studio.l3_interface_adapters.gateways.hidden_paths import hidden, hide
 class LoraFile:
     """One LoRA, the file that holds it, and the image modes it applies to.
 
-    `modes` is empty for every mode. A video model has one set for all its modes.
+    `modes` is empty for every mode. An image model offers each mode its own LoRAs; a video
+    model offers one list, and each LoRA carries its modes on the record.
     """
 
     lora: Lora
     path: str
     modes: tuple[str, ...] = ()
+    transformer: str = ""
+    """The transformer the gateway loads for this LoRA, as the table declares it, or empty for
+    the model's own. A gateway fact like the path: it never reaches the page or the API."""
 
 
 @dataclass(frozen=True)
@@ -50,11 +54,7 @@ class LoraFiles:
         """The record with each mode's LoRAs. A mode that none applies to offers none."""
         if not self.files:
             return capabilities
-        unknown = {mode for item in self.files for mode in item.modes} - {mode.id for mode in capabilities.modes}
-        if unknown:
-            raise StudioError(
-                f"A LoRA names a mode that {capabilities.name} does not have: {', '.join(sorted(unknown))}"
-            )
+        self._check_modes({mode.id for mode in capabilities.modes}, capabilities.name)
         modes = []
         for mode in capabilities.modes:
             loras = self.offered(mode.id)
@@ -64,7 +64,18 @@ class LoraFiles:
     def offer_video(self, capabilities: VideoCapabilities) -> VideoCapabilities:
         if not self.files:
             return capabilities
-        return replace(capabilities, loras=self.offered(), max_loras=self.max_loras)
+        self._check_modes({mode.id for mode in capabilities.modes} or {"generate"}, capabilities.name)
+        loras = tuple(replace(item.lora, modes=item.modes) for item in self.files)
+        return replace(capabilities, loras=loras, max_loras=self.max_loras)
+
+    def _check_modes(self, modes: set[str], name: str) -> None:
+        unknown = {mode for item in self.files for mode in item.modes} - modes
+        if unknown:
+            raise StudioError(f"A LoRA names a mode that {name} does not have: {', '.join(sorted(unknown))}")
+
+    def transformers(self) -> dict[str, str]:
+        """Each LoRA that needs its own transformer, by id."""
+        return {item.lora.id: item.transformer for item in self.files if item.transformer}
 
     def paths(self, picks: tuple[LoraUse, ...]) -> tuple[tuple[str, float], ...]:
         """Each pick as the file and strength its engine loads, in the order picked."""

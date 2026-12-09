@@ -101,6 +101,23 @@ def discovery_schemas() -> dict[str, Any]:
                     "description": "Words the server adds after the prompt when it does not already hold them.",
                 },
                 "hint": string,
+                "modes": {
+                    "type": "array",
+                    "items": string,
+                    "description": "The mode ids the LoRA runs in. Empty means every mode; a pick in another mode is refused.",
+                },
+                "credit": {"type": "string", "description": "The line its author asks a result to carry, or empty."},
+                "keyframes": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "[fewest, most] keyframes the LoRA adds to its modes, in place of their own. [0, 0] adds none.",
+                },
+                "pictures": {
+                    "type": "boolean",
+                    "description": "False when the LoRA takes its modes' plain pictures away.",
+                },
             },
             "description": 'A LoRA the model offers. Send it as {"id": id, "strength": number} in loras.',
         },
@@ -307,6 +324,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when the prompt names the keyframes first as <Picture n>, so the pictures start after them.",
                 },
+                "numbered_keyframes_beside_pictures": {
+                    "type": "boolean",
+                    "description": "False when numbered keyframes lose their numbers in a run that also takes pictures: then only the pictures are <Picture n>, in their listed order.",
+                },
                 "reference_audio": {
                     "type": "boolean",
                     "description": "True when an audio track is a reference: it needs a picture, the prompt names it as <Audio 1>, and it follows the pictures' rule for keyframes.",
@@ -334,6 +355,14 @@ def discovery_schemas() -> dict[str, Any]:
                 "derived_can_skip_audio": {
                     "type": "boolean",
                     "description": "True when can_skip_audio was filled from the model's own can_skip_audio rather than declared by the mode.",
+                },
+                "takes_loras": {
+                    "type": "boolean",
+                    "description": "False when a run in this mode applies no LoRA: the mode offers none and refuses a pick.",
+                },
+                "source_label": {
+                    "type": "boolean",
+                    "description": "True when the prompt names the source clip as <Video 1>, ahead of the pictures, which follow as <Picture n>.",
                 },
                 "adds_frames": {
                     "type": "boolean",

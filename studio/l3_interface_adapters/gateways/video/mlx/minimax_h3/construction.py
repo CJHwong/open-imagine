@@ -7,7 +7,10 @@ from studio.l2_use_cases.model_factory_context import ModelFactoryContext
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
-from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import (
+    VIDEO_OPTION_FIELDS,
+    LoraTablePolicy,
+)
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES, flash_capabilities
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import estimate_peak_gib
@@ -27,7 +30,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.storage_assets i
     storage_assets,
 )
 
-LORA_POLICY = LoraTablePolicy(mode_scoped=False)
+LORA_POLICY = LoraTablePolicy(mode_scoped=True, supported_options=VIDEO_OPTION_FIELDS)
 
 
 def minimax_h3_backend(config, *, execute_process, **_):

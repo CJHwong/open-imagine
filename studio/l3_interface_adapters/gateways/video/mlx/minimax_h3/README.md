@@ -257,8 +257,9 @@ same clip. It also burned the spoken line into the picture as a subtitle.
 
 H3 takes LoRA files for its DiT. List each file in a `[[minimax_h3.loras]]` table under the
 section. The keys are the ones of a built-in model's table, in
-[the configuration reference](../../../../../../docs/reference/configuration.md#loras), except `modes`:
-a video LoRA applies to every mode. `max_loras` sets how many LoRAs one clip can pick. It is 1
+[the configuration reference](../../../../../../docs/reference/configuration.md#loras), with
+`credit`. `modes` limits a LoRA to some of H3's modes; without it, a LoRA applies to every mode.
+`max_loras` sets how many LoRAs one clip can pick. It is 1
 when the section does not set it. Keep it at 1: the memory gate takes one LoRA per clip.
 
 ```toml

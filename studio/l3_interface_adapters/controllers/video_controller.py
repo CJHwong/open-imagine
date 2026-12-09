@@ -44,6 +44,9 @@ from studio.l3_interface_adapters.controllers.video_media import (
     with_sound,
 )
 
+# A source with no length limit of its own: the request reader caps the bytes long before this.
+MAX_SOURCE_FRAMES = 1_000_000
+
 
 class VideoController:
     def __init__(
@@ -111,13 +114,17 @@ class VideoController:
 
 def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     mode = capabilities.mode(run_video_mode(payload))
+    loras = capabilities.parse_loras(payload.get("loras"), mode.id)
+    # A LoRA can add keyframes to its modes or take their pictures away.
+    mode = capabilities.with_loras(mode, loras)
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     prompt = _prompt(payload.get("prompt"))
     width, height, num_frames, frame_rate = _geometry(payload, mode, capabilities, adapter)
     seed = _seed(payload.get("seed"), capabilities)
     keyframes, picture_entries, listed_entries = _split_references(payload.get("references", []), mode)
     _refuse_keyframes(len(keyframes), mode, adapter)
-    references = _references(keyframes, num_frames, capabilities)
+    _check_fewest_keyframes(len(keyframes), mode)
+    references = _references(keyframes, num_frames, capabilities, mode)
     if adapter is not None and not adapter.min_references <= len(references) <= adapter.max_references:
         raise InvalidJob(
             f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
@@ -142,7 +149,6 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     )
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
-    loras = capabilities.parse_loras(payload.get("loras"))
     if loras and audio is not None and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return VideoJob(
@@ -160,7 +166,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         audio=audio,
         fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
         include_audio=_include_audio(
-            payload.get("include_audio", True), mode, audio is not None or bool(listed.sounds)
+            payload.get("include_audio", True), mode, capabilities, audio is not None or bool(listed.sounds)
         ),
         loras=loras,
         pictures=pictures,
@@ -235,6 +241,8 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     upload; a source it is sent is checked. A seed is checked when it is sent.
     """
     mode = capabilities.mode(video_mode(payload))
+    loras = capabilities.parse_loras(payload.get("loras"), mode.id)
+    mode = capabilities.with_loras(mode, loras)
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     width, height, num_frames, frame_rate = _geometry(payload, mode, capabilities, adapter)
     source = payload.get("source")
@@ -252,7 +260,6 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     role = _plan_role(payload, mode)
     counts = _media_counts(payload, mode, MediaCounts(references, pictures), audio and role == REFERENCE)
     _check_mix(mode, references, pictures, counts.reference_track, counts.clips)
-    loras = capabilities.parse_loras(payload.get("loras"))
     if loras and audio and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return PlanVideoRequest(
@@ -267,7 +274,9 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         audio=audio,
         enhance=_enhance(payload.get("enhance", True), mode),
         fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
-        include_audio=_include_audio(payload.get("include_audio", True), mode, audio or bool(counts.sounds)),
+        include_audio=_include_audio(
+            payload.get("include_audio", True), mode, capabilities, audio or bool(counts.sounds)
+        ),
         loras=loras,
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
@@ -289,7 +298,10 @@ def _labels(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[Lab
     _, picture_entries, listed = _split_references(payload.get("references", []), mode)
     leading = ((PICTURE, False),) * (counts.pictures - len(picture_entries))
     media = tuple((entry.get("kind"), entry.get("kind") == VIDEO and with_sound(entry)) for entry in listed)
-    return reference_labels(leading + media, counts.keyframes, mode.numbered_keyframes, counts.reference_track)
+    pictures = sum(kind == PICTURE for kind, _ in leading + media)
+    return reference_labels(
+        leading + media, counts.keyframes, mode.numbers_keyframes(pictures), counts.reference_track, mode.source_label
+    )
 
 
 def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, reference_track: bool) -> MediaCounts:
@@ -347,14 +359,15 @@ def _reference_count(
     stand_in = payload.get("reference_count")
     _refuse_keyframes(len(keyframes) or (stand_in if type(stand_in) is int else 0), mode, adapter)
     if "reference_count" not in payload:
-        references = _references(keyframes, num_frames, capabilities)
+        references = _references(keyframes, num_frames, capabilities, mode)
         _check_frames(references, num_frames, mode, adapter)
         return len(references)
     if keyframes:
         raise InvalidJob("Send references or reference_count, not both.")
     count = payload["reference_count"]
-    if type(count) is not int or not 0 <= count <= capabilities.max_references:
-        raise InvalidJob(f"reference_count must be between 0 and {capabilities.max_references}")
+    most = _most_keyframes(mode, capabilities)
+    if type(count) is not int or not 0 <= count <= most:
+        raise InvalidJob(f"reference_count must be between 0 and {most}")
     return count
 
 
@@ -457,12 +470,15 @@ def _fast_mode(value, capabilities: VideoCapabilities) -> bool:
     return value
 
 
-def _include_audio(value, mode: VideoMode, has_audio: bool) -> bool:
+def _include_audio(value, mode: VideoMode, capabilities: VideoCapabilities, has_audio: bool) -> bool:
     """Whether the output keeps its sound. The mode's record says whether it can leave it out,
-    and a clip that takes audio, a track or an audio reference, keeps it."""
+    and a clip that takes audio, a track or an audio reference, keeps it. A model that can
+    never leave it out shows no sound switch, so its refusal names the field, not a switch."""
     if type(value) is not bool:
         raise InvalidJob("include_audio must be a boolean")
     if not value:
+        if not capabilities.can_skip_audio:
+            raise InvalidJob("This video model always makes its sound. Send include_audio true, or leave it out.")
         if not mode.can_skip_audio:
             raise InvalidJob("This mode keeps its sound. Turn the sound on.")
         if has_audio:
@@ -746,10 +762,34 @@ def _refuse_keyframes(count: int, mode: VideoMode, adapter: VideoAdapter | None)
         raise InvalidJob("This mode takes no keyframes. Remove them.")
 
 
-def _references(values, num_frames: int, capabilities: VideoCapabilities) -> tuple[VideoReference, ...]:
-    if len(values) > capabilities.max_references:
-        raise InvalidJob(f"A video can use at most {capabilities.max_references} image references")
-    return tuple(_reference(value, num_frames, capabilities) for value in values)
+def _references(
+    values, num_frames: int, capabilities: VideoCapabilities, mode: VideoMode
+) -> tuple[VideoReference, ...]:
+    most = _most_keyframes(mode, capabilities)
+    if len(values) > most:
+        raise InvalidJob(f"A video can use at most {most} image references")
+    # A mode that keeps its source's length pins its keyframes on the source's timeline. Only
+    # the source's own limit bounds them here; the gateway checks them against the decoded clip.
+    frames = num_frames or _source_frames(mode, capabilities)
+    return tuple(_reference(value, frames, capabilities) for value in values)
+
+
+def _most_keyframes(mode: VideoMode, capabilities: VideoCapabilities) -> int:
+    """The model's limit, or the mode's own when a LoRA raised it past the model's."""
+    keyframe = mode.kind(KEYFRAME)
+    return keyframe.maximum if keyframe is not None and mode.references else capabilities.max_references
+
+
+def _check_fewest_keyframes(count: int, mode: VideoMode) -> None:
+    keyframe = mode.kind(KEYFRAME)
+    if keyframe is not None and count < keyframe.minimum:
+        raise InvalidJob(f"This run needs at least {keyframe.minimum} keyframe{'' if keyframe.minimum == 1 else 's'}.")
+
+
+def _source_frames(mode: VideoMode, capabilities: VideoCapabilities) -> int:
+    source = mode.kind(SOURCE)
+    limit = source.max_seconds if source is not None else None
+    return round(limit * capabilities.frame_rate) if limit else MAX_SOURCE_FRAMES
 
 
 def _pictures(values, mode: VideoMode) -> tuple[VideoPicture, ...]:

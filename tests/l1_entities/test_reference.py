@@ -161,3 +161,26 @@ def test_a_shortest_length_sits_above_zero_and_within_the_longest(min_seconds):
 )
 def test_a_time_reads_in_at_most_two_decimals(value, words):
     assert format_seconds(value) == words
+
+
+def test_a_named_source_is_the_first_video_and_the_pictures_follow():
+    from studio.l1_entities.reference import Labelled, reference_labels
+
+    media = (("picture", False), ("video", False))
+
+    labels = reference_labels(media, keyframes=0, numbered_keyframes=False, reference_track=False, source=True)
+
+    assert labels == (
+        Labelled("source", ("<Video 1>",)),
+        Labelled("picture", ("<Picture 1>",)),
+        Labelled("video", ("<Video 2>",)),
+    )
+
+
+def test_a_pin_outside_the_decoded_source_is_refused():
+    from studio.l1_entities.errors import InvalidJob
+    from studio.l1_entities.reference import check_pins
+
+    check_pins((0, 199), 200)
+    with pytest.raises(InvalidJob, match=r"^A keyframe at frame 200 is outside the source clip's 200 frames\.$"):
+        check_pins((12, 200), 200)

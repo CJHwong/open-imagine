@@ -79,9 +79,12 @@ def make_fixtures(folder):
     return clip, long_clip, track, stills
 
 
-def post(base, path, body):
+def post(base, path, body, headers=None):
     request = urllib.request.Request(
-        base + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"
+        base + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", **(headers or {})},
+        method="POST",
     )
     with urllib.request.urlopen(request) as response:
         return response.read()
@@ -124,7 +127,9 @@ def evict(base, operation_id):
     """Push a public result out of the studio the way time does. The studio keeps 32 public
     operations, so runs past that limit evict the oldest, but it never evicts its newest kept
     result. One image run takes that place first. After it, a run the backend refuses at once
-    (one step on a model that takes eight) still counts, and costs no stub time."""
+    (one step on a model that takes eight) still counts, and costs no stub time. Those runs go
+    through the page's own route under a library no page holds, so no page that opens on this
+    studio later reports them as failures."""
     post(base, "/api/v1/operations", {"kind": "image", "prompt": "a dot", "width": 256, "height": 256})
     for _ in range(120):
         state = json.load(urllib.request.urlopen(base + "/api/v1/state"))["operations"]
@@ -133,7 +138,12 @@ def evict(base, operation_id):
         if any(one.get("status") in ("running", "queued") for one in state):
             time.sleep(0.2)
             continue
-        post(base, "/api/v1/operations", {"kind": "image", "prompt": "a dot", "width": 256, "height": 256, "steps": 1})
+        post(
+            base,
+            "/image/operations",
+            {"kind": "image", "prompt": "a dot", "width": 256, "height": 256, "steps": 1},
+            {"X-Studio-Library": "evict-suite", "Origin": base},
+        )
     raise RuntimeError(f"operation {operation_id} was not evicted")
 
 
@@ -172,7 +182,8 @@ def check_source_limits(browser, base, folder, failures):
         page.locator(f'label[for="video-mode-{mode}"]').click()
         page.wait_for_timeout(400)
         shown = page.locator("#video-media-empty").inner_text()
-        record(failures, f"{limit:.1f} s" in shown, f"{mode}-limit-from-record", {"limit": limit, "shown": shown})
+        named = f"{round(limit, 2):g} s"
+        record(failures, named in shown, f"{mode}-limit-from-record", {"limit": limit, "shown": shown})
         button = page.locator("#video-generate")
         within = int(limit * 24 + 1e-9)
         for frames, held in ((within + 1, True), (within, False)):
@@ -184,7 +195,7 @@ def check_source_limits(browser, base, folder, failures):
             page.fill("#video-prompt", "A quiet street.")
             page.wait_for_timeout(700)
             text = button.inner_text()
-            waits = button.is_disabled() and f"up to {limit:.1f} s" in text
+            waits = button.is_disabled() and f"up to {named}" in text
             record(failures, waits == held, f"{mode}-holds-past-{limit:.1f}s", {"frames": frames, "button": text})
         page.context.close()
 
@@ -200,7 +211,12 @@ def check_result_length(browser, base, clip, failures):
         answer = route.fetch()
         document = answer.json()
         if document.get("status") == "succeeded":
-            document.update(num_frames=138, frame_rate=28, duration=5.003)
+            document.update(
+                num_frames=138,
+                frame_rate=28,
+                duration=5.003,
+                lora_skips=[{"id": "remake", "skipped": 12, "total": 208, "blocks": [6, 21, 22]}],
+            )
         route.fulfill(response=answer, json=document)
 
     def shared(route):
@@ -226,6 +242,162 @@ def check_result_length(browser, base, clip, failures):
     # about the run, its saved metadata and its details, comes from the report.
     length = page.evaluate("() => document.getElementById('video-studio').clips[0]?.metadata?.duration")
     record(failures, length == 5.003, "result-length-is-reported-not-divided", length)
+    # A LoRA the run applied only in part is named beside the result, with its removed blocks.
+    facts = page.locator(".video-output-facts").first.inner_text()
+    record(
+        failures,
+        "remake: 12 of 208 layers not applied (blocks 6, 21, 22)" in facts,
+        "lora-skip-shown-beside-the-result",
+        facts,
+    )
+    page.context.close()
+
+
+REMAKE = {
+    "id": "remake",
+    "label": "Remake",
+    "strength": 1,
+    "min_strength": 0,
+    "max_strength": 2,
+    "strength_step": 0.05,
+    "recommended": None,
+    "trigger": "",
+    "hint": "",
+    "modes": ["generate"],
+    "credit": "Powered by Example",
+}
+
+
+def check_lora_modes(browser, base, clip, failures):
+    """A LoRA that names its modes is offered only in them, carries its credit beside its slider
+    and beside the clip it made, and a pick survives a trip through another mode. A mode that
+    names its source clip offers <Video 1> beside it. No model on this stub declares either yet,
+    so the page's copy of the record is changed here."""
+    page, _sent = open_form(browser, base)
+    page.evaluate(
+        """(lora) => {
+          const capabilities = STUDIO.video.capabilities;
+          capabilities.loras = [lora];
+          capabilities.max_loras = 1;
+          capabilities.modes.find((mode) => mode.id === 'extend').source_label = true;
+        }""",
+        REMAKE,
+    )
+    slider = page.locator('#video-lora-picks [data-lora="remake"]')
+    for mode, offered in (("extend", 0), ("generate", 1)):
+        page.locator(f'label[for="video-mode-{mode}"]').click()
+        page.wait_for_timeout(400)
+        record(failures, slider.count() == offered, f"lora-offered-in-{mode}", slider.count())
+    record(failures, "Powered by Example" in slider.text_content(), "lora-credit-beside-slider", slider.text_content())
+    page.evaluate("() => videoLoraDoor.setPicks('video', [{id: 'remake', strength: 1}])")
+    page.locator('label[for="video-mode-extend"]').click()
+    page.wait_for_timeout(400)
+    add(page, clip)
+    labels = page.locator(".video-source-labels .video-picture-label").all_inner_texts()
+    record(failures, labels == ["<Video 1>"], "source-named-as-first-video", labels)
+    page.locator('label[for="video-mode-video_to_audio"]').click()
+    page.wait_for_timeout(400)
+    unnamed = page.locator(".video-source-labels").count()
+    record(failures, unnamed == 0, "unnamed-source-has-no-label", unnamed)
+    page.locator('label[for="video-mode-generate"]').click()
+    page.wait_for_timeout(400)
+    kept = page.evaluate("() => videoLoraDoor.picks('video')")
+    record(failures, kept == [{"id": "remake", "strength": 1}], "lora-pick-survives-other-modes", kept)
+    # A LoRA that adds keyframes and takes the pictures away reshapes the mode it runs in.
+    page.evaluate(
+        """() => {
+          const remake = STUDIO.video.capabilities.loras[0];
+          remake.keyframes = [1, 4];
+          remake.pictures = false;
+          videoLoraDoor.setPicks('video', [{id: 'remake', strength: 1}]);
+          syncVideoMode();
+        }"""
+    )
+    page.wait_for_timeout(300)
+    shaped = page.evaluate(
+        "() => { const mode = videoModeInForce(); return [mode.min_references, mode.max_references, mode.max_pictures]; }"
+    )
+    record(failures, shaped == [1, 4, 0], "lora-reshapes-its-mode", shaped)
+    page.fill("#video-prompt", "A red ball rolls.")
+    page.wait_for_timeout(500)
+    reason = page.locator("#video-generate").inner_text()
+    record(failures, "Keyframes needed: at least 1" in reason, "lora-keyframes-hold-the-run", reason)
+    page.evaluate(
+        """() => {
+          const remake = STUDIO.video.capabilities.loras[0];
+          remake.keyframes = [0, 0];
+          remake.pictures = true;
+          syncVideoMode();
+        }"""
+    )
+
+    def without_loras(route):
+        # The stub offers no LoRA of this name, so the run goes without it.
+        body = json.loads(route.request.post_data or "{}")
+        body.pop("loras", None)
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/video/operations", without_loras)
+    page.fill("#video-prompt", "A red ball rolls.")
+    page.wait_for_timeout(800)
+    page.locator("#video-generate").click()
+    page.wait_for_selector("[data-action=toggle-output-menu]", timeout=90000)
+    page.wait_for_timeout(1000)
+    facts = page.locator(".video-output-facts").first.inner_text()
+    record(failures, "Powered by Example" in facts, "lora-credit-beside-the-result", facts)
+    page.context.close()
+
+
+def check_imported_length(browser, base, clip, failures):
+    """A finished run another caller started comes in through the shared state, and keeps the
+    length it reports. The record is a stand-in that only this page sees: the state answer
+    carries it, and its result route answers with a real clip."""
+    identity = "f" * 32
+    now = time.time()
+    record_ = {
+        "id": identity,
+        "kind": "video",
+        "status": "succeeded",
+        "source": "api",
+        "workspace": "video",
+        "mode": "generate",
+        "backend": "minimax_h3",
+        "model": "MiniMax H3",
+        "prompt": "A ball rolls.",
+        "width": 512,
+        "height": 288,
+        "num_frames": 138,
+        "frame_rate": 28,
+        "duration": 5.003,
+        "settings": {},
+        "started_at": now - 5,
+        "finished_at": now - 1,
+        "completed_at": now - 1,
+        "result_url": f"/api/v1/operations/{identity}/result",
+    }
+    page, _sent = open_form(browser, base)
+    clip_bytes = clip.read_bytes()
+
+    def shared(route):
+        answer = route.fetch()
+        document = answer.json()
+        document["operations"] = [record_, *(document.get("operations") or [])]
+        route.fulfill(response=answer, json=document)
+
+    page.route(re.compile(r".*/api/v1/state(\?.*)?$"), shared)
+    page.route(
+        f"**/api/v1/operations/{identity}/result",
+        lambda route: route.fulfill(status=200, content_type="video/mp4", body=clip_bytes),
+    )
+    page.wait_for_function(
+        f"() => document.getElementById('video-studio').clips.some(c => c.metadata?.operationId === '{identity}')",
+        timeout=60000,
+    )
+    length = page.evaluate(
+        f"() => document.getElementById('video-studio').clips.find(c => c.metadata?.operationId === '{identity}')"
+        ".metadata.duration"
+    )
+    record(failures, length == 5.003, "imported-length-is-reported-not-divided", length)
     page.context.close()
 
 
@@ -381,10 +553,23 @@ def check_mac(browser, base, fixtures, failures):
     page.context.close()
 
     page, sent = open_form(browser, base)
+    # A keyframe left from Generate stays on the rail, and the run sends none in a mode that
+    # takes none. The plan counts what the run sends, so it does not refuse the keyframe.
+    add(page, stills[0])
+    page.locator("#video-pictures .video-picture").first.locator("button", has_text="Keyframe").click()
+    page.wait_for_timeout(400)
+    left = page.evaluate("() => document.getElementById('video-studio').imageReferences.length")
     page.locator('label[for="video-mode-video_to_audio"]').click()
     add(page, clip)
     page.fill("#video-prompt", "Rain on a tin roof.")
     page.wait_for_timeout(900)
+    plan = last(sent, "/videos/plan")
+    record(
+        failures,
+        left == 1 and plan.get("mode") == "video_to_audio" and plan.get("reference_count") == 0,
+        "v2a-plan-counts-what-the-run-sends",
+        {"left": left, "plan": plan, "button": page.locator("#video-generate").inner_text()},
+    )
     record(
         failures,
         not page.locator("#video-source-panel button.pill[data-action=add-media]").is_visible(),
@@ -502,6 +687,20 @@ def check_mac(browser, base, fixtures, failures):
         "mac-labels-match-plan",
         {"tray": tray, "plan": named},
     )
+    # A mode whose engine hides keyframes beside pictures names only the picture. No model on
+    # this stub declares one yet, so the page's copy of the flag is turned here.
+    page.evaluate(
+        """() => {
+          const studio = document.getElementById('video-studio');
+          studio.numberedKeyframesBesidePictures = false;
+          studio.renderImageReferences();
+        }"""
+    )
+    page.wait_for_timeout(300)
+    hidden = page.locator(
+        ".video-keyframe-labels:visible .video-picture-label, #video-pictures .video-picture-label"
+    ).all_inner_texts()
+    record(failures, hidden == ["<Picture 1>"], "keyframes-unnamed-beside-pictures", hidden)
     page.context.close()
 
 
@@ -561,11 +760,13 @@ def main():
         if "extend" in mode_ids:
             check_mac(browser, base, fixtures, failures)
             check_source_limits(browser, base, Path(folder), failures)
+            check_lora_modes(browser, base, fixtures[0], failures)
             ran.append("mac")
         if len(roles) > 1:
             check_cuda(browser, base, fixtures, failures)
             ran.append("cuda")
         check_result_length(browser, base, fixtures[0], failures)
+        check_imported_length(browser, base, fixtures[0], failures)
         check_sound_switch(browser, base, fixtures[0], failures)
         browser.close()
     record(failures, bool(ran), "h3-record", f"no H3 source mode and no track role on {BACKEND}")

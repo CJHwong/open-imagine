@@ -27,6 +27,14 @@ class Lora:
     range that its author suggests, which the page shows inside the wider range
     that the model accepts. The range reaches 0, because the page shows every LoRA as a
     slider and a slider at 0 is a LoRA that is off.
+
+    `modes` lists the modes the LoRA runs in; empty means every mode. A pick in another mode is
+    refused, and the page offers the LoRA only in its modes. `credit` is the line its author
+    asks a result to carry, which the page shows beside the LoRA and the clip it made.
+
+    A LoRA can change what its modes take. `keyframes` is the (fewest, most) keyframes it adds
+    to them, pinned on the clip's timeline; (0, 0) adds none. `pictures` False takes the mode's
+    plain pictures away, for a LoRA that was trained on its keyframes alone.
     """
 
     id: str
@@ -38,12 +46,18 @@ class Lora:
     recommended: tuple[float, float] | None = None
     trigger: str = ""
     hint: str = ""
+    modes: tuple[str, ...] = ()
+    credit: str = ""
+    keyframes: tuple[int, int] = (0, 0)
+    pictures: bool = True
 
     def __post_init__(self) -> None:
         if not LORA_ID.fullmatch(self.id):
             raise ValueError(f"LoRA id {self.id!r} must use lowercase letters, digits and underscores")
         if not self.min_strength <= 0 < self.max_strength:
             raise ValueError(f"LoRA {self.id!r} needs a strength range from 0 or below to above 0")
+        if not 0 <= self.keyframes[0] <= self.keyframes[1]:
+            raise ValueError(f"LoRA {self.id!r} needs keyframes as (fewest, most), from 0")
         if not self.min_strength <= self.strength <= self.max_strength:
             raise ValueError(f"LoRA {self.id!r} starts outside its own strength range")
         if self.strength_step <= 0:
@@ -62,6 +76,37 @@ class LoraUse:
     strength: float
 
 
+@dataclass(frozen=True)
+class LoraSkip:
+    """The part of a LoRA that a run did not apply, because the model removed the blocks that
+    part belongs to. A distilled pack can drop whole transformer blocks, and an adapter
+    trained on the full model has layers there that nothing runs.
+
+    `skipped` counts only the layers in removed blocks. A layer that does not match for any
+    other reason refuses the job (`lora_unfit`), so it never reaches a result. `total` counts
+    all the adapter's layers. Both are layers as this engine loads them: one engine can split
+    a fused layer that another keeps whole, so the counts are not comparable across
+    platforms. `blocks` lists the removed blocks that held this adapter's layers. A LoRA with
+    nothing skipped has no entry."""
+
+    id: str
+    skipped: int
+    total: int
+    blocks: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not 0 < self.skipped <= self.total:
+            raise ValueError(f"LoRA {self.id!r} skips {self.skipped} of {self.total} layers")
+
+
+def lora_unfit(lora_id: str, unfit: int, total: int) -> InvalidJob:
+    """The refusal of a LoRA with parts this model cannot take: `unfit` of its `total` parts
+    have no matching layer, or a layer of another shape. A part in a block the model removed
+    is not unfit; it is skipped and reported. Every runtime words it here, so a gateway that
+    learns the counts from a child process builds the same text."""
+    return InvalidJob(f"LoRA {lora_id} has parts this model cannot take ({unfit} of {total}). No clip was made.")
+
+
 def check_offer(loras: tuple[Lora, ...], max_loras: int, owner: str) -> None:
     """A model that offers LoRAs has to take at least one, and each id once."""
     ids = [lora.id for lora in loras]
@@ -73,14 +118,15 @@ def check_offer(loras: tuple[Lora, ...], max_loras: int, owner: str) -> None:
         raise ValueError(f"{owner} needs a max_loras of 0 or more")
 
 
-def parse_loras(raw: object, offered: tuple[Lora, ...], max_loras: int) -> tuple[LoraUse, ...]:
+def parse_loras(raw: object, offered: tuple[Lora, ...], max_loras: int, mode: str = "") -> tuple[LoraUse, ...]:
     """The picks of a request, checked against what the model offers.
 
     `raw` is a list of {"id", "strength"} objects, as the JSON API sends it, or the
     same list as one JSON string, as a form field carries it. Blank means no LoRA.
     A pick without a strength takes the LoRA's own default strength. A pick at 0 is
     off, the way the page's slider is: it is checked like any other, then left out,
-    so it does not count toward `max_loras`.
+    so it does not count toward `max_loras`. A pick of a LoRA that does not run in `mode` is
+    refused; an empty `mode` names none, for a model whose modes scope their own offer.
     """
     items = _items(raw)
     if not items:
@@ -93,6 +139,9 @@ def parse_loras(raw: object, offered: tuple[Lora, ...], max_loras: int) -> tuple
         pick = _pick(item, by_id)
         if any(chosen.id == pick.id for chosen in picks):
             raise InvalidJob(f"LoRA {pick.id} is picked twice.")
+        modes = by_id[pick.id].modes
+        if mode and modes and mode not in modes:
+            raise InvalidJob(f"LoRA {pick.id} runs only in {', '.join(modes)}.")
         picks.append(pick)
     used = tuple(pick for pick in picks if pick.strength != 0)
     if len(used) > max_loras:

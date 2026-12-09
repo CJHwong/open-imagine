@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras, with_triggers
+from studio.l1_entities.lora import Lora, LoraSkip, LoraUse, check_offer, lora_unfit, parse_loras, with_triggers
 
 WARM = Lora("warm", "Warm light", strength=0.8, min_strength=-0.5, max_strength=1.5, recommended=(0.6, 1.0))
 GRAIN = Lora("grain", "Film grain", trigger="film grain")
@@ -121,3 +121,33 @@ def test_an_offer_needs_unique_ids_and_room_for_one():
         check_offer(OFFER, 0, "demo")
     with pytest.raises(ValueError, match="0 or more"):
         check_offer((), -1, "demo")
+
+
+@pytest.mark.parametrize(("skipped", "total"), [(0, 208), (209, 208), (-1, 4)])
+def test_a_skip_counts_some_layers_and_no_more_than_the_adapter_has(skipped, total):
+    with pytest.raises(ValueError, match="skips"):
+        LoraSkip("remake", skipped, total)
+
+
+def test_a_lora_that_does_not_fit_is_refused_in_one_text_on_every_runtime():
+    refusal = lora_unfit("lineart_anime", 3, 412)
+
+    assert isinstance(refusal, InvalidJob)
+    assert str(refusal) == "LoRA lineart_anime has parts this model cannot take (3 of 412). No clip was made."
+
+
+def test_a_lora_runs_only_in_the_modes_it_names():
+    remake = Lora("remake", "Remake", modes=("edit",))
+
+    assert parse_loras([{"id": "remake"}], (remake,), 1, "edit") == (LoraUse("remake", 1.0),)
+    # A caller that names no mode scopes the offer itself.
+    assert parse_loras([{"id": "remake"}], (remake,), 1) == (LoraUse("remake", 1.0),)
+    with pytest.raises(InvalidJob, match=r"^LoRA remake runs only in edit\.$"):
+        parse_loras([{"id": "remake"}], (remake,), 1, "generate")
+
+
+def test_a_lora_adds_keyframes_as_fewest_then_most():
+    assert Lora("remake", "Remake", keyframes=(1, 4)).keyframes == (1, 4)
+    for wrong in ((4, 1), (-1, 2)):
+        with pytest.raises(ValueError, match="fewest, most"):
+            Lora("remake", "Remake", keyframes=wrong)

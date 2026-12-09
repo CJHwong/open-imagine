@@ -686,10 +686,11 @@ An edit plan needs no clip.
 
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
 
-1. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`.
-2. The pictures of the `pictures` field, or `picture_count` of them.
-3. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
-4. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
+1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`.
+2. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
+3. The pictures of the `pictures` field, or `picture_count` of them.
+4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
+5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
 
 For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.
 
@@ -1037,7 +1038,9 @@ change. Check the mode's `can_skip_audio` capability before using it. The model'
 
 Default true; it must be a JSON boolean. Only a mode whose `can_skip_audio` is true takes false: a
 mode that reads a clip, an Edit, Extend or Video to audio, keeps its sound, and the refusal reads
-"This mode keeps its sound. Turn the sound on." A run that takes audio, a track or an audio
+"This mode keeps its sound. Turn the sound on." A model that can never leave its sound out
+shows no switch, so it reads "This video model always makes its sound. Send include_audio true,
+or leave it out." A run that takes audio, a track or an audio
 reference, keeps its sound too, so the pair is refused. A backend that sends
 `audio_track_note` in its capabilities treats the track another way, and the note says how; the
 page shows it under the switch. MiniMax H3 on CUDA reads the track as a voice or a sound to
@@ -1067,8 +1070,28 @@ unknown id, a repeated id, a strength outside the LoRA's range, and more picks t
 holds them already. The result records the prompt that you sent, without them. An empty list,
 or no field, means no LoRA.
 
+A video LoRA lists `modes`, the mode ids it runs in; an empty list means every mode. A pick in
+another mode gets `400`, "LoRA {id} runs only in {modes}.", and the page offers the LoRA only in
+its modes. A LoRA's `credit` is the line its author asks a result to carry. The page shows it
+beside the LoRA and beside each clip the LoRA made.
+
+A LoRA can change what its modes take. `keyframes` is `[fewest, most]` keyframes it adds, in place
+of the mode's own; in a mode that keeps its source's length they are pinned on the source's
+timeline, and the model's gateway refuses one outside the decoded source. A mode with
+`takes_loras: false` offers no LoRA and refuses a pick. `pictures: false` takes the mode's plain
+pictures away. A run that picks such a LoRA is checked against the mode with those changes.
+
 The result records the LoRAs that ran, each at the strength it got: `loras` on each image and
 each batch item, and the `X-Studio-Loras` header, a JSON list, on a video's MP4.
+
+A finished video also reports `lora_skips`: each LoRA the run applied only in part, as
+`{"id", "skipped", "total", "blocks"}`. A distilled model can remove whole transformer blocks,
+and an adapter trained on the full model has layers there that never run. `skipped` counts
+only those layers, `total` counts all of the adapter's layers, and `blocks` lists the removed
+blocks they belong to. Both counts are layers as that engine loads them, so do not compare
+them across platforms. A LoRA with nothing skipped has no entry. A layer that fails for any
+other reason refuses the run: "LoRA {id} has parts this model cannot take ({n} of {m}). No clip
+was made."
 
 Every item of a video batch must pick the same LoRAs. Set `loras` once at the top level. A
 video model with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`.

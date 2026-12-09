@@ -1,3 +1,4 @@
+import struct
 from collections.abc import Callable
 
 from studio.l1_entities.video_capabilities import VideoCapabilities
@@ -20,12 +21,19 @@ class StubVideoBackendGateway(VideoBackendGateway):
         progress: Callable[[int, int, int], None] | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> VideoResult:
+        width, height, num_frames = job.width, job.height, job.num_frames
+        facts = mp4_facts(job.source.data) if job.source is not None else None
+        if facts is not None:
+            # A source run delivers the source's picture and the frames it adds after it, as
+            # the engine does, at the model's own rate.
+            width, height, seconds = facts
+            num_frames += round(seconds * self._capabilities.frame_rate)
         return VideoResult(
             mp4=None,
-            width=job.width,
-            height=job.height,
-            num_frames=job.num_frames,
-            frame_rate=job.frame_rate,
+            width=width,
+            height=height,
+            num_frames=num_frames,
+            frame_rate=job.frame_rate or self._capabilities.frame_rate,
             seed=job.seed,
             stub=True,
         )
@@ -35,3 +43,41 @@ class StubVideoBackendGateway(VideoBackendGateway):
 
     def release(self) -> None:
         pass
+
+
+def mp4_facts(data: bytes) -> tuple[int, int, float] | None:
+    """The picture size and the length of an MP4, read from its header boxes, or None when
+    the header does not hold them. The stub runs no decoder, so it reads only what the file
+    states: the movie's duration in `mvhd` and the first track size in `tkhd`."""
+    seconds = None
+    size = None
+    for box, body in _boxes(data):
+        if box == b"mvhd" and len(body) >= 32:
+            wide = body[0] == 1
+            scale, duration = struct.unpack(">IQ" if wide else ">II", body[20:32] if wide else body[12:20])
+            seconds = duration / scale if scale else None
+        if box == b"tkhd" and size is None and len(body) >= 8:
+            width, height = struct.unpack(">II", body[-8:])
+            if width and height:
+                size = (width >> 16, height >> 16)
+    if seconds is None or size is None:
+        return None
+    return size[0], size[1], seconds
+
+
+def _boxes(data: bytes, start: int = 0, end: int | None = None):
+    """Each box in a range of an MP4, and the boxes inside `moov` and `trak`, in file order."""
+    end = len(data) if end is None else end
+    while start + 8 <= end:
+        length, box = struct.unpack(">I4s", data[start : start + 8])
+        header = 8
+        if length == 1 and start + 16 <= end:
+            length = struct.unpack(">Q", data[start + 8 : start + 16])[0]
+            header = 16
+        if length < header or start + length > end:
+            return
+        if box in (b"moov", b"trak"):
+            yield from _boxes(data, start + header, start + length)
+        else:
+            yield box, data[start + header : start + length]
+        start += length

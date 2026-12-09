@@ -107,10 +107,12 @@ def test_a_video_model_checks_lora_picks_against_its_offer():
 
     offered = replace(capabilities(), loras=(Lora("warm", "Warm"),), max_loras=1)
 
-    assert offered.parse_loras([{"id": "warm"}]) == (LoraUse("warm", 1.0),)
+    assert offered.parse_loras([{"id": "warm"}], "generate") == (LoraUse("warm", 1.0),)
     assert offered.loras_with_audio is False
     with pytest.raises(ValueError, match="video model 'demo' offers LoRAs"):
         replace(capabilities(), loras=(Lora("warm", "Warm"),))
+    with pytest.raises(ValueError, match="names modes it lacks: inpaint"):
+        replace(offered, loras=(Lora("warm", "Warm", modes=("inpaint",)),))
 
 
 def test_a_mode_exposes_the_reference_contract_it_derives():

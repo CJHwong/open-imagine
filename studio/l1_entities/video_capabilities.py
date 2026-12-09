@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from studio.l1_entities.capabilities import LookRow, Template
-from studio.l1_entities.errors import UnsupportedMode
+from studio.l1_entities.errors import InvalidJob, UnsupportedMode
 from studio.l1_entities.estimate_stages import Stage, check_parts
 from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras
 from studio.l1_entities.reference import (
@@ -70,6 +70,10 @@ class VideoMode:
     numbered_keyframes: bool = False
     """Whether the engine packs keyframes as pictures, so the prompt names them first as
     <Picture n> and the pictures after them."""
+    numbered_keyframes_beside_pictures: bool = True
+    """Whether numbered keyframes keep their numbers when the run also takes pictures. An
+    engine that puts keyframes into the video rows when pictures are present shows only the
+    pictures to its vision tower, so there only the pictures are numbered."""
     reference_audio: bool = False
     """Whether an audio track is a reference like the pictures rather than a soundtrack. Such a
     track needs a picture beside it, the prompt names it as <Audio 1>, and it follows the
@@ -93,6 +97,9 @@ class VideoMode:
     page_form: bool = True
     """Whether the page's form draws this mode. A mode whose inputs the form has no control
     for yet, such as a source clip, stays in the API and off the form."""
+    takes_loras: bool = True
+    """Whether a run in this mode applies LoRAs. A mode without them offers none, and refuses a
+    pick, whatever modes a LoRA names."""
     can_skip_audio: bool | None = None
     """Whether a run in this mode can leave its sound out. None takes the model's
     `can_skip_audio` for a mode that draws a new clip, and False for a mode that reads a clip:
@@ -100,10 +107,18 @@ class VideoMode:
     derived_can_skip_audio: bool = False
     """True when the studio filled `can_skip_audio` from the model's rather than the mode
     declaring it, so a copy of the record with another model value fills it again."""
+    source_label: bool = False
+    """Whether the prompt names the source clip, as <Video 1>, ahead of the pictures. An engine
+    that reads the source as a reference to edit sets it; one that continues or scores the
+    clip does not."""
     adds_frames: bool = False
     """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
     the count of new frames, within the backend's own frame range. A source mode without it
     keeps the clip's length and refuses `num_frames`."""
+
+    def numbers_keyframes(self, pictures: int) -> bool:
+        """Whether a run with this many pictures names its keyframes as <Picture n>."""
+        return self.numbered_keyframes and (self.numbered_keyframes_beside_pictures or not pictures)
 
     def kind(self, name: str, role: str = "") -> ReferenceKind | None:
         """The kind this mode takes by that name, and for audio by that role, or None."""
@@ -333,6 +348,10 @@ class VideoCapabilities:
 
     def __post_init__(self) -> None:
         check_offer(self.loras, self.max_loras, f"video model {self.backend_id!r}")
+        modes = {mode.id for mode in self.modes} or {"generate"}
+        unknown = sorted({mode for lora in self.loras for mode in lora.modes} - modes)
+        if unknown:
+            raise ValueError(f"a LoRA of video model {self.backend_id!r} names modes it lacks: {', '.join(unknown)}")
         if self.max_media_megabytes > MAX_CLIP_MEGABYTES:
             raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
         for mode in self.modes:
@@ -394,9 +413,30 @@ class VideoCapabilities:
                 kinds.append(ReferenceKind(AUDIO, 0, 1, role=DRIVE))
         return tuple(kinds)
 
-    def parse_loras(self, raw: object) -> tuple[LoraUse, ...]:
-        """The LoRAs a request picks, checked against the ones this model offers."""
-        return parse_loras(raw, self.loras, self.max_loras)
+    def parse_loras(self, raw: object, mode: str) -> tuple[LoraUse, ...]:
+        """The LoRAs a request picks, checked against the ones this model offers in this mode."""
+        picks = parse_loras(raw, self.loras, self.max_loras, mode)
+        if picks and not self.mode(mode).takes_loras:
+            raise InvalidJob("This mode takes no LoRAs.")
+        return picks
+
+    def with_loras(self, mode: VideoMode, picks: tuple[LoraUse, ...]) -> VideoMode:
+        """The mode with the inputs its picked LoRAs add or take away: the keyframes a LoRA adds,
+        and no plain pictures under a LoRA that takes none."""
+        chosen = [lora for lora in self.loras if any(pick.id == lora.id for pick in picks)]
+        added = [lora.keyframes for lora in chosen if lora.keyframes[1]]
+        if not added and all(lora.pictures for lora in chosen):
+            return mode
+        kept = all(lora.pictures for lora in chosen)
+        references = tuple(kind for kind in mode.references if kind.kind != KEYFRAME or not added)
+        references = tuple(kind for kind in references if kind.kind != PICTURE or kept)
+        if added:
+            fewest = max(low for low, _ in added)
+            most = min(high for _, high in added)
+            if fewest > most:
+                raise InvalidJob("The picked LoRAs need keyframe counts that do not overlap. Pick one of them.")
+            references += (ReferenceKind(KEYFRAME, fewest, most),)
+        return self._with_references(replace(mode, references=references, derived_references=False))
 
     def mode(self, mode_id: str) -> VideoMode:
         """The mode with this id. A backend with no modes has one, and it is generate."""

@@ -742,7 +742,7 @@ def test_include_audio_rejects_non_boolean_values(value):
 
 def test_include_audio_defaults_to_on_and_needs_a_model_that_can_skip_it():
     assert video_job(payload(), editing_capabilities()).include_audio is True
-    with pytest.raises(InvalidJob, match="This mode keeps its sound"):
+    with pytest.raises(InvalidJob, match=r"^This video model always makes its sound\. Send include_audio true"):
         video_job(payload(include_audio=False), editing_capabilities())
 
 

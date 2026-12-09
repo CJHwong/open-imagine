@@ -276,7 +276,7 @@ def test_a_video_to_audio_run_takes_its_geometry_from_the_source():
     [
         ("extend", {"num_frames": 73, "width": 960}, "takes its width from the source clip"),
         ("video_to_audio", {"num_frames": 73}, "takes its num_frames from the source clip"),
-        ("video_to_audio", {"include_audio": False}, "This mode keeps its sound"),
+        ("video_to_audio", {"include_audio": False}, "This video model always makes its sound"),
         ("video_to_audio", {"source": None}, "needs a source clip"),
         ("video_to_audio", {"source": {"name": "take.mp4"}}, "Could not read that source clip"),
         ("video_to_audio", {"source": "take.mp4"}, "source clip must be an object"),
@@ -625,3 +625,143 @@ def test_a_mode_whose_record_lists_no_keyframe_kind_refuses_one_by_name():
         video_job(source_body("video_to_audio", references=[keyframe]), capabilities(SCORE_MODE))
     with pytest.raises(InvalidJob, match="This mode takes no keyframes"):
         plan_request(source_body("video_to_audio", reference_count=1), "video-fake", capabilities(SCORE_MODE))
+
+
+def test_keyframes_beside_pictures_lose_their_numbers_where_the_engine_hides_them():
+    hidden = VideoMode(
+        "generate",
+        "Generate",
+        max_references=3,
+        max_pictures=9,
+        pictures_with_keyframes=True,
+        numbered_keyframes=True,
+        numbered_keyframes_beside_pictures=False,
+    )
+
+    # Two keyframes and one cast picture: only the picture is <Picture 1>.
+    beside = plan_request(body(reference_count=2, picture_count=1), "video-fake", capabilities(hidden))
+    # With no picture, the keyframes are the pictures, in time order.
+    alone = plan_request(body(reference_count=3), "video-fake", capabilities(hidden))
+
+    assert [(one.kind, one.labels) for one in beside.reference_labels] == [("picture", ("<Picture 1>",))]
+    assert [one.labels for one in alone.reference_labels] == [("<Picture 1>",), ("<Picture 2>",), ("<Picture 3>",)]
+
+
+EDIT_MODE = VideoMode(
+    "edit",
+    "Edit",
+    references=(ReferenceKind(SOURCE, 1, 1), ReferenceKind(PICTURE, 0, 3)),
+    source_label=True,
+)
+
+
+def test_an_edit_names_its_source_first_and_its_pictures_after():
+    planned = plan_request(source_body("edit", picture_count=2), "video-fake", capabilities(EDIT_MODE))
+
+    assert [(one.kind, one.labels) for one in planned.reference_labels] == [
+        ("source", ("<Video 1>",)),
+        ("picture", ("<Picture 1>",)),
+        ("picture", ("<Picture 2>",)),
+    ]
+
+
+def test_a_lora_that_names_its_modes_is_refused_in_another():
+    from studio.l1_entities.lora import Lora
+
+    remake = Lora("remake", "Remake", modes=("edit",))
+    offered = capabilities(REFERENCE_GENERATE, EDIT_MODE, loras=(remake,), max_loras=1)
+
+    assert video_job(source_body("edit", loras=[{"id": "remake"}]), offered).loras[0].id == "remake"
+    with pytest.raises(InvalidJob, match=r"^LoRA remake runs only in edit\.$"):
+        video_job(body(loras=[{"id": "remake"}]), offered)
+    with pytest.raises(InvalidJob, match="runs only in edit"):
+        plan_request(body(loras=[{"id": "remake"}]), "video-fake", offered)
+
+
+def remake_offer():
+    from studio.l1_entities.lora import Lora
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4), pictures=False)
+    return capabilities(EDIT_MODE, loras=(remake,), max_loras=1)
+
+
+def pinned(frame):
+    return {"name": "paint.png", "image": png(), "frame_index": frame, "strength": 1.0}
+
+
+def test_a_lora_adds_its_keyframes_to_an_edit_and_takes_its_pictures_away():
+    job = video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(12), pinned(40)]), remake_offer())
+
+    assert [reference.frame_index for reference in job.references] == [12, 40]
+    assert job.pictures == ()
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    (
+        ({"references": [pinned(12)]}, "keyframe"),
+        ({"loras": [{"id": "remake"}]}, "keyframe"),
+        ({"loras": [{"id": "remake"}], "references": [pinned(n) for n in range(5)]}, "at most 4"),
+        ({"loras": [{"id": "remake"}], "references": [pinned(12), picture()]}, "picture"),
+    ),
+)
+def test_an_edit_takes_keyframes_only_from_a_lora_that_adds_them(fields, message):
+    with pytest.raises(InvalidJob, match=message):
+        video_job(source_body("edit", **fields), remake_offer())
+
+
+def test_a_plan_counts_the_keyframes_a_lora_adds():
+    planned = plan_request(
+        source_body("edit", loras=[{"id": "remake"}], reference_count=4, source=None), "video-fake", remake_offer()
+    )
+
+    assert planned.references == 4
+    with pytest.raises(InvalidJob, match="between 0 and 4"):
+        plan_request(
+            source_body("edit", loras=[{"id": "remake"}], reference_count=5, source=None), "video-fake", remake_offer()
+        )
+
+
+def test_a_lora_without_pictures_keeps_the_mode_s_keyframes():
+    from studio.l1_entities.lora import Lora
+
+    plain = Lora("plain", "Plain", pictures=False)
+    offered = capabilities(REFERENCE_GENERATE, loras=(plain,), max_loras=1)
+
+    assert video_job(body(loras=[{"id": "plain"}]), offered).loras[0].id == "plain"
+    with pytest.raises(InvalidJob, match="takes no pictures"):
+        video_job(body(loras=[{"id": "plain"}], references=[picture()]), offered)
+
+
+def test_a_mode_without_loras_refuses_a_pick_of_any_lora():
+    from studio.l1_entities.lora import Lora
+
+    silent = replace(SCORE_MODE, takes_loras=False)
+    offered = capabilities(silent, loras=(Lora("warm", "Warm"),), max_loras=1)
+
+    with pytest.raises(InvalidJob, match=r"^This mode takes no LoRAs\.$"):
+        video_job(source_body("video_to_audio", loras=[{"id": "warm"}]), offered)
+
+
+def test_loras_whose_keyframe_counts_do_not_overlap_are_refused():
+    from studio.l1_entities.lora import Lora
+
+    many = Lora("many", "Many", modes=("edit",), keyframes=(2, 3))
+    few = Lora("few", "Few", modes=("edit",), keyframes=(0, 1))
+    offered = capabilities(EDIT_MODE, loras=(many, few), max_loras=2)
+
+    with pytest.raises(InvalidJob, match="do not overlap"):
+        plan_request(source_body("edit", loras=[{"id": "many"}, {"id": "few"}], source=None), "video-fake", offered)
+
+
+def test_a_keyframe_past_the_longest_source_is_refused_before_the_run():
+    from studio.l1_entities.lora import Lora
+
+    limited = replace(
+        EDIT_MODE, references=(ReferenceKind(SOURCE, 1, 1, max_seconds=124 / 24), ReferenceKind(PICTURE, 0, 3))
+    )
+    offered = capabilities(limited, loras=(Lora("remake", "Remake", keyframes=(1, 4), pictures=False),), max_loras=1)
+
+    assert video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(123)]), offered).references
+    with pytest.raises(InvalidJob, match="between 0 and 123"):
+        video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(124)]), offered)

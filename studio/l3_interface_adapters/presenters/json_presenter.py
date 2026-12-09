@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import Any
 
 from studio.l1_entities.estimate_stages import with_residency
-from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.lora import LoraSkip, LoraUse
 from studio.l1_entities.run_progress import RunProgress
 from studio.l2_use_cases.describe_studio_use_case import StudioView
 from studio.l2_use_cases.plan_audio_use_case import PlanAudioResponse
@@ -65,6 +65,13 @@ def plan_document(
 def lora_document(picks: tuple[LoraUse, ...]) -> list[dict[str, Any]]:
     """The LoRAs a run used, each at the strength it got."""
     return [{"id": pick.id, "strength": pick.strength} for pick in picks]
+
+
+def lora_skip_document(skips: tuple[LoraSkip, ...]) -> list[dict[str, Any]]:
+    """The LoRAs a run applied only in part, and the removed blocks each one reaches."""
+    return [
+        {"id": skip.id, "skipped": skip.skipped, "total": skip.total, "blocks": list(skip.blocks)} for skip in skips
+    ]
 
 
 def rewrite_document(response: RewriteResponse) -> dict[str, Any]:
