@@ -108,6 +108,12 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     # The host reads the LoRA tables, so the record itself declares none.
     assert not CAPABILITIES.loras and not CAPABILITIES.loras_with_audio
     assert not CAPABILITIES.templates and CAPABILITIES.can_skip_audio
+    # Only Generate leaves its sound out. A mode that reads a clip keeps the clip's sound.
+    assert {mode.id: mode.can_skip_audio for mode in CAPABILITIES.modes} == {
+        "generate": True,
+        "extend": False,
+        "video_to_audio": False,
+    }
     # Fast mode is fewer steps, so the form shows H3's own note and not LTX's float16 one.
     assert CAPABILITIES.fast_mode and "half the denoise steps" in CAPABILITIES.fast_mode_note
     assert FAST_FORWARDS * 2 == BASE_FORWARDS
@@ -262,11 +268,6 @@ def test_gateway_words_a_drive_the_worker_refused_from_the_job_s_own_start(ready
         ({"num_frames": 175, "references": (still(175),)}, "its own frame"),
         ({"references": (still(True),)}, "its own frame"),
         ({"references": (still(0, strength=0.5),)}, "no strength setting"),
-        ({"include_audio": False, "audio": VideoAudio(b"RIFF private", "private.wav")}, "silent H3 clip takes no"),
-        (
-            {"include_audio": False, "sounds": (VideoAudio(b"RIFF private", "private.wav"),), "order": ("audio",)},
-            "silent H3 clip",
-        ),
         (
             {"sounds": (VideoAudio(b"RIFF private", "private.wav"),), "order": ("audio",)},
             "no reference clip or audio reference",
@@ -1059,8 +1060,6 @@ def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, cap
         (lambda: replace(source_job(0), references=(still(0),)), "no keyframe"),
         (lambda: replace(source_job(), references=(still(10),)), "on its last frame"),
         (lambda: replace(source_job(), references=(still(72), still(72, "second.png"))), "on its last frame"),
-        (lambda: replace(source_job(), include_audio=False), "extend continues the source's sound"),
-        (lambda: replace(source_job(0), include_audio=False), "video-to-audio run makes the sound"),
     ],
 )
 def test_a_source_run_refuses_what_its_mode_does_not_take_before_starting_a_child(ready, job_value, reason):

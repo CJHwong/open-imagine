@@ -110,18 +110,6 @@ def _drive_refusal(reason, start):
     return "H3 could not read the audio track."
 
 
-def _check_silence(job) -> None:
-    """A clip with no sound cannot also take a sound in. Refuse the pair rather than drop one."""
-    if job.include_audio:
-        return
-    if job.audio is not None or job.sounds:
-        raise InvalidJob("A silent H3 clip takes no audio track or audio reference. Remove it, or keep the sound.")
-    if job.source is not None and not job.num_frames:
-        raise InvalidJob("An H3 video-to-audio run makes the sound. It cannot leave the sound out.")
-    if job.source is not None:
-        raise InvalidJob("An H3 extend continues the source's sound. It cannot leave the sound out.")
-
-
 def _check_picture_shape(png: bytes) -> None:
     """The engine takes a picture within 4:1 either way, and fails the whole run on one past it."""
     with Image.open(io.BytesIO(png)) as image:
@@ -147,7 +135,6 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise Cancelled("H3 generation was cancelled.")
         if job.edit is not None:
             raise InvalidJob("H3 draws a new clip. It takes no clip to change.")
-        _check_silence(job)
         if job.clips or job.sounds or (job.audio is not None and job.audio_role == REFERENCE):
             raise InvalidJob('H3 on MLX takes no reference clip or audio reference. Send a track with "role": "drive".')
         if job.fast_mode and not self._variant.capabilities.fast_mode:

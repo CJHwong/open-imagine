@@ -50,6 +50,8 @@ EXTEND = VideoMode(
     placeholder="Describe what happens next, and how it sounds.",
     run_label="Extend video",
     adds_frames=True,
+    # The new frames continue the source's own sound.
+    can_skip_audio=False,
     references=(
         ReferenceKind(SOURCE, 1, 1, max_seconds=EXTEND_SOURCE_SECONDS),
         # An ending frame, on the last frame of the extended clip.
@@ -61,6 +63,8 @@ VIDEO_TO_AUDIO = VideoMode(
     "Video to audio",
     placeholder="Describe the sound: the voices, the effects and the music.",
     run_label="Generate soundtrack",
+    # The sound is what this mode makes.
+    can_skip_audio=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
 )
 SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
