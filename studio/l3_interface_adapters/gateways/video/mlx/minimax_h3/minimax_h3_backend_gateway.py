@@ -29,7 +29,15 @@ from .capabilities import (
 )
 from .launcher import uv_launcher
 from .media import probe_media
-from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, missing_pack, weights_ready
+from .runtime import (
+    DEFAULT_ENGINE,
+    DEFAULT_MODELS,
+    FLASH_PICTURE_PACK,
+    MAX_RESULT_BYTES,
+    REFERENCE_PACK,
+    missing_pack,
+    weights_ready,
+)
 
 
 def unfit(lora_id, applied, unaccounted):
@@ -343,6 +351,12 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob("An H3 extend takes one keyframe, on its last frame.")
         window = _window(job.num_frames + 1)
         return {"width": width, "height": height, "frames": window, "extend_frames": job.num_frames}
+
+    def _check_reference_pack(self, models):
+        """An edit reads its source on the Ref2VA transformer, a second download for either model."""
+        pack = FLASH_PICTURE_PACK if self._variant.flash else REFERENCE_PACK
+        if refusal := missing_pack(models, pack):
+            raise InvalidJob(f"{refusal} An {self._variant.name} edit needs it. Complete the reference pack setup.")
 
     def _lora_files(self, job):
         """Each pick as the file and the scale the engine loads, in the order picked.

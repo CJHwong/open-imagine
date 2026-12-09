@@ -1237,3 +1237,24 @@ def test_an_edit_prompt_opens_with_the_guide_s_summary_once(prompt):
     assert h3_gateway._edit_prompt(prompt) == (
         "The target video is an edited version of <Video 1>. The man becomes a bear."
     )
+
+
+def test_a_base_edit_needs_the_reference_pack_and_names_it(ready):
+    models = Path(ready.settings["model_dir"])
+    gateway = MinimaxH3BackendGateway(ready)
+    with pytest.raises(InvalidJob, match=r"^An H3 edit needs the reference pack, h3-ref-dit-q8\. "):
+        gateway._check_reference_pack(models)
+
+    write_flash_pack(models, REFERENCE_PACK, [])
+    (models / REFERENCE_PACK / "flash.json").unlink()
+    gateway._check_reference_pack(models)
+
+
+def test_a_flash_edit_needs_the_flash_reference_pack(flash_ready):
+    models = Path(flash_ready.settings["model_dir"])
+    gateway = MinimaxH3FlashBackendGateway(flash_ready)
+    with pytest.raises(InvalidJob, match=r"^An H3 Flash edit needs the reference pack, h3-flash-ref-dit-q8\. "):
+        gateway._check_reference_pack(models)
+
+    write_flash_pack(models, FLASH_PICTURE_PACK, [9])
+    gateway._check_reference_pack(models)
