@@ -763,11 +763,17 @@ with sync_playwright() as playwright:
     page.mouse.click(200, 200)
     check("outside click closes More", page.locator("#more-menu").is_hidden())
 
-    # Edit this
+    # Edit this. The words in the box are the person's: editing a frame adds the picture as
+    # the reference and leaves what they typed where it is.
+    words_before_edit = page.input_value("#prompt")
     button(page, "Edit this").click()
     check("Edit this switches to edit", page.get_by_role("radio", name="Edit", exact=True).is_checked())
     check("Edit this leaves one reference", reference_count(page, 1) == 1)
-    check("Edit this clears the prompt", page.input_value("#prompt") == "")
+    check(
+        "Edit this keeps the words in the box",
+        words_before_edit and page.input_value("#prompt") == words_before_edit,
+        page.input_value("#prompt")[:40],
+    )
     # LEFT: the summary line again.
     seed = page.locator(".facts span", has_text="Seed").first.inner_text().split()[-1]
     check("Edit this keeps the seed", page.input_value("#seed") == seed, seed)

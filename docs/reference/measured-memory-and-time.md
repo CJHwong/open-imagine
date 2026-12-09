@@ -400,6 +400,19 @@ inputs match except the references: 1024 square then, as in its sibling cases, a
 engine resizes each to the output first. Generate 1024 again left under the 7 GiB of a clean row, so it keeps the bf16
 step. A 768 edit with more than three references keeps the line.
 
+A mask edit was measured on 2026-12-09, main 06fef5d8, the same way: a fresh studio per run, the
+check off, 8 steps, seed 7, a square picture and a mask of its size, with 47.5 to 48.0 GiB free at
+the submit. Before this, every 8-bit mask edit took the bf16 line, 53.4 GiB at 512, so a 64 GiB Mac
+with the check on refused it.
+
+| Request | Drop (GiB) | Lowest headroom (GiB) | Time (s) | Estimate (GiB) |
+| --- | --- | --- | --- | --- |
+| mask edit 512, picture and mask | 20.03, 20.59, 20.80 | 27.04 | 13.8, 12.7, 12.8 | 24.5 (was 53.43, bf16 line) |
+| mask edit 768, picture and mask | 28.91, 28.58, 28.64 | 19.07 | 27.0, 24.8, 25.4 | 31.2 (was 53.64, bf16 line) |
+
+Each sits under the tier of an edit without a mask at its size, so the two take those tiers. A mask
+edit above 768 or with more than one picture keeps the line.
+
 #### Krea 2 Turbo (`krea_2`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
