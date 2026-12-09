@@ -27,6 +27,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     REFERENCE_EDGE,
     SCORE_SOURCE_SECONDS,
     STEPS,
+    VIDEO_TO_AUDIO,
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
 
@@ -140,7 +141,8 @@ def clip_payload(
         raise InvalidJob(f"{name} on CUDA does not support LoRAs.")
     if job.mode == "edit" and job.fast_mode:
         raise InvalidJob(f"{name} on CUDA has no Fast mode for Edit. Turn Fast mode off.")
-    if job.source is not None and job.mode != "edit":
+    if job.mode == VIDEO_TO_AUDIO.id:
+        assert job.source is not None  # the controller refuses a video-to-audio run without its source
         return source_payload(job, job.source, name, schedule)
     steps, forwards = schedule(job.fast_mode)
     payload = {

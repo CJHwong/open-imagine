@@ -435,7 +435,13 @@ def test_keyframes_beside_pictures_go_by_their_frames_to_the_reference_workflow_
 
 def scoring(**overrides):
     """A video-to-audio job as the controller makes it: no size, no frames, the source's clip."""
-    settings = {"width": 0, "height": 0, "num_frames": 0, "source": VideoSource(name="clip.mp4", data=b"clip")}
+    settings = {
+        "mode": "video_to_audio",
+        "width": 0,
+        "height": 0,
+        "num_frames": 0,
+        "source": VideoSource(name="clip.mp4", data=b"clip"),
+    }
     return job(**{**settings, **overrides})
 
 
