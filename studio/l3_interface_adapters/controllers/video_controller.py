@@ -176,6 +176,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         sounds=listed.sounds,
         order=listed.order,
         source=source,
+        mode=mode.id,
     )
 
 
@@ -184,8 +185,9 @@ def _geometry(
 ) -> tuple[int, int, int, int]:
     """The size, the frames and the rate of the run. A run that keeps a source clip takes
     the source's size and rate, so it sends neither, and its engine reads them off the clip.
-    An extend sends the frames it adds; a video-to-audio run adds none."""
-    if mode.kind(SOURCE) is not None:
+    An extend sends the frames it adds; a video-to-audio run adds none. A mode with
+    `sized_source`, such as an edit, names its size and length as a generate run does."""
+    if mode.kind(SOURCE) is not None and not mode.sized_source:
         return _source_geometry(payload, mode, capabilities)
     if adapter is not None and adapter.width and adapter.height:
         width, height = _adapter_dimensions(payload, adapter)

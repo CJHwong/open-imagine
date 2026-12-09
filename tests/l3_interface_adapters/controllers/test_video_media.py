@@ -61,6 +61,12 @@ EXTEND_MODE = VideoMode(
     adds_frames=True,
 )
 SCORE_MODE = VideoMode("video_to_audio", "Video to audio", references=(ReferenceKind(SOURCE, 1, 1),))
+SIZED_EDIT_MODE = VideoMode(
+    "edit",
+    "Edit",
+    references=(ReferenceKind(SOURCE, 1, 1), ReferenceKind(PICTURE, 0, 9)),
+    sized_source=True,
+)
 
 
 def capabilities(*modes, **fields):
@@ -262,6 +268,40 @@ def test_the_record_and_not_the_mode_id_decides_who_takes_new_frames():
     assert video_job(source_body("extend"), capabilities(keeps_length)).num_frames == 0
     grows = replace(SCORE_MODE, adds_frames=True)
     assert video_job(source_body("video_to_audio", num_frames=73), capabilities(grows)).num_frames == 73
+
+
+SIZE = {"width": 960, "height": 544, "num_frames": 145, "frame_rate": 24}
+
+
+def test_an_edit_makes_the_clip_of_the_size_and_length_it_names():
+    job = video_job(source_body("edit", **SIZE), capabilities(SIZED_EDIT_MODE, EXTEND_MODE))
+
+    assert (job.width, job.height, job.num_frames, job.frame_rate) == (960, 544, 145, 24)
+    assert job.source == VideoSource("take.mp4", MP4)
+    assert job.mode == "edit"
+
+
+def test_an_extend_with_the_size_an_edit_takes_is_still_refused():
+    with pytest.raises(InvalidJob, match="takes its width, height, frame_rate from the source clip"):
+        video_job(source_body("extend", **SIZE), capabilities(SIZED_EDIT_MODE, EXTEND_MODE))
+
+
+def test_an_edit_size_is_checked_as_a_generate_size_is():
+    with pytest.raises(InvalidJob, match="frame_rate must be 24"):
+        video_job(source_body("edit", **{**SIZE, "frame_rate": 30}), capabilities(SIZED_EDIT_MODE))
+    with pytest.raises(InvalidJob, match="width"):
+        video_job(source_body("edit", **{**SIZE, "width": 961}), capabilities(SIZED_EDIT_MODE))
+
+
+def test_a_plan_of_an_edit_reads_the_size_it_names():
+    plan = plan_request(source_body("edit", **SIZE), "fake", capabilities(SIZED_EDIT_MODE))
+
+    assert (plan.width, plan.height, plan.num_frames) == (960, 544, 145)
+
+
+def test_a_job_names_the_mode_it_runs():
+    assert video_job(body(), capabilities()).mode == "generate"
+    assert video_job(source_body("extend", num_frames=73), capabilities(EXTEND_MODE)).mode == "extend"
 
 
 def test_a_video_to_audio_run_takes_its_geometry_from_the_source():

@@ -368,6 +368,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when a source mode makes new frames after its clip, so `num_frames` counts the new frames. False when the run keeps the clip's length and refuses `num_frames`.",
                 },
+                "sized_source": {
+                    "type": "boolean",
+                    "description": "True when a source mode makes a clip of the `width`, `height` and `num_frames` the request names, as a generate run does. False when the run keeps the source's size and refuses `width` and `height`.",
+                },
             },
         },
         "VideoAdapter": {

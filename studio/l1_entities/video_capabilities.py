@@ -115,6 +115,10 @@ class VideoMode:
     """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
     the count of new frames, within the backend's own frame range. A source mode without it
     keeps the clip's length and refuses `num_frames`."""
+    sized_source: bool = False
+    """Whether a source mode makes a clip of the size and length the request names, as a
+    generate run does, rather than the source's own. An edit sets it: it remakes its source on
+    a canvas the person picks. An extend or a video-to-audio run keeps the source's size."""
 
     def numbers_keyframes(self, pictures: int) -> bool:
         """Whether a run with this many pictures names its keyframes as <Picture n>."""

@@ -134,6 +134,9 @@ class VideoJob:
     source: VideoSource | None = None
     """The clip an extend or a video-to-audio run keeps. On an extend, `num_frames` counts the
     new frames only."""
+    mode: str = "generate"
+    """The id of the mode the run is in, so a gateway whose modes share inputs, such as a source
+    clip, tells an edit from an extend without guessing from the job's shape."""
 
     def __post_init__(self) -> None:
         if self.audio_role not in ROLES:
