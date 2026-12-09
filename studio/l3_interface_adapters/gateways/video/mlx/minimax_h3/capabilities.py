@@ -81,7 +81,7 @@ EDIT = VideoMode(
     run_label="Edit video",
     source_label=True,
     references=(
-        ReferenceKind(SOURCE, 1, 1, max_seconds=EDIT_SOURCE_SECONDS),
+        ReferenceKind(SOURCE, 1, 1, min_seconds=22 / 24, max_seconds=EDIT_SOURCE_SECONDS),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
     ),
 )

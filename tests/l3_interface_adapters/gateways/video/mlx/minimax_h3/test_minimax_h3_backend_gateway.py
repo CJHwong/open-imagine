@@ -1225,6 +1225,8 @@ def test_an_edit_takes_a_source_as_long_as_the_clip_it_makes_and_refuses_one_pas
     assert h3_gateway._edit_references(edit_job(frames=73))["references"]
     with pytest.raises(InvalidJob, match=r"at most 7\.29 s"):
         h3_gateway._edit_references(edit_job(frames=176))
+    with pytest.raises(InvalidJob, match=r"at least 0\.92 s"):
+        h3_gateway._edit_references(edit_job(frames=21))
 
 
 @pytest.mark.parametrize(
