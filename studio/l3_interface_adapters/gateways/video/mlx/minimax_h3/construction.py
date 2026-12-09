@@ -1,5 +1,6 @@
 """Construct the built-in H3 integration without starting its worker."""
 
+from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 
@@ -16,6 +17,7 @@ from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
     CAPABILITIES,
     EDIT,
+    REMAKE_FORWARDS,
     REMAKE_KEYFRAMES,
     TRANSFORMERS,
     flash_capabilities,
@@ -66,13 +68,24 @@ def _check_transformer(item):
         )
 
 
+def offer(loras, capabilities):
+    """The model with its LoRA tables, a Remake table at the forwards its run takes, so the plan
+    prices the run the gateway sends."""
+    offered = loras.offer_video(capabilities)
+    transformers = loras.transformers()
+    priced = tuple(
+        replace(lora, forwards=REMAKE_FORWARDS) if lora.id in transformers else lora for lora in offered.loras
+    )
+    return replace(offered, loras=priced)
+
+
 def minimax_h3_backend(config, *, execute_process, **_):
     loras = lora_tables(config.backend("minimax_h3"))
     return MinimaxH3BackendGateway(
         ModelFactoryContext(
             MappingProxyType(config.backend("minimax_h3")),
             execute_process,
-            capabilities=loras.offer_video(CAPABILITIES),
+            capabilities=offer(loras, CAPABILITIES),
             lora_paths=MappingProxyType({item.lora.id: item.path for item in loras.files}),
         ),
         transformers=loras.transformers(),
@@ -93,7 +106,7 @@ def minimax_h3_flash_backend(config, *, execute_process, **_):
         ModelFactoryContext(
             MappingProxyType(config.backend("minimax_h3")),
             execute_process,
-            capabilities=loras.offer_video(record),
+            capabilities=offer(loras, record),
             lora_paths=MappingProxyType({item.lora.id: item.path for item in loras.files}),
         ),
         transformers=loras.transformers(),
