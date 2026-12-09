@@ -549,7 +549,7 @@ def _decoded(av, encoded: str, rate: int, limit: int, start: int):
     if track is None or track.shape[1] == 0:
         if kept and start:
             raise ValueError(f"The soundtrack ends before its start, {start / rate:g} s in.")
-        raise ValueError("The audio track holds no sound H3 can decode.")
+        raise ValueError("The audio track holds no sound this child can decode.")
     return track.astype("float32")
 
 

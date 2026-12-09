@@ -259,6 +259,20 @@ def test_gateway_words_a_drive_the_worker_refused_from_the_job_s_own_start(ready
     assert str(refusal.value) == words
 
 
+def test_gateway_words_a_refused_drive_with_no_start_as_0_s_in(ready):
+    def execute(_command, **options):
+        options["consume"](json.dumps({"event": "rejected", "reason": "drive_short"}) + "\n")
+        raise AssertionError("the worker went on after its refusal")
+
+    ready.run_process = execute
+    track = VideoAudio(b"RIFF private track", "private-voice.wav")
+
+    with pytest.raises(InvalidJob) as refusal:
+        MinimaxH3BackendGateway(ready).run(job(audio=track))
+
+    assert str(refusal.value) == "The soundtrack holds less than 0.25 s of sound after its start, 0 s in."
+
+
 @pytest.mark.parametrize(
     "changes,reason",
     [

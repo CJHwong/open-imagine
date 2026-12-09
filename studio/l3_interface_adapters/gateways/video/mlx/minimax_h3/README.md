@@ -52,8 +52,8 @@ The built-in integration drives Phosphene's staged runner at commit
 - A source clip is read in memory. A clip that ffprobe cannot read is refused with "H3 could not
   read the source clip.", which names no file.
 - A source larger than the largest canvas is scaled down to fit 1280 pixels a side and the pixels
-  of 1280 x 704, keeping its ratio, and put on the 32-pixel grid: a 1920 x 1080 phone clip is read
-  at 1248 x 704. An extend delivers that size. A video-to-audio run reads the scaled copy and
+  of 1280 x 704, keeping its ratio, and then put on the 32-pixel grid, which can move the ratio a
+  few percent: a 1920 x 1080 phone clip is read at 1248 x 704. An extend delivers that size. A video-to-audio run reads the scaled copy and
   still delivers the source's own picture. A source whose short side ends under 256 pixels is
   refused. Time and memory follow the scaled size.
 - Ordered batches use Studio's sequential fallback. One child renders one clip.
