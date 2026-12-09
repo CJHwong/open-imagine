@@ -188,6 +188,57 @@ class ProgressSink(io.TextIOBase):
         pass
 
 
+def on_white(data):
+    """Put a cutout on white, the plain ground of a product shot. A bare conversion to RGB shows
+    the colours that the file keeps under its transparent pixels."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as image:
+        image = image.convert("RGBA")
+        ground = Image.new("RGB", image.size, "white")
+        ground.paste(image, mask=image.getchannel("A"))
+        return ground
+
+
+def read_references(media, references, request, stills):
+    """Decode the ordered references in memory. A picture goes into `stills`, where the engine
+    reads it, and holds its slot as `None`; a clip and a sound become entries of their own.
+
+    Returns the entries and, in the same order, the path the engine is given for each one."""
+    if request.get("pictures"):
+        raise RuntimeError("H3 takes its pictures in the ordered references, not beside them.")
+    # Pictures alone keep today's path and weights; the ordered references exist for a clip or a sound.
+    if all(item["kind"] == "picture" for item in request["references"]):
+        raise RuntimeError("H3 takes pictures alone in `pictures`, not in the ordered references.")
+    frames, entries, paths = request["frames"], [], {}
+    seconds = frames / references.FPS
+    for index, item in enumerate(request["references"]):
+        path = str(MEMORY / f"reference-{index}")
+        paths[path] = index
+        data = base64.b64decode(item["data"])
+        if item["kind"] == "picture":
+            stills[path] = on_white(data)
+            entries.append(None)
+        elif item["kind"] == "clip":
+            found = media.probe_media(data)
+            width, height = references.clip_canvas(found["width"], found["height"], references.REFERENCE_EDGE)
+            picture = media.decode_video(data, width, height, references.FPS, frames)
+            sound = None
+            if item["with_sound"]:
+                if not found["has_audio"]:
+                    raise RuntimeError("H3 was asked for the sound of a clip that has none.")
+                # On the clip's own clock, from its first picture, as a source clip's sound is read.
+                sound = media.decode_source_audio(data, references.AUDIO_RATE)
+            entries.append(references.prepare_clip(picture, sound, frames))
+        elif item["kind"] == "audio":
+            entries.append(
+                references.prepare_sound(media.decode_audio(data, references.AUDIO_RATE, 0.0, seconds), frames)
+            )
+        else:
+            raise RuntimeError("H3 takes a picture, a clip or a sound as a reference.")
+    return entries, paths
+
+
 def render(engine, models, request, emit):
     media = load_module(Path(__file__).with_name("media.py"), "_open_imagine_h3_media")
     media.check_tools()
@@ -213,15 +264,28 @@ def render(engine, models, request, emit):
     # Pictures keep their own shape: the engine sizes each one to `picture_size` on its short edge.
     for index, encoded in enumerate(request.get("pictures", ())):
         path = str(MEMORY / f"picture-{index}.png")
-        with Image.open(io.BytesIO(base64.b64decode(encoded))) as image:
-            # Put a cutout on white, the plain ground of a product shot. A bare conversion to
-            # RGB shows the colours that the file keeps under its transparent pixels.
-            image = image.convert("RGBA")
-            ground = Image.new("RGB", image.size, "white")
-            ground.paste(image, mask=image.getchannel("A"))
-            stills[path] = ground
+        stills[path] = on_white(base64.b64decode(encoded))
         flags += ["--reference", path]
     if request.get("pictures"):
+        flags += ["--reference-size", str(request["picture_size"])]
+    # A LoRA trained on FL2VA, such as Remake, runs on that pack in the ref2va layout. Its makers
+    # never ran it on the Ref2VA pack or on Flash, which drops blocks it writes.
+    fl2va = request.get("transformer") == "fl2va"
+    if fl2va and request.get("flash"):
+        raise RuntimeError("H3 runs this LoRA on the base model, not on Flash.")
+    if fl2va and not any(entry["kind"] == "clip" for entry in request.get("references", ())):
+        raise RuntimeError("H3 needs a source clip for this LoRA.")
+    # One load of the module serves the reading and the install: a second load makes new classes,
+    # and the install would not know the clips and sounds of the first.
+    references = (
+        load_module(Path(__file__).with_name("references.py"), "_open_imagine_h3_references")
+        if request.get("references")
+        else None
+    )
+    entries, paths = read_references(media, references, request, stills) if references else ([], {})
+    for path in paths:
+        flags += ["--reference", path]
+    if entries:
         flags += ["--reference-size", str(request["picture_size"])]
     track = base64.b64decode(request["audio"]) if request.get("audio") else None
     if track is not None:
@@ -245,13 +309,17 @@ def render(engine, models, request, emit):
     for lora in request.get("loras", ()):
         flags += ["--lora", f"{lora['path']}:{lora['scale']}"]
     forwards = request.get("forwards", BASE_FORWARDS)
-    pack = "h3-dit-q8"
+    pack = "h3-dit-q8" if fl2va or not entries else "h3-ref-dit-q8"
     if request.get("flash"):
         # Flash has one transformer for pictures and one for every other clip.
-        pack = "h3-flash-ref-dit-q8" if request.get("pictures") else "h3-flash-dit-q8"
+        pack = "h3-flash-ref-dit-q8" if request.get("pictures") or entries else "h3-flash-dit-q8"
         flags += load_module(Path(__file__).with_name("flash.py"), "_open_imagine_h3_flash").install(engine)
+    if references:
+        references.install(engine, entries, paths)
 
-    held = set(stills) | ({TRACK} if track is not None else set()) | ({SOURCE} if clip is not None else set())
+    held = (
+        set(stills) | set(paths) | ({TRACK} if track is not None else set()) | ({SOURCE} if clip is not None else set())
+    )
 
     class MemoryPath(PosixPath):
         def is_file(self, *args, **kwargs):

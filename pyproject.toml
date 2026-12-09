@@ -71,6 +71,8 @@ exclude = [
     "studio/l3_interface_adapters/gateways/video/ltx_runtime/ltx_engine.py",
     # The Flash changes and the Flash converter run on the H3 engine's Python and import the engine.
     "studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/flash.py",
+    # The golden values of the ordered references come from diffusers, in an environment of its own.
+    "tests/l3_interface_adapters/gateways/video/mlx/minimax_h3/make_ref2va_golden.py",
     "scripts/convert_h3_flash.py",
     "scripts/convert_h3_image_pe.py",
 ]
