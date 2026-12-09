@@ -160,7 +160,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         audio=audio,
         fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
         include_audio=_include_audio(
-            payload.get("include_audio", True), mode, audio is not None or bool(listed.sounds)
+            payload.get("include_audio", True), mode, capabilities, audio is not None or bool(listed.sounds)
         ),
         loras=loras,
         pictures=pictures,
@@ -267,7 +267,9 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         audio=audio,
         enhance=_enhance(payload.get("enhance", True), mode),
         fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
-        include_audio=_include_audio(payload.get("include_audio", True), mode, audio or bool(counts.sounds)),
+        include_audio=_include_audio(
+            payload.get("include_audio", True), mode, capabilities, audio or bool(counts.sounds)
+        ),
         loras=loras,
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
@@ -457,12 +459,15 @@ def _fast_mode(value, capabilities: VideoCapabilities) -> bool:
     return value
 
 
-def _include_audio(value, mode: VideoMode, has_audio: bool) -> bool:
+def _include_audio(value, mode: VideoMode, capabilities: VideoCapabilities, has_audio: bool) -> bool:
     """Whether the output keeps its sound. The mode's record says whether it can leave it out,
-    and a clip that takes audio, a track or an audio reference, keeps it."""
+    and a clip that takes audio, a track or an audio reference, keeps it. A model that can
+    never leave it out shows no sound switch, so its refusal names the field, not a switch."""
     if type(value) is not bool:
         raise InvalidJob("include_audio must be a boolean")
     if not value:
+        if not capabilities.can_skip_audio:
+            raise InvalidJob("This video model always makes its sound. Send include_audio true, or leave it out.")
         if not mode.can_skip_audio:
             raise InvalidJob("This mode keeps its sound. Turn the sound on.")
         if has_audio:

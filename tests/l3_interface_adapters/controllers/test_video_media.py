@@ -276,7 +276,7 @@ def test_a_video_to_audio_run_takes_its_geometry_from_the_source():
     [
         ("extend", {"num_frames": 73, "width": 960}, "takes its width from the source clip"),
         ("video_to_audio", {"num_frames": 73}, "takes its num_frames from the source clip"),
-        ("video_to_audio", {"include_audio": False}, "This mode keeps its sound"),
+        ("video_to_audio", {"include_audio": False}, "This video model always makes its sound"),
         ("video_to_audio", {"source": None}, "needs a source clip"),
         ("video_to_audio", {"source": {"name": "take.mp4"}}, "Could not read that source clip"),
         ("video_to_audio", {"source": "take.mp4"}, "source clip must be an object"),

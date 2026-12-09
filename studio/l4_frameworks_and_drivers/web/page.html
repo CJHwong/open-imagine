@@ -2171,6 +2171,9 @@
     const duration = numFrames / capabilities.frame_rate;
     const [width, height] = clipGeometry ? [clipGeometry.width, clipGeometry.height] : selectedVideoShape();
     const seed = selectedVideoSeed();
+    // A mode that takes no keyframes sends none, so the rail an earlier mode left is not
+    // checked against a length this mode does not have.
+    const sentReferences = videoModeInForce().max_references > 0 ? videoStudio.imageReferences : [];
     const settings = {
       nativeMetadata: true,
       fastMode: document.getElementById('video-fast-mode').getAttribute('aria-pressed') === 'true',
@@ -2202,7 +2205,7 @@
       audioName: videoStudio.audio ? videoStudio.audio.name : '',
       loras: videoLoraPicks(),
       loraLabel: videoLoraPicks().length && videoLoraDoor ? videoLoraDoor.summary('video') : '',
-      references: videoStudio.imageReferences.map(function (reference) {
+      references: sentReferences.map(function (reference) {
         return {
           name: reference.name,
           frameIndex: reference.frameIndex,
@@ -2210,7 +2213,7 @@
         };
       }),
     };
-    const invalidReference = videoStudio.imageReferences.find(function (reference) {
+    const invalidReference = sentReferences.find(function (reference) {
       return reference.frameIndex < 0 || reference.frameIndex >= numFrames;
     });
     if (invalidReference) {
@@ -2235,7 +2238,7 @@
       frame_rate: settings.frameRate,
       seed: settings.seed,
       // The media stays on the page: the plan reads the count, not the pictures.
-      reference_count: (videoStudio.imageReferences || []).length,
+      reference_count: settings.references.length,
       picture_count: videoModeInForce().max_pictures ? (videoStudio.pictures || []).length : 0,
       has_audio: Boolean(videoStudio.audio),
       audio_role: videoStudio.audio && videoStudio.audioRoles.length > 1 ? videoStudio.audioRole : undefined,
@@ -2254,7 +2257,7 @@
       mode: mode.id,
       num_frames: mode.adds_frames ? settings.numFrames : undefined,
       seed: settings.seed,
-      reference_count: (videoStudio.imageReferences || []).length,
+      reference_count: settings.references.length,
     };
   }
 

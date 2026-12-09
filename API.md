@@ -1037,7 +1037,9 @@ change. Check the mode's `can_skip_audio` capability before using it. The model'
 
 Default true; it must be a JSON boolean. Only a mode whose `can_skip_audio` is true takes false: a
 mode that reads a clip, an Edit, Extend or Video to audio, keeps its sound, and the refusal reads
-"This mode keeps its sound. Turn the sound on." A run that takes audio, a track or an audio
+"This mode keeps its sound. Turn the sound on." A model that can never leave its sound out
+shows no switch, so it reads "This video model always makes its sound. Send include_audio true,
+or leave it out." A run that takes audio, a track or an audio
 reference, keeps its sound too, so the pair is refused. A backend that sends
 `audio_track_note` in its capabilities treats the track another way, and the note says how; the
 page shows it under the switch. MiniMax H3 on CUDA reads the track as a voice or a sound to
