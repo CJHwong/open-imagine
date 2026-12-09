@@ -182,7 +182,8 @@ def check_source_limits(browser, base, folder, failures):
         page.locator(f'label[for="video-mode-{mode}"]').click()
         page.wait_for_timeout(400)
         shown = page.locator("#video-media-empty").inner_text()
-        record(failures, f"{limit:.1f} s" in shown, f"{mode}-limit-from-record", {"limit": limit, "shown": shown})
+        named = f"{round(limit, 2):g} s"
+        record(failures, named in shown, f"{mode}-limit-from-record", {"limit": limit, "shown": shown})
         button = page.locator("#video-generate")
         within = int(limit * 24 + 1e-9)
         for frames, held in ((within + 1, True), (within, False)):
@@ -194,7 +195,7 @@ def check_source_limits(browser, base, folder, failures):
             page.fill("#video-prompt", "A quiet street.")
             page.wait_for_timeout(700)
             text = button.inner_text()
-            waits = button.is_disabled() and f"up to {limit:.1f} s" in text
+            waits = button.is_disabled() and f"up to {named}" in text
             record(failures, waits == held, f"{mode}-holds-past-{limit:.1f}s", {"frames": frames, "button": text})
         page.context.close()
 

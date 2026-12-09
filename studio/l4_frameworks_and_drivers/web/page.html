@@ -961,8 +961,17 @@
   function sourceTooLong(mode) {
     if (!mode.source || !mode.source.max_seconds) return '';
     const clip = (videoStudio.clips || []).find(function (one) { return one.id === videoClip.id; });
-    if (!clip || !(clip.duration > mode.source.max_seconds)) return '';
-    return t('page.video.reason.sourceLong', {seconds: clip.duration.toFixed(2), limit: mode.source.max_seconds.toFixed(1)});
+    if (!clip || !clip.duration) return '';
+    // The run counts the clip's frames at the model's rate, so the page does too: a clip of
+    // exactly the limit's frames passes, though its container may read a hair longer.
+    const rate = videoCapabilities()?.frame_rate || 24;
+    if (!(Math.round(clip.duration * rate) / rate > mode.source.max_seconds)) return '';
+    return t('page.video.reason.sourceLong', {seconds: secondsText(clip.duration), limit: secondsText(mode.source.max_seconds)});
+  }
+
+  // Seconds as the studio writes them: at most two decimals, and no trailing zero.
+  function secondsText(seconds) {
+    return String(Number(seconds.toFixed(2)));
   }
 
   function syncVideoGenerateButton() {
@@ -1493,7 +1502,7 @@
     mediaZone.querySelector('strong').textContent = source ? t('page.video.addSource') : mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
       ? t('page.video.addClip') : t('page.video.addRefOrAudio');
     mediaZone.querySelector('span').textContent = source && source.max_seconds
-      ? t('page.video.sourceLimit', {seconds: source.max_seconds.toFixed(1)}) : mode.needs_clip
+      ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds)}) : mode.needs_clip
       ? t('page.video.dropPasteClip') : t('page.video.addMediaHint');
     const panelHead = document.getElementById('video-source-panel').querySelector('.video-source-panel-head strong');
     document.querySelector('label[for="video-duration"]').textContent = source && mode.adds_frames ? t('page.video.addedLength') : t('page.video.duration');
