@@ -128,3 +128,17 @@ def test_every_locale_carries_every_key(catalog):
             value = table[key]
             texts = [value] if isinstance(value, str) else list(value.values())
             assert all(text.strip() for text in texts), f"{code} carries an empty string at {key}"
+
+
+def test_a_sized_source_mode_says_in_its_record_what_the_page_shows():
+    # The page keys a sized source mode's hint by its id and the flag, so one English line stands
+    # for every record that sets the flag. A record whose own words differ reads one hint to the
+    # API and shows another on the page.
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES as CUDA
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES as MLX
+
+    english = json.loads((I18N / "en.json").read_text())
+    sized = [mode for capabilities in (CUDA, MLX) for mode in capabilities.modes if mode.sized_source]
+    assert len(sized) == 2
+    for mode in sized:
+        assert mode.placeholder == english[f"label.mode.{mode.id}.sized.placeholder"]
