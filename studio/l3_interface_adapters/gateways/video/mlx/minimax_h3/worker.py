@@ -133,7 +133,6 @@ REMAKE_FLAGS = [
     "--keyframe-alignment",
     "off",
 ]
-REMAKE_FORWARDS = 6
 REMAKE_PAINTED = range(1, 5)
 
 # The audio VAE's rate, which the engine's clip carries.
@@ -276,6 +275,10 @@ def remake_request(media, request):
         raise RuntimeError("H3 takes 1 to 4 painted frames for this LoRA.")
     if request.get("audio"):
         raise RuntimeError("H3 drives this LoRA with the source's own sound, not a track.")
+    # The knots fix the forwards: the engine runs one per knot after the first, whatever count it
+    # is told. The studio sends its own count, so a count that differs would misreport progress.
+    if request.get("forwards") != len(REMAKE_KNOTS.split(",")) - 1:
+        raise RuntimeError("H3 runs this LoRA in the forwards of its schedule, not the ones asked for.")
     source = references[0]
     sound = None
     if source["with_sound"]:
@@ -287,7 +290,6 @@ def remake_request(media, request):
         **request,
         "references": [{**source, "with_sound": False}, *painted, *references[1:]],
         "picture_size": min(request["width"], request["height"]),
-        "forwards": REMAKE_FORWARDS,
     }
     return changed, sound
 
