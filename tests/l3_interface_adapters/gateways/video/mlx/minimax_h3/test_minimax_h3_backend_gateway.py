@@ -1404,13 +1404,33 @@ def test_the_host_passes_the_transformer_each_lora_table_declares(tmp_path):
     }
     config = Config("", (), "", (), {"minimax_h3": {"loras": [table]}})
 
-    for factory in (minimax_h3_backend, minimax_h3_flash_backend):
-        gateway = factory(config, execute_process=Mock())
-        assert gateway._transformers == {"remake": "fl2va"}
+    assert minimax_h3_backend(config, execute_process=Mock())._transformers == {"remake": "fl2va"}
+    assert minimax_h3_flash_backend(config, execute_process=Mock())._transformers == {}
 
 
-@pytest.mark.parametrize("factory", [minimax_h3_backend, minimax_h3_flash_backend])
-def test_the_plan_prices_a_remake_pick_at_the_forwards_its_run_takes(tmp_path, factory):
+def test_flash_offers_no_remake_table_and_base_keeps_it(tmp_path):
+    # Flash refuses a transformer LoRA at run time, so offering it would plan a run that fails.
+    for name in ("remake", "old_film"):
+        (tmp_path / f"{name}.safetensors").write_bytes(b"fixture adapter")
+    remake = {
+        "id": "remake",
+        "label": "Remake",
+        "path": str(tmp_path / "remake.safetensors"),
+        "modes": ["edit"],
+        "keyframes": [1, 4],
+        "transformer": "fl2va",
+    }
+    old_film = {"id": "old_film", "label": "Old film", "path": str(tmp_path / "old_film.safetensors")}
+    config = Config("", (), "", (), {"minimax_h3": {"loras": [remake, old_film]}})
+
+    base = minimax_h3_backend(config, execute_process=Mock()).capabilities()
+    flash = minimax_h3_flash_backend(config, execute_process=Mock()).capabilities()
+
+    assert [lora.id for lora in base.loras] == ["remake", "old_film"]
+    assert [lora.id for lora in flash.loras] == ["old_film"]
+
+
+def test_the_plan_prices_a_remake_pick_at_the_forwards_its_run_takes(tmp_path):
     # The gateway sends REMAKE_FORWARDS for a Remake run, and the plan reads the offered record.
     from studio.l1_entities.lora import LoraUse
     from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoUseCase
@@ -1431,7 +1451,7 @@ def test_the_plan_prices_a_remake_pick_at_the_forwards_its_run_takes(tmp_path, f
     }
     old_film = {"id": "old_film", "label": "Old film", "path": str(tmp_path / "old_film.safetensors")}
     config = Config("", (), "", (), {"minimax_h3": {"loras": [remake, old_film]}})
-    gateway = factory(config, execute_process=Mock())
+    gateway = minimax_h3_backend(config, execute_process=Mock())
     backend = gateway.capabilities().backend_id
     assert {lora.id: lora.forwards for lora in gateway.capabilities().loras} == {"remake": 6, "old_film": 0}
     assert REMAKE_FORWARDS == 6
