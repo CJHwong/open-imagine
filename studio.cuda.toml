@@ -81,6 +81,9 @@ quantize = "nvfp4"
 model = "MiniMaxAI/MiniMax-H3"
 # HyperFlow H3 Flash (minimax_h3_flash_cuda) reads the encoder and the VAEs of this model and
 # adds its own two transformers, 52 GiB in bf16, pinned in the child. It has no section.
+# The short edge a reference clip, and a picture beside keyframes, is conditioned at: a multiple
+# of 32, at least 256. 288 is the measured default; a larger edge costs more per step.
+# reference_edge = 288
 
 # Asynchronous operations wait their turn instead of returning 409 while another one
 # runs. max_size counts the requests waiting behind the running one. 0 keeps the old
