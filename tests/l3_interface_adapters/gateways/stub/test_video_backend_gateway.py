@@ -3,6 +3,8 @@ from dataclasses import replace
 
 import pytest
 
+from studio.l1_entities.reference import SOURCE, ReferenceKind
+from studio.l1_entities.video_capabilities import VideoMode
 from studio.l1_entities.video_job import VideoJob, VideoSource
 from studio.l3_interface_adapters.gateways.stub.video_backend_gateway import StubVideoBackendGateway, mp4_facts
 from tests.support.fakes import fake_video_capabilities
@@ -44,6 +46,17 @@ def test_a_stub_source_run_delivers_the_source_and_the_frames_it_adds():
     result = StubVideoBackendGateway(fake_video_capabilities()).run(job)
 
     assert (result.width, result.height, result.num_frames, result.frame_rate) == (512, 288, 72 + 48, 24)
+
+
+def test_a_stub_edit_delivers_the_clip_it_was_asked_for_and_not_its_source():
+    clip = movie(1000, 3000, track(512, 288))
+    edit = VideoMode("edit", "Edit", references=(ReferenceKind(SOURCE, 1, 1),), sized_source=True)
+    capabilities = replace(fake_video_capabilities(), modes=(edit,))
+    job = replace(VideoJob("remade", 960, 544, 145, 24, 7), source=VideoSource("clip.mp4", clip), mode="edit")
+
+    result = StubVideoBackendGateway(capabilities).run(job)
+
+    assert (result.width, result.height, result.num_frames, result.frame_rate) == (960, 544, 145, 24)
 
 
 @pytest.mark.parametrize(
