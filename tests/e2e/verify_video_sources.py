@@ -671,27 +671,32 @@ def check_mac(browser, base, fixtures, failures):
     record(failures, newest.get("status") == "succeeded", "result-id-fallback-run-succeeds", newest.get("status"))
     page.context.close()
 
-    # The keyframe labels the tray draws are the ones the plan names.
+
+def check_keyframe_labels(browser, base, stills, failures):
+    """Two keyframes and a picture: the tray draws the labels the plan names, and both follow the
+    record. An engine that numbers keyframes beside pictures calls the picture <Picture 3>. One
+    that hides them from its vision tower there, as H3 on CUDA does, calls it <Picture 1>."""
+    generate = h3_generate(base)["modes"][0]
+    numbered = generate.get("numbered_keyframes") and generate.get("numbered_keyframes_beside_pictures", True)
+    expected = ["<Picture 1>", "<Picture 2>", "<Picture 3>"] if numbered else ["<Picture 1>"]
     page, sent = open_form(browser, base)
     add(page, *stills)
     for _ in range(2):
         page.locator("#video-pictures .video-picture").first.locator("button", has_text="Keyframe").click()
         page.wait_for_timeout(400)
-    page.fill("#video-prompt", "<Picture 1> walks toward <Picture 3>.")
+    page.fill("#video-prompt", "<Picture 1> walks toward the gate.")
     page.wait_for_timeout(900)
+    # The keyframe row stays in the tray when it names nothing, hidden, so only a shown row counts.
     tray = page.locator(
-        ".video-keyframe-labels .video-picture-label, #video-pictures .video-picture-label"
+        ".video-keyframe-labels:visible .video-picture-label, #video-pictures .video-picture-label"
     ).all_inner_texts()
     labels = json.loads(post(base, "/api/v1/videos/plan", {**last(sent, "/videos/plan"), "picture_count": 1}))
     named = [label for group in labels.get("reference_labels", []) for label in group["labels"]]
-    record(
-        failures,
-        tray == named == ["<Picture 1>", "<Picture 2>", "<Picture 3>"],
-        "mac-labels-match-plan",
-        {"tray": tray, "plan": named},
-    )
-    # A mode whose engine hides keyframes beside pictures names only the picture. No model on
-    # this stub declares one yet, so the page's copy of the flag is turned here.
+    record(failures, tray == named == expected, "keyframe-labels-match-plan", {"tray": tray, "plan": named})
+    if not numbered:
+        page.context.close()
+        return
+    # The other branch, on a record that numbers them: the page's copy of the flag is turned here.
     page.evaluate(
         """() => {
           const studio = document.getElementById('video-studio');
@@ -783,6 +788,9 @@ def main():
         if len(roles) > 1:
             check_cuda(browser, base, fixtures, failures)
             ran.append("cuda")
+        if generate.get("pictures_with_keyframes") and generate.get("numbered_keyframes"):
+            check_keyframe_labels(browser, base, fixtures[3], failures)
+            ran.append("labels")
         check_result_length(browser, base, fixtures[0], failures)
         check_imported_length(browser, base, fixtures[0], failures)
         check_sound_switch(browser, base, fixtures[0], failures)
