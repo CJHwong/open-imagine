@@ -120,6 +120,7 @@ PROVIDER = ModelProvider(
     storage_assets=storage_assets,
     storage_name="MiniMax H3",
     environments=environments,
+    setup='Install them as "Install the engine" in the H3 setup guide says, or pick another Video model.',
 )
 
 # Flash peaks lower than base H3, because it runs no guidance and drops three blocks: a spike on
@@ -136,4 +137,5 @@ FLASH_PROVIDER = ModelProvider(
     storage_assets=flash_storage_assets,
     storage_name="HyperFlow H3 Flash",
     environments=environments,
+    setup='Install them as "Install the Flash pack" in the H3 setup guide says, or pick another Video model.',
 )

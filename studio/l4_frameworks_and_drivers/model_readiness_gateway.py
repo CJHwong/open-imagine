@@ -39,8 +39,10 @@ class FileModelReadinessGateway(ModelReadinessGateway):
         hub_cache: Path,
         environment_gap: Callable[[str, str], str | None] = environment_gap,
         unfinished_dir: Path | None = None,
+        setups: Mapping[str, str] | None = None,
     ):
         self._bundles = dict(bundles)
+        self._setups = dict(setups or {})
         # One empty file per model whose prepare has not finished. On disk, because a stopped
         # download outlives the studio: a restart must not read its partial files as ready.
         self._unfinished_dir = unfinished_dir
@@ -75,7 +77,8 @@ class FileModelReadinessGateway(ModelReadinessGateway):
             unfinished = backend_id in self._unfinished
         if unfinished or (self._unfinished_dir is not None and (self._unfinished_dir / backend_id).exists()):
             missing.append(UNFINISHED)
-        return ModelReadiness(backend_id, MISSING if missing else READY, present, tuple(missing))
+        state = MISSING if missing else READY
+        return ModelReadiness(backend_id, state, present, tuple(missing), self._setups.get(backend_id, ""))
 
     def mark_prepared(self, backend_id: str) -> None:
         with self._lock:

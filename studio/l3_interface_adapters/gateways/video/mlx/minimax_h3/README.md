@@ -192,7 +192,7 @@ uv run --no-project --python 3.11 \
   --out ~/Library/Caches/models/minimax-h3/h3-flash-dit-q8
 ```
 
-Then add `minimax_h3_flash` to `visible_video_backends` in `studio.toml`, or start with `--all-backends`.
+The shipped `studio.toml` already offers `minimax_h3_flash` and opens Video on it, so no config change is needed.
 
 ### Install the Flash picture pack
 

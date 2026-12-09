@@ -301,6 +301,8 @@ class Variant:
     flash: bool = False
     picture_pack: str | None = None
     """The transformer of a clip with pictures, when it is not `pack`."""
+    setup_step: str = "Install the engine"
+    """The section of the H3 setup guide that installs `pack`, named when the pack is incomplete."""
 
 
 def flash_capabilities(pictures: bool) -> VideoCapabilities:
@@ -312,5 +314,11 @@ def flash_capabilities(pictures: bool) -> VideoCapabilities:
 
 BASE = Variant(CAPABILITIES, "H3", "h3-dit-q8", BASE_FORWARDS)
 FLASH = Variant(
-    FLASH_CAPABILITIES, "H3 Flash", "h3-flash-dit-q8", FLASH_FORWARDS, flash=True, picture_pack="h3-flash-ref-dit-q8"
+    FLASH_CAPABILITIES,
+    "H3 Flash",
+    "h3-flash-dit-q8",
+    FLASH_FORWARDS,
+    flash=True,
+    picture_pack="h3-flash-ref-dit-q8",
+    setup_step="Install the Flash pack",
 )

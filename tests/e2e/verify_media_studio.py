@@ -258,14 +258,19 @@ with sync_playwright() as playwright:
     video_default = page.evaluate("() => document.getElementById('backend-toggle').querySelector('.name').textContent")
     video_catalog = page.request.get(URL + "api/v1/state").json()["studio"]["video"]["backends"]
     check(
-        "Video shows LTX-2.5 without a picker and the API offers only that model",
-        video_default == "LTX-2.5"
-        and video_models == []
-        and page.locator("#backend-toggle").is_disabled()
-        and not page.locator("#backend-toggle .icon").is_visible()
-        and [model["id"] for model in video_catalog] == ["ltx_2_5"],
+        "Video opens on H3 Flash with a picker, and the API offers LTX-2.5 and H3 Flash",
+        video_default == "HyperFlow H3 Flash"
+        and video_models == ["LTX-2.5", "HyperFlow H3 Flash"]
+        and page.locator("#backend-toggle").is_enabled()
+        and page.locator("#backend-toggle .icon").is_visible()
+        and [model["id"] for model in video_catalog] == ["ltx_2_5", "minimax_h3_flash"],
         str({"default": video_default, "models": video_models}),
     )
+    # The Video checks below were written against LTX-2.5's record. The server keeps the pick, so
+    # one pick here holds for the rest of the run.
+    page.locator("#backend-toggle").click()
+    page.locator('#backend-menu [role=menuitemradio][aria-label="LTX-2.5"]').click()
+    page.wait_for_function("() => document.querySelector('#backend-toggle .name').textContent === 'LTX-2.5'")
     narrow_video_head = page.evaluate(
         """() => {
           const head = document.querySelector('#video-controls .prompt-field .field-head');
@@ -568,9 +573,9 @@ with sync_playwright() as playwright:
     )
     page.wait_for_function("() => document.querySelectorAll('.video-reference').length === 1")
     check(
-        "Video mode shows its own selected model without a picker",
+        "Video mode shows its own selected model",
         page.locator("#backend-toggle .name").inner_text() == "LTX-2.5"
-        and page.locator("#backend-toggle").is_disabled(),
+        and page.locator("#backend-toggle").is_enabled(),
         page.locator("#backend-toggle").inner_text().replace("\n", " "),
     )
     check(

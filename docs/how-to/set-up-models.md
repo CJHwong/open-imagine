@@ -83,7 +83,7 @@ The LTX-2.5 pack must include `spatial_upscaler_x2_v1_0.safetensors` and its `_c
 Studio checks both before this adapter runs; the pinned engine otherwise silently leaves the upscaler untrained.
 LTX-2.3 requires its own pack and is optional.
 
-## Optional Video: MiniMax H3
+## Default Video: MiniMax H3 Flash, and H3
 
 H3 ships with Studio. Follow its [pinned engine and weight setup](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-engine).
 It clones the engine at its pinned commit and downloads the pre-quantized MLX pack
@@ -97,9 +97,9 @@ The engine itself stays a source checkout. No model plugin installation is neede
 If you previously installed `open-imagine-minimax-h3`, remove that distribution from
 Studio's environment and remove its old `--with` option to avoid a duplicate model ID.
 
-H3 Flash is a second model on the same engine. It needs the base H3 setup and one more
-transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack),
-then add `minimax_h3_flash` to `visible_video_backends`, or use `--all-backends`. A Flash clip with
+H3 Flash is a second model on the same engine, and Video opens on it. It needs the base H3
+setup and one more transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack).
+`studio.toml` already offers `minimax_h3_flash`, so the pack is all it needs. A Flash clip with
 pictures needs a second, optional pack: see [Install the Flash picture pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-picture-pack).
 
 ## Default Voice: Drama-3

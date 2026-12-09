@@ -512,6 +512,22 @@ def test_the_boundary_figures_follow_a_configured_quantization(monkeypatch):
     assert main_module.resident_credits(config) == {"yue_2": 7.2}
 
 
+def test_readiness_carries_the_setup_each_provider_declares(monkeypatch, tmp_path):
+    providers = (
+        SimpleNamespace(backend_id="h3", setup="Install it by hand."),
+        SimpleNamespace(backend_id="ltx", setup=""),
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: providers)
+    monkeypatch.setattr(main_module, "_configured", lambda config: {"h3", "ltx"})
+    monkeypatch.setattr(main_module, "model_bundles", lambda providers, config, offered: {})
+    monkeypatch.setattr(main_module, "hub_cache", lambda: tmp_path)
+
+    readiness = main_module.model_readiness(cast(Config, object()))
+
+    assert readiness.readiness("h3").setup == "Install it by hand."
+    assert readiness.readiness("ltx").setup == ""
+
+
 def test_the_rewriter_credit_is_the_idle_not_the_load(monkeypatch):
     provider = SimpleNamespace(
         backend_id="qwen_image_2_1_turbo",

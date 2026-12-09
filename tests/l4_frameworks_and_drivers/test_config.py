@@ -27,8 +27,6 @@ def test_the_shipping_config_opens_on_turbo_without_a_picker():
 
     assert config.default_backend == "qwen_image_2_1_turbo"
     assert config.visible_backends == ("qwen_image_2_1_turbo",)
-    assert config.default_video_backend == "ltx_2_5"
-    assert config.visible_video_backends == ("ltx_2_5",)
 
 
 def test_the_shipping_config_loads_the_image_weights_at_full_precision():
@@ -144,6 +142,14 @@ def test_the_shipping_config_opens_voice_on_auk_flash_with_a_picker():
 
     assert config.default_voice_backend == "auk_flash"
     assert config.visible_voice_backends == ("drama_3", "auk_flash")
+
+
+@pytest.mark.parametrize("name", ["studio.toml", "studio.cuda.toml"])
+def test_the_shipping_configs_open_video_on_h3_flash_with_a_picker(name):
+    config = load_config(Path(__file__).parents[2] / name)
+
+    assert config.default_video_backend == "minimax_h3_flash"
+    assert config.visible_video_backends == ("ltx_2_5", "minimax_h3_flash")
 
 
 def test_the_shipping_cuda_config_opens_voice_on_auk_flash_with_a_picker():

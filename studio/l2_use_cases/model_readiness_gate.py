@@ -17,6 +17,10 @@ def require_ready(readiness: ModelReadinessGateway, backend_id: str) -> None:
     status = readiness.readiness(backend_id)
     if status.ready:
         return
+    if status.setup:
+        raise ModelNotReady(
+            f"{backend_id} is not installed, and a prepare does not fetch its weights. {status.setup}", backend_id
+        )
     raise ModelNotReady(
         f"{backend_id} is not downloaded yet. Prepare it first: run it from the page, "
         f'POST /api/v1/operations with {{"kind": "prepare", "backend": "{backend_id}"}}, '

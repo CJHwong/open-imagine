@@ -136,8 +136,12 @@ UNFINISHED_PREPARES = Path.home() / ".local" / "share" / "open-imagine" / "unfin
 
 def model_readiness(config) -> FileModelReadinessGateway:
     """Each configured built-in model's files, read from disk on every question."""
+    providers = host_providers()
     return FileModelReadinessGateway(
-        model_bundles(host_providers(), config, _configured(config)), hub_cache(), unfinished_dir=UNFINISHED_PREPARES
+        model_bundles(providers, config, _configured(config)),
+        hub_cache(),
+        unfinished_dir=UNFINISHED_PREPARES,
+        setups={provider.backend_id: provider.setup for provider in providers if provider.setup},
     )
 
 

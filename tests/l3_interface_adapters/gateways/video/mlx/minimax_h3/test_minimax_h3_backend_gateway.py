@@ -369,12 +369,42 @@ def test_gateway_refuses_missing_media_tools_before_starting_a_model(ready, monk
 def test_gateway_names_missing_engine_and_missing_weights(ready):
     script = Path(ready.settings["engine_dir"]) / "scripts/generate_staged.py"
     script.unlink()
-    with pytest.raises(InvalidJob, match="engine"):
+    with pytest.raises(InvalidJob) as refused:
         MinimaxH3BackendGateway(ready).run(job())
+    assert str(refused.value) == (
+        'Install the pinned H3 engine source first, as "Install the engine" in the H3 setup guide says. '
+        "Or pick another Video model."
+    )
     script.touch()
     model_files(Path(ready.settings["model_dir"]))[0].unlink()
-    with pytest.raises(InvalidJob, match="weights"):
+    with pytest.raises(InvalidJob) as refused:
         MinimaxH3BackendGateway(ready).run(job())
+    assert str(refused.value) == (
+        'H3 weights are incomplete. Complete them as "Install the engine" in the H3 setup guide says. '
+        "Or pick another Video model."
+    )
+
+
+def test_a_prepare_fetches_no_h3_weights_so_each_model_names_the_step_that_installs_them():
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import FLASH_PROVIDER, PROVIDER
+
+    assert PROVIDER.setup == (
+        'Install them as "Install the engine" in the H3 setup guide says, or pick another Video model.'
+    )
+    assert FLASH_PROVIDER.setup == (
+        'Install them as "Install the Flash pack" in the H3 setup guide says, or pick another Video model.'
+    )
+
+
+def test_flash_names_its_own_setup_step_when_its_weights_are_incomplete(flash_ready):
+    (Path(flash_ready.settings["model_dir"]) / FLASH_PACK / "flash.json").unlink()
+
+    with pytest.raises(InvalidJob) as refused:
+        MinimaxH3FlashBackendGateway(flash_ready).run(job())
+    assert str(refused.value) == (
+        'H3 Flash weights are incomplete. Complete them as "Install the Flash pack" in the H3 setup guide says. '
+        "Or pick another Video model."
+    )
 
 
 def test_gateway_runs_the_worker_as_a_script_with_the_uv_that_runs_the_studio(ready, tmp_path, monkeypatch):
