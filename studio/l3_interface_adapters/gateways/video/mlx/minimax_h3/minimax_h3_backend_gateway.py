@@ -368,8 +368,6 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         if not declared:
             return None
         lora_id, transformer = declared[0]
-        if transformer != "fl2va":
-            raise InvalidJob(f"LoRA {lora_id} names a transformer H3 does not have, {transformer}. Check its table.")
         if self._variant.flash:
             raise InvalidJob(f"LoRA {lora_id} runs on H3 Base only. Switch the model to H3 Base or remove the LoRA.")
         return transformer

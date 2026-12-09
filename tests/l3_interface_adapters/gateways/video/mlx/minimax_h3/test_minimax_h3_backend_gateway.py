@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l1_entities.model_readiness import READY
 from studio.l1_entities.video_estimate import estimate_clip
 from studio.l1_entities.video_job import VideoSource
@@ -1354,9 +1355,13 @@ def test_the_host_passes_the_transformer_each_lora_table_declares(tmp_path):
         assert gateway._transformers == {"remake": "fl2va"}
 
 
-def test_a_lora_that_names_an_unknown_transformer_is_refused(offered):
-    gateway = MinimaxH3BackendGateway(offered, transformers={"motion": "ref2va"})
+def test_a_lora_table_that_names_an_unknown_transformer_stops_the_start(tmp_path):
+    adapter = tmp_path / "private-remake.safetensors"
+    adapter.write_bytes(b"fixture adapter")
+    table = {"id": "remake", "label": "Remake", "path": str(adapter), "modes": ["edit"], "transformer": "ref2va"}
+    config = Config("", (), "", (), {"minimax_h3": {"loras": [table]}})
+    refusal = r"^\[\[minimax_h3\.loras\]\] remake: transformer must be one of fl2va, not 'ref2va'$"
 
-    with pytest.raises(InvalidJob, match=r"^LoRA motion names a transformer H3 does not have, ref2va\. "):
-        gateway.run(replace(edit_job(frames=90), mode="edit", loras=(LoraUse("motion", 1.0),)))
-    offered.run_process.assert_not_called()
+    for factory in (minimax_h3_backend, minimax_h3_flash_backend):
+        with pytest.raises(ModelConfigurationError, match=refusal):
+            factory(config, execute_process=Mock())

@@ -100,6 +100,8 @@ FAST_FORWARDS = 4
 # A LoRA that declares the FL2VA transformer, Viggle Remake, runs its own six forwards. The worker
 # holds the same number as REMAKE_FORWARDS; the gateway counts the steps it reports by this one.
 REMAKE_FORWARDS = 6
+# The transformers a LoRA table may name. FL2VA is the first pack, in the ref2va layout.
+TRANSFORMERS = ("fl2va",)
 FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
 
 

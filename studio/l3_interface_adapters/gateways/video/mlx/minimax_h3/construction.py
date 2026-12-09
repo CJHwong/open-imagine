@@ -3,6 +3,7 @@
 from pathlib import Path
 from types import MappingProxyType
 
+from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l2_use_cases.model_factory_context import ModelFactoryContext
 from studio.l2_use_cases.model_provider import ModelProvider
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
@@ -12,7 +13,11 @@ from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy
     LoraTablePolicy,
 )
 from studio.l3_interface_adapters.gateways.preparation import engine_environment
-from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES, flash_capabilities
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
+    CAPABILITIES,
+    TRANSFORMERS,
+    flash_capabilities,
+)
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (
     MinimaxH3BackendGateway,
@@ -33,8 +38,20 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.storage_assets i
 LORA_POLICY = LoraTablePolicy(mode_scoped=True, supported_options=VIDEO_OPTION_FIELDS)
 
 
+def lora_tables(settings):
+    """The section's LoRA tables, refused at start when one names a transformer H3 does not have."""
+    loras = parse_lora_tables(settings, "minimax_h3", policy=LORA_POLICY)
+    for lora_id, transformer in loras.transformers().items():
+        if transformer not in TRANSFORMERS:
+            raise ModelConfigurationError(
+                f"[[minimax_h3.loras]] {lora_id}: transformer must be one of {', '.join(TRANSFORMERS)}, "
+                f"not {transformer!r}"
+            )
+    return loras
+
+
 def minimax_h3_backend(config, *, execute_process, **_):
-    loras = parse_lora_tables(config.backend("minimax_h3"), "minimax_h3", policy=LORA_POLICY)
+    loras = lora_tables(config.backend("minimax_h3"))
     return MinimaxH3BackendGateway(
         ModelFactoryContext(
             MappingProxyType(config.backend("minimax_h3")),
@@ -53,7 +70,7 @@ def minimax_h3_flash_backend(config, *, execute_process, **_):
     It offers pictures when the folder holds the picture pack at start. The pack is a second
     download, so a folder without it keeps every other kind of clip."""
     settings = config.backend("minimax_h3")
-    loras = parse_lora_tables(settings, "minimax_h3", policy=LORA_POLICY)
+    loras = lora_tables(settings)
     models = Path(settings.get("model_dir", DEFAULT_MODELS)).expanduser()
     record = flash_capabilities(weights_ready(models, FLASH_PICTURE_PACK))
     return MinimaxH3FlashBackendGateway(
