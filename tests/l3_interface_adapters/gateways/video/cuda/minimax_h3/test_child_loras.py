@@ -4,10 +4,11 @@ import sys
 import types
 
 import pytest
-import torch
-from torch import nn
 
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import minimax_h3_cuda_child as child
+torch = pytest.importorskip("torch")
+nn = torch.nn
+
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import minimax_h3_cuda_child as child  # noqa: E402
 
 
 class DroppedBlock(nn.Module):
