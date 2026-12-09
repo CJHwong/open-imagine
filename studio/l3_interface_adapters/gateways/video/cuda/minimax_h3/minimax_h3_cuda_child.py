@@ -1864,8 +1864,8 @@ def set_reference_edge(pipe, edge: int, pixels: int | None = None) -> None:
     """The short edge a reference clip is put on, and the most pixels it keeps. diffusers puts a
     clip on its own canvas by the rule the clip being made follows when it names no size, 768 by
     default, whatever size the clip being made has. The child always names the size, so this rule
-    reaches reference clips and nothing else. An edit sends the size of the clip it makes, so its
-    source keeps the detail the output can show."""
+    reaches reference clips and nothing else. An edit's source takes the same edge and area rule;
+    Remake sends the size of the clip it makes, so its source keeps the output's canvas."""
     area = pixels if pixels is not None else int(edge * edge * REFERENCE_AREA)
     pipe.update_components(canvas_short_edge=edge, canvas_max_pixels=area)
 

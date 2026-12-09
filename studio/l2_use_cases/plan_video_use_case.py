@@ -11,7 +11,7 @@ from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.reference import DRIVE, REFERENCE, Labelled
 from studio.l1_entities.video_capabilities import VideoCapabilities
-from studio.l1_entities.video_estimate import TRACK_ROLE, ClipEstimate, estimate_clip
+from studio.l1_entities.video_estimate import SOURCE_CLIP, TRACK_ROLE, ClipEstimate, estimate_clip
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
 
 
@@ -38,6 +38,8 @@ class PlanVideoRequest:
     unpriced: tuple[str, ...] = ()
     """The media the run carries that no time figure holds. A plan that names one gives no
     seconds and names each in its excludes."""
+    source: bool = False
+    """Whether the run reads a sized source, such as the clip an edit remakes."""
     audio_role: str = ""
     """The role of the track, "drive" or "reference", when `audio` is set."""
     reference_labels: tuple[Labelled, ...] = ()
@@ -71,6 +73,7 @@ class PlanVideoUseCase:
     def execute(self, request: PlanVideoRequest) -> PlanVideoResponse:
         backend_id, capabilities = self.capabilities(request.backend)
         adapter = next((one for one in capabilities.adapters if one.id == request.adapter), None)
+        source = request.source and _prices_source(request, capabilities)
         estimate = estimate_clip(
             capabilities.estimate,
             request.width,
@@ -84,9 +87,11 @@ class PlanVideoUseCase:
             fast_mode=request.fast_mode,
             adapter=adapter,
             forwards=_lora_forwards(request.loras, capabilities),
+            source=source,
         )
         estimate = replace(estimate, load_seconds=capabilities.load_seconds, may_add=capabilities.may_add)
-        unpriced = request.unpriced + ((TRACK_ROLE,) if _track_unpriced(request, capabilities) else ())
+        unpriced = request.unpriced + ((SOURCE_CLIP,) if request.source and not source else ())
+        unpriced += (TRACK_ROLE,) if _track_unpriced(request, capabilities) else ()
         if unpriced:
             estimate = replace(
                 estimate,
@@ -133,6 +138,13 @@ def _track_unpriced(request: PlanVideoRequest, capabilities: VideoCapabilities) 
         return False
     legacy = REFERENCE if capabilities.mode(request.mode).reference_audio else DRIVE
     return request.audio_role not in ("", legacy)
+
+
+def _prices_source(request: PlanVideoRequest, capabilities: VideoCapabilities) -> bool:
+    """A sized source has a figure on a model that declares its edge. A picked LoRA with its own
+    recipe, such as Remake, puts the source elsewhere, and no run of it measured that."""
+    estimate = capabilities.estimate
+    return bool(estimate and estimate.source_edge) and not _lora_forwards(request.loras, capabilities)
 
 
 def _lora_forwards(picks: tuple[LoraUse, ...], capabilities: VideoCapabilities) -> int:

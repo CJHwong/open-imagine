@@ -192,6 +192,20 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when a track of either role costs what the clip without a track costs, pictures included.",
                 },
+                "source_edge": {
+                    "type": "integer",
+                    "description": "The short edge a sized source, such as the clip an edit remakes, goes on. 0 means the model prices no source, and a plan names it in its excludes.",
+                },
+                "source_rows": {
+                    "type": "array",
+                    "items": number,
+                    "description": "Thousands of rows a source adds to each step: per latent frame of the clip, and per thousand tokens of the source on source_edge.",
+                },
+                "source_seconds": {
+                    "type": "array",
+                    "items": number,
+                    "description": "A source's cost paid once per clip: a constant and a slope over its thousands of tokens.",
+                },
                 "fixed_parts": {
                     **stages,
                     "description": "The named pieces of fixed_seconds less enhance_seconds, in seconds that add up to it.",

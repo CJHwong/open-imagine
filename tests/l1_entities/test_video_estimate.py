@@ -10,7 +10,7 @@ import pytest
 
 from studio.l1_entities.estimate_stages import Stage
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoEstimate
-from studio.l1_entities.video_estimate import FAST_MODE, PICTURES, estimate_clip, run_seconds, tokens
+from studio.l1_entities.video_estimate import FAST_MODE, PICTURES, estimate_clip, run_seconds, source_tokens, tokens
 
 # The fit gives 10 s for any clip, which the runner scales to 30 s. The loads and the prompt
 # pass add 60 s, and 20 s of that is the prompt pass.
@@ -255,3 +255,36 @@ def test_a_lora_s_forwards_replace_the_model_s_in_the_steps_and_the_time():
     assert fewer.total_seconds is not None and plain.total_seconds is not None
     assert fewer.total_seconds < plain.total_seconds
     assert estimate_clip(None, 960, 544, 121, forwards=6).steps == 6
+
+
+SOURCED = VideoEstimate(
+    load=(0.0, 0.0),
+    stage_1=(0.0, 0.0),
+    stage_2=(1.0, 0.0),
+    decode=(0.0, 0.0),
+    forwards=2,
+    source_edge=288,
+    source_rows=(0.05, 1.11),
+    source_seconds=(12.0, 7.24),
+)
+
+
+def test_a_source_keeps_its_short_edge_and_caps_its_long_side_by_the_area_the_edge_allows():
+    # 1024 x 576 on a 288 edge is 512 x 288, past the cap of 288 x 504; 16 latent frames of 15 x 9.
+    assert source_tokens(SOURCED, 1024, 576, 124) == pytest.approx(2.16)
+    # A clip narrower than the edge keeps the source on its own short edge.
+    assert source_tokens(replace(SOURCED, source_edge=576), 512, 288, 124) == pytest.approx(16 * 15 * 9 / 1000)
+    assert source_tokens(replace(SOURCED, source_edge=0), 1024, 576, 124) == 0.0
+
+
+def test_a_priced_source_adds_its_rows_to_each_step_and_its_encode_once():
+    # Two steps on the clip's 9.216 thousand tokens and the source's rows, then the encode once:
+    # 2 x (9.216 + 0.05 x 16 + 1.11 x 2.16) + 12.0 + 7.24 x 2.16 = 52.47 s, to the nearest 10 s.
+    assert estimate_clip(SOURCED, 1024, 576, 124).total_seconds == 20.0
+    assert estimate_clip(SOURCED, 1024, 576, 124, source=True).total_seconds == 50.0
+
+
+def test_a_model_without_a_source_edge_prices_no_source():
+    model = replace(SOURCED, source_edge=0)
+
+    assert estimate_clip(model, 1024, 576, 124, source=True) == estimate_clip(model, 1024, 576, 124)

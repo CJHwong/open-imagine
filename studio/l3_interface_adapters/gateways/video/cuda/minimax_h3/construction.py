@@ -94,12 +94,19 @@ def offer(loras: LoraFiles, capabilities: VideoCapabilities) -> VideoCapabilitie
     return replace(offered, loras=priced)
 
 
+def on_edge(capabilities: VideoCapabilities, edge: int) -> VideoCapabilities:
+    """The model whose plan prices an edit's source on the edge its run sends."""
+    assert capabilities.estimate is not None  # both CUDA models carry a measured estimate
+    return replace(capabilities, estimate=replace(capabilities.estimate, source_edge=edge))
+
+
 def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):
     loras = lora_tables(config)
+    edge = reference_edge(config)
     return MinimaxH3CudaBackendGateway(
         StdioChild(child_command(config)),
-        offer(loras, CAPABILITIES),
-        reference_edge=reference_edge(config),
+        offer(loras, on_edge(CAPABILITIES, edge)),
+        reference_edge=edge,
         probe=probe_child(config),
         loras=loras,
         transformers=loras.transformers(),
@@ -112,11 +119,12 @@ def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
     differ."""
     command = [*child_command(config), "--flash"]
     loras = lora_tables(config)
+    edge = reference_edge(config)
     return MinimaxH3CudaBackendGateway(
         StdioChild(command),
-        offer(loras, FLASH_CAPABILITIES),
+        offer(loras, on_edge(FLASH_CAPABILITIES, edge)),
         flash_schedule,
-        reference_edge(config),
+        edge,
         probe_child(config),
         loras,
         loras.transformers(),

@@ -101,6 +101,26 @@ PICTURE_EDGE = 512
 # fits below measured 3.78 and 7.0 thousand. The one-picture runs above sit at the text figure of
 # both fits with this count.
 PICTURE_TOKENS = (PICTURE_EDGE * 16 // 9 // 32) * (PICTURE_EDGE // 32) / 1000
+# An edit's source rides as rows of the same sequence, on REFERENCE_EDGE with its long side
+# capped by diffusers' area rule (`source_tokens`), and is encoded once. Through the studio on the
+# DGX Spark on 2026-12-09, 124 frames, a 5.17 s source of 124 frames with its sound, the full
+# schedule. A step is the mean gap between two step reports. The first two rows include the first
+# load, about 135 s, which the figure excludes; the totals here are without it.
+#
+#   model  size          edge  source  step    this fit   total    plan
+#   Base   672 x 384      384   4.03   18.7 s   18.6 s    227 s    220 s  (-3.2%)
+#   Base   1024 x 576     288   2.16   28.1 s   28.1 s    307 s    310 s  (+0.9%)
+#   Base   1024 x 576     576   8.93   58.0 s   58.4 s    585 s    600 s  (+2.5%)
+#   Base   1280 x 704     704  13.38  113.0 s  112.8 s   1102 s   1090 s  (-1.1%)
+#   Flash  1024 x 576     576   8.93   55.5 s   55.5 s    451 s    460 s  (+1.9%)
+#
+# Each step adds 0.05 thousand rows per latent frame, likely the source's sound, and 1.11 rows per
+# row of the source; the encode adds 12.0 s and 7.24 s per thousand source tokens. The four Base
+# rows set the figures, and the Flash row, which had no part in them, reads within 3%. Every row
+# ran 124 frames, so how the cost grows with a longer source is the fit's assumption, not a
+# measurement.
+SOURCE_ROWS = (0.05, 1.11)
+SOURCE_SECONDS = (12.0, 7.24)
 ESTIMATE = VideoEstimate(
     load=(0.0, 0.0),
     stage_1=(0.0, 0.0),
@@ -114,6 +134,9 @@ ESTIMATE = VideoEstimate(
     # frame, 512 x 288 x 73, seed 42: 101.8 s with a drive against 100.8 s without.
     drive_adds_no_time=True,
     track_adds_no_time=True,
+    source_edge=REFERENCE_EDGE,
+    source_rows=SOURCE_ROWS,
+    source_seconds=SOURCE_SECONDS,
     excludes=("weight download", "queue wait", "the first load, about 135 s", "keyframe rows"),
 )
 
@@ -155,8 +178,10 @@ VIDEO_TO_AUDIO = VideoMode(
 )
 
 # An edit runs `ref2va` with the source as <Video 1> and its own sound, and pictures after it, on
-# the released weights. The source goes on the canvas of the clip being made, whose size and
-# length the request names. MiniMax's guide calls this a video editing task; the model may
+# the released weights, and makes a clip of the size and length the request names. The source
+# goes on REFERENCE_EDGE, never above the clip's short edge: on 2026-12-09 a 1024 x 576 edit took
+# 28.1 s a step with its source on 288 against 58.0 s on 576, and followed the source's camera and
+# motion as closely. MiniMax's guide calls this a video editing task; the model may
 # resynthesize motion and cuts, which SGLang warns of. It takes no Fast mode this round.
 EDIT = VideoMode(
     "edit",
@@ -305,6 +330,9 @@ FLASH_ESTIMATE = VideoEstimate(
     # The same runs on Flash: 15.9 s with a drive against 15.6 s without.
     drive_adds_no_time=True,
     track_adds_no_time=True,
+    source_edge=REFERENCE_EDGE,
+    source_rows=SOURCE_ROWS,
+    source_seconds=SOURCE_SECONDS,
     excludes=("weight download", "queue wait", "the first load, about 95 s", "keyframe rows"),
 )
 

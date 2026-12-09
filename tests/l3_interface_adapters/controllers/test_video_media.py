@@ -379,6 +379,14 @@ def test_a_plan_names_the_media_no_figure_prices(payload, unpriced):
     assert planned.unpriced == unpriced
 
 
+def test_a_plan_leaves_a_sized_source_to_the_model_that_may_price_it():
+    planned = plan_request(source_body("edit", **SIZE), "video-fake", capabilities(SIZED_EDIT_MODE))
+    kept = plan_request(source_body("video_to_audio"), "video-fake", capabilities(SCORE_MODE))
+
+    assert (planned.unpriced, planned.source) == ((), True)
+    assert (kept.unpriced, kept.source) == (("Source clip",), False)
+
+
 def test_a_plan_counts_listed_media_like_a_run():
     with pytest.raises(InvalidJob, match="at most 3 reference clips"):
         plan_request(body(references=[clip()] * 4), "video-fake", capabilities())
