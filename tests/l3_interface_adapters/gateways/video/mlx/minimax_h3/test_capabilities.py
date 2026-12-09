@@ -1,9 +1,14 @@
+import pytest
+
 from studio.l1_entities.video_estimate import estimate_clip
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
     BASE_FORWARDS,
     CAPABILITIES,
     FAST_FORWARDS,
+    FLASH_CAPABILITIES,
+    REMAKE_FORWARDS,
 )
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import _scaled_canvas
 
 # The text runs measured for the Base estimate: width, height, frames, Fast mode, seconds.
 # The fit took every run but 768 x 448 at 175 frames, which it never saw.
@@ -42,3 +47,54 @@ def test_a_plan_names_the_first_picture_after_two_keyframes_as_picture_3():
         ("keyframe", ("<Picture 2>",)),
         ("picture", ("<Picture 3>",)),
     ]
+
+
+def _mode(capabilities, mode_id):
+    return next(mode for mode in capabilities.modes if mode.id == mode_id)
+
+
+# The office M5 Pro, through the studio, the load inside each run: (width, height, source frames,
+# new frames, seconds). The capabilities comment holds the table and the owners.
+MAC_SOURCE_ROWS = {
+    ("minimax_h3", "video_to_audio"): [
+        (768, 448, 73, 0, 288.6),
+        (1024, 576, 73, 0, 479.6),
+        (512, 288, 90, 0, 110.3),
+    ],
+    ("minimax_h3_flash", "video_to_audio"): [(512, 288, 73, 0, 91.3)],
+    ("minimax_h3_flash", "extend"): [(512, 288, 73, 73, 99.5)],
+    ("minimax_h3", "extend"): [
+        (1024, 576, 73, 73, 635.0),
+        (512, 288, 90, 73, 122.6),
+        (512, 288, 103, 73, 119.4),
+        (512, 288, 98, 73, 120.5),
+        (1280, 704, 73, 73, 1123.0),
+    ],
+    ("minimax_h3", "edit"): [(672, 384, 73, 73, 463.5), (1024, 576, 73, 73, 1159.9), (1280, 704, 73, 73, 2193.2)],
+    ("minimax_h3_flash", "edit"): [(1024, 576, 73, 73, 887.0)],
+}
+
+
+@pytest.mark.parametrize(("backend", "mode_id"), list(MAC_SOURCE_ROWS))
+def test_every_measured_mac_source_run_reads_at_or_above_its_time(backend, mode_id):
+    estimate = _mode(CAPABILITIES if backend == "minimax_h3" else FLASH_CAPABILITIES, mode_id).estimate
+
+    for width, height, source, new, seconds in MAC_SOURCE_ROWS[backend, mode_id]:
+        frames, kept = (source, 0) if mode_id == "video_to_audio" else (new, source)
+        plan = estimate_clip(estimate, width, height, frames, source=True, source_frames=kept).total_seconds
+        assert plan is not None and seconds <= plan <= seconds * 1.3, (width, height, source)
+
+
+def test_mac_remake_reads_at_or_above_its_run():
+    estimate = _mode(CAPABILITIES, "edit").lora_estimate
+
+    plan = estimate_clip(estimate, 1024, 576, 73, source=True, forwards=REMAKE_FORWARDS).total_seconds
+
+    # mac-ref O6: 974.9 s, the load inside it.
+    assert plan is not None and 974.9 <= plan <= 974.9 * 1.05
+    assert _mode(FLASH_CAPABILITIES, "edit").lora_estimate is None
+
+
+@pytest.mark.parametrize("source", [(512, 288), (1920, 1080), (1080, 1920), (1300, 300), (640, 360)])
+def test_a_plan_reads_a_source_on_the_canvas_the_gateway_reads_it_on(source):
+    assert CAPABILITIES.source_canvas(*source) == _scaled_canvas(*source)

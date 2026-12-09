@@ -123,6 +123,15 @@ class VideoMode:
     """The most frames a run in this mode takes, when it is fewer than the backend's
     `max_frames`. An extend that puts the source's last frame in the same clip as the new ones
     has one clip length less room. None keeps the backend's limit."""
+    estimate: "VideoEstimate | None" = None
+    """This mode's own time constants, read by the same formula as the model's. A source mode
+    whose run costs what no Generate fit holds sets it; None takes the model's."""
+    lora_estimate: "VideoEstimate | None" = None
+    """The time constants of a run in this mode whose picked LoRA brings its own transformer
+    calls, such as Remake. None leaves that run without a figure."""
+    no_fast: str = ""
+    """Why a run in this mode has no Fast mode, in the words its refusal uses. Empty when the
+    mode takes Fast mode wherever the model does."""
 
     def numbers_keyframes(self, pictures: int) -> bool:
         """Whether a run with this many pictures names its keyframes as <Picture n>."""
@@ -266,6 +275,16 @@ class VideoEstimate:
     thousand tokens of the source on `source_edge`."""
     source_seconds: tuple[float, float] = (0.0, 0.0)
     """A source's cost paid once per clip: a constant and a slope over its thousands of tokens."""
+    source_area: float = 1344 / 768
+    """The longest side a source keeps per pixel of its short side: diffusers' canvas rule, where
+    a 768 short edge holds at most 768 x 1344. 0
+    keeps the clip's own shape, for an engine that reads the source on its own canvas."""
+    source_frames: int = 0
+    """The most frames of the source a step reads, such as the history an extend carries. 0 reads
+    every frame the plan counts."""
+    large_canvas: tuple[int, float] = (0, 1.0)
+    """A canvas of more pixels than the first number multiplies each forward by the second. A
+    mode whose forwards step up past a canvas, as Flash's video to audio does, sets it."""
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.fixed_seconds - self.enhance_seconds, "The fixed cost")
@@ -357,6 +376,9 @@ class VideoCapabilities:
     carries, when it carries a reference clip, an audio reference or a source clip. The
     request reader sizes its body cap for one clip of `MAX_CLIP_MEGABYTES`, so the budget
     stays at or under that, and a run inside it never meets the cap."""
+    most_pixels: int = 0
+    """The most pixels of the canvas a source clip is read on. 0 takes the largest size the
+    model makes."""
     private_media_reviewed: bool = False
     """Whether this runtime's path for reference clips, audio references and source clips
     keeps the private-operation contract. A private run that carries one of them is refused
@@ -453,6 +475,26 @@ class VideoCapabilities:
                 raise InvalidJob("The picked LoRAs need keyframe counts that do not overlap. Pick one of them.")
             references += (ReferenceKind(KEYFRAME, fewest, most),)
         return self._with_references(replace(mode, references=references, derived_references=False))
+
+    def source_canvas(self, width: int, height: int) -> tuple[int, int]:
+        """The canvas a source of this size is read on: its own size on the grid, or scaled down
+        until it fits the largest side and `most_pixels`, then put on the grid. A source whose
+        short side falls under `min_dimension` there is refused, as the run refuses it. The MLX
+        gateway reads the same canvas. The CUDA child floors the short side first and takes the
+        long side from it, so its long side can be one grid step shorter: this canvas never reads
+        smaller than the run's."""
+        step = self.dimension_step
+        most = self.most_pixels or max(shape.width * shape.height for shape in self.shapes)
+        grid = [max(step, round(side / step) * step) for side in (width, height)]
+        if max(grid) > self.max_dimension or grid[0] * grid[1] > most:
+            scale = min(self.max_dimension / max(width, height), (most / (width * height)) ** 0.5)
+            grid = [max(step, int(side * scale) // step * step) for side in (width, height)]
+        if min(grid) < self.min_dimension:
+            raise InvalidJob(
+                f"This model takes a source clip whose short side is at least {self.min_dimension} pixels once "
+                f"it fits in {self.max_dimension} pixels a side and {most} pixels."
+            )
+        return grid[0], grid[1]
 
     def mode(self, mode_id: str) -> VideoMode:
         """The mode with this id. A backend with no modes has one, and it is generate."""

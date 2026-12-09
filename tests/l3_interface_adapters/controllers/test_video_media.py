@@ -824,3 +824,50 @@ def test_a_keyframe_past_the_longest_source_is_refused_before_the_run():
     assert video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(123)]), offered).references
     with pytest.raises(InvalidJob, match="between 0 and 123"):
         video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(124)]), offered)
+
+
+SOURCE_SIZE = {"source_width": 1920, "source_height": 1080, "source_frames": 73}
+
+
+def test_a_plan_prices_a_source_it_knows_the_size_of_on_the_canvas_the_model_reads():
+    kept = plan_request(source_body("video_to_audio", **SOURCE_SIZE), "video-fake", capabilities(SCORE_MODE))
+    extended = plan_request(
+        source_body("extend", num_frames=73, **SOURCE_SIZE), "video-fake", capabilities(EXTEND_MODE)
+    )
+
+    # 1920 x 1080 passes 1280 a side and the largest size's 768 x 768 pixels, so it is scaled to fit both.
+    assert (kept.width, kept.height, kept.num_frames, kept.source_frames) == (1024, 576, 73, 0)
+    assert (kept.unpriced, kept.source) == ((), True)
+    assert (extended.width, extended.height, extended.num_frames, extended.source_frames) == (1024, 576, 73, 73)
+    assert (extended.unpriced, extended.source) == ((), True)
+
+
+@pytest.mark.parametrize(
+    ("mode", "fields", "message"),
+    [
+        ("video_to_audio", {"source_width": 640}, "source_width, source_height and source_frames together"),
+        ("video_to_audio", {**SOURCE_SIZE, "source_frames": 0}, "source_frames must be a whole number above 0"),
+        ("video_to_audio", {**SOURCE_SIZE, "source_width": "640"}, "source_width must be a whole number above 0"),
+        ("video_to_audio", {**SOURCE_SIZE, "source_height": 100}, "short side is at least 256 pixels"),
+        ("extend", {**SOURCE_SIZE, "num_frames": 73, "source_frames": 361}, "at most 15 s"),
+        ("edit", {**SIZE, **SOURCE_SIZE}, "This mode takes no source_width, source_height, source_frames"),
+    ],
+)
+def test_a_plan_checks_the_source_size_it_is_sent_as_the_run_checks_the_clip(mode, fields, message):
+    with pytest.raises(InvalidJob, match=message):
+        plan_request(source_body(mode, **fields), "video-fake", capabilities(SCORE_MODE, EXTEND_MODE, SIZED_EDIT_MODE))
+
+
+def test_a_run_refuses_the_source_size_a_plan_takes():
+    with pytest.raises(InvalidJob, match="source_frames only plans a run; send the source"):
+        video_job(source_body("video_to_audio", source_frames=73), capabilities(SCORE_MODE))
+
+
+def test_a_mode_without_fast_mode_refuses_it_before_the_gateway():
+    slow = replace(SCORE_MODE, no_fast="This mode has no Fast mode. Turn Fast mode off.")
+    offered = capabilities(slow, fast_mode=True)
+
+    for check in (video_job, lambda payload, caps: plan_request(payload, "video-fake", caps)):
+        with pytest.raises(InvalidJob, match="This mode has no Fast mode"):
+            check(source_body("video_to_audio", fast_mode=True), offered)
+    assert plan_request(source_body("video_to_audio"), "video-fake", offered).fast_mode is False

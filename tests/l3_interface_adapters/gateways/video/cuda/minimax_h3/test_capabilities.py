@@ -103,13 +103,18 @@ def test_a_reference_track_adds_no_time_on_base_and_a_picture_beside_it_reads_at
     assert picture is not None and 190.3 <= picture <= 190.3 * 1.15
 
 
+def _form(mode):
+    """A mode as the page draws it: its own time constants are not part of the form."""
+    return replace(mode, estimate=None, lora_estimate=None)
+
+
 def test_flash_keeps_the_base_form_without_fast_mode():
     flash, base = flash_capabilities(), minimax_h3_cuda_capabilities()
-    assert (flash.shapes, flash.min_frames, flash.max_frames, flash.modes) == (
+    assert (flash.shapes, flash.min_frames, flash.max_frames, [_form(mode) for mode in flash.modes]) == (
         base.shapes,
         base.min_frames,
         base.max_frames,
-        base.modes,
+        [_form(mode) for mode in base.modes],
     )
     assert not flash.fast_mode and not flash.fast_mode_note
 
@@ -231,3 +236,95 @@ def test_a_flash_edit_plan_reads_at_or_above_each_measured_warm_run_and_close_to
     planned = estimate_clip(replace(FLASH_ESTIMATE, source_edge=edge), 1024, 576, 124, source=True).total_seconds
 
     assert planned is not None and measured <= planned <= measured * 1.06
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "edge", "measured"),
+    [(672, 384, 384, 227.0), (1024, 576, 288, 307.0), (1024, 576, 576, 585.0), (1280, 704, 704, 1102.0)],
+)
+def test_a_base_edit_plan_reads_at_or_above_each_measured_run(width, height, edge, measured):
+    estimate = replace(_mode(CAPABILITIES, "edit").estimate, source_edge=edge)
+    planned = estimate_clip(estimate, width, height, 124, source=True).total_seconds
+
+    assert planned is not None and measured <= planned <= measured * 1.05
+
+
+def _mode(capabilities, mode_id):
+    return next(mode for mode in capabilities.modes if mode.id == mode_id)
+
+
+# Spark, through the studio, warm, from the end of the first load: (width, height, source frames,
+# new frames, seconds). The capabilities comment holds the table.
+SOURCE_ROWS_MEASURED = {
+    ("minimax_h3", "video_to_audio"): [
+        (512, 288, 73, 0, 33.5),
+        (1024, 576, 73, 0, 120.8),
+        (1280, 704, 73, 0, 219.0),
+        (512, 288, 124, 0, 54.5),
+        (1280, 800, 345, 0, 2179.3),
+    ],
+    ("minimax_h3_flash", "video_to_audio"): [
+        (512, 288, 73, 0, 27.5),
+        (1024, 576, 73, 0, 95.0),
+        (1280, 704, 73, 0, 173.7),
+        (512, 288, 124, 0, 45.3),
+        (1280, 800, 345, 0, 1980.9),
+    ],
+    ("minimax_h3", "extend"): [
+        (512, 288, 73, 73, 30.4),
+        (1024, 576, 73, 73, 148.5),
+        (1280, 704, 73, 73, 279.6),
+        (512, 288, 124, 73, 31.5),
+    ],
+    ("minimax_h3_flash", "extend"): [
+        (512, 288, 73, 73, 21.9),
+        (1024, 576, 73, 73, 107.6),
+        (1280, 704, 73, 73, 199.8),
+        (512, 288, 124, 73, 26.1),
+        (512, 288, 120, 73, 24.4),
+    ],
+}
+
+
+def _source_plan(estimate, mode_id, width, height, source, new):
+    if mode_id == "video_to_audio":
+        return estimate_clip(estimate, width, height, source, source=True).total_seconds
+    return estimate_clip(estimate, width, height, new, source=True, source_frames=source).total_seconds
+
+
+@pytest.mark.parametrize(("backend", "mode_id"), list(SOURCE_ROWS_MEASURED))
+def test_every_measured_source_run_reads_at_or_above_its_time(backend, mode_id):
+    estimate = _mode(CAPABILITIES if backend == "minimax_h3" else FLASH_CAPABILITIES, mode_id).estimate
+
+    for width, height, source, new, seconds in SOURCE_ROWS_MEASURED[backend, mode_id]:
+        plan = _source_plan(estimate, mode_id, width, height, source, new)
+        assert plan is not None and seconds <= plan <= seconds * 1.4, (width, height, source)
+
+
+def test_flash_video_to_audio_steps_up_past_1280_by_704_and_nowhere_else():
+    estimate = _mode(FLASH_CAPABILITIES, "video_to_audio").estimate
+    flat = replace(estimate, large_canvas=(0, 1.0))
+
+    assert _source_plan(estimate, "video_to_audio", 1280, 800, 345, 0) >= 1981
+    assert _source_plan(flat, "video_to_audio", 1280, 800, 345, 0) < 1981
+    for width, height, source, _, _ in SOURCE_ROWS_MEASURED["minimax_h3_flash", "video_to_audio"][:4]:
+        assert _source_plan(estimate, "video_to_audio", width, height, source, 0) == _source_plan(
+            flat, "video_to_audio", width, height, source, 0
+        )
+
+
+def test_main_remake_reads_at_or_above_its_run_less_the_first_load():
+    estimate = _mode(CAPABILITIES, "edit").lora_estimate
+
+    plan = estimate_clip(estimate, 832, 480, 226, source=True, forwards=6).total_seconds
+
+    # spark-ops R2: 824.35 s cold, less the first load of about 135 s.
+    assert plan is not None and 824.35 - 135 <= plan <= (824.35 - 135) * 1.1
+    assert _mode(FLASH_CAPABILITIES, "edit").lora_estimate is None
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_the_source_modes_take_no_fast_mode(capabilities):
+    for mode_id in ("edit", "extend", "video_to_audio"):
+        assert "has no Fast mode" in _mode(capabilities, mode_id).no_fast
+    assert not _mode(capabilities, "generate").no_fast

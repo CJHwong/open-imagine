@@ -22,6 +22,7 @@ PICTURE_SIZE = 512
 # The rows a picture adds at most: the engine takes pictures within 4:1, so 2048 x 512 at most,
 # 64 x 16 cells of 32 pixels.
 PICTURE_ROWS = (4 * PICTURE_SIZE // 32) * (PICTURE_SIZE // 32)
+MAX_DIMENSION = 1280
 
 # A still keeps its full weight: the engine takes no strength.
 KEYFRAMES = ReferenceKind(KEYFRAME, 0, MAX_KEYFRAMES, strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0))
@@ -44,6 +45,7 @@ GENERATE = VideoMode(
 # its frames over its rate, so each limit is that measured clip's own length.
 EXTEND_SOURCE_SECONDS = 145 / 24
 SCORE_SOURCE_SECONDS = 124 / 24
+NO_FAST_SOURCE = "An H3 extend or video-to-audio run has no Fast mode. Turn Fast mode off."
 EXTEND = VideoMode(
     "extend",
     "Extend",
@@ -58,6 +60,7 @@ EXTEND = VideoMode(
         # An ending frame, on the last frame of the extended clip.
         ReferenceKind(KEYFRAME, 0, 1, positions=(-1,)),
     ),
+    no_fast=NO_FAST_SOURCE,
 )
 VIDEO_TO_AUDIO = VideoMode(
     "video_to_audio",
@@ -68,8 +71,8 @@ VIDEO_TO_AUDIO = VideoMode(
     # The sound is what this mode makes.
     can_skip_audio=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
+    no_fast=NO_FAST_SOURCE,
 )
-SOURCE_MODES = (EXTEND, VIDEO_TO_AUDIO)
 # An edit reads its source as <Video 1>, a reference on the Ref2VA transformer, and makes a clip of
 # the chosen size and length. The source is cut to that length. No edit has been measured yet, so
 # the source limit is the longest clip the engine reads in one window.
@@ -85,6 +88,7 @@ EDIT = VideoMode(
         ReferenceKind(SOURCE, 1, 1, min_seconds=22 / 24, max_seconds=EDIT_SOURCE_SECONDS),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
     ),
+    no_fast="An H3 edit has no Fast mode. Turn Fast mode off.",
 )
 
 # The base schedule has nine sigma points, so eight transformer evaluations. Fast mode runs
@@ -167,6 +171,74 @@ BASE_ESTIMATE = VideoEstimate(
     excludes=("weight download", "queue wait", "keyframe rows", "LoRA time"),
 )
 
+# The source modes read their source on its own canvas, an edit at the clip's short edge, so a plan
+# prices them from the source's size and length. Every forward keeps the model's curve and count,
+# and Fast mode does not apply. What a mode pays outside its forwards is a constant and a slope over
+# the megapixels of the frames it decodes: the source's for video to audio, the new frames' for an
+# extend and an edit. An extend's forward also reads the 17 frames of source before its first new
+# frame, 1.45 rows per row of them, as on CUDA. An edit's forward reads the source at 0.833 rows per
+# row of the clip and 0.137 thousand rows per latent frame, from the step gaps of the three Base
+# edits below. Each constant and slope is the pair whose worst row reads lowest while every row
+# reads at least 5 s over its run, so the plan's rounding to 10 s never reads under it. Office M5
+# Pro 64 GiB, through the studio, seed 42; the child loads per call, so the load is inside each
+# figure. Rows: h3-mac O2, api-7 a3, mac-ref O5, 2026-12-08 and 09, and h3-api F12, 2026-12-10.
+#
+#   mode    model  source           new  measured  plan
+#   V2A     Base   768 x 448 x 73     -    288.6 s   290 s   +0.5%
+#   V2A     Base   1024 x 576 x 73    -    479.6 s   570 s  +18.9%
+#   V2A     Base   512 x 288 x 90     -    110.3 s   140 s  +26.9%
+#   V2A     Flash  512 x 288 x 73     -     91.3 s   100 s   +9.6%  single row
+#   Extend  Base   1024 x 576 x 73   73    635.0 s   640 s   +0.8%
+#   Extend  Base   512 x 288 x 90    73    122.6 s   130 s   +6.0%
+#   Extend  Base   512 x 288 x 103   73    119.4 s   130 s   +8.9%
+#   Extend  Base   512 x 288 x 98    73    120.5 s   130 s   +7.9%
+#   Extend  Base   1280 x 704 x 73   73   1123.0 s  1210 s   +7.7%
+#   Extend  Flash  512 x 288 x 73    73     99.5 s   100 s   +0.5%  single row
+#   Edit    Base   672 x 384         73    463.5 s   470 s   +1.4%
+#   Edit    Base   1024 x 576        73   1159.9 s  1210 s   +4.3%
+#   Edit    Base   1280 x 704        73   2193.2 s  2200 s   +0.3%
+#   Edit    Flash  1024 x 576        73    887.0 s   890 s   +0.3%  single row
+#
+# Three runs went through a harness or the worker's own protocol, not the studio, so they stay out
+# of the fit: a video to audio of a 1248 x 704 source took 750.6 s (the plan reads 950 s), and at
+# 512 x 288 x 73 a video to audio took 109.8 s (110 s) and an extend by 72 frames 105.8 s (120 s).
+# No source mode ran past 73 new frames. Each Flash mode rests on a single row, with Base's slope
+# past it. The Flash rows peaked at 39.62 GiB (extend) and 40.12 GiB (video to audio), with 7.31 and
+# 6.93 GiB free at their lowest.
+SOURCE_CANVAS = {
+    "source_edge": MAX_DIMENSION,
+    "source_area": 0.0,
+    "source_rows": (0.0, 0.0),
+    "source_seconds": (0.0, 0.0),
+    "fast_forwards": 0,
+}
+EXTEND_ROWS = {"source_rows": (0.0, 1.45), "source_frames": 17}
+EDIT_ROWS = {"source_rows": (0.137, 0.833)}
+# Remake reads its source as an edit does, and the LoRA's 6 forwards replace the model's. mac-ref O6,
+# 2026-12-09, through the studio: 1024 x 576 x 73, 1 painted frame, 974.9 s, the load inside it. The
+# edit's terms read 960 s; the constant here takes the painted frame's rows, and reads 980 s (+0.5%).
+
+
+def edit_estimate(model: VideoEstimate, fixed: float) -> VideoEstimate:
+    """An edit's constants on `model`'s forwards: Base's slope, and this constant."""
+    return replace(model, fixed_seconds=fixed, decode=(0.0, 3.015), **(SOURCE_CANVAS | EDIT_ROWS))
+
+
+def source_modes(model: VideoEstimate, extend: float, score: float, edit: float) -> tuple[VideoMode, ...]:
+    """The source modes on `model`'s forwards, each with its own constant: extend, video to audio and
+    edit. The slopes are Base's."""
+    return (
+        replace(
+            EXTEND, estimate=replace(model, fixed_seconds=extend, decode=(0.0, 0.794), **(SOURCE_CANVAS | EXTEND_ROWS))
+        ),
+        replace(VIDEO_TO_AUDIO, estimate=replace(model, fixed_seconds=score, decode=(0.0, 5.429), **SOURCE_CANVAS)),
+        replace(EDIT, estimate=edit_estimate(model, edit)),
+    )
+
+
+BASE_EXTEND, BASE_VIDEO_TO_AUDIO, BASE_EDIT = source_modes(BASE_ESTIMATE, extend=35.4, score=0.0, edit=60.1)
+BASE_EDIT = replace(BASE_EDIT, lora_estimate=edit_estimate(BASE_ESTIMATE, 80.0))
+
 
 AUDIO_TRACK_NOTE = (
     "Turn off to make a clip with no sound. The picture stays the same, and the run skips the sound's "
@@ -192,7 +264,7 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 175),
     default_frames=73,
     frame_rate=24,
-    modes=(GENERATE, *SOURCE_MODES, EDIT),
+    modes=(GENERATE, BASE_EXTEND, BASE_VIDEO_TO_AUDIO, BASE_EDIT),
     max_references=MAX_KEYFRAMES,
     min_reference_strength=1.0,
     max_reference_strength=1.0,
@@ -201,7 +273,7 @@ CAPABILITIES = VideoCapabilities(
     min_seed=0,
     max_seed=2**32 - 1,
     min_dimension=256,
-    max_dimension=1280,
+    max_dimension=MAX_DIMENSION,
     dimension_step=32,
     precision="int8",
     # A private run's source clip, track and stills stay in pipes and in memory, and a corrupt
@@ -273,12 +345,17 @@ FLASH_ESTIMATE = VideoEstimate(
     excludes=("weight download", "queue wait", "keyframe rows", "LoRA time"),
 )
 
+FLASH_SOURCE_MODES = source_modes(FLASH_ESTIMATE, extend=35.9, score=0.0, edit=94.2)
+
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
     # The record of a folder without the picture pack. `flash_capabilities` gives the other one.
     # Flash offers an edit without its picture pack too, and the run names the pack it lacks. The
     # [minimax_h3] LoRA tables serve both models, so a table scoped to edit must find the mode here.
-    modes=(replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False), *SOURCE_MODES, EDIT),
+    modes=(
+        replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False),
+        *FLASH_SOURCE_MODES,
+    ),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",
     badge="Q8 · 6 steps · 24 fps",
@@ -308,7 +385,7 @@ class Variant:
 def flash_capabilities(pictures: bool) -> VideoCapabilities:
     """The Flash record: with pictures when the model folder holds the picture pack."""
     return (
-        replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE, *SOURCE_MODES, EDIT)) if pictures else FLASH_CAPABILITIES
+        replace(FLASH_CAPABILITIES, modes=(FLASH_PICTURE_MODE, *FLASH_SOURCE_MODES)) if pictures else FLASH_CAPABILITIES
     )
 
 

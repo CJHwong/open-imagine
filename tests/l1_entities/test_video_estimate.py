@@ -288,3 +288,32 @@ def test_a_model_without_a_source_edge_prices_no_source():
     model = replace(SOURCED, source_edge=0)
 
     assert estimate_clip(model, 1024, 576, 124, source=True) == estimate_clip(model, 1024, 576, 124)
+
+
+def test_a_source_on_its_own_canvas_keeps_its_shape_and_reads_only_its_window():
+    own = VideoEstimate(load=(0.0, 0.0), stage_1=(0.0, 0.0), stage_2=(1.0, 0.0), decode=(0.0, 0.0), source_edge=1280)
+
+    capped = source_tokens(own, 1280, 256, 73)
+    kept = source_tokens(replace(own, source_area=0.0), 1280, 256, 73)
+    window = source_tokens(replace(own, source_area=0.0, source_frames=17), 1280, 256, 145)
+
+    # 256 x 1280 is 8 x 40 cells; diffusers' rule would cut the long side to 448, 14 cells.
+    assert (capped, kept, window) == (10 * 8 * 14 / 1000, 10 * 8 * 40 / 1000, 3 * 8 * 40 / 1000)
+
+
+def test_a_forward_steps_up_only_past_the_declared_canvas():
+    stepped = VideoEstimate(
+        load=(0.0, 0.0),
+        stage_1=(0.0, 0.0),
+        stage_2=(1.0, 0.0),
+        decode=(0.0, 0.0),
+        forwards=1,
+        large_canvas=(1280 * 704, 2.0),
+    )
+    plain = replace(stepped, large_canvas=(0, 1.0))
+
+    at_the_line = run_seconds(stepped, 1280, 704, 73)
+    past_it = run_seconds(stepped, 1280, 800, 73)
+
+    assert at_the_line == run_seconds(plain, 1280, 704, 73)
+    assert past_it == 2 * run_seconds(plain, 1280, 800, 73)
