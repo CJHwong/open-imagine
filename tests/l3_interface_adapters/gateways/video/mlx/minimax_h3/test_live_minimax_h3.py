@@ -17,7 +17,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction imp
     minimax_h3_backend,
     minimax_h3_flash_backend,
 )
-from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.media import decode_audio, inspect_mp4
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.media import inspect_mp4
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import (
     DEFAULT_ENGINE,
     DEFAULT_MODELS,
@@ -133,9 +133,15 @@ def test_minimax_h3_follows_a_first_and_a_last_frame_and_a_track_with_real_weigh
         return np.sqrt((samples[: 3 * 32000].reshape(-1, 320) ** 2).mean(axis=1))
 
     # The clip carries the track itself, so its loudness follows the half-second pulses at their own
-    # time. The AAC priming plays in place of the track's first 1024 samples, so both skip them.
-    sound = decode_audio(result.mp4, 32000)[0]
-    assert np.corrcoef(envelope(sound[1024:]), envelope(tone[1024:]))[0, 1] > 0.99
+    # time. The clip's edit list skips the AAC priming. This process has no PyAV, so ffmpeg decodes.
+    decoded = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vn", "-ac", "2", "-ar", "32000", "-f", "f32le", "pipe:1"],
+        input=result.mp4,
+        capture_output=True,
+        check=True,
+    ).stdout
+    sound = np.frombuffer(decoded, "<f4")[0::2]
+    assert np.corrcoef(envelope(sound), envelope(tone))[0, 1] > 0.99
 
 
 @pytest.mark.skipif(
