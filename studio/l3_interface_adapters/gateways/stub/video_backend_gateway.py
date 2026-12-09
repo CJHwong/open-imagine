@@ -22,10 +22,11 @@ class StubVideoBackendGateway(VideoBackendGateway):
         cancelled: Callable[[], bool] | None = None,
     ) -> VideoResult:
         width, height, num_frames = job.width, job.height, job.num_frames
-        facts = mp4_facts(job.source.data) if job.source is not None else None
+        # An edit makes the clip it names. Any other source run delivers the source's picture
+        # and the frames it adds after it, as the engine does, at the model's own rate.
+        keeps_source = job.source is not None and not self._capabilities.mode(job.mode).sized_source
+        facts = mp4_facts(job.source.data) if keeps_source else None
         if facts is not None:
-            # A source run delivers the source's picture and the frames it adds after it, as
-            # the engine does, at the model's own rate.
             width, height, seconds = facts
             num_frames += round(seconds * self._capabilities.frame_rate)
         return VideoResult(
