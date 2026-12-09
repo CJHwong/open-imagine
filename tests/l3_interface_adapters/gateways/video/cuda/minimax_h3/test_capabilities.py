@@ -53,6 +53,9 @@ def test_the_estimate_reads_a_full_run_from_its_measured_forward():
     figure = estimate_clip(minimax_h3_cuda_capabilities().estimate, 1024, 576, 124)
     assert figure.steps == 8 and figure.total_seconds is not None
     assert abs(figure.total_seconds - (8 * 17.86 + 40.9)) / figure.total_seconds < 0.1
+    # The largest clip on the full schedule, 2026-12-09 through the studio: 1590.8 s.
+    largest = estimate_clip(minimax_h3_cuda_capabilities().estimate, 1280, 704, 345).total_seconds
+    assert largest is not None and abs(largest - 1590.8) / 1590.8 < 0.05
 
 
 def test_the_fast_estimate_counts_four_forwards():
@@ -117,15 +120,17 @@ def test_flash_keeps_the_base_form_without_fast_mode():
         (1024, 576, 124, 138.5),
         (1280, 704, 124, 261.7),
         (512, 288, 345, 109.3),
+        (1280, 704, 345, 1146.8),
     ],
 )
-def test_the_flash_estimate_reads_each_measured_text_clip_within_a_tenth(width, height, frames, measured):
-    """The fit reads each within 8%; the figure rounds to 10 s, which moves the 1024 x 576 clip to 8.3%."""
+def test_the_flash_estimate_reads_each_measured_text_clip_at_or_above_its_run(width, height, frames, measured):
+    """The fit reads each clip high, within 12%, and the largest 10.7% high. The figure rounds up
+    to 10 s, which takes the 32.1 s clip to 40 s, so a short clip may read up to 10 s over."""
     from studio.l1_entities.video_estimate import estimate_clip
 
     figure = estimate_clip(flash_capabilities().estimate, width, height, frames)
     assert figure.steps == 6 and figure.total_seconds is not None
-    assert abs(figure.total_seconds - measured) / measured <= 0.1
+    assert measured <= figure.total_seconds <= measured + max(10, 0.12 * measured)
 
 
 @pytest.mark.parametrize("role", ["reference", "drive"])
