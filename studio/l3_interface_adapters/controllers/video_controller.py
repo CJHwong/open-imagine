@@ -195,7 +195,7 @@ def _geometry(
         width = _dimension(payload.get("width"), "width", capabilities)
         height = _dimension(payload.get("height"), "height", capabilities)
         _shape(width, height, capabilities, adapter)
-    num_frames = _frame_count(payload.get("num_frames"), capabilities)
+    num_frames = _frame_count(payload.get("num_frames"), mode, capabilities)
     if adapter is not None and adapter.num_frames and num_frames != adapter.num_frames:
         raise InvalidJob(f"This effect renders {adapter.num_frames} frames.")
     return width, height, num_frames, _frame_rate(payload.get("frame_rate"), capabilities)
@@ -207,7 +207,7 @@ def _source_geometry(payload: Mapping, mode: VideoMode, capabilities: VideoCapab
         sent.append("num_frames")
     if sent:
         raise InvalidJob(f"This run takes its {', '.join(sent)} from the source clip. Leave them out.")
-    num_frames = _frame_count(payload.get("num_frames"), capabilities) if mode.adds_frames else 0
+    num_frames = _frame_count(payload.get("num_frames"), mode, capabilities) if mode.adds_frames else 0
     return 0, 0, num_frames, capabilities.frame_rate
 
 
@@ -673,17 +673,14 @@ def _most_doubled_pixels(capabilities: VideoCapabilities) -> int:
     )
 
 
-def _frame_count(value, capabilities: VideoCapabilities) -> int:
+def _frame_count(value, mode: VideoMode, capabilities: VideoCapabilities) -> int:
     if type(value) is not int:
         raise InvalidJob("num_frames must be a whole number")
     frame_offset = capabilities.min_frames % capabilities.frame_step
-    if (
-        not capabilities.min_frames <= value <= capabilities.max_frames
-        or (value - frame_offset) % capabilities.frame_step
-    ):
+    most = mode.max_frames or capabilities.max_frames
+    if not capabilities.min_frames <= value <= most or (value - frame_offset) % capabilities.frame_step:
         raise InvalidJob(
-            f"num_frames must be {capabilities.frame_step}k + {frame_offset}, "
-            f"between {capabilities.min_frames} and {capabilities.max_frames}"
+            f"num_frames must be {capabilities.frame_step}k + {frame_offset}, between {capabilities.min_frames} and {most}"
         )
     return value
 

@@ -18,7 +18,11 @@ from studio.l1_entities.video_job import (
     VideoReference,
     VideoSource,
 )
-from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES, FLASH_CAPABILITIES
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
+    CAPABILITIES,
+    FLASH_CAPABILITIES,
+    MAX_EXTEND_FRAMES,
+)
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
     base_schedule,
@@ -603,7 +607,9 @@ def test_an_extend_refuses_what_it_cannot_place(change, message):
 def test_both_h3_backends_offer_extend_with_an_ending_frame():
     for capabilities in (CAPABILITIES, FLASH_CAPABILITIES):
         mode = next(mode for mode in capabilities.modes if mode.id == "extend")
-        assert mode.adds_frames and not mode.can_skip_audio and not mode.page_form
+        assert mode.adds_frames and not mode.can_skip_audio and mode.page_form
+        # The page and the controller stop an extend where the gateway would refuse it.
+        assert mode.max_frames == MAX_EXTEND_FRAMES < capabilities.max_frames
         assert [kind.kind for kind in mode.references] == ["source", "keyframe"]
 
 

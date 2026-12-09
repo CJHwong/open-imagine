@@ -144,7 +144,6 @@ VIDEO_TO_AUDIO = VideoMode(
     "Video to audio",
     placeholder="Describe the sound: the voices, the effects and the music.",
     run_label="Make the sound",
-    page_form=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
 )
 
@@ -177,8 +176,8 @@ EXTEND = VideoMode(
     "Extend",
     placeholder="Describe what happens next, and how it sounds.",
     run_label="Extend video",
-    page_form=False,
     adds_frames=True,
+    max_frames=MAX_EXTEND_FRAMES,
     # The new frames continue the source's own sound.
     can_skip_audio=False,
     references=(
