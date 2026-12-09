@@ -196,11 +196,25 @@ def test_an_8_bit_generate_above_the_0_6_megapixel_tier_takes_the_bf16_step(size
     assert q8(size=size) == 52.0
 
 
-def test_an_8_bit_mask_edit_keeps_the_bf16_bound():
-    references = [reference(), reference()]
-    bf16 = estimate("image", "qwen_image_2_1_turbo", "edit", resolution="512", references=references, mask=True)
+def test_an_8_bit_mask_edit_of_a_picture_and_its_mask_takes_the_measured_tier():
+    """Measured 20.80 GiB at most at 512 and 28.91 at 768, under the tiers of 23.0 and 29.7."""
+    pair = [reference(), reference()]
+    assert q8("edit", resolution="512", references=pair, mask=True) == 24.5
+    assert q8("edit", resolution="768", references=pair, mask=True) == 31.2
 
-    assert q8("edit", resolution="512", references=references, mask=True) == bf16
+
+@pytest.mark.parametrize(
+    "options",
+    (
+        {"resolution": "512", "references": [reference()] * 3},
+        {"resolution": "1024", "references": [reference(), reference()]},
+    ),
+)
+def test_an_unmeasured_8_bit_mask_edit_keeps_the_bf16_bound(options):
+    bf16 = estimate("image", "qwen_image_2_1_turbo", "edit", mask=True, **options)
+
+    assert q8("edit", mask=True, **options) == bf16
+    assert isinstance(q8("edit", mask=True, **options), Bounded)
 
 
 def test_a_small_8_bit_generate_takes_the_512_step():
@@ -321,7 +335,7 @@ def test_a_bf16_edit_of_each_image_on_its_own_holds_one_image():
     ("mode", "options"),
     (
         ("generate", {"size": "1024x1024"}),
-        ("edit", {"resolution": "512", "references": [reference(), reference()], "mask": True}),
+        ("edit", {"resolution": "512", "references": [reference()] * 3, "mask": True}),
         ("edit", {"resolution": "768", "references": [reference()] * 4}),
     ),
 )

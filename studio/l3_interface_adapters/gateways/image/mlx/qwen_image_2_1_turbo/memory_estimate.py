@@ -131,6 +131,18 @@ QWEN_TURBO_Q8_MARGIN_GIB = 1.5
 QWEN_TURBO_Q8_GENERATE_GIB = ((512 * 512, 24.8), (960 * 640, 33.7))
 # Output side, the most images, and the peak of each measured edit tier.
 QWEN_TURBO_Q8_EDIT_GIB = ((512, 6, 23.0), (768, 1, 27.6), (768, 3, 29.7), (1024, 1, 43.3))
+# A mask edit, the picture and its mask, measured on 2026-12-09 on main 06fef5d8, the same way:
+# office M5 Pro, 64 GiB, a fresh studio per run, the check off, 8 steps, seed 7, a 512 or 768
+# square picture and a mask of the same size, 47.5 to 48.0 GiB free at the submit:
+#
+#   case                          drop GiB                least headroom GiB   seconds
+#   mask edit 512, 2 images       20.03, 20.59, 20.80     27.04                12.7 to 13.8
+#   mask edit 768, 2 images       28.91, 28.58, 28.64     19.07                24.8 to 27.0
+#
+# Each sits under the tier of an edit without a mask at its size, so a mask edit of the picture
+# and its mask takes that tier. A mask edit above 768 or with more pictures keeps the bf16 bound.
+QWEN_TURBO_Q8_MASK_EDIT_MOST_IMAGES = 2
+QWEN_TURBO_Q8_MASK_EDIT_LARGEST_SIDE = 768
 
 
 def estimate_peak_gib(payload: Mapping[str, object], *, quantize: int | None = None) -> float | None:
@@ -167,14 +179,16 @@ def _q8_generate(payload: Mapping[str, object], bf16_peak: float | None) -> floa
 def _q8_edit(
     payload: Mapping[str, object], references: tuple[tuple[int, int], ...], bf16_peak: float | None
 ) -> float | None:
-    """The measured 8-bit tier of an edit with no mask, or the bf16 figure, which no 8-bit row
-    covers, so it is a bound."""
+    """The measured 8-bit tier of an edit, or the bf16 figure, which no 8-bit row covers, so it
+    is a bound. A mask edit has rows only for the picture and its mask, up to 768."""
     if bf16_peak is None:
         return None
-    if payload.get("mask"):
-        return Bounded(bf16_peak)
     count = 1 if payload.get("each_reference") else len(references)
     megapixels = cast(float, _largest_edit_megapixels(payload, references))
+    if payload.get("mask") and (
+        count > QWEN_TURBO_Q8_MASK_EDIT_MOST_IMAGES or megapixels > QWEN_TURBO_Q8_MASK_EDIT_LARGEST_SIDE**2 / 1_000_000
+    ):
+        return Bounded(bf16_peak)
     for side, most_images, peak in QWEN_TURBO_Q8_EDIT_GIB:
         if megapixels <= side**2 / 1_000_000 and count <= most_images:
             return round(peak + QWEN_TURBO_Q8_MARGIN_GIB, 2)
