@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.reference import DRIVE, REFERENCE, Labelled
-from studio.l1_entities.video_capabilities import VideoCapabilities
+from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate
 from studio.l1_entities.video_estimate import SOURCE_CLIP, TRACK_ROLE, ClipEstimate, estimate_clip
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
 
@@ -39,7 +39,10 @@ class PlanVideoRequest:
     """The media the run carries that no time figure holds. A plan that names one gives no
     seconds and names each in its excludes."""
     source: bool = False
-    """Whether the run reads a sized source, such as the clip an edit remakes."""
+    """Whether the plan prices a source: the clip an edit remakes, or a source whose size the
+    plan names for a mode that keeps it."""
+    source_frames: int = 0
+    """The source's frames when they differ from the clip's, as an extend's do; 0 otherwise."""
     audio_role: str = ""
     """The role of the track, "drive" or "reference", when `audio` is set."""
     reference_labels: tuple[Labelled, ...] = ()
@@ -73,9 +76,10 @@ class PlanVideoUseCase:
     def execute(self, request: PlanVideoRequest) -> PlanVideoResponse:
         backend_id, capabilities = self.capabilities(request.backend)
         adapter = next((one for one in capabilities.adapters if one.id == request.adapter), None)
-        source = request.source and _prices_source(request, capabilities)
+        model = _estimate(request, capabilities)
+        source = request.source and _prices_source(request, model, capabilities)
         estimate = estimate_clip(
-            capabilities.estimate,
+            model,
             request.width,
             request.height,
             request.num_frames,
@@ -88,6 +92,7 @@ class PlanVideoUseCase:
             adapter=adapter,
             forwards=_lora_forwards(request.loras, capabilities),
             source=source,
+            source_frames=request.source_frames,
         )
         estimate = replace(estimate, load_seconds=capabilities.load_seconds, may_add=capabilities.may_add)
         unpriced = request.unpriced + ((SOURCE_CLIP,) if request.source and not source else ())
@@ -140,11 +145,22 @@ def _track_unpriced(request: PlanVideoRequest, capabilities: VideoCapabilities) 
     return request.audio_role not in ("", legacy)
 
 
-def _prices_source(request: PlanVideoRequest, capabilities: VideoCapabilities) -> bool:
-    """A sized source has a figure on a model that declares its edge. A picked LoRA with its own
-    recipe, such as Remake, puts the source elsewhere, and no run of it measured that."""
-    estimate = capabilities.estimate
-    return bool(estimate and estimate.source_edge) and not _lora_forwards(request.loras, capabilities)
+def _estimate(request: PlanVideoRequest, capabilities: VideoCapabilities) -> VideoEstimate | None:
+    """The constants the plan reads: the mode's own, those of a picked LoRA's recipe in this mode,
+    or the model's."""
+    mode = capabilities.mode(request.mode)
+    if _lora_forwards(request.loras, capabilities) and mode.lora_estimate:
+        return mode.lora_estimate
+    return mode.estimate or capabilities.estimate
+
+
+def _prices_source(request: PlanVideoRequest, estimate: VideoEstimate | None, capabilities: VideoCapabilities) -> bool:
+    """A source has a figure where the constants the plan reads declare its edge. A picked LoRA
+    with its own recipe, such as Remake, puts the source elsewhere, so only the mode's constants
+    for that recipe price it."""
+    mode = capabilities.mode(request.mode)
+    recipe = bool(_lora_forwards(request.loras, capabilities))
+    return bool(estimate and estimate.source_edge) and (not recipe or estimate is mode.lora_estimate)
 
 
 def _lora_forwards(picks: tuple[LoraUse, ...], capabilities: VideoCapabilities) -> int:

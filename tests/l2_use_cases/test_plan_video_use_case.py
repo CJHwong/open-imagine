@@ -231,3 +231,36 @@ def test_a_source_stays_unpriced_without_a_declared_edge_or_beside_a_lora_with_i
 
     for estimate in (unmeasured, remake):
         assert estimate.basis == "unavailable" and estimate.excludes[-1] == "Source clip"
+
+
+def mode_catalog(**mode_fields):
+    from studio.l1_entities.reference import SOURCE, ReferenceKind
+
+    edit = VideoMode("edit", "Edit", references=(ReferenceKind(SOURCE, 1, 1),), sized_source=True, **mode_fields)
+    loras = (Lora(id="remake", label="Remake", forwards=6),)
+    capabilities = replace(fake_video_capabilities(), modes=(edit,), estimate=MODEL, loras=loras, max_loras=1)
+    backends = {"video-fake": FakeVideoBackendGateway(capabilities=capabilities)}
+    return InMemoryVideoBackendCatalogGateway(backends, "video-fake", ("video-fake",))
+
+
+def test_a_mode_with_its_own_constants_is_priced_by_them():
+    own = replace(MODEL, fixed_seconds=200.0, source_edge=288)
+    recipe = replace(MODEL, fixed_seconds=500.0, source_edge=1280)
+    plans = PlanVideoUseCase(mode_catalog(estimate=own, lora_estimate=recipe))
+
+    edit = plans.execute(request(mode="edit", source=True)).estimate
+    remake = plans.execute(request(mode="edit", source=True, loras=(LoraUse("remake", 1.0),))).estimate
+
+    assert edit.total_seconds == 210.0
+    assert remake.total_seconds == 510.0 and "Source clip" not in remake.excludes
+
+
+def test_an_extend_prices_its_source_by_its_own_length():
+    window = replace(MODEL, source_edge=1280, source_area=0.0, source_seconds=(0.0, 10.0))
+    plans = PlanVideoUseCase(mode_catalog(estimate=window))
+
+    short = plans.execute(request(mode="edit", source=True, num_frames=73, source_frames=9)).estimate
+    long = plans.execute(request(mode="edit", source=True, num_frames=73, source_frames=73)).estimate
+
+    # 960 x 544 is 30 x 17 cells: 9 frames make 2 latent frames, 73 make 10.
+    assert (short.total_seconds, long.total_seconds) == (70.0, 110.0)

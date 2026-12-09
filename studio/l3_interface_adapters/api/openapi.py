@@ -1488,6 +1488,24 @@ def plan_schemas() -> dict[str, Any]:
                 "reference_count": {"type": "integer", "minimum": 0},
                 "picture_count": {"type": "integer", "minimum": 0},
                 "has_audio": {"type": "boolean"},
+                "source_width": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The source clip's width, read off the clip by the client, for a mode that keeps the "
+                    "source's size: extend or video to audio. Sent with source_height and source_frames, it prices the "
+                    "source on the canvas the model reads it on. Without them the plan names Source clip. A plan only: "
+                    "a run answers 400",
+                },
+                "source_height": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The source clip's height. See source_width",
+                },
+                "source_frames": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The source clip's frames at the model's frame_rate. See source_width",
+                },
                 "audio_role": {
                     "type": "string",
                     "enum": ["drive", "reference"],

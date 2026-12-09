@@ -38,6 +38,7 @@ FLASH_STEPS = 6
 MIN_FRAMES = 73
 DEFAULT_FRAMES = 124
 MAX_FRAMES = 345
+MAX_DIMENSION = 1280
 # Keyframes on any frame, three at most, the MLX backend's measured count.
 MAX_STILLS = 3
 # `ref2va` takes up to nine pictures and three clips. On 2026-11-24 one clip took 22 times a text
@@ -123,6 +124,10 @@ PICTURE_TOKENS = (PICTURE_EDGE * 16 // 9 // 32) * (PICTURE_EDGE // 32) / 1000
 # that keeps the plan at or above both Flash rows. A line through those two rows would start at
 # -11.9 s and price a short source below nothing. The last row is a warm run of the studio on
 # 2026-12-09, which reached its first step 29.9 s after the request, so its encode is about 5 s.
+# Two Base rows read under their runs at 12.0 s, the warm 1280 x 704 row among them. A Base edit
+# therefore pays 22.5 s once, the smallest constant that reads every Base row at or above its run:
+# 230, 320, 610 and 1110 s, +1.3%, +4.2%, +4.3% and +0.7%. SOURCE_SECONDS stays as fitted. The
+# first two rows subtract an estimated load, so no warm run stands behind the low end.
 # Every row ran 124 frames, so how the cost grows with a longer source is the fit's assumption,
 # not a measurement.
 SOURCE_ROWS = (0.05, 1.11)
@@ -146,6 +151,60 @@ ESTIMATE = VideoEstimate(
     source_seconds=SOURCE_SECONDS,
     excludes=("weight download", "queue wait", "the first load, about 135 s", "keyframe rows"),
 )
+
+# A video-to-audio run and an extend read their source on its own canvas, so a plan prices them
+# from the source's size and length. Every forward keeps the model's curve and count, and Fast mode
+# does not apply. What a mode pays outside its forwards is a constant and a slope over the
+# megapixels of the frames it decodes: the source's for video to audio, the new frames' for an
+# extend. An extend's forward also reads the 17 frames of source before its first new frame, 1.45
+# rows per row of them, from the step gaps of the rows below. Each constant and slope is the pair
+# whose worst row reads lowest while every row reads at least 5 s over its run, so the plan's
+# rounding to 10 s never reads under it. Spark, through the studio, warm, seed 42, timed from the
+# end of the first load (h3-spark S4, S5b and S5c, 2026-12-09):
+#
+#   mode    model  source           new  measured  plan
+#   V2A     Base   512 x 288 x 73     -     33.5 s    40 s  +19.4%
+#   V2A     Base   1024 x 576 x 73    -    120.8 s   140 s  +15.9%
+#   V2A     Base   1280 x 704 x 73    -    219.0 s   230 s   +5.0%
+#   V2A     Base   512 x 288 x 124    -     54.5 s    60 s  +10.0%
+#   V2A     Base   1280 x 800 x 345   -   2179.3 s  2230 s   +2.3%
+#   V2A     Flash  512 x 288 x 73     -     27.5 s    30 s   +9.1%
+#   V2A     Flash  1024 x 576 x 73    -     95.0 s   120 s  +26.3%
+#   V2A     Flash  1280 x 704 x 73    -    173.7 s   190 s   +9.4%
+#   V2A     Flash  512 x 288 x 124    -     45.3 s    50 s  +10.5%
+#   V2A     Flash  1280 x 800 x 345   -   1980.9 s  2090 s   +5.5%
+#   Extend  Base   512 x 288 x 73    73     30.4 s    40 s  +31.4%
+#   Extend  Base   1024 x 576 x 73   73    148.5 s   180 s  +21.2%
+#   Extend  Base   1280 x 704 x 73   73    279.6 s   310 s  +10.9%
+#   Extend  Base   512 x 288 x 124   73     31.5 s    40 s  +26.9%
+#   Extend  Flash  512 x 288 x 73    73     21.9 s    30 s  +36.7%
+#   Extend  Flash  1024 x 576 x 73   73    107.6 s   140 s  +30.1%
+#   Extend  Flash  1280 x 704 x 73   73    199.8 s   250 s  +25.1%
+#   Extend  Flash  512 x 288 x 124   73     26.1 s    30 s  +15.1%
+#   Extend  Flash  512 x 288 x 120   73     24.4 s    30 s  +23.1%
+#
+# On Flash, a video-to-audio forward past 1280 x 704 costs more than the curve says: 270.8 s at
+# 1280 x 800 x 345 (44.0 thousand tokens) against the curve's 219.4 s, 1.234 times. A Generate
+# forward at 1280 x 704 x 345 sits on the curve, so the step is in the canvas, not the tokens, and
+# only this mode takes it. No extend ran a source longer than 124 frames or more than 73 new frames.
+SOURCE_CANVAS = {
+    "source_edge": MAX_DIMENSION,
+    "source_area": 0.0,
+    "source_rows": (0.0, 0.0),
+    "source_seconds": (0.0, 0.0),
+    "fast_forwards": 0,
+    "mux_seconds": 0.0,
+}
+EXTEND_ROWS = {"source_rows": (0.0, 1.45), "source_frames": 17}
+V2A_ESTIMATE = replace(ESTIMATE, fixed_seconds=11.2, decode=(0.0, 1.262), **SOURCE_CANVAS)
+EXTEND_ESTIMATE = replace(ESTIMATE, fixed_seconds=1.5, decode=(0.0, 1.182), **(SOURCE_CANVAS | EXTEND_ROWS))
+# Remake keeps its source on the canvas of the clip being made, so the edit's source terms read the
+# clip's own tokens, and the LoRA's 6 forwards replace the model's. Main's NVFP4 Remake through the
+# studio on Spark (spark-ops R2, 2026-12-09): 832 x 480 x 226, 2 painted frames, 824.35 s cold. Less
+# the first load, about 135 s, that is 689.4 s; this figure reads 700 s (+1.5%). The constant holds
+# what the edit's terms leave, the FL2VA swap among it; the painted frames' rows are inside it too.
+EDIT_ESTIMATE = replace(ESTIMATE, source_seconds=(22.5, SOURCE_SECONDS[1]))
+REMAKE_ESTIMATE = replace(ESTIMATE, fixed_seconds=20.0, source_edge=MAX_DIMENSION, source_area=0.0, fast_forwards=0)
 
 # A reference track is what a track without a role has always been here, so it stays the first
 # audio kind. A drive track rides on text, keyframes or pictures, and adds no rows: it fills the
@@ -175,6 +234,7 @@ GENERATE = VideoMode(
 # as the longest clip, 345 frames at 24 fps. It is read on its own size on the 32-pixel grid, as
 # the MLX backend reads it, within the sizes below and the pipeline's area cap.
 SCORE_SOURCE_SECONDS = MAX_FRAMES / 24
+NO_FAST_SOURCE = "An H3 extend or video-to-audio run has no Fast mode. Turn Fast mode off."
 MOST_PIXELS = 768 * 1344
 VIDEO_TO_AUDIO = VideoMode(
     "video_to_audio",
@@ -182,6 +242,8 @@ VIDEO_TO_AUDIO = VideoMode(
     placeholder="Describe the sound: the voices, the effects and the music.",
     run_label="Make the sound",
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
+    estimate=V2A_ESTIMATE,
+    no_fast=NO_FAST_SOURCE,
 )
 
 # An edit runs `ref2va` with the source as <Video 1> and its own sound, and pictures after it, on
@@ -202,6 +264,9 @@ EDIT = VideoMode(
     takes_loras=True,
     placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",
+    estimate=EDIT_ESTIMATE,
+    lora_estimate=REMAKE_ESTIMATE,
+    no_fast="An H3 edit has no Fast mode. Turn Fast mode off.",
 )
 
 # An extend runs one window: the source's last frame anchors its first frame and the 17 frames
@@ -224,6 +289,8 @@ EXTEND = VideoMode(
         # An ending frame, on the last frame of the extended clip.
         ReferenceKind(KEYFRAME, 0, 1, positions=(-1,)),
     ),
+    estimate=EXTEND_ESTIMATE,
+    no_fast=NO_FAST_SOURCE,
 )
 # The MLX backend's canvases. 1280 x 704 stays under the pipeline's area cap, 768 x 1344.
 SHAPES = (
@@ -270,7 +337,7 @@ CAPABILITIES = VideoCapabilities(
     min_seed=0,
     max_seed=2**32 - 1,
     min_dimension=256,
-    max_dimension=1280,
+    max_dimension=MAX_DIMENSION,
     dimension_step=32,
     engine="cuda",
     precision="nvfp4",
@@ -283,6 +350,7 @@ CAPABILITIES = VideoCapabilities(
     ),
     can_skip_audio=True,
     estimate=ESTIMATE,
+    most_pixels=MOST_PIXELS,
 )
 
 
@@ -342,6 +410,10 @@ FLASH_ESTIMATE = VideoEstimate(
     source_seconds=FLASH_SOURCE_SECONDS,
     excludes=("weight download", "queue wait", "the first load, about 95 s", "keyframe rows"),
 )
+FLASH_V2A_ESTIMATE = replace(
+    FLASH_ESTIMATE, fixed_seconds=10.8, decode=(0.0, 1.275), large_canvas=(1280 * 704, 1.24), **SOURCE_CANVAS
+)
+FLASH_EXTEND_ESTIMATE = replace(FLASH_ESTIMATE, fixed_seconds=2.6, decode=(0.0, 1.314), **(SOURCE_CANVAS | EXTEND_ROWS))
 
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
@@ -355,6 +427,13 @@ FLASH_CAPABILITIES = replace(
     fast_mode=False,
     fast_mode_note="",
     estimate=FLASH_ESTIMATE,
+    # Remake runs on Base; no Flash Remake was measured, so its plan names the source unpriced.
+    modes=(
+        GENERATE,
+        replace(EDIT, estimate=None, lora_estimate=None),
+        replace(EXTEND, estimate=FLASH_EXTEND_ESTIMATE),
+        replace(VIDEO_TO_AUDIO, estimate=FLASH_V2A_ESTIMATE),
+    ),
 )
 
 

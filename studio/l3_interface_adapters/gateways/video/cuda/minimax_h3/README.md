@@ -63,8 +63,9 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   288 by default, and never above the output's short edge. On the Spark on 2026-12-09, a
   1024 x 576 edit of 124 frames took 28.1 s a step with the source on 288 against 58.0 s on 576,
   and followed the source's camera and motion as closely. A plan prices the source on that edge.
-  Remake keeps the source on the output's own canvas, where its runs were measured, and its plan
-  names the source clip as unpriced. The prompt names the edit once: the gateway
+  Remake keeps the source on the output's own canvas, and its plan prices the source there, on
+  Base only: main's Remake on the Spark took 824.35 s cold at 832 x 480 x 226, and the plan reads
+  700 s without the first load. The prompt names the edit once: the gateway
   adds "The target video is an edited version of <Video 1>." in front when the prompt does not
   hold it. No Fast mode. It takes a LoRA, such as Remake (see [LoRAs](#loras)). The model writes a new soundtrack from the source's.
   SGLang warns that `ref2va` treats the source as reference material, not a pixel-aligned edit
@@ -109,6 +110,7 @@ A studio idle with the model loaded had 62.3 GiB less free memory than before it
 read on 2026-11-28. A cold run peaked at 70.34 GiB, and the warm 1280 × 704 clip at 72.48 GiB;
 admission charges 71.8 to 74.0 GiB on a line in packed rows.
 The time estimate is fitted on five Fast text runs from 512 × 288 to 1280 × 704, and reads each within 8%.
+An extend and a video to audio are priced from the source's size and length, which the page reads off the clip and the plan checks as the run does. Each mode has its own constants in `capabilities.py`, with the table of runs they read.
 At the pipeline's 2048 edge a picture added about 3.78 thousand tokens to each step. Two pictures
 solved to 3.77 at 512 × 288 and 3.79 at 1024 × 576, so the cost does not move with the clip: the
 picture is encoded at its own size. On the 512 edge the studio uses, a 16:9 picture is 448 rows. A reference track adds no time, because Base runs no guidance: at 1024 × 576 × 124, a picture with a track took 190.3 s against 186.3 s for text. The former 4.4 factor came from a picture at the 2048 edge and a cold start.

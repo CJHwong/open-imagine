@@ -31,8 +31,6 @@ AUDIO_REFERENCES = "Audio references"
 SOURCE_CLIP = "Source clip"
 TRACK_ROLE = "Track role"
 PROMPT_PASS = "prompt pass"
-# diffusers' canvas rule for a reference clip: a 768 short edge holds at most 768 x 1344.
-SOURCE_AREA = 1344 / 768
 
 
 @dataclass(frozen=True)
@@ -78,6 +76,7 @@ def estimate_clip(
     adapter: VideoAdapter | None = None,
     forwards: int = 0,
     source: bool = False,
+    source_frames: int = 0,
 ) -> ClipEstimate:
     """The estimate of one clip. `adapter` is the effect of an Edit, and None for Generate.
 
@@ -86,6 +85,8 @@ def estimate_clip(
     LoRA's own count of transformer calls, which replaces the model's. A model without
     `picture_tokens` has no cost for a picture, so the figure names the pictures there too.
     `source` adds a sized source on a model that sets `source_edge`, and nothing on another.
+    `source_frames` is the source's own length when it differs from the clip's, as an extend's
+    does; 0 takes the clip's.
     """
     guided = adapter is None and (audio or (references > 0 and model is not None and model.guided_with_references))
     fast = model is not None and fast_mode and model.fast_forwards > 0
@@ -100,7 +101,7 @@ def estimate_clip(
     if adapter is None:
         setup = model.fixed_seconds - (0.0 if enhance else model.enhance_seconds)
         extra = 0.0 if audio else pictures * model.picture_tokens
-        sourced = source_tokens(model, width, height, num_frames) if source else 0.0
+        sourced = source_tokens(model, width, height, source_frames or num_frames) if source else 0.0
         if sourced:
             latent_frames = (num_frames - 1) // FRAMES_PER_LATENT + 1
             extra += model.source_rows[0] * latent_frames + model.source_rows[1] * sourced
@@ -160,6 +161,8 @@ def run_seconds(model: VideoEstimate, width: int, height: int, num_frames: int, 
     step_1 = model.stage_1[0] * quarter + model.stage_1[1] * quarter**2
     rows = count + extra
     step_2 = model.stage_2[0] * rows + model.stage_2[1] * rows**2
+    pixels, factor = model.large_canvas
+    step_2 *= factor if pixels and width * height > pixels else 1.0
     decode = max(0.0, model.decode[0] + model.decode[1] * num_frames * width * height / 1e6)
     mux = model.mux_seconds * num_frames / FRAMES_PER_SECOND
     if model.forwards:
@@ -174,11 +177,14 @@ def source_tokens(model: VideoEstimate, width: int, height: int, num_frames: int
     both from the clip: the run cuts the source to the clip's length, and a source of another
     shape keeps the same short edge. diffusers' canvas rule caps the area at 768 x 1344 for a 768
     edge, the same shape of cap at any edge, so a 16:9 source keeps its short edge and loses a
-    little of its long side."""
+    little of its long side. A model whose engine reads the source on its own canvas sets
+    `source_area` to 0, and the source keeps the clip's shape."""
     if not model.source_edge:
         return 0.0
+    num_frames = min(num_frames, model.source_frames) if model.source_frames else num_frames
     edge = min(model.source_edge, width, height)
-    long_side = min(edge * max(width, height) / min(width, height), edge * SOURCE_AREA)
+    long_side = edge * max(width, height) / min(width, height)
+    long_side = min(long_side, edge * model.source_area) if model.source_area else long_side
     return tokens(int(long_side), edge, num_frames)
 
 

@@ -686,6 +686,7 @@
       const textKey = mode.id + (mode.sized_source ? '.sized' : '');
       if (typeof mode.placeholder === 'string') mode.placeholder = label('mode', textKey + '.placeholder', mode.placeholder);
       if (typeof mode.run_label === 'string') mode.run_label = label('mode', mode.id + '.run', mode.run_label);
+      if (typeof mode.no_fast === 'string' && mode.no_fast) mode.no_fast = label('mode', mode.id + '.noFast', mode.no_fast);
       // A hint belongs to the mode and the model that wrote it: two backends can offer
       // the same mode with different words, so the backend id joins the key.
       if (typeof mode.prompt_hint === 'string' && backend) {
@@ -929,7 +930,7 @@
       document.getElementById('workspace-menu').hidden = true;
       document.getElementById('workspace-toggle').setAttribute('aria-expanded', 'false');
     }
-    document.getElementById('video-fast-mode').disabled = disabled;
+    document.getElementById('video-fast-mode').disabled = disabled || Boolean(videoModeInForce().no_fast);
   }
 
   // Why the button is off, in the second line of it, the way the image form says it. Empty
@@ -963,13 +964,18 @@
   // the gateway's own, with no margin: a clip the page lets through must not fail after upload.
   function sourceTooLong(mode) {
     if (!mode.source || !mode.source.max_seconds) return '';
-    const clip = (videoStudio.clips || []).find(function (one) { return one.id === videoClip.id; });
+    const clip = videoSourceClip();
     if (!clip || !clip.duration) return '';
     // The run counts the clip's frames at the model's rate, so the page does too: a clip of
     // exactly the limit's frames passes, though its container may read a hair longer.
     const rate = videoCapabilities()?.frame_rate || 24;
     if (!(Math.round(clip.duration * rate) / rate > mode.source.max_seconds)) return '';
     return t('page.video.reason.sourceLong', {seconds: secondsText(clip.duration), limit: secondsText(mode.source.max_seconds)});
+  }
+
+  // The clip in the source slot, or undefined. Its size and length are the ones the slot shows.
+  function videoSourceClip() {
+    return (videoStudio.clips || []).find(function (one) { return one.id === videoClip.id; });
   }
 
   // Seconds as the studio writes them: at most two decimals, and no trailing zero.
@@ -1542,6 +1548,7 @@
       .forEach(element => element.requestUpdate?.());
     capVideoFrames();
     syncVideoAudioTrack();
+    syncVideoFastReason();
     syncVideoGenerateButton();
   }
 
@@ -1874,11 +1881,20 @@
       fastModeBackend = backend;
     }
     // A backend whose Fast mode is not the LTX-2.5 float16 path says what it does instead.
+    if (!supported) document.getElementById('video-fast-mode').setAttribute('aria-pressed', 'false');
+    syncVideoFastReason();
+    syncVideoLoras();
+  }
+
+  // A mode without Fast mode, such as a source mode on H3, keeps the switch in view and
+  // disabled, and its note says why in the words the run's refusal uses. The switch keeps the
+  // person's choice for the next mode that takes it; this mode's plan and run leave it out.
+  function syncVideoFastReason() {
+    const reason = videoModeInForce().no_fast || '';
+    setWorkspaceControlsDisabled();
     const note = videoCapabilities()?.fast_mode_note;
     document.getElementById('video-fast-note').textContent =
-      typeof note === 'string' && note ? note : window.studioI18n.t('page.video.fastModeNote');
-    if (!supported) document.getElementById('video-fast-mode').setAttribute('aria-pressed', 'false');
-    syncVideoLoras();
+      reason || (typeof note === 'string' && note ? note : window.studioI18n.t('page.video.fastModeNote'));
   }
 
   // The audio the model generates with the video. The mode's record says whether a run can
@@ -2321,10 +2337,19 @@
 
   // A source run takes its size and rate from the clip, and Video to audio its length too, so
   // the plan is asked with what the run sends: the controller refuses the rest. A sized source
-  // mode names its size, length and rate, as a generate run does.
+  // mode names its size, length and rate, as a generate run does. A mode that keeps the source's
+  // size names the clip's pixels and frames, read off the slot, so the plan can price it; before
+  // the clip's metadata loads, the plan names the source unpriced.
   function sourcePlanBody(settings, mode) {
     const sized = Boolean(mode.sized_source);
+    const clip = sized ? null : videoSourceClip();
+    const known = Boolean(clip && clip.width && clip.height && clip.duration);
+    const rate = videoCapabilities()?.frame_rate || 24;
     return {
+      source_width: known ? clip.width : undefined,
+      source_height: known ? clip.height : undefined,
+      source_frames: known ? Math.max(1, Math.round(clip.duration * rate)) : undefined,
+      fast_mode: mode.no_fast ? undefined : settings.fastMode,
       backend: settings.backend,
       mode: mode.id,
       width: sized ? settings.width : undefined,
@@ -2343,7 +2368,7 @@
   // its bytes need not go twice.
   function sourceRunBody(payload, mode, clipPayload) {
     // A LoRA or a picture goes only where the mode takes it; the offer and the tray follow the record.
-    const body = {...payload, source: clipPayload, include_audio: true, fast_mode: false};
+    const body = {...payload, source: clipPayload, include_audio: true, fast_mode: Boolean(payload.fast_mode) && !mode.no_fast};
     if (!mode.max_pictures) body.pictures = [];
     const fromClip = mode.sized_source ? [] : ['width', 'height', 'frame_rate'];
     ['clip', 'audio', 'adapter', 'adapter_strength', ...fromClip].forEach(function (name) { delete body[name]; });

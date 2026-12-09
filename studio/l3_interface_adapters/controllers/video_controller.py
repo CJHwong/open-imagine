@@ -164,7 +164,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         enhance=_enhance(payload.get("enhance", True), mode),
         edit=_edit(payload, adapter, capabilities) if adapter else None,
         audio=audio,
-        fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
+        fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities, mode),
         include_audio=_include_audio(
             payload.get("include_audio", True), mode, capabilities, audio is not None or bool(listed.sounds)
         ),
@@ -247,6 +247,11 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     mode = capabilities.with_loras(mode, loras)
     adapter = _adapter(payload, mode, capabilities) if mode.needs_clip else None
     width, height, num_frames, frame_rate = _geometry(payload, mode, capabilities, adapter)
+    source_size = _source_size(payload, mode, capabilities)
+    source_frames = 0
+    if source_size:
+        width, height, source_frames = source_size
+        num_frames = num_frames if mode.adds_frames else source_frames
     source = payload.get("source")
     if mode.kind(SOURCE) is None or (source is not None and not _names_result(source)):
         source_clip(source, mode, capabilities)
@@ -275,15 +280,16 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         pictures=pictures,
         audio=audio,
         enhance=_enhance(payload.get("enhance", True), mode),
-        fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities),
+        fast_mode=_fast_mode(payload.get("fast_mode", False), capabilities, mode),
         include_audio=_include_audio(
             payload.get("include_audio", True), mode, capabilities, audio or bool(counts.sounds)
         ),
         loras=loras,
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
-        unpriced=_unpriced(mode, counts),
-        source=mode.sized_source and mode.kind(SOURCE) is not None,
+        unpriced=_unpriced(mode, counts, bool(source_size)),
+        source=mode.kind(SOURCE) is not None and (mode.sized_source or bool(source_size)),
+        source_frames=source_frames if mode.adds_frames else 0,
         audio_role=role if audio else "",
         reference_labels=_labels(payload, mode, counts),
     )
@@ -336,17 +342,40 @@ def _plan_role(payload: Mapping, mode: VideoMode) -> str:
     return role
 
 
-def _unpriced(mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
-    """The media of the run that no time figure holds. The plan prices the track's role and a
-    sized source where the model measured one, so neither is named here."""
+def _unpriced(mode: VideoMode, counts: MediaCounts, source_sized: bool = False) -> tuple[str, ...]:
+    """The media of the run that no time figure holds. The plan prices the track's role, and a
+    source whose size it knows where the model measured one, so neither is named here."""
     unpriced = []
     if counts.clips:
         unpriced.append(REFERENCE_CLIPS)
     if counts.sounds:
         unpriced.append(AUDIO_REFERENCES)
-    if mode.kind(SOURCE) is not None and not mode.sized_source:
+    if mode.kind(SOURCE) is not None and not mode.sized_source and not source_sized:
         unpriced.append(SOURCE_CLIP)
     return tuple(unpriced)
+
+
+SOURCE_SIZE = ("source_width", "source_height", "source_frames")
+
+
+def _source_size(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> tuple[int, int, int] | None:
+    """The canvas and the frames of the source a plan names for a mode that keeps the source's size,
+    checked as the run checks the clip. A plan holds no clip, so the client reads these off it; a
+    plan without them prices no source. Only a plan reads them."""
+    sent = [name for name in SOURCE_SIZE if payload.get(name) is not None]
+    if not sent:
+        return None
+    kind = mode.kind(SOURCE)
+    if kind is None or mode.sized_source:
+        raise InvalidJob(f"This mode takes no {', '.join(sent)}. Leave them out.")
+    if len(sent) < len(SOURCE_SIZE):
+        raise InvalidJob("A plan names the source's size with source_width, source_height and source_frames together.")
+    for name in SOURCE_SIZE:
+        if type(payload[name]) is not int or payload[name] < 1:
+            raise InvalidJob(f"{name} must be a whole number above 0")
+    kind.check_length(payload["source_frames"], capabilities.frame_rate)
+    width, height = capabilities.source_canvas(payload["source_width"], payload["source_height"])
+    return width, height, payload["source_frames"]
 
 
 def _reference_count(
@@ -465,11 +494,13 @@ def _enhance(value, mode: VideoMode) -> bool:
     return value and not mode.needs_clip
 
 
-def _fast_mode(value, capabilities: VideoCapabilities) -> bool:
+def _fast_mode(value, capabilities: VideoCapabilities, mode: VideoMode) -> bool:
     if type(value) is not bool:
         raise InvalidJob("fast_mode must be a boolean")
     if value and not capabilities.fast_mode:
         raise InvalidJob("This video model does not support Fast mode.")
+    if value and mode.no_fast:
+        raise InvalidJob(mode.no_fast)
     return value
 
 
@@ -491,9 +522,13 @@ def _include_audio(value, mode: VideoMode, capabilities: VideoCapabilities, has_
 
 def run_video_mode(payload: Mapping) -> str:
     """The mode of a run body. `has_audio` stands in for a track only in a plan: a run that sent
-    it would be charged for a track and then render without one."""
+    it would be charged for a track and then render without one. The source's size stands in for
+    the clip only in a plan too: a run reads the clip itself."""
     if "has_audio" in payload:
         raise InvalidJob("has_audio only plans a run; send audio")
+    sent = next((name for name in SOURCE_SIZE if name in payload), None)
+    if sent:
+        raise InvalidJob(f"{sent} only plans a run; send the source")
     return video_mode(payload)
 
 

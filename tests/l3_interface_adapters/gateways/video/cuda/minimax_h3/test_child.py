@@ -2851,3 +2851,13 @@ def test_an_extend_without_an_ending_frame_has_no_last_keyframe(world, monkeypat
     child.run(pipe, job)
 
     assert "last_image" not in pipe.calls[-1] and "last_frame" not in pipe.calls[-1]
+
+
+@pytest.mark.parametrize("size", [(512, 288), (1920, 1080), (1080, 1920), (1600, 1600), (3840, 2160), (1300, 300)])
+def test_a_plan_never_reads_a_source_smaller_than_the_child_does(size):
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+
+    plan = CAPABILITIES.source_canvas(*size)
+    run = child.source_canvas(size[0], size[1], CUDA_CANVAS)
+
+    assert min(plan) == min(run) and max(run) <= max(plan) <= max(run) + 32

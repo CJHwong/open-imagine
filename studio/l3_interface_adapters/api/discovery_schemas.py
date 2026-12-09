@@ -206,6 +206,19 @@ def discovery_schemas() -> dict[str, Any]:
                     "items": number,
                     "description": "A source's cost paid once per clip: a constant and a slope over its thousands of tokens.",
                 },
+                "source_area": {
+                    "type": "number",
+                    "description": "The longest side a source keeps per pixel of its short side. 0 keeps the clip's own shape.",
+                },
+                "source_frames": {
+                    "type": "integer",
+                    "description": "The most frames of the source a step reads, such as an extend's history. 0 reads every frame.",
+                },
+                "large_canvas": {
+                    "type": "array",
+                    "items": number,
+                    "description": "A pixel count and a factor: a canvas of more pixels multiplies each forward by the factor. 0 pixels means no step.",
+                },
                 "fixed_parts": {
                     **stages,
                     "description": "The named pieces of fixed_seconds less enhance_seconds, in seconds that add up to it.",
@@ -394,6 +407,18 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": ["integer", "null"],
                     "description": "The most `num_frames` a run in this mode takes, below the model's own `max_frames`. Null keeps the model's limit.",
                 },
+                "estimate": {
+                    "$ref": "#/components/schemas/VideoEstimate",
+                    "description": "This mode's own time constants, on the same formula as the model's. Null takes the model's.",
+                },
+                "lora_estimate": {
+                    "$ref": "#/components/schemas/VideoEstimate",
+                    "description": "The time constants of a run in this mode whose picked LoRA carries its own `forwards`, such as Remake. Null leaves that run without a figure.",
+                },
+                "no_fast": {
+                    "type": "string",
+                    "description": "Why a run in this mode has no Fast mode, in the words its refusal uses. Empty when the mode takes Fast mode wherever the model does.",
+                },
             },
         },
         "VideoAdapter": {
@@ -466,6 +491,10 @@ def discovery_schemas() -> dict[str, Any]:
                 "min_dimension": integer,
                 "max_dimension": integer,
                 "dimension_step": integer,
+                "most_pixels": {
+                    "type": "integer",
+                    "description": "The most pixels of the canvas a source clip is read on. 0 takes the largest size the model makes.",
+                },
                 "templates": {"type": "array", "items": {"$ref": "#/components/schemas/Template"}},
                 "modes": {"type": "array", "items": {"$ref": "#/components/schemas/VideoMode"}},
                 "adapters": {"type": "array", "items": {"$ref": "#/components/schemas/VideoAdapter"}},

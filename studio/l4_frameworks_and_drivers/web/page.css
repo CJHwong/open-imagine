@@ -1218,8 +1218,6 @@
   #video-controls.video-mode-source .video-output-options .generate-only { display: none; }
   #video-controls.video-mode-adds-frames .video-output-options .generate-only:first-child { display: block; }
   #video-controls.video-mode-sized-source .video-output-options .generate-only { display: block; }
-  /* A source run takes no Fast mode. Its LoRAs are the ones its mode offers, often none. */
-  #video-controls.video-mode-source #video-fast-field { display: none; }
   .video-keyframe-labels, .video-source-labels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .video-audio-start { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); font-size: 12px; }
   .video-audio-start input { width: 72px; }

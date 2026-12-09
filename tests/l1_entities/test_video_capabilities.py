@@ -322,3 +322,23 @@ def test_a_mode_leaves_its_sound_out_only_where_it_draws_a_new_clip():
 def test_a_mode_cannot_leave_its_sound_out_on_a_model_that_cannot():
     with pytest.raises(ValueError, match="model declares can_skip_audio"):
         replace(fake_video_capabilities(), modes=(VideoMode("generate", "Generate", can_skip_audio=True),))
+
+
+@pytest.mark.parametrize(
+    ("source", "canvas"),
+    [
+        ((960, 540), (960, 544)),  # on the grid, inside every limit
+        ((1920, 1080), (1024, 576)),  # past 1280 a side and 768 x 768 pixels, scaled to fit both
+        ((2560, 400), (1280, 192)),  # scaled to 1280 a side, then refused below
+    ],
+)
+def test_a_source_is_read_on_its_own_canvas_within_the_models_limits(source, canvas):
+    from studio.l1_entities.errors import InvalidJob
+
+    capabilities = fake_video_capabilities()
+    if min(canvas) < capabilities.min_dimension:
+        with pytest.raises(InvalidJob, match="short side is at least 256 pixels"):
+            capabilities.source_canvas(*source)
+        return
+    assert capabilities.source_canvas(*source) == canvas
+    assert replace(capabilities, most_pixels=1920 * 1088).source_canvas(1920, 1080) == (1280, 704)
