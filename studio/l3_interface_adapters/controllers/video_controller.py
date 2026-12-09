@@ -283,6 +283,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         adapter=adapter.id if adapter else "",
         adapter_strength=_adapter_strength(payload.get("adapter_strength"), adapter) if adapter else None,
         unpriced=_unpriced(mode, counts),
+        source=mode.sized_source and mode.kind(SOURCE) is not None,
         audio_role=role if audio else "",
         reference_labels=_labels(payload, mode, counts),
     )
@@ -336,14 +337,14 @@ def _plan_role(payload: Mapping, mode: VideoMode) -> str:
 
 
 def _unpriced(mode: VideoMode, counts: MediaCounts) -> tuple[str, ...]:
-    """The media of the run that no time figure holds. The plan prices the track's role, so
-    the role is not named here."""
+    """The media of the run that no time figure holds. The plan prices the track's role and a
+    sized source where the model measured one, so neither is named here."""
     unpriced = []
     if counts.clips:
         unpriced.append(REFERENCE_CLIPS)
     if counts.sounds:
         unpriced.append(AUDIO_REFERENCES)
-    if mode.kind(SOURCE) is not None:
+    if mode.kind(SOURCE) is not None and not mode.sized_source:
         unpriced.append(SOURCE_CLIP)
     return tuple(unpriced)
 

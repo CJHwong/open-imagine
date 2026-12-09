@@ -195,3 +195,39 @@ def test_a_picked_lora_with_its_own_forwards_prices_the_clip_at_them():
 
     assert use_case.execute(request(loras=(LoraUse("remake", 1.0),))).estimate.steps == 6
     assert use_case.execute(request(loras=(LoraUse("motion", 1.0),))).estimate.steps != 6
+
+
+def source_catalog(**estimate):
+    from studio.l1_entities.reference import SOURCE, ReferenceKind
+
+    edit = VideoMode("edit", "Edit", references=(ReferenceKind(SOURCE, 1, 1),), sized_source=True, takes_loras=True)
+    model = replace(MODEL, **estimate)
+    loras = (Lora(id="style", label="Style"), Lora(id="remake", label="Remake", forwards=6))
+    capabilities = replace(fake_video_capabilities(), modes=(edit,), estimate=model, loras=loras, max_loras=1)
+    backends = {"video-fake": FakeVideoBackendGateway(capabilities=capabilities)}
+    return InMemoryVideoBackendCatalogGateway(backends, "video-fake", ("video-fake",))
+
+
+def test_a_sized_source_is_priced_on_a_model_that_declares_its_edge():
+    plans = PlanVideoUseCase(source_catalog(source_edge=288, source_seconds=(100.0, 0.0)))
+    bare = plans.execute(request(mode="edit")).estimate
+
+    sourced = plans.execute(request(mode="edit", source=True)).estimate
+
+    assert sourced.basis == "provisional" and "Source clip" not in sourced.excludes
+    assert bare.total_seconds is not None and sourced.total_seconds == bare.total_seconds + 100.0
+    # A LoRA without its own recipe runs the same edit, on the same edge.
+    styled = plans.execute(request(mode="edit", source=True, loras=(LoraUse("style", 1.0),))).estimate
+    assert styled.basis == "provisional" and "Source clip" not in styled.excludes
+
+
+def test_a_source_stays_unpriced_without_a_declared_edge_or_beside_a_lora_with_its_own_recipe():
+    unmeasured = PlanVideoUseCase(source_catalog()).execute(request(mode="edit", source=True)).estimate
+    remake = (
+        PlanVideoUseCase(source_catalog(source_edge=288))
+        .execute(request(mode="edit", source=True, loras=(LoraUse("remake", 1.0),)))
+        .estimate
+    )
+
+    for estimate in (unmeasured, remake):
+        assert estimate.basis == "unavailable" and estimate.excludes[-1] == "Source clip"

@@ -3,9 +3,11 @@ from dataclasses import replace
 import pytest
 
 from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, SOURCE, VIDEO
+from studio.l1_entities.video_estimate import estimate_clip
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
     CAPABILITIES,
     FLASH_CAPABILITIES,
+    FLASH_ESTIMATE,
     MAX_FRAMES,
     MAX_PICTURES,
     MIN_CLIP_FRAMES,
@@ -222,3 +224,10 @@ def test_both_cuda_backends_edit_a_source_with_pictures_and_no_keyframe(capabili
 def test_keyframes_beside_pictures_take_no_number_on_cuda(capabilities):
     generate = capabilities.mode("generate")
     assert generate.numbers_keyframes(0) and not generate.numbers_keyframes(1)
+
+
+@pytest.mark.parametrize(("edge", "measured"), [(576, 451.3), (288, 217.7)])
+def test_a_flash_edit_plan_reads_at_or_above_each_measured_warm_run_and_close_to_it(edge, measured):
+    planned = estimate_clip(replace(FLASH_ESTIMATE, source_edge=edge), 1024, 576, 124, source=True).total_seconds
+
+    assert planned is not None and measured <= planned <= measured * 1.06

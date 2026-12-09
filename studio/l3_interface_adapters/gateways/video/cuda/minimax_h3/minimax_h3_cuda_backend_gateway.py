@@ -94,16 +94,17 @@ def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
     return payload
 
 
-def edit_references(payload: dict, job: VideoJob) -> dict:
-    """An edit on `ref2va`: the source as <Video 1> with its own sound, then the pictures. The
-    source goes on the canvas of the clip being made, so it keeps the detail the output shows,
-    and the prompt names the edit once."""
+def edit_references(payload: dict, job: VideoJob, reference_edge: int) -> dict:
+    """An edit on `ref2va`: the source as <Video 1> with its own sound, then the pictures, and the
+    prompt names the edit once. The source goes on the reference edge, as a reference clip does,
+    and never above the short edge of the clip being made. Through the studio on Spark on
+    2026-12-09, a 1024 x 576 x 124 edit took 28.1 s a step with its source on 288 against 58.0 s
+    on 576, and followed the source's camera and motion as closely."""
     assert job.source is not None  # the controller refuses an edit without its source
     payload["prompt"] = edit_prompt(job.prompt)
     source = {"kind": "video", "data": _bytes(job.source.data), "sound": True}
     payload["references"] = [source, *(_medium(picture) for picture in job.pictures)]
-    payload["reference_edge"] = min(job.width, job.height)
-    payload["reference_pixels"] = job.width * job.height
+    payload["reference_edge"] = min(reference_edge, job.width, job.height)
     return payload
 
 
@@ -172,7 +173,7 @@ def clip_payload(
         payload["audio_drive_offset"] = job.audio_start_seconds
         track = None
     if job.mode == "edit":
-        return edit_references(payload, job)
+        return edit_references(payload, job, reference_edge)
     if job.clips or job.sounds:
         # Every listed reference in the model's order, with a reference track last. The clips
         # go on a canvas of `reference_edge` on its short side.
@@ -284,6 +285,10 @@ def remake_payload(job: VideoJob, name: str, schedule: Callable[[bool], tuple[in
     ]
     payload["reference_keyframes"] = [{"png": _png(still), "frame": still.frame_index} for still in painted]
     payload["picture_edge"] = min(job.width, job.height)
+    # Remake keeps its source on the canvas of the clip being made, where its runs were measured;
+    # no Remake run has measured the smaller edge a plain edit takes.
+    payload["reference_edge"] = min(job.width, job.height)
+    payload["reference_pixels"] = job.width * job.height
     payload["audio_drive"] = source["data"]
     payload["audio_drive_offset"] = 0.0
     return payload

@@ -136,6 +136,15 @@ def test_a_reference_clips_edge_comes_from_the_section_or_the_measured_default(m
 
 
 @pytest.mark.parametrize("factory", ["minimax_h3_cuda_backend", "minimax_h3_flash_cuda_backend"])
+def test_the_plan_prices_an_edit_source_on_the_edge_the_run_sends(monkeypatch, factory):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    for section, edge in (({}, 288), ({"reference_edge": 384}, 384)):
+        backend = getattr(construction, factory)(Config(section))
+        estimate = backend.capabilities().estimate
+        assert estimate is not None and estimate.source_edge == backend._reference_edge == edge
+
+
+@pytest.mark.parametrize("factory", ["minimax_h3_cuda_backend", "minimax_h3_flash_cuda_backend"])
 def test_base_and_flash_offer_the_lora_tables_of_the_h3_section(monkeypatch, tmp_path, factory):
     monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
     path = tmp_path / "old_film.safetensors"

@@ -258,6 +258,14 @@ class VideoEstimate:
     track_adds_no_time: bool = False
     """A track of either role costs what the clip without a track costs: the model runs no
     guidance. A plan with a track then reads the fit as if it had none, pictures included."""
+    source_edge: int = 0
+    """The short edge a sized source, such as the clip an edit remakes, goes on. A model that sets
+    it prices the source; 0 leaves the source out of the figure, and a plan names it."""
+    source_rows: tuple[float, float] = (0.0, 0.0)
+    """The thousands of rows a source adds to each step: per latent frame of the clip, and per
+    thousand tokens of the source on `source_edge`."""
+    source_seconds: tuple[float, float] = (0.0, 0.0)
+    """A source's cost paid once per clip: a constant and a slope over its thousands of tokens."""
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.fixed_seconds - self.enhance_seconds, "The fixed cost")

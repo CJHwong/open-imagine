@@ -22,6 +22,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     CAPABILITIES,
     FLASH_CAPABILITIES,
     MAX_EXTEND_FRAMES,
+    REFERENCE_EDGE,
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
@@ -623,16 +624,23 @@ def edit_job(**overrides):
     return job(**{**fields, **overrides})
 
 
-def test_an_edit_sends_its_source_with_its_sound_then_its_pictures_on_the_canvas_it_makes():
+def test_an_edit_sends_its_source_with_its_sound_then_its_pictures_with_the_source_on_the_reference_edge():
     payload = clip_payload(edit_job(pictures=(picture(b"cast"),)))
 
     assert payload["references"] == [
         {"kind": "video", "data": encoded(b"take"), "sound": True},
         {"kind": "picture", "png": encoded(b"cast")},
     ]
-    assert (payload["reference_edge"], payload["reference_pixels"]) == (576, 1024 * 576)
+    # The child caps the source's area by its own rule for that edge, as row 9 of S5 ran it.
+    assert payload["reference_edge"] == REFERENCE_EDGE == 288
+    assert "reference_pixels" not in payload
     assert (payload["width"], payload["height"], payload["frames"]) == (1024, 576, 124)
     assert "pictures" not in payload
+
+
+def test_an_edit_takes_the_configured_edge_and_never_puts_its_source_above_the_clip_it_makes():
+    assert clip_payload(edit_job(), reference_edge=448)["reference_edge"] == 448
+    assert clip_payload(edit_job(width=512, height=288), reference_edge=448)["reference_edge"] == 288
 
 
 def test_an_edit_prompt_names_the_edit_once_and_a_generate_prompt_never():

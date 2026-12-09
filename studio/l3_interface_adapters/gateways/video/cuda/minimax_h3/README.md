@@ -59,8 +59,12 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
 
 - Edit, on base and Flash: a source clip of 22 to 345 frames as `<Video 1>`, with its own sound,
   and up to 9 pictures after it, on `ref2va` with the released weights. The request names the
-  size and length of the clip it makes. The source goes on a canvas of that size: its short edge
-  is the output's, and its area the output's area. The prompt names the edit once: the gateway
+  size and length of the clip it makes. The source goes on `reference_edge` on its short side,
+  288 by default, and never above the output's short edge. On the Spark on 2026-12-09, a
+  1024 x 576 edit of 124 frames took 28.1 s a step with the source on 288 against 58.0 s on 576,
+  and followed the source's camera and motion as closely. A plan prices the source on that edge.
+  Remake keeps the source on the output's own canvas, where its runs were measured, and its plan
+  names the source clip as unpriced. The prompt names the edit once: the gateway
   adds "The target video is an edited version of <Video 1>." in front when the prompt does not
   hold it. No Fast mode. It takes a LoRA, such as Remake (see [LoRAs](#loras)). The model writes a new soundtrack from the source's.
   SGLang warns that `ref2va` treats the source as reference material, not a pixel-aligned edit

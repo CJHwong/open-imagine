@@ -31,6 +31,8 @@ AUDIO_REFERENCES = "Audio references"
 SOURCE_CLIP = "Source clip"
 TRACK_ROLE = "Track role"
 PROMPT_PASS = "prompt pass"
+# diffusers' canvas rule for a reference clip: a 768 short edge holds at most 768 x 1344.
+SOURCE_AREA = 1344 / 768
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ def estimate_clip(
     fast_mode: bool = False,
     adapter: VideoAdapter | None = None,
     forwards: int = 0,
+    source: bool = False,
 ) -> ClipEstimate:
     """The estimate of one clip. `adapter` is the effect of an Edit, and None for Generate.
 
@@ -82,6 +85,7 @@ def estimate_clip(
     the default speed, so the figure names the saving in its excludes. `forwards` is a picked
     LoRA's own count of transformer calls, which replaces the model's. A model without
     `picture_tokens` has no cost for a picture, so the figure names the pictures there too.
+    `source` adds a sized source on a model that sets `source_edge`, and nothing on another.
     """
     guided = adapter is None and (audio or (references > 0 and model is not None and model.guided_with_references))
     fast = model is not None and fast_mode and model.fast_forwards > 0
@@ -96,8 +100,13 @@ def estimate_clip(
     if adapter is None:
         setup = model.fixed_seconds - (0.0 if enhance else model.enhance_seconds)
         extra = 0.0 if audio else pictures * model.picture_tokens
+        sourced = source_tokens(model, width, height, num_frames) if source else 0.0
+        if sourced:
+            latent_frames = (num_frames - 1) // FRAMES_PER_LATENT + 1
+            extra += model.source_rows[0] * latent_frames + model.source_rows[1] * sourced
         clip = setup + model.scale * model.pack_factor * run_seconds(model, width, height, num_frames, extra)
         clip *= model.guided_factor if guided else 1.0
+        clip += model.source_seconds[0] + model.source_seconds[1] * sourced if sourced else 0.0
     else:
         # An edit is never enhanced, so its floor is the loads alone. The effect's factor scales
         # the fit only: an effect that samples faster still loads the same weights.
@@ -157,6 +166,20 @@ def run_seconds(model: VideoEstimate, width: int, height: int, num_frames: int, 
         return model.load[0] + model.load[1] * count + model.forwards * step_2 + decode + mux
     first, second = DISTILLED_STEPS
     return model.load[0] + model.load[1] * count + (first - 1) * step_1 + second * step_2 + decode + mux
+
+
+def source_tokens(model: VideoEstimate, width: int, height: int, num_frames: int) -> float:
+    """The thousands of tokens of a sized source on the model's `source_edge`, never above the
+    clip's own short edge. The plan sees neither the source's shape nor its length, so it takes
+    both from the clip: the run cuts the source to the clip's length, and a source of another
+    shape keeps the same short edge. diffusers' canvas rule caps the area at 768 x 1344 for a 768
+    edge, the same shape of cap at any edge, so a 16:9 source keeps its short edge and loses a
+    little of its long side."""
+    if not model.source_edge:
+        return 0.0
+    edge = min(model.source_edge, width, height)
+    long_side = min(edge * max(width, height) / min(width, height), edge * SOURCE_AREA)
+    return tokens(int(long_side), edge, num_frames)
 
 
 def tokens(width: int, height: int, num_frames: int) -> float:
