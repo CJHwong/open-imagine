@@ -74,3 +74,22 @@ def test_a_stub_edit_delivers_the_clip_it_was_asked_for_and_not_its_source():
 )
 def test_the_stub_reads_a_clip_size_and_length_from_its_header_only(data, facts):
     assert mp4_facts(data) == facts
+
+
+def test_the_stub_gives_a_model_that_reads_a_source_an_edit_that_takes_its_own_size():
+    extend = VideoMode("extend", "Extend", references=(ReferenceKind(SOURCE, 1, 1, max_seconds=6.0),), adds_frames=True)
+    capabilities = replace(fake_video_capabilities(), modes=(VideoMode("generate", "Generate"), extend))
+
+    edit = StubVideoBackendGateway(capabilities).capabilities().mode("edit")
+
+    assert edit.sized_source and edit.source_label
+    assert edit.kind(SOURCE) == ReferenceKind(SOURCE, 1, 1, max_seconds=6.0)
+
+
+def test_the_stub_keeps_a_record_with_no_source_mode_or_with_a_sized_one():
+    plain = replace(fake_video_capabilities(), modes=(VideoMode("generate", "Generate"),))
+    sized = VideoMode("remake", "Remake", references=(ReferenceKind(SOURCE, 1, 1),), sized_source=True)
+    declared = replace(fake_video_capabilities(), modes=(sized,))
+
+    assert StubVideoBackendGateway(plain).capabilities() == plain
+    assert StubVideoBackendGateway(declared).capabilities() == declared

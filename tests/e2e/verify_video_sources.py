@@ -476,7 +476,10 @@ def check_mac(browser, base, fixtures, failures):
     clip, long_clip, _track, stills = fixtures
     page, sent = open_form(browser, base)
     modes = page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
-    record(failures, modes == ["generate", "extend", "video_to_audio"], "mac-modes", modes)
+    # The record decides the list: the stub adds an edit that takes its own size, which a
+    # real record offers only once its gateway runs one.
+    on_form = [mode["id"] for mode in h3_generate(base)["modes"] if mode.get("page_form", True)]
+    record(failures, modes == on_form and modes[:3] == ["generate", "extend", "video_to_audio"], "mac-modes", modes)
     boxes = page.locator("#video-modes label").evaluate_all(
         "labels => labels.map(label => label.getBoundingClientRect().top)"
     )

@@ -1412,9 +1412,11 @@
     // video's mode there rewrote the image form's words while its own switch said Generate.
     const videoControls = document.getElementById('video-controls');
     videoControls.classList.toggle('video-mode-generate', mode.id === 'generate' || Boolean(source));
-    videoControls.classList.toggle('video-mode-edit', mode.id === 'edit');
+    videoControls.classList.toggle('video-mode-edit', mode.id === 'edit' && !source);
     videoControls.classList.toggle('video-mode-source', Boolean(source));
     videoControls.classList.toggle('video-mode-adds-frames', Boolean(source && mode.adds_frames));
+    // A sized source mode, such as an edit that remakes its clip, takes a size and a length.
+    videoControls.classList.toggle('video-mode-sized-source', Boolean(source && mode.sized_source));
     // The run button's verb comes from the same mode, and it is the image form's own
     // `run-button`, so its Generate and Edit are drawn once for both workspaces.
     document.getElementById('video-run-labels').dataset.mode = mode.id;
@@ -2210,7 +2212,7 @@
     const prompt = lookText ? typedPrompt.replace(/\s+$/, '') + ' ' + lookText : typedPrompt;
     const source = videoModeInForce().source;
     const clipGeometry = editing && !source ? editGeometry() : null;
-    const numFrames = clipGeometry ? clipGeometry.numFrames : source && !videoModeInForce().adds_frames ? 0
+    const numFrames = clipGeometry ? clipGeometry.numFrames : source && !videoModeInForce().adds_frames && !videoModeInForce().sized_source ? 0
       : Number(document.getElementById('video-duration').value);
     const duration = numFrames / capabilities.frame_rate;
     const [width, height] = clipGeometry ? [clipGeometry.width, clipGeometry.height] : selectedVideoShape();
@@ -2295,12 +2297,17 @@
   }
 
   // A source run takes its size and rate from the clip, and Video to audio its length too, so
-  // the plan is asked with what the run sends: the controller refuses the rest.
+  // the plan is asked with what the run sends: the controller refuses the rest. A sized source
+  // mode names its size, length and rate, as a generate run does.
   function sourcePlanBody(settings, mode) {
+    const sized = Boolean(mode.sized_source);
     return {
       backend: settings.backend,
       mode: mode.id,
-      num_frames: mode.adds_frames ? settings.numFrames : undefined,
+      width: sized ? settings.width : undefined,
+      height: sized ? settings.height : undefined,
+      frame_rate: sized ? settings.frameRate : undefined,
+      num_frames: mode.adds_frames || sized ? settings.numFrames : undefined,
       seed: settings.seed,
       reference_count: settings.references.length,
       picture_count: mode.max_pictures ? (videoStudio.pictures || []).length : 0,
@@ -2315,8 +2322,9 @@
     // A LoRA or a picture goes only where the mode takes it; the offer and the tray follow the record.
     const body = {...payload, source: clipPayload, include_audio: true, fast_mode: false};
     if (!mode.max_pictures) body.pictures = [];
-    ['clip', 'audio', 'adapter', 'adapter_strength', 'width', 'height', 'frame_rate'].forEach(function (name) { delete body[name]; });
-    if (!mode.adds_frames) delete body.num_frames;
+    const fromClip = mode.sized_source ? [] : ['width', 'height', 'frame_rate'];
+    ['clip', 'audio', 'adapter', 'adapter_strength', ...fromClip].forEach(function (name) { delete body[name]; });
+    if (!mode.adds_frames && !mode.sized_source) delete body.num_frames;
     return body;
   }
 

@@ -1,7 +1,9 @@
 import struct
 from collections.abc import Callable
+from dataclasses import replace
 
-from studio.l1_entities.video_capabilities import VideoCapabilities
+from studio.l1_entities.reference import PICTURE, SOURCE, ReferenceKind
+from studio.l1_entities.video_capabilities import VideoCapabilities, VideoMode
 from studio.l1_entities.video_job import VideoJob, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 
@@ -10,7 +12,7 @@ class StubVideoBackendGateway(VideoBackendGateway):
     """Return output metadata without an encoded file or a model call."""
 
     def __init__(self, capabilities: VideoCapabilities):
-        self._capabilities = capabilities
+        self._capabilities = with_sized_edit(capabilities)
 
     def capabilities(self) -> VideoCapabilities:
         return self._capabilities
@@ -44,6 +46,29 @@ class StubVideoBackendGateway(VideoBackendGateway):
 
     def release(self) -> None:
         pass
+
+
+def with_sized_edit(capabilities: VideoCapabilities) -> VideoCapabilities:
+    """The record with an edit that takes its own size, added where the model reads a source
+    clip and offers no such edit yet. No engine declares one before its gateway can run it, so
+    the stub adds it to let the page's sized source form be pressed with no model loaded.
+    It reads only the record: a model with no source mode, or with a sized one, is unchanged."""
+    sources = [kind for mode in capabilities.modes for kind in mode.references if kind.kind == SOURCE]
+    if not sources or any(mode.sized_source for mode in capabilities.modes):
+        return capabilities
+    edit = VideoMode(
+        "edit",
+        "Edit",
+        references=(ReferenceKind(SOURCE, 1, 1, max_seconds=sources[0].max_seconds), ReferenceKind(PICTURE, 0, 2)),
+        max_pictures=2,
+        prompt_label="What to change",
+        placeholder="Describe what changes in the clip, and what stays.",
+        run_label="Edit video",
+        takes_loras=False,
+        source_label=True,
+        sized_source=True,
+    )
+    return replace(capabilities, modes=(*capabilities.modes, edit))
 
 
 def mp4_facts(data: bytes) -> tuple[int, int, float] | None:

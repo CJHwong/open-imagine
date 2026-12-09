@@ -30,6 +30,7 @@ import contextlib
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -3272,6 +3273,75 @@ with sync_playwright() as playwright:
         f"offered {offered}, on the form {on_form}, drawn {drawn}",
     )
     source_page.close()
+
+    # A source mode with `sized_source` remakes its clip on a canvas the person picks: the form
+    # shows the size and the length for it and sends them, and the run still names its source.
+    # The stub gives a model that reads a source clip such an edit, so this runs with no model.
+    sized = [mode for mode in modes if mode.get("sized_source") and mode.get("page_form", True)]
+    check("a model that reads a source clip offers a sized source mode on the stub", bool(sized), str(offered))
+    if sized:
+        clip = SCRATCH / "sized-source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=512x288:rate=24:duration=3",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(clip),
+                "-y",
+            ],
+            check=True,
+        )
+        sized_page = browser.new_page()
+        bodies = []
+        sized_page.on(
+            "request",
+            lambda request: (
+                bodies.append((request.url, json.loads(request.post_data or "{}")))
+                if request.method == "POST" and request.url.endswith(("/video/operations", "/videos/plan"))
+                else None
+            ),
+        )
+        sized_page.goto(URL + "?workspace=video")
+        sized_page.wait_for_timeout(1500)
+        sized_page.locator(f'label[for="video-mode-{sized[0]["id"]}"]').click()
+        sized_page.wait_for_timeout(500)
+        shown = sized_page.evaluate(
+            """() => ['#video-duration', '.video-ratios', '#video-resolutions'].map((selector) => {
+                 const field = document.querySelector('#video-controls ' + selector).closest('.field');
+                 return Boolean(field && field.offsetParent);
+               })"""
+        )
+        check("a sized source mode shows the length, the shape and the resolution", all(shown), str(shown))
+        sized_page.set_input_files("#video-media-upload", [str(clip)])
+        sized_page.wait_for_timeout(1500)
+        sized_page.fill("#video-prompt", "The ball turns blue, and nothing else changes.")
+        sized_page.wait_for_timeout(1200)
+        plan = next((body for url, body in reversed(bodies) if url.endswith("/videos/plan")), {})
+        check(
+            "the plan of a sized source run names its size and length",
+            all(plan.get(name) for name in ("width", "height", "num_frames", "frame_rate")),
+            str({name: plan.get(name) for name in ("mode", "width", "height", "num_frames", "frame_rate")}),
+        )
+        sized_page.click("#video-generate")
+        sized_page.wait_for_timeout(2500)
+        run = next((body for url, body in reversed(bodies) if url.endswith("/video/operations")), {})
+        check(
+            "a sized source run sends its source with the size and length the form shows",
+            run.get("mode") == sized[0]["id"]
+            and bool((run.get("source") or {}).get("data") or (run.get("source") or {}).get("result_id"))
+            and all(run.get(name) for name in ("width", "height", "num_frames", "frame_rate")),
+            str({name: run.get(name) for name in ("mode", "width", "height", "num_frames", "frame_rate")}),
+        )
+        sized_page.close()
 
     check("no page errors", not errors, str(errors)[:200])
     if session is not None:
