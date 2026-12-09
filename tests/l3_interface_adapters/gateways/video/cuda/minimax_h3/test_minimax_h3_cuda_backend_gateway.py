@@ -677,12 +677,14 @@ def test_a_lora_that_declares_the_fl2va_transformer_runs_on_it_with_viggles_grid
     remake_gateway(tmp_path, child).run(remake())
 
     payload = child.request.call_args_list[-1].args[0]
-    assert {key: payload[key] for key in ("ref_transformer", "sigmas", "pins_until", "steps", "forwards")} == {
+    keys = ("ref_transformer", "sigmas", "pins_until", "steps", "forwards", "presentation")
+    assert {key: payload[key] for key in keys} == {
         "ref_transformer": "fl2va",
         "sigmas": "swap",
         "pins_until": 0.9,
         "steps": 7,
         "forwards": 6,
+        "presentation": "text",
     }
 
 
@@ -695,7 +697,7 @@ def test_a_lora_without_a_declared_transformer_runs_the_released_schedule(tmp_pa
     gateway.run(job(loras=(LoraUse("old_film", 1.0),)))
 
     payload = child.request.call_args.args[0]
-    assert not {"ref_transformer", "sigmas", "pins_until"} & set(payload)
+    assert not {"ref_transformer", "sigmas", "pins_until", "presentation"} & set(payload)
     released = clip_payload(job())
     assert (payload["steps"], payload["forwards"]) == (released["steps"], released["forwards"])
 

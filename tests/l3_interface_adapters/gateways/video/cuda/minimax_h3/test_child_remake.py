@@ -1,6 +1,9 @@
 """The child's Remake pieces: the FL2VA transformer in the picture slot, Viggle's sigma grid,
 the keyframe release and the hook on full-precision layers."""
 
+import sys
+import types
+
 import pytest
 import torch
 from torch import nn
@@ -195,3 +198,96 @@ def test_the_release_goes_into_diffusers_ref2va_denoiser_once(monkeypatch):
     Denoiser()(None, State(), 0, torch.tensor(0.05))  # noise 0.95: held
     Denoiser()(None, State(), 0, torch.tensor(0.2))  # noise 0.8: released
     assert calls == [7, 5]
+
+
+class Tokenizer:
+    """One token per character, so a test reads the presentation back as text."""
+
+    def __call__(self, text, add_special_tokens):
+        assert add_special_tokens is False
+        return {"input_ids": [ord(letter) for letter in text]}
+
+
+class TextEncoderStep:
+    """diffusers' `ref2va` text encoder step: its stock call reads pixels."""
+
+    video_sample_fps = 2.0
+
+    def __init__(self, references):
+        self.block = types.SimpleNamespace(prompt="Swap him.", normalized_references=references)
+
+    def __call__(self, components, state):
+        raise AssertionError("the stock presentation reads pixels")
+
+    def get_block_state(self, state):
+        return self.block
+
+    def set_block_state(self, state, block):
+        self.stored = block
+
+    @staticmethod
+    def _sample_video_condition_frames(frames, fps, sample_fps, patch):
+        return [], [0.25, 1.25] if len(frames) == 4 else [0.25]
+
+
+def fake_encoders(monkeypatch, step):
+    embedded = {}
+
+    def embeds(text_encoder, processor, token_ids, vision_inputs=None, **keywords):
+        embedded.update(text="".join(chr(token) for token in token_ids), vision=vision_inputs, **keywords)
+        return torch.zeros(1, len(token_ids), 2)
+
+    module = types.ModuleType("diffusers.modular_pipelines.minimax_h3.encoders")
+    monkeypatch.setattr(module, "MiniMaxH3Ref2VATextEncoderStep", step, raising=False)
+    monkeypatch.setattr(module, "get_qwen3vl_prompt_embeds", embeds, raising=False)
+    monkeypatch.setitem(sys.modules, "diffusers.modular_pipelines.minimax_h3.encoders", module)
+    return embedded
+
+
+def reference(kind, frames=0, sound=False):
+    return types.SimpleNamespace(kind=kind, has_audio=sound, frames=[None] * frames)
+
+
+def components():
+    processor = types.SimpleNamespace(video_processor=types.SimpleNamespace(temporal_patch_size=2))
+    return types.SimpleNamespace(
+        tokenizer=Tokenizer(),
+        processor=processor,
+        fps=24.0,
+        text_tag=1,
+        text_encoder_layer=50,
+        _execution_device="cpu",
+        text_encoder=types.SimpleNamespace(dtype=torch.bfloat16),
+    )
+
+
+def test_the_text_presentation_labels_each_reference_and_reads_no_pixels(monkeypatch):
+    step = TextEncoderStep([reference("video", 4), reference("image"), reference("image")])
+    embedded = fake_encoders(monkeypatch, TextEncoderStep)
+
+    child.present_text(step, components(), None)
+
+    assert embedded["text"] == ("<Video 1>: <0.2 seconds><1.2 seconds><Picture 1>: <Picture 2>: Swap him.")
+    assert embedded["vision"] is None
+    assert embedded["text_encoder_layer"] == 50
+    assert step.stored.text_token_tags.tolist() == [1] * len(embedded["text"])
+
+
+def test_the_text_presentation_names_a_sound_before_its_clip_and_a_track_alone(monkeypatch):
+    step = TextEncoderStep([reference("video", 2, sound=True), reference("audio", sound=True)])
+    embedded = fake_encoders(monkeypatch, TextEncoderStep)
+
+    child.present_text(step, components(), None)
+
+    assert embedded["text"] == "<Audio 1>: <Video 1>: <0.2 seconds><Audio 2>: Swap him."
+
+
+def test_a_text_presentation_job_replaces_the_stock_step_for_the_job_only(monkeypatch):
+    stock = TextEncoderStep.__call__
+    fake_encoders(monkeypatch, TextEncoderStep)
+    with pytest.raises(RuntimeError), child.remade(Pipe(), {"presentation": "text"}):
+        assert TextEncoderStep.__call__ is child.present_text
+        raise RuntimeError("out of memory")
+    assert TextEncoderStep.__call__ is stock
+    with child.remade(Pipe(), {"pictures": ["png"]}):
+        assert TextEncoderStep.__call__ is stock

@@ -2123,9 +2123,15 @@ def remade(pipe, job: dict):
     stock = pipe.transformer_ref
     swapped = job.get("ref_transformer") == "fl2va"
     schedulers = ((pipe.scheduler, 12.0), (pipe.audio_scheduler, 3.0)) if job.get("sigmas") else ()
+    restore = None
     try:
         if swapped:
             pipe.transformer_ref = pipe.transformer
+        if job.get("presentation") == "text":
+            from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep
+
+            restore = MiniMaxH3Ref2VATextEncoderStep, MiniMaxH3Ref2VATextEncoderStep.__call__
+            MiniMaxH3Ref2VATextEncoderStep.__call__ = present_text
         for scheduler, shift in schedulers:
             grid = stream_sigmas(REMAKE_SIGMAS[job["sigmas"]], shift)
             stock_set = scheduler.set_timesteps
@@ -2136,6 +2142,48 @@ def remade(pipe, job: dict):
         pipe.transformer_ref = stock
         for scheduler, _ in schedulers:
             vars(scheduler).pop("set_timesteps", None)
+        if restore is not None:
+            step, present = restore
+            step.__call__ = present
+
+
+def present_text(self, components, state):
+    """Viggle's text-only presentation of a `ref2va` request (`inference/sample.py` at `7e5be143`):
+    each reference's label, a video's one "<s seconds>" per vision block, then the prompt, each
+    piece tokenized on its own. The conditioner reads no pixels; Remake was trained on this."""
+    import torch
+    from diffusers.modular_pipelines.minimax_h3.encoders import get_qwen3vl_prompt_embeds
+
+    block_state = self.get_block_state(state)
+    segments, counts = [], {"image": 0, "video": 0, "audio": 0}
+    patch = components.processor.video_processor.temporal_patch_size
+    for reference in block_state.normalized_references:
+        if reference.has_audio:
+            counts["audio"] += 1
+            segments.append(f"<Audio {counts['audio']}>: ")
+        if reference.kind == "image":
+            counts["image"] += 1
+            segments.append(f"<Picture {counts['image']}>: ")
+        elif reference.kind == "video":
+            counts["video"] += 1
+            _, stamps = self._sample_video_condition_frames(
+                reference.frames, components.fps, self.video_sample_fps, patch
+            )
+            segments += [f"<Video {counts['video']}>: ", *[f"<{stamp:.1f} seconds>" for stamp in stamps]]
+    segments.append(block_state.prompt)
+    tokenizer = components.tokenizer
+    token_ids = [token for segment in segments for token in tokenizer(segment, add_special_tokens=False)["input_ids"]]
+    block_state.prompt_embeds = get_qwen3vl_prompt_embeds(
+        components.text_encoder,
+        components.processor,
+        token_ids,
+        text_encoder_layer=components.text_encoder_layer,
+        device=components._execution_device,
+        dtype=components.text_encoder.dtype,
+    )
+    block_state.text_token_tags = torch.full((len(token_ids),), components.text_tag, dtype=torch.long)
+    self.set_block_state(state, block_state)
+    return components, state
 
 
 def _fixed_grid(set_timesteps, grid, *_args, **keywords):
