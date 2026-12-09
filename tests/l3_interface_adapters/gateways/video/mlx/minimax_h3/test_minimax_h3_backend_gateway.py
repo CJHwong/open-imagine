@@ -1409,6 +1409,38 @@ def test_the_host_passes_the_transformer_each_lora_table_declares(tmp_path):
         assert gateway._transformers == {"remake": "fl2va"}
 
 
+@pytest.mark.parametrize("factory", [minimax_h3_backend, minimax_h3_flash_backend])
+def test_the_plan_prices_a_remake_pick_at_the_forwards_its_run_takes(tmp_path, factory):
+    # The gateway sends REMAKE_FORWARDS for a Remake run, and the plan reads the offered record.
+    from studio.l1_entities.lora import LoraUse
+    from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoUseCase
+    from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gateway import (
+        InMemoryVideoBackendCatalogGateway,
+    )
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import REMAKE_FORWARDS
+
+    for name in ("remake", "old_film"):
+        (tmp_path / f"{name}.safetensors").write_bytes(b"fixture adapter")
+    remake = {
+        "id": "remake",
+        "label": "Remake",
+        "path": str(tmp_path / "remake.safetensors"),
+        "modes": ["edit"],
+        "keyframes": [1, 4],
+        "transformer": "fl2va",
+    }
+    old_film = {"id": "old_film", "label": "Old film", "path": str(tmp_path / "old_film.safetensors")}
+    config = Config("", (), "", (), {"minimax_h3": {"loras": [remake, old_film]}})
+    gateway = factory(config, execute_process=Mock())
+    backend = gateway.capabilities().backend_id
+    assert {lora.id: lora.forwards for lora in gateway.capabilities().loras} == {"remake": 6, "old_film": 0}
+    assert REMAKE_FORWARDS == 6
+
+    plans = PlanVideoUseCase(InMemoryVideoBackendCatalogGateway({backend: gateway}, backend, (backend,)))
+    clip = PlanVideoRequest(backend=backend, mode="edit", width=832, height=480, num_frames=226, frame_rate=24)
+    assert plans.execute(replace(clip, loras=(LoraUse("remake", 1.0),))).estimate.steps == 6
+
+
 @pytest.mark.parametrize(
     "scope",
     [

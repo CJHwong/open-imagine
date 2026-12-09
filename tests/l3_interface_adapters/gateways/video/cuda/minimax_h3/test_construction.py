@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
@@ -179,3 +181,37 @@ def test_the_gateway_gets_each_tables_declared_transformer(monkeypatch, tmp_path
     ]
     gateway = getattr(construction, factory)(Config({"loras": tables}))
     assert gateway._transformers == {"remake": "fl2va"}
+
+
+@pytest.mark.parametrize("factory", ["minimax_h3_cuda_backend", "minimax_h3_flash_cuda_backend"])
+def test_a_table_naming_a_transformer_h3_does_not_have_stops_the_studio_at_start(monkeypatch, tmp_path, factory):
+    # Base and Flash read one list, so both refuse it, and both start with a known one.
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    (tmp_path / "remake.safetensors").write_bytes(b"weights")
+    table = {"id": "remake", "label": "Remake", "path": str(tmp_path / "remake.safetensors")}
+    with pytest.raises(
+        ModelConfigurationError,
+        match=re.escape("[[minimax_h3.loras]] remake names transformer ref2va. H3 on CUDA knows fl2va."),
+    ):
+        getattr(construction, factory)(Config({"loras": [{**table, "transformer": "ref2va"}]}))
+    assert getattr(construction, factory)(Config({"loras": [{**table, "transformer": "fl2va"}]}))._transformers == {
+        "remake": "fl2va"
+    }
+
+
+def test_a_remake_table_is_offered_at_the_forwards_its_run_takes(monkeypatch, tmp_path):
+    # The plan prices a Remake pick from the offered record; the gateway sends the same count.
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import TRANSFORMER_RUNS
+
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    for name in ("remake", "old_film"):
+        (tmp_path / f"{name}.safetensors").write_bytes(b"weights")
+    tables = [
+        {"id": "remake", "label": "Remake", "path": str(tmp_path / "remake.safetensors"), "transformer": "fl2va"},
+        {"id": "old_film", "label": "Old film", "path": str(tmp_path / "old_film.safetensors")},
+    ]
+    offered = {
+        lora.id: lora.forwards for lora in minimax_h3_cuda_backend(Config({"loras": tables})).capabilities().loras
+    }
+    assert offered == {"remake": TRANSFORMER_RUNS["fl2va"]["forwards"], "old_film": 0}
+    assert TRANSFORMER_RUNS["fl2va"]["forwards"] == 6

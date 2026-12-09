@@ -34,6 +34,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     REFERENCE_EDGE,
     SCORE_SOURCE_SECONDS,
     STEPS,
+    TRANSFORMER_RUNS,
     VIDEO_TO_AUDIO,
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
@@ -250,14 +251,6 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
     return payload
 
 
-TRANSFORMER_RUNS = {
-    "fl2va": {"ref_transformer": "fl2va", "sigmas": "swap", "pins_until": 0.9, "steps": 7, "forwards": 6},
-}
-"""How a LoRA that declares a transformer runs, by Viggle Remake (Viggle/Viggle-Remake@7e5be143,
-inference/sample.py): the FL2VA transformer in the `ref2va` slot, the 6-step swap grid, and the
-keyframe pins let go once the noise falls below 0.9. Seven sigma points make six transformer calls."""
-
-
 def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -> dict:
     """The child fields for the transformer the job's LoRAs declare, or none."""
     declared = [(pick.id, transformers[pick.id]) for pick in job.loras if pick.id in transformers]
@@ -266,33 +259,33 @@ def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -
     lora_id, transformer = declared[0]
     if name != CAPABILITIES.name:
         raise InvalidJob(f"LoRA {lora_id} runs on H3 Base only. Switch the model to H3 Base or remove the LoRA.")
-    return TRANSFORMER_RUNS[transformer]
+    run = TRANSFORMER_RUNS[transformer]
+    # diffusers counts sigma points, one more than the transformer calls.
+    return {**run, "steps": run["forwards"] + 1}
 
 
 def remake_payload(job: VideoJob, name: str, schedule: Callable[[bool], tuple[int, int]]) -> dict:
-    """A Remake job as Viggle runs it: the source clip first, then each painted frame as a picture
-    in frame order, so the prompt's <Picture 1> is the first; each painted frame is also a pin on
-    its frame, and the source's own sound is held in the clip as its drive. The source and the
-    pictures sit on the output's short edge, as the Mac reads them."""
+    """A Remake job is an edit, laid out as Viggle runs it: the source first, with its own sound
+    held in the clip as its drive rather than shown as a reference, then each painted frame as a
+    picture in frame order, so the prompt's <Picture 1> is the first, and each painted frame also
+    pinned on its frame. The pictures sit on the output's short edge, as the Mac reads them."""
     lora_id = job.loras[0].id
-    if len(job.clips) != 1 or job.sounds or job.audio is not None:
-        raise InvalidJob(f"LoRA {lora_id} takes one source clip and its painted frames, and no other sound.")
+    if job.source is None or job.pictures or job.clips or job.sounds or job.audio is not None:
+        raise InvalidJob(f"LoRA {lora_id} edits one source clip with its painted frames, and takes nothing else.")
     by_frame = stills_by_frame(job, name)
     painted = [by_frame[frame] for frame in sorted(by_frame)]
-    # The rest of the job is a plain clip: the source and the painted frames are placed here.
-    payload = clip_payload(replace(job, clips=(), order=(), references=()), name, schedule)
-    source = job.clips[0]
-    edge = min(job.width, job.height)
+    # The edit places the source on the output's canvas and names the edit in the prompt; the
+    # painted frames are placed here.
+    payload = clip_payload(replace(job, references=()), name, schedule)
+    source = payload["references"][0]
     payload["references"] = [
-        {"kind": "video", "data": _bytes(source.data), "sound": False},
+        {**source, "sound": False},
         *({"kind": "picture", "png": _png(still)} for still in painted),
     ]
     payload["reference_keyframes"] = [{"png": _png(still), "frame": still.frame_index} for still in painted]
-    payload["reference_edge"] = edge
-    payload["picture_edge"] = edge
-    if source.with_sound:
-        payload["audio_drive"] = _bytes(source.data)
-        payload["audio_drive_offset"] = 0.0
+    payload["picture_edge"] = min(job.width, job.height)
+    payload["audio_drive"] = source["data"]
+    payload["audio_drive_offset"] = 0.0
     return payload
 
 

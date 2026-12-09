@@ -74,18 +74,22 @@ def estimate_clip(
     enhance: bool = True,
     fast_mode: bool = False,
     adapter: VideoAdapter | None = None,
+    forwards: int = 0,
 ) -> ClipEstimate:
     """The estimate of one clip. `adapter` is the effect of an Edit, and None for Generate.
 
     Fast mode uses `fast_forwards` when the model sets it. A model without that count keeps
-    the default speed, so the figure names the saving in its excludes. A model without
+    the default speed, so the figure names the saving in its excludes. `forwards` is a picked
+    LoRA's own count of transformer calls, which replaces the model's. A model without
     `picture_tokens` has no cost for a picture, so the figure names the pictures there too.
     """
     guided = adapter is None and (audio or (references > 0 and model is not None and model.guided_with_references))
     fast = model is not None and fast_mode and model.fast_forwards > 0
     if fast and model is not None:
         model = replace(model, forwards=model.fast_forwards)
-    steps = _steps(model, adapter, guided)
+    if forwards and model is not None:
+        model = replace(model, forwards=forwards)
+    steps = forwards or _steps(model, adapter, guided)
     if model is None:
         return ClipEstimate("unavailable", steps, width, height, references)
     count = tokens(width, height, num_frames)

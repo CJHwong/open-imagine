@@ -6,6 +6,7 @@ runtime checks file format, tensor names, shapes and compatibility before a run.
 """
 
 from collections.abc import Mapping
+from typing import Any
 
 from studio.l1_entities.lora import Lora
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
@@ -79,11 +80,13 @@ def _file(entry, backend_id: str, policy: LoraTablePolicy) -> LoraFile:
     for key in ("trigger", "hint", "credit", "transformer"):
         if not isinstance(entry.get(key, ""), str):
             raise ModelConfigurationError(f"{where} {entry['id']}: {key} must be text")
+    # The strength numbers only; typed loosely, as the record's int fields are not among them.
+    strengths: dict[str, Any] = {key: float(value) for key, value in numbers.items()}
     try:
         lora = Lora(
             id=entry["id"],
             label=entry["label"],
-            **{key: float(value) for key, value in numbers.items()},
+            **strengths,
             recommended=(float(recommended[0]), float(recommended[1])) if recommended else None,
             trigger=entry.get("trigger", ""),
             hint=entry.get("hint", ""),
