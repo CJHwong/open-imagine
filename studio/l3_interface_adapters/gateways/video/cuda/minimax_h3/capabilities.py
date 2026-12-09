@@ -62,17 +62,29 @@ PICTURE_EDGE = 512
 # tail is the time after the last forward, which is the decode and the mux.
 #
 #   size          frames  tokens  step    tail    total   this fit at 19 forwards
-#   512 x 288      124     2.30    3.30 s  16.3 s   79.5 s   80.6 s
-#   512 x 512      124     4.10    6.14 s  27.6 s  145.0 s  150.3 s
-#   1024 x 576     124     9.22   17.86 s  40.9 s  380.8 s  400.8 s
-#   1280 x 704     124    14.08   33.09 s  87.5 s  716.7 s  711.1 s
-#   512 x 288      345     6.34   11.52 s  51.8 s  271.3 s  250.8 s
+#   512 x 288      124     2.30    3.30 s  16.3 s   79.5 s   78.6 s
+#   512 x 512      124     4.10    6.14 s  27.6 s  145.0 s  147.7 s
+#   1024 x 576     124     9.22   17.86 s  40.9 s  380.8 s  404.4 s
+#   1280 x 704     124    14.08   33.09 s  87.5 s  716.7 s  729.5 s
+#   512 x 288      345     6.34   11.52 s  51.8 s  271.3 s  249.6 s
 #
-# A forward costs 1.248 N + 0.0781 N^2 seconds over N thousand latent tokens, counted on the
-# LTX grid of `video_estimate.tokens`. The decode costs 4.9 s plus 0.70 s per megapixel of all
-# the frames. The fit reads each run within 8%. The figure counts the 8 forwards of a full run;
-# `fast_forwards` counts Fast mode's 4. A picture and a track ran 4.4
-# times a text clip at 512 x 288 (360.6 s against 82.3 s), and a first and last frame added 8%.
+# The largest clip, on the full schedule of 8 forwards, on 2026-12-09 through the studio: 1280 x
+# 704 x 345, 38.72 thousand tokens, 177.1 s a forward, 1590.8 s after the first load; the fit
+# reads 1643.3 s. A video-to-audio forward costs what a text forward of the same tokens costs:
+# at 44.0 thousand tokens, 229.1 s against the fit's 222.0 s.
+#
+# A forward costs 1.1736 N + 0.0881 N^2 seconds over N thousand latent tokens, counted on the
+# LTX grid of `video_estimate.tokens`, fitted over the rows above and the video-to-audio steps.
+# The decode costs 4.9 s plus 0.70 s per megapixel of all the frames. The fit reads each run
+# within 8%. The figure counts the 8 forwards of a full run; `fast_forwards` counts Fast mode's
+# 4. A first and last frame added 8%.
+#
+# A reference track adds no time: Base runs no guidance here. Through the studio on 2026-12-09,
+# warm, 1024 x 576 x 124 on the full schedule, a picture on the 512 edge with a 5.17 s reference
+# track took 190.3 s at 18.8 s a step, against 186.3 s at 18.5 s a step for text. The former 4.4
+# times a text clip came from a picture at the pipeline's 2048 edge with a cold start: at 512 x 288
+# on Fast's former 19 forwards, a 3.78 thousand token picture makes a 10.5 s step, so 19 steps, the
+# 16 s tail and the 135 s first load come to about 350 s, against the 360.6 s it measured.
 #
 # Pictures without a track, seed 7, two 512 x 512 pictures, through a scratch copy of the child
 # driven directly rather than the studio, on 2026-11-23 and 2026-11-24:
@@ -91,16 +103,16 @@ PICTURE_TOKENS = (PICTURE_EDGE * 16 // 9 // 32) * (PICTURE_EDGE // 32) / 1000
 ESTIMATE = VideoEstimate(
     load=(0.0, 0.0),
     stage_1=(0.0, 0.0),
-    stage_2=(1.248, 0.0781),
+    stage_2=(1.1736, 0.0881),
     decode=(4.9, 0.70),
     fixed_seconds=0.6,
-    guided_factor=4.4,
     picture_tokens=PICTURE_TOKENS,
     forwards=STEPS - 1,
     fast_forwards=FAST_STEPS - 1,
     # A drive fills audio rows the clip has anyway. Through the studio on 2026-12-08, warm, first
     # frame, 512 x 288 x 73, seed 42: 101.8 s with a drive against 100.8 s without.
     drive_adds_no_time=True,
+    track_adds_no_time=True,
     excludes=("weight download", "queue wait", "the first load, about 135 s", "keyframe rows"),
 )
 
@@ -138,7 +150,6 @@ VIDEO_TO_AUDIO = VideoMode(
     "Video to audio",
     placeholder="Describe the sound: the voices, the effects and the music.",
     run_label="Make the sound",
-    page_form=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
 )
 
@@ -171,8 +182,8 @@ EXTEND = VideoMode(
     "Extend",
     placeholder="Describe what happens next, and how it sounds.",
     run_label="Extend video",
-    page_form=False,
     adds_frames=True,
+    max_frames=MAX_EXTEND_FRAMES,
     # The new frames continue the source's own sound.
     can_skip_audio=False,
     references=(
@@ -251,18 +262,22 @@ def minimax_h3_cuda_capabilities() -> VideoCapabilities:
 # second; the tail is the time after the last step report, which is the last forward, the decode
 # and the mux.
 #
-#   size          frames  tokens  step     tail     total    this fit
-#   512 x 288      124     2.30    3.0 s    18.1 s    32.1 s   34.4 s
-#   512 x 512      124     4.10    5.0 s    32.1 s    58.2 s   59.6 s
-#   1024 x 576     124     9.22   16.1 s    60.2 s   138.5 s  148.3 s
-#   1280 x 704     124    14.08   30.1 s   115.3 s   261.7 s  255.9 s
-#   512 x 288      345     6.34   10.0 s    60.1 s   109.3 s  106.5 s
+#   size          frames  tokens  step     tail     total     this fit
+#   512 x 288      124     2.30    3.0 s    18.1 s    32.1 s    35.0 s
+#   512 x 512      124     4.10    5.0 s    32.1 s    58.2 s    61.1 s
+#   1024 x 576     124     9.22   16.1 s    60.2 s   138.5 s   154.9 s
+#   1280 x 704     124    14.08   30.1 s   115.3 s   261.7 s   270.7 s
+#   512 x 288      345     6.34   10.0 s    60.1 s   109.3 s   109.8 s
+#   1280 x 704     345    38.72  163.5 s   340.4 s  1146.8 s  1269.1 s
 #
-# A forward costs 0.950 N + 0.0800 N^2 seconds over N thousand tokens, about nine tenths of a
-# base forward. The tail pays a decode of 0.66 s per megapixel plus an audio mux of 1.178 s per
-# second of clip: the VAE is the base's, and the mux grows with the 345-frame clip's 14 s of
-# sound. The decode constant is 0: the mux carries it for a short clip. The fit reads each clip
-# within 7.2%, and the 345-frame clip 2.5% low. A picture adds 7.0 thousand tokens to each
+# The last row ran on 2026-12-09 through the studio, timed from the end of the first load.
+# A forward costs 0.9659 N + 0.09138 N^2 seconds over N thousand tokens, fitted over the rows
+# above and the video-to-audio steps. The tail pays a decode of 0.66 s per megapixel plus an
+# audio mux of 1.178 s per second of clip: the VAE is the base's, and the mux grows with the
+# 345-frame clip's 14 s of sound. The decode constant is 0: the mux carries it for a short clip.
+# The fit reads every clip at or above its run, within 12%, and the largest 10.7% high. One
+# video-to-audio forward, at 44.0 thousand tokens past the largest shape, took 270.8 s, 1.66
+# times the 38.72 thousand token forward; no quadratic holds both, and the curve reads it 19% low. A picture adds 7.0 thousand tokens to each
 # forward at either size. The step gaps alone solve to 6.4; 7.0 fits the totals, and so takes
 # up the tail, which grew from 20 to 41 s with a second picture. No clip had more than two.
 # The pictures were 512 x 288. Measured on Spark on 2026-12-08 at 73 frames, seed 7, warm,
@@ -280,7 +295,7 @@ def minimax_h3_cuda_capabilities() -> VideoCapabilities:
 FLASH_ESTIMATE = VideoEstimate(
     load=(0.0, 0.0),
     stage_1=(0.0, 0.0),
-    stage_2=(0.950, 0.0800),
+    stage_2=(0.9659, 0.09138),
     decode=(0.0, 0.66),
     mux_seconds=1.178,
     fixed_seconds=0.6,

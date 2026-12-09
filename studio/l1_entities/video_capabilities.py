@@ -119,6 +119,10 @@ class VideoMode:
     """Whether a source mode makes a clip of the size and length the request names, as a
     generate run does, rather than the source's own. An edit sets it: it remakes its source on
     a canvas the person picks. An extend or a video-to-audio run keeps the source's size."""
+    max_frames: int | None = None
+    """The most frames a run in this mode takes, when it is fewer than the backend's
+    `max_frames`. An extend that puts the source's last frame in the same clip as the new ones
+    has one clip length less room. None keeps the backend's limit."""
 
     def numbers_keyframes(self, pictures: int) -> bool:
         """Whether a run with this many pictures names its keyframes as <Picture n>."""

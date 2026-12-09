@@ -107,7 +107,7 @@ admission charges 71.8 to 74.0 GiB on a line in packed rows.
 The time estimate is fitted on five Fast text runs from 512 × 288 to 1280 × 704, and reads each within 8%.
 At the pipeline's 2048 edge a picture added about 3.78 thousand tokens to each step. Two pictures
 solved to 3.77 at 512 × 288 and 3.79 at 1024 × 576, so the cost does not move with the clip: the
-picture is encoded at its own size. On the 512 edge the studio uses, a 16:9 picture is 448 rows. A clip with a track keeps the measured 4.4 factor instead.
+picture is encoded at its own size. On the 512 edge the studio uses, a 16:9 picture is 448 rows. A reference track adds no time, because Base runs no guidance: at 1024 × 576 × 124, a picture with a track took 190.3 s against 186.3 s for text. The former 4.4 factor came from a picture at the 2048 edge and a cold start.
 The figure counts the 8 forwards of a full run; `fast_forwards` counts Fast's 4, so a Fast clip
 is planned at its own size.
 

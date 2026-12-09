@@ -270,6 +270,17 @@ def test_the_record_and_not_the_mode_id_decides_who_takes_new_frames():
     assert video_job(source_body("video_to_audio", num_frames=73), capabilities(grows)).num_frames == 73
 
 
+def test_a_mode_with_fewer_frames_than_the_model_refuses_a_longer_run_before_it_starts():
+    shorter = replace(EXTEND_MODE, max_frames=113)
+
+    assert video_job(source_body("extend", num_frames=113), capabilities(shorter)).num_frames == 113
+    with pytest.raises(InvalidJob, match="between 9 and 113"):
+        video_job(source_body("extend", num_frames=121), capabilities(shorter))
+    with pytest.raises(InvalidJob, match="between 9 and 113"):
+        plan_request(source_body("extend", num_frames=121), "fake", capabilities(shorter))
+    assert video_job(source_body("extend", num_frames=121), capabilities(EXTEND_MODE)).num_frames == 121
+
+
 SIZE = {"width": 960, "height": 544, "num_frames": 145, "frame_rate": 24}
 
 

@@ -1540,6 +1540,7 @@
     // available rows change, even when none of the saved picks changed.
     document.querySelectorAll('#video-look look-rows, #video-look look-values, #video-look look-adds')
       .forEach(element => element.requestUpdate?.());
+    capVideoFrames();
     syncVideoAudioTrack();
     syncVideoGenerateButton();
   }
@@ -1960,10 +1961,29 @@
       button.textContent = t('page.video.secondsShort', {seconds: seconds});
       presets.append(button);
     });
+    capVideoFrames();
     syncVideoSeedSummary();
     syncVideoFrameCount();
     videoTemplatesToggle.hidden = !capabilities.templates.length;
     syncVideoTemplateShortcut();
+  }
+
+  // A mode can take fewer frames than the model's longest clip, as an extend on CUDA does, so
+  // the length and its presets stop at the mode's own limit and a longer pick moves down to it.
+  function capVideoFrames() {
+    const capabilities = videoCapabilities();
+    if (!capabilities) return;
+    const most = videoModeInForce().max_frames || capabilities.max_frames;
+    const duration = document.getElementById('video-duration');
+    const before = duration.value;
+    // A range input moves its own value under a lower max, so the label is redrawn whenever
+    // the value moved, not only when this code moved it.
+    duration.max = String(most);
+    if (Number(duration.value) > most) duration.value = String(most);
+    document.querySelectorAll('[data-duration-frames]').forEach(function (button) {
+      button.hidden = Number(button.dataset.durationFrames) > most;
+    });
+    if (duration.value !== before) syncVideoFrameCount();
   }
 
   function syncVideoFrameCount() {

@@ -372,6 +372,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when a source mode makes a clip of the `width`, `height` and `num_frames` the request names, as a generate run does. False when the run keeps the source's size and refuses `width` and `height`.",
                 },
+                "max_frames": {
+                    "type": ["integer", "null"],
+                    "description": "The most `num_frames` a run in this mode takes, below the model's own `max_frames`. Null keeps the model's limit.",
+                },
             },
         },
         "VideoAdapter": {

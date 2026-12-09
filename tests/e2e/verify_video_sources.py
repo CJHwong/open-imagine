@@ -481,12 +481,19 @@ def check_sound_switch(browser, base, clip, failures):
 
 def check_mac(browser, base, fixtures, failures):
     clip, long_clip, _track, stills = fixtures
+    # An extend starts at the record's default length: 73 frames on the Mac, 124 on CUDA.
+    default_frames = h3_generate(base)["default_frames"]
     page, sent = open_form(browser, base)
     modes = page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
     # The record decides the list: the stub adds an edit that takes its own size, which a
     # real record offers only once its gateway runs one.
     on_form = [mode["id"] for mode in h3_generate(base)["modes"] if mode.get("page_form", True)]
-    record(failures, modes == on_form and modes[:3] == ["generate", "extend", "video_to_audio"], "mac-modes", modes)
+    record(
+        failures,
+        modes == on_form and {"generate", "extend", "video_to_audio"} <= set(modes),
+        "mac-modes",
+        modes,
+    )
     boxes = page.locator("#video-modes label").evaluate_all(
         "labels => labels.map(label => label.getBoundingClientRect().top)"
     )
@@ -530,11 +537,11 @@ def check_mac(browser, base, fixtures, failures):
     plan = last(sent, "/videos/plan")
     record(
         failures,
-        plan.get("mode") == "extend" and "width" not in plan and plan.get("num_frames") == 73,
+        plan.get("mode") == "extend" and "width" not in plan and plan.get("num_frames") == default_frames,
         "extend-plan-body",
         plan,
     )
-    # The ending frame was placed at 73 frames. A longer run moves it to the new last frame.
+    # The ending frame was placed at the default length. A longer run moves it to the new last frame.
     page.evaluate(
         """() => {
           const length = document.getElementById('video-duration');
@@ -549,7 +556,7 @@ def check_mac(browser, base, fixtures, failures):
     absent = [name for name in ("width", "height", "frame_rate", "clip", "audio") if name in run]
     record(
         failures,
-        not absent and run.get("source", {}).get("data") and run.get("num_frames", 0) > 73,
+        not absent and run.get("source", {}).get("data") and run.get("num_frames", 0) > default_frames,
         "extend-run-body",
         {"absent_broken": absent, "keys": sorted(run)},
     )
@@ -773,6 +780,60 @@ def check_cuda(browser, base, fixtures, failures):
     page.context.close()
 
 
+def check_frame_caps(browser, base, failures):
+    """A mode with fewer frames than the model stops the length there, hides the presets past it,
+    and moves a longer pick down to it. Generate then gets the model's whole range back."""
+    capabilities = h3_generate(base)
+    capped = [
+        mode
+        for mode in capabilities["modes"]
+        if mode.get("page_form", True)
+        and (mode.get("max_frames") or capabilities["max_frames"]) < capabilities["max_frames"]
+    ]
+    read = """() => {
+      const length = document.getElementById('video-duration');
+      return {max: Number(length.max), value: Number(length.value),
+        label: document.getElementById('video-duration-value').textContent,
+        shown: [...document.querySelectorAll('[data-duration-frames]')].filter(b => !b.hidden)
+          .map(b => Number(b.dataset.durationFrames))};
+    }"""
+    for mode in capped:
+        most = mode["max_frames"]
+        for width in (1440, 280):
+            page, _sent = open_form(browser, base, width)
+            if width < 600:
+                # A phone shows the form under its own tab.
+                page.get_by_role("button", name="Controls").click()
+            page.evaluate(
+                """() => {
+                  const length = document.getElementById('video-duration');
+                  length.value = length.max;
+                  length.dispatchEvent(new Event('input', {bubbles: true}));
+                }"""
+            )
+            page.locator(f'label[for="video-mode-{mode["id"]}"]').click()
+            page.wait_for_timeout(500)
+            seen = page.evaluate(read)
+            seconds = f"{most / capabilities['frame_rate']:.1f}"
+            record(
+                failures,
+                seen["max"] == most == seen["value"] and seconds in seen["label"] and max(seen["shown"]) <= most,
+                f"{mode['id']}-length-stops-at-{most}-{width}",
+                seen,
+            )
+            page.locator('label[for="video-mode-generate"]').click()
+            page.wait_for_timeout(500)
+            seen = page.evaluate(read)
+            record(
+                failures,
+                seen["max"] == capabilities["max_frames"] and max(seen["shown"]) > most,
+                f"generate-length-back-to-{capabilities['max_frames']}-{width}",
+                seen,
+            )
+            page.context.close()
+    return bool(capped)
+
+
 def main():
     base = f"http://127.0.0.1:{sys.argv[1]}"
     post(base, "/api/v1/videos/backend", {"backend": BACKEND})
@@ -798,6 +859,8 @@ def main():
         if generate.get("pictures_with_keyframes") and generate.get("numbered_keyframes"):
             check_keyframe_labels(browser, base, fixtures[3], failures)
             ran.append("labels")
+        if check_frame_caps(browser, base, failures):
+            ran.append("frame-cap")
         check_result_length(browser, base, fixtures[0], failures)
         check_imported_length(browser, base, fixtures[0], failures)
         check_sound_switch(browser, base, fixtures[0], failures)
