@@ -731,3 +731,37 @@ def test_a_lora_without_pictures_keeps_the_mode_s_keyframes():
     assert video_job(body(loras=[{"id": "plain"}]), offered).loras[0].id == "plain"
     with pytest.raises(InvalidJob, match="takes no pictures"):
         video_job(body(loras=[{"id": "plain"}], references=[picture()]), offered)
+
+
+def test_a_mode_without_loras_refuses_a_pick_of_any_lora():
+    from studio.l1_entities.lora import Lora
+
+    silent = replace(SCORE_MODE, takes_loras=False)
+    offered = capabilities(silent, loras=(Lora("warm", "Warm"),), max_loras=1)
+
+    with pytest.raises(InvalidJob, match=r"^This mode takes no LoRAs\.$"):
+        video_job(source_body("video_to_audio", loras=[{"id": "warm"}]), offered)
+
+
+def test_loras_whose_keyframe_counts_do_not_overlap_are_refused():
+    from studio.l1_entities.lora import Lora
+
+    many = Lora("many", "Many", modes=("edit",), keyframes=(2, 3))
+    few = Lora("few", "Few", modes=("edit",), keyframes=(0, 1))
+    offered = capabilities(EDIT_MODE, loras=(many, few), max_loras=2)
+
+    with pytest.raises(InvalidJob, match="do not overlap"):
+        plan_request(source_body("edit", loras=[{"id": "many"}, {"id": "few"}], source=None), "video-fake", offered)
+
+
+def test_a_keyframe_past_the_longest_source_is_refused_before_the_run():
+    from studio.l1_entities.lora import Lora
+
+    limited = replace(
+        EDIT_MODE, references=(ReferenceKind(SOURCE, 1, 1, max_seconds=124 / 24), ReferenceKind(PICTURE, 0, 3))
+    )
+    offered = capabilities(limited, loras=(Lora("remake", "Remake", keyframes=(1, 4), pictures=False),), max_loras=1)
+
+    assert video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(123)]), offered).references
+    with pytest.raises(InvalidJob, match="between 0 and 123"):
+        video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(124)]), offered)

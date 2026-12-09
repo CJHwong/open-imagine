@@ -356,6 +356,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when can_skip_audio was filled from the model's own can_skip_audio rather than declared by the mode.",
                 },
+                "takes_loras": {
+                    "type": "boolean",
+                    "description": "False when a run in this mode applies no LoRA: the mode offers none and refuses a pick.",
+                },
                 "source_label": {
                     "type": "boolean",
                     "description": "True when the prompt names the source clip as <Video 1>, ahead of the pictures, which follow as <Picture n>.",

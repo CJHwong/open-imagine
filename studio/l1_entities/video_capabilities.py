@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from studio.l1_entities.capabilities import LookRow, Template
-from studio.l1_entities.errors import UnsupportedMode
+from studio.l1_entities.errors import InvalidJob, UnsupportedMode
 from studio.l1_entities.estimate_stages import Stage, check_parts
 from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras
 from studio.l1_entities.reference import (
@@ -97,6 +97,9 @@ class VideoMode:
     page_form: bool = True
     """Whether the page's form draws this mode. A mode whose inputs the form has no control
     for yet, such as a source clip, stays in the API and off the form."""
+    takes_loras: bool = True
+    """Whether a run in this mode applies LoRAs. A mode without them offers none, and refuses a
+    pick, whatever modes a LoRA names."""
     can_skip_audio: bool | None = None
     """Whether a run in this mode can leave its sound out. None takes the model's
     `can_skip_audio` for a mode that draws a new clip, and False for a mode that reads a clip:
@@ -412,7 +415,10 @@ class VideoCapabilities:
 
     def parse_loras(self, raw: object, mode: str) -> tuple[LoraUse, ...]:
         """The LoRAs a request picks, checked against the ones this model offers in this mode."""
-        return parse_loras(raw, self.loras, self.max_loras, mode)
+        picks = parse_loras(raw, self.loras, self.max_loras, mode)
+        if picks and not self.mode(mode).takes_loras:
+            raise InvalidJob("This mode takes no LoRAs.")
+        return picks
 
     def with_loras(self, mode: VideoMode, picks: tuple[LoraUse, ...]) -> VideoMode:
         """The mode with the inputs its picked LoRAs add or take away: the keyframes a LoRA adds,
@@ -427,6 +433,8 @@ class VideoCapabilities:
         if added:
             fewest = max(low for low, _ in added)
             most = min(high for _, high in added)
+            if fewest > most:
+                raise InvalidJob("The picked LoRAs need keyframe counts that do not overlap. Pick one of them.")
             references += (ReferenceKind(KEYFRAME, fewest, most),)
         return self._with_references(replace(mode, references=references, derived_references=False))
 

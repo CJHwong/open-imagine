@@ -992,7 +992,7 @@
     const unfilled = STUDIO_TEMPLATE_BLANK.test(prompt);
     const ready = mode.needs_clip
       ? Boolean(prompt && !unfilled && videoClip.id && !videoClip.stub && (mode.source || videoAdapterInForce()) && !videoRunReason())
-      : Boolean(prompt && !unfilled);
+      : Boolean(prompt && !unfilled && !(mode.keyframes_from_lora && videoStudio.imageReferences.length < mode.min_references));
     // The run's only Cancel is the status bar's, as in the other three workspaces, so this
     // button keeps its verb and waits, disabled, until the run ends.
     button.disabled = sharedBusy() || running || rewriting || !ready;
@@ -1352,7 +1352,8 @@
   function videoModeInForce() {
     const mode = videoBaseMode();
     const offered = videoCapabilities()?.loras || [];
-    const picks = videoLoraDoor ? videoLoraDoor.picks('video') : [];
+    // The picks the run sends: none while an audio track holds them.
+    const picks = videoLoraPicks();
     const chosen = offered.filter((lora) => picks.some((pick) => pick.id === lora.id));
     const added = chosen.filter((lora) => lora.keyframes && lora.keyframes[1]);
     const kept = chosen.every((lora) => lora.pictures !== false);
@@ -1822,8 +1823,9 @@
       // A LoRA that names its modes is offered only in them. A pick made in another mode stays
       // stored, and comes back with the mode.
       offer: function () {
-        const mode = videoBaseMode().id;
-        return (videoCapabilities()?.loras || []).filter((lora) => !(lora.modes || []).length || lora.modes.includes(mode));
+        const mode = videoBaseMode();
+        if (mode.takes_loras === false) return [];
+        return (videoCapabilities()?.loras || []).filter((lora) => !(lora.modes || []).length || lora.modes.includes(mode.id));
       },
       max: function () { return videoCapabilities()?.max_loras || 0; },
       held: videoLoraHeld,
@@ -2301,6 +2303,8 @@
       num_frames: mode.adds_frames ? settings.numFrames : undefined,
       seed: settings.seed,
       reference_count: settings.references.length,
+      picture_count: mode.max_pictures ? (videoStudio.pictures || []).length : 0,
+      loras: settings.loras,
     };
   }
 
@@ -2308,7 +2312,9 @@
   // refuses goes at all. A clip this page made is named by its operation while that lives, so
   // its bytes need not go twice.
   function sourceRunBody(payload, mode, clipPayload) {
-    const body = {...payload, source: clipPayload, include_audio: true, fast_mode: false, loras: [], pictures: []};
+    // A LoRA or a picture goes only where the mode takes it; the offer and the tray follow the record.
+    const body = {...payload, source: clipPayload, include_audio: true, fast_mode: false};
+    if (!mode.max_pictures) body.pictures = [];
     ['clip', 'audio', 'adapter', 'adapter_strength', 'width', 'height', 'frame_rate'].forEach(function (name) { delete body[name]; });
     if (!mode.adds_frames) delete body.num_frames;
     return body;

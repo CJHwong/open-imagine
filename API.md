@@ -1077,7 +1077,8 @@ beside the LoRA and beside each clip the LoRA made.
 
 A LoRA can change what its modes take. `keyframes` is `[fewest, most]` keyframes it adds, in place
 of the mode's own; in a mode that keeps its source's length they are pinned on the source's
-timeline, and the run refuses one outside the source. `pictures: false` takes the mode's plain
+timeline, and the model's gateway refuses one outside the decoded source. A mode with
+`takes_loras: false` offers no LoRA and refuses a pick. `pictures: false` takes the mode's plain
 pictures away. A run that picks such a LoRA is checked against the mode with those changes.
 
 The result records the LoRAs that ran, each at the strength it got: `loras` on each image and

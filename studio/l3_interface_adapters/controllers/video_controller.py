@@ -3,7 +3,6 @@
 import base64
 import binascii
 import io
-import math
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -790,7 +789,7 @@ def _check_fewest_keyframes(count: int, mode: VideoMode) -> None:
 def _source_frames(mode: VideoMode, capabilities: VideoCapabilities) -> int:
     source = mode.kind(SOURCE)
     limit = source.max_seconds if source is not None else None
-    return math.ceil(limit * capabilities.frame_rate) + 1 if limit else MAX_SOURCE_FRAMES
+    return round(limit * capabilities.frame_rate) if limit else MAX_SOURCE_FRAMES
 
 
 def _pictures(values, mode: VideoMode) -> tuple[VideoPicture, ...]:
