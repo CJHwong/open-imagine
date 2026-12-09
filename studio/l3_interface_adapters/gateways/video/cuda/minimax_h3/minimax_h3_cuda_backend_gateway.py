@@ -4,6 +4,7 @@ same child and the same form, with its own transformers and schedule."""
 import base64
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
 from studio.l1_entities.lora import LoraSkip, lora_unfit
@@ -231,6 +232,33 @@ def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -
     return TRANSFORMER_RUNS[transformer]
 
 
+def remake_payload(job: VideoJob, name: str, schedule: Callable[[bool], tuple[int, int]]) -> dict:
+    """A Remake job as Viggle runs it: the source clip first, then each painted frame as a picture
+    in frame order, so the prompt's <Picture 1> is the first; each painted frame is also a pin on
+    its frame, and the source's own sound is held in the clip as its drive. The source and the
+    pictures sit on the output's short edge, as the Mac reads them."""
+    lora_id = job.loras[0].id
+    if len(job.clips) != 1 or job.sounds or job.audio is not None:
+        raise InvalidJob(f"LoRA {lora_id} takes one source clip and its painted frames, and no other sound.")
+    by_frame = stills_by_frame(job, name)
+    painted = [by_frame[frame] for frame in sorted(by_frame)]
+    # The rest of the job is a plain clip: the source and the painted frames are placed here.
+    payload = clip_payload(replace(job, clips=(), order=(), references=()), name, schedule)
+    source = job.clips[0]
+    edge = min(job.width, job.height)
+    payload["references"] = [
+        {"kind": "video", "data": _bytes(source.data), "sound": False},
+        *({"kind": "picture", "png": _png(still)} for still in painted),
+    ]
+    payload["reference_keyframes"] = [{"png": _png(still), "frame": still.frame_index} for still in painted]
+    payload["reference_edge"] = edge
+    payload["picture_edge"] = edge
+    if source.with_sound:
+        payload["audio_drive"] = _bytes(source.data)
+        payload["audio_drive_offset"] = 0.0
+    return payload
+
+
 class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     def __init__(
         self,
@@ -267,7 +295,10 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         if job.loras and job.audio is not None and not self._capabilities.loras_with_audio:
             raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
         remake = transformer_run(job, self._transformers, self._capabilities.name)
-        payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
+        if remake:
+            payload = remake_payload(job, self._capabilities.name, self._schedule)
+        else:
+            payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
         self._check_clips(payload)
         payload.update(remake)
         if job.loras:

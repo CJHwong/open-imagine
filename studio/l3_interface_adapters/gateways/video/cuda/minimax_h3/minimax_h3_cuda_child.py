@@ -1783,6 +1783,14 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     drive = drive_track(pipe, job, frames) if job.get("audio_drive") else None
     if drive is not None:
         arguments["drive_audio"] = drive
+    # Keyframes beside pictures or listed references ride the `ref2va` layout, each fitted to the
+    # canvas. Remake lists its source clip and painted frames, and pins each painted frame too.
+    timed = [
+        (fitted(picture(entry["png"]), width, height), int(entry["frame"]))
+        for entry in job.get("reference_keyframes", ())
+    ]
+    if timed:
+        arguments["reference_keyframes"] = timed
     if job.get("references"):
         arguments["references"] = media_references(pipe, job["references"], frames)
         set_reference_edge(pipe, int(job["reference_edge"]))
@@ -1798,13 +1806,6 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
             track = decode_track(job["audio"], rate, round(frames / 24 * rate))
             references.append(MiniMaxH3AudioReference(audio=torch.from_numpy(track), sample_rate=rate))
         arguments["references"] = references
-        # Keyframes beside the references ride the `ref2va` layout, each fitted to the canvas.
-        timed = [
-            (fitted(picture(entry["png"]), width, height), int(entry["frame"]))
-            for entry in job.get("reference_keyframes", ())
-        ]
-        if timed:
-            arguments["reference_keyframes"] = timed
     else:
         # The still that sets the canvas is the first, or the last when it is alone. The
         # pipeline crops the other one of a pair itself, by the released arithmetic.
