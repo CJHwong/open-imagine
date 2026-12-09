@@ -5,7 +5,7 @@ import base64
 from collections.abc import Callable
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
-from studio.l1_entities.reference import DRIVE, VIDEO, format_seconds
+from studio.l1_entities.reference import DRIVE, SOURCE, VIDEO, format_seconds
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import (
     VideoAudio,
@@ -28,6 +28,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     SCORE_SOURCE_SECONDS,
     STEPS,
 )
+from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
 
 
 def drive_refusal(reason: str, start: float) -> str | None:
@@ -84,6 +85,19 @@ def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
     return payload
 
 
+def edit_references(payload: dict, job: VideoJob) -> dict:
+    """An edit on `ref2va`: the source as <Video 1> with its own sound, then the pictures. The
+    source goes on the canvas of the clip being made, so it keeps the detail the output shows,
+    and the prompt names the edit once."""
+    assert job.source is not None  # the controller refuses an edit without its source
+    payload["prompt"] = edit_prompt(job.prompt)
+    source = {"kind": "video", "data": _bytes(job.source.data), "sound": True}
+    payload["references"] = [source, *(_medium(picture) for picture in job.pictures)]
+    payload["reference_edge"] = min(job.width, job.height)
+    payload["reference_pixels"] = job.width * job.height
+    return payload
+
+
 def base_schedule(fast_mode: bool) -> tuple[int, int]:
     """The steps diffusers is asked for, and the transformer calls they make: diffusers counts
     sigma points, the final 0 among them."""
@@ -124,7 +138,9 @@ def clip_payload(
         raise InvalidJob(f"{name} on CUDA does not support Edit.")
     if job.loras:
         raise InvalidJob(f"{name} on CUDA does not support LoRAs.")
-    if job.source is not None:
+    if job.mode == "edit" and job.fast_mode:
+        raise InvalidJob(f"{name} on CUDA has no Fast mode for Edit. Turn Fast mode off.")
+    if job.source is not None and job.mode != "edit":
         return source_payload(job, job.source, name, schedule)
     steps, forwards = schedule(job.fast_mode)
     payload = {
@@ -144,6 +160,8 @@ def clip_payload(
         payload["audio_drive"] = base64.b64encode(track.data).decode("ascii")
         payload["audio_drive_offset"] = job.audio_start_seconds
         track = None
+    if job.mode == "edit":
+        return edit_references(payload, job)
     if job.clips or job.sounds:
         # Every listed reference in the model's order, with a reference track last. The clips
         # go on a canvas of `reference_edge` on its short side.
@@ -241,7 +259,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
         payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
-        self._check_clips(payload)
+        self._check_clips(payload, job.mode)
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:
@@ -267,7 +285,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     def release(self) -> None:
         self._child.stop()
 
-    def _check_clips(self, payload: dict) -> None:
+    def _check_clips(self, payload: dict, mode: str = "generate") -> None:
         """Refuse a reference clip of a length the model does not take, before the run, from the
         frames the child decodes on the model's clock. Only the child can read a clip here. A
         loaded child answers between runs; otherwise a child that loads no weights answers, so a
@@ -287,9 +305,12 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
                 reply = self._probe.request(request, lambda step, total: None, lambda: False)
             finally:
                 self._probe.stop()
-        kind = self._capabilities.mode("generate").kind(VIDEO)
+        # An edit's one clip is its source, held to the source's own rule.
+        record = self._capabilities.mode(mode)
+        kind = record.kind(SOURCE) or record.kind(VIDEO)
         assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
+        what = "source clip" if kind.kind == SOURCE else "reference clip"
         for clip in reply["clips"]:
             if "error" in clip:
-                raise InvalidJob(f"{self._capabilities.name} could not read the reference clip. Send an MP4 or a MOV.")
+                raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))

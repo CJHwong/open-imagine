@@ -122,6 +122,9 @@ GENERATE = VideoMode(
     # Pictures beside keyframes run the keyframe workflow, numbered after the keyframes.
     pictures_with_keyframes=True,
     numbered_keyframes=True,
+    # Beside pictures, keyframes ride the video rows, which the vision tower never sees, so only
+    # the pictures take a number there.
+    numbered_keyframes_beside_pictures=False,
     placeholder="Describe the scene, the motion and the sound.",
 )
 
@@ -138,6 +141,25 @@ VIDEO_TO_AUDIO = VideoMode(
     page_form=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
 )
+
+# An edit runs `ref2va` with the source as <Video 1> and its own sound, and pictures after it, on
+# the released weights. The source goes on the canvas of the clip being made, whose size and
+# length the request names. MiniMax's guide calls this a video editing task; the model may
+# resynthesize motion and cuts, which SGLang warns of. It takes no Fast mode this round.
+EDIT = VideoMode(
+    "edit",
+    "Edit",
+    references=(
+        ReferenceKind(SOURCE, 1, 1, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
+        ReferenceKind(PICTURE, 0, MAX_PICTURES),
+    ),
+    sized_source=True,
+    source_label=True,
+    takes_loras=False,
+    placeholder="Describe the edited video: what changes, and what stays as it is.",
+    run_label="Edit video",
+)
+
 # The MLX backend's canvases. 1280 x 704 stays under the pipeline's area cap, 768 x 1344.
 SHAPES = (
     VideoShape("16:9", 512, 288),
@@ -174,7 +196,7 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 243, 345),
     default_frames=DEFAULT_FRAMES,
     frame_rate=24,
-    modes=(GENERATE, VIDEO_TO_AUDIO),
+    modes=(GENERATE, EDIT, VIDEO_TO_AUDIO),
     max_references=MAX_STILLS,
     min_reference_strength=1.0,
     max_reference_strength=1.0,

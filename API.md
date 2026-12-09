@@ -979,6 +979,11 @@ On MiniMax H3, for example, 640 x 480 keeps a 4:3 picture. The largest shape is 
 size. An adapter that doubles its reference accepts twice any size that obeys the rules, up to the
 pixels of the largest shape that stays in range when it doubles.
 
+A mode that reads a source clip keeps the source's size and rate, and refuses `width`, `height`
+and `frame_rate`. A mode that sets `sized_source` is the exception: it makes the clip the request
+names, so send `width`, `height`, `num_frames` and `frame_rate` by the rules above, as for a
+generate run. MiniMax H3's Edit on CUDA sets it. The source goes on the short side of that size.
+
 ## Video Fast mode
 
 LTX-2.5 offers optional Fast mode through `fast_mode: true`. Check the backend's `fast_mode`
