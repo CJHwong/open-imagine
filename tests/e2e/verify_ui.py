@@ -30,7 +30,6 @@ import contextlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -3280,27 +3279,39 @@ with sync_playwright() as playwright:
     sized = [mode for mode in modes if mode.get("sized_source") and mode.get("page_form", True)]
     check("a model that reads a source clip offers a sized source mode on the stub", bool(sized), str(offered))
     if sized:
-        clip = SCRATCH / "sized-source.mp4"
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=512x288:rate=24:duration=3",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                str(clip),
-                "-y",
-            ],
-            check=True,
-        )
         sized_page = browser.new_page()
+        # The clip is recorded in the browser, the way verify_media_studio makes its own, so the
+        # check needs no ffmpeg on the runner.
+        clip = SCRATCH / "sized-source.webm"
+        clip.write_bytes(
+            bytes(
+                sized_page.evaluate(
+                    """async () => {
+                      const canvas = document.createElement('canvas');
+                      canvas.width = 128;
+                      canvas.height = 72;
+                      const context = canvas.getContext('2d');
+                      const stream = canvas.captureStream(12);
+                      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+                        ? 'video/webm;codecs=vp8' : 'video/webm';
+                      const recorder = new MediaRecorder(stream, {mimeType: mime});
+                      const chunks = [];
+                      recorder.addEventListener('dataavailable', (event) => chunks.push(event.data));
+                      const stopped = new Promise((resolve) => recorder.addEventListener('stop', resolve, {once: true}));
+                      recorder.start();
+                      for (let frame = 0; frame < 12; frame += 1) {
+                        context.fillStyle = frame < 6 ? '#c2562a' : '#3779a8';
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                        await new Promise((resolve) => setTimeout(resolve, 70));
+                      }
+                      recorder.stop();
+                      await stopped;
+                      stream.getTracks().forEach((track) => track.stop());
+                      return Array.from(new Uint8Array(await new Blob(chunks, {type: mime}).arrayBuffer()));
+                    }"""
+                )
+            )
+        )
         bodies = []
         sized_page.on(
             "request",
