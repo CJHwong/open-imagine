@@ -60,7 +60,7 @@ def fake_engine(media_tools, fake_av):
 
 
 def request(**changes):
-    return dict(prompt="private test words", width=32, height=32, frames=5, seed=7, **changes)
+    return {"prompt": "private test words", "width": 32, "height": 32, "frames": 5, "seed": 7, **changes}
 
 
 def test_worker_uses_memory_metrics_and_media_and_emits_only_safe_events(fake_engine, tmp_path, monkeypatch, capsys):
@@ -841,3 +841,358 @@ def test_a_clip_with_sound_decodes_every_window(fake_engine, tmp_path, include_a
         worker.render(fake_engine, tmp_path, payload, lambda _: None)
 
     assert seen["sound"] == [1.0, 1.0]
+
+
+def ordered_references(monkeypatch):
+    """Record what the worker hands `references.install`, and run the rest of the module as it is."""
+    seen = {}
+    load = worker.load_module
+
+    def load_module(path, name):
+        module = load(path, name)
+        if "media" in name:
+            read = module.decode_source_audio
+            module.decode_source_audio = lambda data, rate: (
+                seen.setdefault("soundtracks", []).append(rate) or read(data, rate)
+            )
+        if "references" not in name:
+            return module
+        recorder = SimpleNamespace(**vars(module))
+        recorder.install = lambda engine, entries, paths, remake: seen.update(
+            entries=entries,
+            paths=paths,
+            remake=remake,
+            # The install reads each entry by its class, so the entries must be of its own module.
+            own=all(entry is None or isinstance(entry, (module.Clip, module.Sound)) for entry in entries),
+        )
+        return recorder
+
+    monkeypatch.setattr(worker, "load_module", load_module)
+    return seen
+
+
+def test_worker_hands_the_ordered_references_to_the_engine_from_memory(fake_engine, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    seen = ordered_references(monkeypatch)
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--reference", action="append")
+        for flag in ("--reference-size", "--dit"):
+            parser.add_argument(flag)
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        assert all(fake_engine.Path(path).is_file() for path in args.reference)
+        seen["argv"] = (args.reference, args.reference_size, Path(args.dit).name)
+        seen["picture"] = Image.open(args.reference[0]).size
+        fake_engine.save_mp4(None, np.zeros((73, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    clip = source_clip(frames=60, fps=30)
+    references = [
+        {"kind": "picture", "data": base64.b64encode(png(96, 32, [(255, 0, 0)])).decode()},
+        {"kind": "clip", "data": clip, "with_sound": True},
+        # A 5 s sound-only track as the stand-in PyAV reads it.
+        {
+            "kind": "audio",
+            "data": base64.b64encode(
+                b"\0\0\0\x18ftypfake" + json.dumps({"channels": 2, "rate": 32000, "seconds": 5}).encode()
+            ).decode(),
+        },
+        {"kind": "clip", "data": clip, "with_sound": False},
+    ]
+
+    worker.render(
+        fake_engine,
+        tmp_path,
+        request(frames=73, references=references, picture_size=512),
+        lambda _: None,
+    )
+
+    paths = [str(worker.MEMORY / f"reference-{index}") for index in range(4)]
+    assert seen["argv"] == (paths, "512", "h3-ref-dit-q8")
+    assert seen["paths"] == {path: index for index, path in enumerate(paths)}
+    assert seen["own"] is True
+    assert seen["picture"] == (96, 32)
+    picture, voiced, sound, silent = seen["entries"]
+    assert picture is None
+    # 60 frames at 30 fps are 48 at 24 fps, cut to 39, on a 4:3 canvas 288 high.
+    assert voiced.frames.shape == (39, 288, 384, 3)
+    assert silent.frames.shape == voiced.frames.shape and silent.sound is None
+    # The clip's own 2 s of sound, on its clock, shorter than the 73 frames of the target.
+    assert voiced.sound.shape == (2, 64000)
+    # Only the voiced clip's sound is read, and on the clip's own clock.
+    assert seen["soundtracks"] == [32000]
+    # Five seconds of sound, cut to the 73 frames of the target.
+    assert sound.wave.shape == (2, 97333)
+    assert not list(tmp_path.iterdir())
+
+
+def test_worker_reads_a_clip_at_the_edge_the_request_names(fake_engine, tmp_path, monkeypatch):
+    seen = ordered_references(monkeypatch)
+
+    def main():
+        fake_engine.save_mp4(None, np.zeros((73, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    references = [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}]
+
+    worker.render(
+        fake_engine,
+        tmp_path,
+        request(frames=73, references=references, picture_size=512, reference_edge=576),
+        lambda _: None,
+    )
+
+    # A 4:3 clip at 576 on its short edge: 768 x 576, within the 1.75 budget.
+    assert seen["entries"][0].frames.shape[1:] == (576, 768, 3)
+
+
+def test_worker_runs_flash_references_on_the_picture_pack(fake_engine, tmp_path, monkeypatch):
+    ordered_references(monkeypatch)
+    seen = []
+    load = worker.load_module
+    monkeypatch.setattr(
+        worker,
+        "load_module",
+        lambda path, name: SimpleNamespace(install=lambda engine: []) if "flash" in name else load(path, name),
+    )
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--dit")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen.append(Path(args.dit).name)
+        fake_engine.save_mp4(None, np.zeros((73, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    references = [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}]
+
+    worker.render(
+        fake_engine,
+        tmp_path,
+        request(frames=73, forwards=6, flash=True, references=references, picture_size=512),
+        lambda _: None,
+    )
+
+    assert seen == ["h3-flash-ref-dit-q8"]
+
+
+def test_worker_runs_a_remake_on_the_fl2va_pack_with_its_painted_frames(fake_engine, tmp_path, monkeypatch):
+    seen = ordered_references(monkeypatch)
+    red, blue = (255, 0, 0), (0, 0, 255)
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--dit")
+        parser.add_argument("--steps")
+        parser.add_argument("--keyframe", action="append")
+        parser.add_argument("--reference", action="append")
+        parser.add_argument("--reference-size")
+        parser.add_argument("--audio-drive")
+        args, rest = parser.parse_known_args(sys.argv[1:])
+        seen["argv"] = (Path(args.dit).name, args.steps, args.reference_size, args.audio_drive)
+        seen["flags"] = rest
+        seen["keyframes"] = [spec.rpartition("@")[2] for spec in args.keyframe]
+        seen["pictures"] = [Image.open(path).size for path in args.reference[1:]]
+        seen["sound"] = fake_engine.read_audio(args.audio_drive, 32000, 0.0, 0.5)
+        fake_engine.save_mp4(None, np.zeros((73, 48, 64, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    painted = [base64.b64encode(png(64, 48, [red])).decode(), base64.b64encode(png(48, 64, [blue])).decode()]
+    payload = request(
+        width=64,
+        height=48,
+        frames=73,
+        transformer="fl2va",
+        forwards=8,
+        references=[
+            {"kind": "clip", "data": source_clip(frames=73, fps=24), "with_sound": True},
+            {"kind": "picture", "data": base64.b64encode(png(32, 32, [red])).decode()},
+        ],
+        keyframes=[{"frame": 12, "png": painted[0]}, {"frame": 40, "png": painted[1]}],
+    )
+
+    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    # The adapter was trained on FL2VA, so its clip goes in the ref2va layout on that pack, at
+    # Remake's six forwards, with each painted frame read at the canvas' short edge.
+    assert seen["argv"] == ("h3-dit-q8", "7", "48", worker.TRACK)
+    flags = seen["flags"]
+    start = flags.index("--sigma-knots")
+    assert flags[start : start + len(worker.REMAKE_FLAGS)] == worker.REMAKE_FLAGS
+    assert seen["keyframes"] == ["12", "40"]
+    # The painted frames come right after the clip, in keyframe order, then the plain picture.
+    assert seen["pictures"] == [(64, 48), (48, 64), (32, 32)]
+    assert seen["remake"] is True
+    clip = seen["entries"][0]
+    # On the target canvas, 73 frames (17n + 5), and its sound held in the target, not shown.
+    assert clip.frames.shape == (73, 48, 64, 3) and clip.sound is None
+    # One decode of the source's sound: the drive, on the source's clock. None for a reference.
+    assert seen["sound"].shape == (2, 16000)
+    assert seen["soundtracks"] == [32000]
+
+
+def test_a_remake_drives_with_the_source_sound_from_its_first_picture(fake_engine, tmp_path, monkeypatch):
+    ordered_references(monkeypatch)
+    seen = {}
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--audio-drive")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen["sound"] = fake_engine.read_audio(args.audio_drive, 32000, 0.0, 0.5)
+        fake_engine.save_mp4(None, np.zeros((73, 48, 64, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    # The picture starts 0.1 s after the sound, as a camera can write it.
+    facts = {
+        **{"frames": 73, "fps": 24, "width": 64, "height": 48, "channels": 2, "rate": 32000, "seconds": 4},
+        "times": [[24 + 10 * index, 10] for index in range(73)],
+        "time_base": [1, 240],
+    }
+    source = base64.b64encode(b"\0\0\0\x18ftypfake" + json.dumps(facts).encode()).decode()
+    payload = request(
+        width=64,
+        height=48,
+        frames=73,
+        transformer="fl2va",
+        references=[{"kind": "clip", "data": source, "with_sound": True}],
+        keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
+    )
+
+    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    # Each sample holds its own time: the drive opens on the first picture, not 0.1 s before it.
+    assert seen["sound"].shape == (2, 16000)
+    assert seen["sound"][0, 0] == pytest.approx(0.1, abs=1e-3)
+
+
+def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, monkeypatch):
+    ordered_references(monkeypatch)
+    seen = {}
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--audio-drive")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen["drive"] = args.audio_drive
+        fake_engine.save_mp4(None, np.zeros((73, 48, 64, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    payload = request(
+        width=64,
+        height=48,
+        frames=73,
+        transformer="fl2va",
+        references=[{"kind": "clip", "data": source_clip(frames=73, fps=24), "with_sound": False}],
+        keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
+    )
+
+    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    assert seen == {"drive": None}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"references": [{"kind": "clip", "data": source_clip(channels=0), "with_sound": True}]}, "has none"),
+        ({"references": [{"kind": "text", "data": ""}]}, "picture, a clip or a sound"),
+        ({"references": [{"kind": "picture", "data": ""}]}, "pictures alone"),
+        (
+            {
+                "references": [{"kind": "picture", "data": ""}],
+                "pictures": [base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()],
+            },
+            "not beside them",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "flash": True,
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+            },
+            "not on Flash",
+        ),
+        ({"transformer": "fl2va"}, "needs one source clip"),
+        (
+            {"transformer": "fl2va", "references": [{"kind": "audio", "data": base64.b64encode(b"x").decode()}]},
+            "needs one source clip",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [
+                    {"kind": "picture", "data": ""},
+                    {"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False},
+                ],
+            },
+            "needs one source clip",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [
+                    {"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False},
+                    {"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False},
+                ],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+            },
+            "needs one source clip",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+            },
+            "1 to 4 painted frames",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}] * 5,
+            },
+            "1 to 4 painted frames",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+                "audio": base64.b64encode(b"x").decode(),
+            },
+            "not a track",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+            },
+            "as long as the clip it makes",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(channels=0), "with_sound": True}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+            },
+            "has none",
+        ),
+    ],
+)
+def test_worker_refuses_references_it_cannot_read_before_the_engine_runs(fake_engine, tmp_path, changes, message):
+    def main():
+        raise AssertionError("the engine ran")
+
+    fake_engine.main = main
+
+    with pytest.raises(RuntimeError, match=message):
+        worker.render(fake_engine, tmp_path, request(frames=73, picture_size=512, **changes), lambda _: None)

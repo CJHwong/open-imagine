@@ -43,4 +43,6 @@ omit = [
     "studio/l3_interface_adapters/gateways/image/qwen_runtime/generator.py",
     "studio/l3_interface_adapters/gateways/image/shared/mflux_runtime.py",
     "studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/flash.py",
+    # The H3 reference patches run on the engine's MLX arrays, so their test skips here as Flash's does.
+    "studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/references.py",
 ]

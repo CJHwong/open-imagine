@@ -118,6 +118,24 @@ TRACK = str(MEMORY / "track")
 SOURCE = str(MEMORY / "source.mp4")
 # The base schedule: nine sigma points, so eight transformer evaluations.
 BASE_FORWARDS = 8
+# Viggle Remake's swap schedule, as Phosphene's overlay runs it: seven knots on the 1000 grid,
+# so six Euler forwards, under a video shift of 12 and an audio shift of 3.
+REMAKE_KNOTS = "1000,896.549851,698.273997,500,250,125,0"
+REMAKE_FLAGS = [
+    "--sigma-knots",
+    REMAKE_KNOTS,
+    "--sampler",
+    "euler",
+    "--video-shift",
+    "12",
+    "--audio-shift",
+    "3",
+    "--keyframe-alignment",
+    "off",
+]
+REMAKE_FORWARDS = 6
+REMAKE_PAINTED = range(1, 5)
+
 # The audio VAE's rate, which the engine's clip carries.
 AUDIO_RATE = 32000
 
@@ -188,6 +206,92 @@ class ProgressSink(io.TextIOBase):
         pass
 
 
+def on_white(data):
+    """Put a cutout on white, the plain ground of a product shot. A bare conversion to RGB shows
+    the colours that the file keeps under its transparent pixels."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as image:
+        image = image.convert("RGBA")
+        ground = Image.new("RGB", image.size, "white")
+        ground.paste(image, mask=image.getchannel("A"))
+        return ground
+
+
+def read_references(media, references, request, stills, canvas=None):
+    """Decode the ordered references in memory. A picture goes into `stills`, where the engine
+    reads it, and holds its slot as `None`; a clip and a sound become entries of their own. A clip
+    is read on `canvas` when one is given, and on its own canvas otherwise.
+
+    Returns the entries and, in the same order, the path the engine is given for each one."""
+    if request.get("pictures"):
+        raise RuntimeError("H3 takes its pictures in the ordered references, not beside them.")
+    # Pictures alone keep today's path and weights; the ordered references exist for a clip or a sound.
+    if all(item["kind"] == "picture" for item in request["references"]):
+        raise RuntimeError("H3 takes pictures alone in `pictures`, not in the ordered references.")
+    frames, entries, paths = request["frames"], [], {}
+    seconds = frames / references.FPS
+    for index, item in enumerate(request["references"]):
+        path = str(MEMORY / f"reference-{index}")
+        paths[path] = index
+        data = base64.b64decode(item["data"])
+        if item["kind"] == "picture":
+            stills[path] = on_white(data)
+            entries.append(None)
+        elif item["kind"] == "clip":
+            found = media.probe_media(data)
+            # An edit reads its source at the clip's own short edge; a reference clip at the fixed one.
+            edge = request.get("reference_edge", references.REFERENCE_EDGE)
+            width, height = canvas or references.clip_canvas(found["width"], found["height"], edge)
+            picture = media.decode_video(data, width, height, references.FPS, frames)
+            if canvas and len(picture) < frames:
+                # Remake's makers hold the last frame of a short source; the studio refuses one first.
+                raise RuntimeError("H3 needs a source clip as long as the clip it makes, for this LoRA.")
+            sound = None
+            if item["with_sound"]:
+                if not found["has_audio"]:
+                    raise RuntimeError("H3 was asked for the sound of a clip that has none.")
+                # On the clip's own clock, from its first picture, as a source clip's sound is read.
+                sound = media.decode_source_audio(data, references.AUDIO_RATE)
+            entries.append(references.prepare_clip(picture, sound, frames))
+        elif item["kind"] == "audio":
+            entries.append(
+                references.prepare_sound(media.decode_audio(data, references.AUDIO_RATE, 0.0, seconds), frames)
+            )
+        else:
+            raise RuntimeError("H3 takes a picture, a clip or a sound as a reference.")
+    return entries, paths
+
+
+def remake_request(media, request):
+    """The request a Remake run reads, and the source's own sound, or `None`.
+
+    The source clip comes first. Each painted frame is a keyframe, and it also goes in as a picture
+    right after the clip, in keyframe order, so the prompt's `<Picture 1>` is the first painted
+    frame. The source's sound is held in the target's audio rows rather than shown as a reference."""
+    references = request.get("references", ())
+    if not references or references[0]["kind"] != "clip" or any(item["kind"] == "clip" for item in references[1:]):
+        raise RuntimeError("H3 needs one source clip, first, for this LoRA.")
+    if len(request.get("keyframes", ())) not in REMAKE_PAINTED:
+        raise RuntimeError("H3 takes 1 to 4 painted frames for this LoRA.")
+    if request.get("audio"):
+        raise RuntimeError("H3 drives this LoRA with the source's own sound, not a track.")
+    source = references[0]
+    sound = None
+    if source["with_sound"]:
+        sound = base64.b64decode(source["data"])
+        if not media.probe_media(sound)["has_audio"]:
+            raise RuntimeError("H3 was asked for the sound of a clip that has none.")
+    painted = [{"kind": "picture", "data": keyframe["png"]} for keyframe in request["keyframes"]]
+    changed = {
+        **request,
+        "references": [{**source, "with_sound": False}, *painted, *references[1:]],
+        "picture_size": min(request["width"], request["height"]),
+        "forwards": REMAKE_FORWARDS,
+    }
+    return changed, sound
+
+
 def render(engine, models, request, emit):
     media = load_module(Path(__file__).with_name("media.py"), "_open_imagine_h3_media")
     media.check_tools()
@@ -213,17 +317,33 @@ def render(engine, models, request, emit):
     # Pictures keep their own shape: the engine sizes each one to `picture_size` on its short edge.
     for index, encoded in enumerate(request.get("pictures", ())):
         path = str(MEMORY / f"picture-{index}.png")
-        with Image.open(io.BytesIO(base64.b64decode(encoded))) as image:
-            # Put a cutout on white, the plain ground of a product shot. A bare conversion to
-            # RGB shows the colours that the file keeps under its transparent pixels.
-            image = image.convert("RGBA")
-            ground = Image.new("RGB", image.size, "white")
-            ground.paste(image, mask=image.getchannel("A"))
-            stills[path] = ground
+        stills[path] = on_white(base64.b64decode(encoded))
         flags += ["--reference", path]
     if request.get("pictures"):
         flags += ["--reference-size", str(request["picture_size"])]
-    track = base64.b64decode(request["audio"]) if request.get("audio") else None
+    # A LoRA trained on FL2VA, such as Remake, runs on that pack in the ref2va layout. Its makers
+    # never ran it on the Ref2VA pack or on Flash, which drops blocks it writes.
+    fl2va = request.get("transformer") == "fl2va"
+    if fl2va and request.get("flash"):
+        raise RuntimeError("H3 runs this LoRA on the base model, not on Flash.")
+    source_sound = None
+    if fl2va:
+        request, source_sound = remake_request(media, request)
+        flags += REMAKE_FLAGS
+    # One load of the module serves the reading and the install: a second load makes new classes,
+    # and the install would not know the clips and sounds of the first.
+    references = (
+        load_module(Path(__file__).with_name("references.py"), "_open_imagine_h3_references")
+        if request.get("references")
+        else None
+    )
+    canvas = (request["width"], request["height"]) if fl2va else None
+    entries, paths = read_references(media, references, request, stills, canvas) if references else ([], {})
+    for path in paths:
+        flags += ["--reference", path]
+    if entries:
+        flags += ["--reference-size", str(request["picture_size"])]
+    track = source_sound or (base64.b64decode(request["audio"]) if request.get("audio") else None)
     if track is not None:
         reason = drive_refusal(media, track, float(request.get("audio_start") or 0.0))
         if reason:
@@ -245,13 +365,17 @@ def render(engine, models, request, emit):
     for lora in request.get("loras", ()):
         flags += ["--lora", f"{lora['path']}:{lora['scale']}"]
     forwards = request.get("forwards", BASE_FORWARDS)
-    pack = "h3-dit-q8"
+    pack = "h3-dit-q8" if fl2va or not entries else "h3-ref-dit-q8"
     if request.get("flash"):
         # Flash has one transformer for pictures and one for every other clip.
-        pack = "h3-flash-ref-dit-q8" if request.get("pictures") else "h3-flash-dit-q8"
+        pack = "h3-flash-ref-dit-q8" if request.get("pictures") or entries else "h3-flash-dit-q8"
         flags += load_module(Path(__file__).with_name("flash.py"), "_open_imagine_h3_flash").install(engine)
+    if references:
+        references.install(engine, entries, paths, fl2va)
 
-    held = set(stills) | ({TRACK} if track is not None else set()) | ({SOURCE} if clip is not None else set())
+    held = (
+        set(stills) | set(paths) | ({TRACK} if track is not None else set()) | ({SOURCE} if clip is not None else set())
+    )
 
     class MemoryPath(PosixPath):
         def is_file(self, *args, **kwargs):
@@ -272,6 +396,11 @@ def render(engine, models, request, emit):
         seconds = request["frames"] / 24 + 1
         if duration_seconds is not None:
             seconds = min(seconds, duration_seconds)
+        if source_sound is not None:
+            # A Remake drive is the source's own sound, so it starts at the source's first picture,
+            # as the source's frames do. A sound that starts earlier would lead the lips.
+            first = round(max(0.0, start_seconds) * sample_rate)
+            return media.decode_source_audio(track, sample_rate)[:, first : first + round(seconds * sample_rate)]
         return media.decode_audio(track, sample_rate, start_seconds, seconds)
 
     original = engine.Recorder

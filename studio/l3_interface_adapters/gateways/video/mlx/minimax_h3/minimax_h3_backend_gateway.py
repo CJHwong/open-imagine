@@ -28,7 +28,7 @@ from .capabilities import (
 )
 from .launcher import uv_launcher
 from .media import probe_media
-from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, weights_ready
+from .runtime import DEFAULT_ENGINE, DEFAULT_MODELS, MAX_RESULT_BYTES, missing_pack, weights_ready
 
 
 def unfit(lora_id, applied, unaccounted):
@@ -177,10 +177,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         name = self._variant.name
         if not weights_ready(models, self._variant.pack):
             raise InvalidJob(f"{name} weights are incomplete. Complete the {name} weight setup before generating.")
-        if picture_pack and not weights_ready(models, picture_pack):
-            raise InvalidJob(
-                f"The {name} picture pack is incomplete. Complete the {name} picture pack setup, or remove the pictures."
-            )
+        if picture_pack and (refusal := missing_pack(models, picture_pack)):
+            raise InvalidJob(f"{refusal} Or remove the pictures.")
         seed = job.seed if job.seed is not None else secrets.randbelow(2**32)
         # On an extend, the one keyframe ends the clip, and the worker reads -1 as that frame.
         ending = job.source is not None
