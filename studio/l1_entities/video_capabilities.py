@@ -414,6 +414,22 @@ class VideoCapabilities:
         """The LoRAs a request picks, checked against the ones this model offers in this mode."""
         return parse_loras(raw, self.loras, self.max_loras, mode)
 
+    def with_loras(self, mode: VideoMode, picks: tuple[LoraUse, ...]) -> VideoMode:
+        """The mode with the inputs its picked LoRAs add or take away: the keyframes a LoRA adds,
+        and no plain pictures under a LoRA that takes none."""
+        chosen = [lora for lora in self.loras if any(pick.id == lora.id for pick in picks)]
+        added = [lora.keyframes for lora in chosen if lora.keyframes[1]]
+        if not added and all(lora.pictures for lora in chosen):
+            return mode
+        kept = all(lora.pictures for lora in chosen)
+        references = tuple(kind for kind in mode.references if kind.kind != KEYFRAME or not added)
+        references = tuple(kind for kind in references if kind.kind != PICTURE or kept)
+        if added:
+            fewest = max(low for low, _ in added)
+            most = min(high for _, high in added)
+            references += (ReferenceKind(KEYFRAME, fewest, most),)
+        return self._with_references(replace(mode, references=references, derived_references=False))
+
     def mode(self, mode_id: str) -> VideoMode:
         """The mode with this id. A backend with no modes has one, and it is generate."""
         if not self.modes:

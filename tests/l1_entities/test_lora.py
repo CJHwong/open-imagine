@@ -144,3 +144,10 @@ def test_a_lora_runs_only_in_the_modes_it_names():
     assert parse_loras([{"id": "remake"}], (remake,), 1) == (LoraUse("remake", 1.0),)
     with pytest.raises(InvalidJob, match=r"^LoRA remake runs only in edit\.$"):
         parse_loras([{"id": "remake"}], (remake,), 1, "generate")
+
+
+def test_a_lora_adds_keyframes_as_fewest_then_most():
+    assert Lora("remake", "Remake", keyframes=(1, 4)).keyframes == (1, 4)
+    for wrong in ((4, 1), (-1, 2)):
+        with pytest.raises(ValueError, match="fewest, most"):
+            Lora("remake", "Remake", keyframes=wrong)

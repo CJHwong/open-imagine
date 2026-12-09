@@ -302,6 +302,33 @@ def check_lora_modes(browser, base, clip, failures):
     page.wait_for_timeout(400)
     kept = page.evaluate("() => videoLoraDoor.picks('video')")
     record(failures, kept == [{"id": "remake", "strength": 1}], "lora-pick-survives-other-modes", kept)
+    # A LoRA that adds keyframes and takes the pictures away reshapes the mode it runs in.
+    page.evaluate(
+        """() => {
+          const remake = STUDIO.video.capabilities.loras[0];
+          remake.keyframes = [1, 4];
+          remake.pictures = false;
+          videoLoraDoor.setPicks('video', [{id: 'remake', strength: 1}]);
+          syncVideoMode();
+        }"""
+    )
+    page.wait_for_timeout(300)
+    shaped = page.evaluate(
+        "() => { const mode = videoModeInForce(); return [mode.min_references, mode.max_references, mode.max_pictures]; }"
+    )
+    record(failures, shaped == [1, 4, 0], "lora-reshapes-its-mode", shaped)
+    page.fill("#video-prompt", "A red ball rolls.")
+    page.wait_for_timeout(500)
+    reason = page.locator("#video-generate").inner_text()
+    record(failures, "Keyframes needed: at least 1" in reason, "lora-keyframes-hold-the-run", reason)
+    page.evaluate(
+        """() => {
+          const remake = STUDIO.video.capabilities.loras[0];
+          remake.keyframes = [0, 0];
+          remake.pictures = true;
+          syncVideoMode();
+        }"""
+    )
 
     def without_loras(route):
         # The stub offers no LoRA of this name, so the run goes without it.

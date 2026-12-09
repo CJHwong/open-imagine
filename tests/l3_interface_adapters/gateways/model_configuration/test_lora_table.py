@@ -168,3 +168,29 @@ def test_only_a_video_policy_takes_a_credit_line():
         parse_lora_tables({"loras": [entry]}, "an_image", policy=LoraTablePolicy(mode_scoped=True))
     with pytest.raises(ConfigError, match="credit must be text"):
         parse_lora_tables({"loras": [{**entry, "credit": 3}]}, "a_video", policy=video)
+
+
+def test_a_video_table_declares_the_keyframes_pictures_and_transformer_of_a_lora():
+    from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import VIDEO_OPTION_FIELDS
+
+    entry = {
+        "id": "remake",
+        "label": "Remake",
+        "path": "/synthetic.safetensors",
+        "keyframes": [1, 4],
+        "pictures": False,
+        "transformer": "fl2va",
+    }
+    video = LoraTablePolicy(mode_scoped=True, supported_options=VIDEO_OPTION_FIELDS)
+    files = parse_lora_tables({"loras": [entry, {**entry, "id": "plain", "transformer": ""}]}, "a_video", policy=video)
+    remake = files.files[0]
+    assert (remake.lora.keyframes, remake.lora.pictures, remake.transformer) == ((1, 4), False, "fl2va")
+    assert files.transformers() == {"remake": "fl2va"}
+    for wrong, message in (
+        ({"keyframes": [1]}, "keyframes must be two whole numbers"),
+        ({"keyframes": [4, 1]}, "fewest, most"),
+        ({"pictures": "no"}, "pictures must be true or false"),
+        ({"transformer": 3}, "transformer must be text"),
+    ):
+        with pytest.raises(ConfigError, match=message):
+            parse_lora_tables({"loras": [{**entry, **wrong}]}, "a_video", policy=video)

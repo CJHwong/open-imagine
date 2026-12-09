@@ -34,6 +34,9 @@ class LoraFile:
     lora: Lora
     path: str
     modes: tuple[str, ...] = ()
+    transformer: str = ""
+    """The transformer the gateway loads for this LoRA, as the table declares it, or empty for
+    the model's own. A gateway fact like the path: it never reaches the page or the API."""
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,10 @@ class LoraFiles:
         unknown = {mode for item in self.files for mode in item.modes} - modes
         if unknown:
             raise StudioError(f"A LoRA names a mode that {name} does not have: {', '.join(sorted(unknown))}")
+
+    def transformers(self) -> dict[str, str]:
+        """Each LoRA that needs its own transformer, by id."""
+        return {item.lora.id: item.transformer for item in self.files if item.transformer}
 
     def paths(self, picks: tuple[LoraUse, ...]) -> tuple[tuple[str, float], ...]:
         """Each pick as the file and strength its engine loads, in the order picked."""

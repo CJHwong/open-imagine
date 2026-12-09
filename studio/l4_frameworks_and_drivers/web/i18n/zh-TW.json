@@ -1119,6 +1119,7 @@
   "page.video.reason.describeChange": "描述要改的地方",
   "page.video.reason.effect": "選擇一個效果",
   "page.video.reason.frameZero": "把風格圖片設在第 0 格",
+  "page.video.reason.keyframes": "至少加入 {count} 張關鍵影格",
   "page.video.reason.lookImage": "加入以第一格畫面製作的風格圖片",
   "page.video.reason.oneLookImage": "請移除多餘的參考圖",
   "page.video.reason.picturesOrKeyframes": "請移除關鍵影格或參考圖",

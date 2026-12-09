@@ -107,6 +107,17 @@ def discovery_schemas() -> dict[str, Any]:
                     "description": "The mode ids the LoRA runs in. Empty means every mode; a pick in another mode is refused.",
                 },
                 "credit": {"type": "string", "description": "The line its author asks a result to carry, or empty."},
+                "keyframes": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "[fewest, most] keyframes the LoRA adds to its modes, in place of their own. [0, 0] adds none.",
+                },
+                "pictures": {
+                    "type": "boolean",
+                    "description": "False when the LoRA takes its modes' plain pictures away.",
+                },
             },
             "description": 'A LoRA the model offers. Send it as {"id": id, "strength": number} in loras.',
         },

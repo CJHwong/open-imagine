@@ -1075,6 +1075,11 @@ another mode gets `400`, "LoRA {id} runs only in {modes}.", and the page offers 
 its modes. A LoRA's `credit` is the line its author asks a result to carry. The page shows it
 beside the LoRA and beside each clip the LoRA made.
 
+A LoRA can change what its modes take. `keyframes` is `[fewest, most]` keyframes it adds, in place
+of the mode's own; in a mode that keeps its source's length they are pinned on the source's
+timeline, and the run refuses one outside the source. `pictures: false` takes the mode's plain
+pictures away. A run that picks such a LoRA is checked against the mode with those changes.
+
 The result records the LoRAs that ran, each at the strength it got: `loras` on each image and
 each batch item, and the `X-Studio-Loras` header, a JSON list, on a video's MP4.
 

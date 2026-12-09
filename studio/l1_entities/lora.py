@@ -31,6 +31,10 @@ class Lora:
     `modes` lists the modes the LoRA runs in; empty means every mode. A pick in another mode is
     refused, and the page offers the LoRA only in its modes. `credit` is the line its author
     asks a result to carry, which the page shows beside the LoRA and the clip it made.
+
+    A LoRA can change what its modes take. `keyframes` is the (fewest, most) keyframes it adds
+    to them, pinned on the clip's timeline; (0, 0) adds none. `pictures` False takes the mode's
+    plain pictures away, for a LoRA that was trained on its keyframes alone.
     """
 
     id: str
@@ -44,12 +48,16 @@ class Lora:
     hint: str = ""
     modes: tuple[str, ...] = ()
     credit: str = ""
+    keyframes: tuple[int, int] = (0, 0)
+    pictures: bool = True
 
     def __post_init__(self) -> None:
         if not LORA_ID.fullmatch(self.id):
             raise ValueError(f"LoRA id {self.id!r} must use lowercase letters, digits and underscores")
         if not self.min_strength <= 0 < self.max_strength:
             raise ValueError(f"LoRA {self.id!r} needs a strength range from 0 or below to above 0")
+        if not 0 <= self.keyframes[0] <= self.keyframes[1]:
+            raise ValueError(f"LoRA {self.id!r} needs keyframes as (fewest, most), from 0")
         if not self.min_strength <= self.strength <= self.max_strength:
             raise ValueError(f"LoRA {self.id!r} starts outside its own strength range")
         if self.strength_step <= 0:

@@ -12,7 +12,7 @@ from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import OPTION_FIELDS, LoraTablePolicy
 
-KEYS = {"id", "label", "path", "modes", "credit"} | OPTION_FIELDS
+KEYS = {"id", "label", "path", "modes", "credit", "keyframes", "pictures", "transformer"} | OPTION_FIELDS
 SECTION_KEYS = frozenset({"loras", "max_loras"})
 """The keys a model's table holds for its LoRAs."""
 NUMBERS = ("strength", "min_strength", "max_strength", "strength_step")
@@ -71,7 +71,12 @@ def _file(entry, backend_id: str, policy: LoraTablePolicy) -> LoraFile:
     modes = entry.get("modes", [])
     if not isinstance(modes, list) or any(not isinstance(mode, str) for mode in modes):
         raise ModelConfigurationError(f"{where} {entry['id']}: modes must be a list of mode ids")
-    for key in ("trigger", "hint", "credit"):
+    keyframes = entry.get("keyframes", [0, 0])
+    if not isinstance(keyframes, list) or len(keyframes) != 2 or any(type(value) is not int for value in keyframes):
+        raise ModelConfigurationError(f"{where} {entry['id']}: keyframes must be two whole numbers, fewest then most")
+    if not isinstance(entry.get("pictures", True), bool):
+        raise ModelConfigurationError(f"{where} {entry['id']}: pictures must be true or false")
+    for key in ("trigger", "hint", "credit", "transformer"):
         if not isinstance(entry.get(key, ""), str):
             raise ModelConfigurationError(f"{where} {entry['id']}: {key} must be text")
     try:
@@ -83,9 +88,11 @@ def _file(entry, backend_id: str, policy: LoraTablePolicy) -> LoraFile:
             trigger=entry.get("trigger", ""),
             hint=entry.get("hint", ""),
             credit=entry.get("credit", ""),
+            keyframes=(keyframes[0], keyframes[1]),
+            pictures=entry.get("pictures", True),
             # The file keeps the modes; an offer puts them on the record where a model needs them.
             modes=(),
         )
     except ValueError as error:
         raise ModelConfigurationError(f"{where}: {error}") from None
-    return LoraFile(lora, entry["path"], tuple(modes))
+    return LoraFile(lora, entry["path"], tuple(modes), entry.get("transformer", ""))

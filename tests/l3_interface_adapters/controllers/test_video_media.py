@@ -676,3 +676,58 @@ def test_a_lora_that_names_its_modes_is_refused_in_another():
         video_job(body(loras=[{"id": "remake"}]), offered)
     with pytest.raises(InvalidJob, match="runs only in edit"):
         plan_request(body(loras=[{"id": "remake"}]), "video-fake", offered)
+
+
+def remake_offer():
+    from studio.l1_entities.lora import Lora
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4), pictures=False)
+    return capabilities(EDIT_MODE, loras=(remake,), max_loras=1)
+
+
+def pinned(frame):
+    return {"name": "paint.png", "image": png(), "frame_index": frame, "strength": 1.0}
+
+
+def test_a_lora_adds_its_keyframes_to_an_edit_and_takes_its_pictures_away():
+    job = video_job(source_body("edit", loras=[{"id": "remake"}], references=[pinned(12), pinned(40)]), remake_offer())
+
+    assert [reference.frame_index for reference in job.references] == [12, 40]
+    assert job.pictures == ()
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    (
+        ({"references": [pinned(12)]}, "keyframe"),
+        ({"loras": [{"id": "remake"}]}, "keyframe"),
+        ({"loras": [{"id": "remake"}], "references": [pinned(n) for n in range(5)]}, "at most 4"),
+        ({"loras": [{"id": "remake"}], "references": [pinned(12), picture()]}, "picture"),
+    ),
+)
+def test_an_edit_takes_keyframes_only_from_a_lora_that_adds_them(fields, message):
+    with pytest.raises(InvalidJob, match=message):
+        video_job(source_body("edit", **fields), remake_offer())
+
+
+def test_a_plan_counts_the_keyframes_a_lora_adds():
+    planned = plan_request(
+        source_body("edit", loras=[{"id": "remake"}], reference_count=4, source=None), "video-fake", remake_offer()
+    )
+
+    assert planned.references == 4
+    with pytest.raises(InvalidJob, match="between 0 and 4"):
+        plan_request(
+            source_body("edit", loras=[{"id": "remake"}], reference_count=5, source=None), "video-fake", remake_offer()
+        )
+
+
+def test_a_lora_without_pictures_keeps_the_mode_s_keyframes():
+    from studio.l1_entities.lora import Lora
+
+    plain = Lora("plain", "Plain", pictures=False)
+    offered = capabilities(REFERENCE_GENERATE, loras=(plain,), max_loras=1)
+
+    assert video_job(body(loras=[{"id": "plain"}]), offered).loras[0].id == "plain"
+    with pytest.raises(InvalidJob, match="takes no pictures"):
+        video_job(body(loras=[{"id": "plain"}], references=[picture()]), offered)

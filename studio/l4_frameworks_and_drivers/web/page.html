@@ -942,7 +942,9 @@
     if (mode.needs_clip && !mode.source && !videoAdapterInForce()) return t('page.video.reason.effect');
     const tooLong = sourceTooLong(mode);
     if (tooLong) return tooLong;
-    if (mode.min_references && (videoStudio.imageReferences || []).length < mode.min_references) return t('page.video.reason.lookImage');
+    if (mode.min_references && (videoStudio.imageReferences || []).length < mode.min_references) {
+      return mode.keyframes_from_lora ? t('page.video.reason.keyframes', {count: mode.min_references}) : t('page.video.reason.lookImage');
+    }
     if (mode.max_references && (videoStudio.imageReferences || []).length > mode.max_references) return t('page.video.reason.oneLookImage');
     if (mode.reference_frame_index != null && videoStudio.imageReferences?.[0]?.frameIndex !== mode.reference_frame_index) return t('page.video.reason.frameZero');
     const pictures = mode.needs_clip ? 0 : (videoStudio.pictures || []).length;
@@ -1336,7 +1338,26 @@
     return mode.id === 'generate' || mode.id === 'edit' ? t('page.mode.' + mode.id) : mode.label;
   }
 
+  // The mode with the inputs its picked LoRAs add or take away, as the controller reads it: a
+  // LoRA's keyframes in place of the mode's own, and no plain pictures under a LoRA without them.
   function videoModeInForce() {
+    const mode = videoBaseMode();
+    const offered = videoCapabilities()?.loras || [];
+    const picks = videoLoraDoor ? videoLoraDoor.picks('video') : [];
+    const chosen = offered.filter((lora) => picks.some((pick) => pick.id === lora.id));
+    const added = chosen.filter((lora) => lora.keyframes && lora.keyframes[1]);
+    const kept = chosen.every((lora) => lora.pictures !== false);
+    if (!added.length && kept) return mode;
+    const references = (mode.references || []).filter((kind) => !(kind.kind === 'keyframe' && added.length) && !(kind.kind === 'picture' && !kept));
+    const changed = {...mode, references, max_pictures: kept ? mode.max_pictures : 0};
+    if (!added.length) return changed;
+    const fewest = Math.max(...added.map((lora) => lora.keyframes[0]));
+    const most = Math.min(...added.map((lora) => lora.keyframes[1]));
+    references.push({kind: 'keyframe', minimum: fewest, maximum: most, positions: null});
+    return {...changed, min_references: fewest, max_references: most, keyframes_from_lora: true};
+  }
+
+  function videoBaseMode() {
     const list = videoModeList();
     if (!list.length) return {id: 'generate', label: t('page.mode.generate'), hint: '', needs_clip: false};
     const mode = list.find(function (mode) { return mode.id === videoMode; }) || list[0];
@@ -1782,7 +1803,7 @@
   function videoLoraHeld() {
     const capabilities = videoCapabilities();
     if (!capabilities || capabilities.loras_with_audio) return '';
-    if (videoModeInForce().needs_clip || !videoStudio.audio) return '';
+    if (videoBaseMode().needs_clip || !videoStudio.audio) return '';
     return t('page.video.loraHeld');
   }
 
@@ -1792,13 +1813,15 @@
       // A LoRA that names its modes is offered only in them. A pick made in another mode stays
       // stored, and comes back with the mode.
       offer: function () {
-        const mode = videoModeInForce().id;
+        const mode = videoBaseMode().id;
         return (videoCapabilities()?.loras || []).filter((lora) => !(lora.modes || []).length || lora.modes.includes(mode));
       },
       max: function () { return videoCapabilities()?.max_loras || 0; },
       held: videoLoraHeld,
       changed: function () {
         syncVideoLoras();
+        // A LoRA can add keyframes or take the pictures away, so the form redraws its mode.
+        syncVideoMode();
         document.dispatchEvent(new CustomEvent('draft-change', {detail: 'video'}));
       },
     });

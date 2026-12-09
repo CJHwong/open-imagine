@@ -143,6 +143,14 @@ class Labelled:
     labels: tuple[str, ...]
 
 
+def check_pins(frame_indices: tuple[int, ...], source_frames: int) -> None:
+    """Refuse a keyframe pinned past the source clip. The controller cannot read the clip, so
+    a gateway calls this with the frame count it decoded."""
+    for index in frame_indices:
+        if not 0 <= index < source_frames:
+            raise InvalidJob(f"A keyframe at frame {index} is outside the source clip's {source_frames} frames.")
+
+
 def reference_labels(
     media: tuple[tuple[str, bool], ...],
     keyframes: int,
