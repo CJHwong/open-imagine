@@ -44,6 +44,11 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   run the gateway asks the child for the clip's frame count after the resample to 24 fps, and
   refuses a clip outside those lengths before any weight loads. `ref2va` takes three clips;
   three ran the Spark out of memory at 288p on 2026-11-24.
+- A source clip to extend, up to 145 frames at 24 fps, with an optional ending frame on the last
+  new frame. The source's last frame anchors the window's first frame, and the 17 frames before
+  it ride with their sound as carried rows before the window, as the MLX engine extends. diffusers
+  has no carried rows, so the child places them itself, in the MLX engine's layout. The clip keeps
+  every source frame at its own time and adds the new frames at 24 fps from the source's end.
 - 73 to 345 frames at 24 fps, which is 3 to 14.4 s. The pipeline's own floor is 5 s, a class
   property that only its two input checks read. The child lowers it to 3 s, the Mac backend's
   floor. On the DGX Spark on 2026-12-02, at 512 × 288 and 73 frames, Flash text, Flash first and

@@ -1003,6 +1003,8 @@ at any size. It takes a still only at `frame_index` 0 or the last frame. With an
 it needs one or two stills, which it reads as pictures of what to show wherever they sit. The
 track steers the sound the model generates, as a voice or a sound to follow; the clip is not
 timed to it and does not carry it. A track with no still fails with an error that asks for one.
+An extend on either H3 backend on CUDA takes a source of up to 145 frames at 24 fps, adds at most
+328 frames, and takes one keyframe, on the last new frame.
 HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) takes the same inputs in six steps and has no
 Fast mode: it refuses `fast_mode: true`.
 

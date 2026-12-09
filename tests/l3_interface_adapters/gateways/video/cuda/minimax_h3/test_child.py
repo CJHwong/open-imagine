@@ -135,7 +135,17 @@ class MiniMaxH3ResizeStep:
         return components, state
 
 
-class MiniMaxH3PrepareLayoutStep:
+class BlockBase:
+    """`ModularPipelineBlocks`: a block reads and writes its state through these two calls."""
+
+    def get_block_state(self, state):
+        return state
+
+    def set_block_state(self, state, block_state):
+        state.saved = True
+
+
+class MiniMaxH3PrepareLayoutStep(BlockBase):
     """diffusers' `t2va` and `fl2va` layout step: one rotary time per row, keyframe blocks after
     the text, each at the text length."""
 
@@ -150,6 +160,14 @@ class MiniMaxH3PrepareLayoutStep:
                 999 if anchor == "last" else 0
             )
         return times, "tags", "video", "audio", "text", len(anchors) * rows, 0
+
+    @property
+    def inputs(self):
+        return [("input", "keyframe_anchors")]
+
+    def __call__(self, components, state):
+        state.layout = self.build_packed_sequence(*state.layout_arguments)
+        return components, state
 
 
 class Switch:
@@ -216,7 +234,14 @@ def workflow_blocks():
             prepare_layout=MiniMaxH3PrepareLayoutStep(),
         ),
         fl2va=Sequence(
-            "prepare_layout", "set_timesteps", "denoise", "after_denoise", prepare_layout=MiniMaxH3PrepareLayoutStep()
+            "prepare_layout",
+            "prepare_condition_latents",
+            "prepare_latents",
+            "prepare_latents_fl2va",
+            "set_timesteps",
+            "denoise",
+            "after_denoise",
+            prepare_layout=MiniMaxH3PrepareLayoutStep(),
         ),
         ref2va=Sequence(
             "prepare_layout",
@@ -248,16 +273,6 @@ class NoGrad:
 
     def __exit__(self, *_):
         return False
-
-
-class BlockBase:
-    """`ModularPipelineBlocks`: a block reads and writes its state through these two calls."""
-
-    def get_block_state(self, state):
-        return state
-
-    def set_block_state(self, state, block_state):
-        state.saved = True
 
 
 class VideoDecode(BlockBase):
@@ -337,6 +352,7 @@ def world(monkeypatch, tmp_path):
     layout = fake_module(
         "diffusers.modular_pipelines.minimax_h3.before_denoise",
         _ROPE_FRAME_RESCALE=5.0 / 3.0,
+        MiniMaxH3PrepareLayoutStep=MiniMaxH3PrepareLayoutStep,
         patchify_video_latents=patchify,
     )
     encoders = fake_module(
@@ -2077,9 +2093,12 @@ def test_a_window_repeats_the_last_source_frame_and_refuses_a_longer_source():
         child.held_window(frames, 2)
 
 
-def fake_video_av(monkeypatch, times, codec="h264", rate=30, streams=True, size=(64, 36), failure=None, durations=None):
+def fake_video_av(
+    monkeypatch, times, codec="h264", rate=30, streams=True, size=(64, 36), failure=None, durations=None, sounds=()
+):
     """PyAV with one picture stream whose frames show their own index in the red channel, and
-    record no duration unless `durations` gives one per frame, in hundredths of a second."""
+    record no duration unless `durations` gives one per frame, in hundredths of a second. The
+    file also holds the sound `sounds`, none by default."""
     durations = durations or [0] * len(times)
 
     class Frame:
@@ -2091,14 +2110,23 @@ def fake_video_av(monkeypatch, times, codec="h264", rate=30, streams=True, size=
             return Image.new("RGB", size, (self.index, 0, 0))
 
     stream = SimpleNamespace(
-        codec_context=SimpleNamespace(name=codec, width=size[0], height=size[1]), average_rate=rate
+        type="video",
+        start_time=None,
+        codec_context=SimpleNamespace(name=codec, width=size[0], height=size[1]),
+        average_rate=rate,
     )
+
+    class Streams(list):
+        def __init__(self):
+            super().__init__([*([stream] if streams else []), *sounds])
+            self.video = [stream] if streams else []
+            self.audio = list(sounds)
 
     class Container:
         def __init__(self, source):
             if failure is not None:
                 raise failure
-            self.streams = SimpleNamespace(video=[stream] if streams else [])
+            self.streams = Streams()
 
         def __enter__(self):
             return self
@@ -2384,3 +2412,442 @@ def test_video_to_audio_holds_the_source_shows_its_first_frame_and_delivers_its_
         "frame_rate": 29.97,
         "steps": 5,
     }
+
+
+MLX_LAYOUT = json.loads((Path(__file__).with_name("mlx_carried_layout.json")).read_text())
+WINDOW = {"frames": 7, "height": 4, "width": 6, "audio": 12, "patch": (1, 2, 2), "channels": 2}
+
+
+@pytest.mark.parametrize(
+    ("case", "anchors", "offset"), [("first", ("first",), 0.0), ("first_last", ("first", "last"), 0.25)]
+)
+def test_the_carried_layout_is_the_mlx_engines_row_for_row(case, anchors, offset):
+    wanted = MLX_LAYOUT[case]
+
+    layout = child.carried_layout(7, WINDOW, anchors, {"frames": 5, "audio": 30, "offset": offset})
+
+    assert np.array_equal(layout["positions"].astype(np.float32), np.asarray(wanted["positions"], dtype=np.float32))
+    assert layout["video"].tolist() == wanted["video"] and layout["audio"].tolist() == wanted["audio"]
+    assert (layout["condition_video"], layout["condition_audio"]) == (
+        wanted["condition_video"],
+        wanted["condition_audio"],
+    )
+
+
+def test_a_last_keyframe_moved_inside_the_window_sits_on_its_own_frame():
+    carried = {"frames": 5, "audio": 30, "offset": 0.0}
+
+    layout = child.carried_layout(7, WINDOW, ("first", "frame:9"), carried)
+
+    target = 7 + child.rope_span(5)
+    # The second keyframe block follows the five carried frames and the first keyframe, six rows each.
+    assert layout["positions"][7 + 6 * 6, 0] == pytest.approx(target + 9 * 5 / 3)
+    assert child.anchor_time("frame:21", 7, target) == pytest.approx(child.anchor_time("last", 7, target))
+
+
+class Tags(np.ndarray):
+    def to(self, dtype):
+        return np.asarray(self, dtype=dtype)
+
+
+@pytest.fixture
+def layout_torch(world, monkeypatch):
+    torch = sys.modules["torch"]
+    for name, value in (
+        ("from_numpy", lambda array: array),
+        ("empty", lambda length, dtype: np.zeros(length, dtype=dtype)),
+        ("long", np.int64),
+        ("arange", np.arange),
+        ("cat", lambda parts: Tensor(np.concatenate([part.array for part in parts]))),
+    ):
+        monkeypatch.setattr(torch, name, value, raising=False)
+    return torch
+
+
+def layout_state(**fields):
+    tags = np.array([1] * 6 + [0]).view(Tags)
+    state = {
+        "history_latents": None,
+        "history_audio_rows": None,
+        "history_audio_offset": None,
+        "last_frame": None,
+        "layout_arguments": (tags, 7, 4, 6, 12, (1, 2, 2), 2, 2, 0, ("first", "last")),
+        **fields,
+    }
+    return SimpleNamespace(**state)
+
+
+def test_without_carried_rows_the_layout_is_diffusers_own(layout_torch):
+    layout, *_ = child.history_steps()
+    state = layout_state()
+
+    layout()(SimpleNamespace(audio_channels=2), state)
+
+    plain = MiniMaxH3PrepareLayoutStep.build_packed_sequence(*state.layout_arguments)
+    assert np.array_equal(state.layout[0], plain[0]) and state.layout[1:] == plain[1:]
+
+
+def test_without_carried_rows_a_keyframe_inside_the_clip_keeps_the_timed_layout(layout_torch):
+    """The carried layout is the one `fl2va` layout, so a keyframe on frame 36 sits at the text
+    length plus 36 times 5/3, as `timed_layout` places it."""
+    layout, *_ = child.history_steps()
+    state = layout_state()
+    state.layout_arguments = (*state.layout_arguments[:-1], ("first", "frame:36", "last"))
+
+    layout()(SimpleNamespace(audio_channels=2), state)
+
+    rows = (4 // 2) * (6 // 2)
+    assert set(state.layout[0][7 + rows : 7 + 2 * rows, 0]) == {7 + 36 * 5 / 3}
+
+
+def test_carried_rows_take_the_mlx_layout_with_tags_and_moved_last_keyframe(layout_torch):
+    layout, *_ = child.history_steps()
+    state = layout_state(
+        history_latents=Tensor(np.zeros((1, 4, 5, 4, 6))),
+        history_audio_rows=Tensor(np.zeros((60, 8))),
+        history_audio_offset=0.25,
+        last_frame=9,
+    )
+
+    layout()(SimpleNamespace(audio_channels=2), state)
+
+    positions, tags, video, audio, text, condition_video, condition_audio = state.layout
+    wanted = child.carried_layout(7, WINDOW, ("first", "frame:9"), {"frames": 5, "audio": 30, "offset": 0.25})
+    assert np.array_equal(positions, wanted["positions"])
+    assert tags[:7].tolist() == [1] * 6 + [0] and set(tags[audio].tolist()) == {2} and set(tags[video].tolist()) == {0}
+    assert text.tolist() == list(range(7)) and (condition_video, condition_audio) == (42, 60)
+
+
+def test_a_moved_last_keyframe_alone_takes_the_carried_layout_with_nothing_carried(layout_torch):
+    layout, *_ = child.history_steps()
+    state = layout_state(last_frame=3)
+
+    layout()(SimpleNamespace(audio_channels=2), state)
+
+    wanted = child.carried_layout(7, WINDOW, ("first", "frame:3"), {"frames": 0, "audio": 0, "offset": 0.0})
+    assert np.array_equal(state.layout[0], wanted["positions"]) and state.layout[5:] == (12, 0)
+
+
+def test_the_carried_picture_leads_the_conditioning_and_the_carried_sound_leads_the_audio(layout_torch):
+    _, prepend, hold = child.history_steps()
+    state = SimpleNamespace(
+        history_latents="carried",
+        condition_latents=["first", "last"],
+        history_audio_rows=Tensor([[1.0]]),
+        audio_latents=Tensor([[2.0], [3.0]]),
+    )
+
+    prepend()(None, state)
+    hold()(None, state)
+
+    assert state.condition_latents == ["carried", "first", "last"]
+    assert state.audio_latents.array.ravel().tolist() == [1.0, 2.0, 3.0]
+
+
+def test_without_carried_rows_the_conditioning_and_audio_stay_as_they_are(layout_torch):
+    _, prepend, hold = child.history_steps()
+    audio = Tensor([[2.0]])
+    state = SimpleNamespace(
+        history_latents=None, condition_latents=["first"], history_audio_rows=None, audio_latents=audio
+    )
+
+    prepend()(None, state)
+    hold()(None, state)
+
+    assert state.condition_latents == ["first"] and state.audio_latents is audio and state.saved
+
+
+def test_the_history_steps_declare_what_they_read_and_write(layout_torch):
+    layout, prepend, hold = child.history_steps()
+
+    assert [name for _, name in layout().inputs] == [
+        "keyframe_anchors",
+        "history_latents",
+        "history_audio_rows",
+        "history_audio_offset",
+        "last_frame",
+    ]
+    assert [name for _, name in prepend().inputs] == ["history_latents", "condition_latents"]
+    assert [name for _, name in hold().inputs] == ["history_audio_rows", "audio_latents"]
+    assert prepend().intermediate_outputs == [("output", "condition_latents")]
+    assert hold().intermediate_outputs == [("output", "audio_latents")]
+
+
+def test_the_fl2va_workflow_carries_history_around_its_conditioning(world):
+    child.build_pipeline("/weights")
+
+    steps = list(world.blocks.sub_blocks["denoise"].sub_blocks["fl2va"].sub_blocks)
+    assert steps[:5] == [
+        "prepare_layout",
+        "prepend_history",
+        "prepare_condition_latents",
+        "prepare_latents",
+        "prepare_latents_fl2va",
+    ]
+    assert steps[5] == "hold_history_audio"
+    layout = world.blocks.sub_blocks["denoise"].sub_blocks["fl2va"].sub_blocks["prepare_layout"]
+    assert type(layout).__name__ == "CarriedLayout"
+
+
+def test_the_carried_frames_are_one_vae_clip_sampled_at_the_keyframe_seed(tensors, monkeypatch):
+    seen = {}
+
+    class Posterior:
+        def __init__(self, moments):
+            seen["moments"] = moments
+
+        def sample(self, generator):
+            seen["generator"] = generator
+            return Tensor(np.full((1, 2, 5, 1, 1), 5.0))
+
+    monkeypatch.setitem(
+        sys.modules,
+        "diffusers.models.autoencoders.vae",
+        fake_module("diffusers.models.autoencoders.vae", DiagonalGaussianDistribution=Posterior),
+    )
+    monkeypatch.setattr(sys.modules["torch"], "float16", "float16", raising=False)
+    monkeypatch.setattr(
+        sys.modules["torch"], "tensor", lambda values, device="cpu": Tensor(np.asarray(values), device), raising=False
+    )
+
+    class Vae:
+        config = SimpleNamespace(latents_mean=[1.0, 2.0], latents_std=[2.0, 4.0])
+
+        def parameters(self):
+            return iter([SimpleNamespace(device="cuda")])
+
+        def _encode_clip(self, pixels):
+            seen["pixels"] = pixels.array
+            return "moments"
+
+    pipe = SimpleNamespace(vae=Vae(), pixel_mean=(0.0, 0.0, 0.1), pixel_std=(1.0, 2.0, 1.0), keyframe_encode_seed=42)
+    frames = np.full((17, 1, 1, 3), 51, dtype=np.uint8)
+
+    latents = child.history_latents(pipe, frames)
+
+    assert seen["pixels"].shape == (1, 3, 17, 1, 1) and seen["pixels"][0, :, 0, 0, 0] == pytest.approx([0.2, 0.1, 0.1])
+    assert seen["moments"] == "moments" and seen["generator"] == ("generator", 42)
+    assert latents.array.ravel().tolist() == [2.0] * 5 + [0.75] * 5
+
+
+def test_fit_cuts_or_pads_a_sound_to_its_length():
+    wave = np.ones((2, 3), dtype=np.float32)
+
+    assert child.fit(wave, 2).shape == (2, 2)
+    assert child.fit(wave, 5)[:, 3:].tolist() == [[0, 0], [0, 0]]
+
+
+@pytest.mark.parametrize(
+    ("facts", "decoded", "wanted"),
+    [
+        ({"has_sound": False}, None, 0),
+        ({"has_sound": True}, np.ones((2, 4), np.float32), 4),
+        ({"has_sound": True}, child.Rejected(child.DRIVE_SILENT), 0),
+        ({"has_sound": True}, child.Rejected(child.DRIVE_PAST_END), 0),
+    ],
+)
+def test_a_source_sound_is_read_from_its_first_picture_and_silence_stands_in_for_none(
+    monkeypatch, facts, decoded, wanted
+):
+    seen = []
+
+    def decode(encoded, rate, limit, start):
+        seen.append((encoded, rate, limit, start))
+        if isinstance(decoded, Exception):
+            raise decoded
+        return decoded
+
+    monkeypatch.setattr(child, "decode_track", decode)
+    source = {"duration": 2.0, "picture_start": 0.1, **facts}
+
+    sound = child.source_sound("clip", source, 32000)
+
+    assert sound.shape == (2, wanted)
+    assert seen == ([("clip", 32000, 96000, 3200)] if facts["has_sound"] else [])
+
+
+def test_an_unreadable_source_sound_is_refused_as_a_drive_is(monkeypatch):
+    def unreadable(*_):
+        raise child.Rejected(child.DRIVE_UNREADABLE)
+
+    monkeypatch.setattr(child, "decode_track", unreadable)
+
+    with pytest.raises(child.Rejected, match=r"^drive_unreadable$"):
+        child.source_sound("clip", {"has_sound": True, "duration": 1.0, "picture_start": 0.0}, 32000)
+
+
+def test_the_carried_sound_is_whole_latents_ending_with_the_first_window_frame(world, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        child, "drive_rows", lambda vae, wave, latents: seen.update(wave=wave, latents=latents) or "rows"
+    )
+    pipe = world.pipe
+    pipe.components["audio_vae"] = SimpleNamespace(hop_length=800)
+    sound = np.arange(2 * 30000, dtype=np.float32).reshape(2, 30000)
+
+    carried = child.carried_sound(pipe, sound, 20)
+
+    # 20 frames at 24 fps hold 26,667 samples; the last 18 frames are 24,000, which is 30 latents.
+    assert carried == {"history_audio_rows": "rows", "history_audio_offset": 0.0}
+    assert seen["latents"] == 30 and seen["wave"].shape == (2, 24000)
+    assert seen["wave"][0, -1] == 26666 and seen["wave"][0, 0] == 2667
+
+
+def fake_encode_av(monkeypatch, frames):
+    """PyAV that decodes `frames`, each (pts, duration, colour) in thousandths, and records each
+    frame the encoder takes and each packet the muxer writes."""
+    record = SimpleNamespace(encoded=[], muxed=[], options=None)
+
+    class Stream:
+        codec_context = SimpleNamespace(time_base=None)
+
+        def encode(self, frame):
+            record.encoded.append(None if frame is None else (frame.pts, frame.time_base, frame.colour))
+            return ["packet"]
+
+    class Output:
+        def __init__(self, target):
+            self.target = target
+
+        def add_stream(self, codec, rate, options):
+            record.options = (codec, rate, options)
+            return Stream()
+
+        def mux(self, packet):
+            record.muxed.append(packet)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self.target.write(b"pictures")
+            return False
+
+    class Frame:
+        time_base = Fraction(1, 1000)
+
+        def __init__(self, pts, duration, colour):
+            self.pts, self.duration, self.colour = pts, duration, colour
+
+        def to_image(self):
+            return Image.new("RGB", (4, 4), (self.colour, 0, 0))
+
+    class Source:
+        def __init__(self):
+            self.streams = SimpleNamespace(video=[SimpleNamespace(average_rate=Fraction(25))])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def decode(self, picture):
+            return [Frame(*frame) for frame in frames]
+
+    def open_file(target, mode="r", format=None):
+        return Output(target) if mode == "w" else Source()
+
+    def from_image(image):
+        return SimpleNamespace(pts=None, time_base=None, colour=image.getpixel((0, 0))[0])
+
+    monkeypatch.setitem(
+        sys.modules, "av", fake_module("av", open=open_file, VideoFrame=SimpleNamespace(from_image=from_image))
+    )
+    return record
+
+
+def test_the_extended_pictures_keep_each_source_time_and_follow_its_end_at_24_fps(monkeypatch):
+    # A frame at 1.0 s, a frame with no time, then the last one at 1.1 s with no recorded duration.
+    record = fake_encode_av(monkeypatch, [(1000, 100, 10), (None, 0, 99), (1100, 0, 20)])
+    new = [Image.new("RGB", (4, 4), (colour, 0, 0)) for colour in (30, 40)]
+
+    data, end = child.extend_pictures(b"source", new, 2, 2)
+
+    # The last frame lasts one frame at 25 fps, so the source ends at 0.14 s on its own clock.
+    assert (data, end) == (b"pictures", 16800)
+    assert record.options == ("libx264", 24, {"crf": "18", "bf": "0"})
+    ticks = Fraction(1, child.TICKS)
+    assert record.encoded == [(0, ticks, 10), (12000, ticks, 20), (16800, ticks, 30), (21800, ticks, 40), None]
+    assert record.muxed == ["packet"] * 5
+
+
+def extend_world(world, monkeypatch, count, last=None, added=24):
+    frames = np.arange(count).reshape(count, 1, 1, 1).repeat(3, axis=3).astype(np.uint8)
+    source = {"frames": frames, "width": 1, "height": 1, "duration": count / 24, "picture_frames": count + 1}
+    seen = {}
+    monkeypatch.setattr(
+        child, "read_source", lambda encoded, canvas, seconds: seen.update(read=(canvas, seconds)) or source
+    )
+    monkeypatch.setattr(child, "source_sound", lambda encoded, facts, rate: np.ones((2, 32000), np.float32))
+    monkeypatch.setattr(child, "history_latents", lambda pipe, carried: seen.update(carried=carried) or "carried")
+    monkeypatch.setattr(
+        child, "carried_sound", lambda pipe, sound, frames: {"history_audio_rows": "heard", "history_audio_offset": 0.5}
+    )
+    monkeypatch.setattr(
+        child,
+        "extend_pictures",
+        lambda data, new, width, height: seen.update(pictures=(data, list(new), width, height)) or (b"pics", 120000),
+    )
+    monkeypatch.setattr(
+        child, "mux_sound", lambda data, sound, rate, duration: seen.update(mux=(data, sound, rate, duration)) or b"out"
+    )
+    pipe = child.load("m", "/local")
+    pipe.sound = Tensor(np.full((2, 64000), 2.0))
+    job = {
+        "prompt": "rain",
+        "source": base64.b64encode(b"src").decode(),
+        "canvas": "c",
+        "max_seconds": 6.0,
+        "extend_frames": added,
+        "steps": 9,
+        "forwards": 8,
+        "seed": 3,
+    }
+    if last is not None:
+        job["last"] = last
+    return pipe, job, seen
+
+
+def test_an_extend_anchors_the_source_end_carries_its_tail_and_delivers_the_new_frames(world, monkeypatch):
+    pipe, job, seen = extend_world(world, monkeypatch, 30, last=png())
+
+    reply = child.run(pipe, job)
+
+    call = pipe.calls[-1]
+    assert seen["read"] == ("c", 6.0)
+    assert (call["num_frames"], call["num_inference_steps"], call["generator"]) == (73, 9, ("generator", 3))
+    assert np.asarray(call["image"]).ravel().tolist() == [29, 29, 29]
+    assert call["last_image"].size == (8, 8) and call["last_frame"] == 24
+    assert seen["carried"][:, 0, 0, 0].tolist() == list(range(12, 29))
+    assert (call["history_latents"], call["history_audio_rows"], call["history_audio_offset"]) == (
+        "carried",
+        "heard",
+        0.5,
+    )
+    data, new, width, height = seen["pictures"]
+    assert (data, len(new), width, height) == (base64.b64decode(job["source"]), 24, 1, 1)
+    pictures, sound, rate, duration = seen["mux"]
+    # The source ends at 1 s: its sound to one frame before, then the generated sound from there.
+    assert (pictures, rate, duration) == (b"pics", 32000, 2.0)
+    assert sound.shape == (2, 32000 - 1333 + 1333 + 32000)
+    assert sound[0, 30666] == 1.0 and sound[0, 30667] == 2.0
+    assert reply == {"mp4": base64.b64encode(b"out").decode(), "width": 1, "height": 1, "frames": 55, "steps": 8}
+
+
+def test_a_short_source_carries_nothing_and_a_last_keyframe_on_the_window_end_keeps_its_anchor(world, monkeypatch):
+    pipe, job, seen = extend_world(world, monkeypatch, 17, last=png(), added=72)
+
+    child.run(pipe, job)
+
+    call = pipe.calls[-1]
+    assert call["num_frames"] == 73 and "last_frame" not in call and "last_image" in call
+    assert "history_latents" not in call and "carried" not in seen
+
+
+def test_an_extend_without_an_ending_frame_has_no_last_keyframe(world, monkeypatch):
+    pipe, job, _ = extend_world(world, monkeypatch, 30)
+
+    child.run(pipe, job)
+
+    assert "last_image" not in pipe.calls[-1] and "last_frame" not in pipe.calls[-1]

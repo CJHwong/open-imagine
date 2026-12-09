@@ -160,6 +160,27 @@ EDIT = VideoMode(
     run_label="Edit video",
 )
 
+# An extend runs one window: the source's last frame anchors its first frame and the 17 frames
+# before it ride as carried rows, so the new frames and that frame fit one clip. 345 new frames
+# would need 346, past the longest clip, so the most is the next clip length down. The source
+# limit is the MLX backend's measured one, 145 frames at 24 fps.
+EXTEND_SOURCE_SECONDS = 145 / 24
+MAX_EXTEND_FRAMES = MAX_FRAMES - 17
+EXTEND = VideoMode(
+    "extend",
+    "Extend",
+    placeholder="Describe what happens next, and how it sounds.",
+    run_label="Extend video",
+    page_form=False,
+    adds_frames=True,
+    # The new frames continue the source's own sound.
+    can_skip_audio=False,
+    references=(
+        ReferenceKind(SOURCE, 1, 1, max_seconds=EXTEND_SOURCE_SECONDS),
+        # An ending frame, on the last frame of the extended clip.
+        ReferenceKind(KEYFRAME, 0, 1, positions=(-1,)),
+    ),
+)
 # The MLX backend's canvases. 1280 x 704 stays under the pipeline's area cap, 768 x 1344.
 SHAPES = (
     VideoShape("16:9", 512, 288),
@@ -196,7 +217,7 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 243, 345),
     default_frames=DEFAULT_FRAMES,
     frame_rate=24,
-    modes=(GENERATE, EDIT, VIDEO_TO_AUDIO),
+    modes=(GENERATE, EDIT, EXTEND, VIDEO_TO_AUDIO),
     max_references=MAX_STILLS,
     min_reference_strength=1.0,
     max_reference_strength=1.0,
