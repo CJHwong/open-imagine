@@ -73,6 +73,7 @@ def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):
         reference_edge=reference_edge(config),
         probe=probe_child(config),
         loras=loras,
+        transformers=loras.transformers(),
     )
 
 
@@ -89,6 +90,7 @@ def minimax_h3_flash_cuda_backend(config: ModelConfigurationGateway, **_):
         reference_edge(config),
         probe_child(config),
         loras,
+        loras.transformers(),
     )
 
 

@@ -166,3 +166,16 @@ def test_without_tables_neither_offers_a_lora(monkeypatch):
     monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
     assert construction.minimax_h3_cuda_backend(Config({})).capabilities().loras == ()
     assert construction.minimax_h3_flash_cuda_backend(Config({})).capabilities().loras == ()
+
+
+@pytest.mark.parametrize("factory", ["minimax_h3_cuda_backend", "minimax_h3_flash_cuda_backend"])
+def test_the_gateway_gets_each_tables_declared_transformer(monkeypatch, tmp_path, factory):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    for name in ("remake", "old_film"):
+        (tmp_path / f"{name}.safetensors").write_bytes(b"weights")
+    tables = [
+        {"id": "remake", "label": "Remake", "path": str(tmp_path / "remake.safetensors"), "transformer": "fl2va"},
+        {"id": "old_film", "label": "Old film", "path": str(tmp_path / "old_film.safetensors")},
+    ]
+    gateway = getattr(construction, factory)(Config({"loras": tables}))
+    assert gateway._transformers == {"remake": "fl2va"}
