@@ -13,7 +13,7 @@ from PIL import Image
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import with_triggers
-from studio.l1_entities.reference import REFERENCE, SOURCE
+from studio.l1_entities.reference import REFERENCE, SOURCE, format_seconds
 from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
@@ -102,11 +102,11 @@ def _drive_refusal(reason, start):
     """The words for a drive the worker refused before the model loaded. The worker sends only a
     reason, so the start it names comes from the job and no setting crosses the pipe."""
     if reason == "drive_past_end":
-        return f"The soundtrack ends before its start, {start:g} s in."
+        return f"The soundtrack ends before its start, {format_seconds(start)} s in."
     if reason == "drive_silent":
         return "The audio track holds no sound H3 can decode."
     if reason == "drive_short":
-        return f"The soundtrack holds less than 0.25 s of sound after its start, {start:g} s in."
+        return f"The soundtrack holds less than 0.25 s of sound after its start, {format_seconds(start)} s in."
     return "H3 could not read the audio track."
 
 

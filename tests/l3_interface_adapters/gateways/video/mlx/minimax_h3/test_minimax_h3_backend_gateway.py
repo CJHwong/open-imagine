@@ -244,6 +244,8 @@ def test_gateway_sends_the_drive_start_to_the_worker(ready, start):
     ],
 )
 def test_gateway_words_a_drive_the_worker_refused_from_the_job_s_own_start(ready, reason, words):
+    """The start reads in two decimals, as every runtime words a time."""
+
     def execute(_command, **options):
         options["consume"](json.dumps({"event": "rejected", "reason": reason}) + "\n")
         raise AssertionError("the worker went on after its refusal")
@@ -252,7 +254,7 @@ def test_gateway_words_a_drive_the_worker_refused_from_the_job_s_own_start(ready
     track = VideoAudio(b"RIFF private track", "private-voice.wav")
 
     with pytest.raises(InvalidJob) as refusal:
-        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=1.37))
+        MinimaxH3BackendGateway(ready).run(job(audio=track, audio_start_seconds=1.3742))
 
     assert str(refusal.value) == words
 
