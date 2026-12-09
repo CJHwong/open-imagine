@@ -21,6 +21,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     CAPABILITIES,
     FAST_STEPS,
     FLASH_STEPS,
+    PICTURE_EDGE,
     REFERENCE_EDGE,
     STEPS,
 )
@@ -58,15 +59,14 @@ def stills_by_frame(job: VideoJob, name: str) -> dict[int, VideoReference]:
     return {reference.frame_index: reference for reference in job.references}
 
 
-def reference_keyframes(payload: dict, job: VideoJob, name: str, track, reference_edge: int) -> dict:
+def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
     """Pictures, an optional reference track, and every keyframe by its frame, on `ref2va`, as
-    Viggle Remake runs them. The pictures go on a short edge of `reference_edge`."""
+    Viggle Remake runs them."""
     by_frame = stills_by_frame(job, name)
     payload["pictures"] = [_png(picture) for picture in job.pictures]
     if track is not None:
         payload["audio"] = base64.b64encode(track.data).decode("ascii")
     payload["reference_keyframes"] = [{"png": _png(by_frame[frame]), "frame": frame} for frame in sorted(by_frame)]
-    payload["reference_edge"] = reference_edge
     return payload
 
 
@@ -120,6 +120,8 @@ def clip_payload(
         "steps": steps,
         "forwards": forwards,
         "include_audio": job.include_audio,
+        # Every picture, on any workflow, goes on this short edge.
+        "picture_edge": PICTURE_EDGE,
     }
     track = job.audio
     if track is not None and job.audio_role == DRIVE:
@@ -138,7 +140,7 @@ def clip_payload(
         payload["reference_edge"] = reference_edge
         return payload
     if job.references and job.pictures:
-        return reference_keyframes(payload, job, name, track, reference_edge)
+        return reference_keyframes(payload, job, name, track)
     if track is not None and job.references:
         raise InvalidJob(
             f"{name} on CUDA does not take keyframes with an audio reference and no picture. "

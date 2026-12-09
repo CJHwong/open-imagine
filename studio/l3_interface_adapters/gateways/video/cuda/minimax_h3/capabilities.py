@@ -50,6 +50,13 @@ MAX_CLIPS = 1
 # The shortest reference clip, the same on the Mac: 22 frames on the model's 24 fps clock.
 MIN_CLIP_FRAMES = 22
 REFERENCE_EDGE = 288
+# A picture goes on a 512-pixel short edge, as on the Mac (mlx capabilities.py PICTURE_SIZE). On
+# the DGX Spark on 2026-12-09, through the studio, 512 x 288 x 73, seeds 7 and 42, one picture
+# alone: a mug printed with "OI 42", a 20-pixel line of text, a star and a stripe kept every mark
+# at 512 and at diffusers' 2048, and lost the small line at 288. A blue cube kept its look at all
+# three. Warm, Flash took 17.6 s at 512 against 16.7 s at 288 and 57 s at 2048; base in Fast mode
+# 45.2 s against 43.3 s and 157 s.
+PICTURE_EDGE = 512
 
 # Measured on the DGX Spark on 2026-11-21 through the Studio API: text, seed 7, sound on, Fast
 # mode (19 forwards), warm, one run at a time. A step is the gap between two step reports; the
@@ -77,6 +84,11 @@ REFERENCE_EDGE = 288
 #
 # Less the clip's own 2.30 and 9.22 thousand tokens, each picture adds 3.77 and 3.79 thousand:
 # a picture is encoded at its own size, so its cost does not move with the clip.
+# A picture's rows follow its shape: cells of 32 pixels over the picture on PICTURE_EDGE. A 16:9
+# picture there is 28 x 16 cells, 448 rows; at diffusers' 2048 it was 7,296, which is where the
+# fits below measured 3.78 and 7.0 thousand. The one-picture runs above sit at the text figure of
+# both fits with this count.
+PICTURE_TOKENS = (PICTURE_EDGE * 16 // 9 // 32) * (PICTURE_EDGE // 32) / 1000
 ESTIMATE = VideoEstimate(
     load=(0.0, 0.0),
     stage_1=(0.0, 0.0),
@@ -84,7 +96,7 @@ ESTIMATE = VideoEstimate(
     decode=(4.9, 0.70),
     fixed_seconds=0.6,
     guided_factor=4.4,
-    picture_tokens=3.78,
+    picture_tokens=PICTURE_TOKENS,
     forwards=STEPS - 1,
     fast_forwards=19,
     # A drive fills audio rows the clip has anyway. Through the studio on 2026-12-08, warm, first
@@ -217,7 +229,7 @@ FLASH_ESTIMATE = VideoEstimate(
     decode=(0.0, 0.66),
     mux_seconds=1.178,
     fixed_seconds=0.6,
-    picture_tokens=7.0,
+    picture_tokens=PICTURE_TOKENS,
     forwards=FLASH_STEPS,
     # The same runs on Flash: 15.9 s with a drive against 15.6 s without.
     drive_adds_no_time=True,

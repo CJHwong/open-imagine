@@ -81,18 +81,6 @@ def test_a_track_is_a_reference_unless_it_is_sent_as_a_drive_that_may_start_part
     assert (mode.max_references, mode.max_pictures, mode.accepts_audio, mode.reference_audio) == (3, 9, True, True)
 
 
-def test_the_estimate_reads_both_measured_picture_runs():
-    """Two pictures took 992 s at 512 x 288 over 49 forwards. At 1024 x 576 they took 873 s
-    over 19 forwards, which the figure counts as 49: 30 more forwards of 42.96 s."""
-    from studio.l1_entities.video_estimate import estimate_clip
-
-    estimate = minimax_h3_cuda_capabilities().estimate
-    small = estimate_clip(estimate, 512, 288, 124, pictures=2).total_seconds
-    large = estimate_clip(estimate, 1024, 576, 124, pictures=2).total_seconds
-    assert small is not None and abs(small - 992) / 992 < 0.03
-    assert large is not None and abs(large - (873 + 30 * 42.96)) / large < 0.03
-
-
 def test_a_picture_beside_a_track_keeps_the_measured_track_factor():
     from studio.l1_entities.video_estimate import estimate_clip
 
@@ -131,25 +119,6 @@ def test_the_flash_estimate_reads_each_measured_text_clip_within_a_tenth(width, 
     assert abs(figure.total_seconds - measured) / measured <= 0.1
 
 
-@pytest.mark.parametrize(
-    ("width", "height", "pictures", "measured"),
-    [(512, 288, 1, 99.3), (512, 288, 2, 226.7), (1024, 576, 1, 173.5)],
-)
-def test_the_flash_estimate_reads_each_measured_picture_clip_within_a_tenth(width, height, pictures, measured):
-    """73 frames on 2026-12-08; one picture at 512 x 288 is the mean of 98.4, 101.1 and 98.4 s.
-    The fit reads each within 6%; the figure rounds to 10 s, which moves the first to 9.4%."""
-    from studio.l1_entities.video_estimate import estimate_clip
-
-    figure = estimate_clip(flash_capabilities().estimate, width, height, 73, pictures=pictures).total_seconds
-    assert figure is not None and abs(figure - measured) / measured <= 0.1
-
-
-def test_the_flash_plan_of_one_picture_reads_the_measured_100_s_within_15_percent():
-    """A picture took about 100 s at 512 x 288 x 73, with or without a track. The old fit read 60 s."""
-    picture = _flash_plan(pictures=1).total_seconds
-    assert picture is not None and abs(picture - 100) / 100 <= 0.15
-
-
 @pytest.mark.parametrize("role", ["reference", "drive"])
 def test_a_flash_plan_with_a_picture_and_a_track_is_never_below_the_picture_alone(role):
     """The old fit priced a picture and a reference track at 50 s, below the picture alone at 60 s."""
@@ -186,3 +155,24 @@ def test_a_reference_clip_is_listed_media_and_an_audio_reference_takes_a_picture
     assert clip is not None and sound is not None
     assert (clip.maximum, clip.max_seconds, clip.min_seconds) == (1, 345 / 24, 22 / 24)
     assert sound.requires_any == (PICTURE, VIDEO) and sound.requires == ()
+
+
+def test_a_picture_on_its_512_edge_costs_at_most_one_rounding_step_over_text():
+    """W4, 2026-12-09, warm, 512 x 288 x 73, one 512 x 512 picture alone on a 512 short edge:
+    Flash 17.6 s and base in Fast mode 45.2 s, both at the text figure of their fits."""
+    from studio.l1_entities.video_estimate import estimate_clip
+
+    for estimate, fast, measured in (
+        (flash_capabilities().estimate, False, 17.6),
+        (minimax_h3_cuda_capabilities().estimate, True, 45.2),
+    ):
+        text = estimate_clip(estimate, 512, 288, 73, fast_mode=fast).total_seconds
+        picture = estimate_clip(estimate, 512, 288, 73, pictures=1, fast_mode=fast).total_seconds
+        assert text is not None and picture is not None
+        assert 0 <= picture - text <= 10 and picture >= measured
+
+
+def test_a_picture_is_priced_as_a_16_by_9_picture_on_the_512_edge():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import PICTURE_EDGE, PICTURE_TOKENS
+
+    assert (PICTURE_EDGE, PICTURE_TOKENS) == (512, 0.448)

@@ -695,7 +695,16 @@ def test_flash_lifts_only_its_text_clip_sound_to_the_base_level(flash):
 def test_flash_leaves_its_picture_clip_sound_alone(flash):
     pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
     flash.pipe.sound = np.ones((2, 10), dtype=np.float32)
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 6,
+        "forwards": 6,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png()]}, flash=True)
     assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
 
@@ -777,7 +786,16 @@ def test_a_track_runs_the_reference_workflow_and_the_clip_carries_the_generated_
     to the track; the sound generated with the frames is the one that matches them."""
     fake_av(monkeypatch, np.ones((2, 32000 * 10), dtype=np.float32))
     pipe = child.load("m", "/local")
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 2,
+        "forwards": 1,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png(), png((0, 0, 255))], "audio": base64.b64encode(b"wav").decode()})
 
     references = pipe.calls[-1]["references"]
@@ -789,7 +807,16 @@ def test_a_track_runs_the_reference_workflow_and_the_clip_carries_the_generated_
 
 def test_pictures_without_a_track_run_the_reference_workflow_with_pictures_only(world):
     pipe = child.load("m", "/local")
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 2,
+        "forwards": 1,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png(), png((0, 0, 255))]})
 
     assert pipe.calls[-1]["references"] == [("picture", (8, 8)), ("picture", (8, 8))]
@@ -1268,7 +1295,16 @@ def test_a_silent_driven_clip_stays_silent(flash, monkeypatch):
 def test_a_drive_with_pictures_runs_the_reference_workflow(world, monkeypatch):
     monkeypatch.setattr(child, "drive_track", lambda pipe, job, frames: np.zeros((2, 4), dtype=np.float32))
     pipe = child.load("m", "/local")
-    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 2, "forwards": 1, "seed": 0}
+    job = {
+        "prompt": "p",
+        "width": 8,
+        "height": 8,
+        "frames": 124,
+        "steps": 2,
+        "forwards": 1,
+        "seed": 0,
+        "picture_edge": 512,
+    }
     child.run(pipe, {**job, "pictures": [png()], "audio_drive": "a"})
 
     assert pipe.calls[-1]["references"] == [("picture", (8, 8))]
@@ -1500,10 +1536,13 @@ def test_a_run_with_listed_references_sets_the_reference_edge_and_skips_the_pict
     monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: ["listed", len(listed)])
     job = {"prompt": "p", "width": 32, "height": 18, "frames": 73, "steps": 2, "forwards": 1, "seed": 0}
 
-    child.run(pipe, {**job, "references": [{"kind": "picture", "png": png()}], "reference_edge": 288})
+    child.run(
+        pipe, {**job, "references": [{"kind": "picture", "png": png()}], "reference_edge": 288, "picture_edge": 512}
+    )
 
     assert pipe.calls[-1]["references"] == ["listed", 1]
     assert pipe.components["canvas_short_edge"] == 288
+    assert pipe.components["reference_image_short_edge"] == 512
     assert pipe.components["canvas_max_pixels"] == int(288 * 288 * 1344 / 768)
 
 
@@ -1608,16 +1647,16 @@ def test_pictures_with_keyframes_on_ref2va_carry_the_keyframes_fitted_and_the_pi
             **job,
             "pictures": [png()],
             "reference_keyframes": [{"png": png(size=(40, 30)), "frame": 36}],
-            "reference_edge": 288,
+            "picture_edge": 512,
         },
     )
 
     arguments = pipe.calls[-1]
     [(image, frame)] = arguments["reference_keyframes"]
     assert (image.size, frame, len(arguments["references"])) == ((32, 18), 36, 1)
-    assert pipe.components["reference_image_short_edge"] == 288 and arguments["prompt"] == "p"
-    child.run(pipe, {**job, "pictures": [png()]})
-    assert pipe.components["reference_image_short_edge"] == 2048 and "reference_keyframes" not in pipe.calls[-1]
+    assert pipe.components["reference_image_short_edge"] == 512 and arguments["prompt"] == "p"
+    child.run(pipe, {**job, "pictures": [png()], "picture_edge": 384})
+    assert pipe.components["reference_image_short_edge"] == 384 and "reference_keyframes" not in pipe.calls[-1]
 
 
 @pytest.mark.parametrize(("rate", "count", "frames"), [(24, 10, 10), (30, 10, 8), (12, 11, 22)])

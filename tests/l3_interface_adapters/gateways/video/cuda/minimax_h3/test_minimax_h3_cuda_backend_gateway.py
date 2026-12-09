@@ -55,6 +55,7 @@ def test_text_runs_the_released_fifty_steps_and_fast_mode_twenty():
         "steps": 50,
         "forwards": 49,
         "include_audio": True,
+        "picture_edge": 512,
     }
     fast = clip_payload(job(fast_mode=True))
     assert (fast["steps"], fast["forwards"]) == (20, 19)
@@ -388,11 +389,11 @@ def test_keyframes_beside_pictures_go_by_their_frames_to_the_reference_workflow_
             audio=sound(b"t"),
             audio_role=REFERENCE,
         ),
-        reference_edge=320,
     )
 
     assert payload["reference_keyframes"] == [{"png": encoded(b"a"), "frame": 0}, {"png": encoded(b"z"), "frame": 72}]
-    assert (payload["pictures"], payload["audio"], payload["reference_edge"]) == ([encoded(b"p")], encoded(b"t"), 320)
+    assert (payload["pictures"], payload["audio"], payload["picture_edge"]) == ([encoded(b"p")], encoded(b"t"), 512)
+    assert "reference_edge" not in payload
     assert not {"first", "last", "keyframes"} & set(payload)
     with pytest.raises(InvalidJob, match="one still per frame"):
         clip_payload(job(pictures=(picture(),), references=(still(5), still(5))))

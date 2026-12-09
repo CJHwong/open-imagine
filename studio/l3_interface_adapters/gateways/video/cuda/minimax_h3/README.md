@@ -26,9 +26,9 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   and spliced in at the first target audio row, at the target's rotary origin plus its frame
   times 5/3, and counts as conditioning, so every step holds it. The stills take no picture
   number there, so `<Picture 1>` is the first picture, and the prompt gets no alignment
-  sentence. Beside stills the pictures go on `reference_edge` on their short side; alone they
-  keep the pipeline's 2048. The Mac runs pictures beside stills on its keyframe layout and
-  numbers the stills first.
+  sentence. Every picture goes on a 512-pixel short edge, as on the Mac, in place of the
+  pipeline's 2048. The Mac runs pictures beside stills on its keyframe layout and numbers the
+  stills first.
 - An audio track with at least one picture, named `<Audio 1>`. The track steers the sound the
   model generates, as a voice or a sound to follow, but the pipeline places it before the clip
   on its own clock, so the picture is not timed to it and the clip carries the generated sound.
@@ -90,9 +90,9 @@ A studio idle with the model loaded had 62.3 GiB less free memory than before it
 read on 2026-11-28. A cold run peaked at 70.34 GiB, and the warm 1280 × 704 clip at 72.48 GiB;
 admission charges 71.8 to 74.0 GiB on a line in packed rows.
 The time estimate is fitted on five Fast text runs from 512 × 288 to 1280 × 704, and reads each within 8%.
-A picture adds about 3.78 thousand tokens to each step. Two pictures solved to 3.77 at 512 × 288
-and 3.79 at 1024 × 576, so the cost does not move with the clip: the picture is encoded at its own
-size. A clip with a track keeps the measured 4.4 factor instead.
+At the pipeline's 2048 edge a picture added about 3.78 thousand tokens to each step. Two pictures
+solved to 3.77 at 512 × 288 and 3.79 at 1024 × 576, so the cost does not move with the clip: the
+picture is encoded at its own size. On the 512 edge the studio uses, a 16:9 picture is 448 rows. A clip with a track keeps the measured 4.4 factor instead.
 The slow figure counts the 49 forwards of a full run; `fast_forwards` counts Fast's 19, so a
 Fast clip is planned at its own size.
 
@@ -183,6 +183,20 @@ pinned frame. Share of sampled frames that show the cube:
 presentation, and only it runs stills with a picture and a reference track: ball within 1 px,
 19.2 s on Flash and 51.4 s on base. Viggle releases each still from 1 - t = 0.9; this child holds
 every still through every step, and the release is untested on these weights.
+
+A picture goes on a 512-pixel short edge. On 2026-12-09, through the studio, 512 × 288 × 73,
+seeds 7 and 42, one picture alone at three edges: a mug printed with "OI 42", a 20-pixel line of
+text, a star and a stripe kept every mark at 512 and at 2048, and at 288 the small line broke into
+other letters. A plain blue cube kept its look at all three. Warm seconds:
+
+| Picture short edge | Flash | Base, Fast mode |
+|---:|---:|---:|
+| 288 | 16.7 | 43.3 |
+| 512 | 17.6 | 45.2 |
+| 2048, the pipeline's own | 57 | 157 |
+
+In the same window, stills that show the picture's cube kept it in every sampled frame, with the
+picture and without it, on both models and both seeds, so the stills carry what they show.
 
 ## HyperFlow H3 Flash
 

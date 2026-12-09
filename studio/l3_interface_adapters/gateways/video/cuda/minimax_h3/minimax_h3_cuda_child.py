@@ -653,12 +653,9 @@ def timed_resize(resize):
     return TimedResize
 
 
-RELEASED_PICTURE_EDGE = 2048
-"""The short edge diffusers puts a `ref2va` picture on (before_encoder.py:222)."""
-
-
 def set_picture_edge(pipe, edge: int) -> None:
-    """The short edge of a `ref2va` picture for this run. The pipe is resident, so every run sets it."""
+    """The short edge of a `ref2va` picture for this run, in place of diffusers' 2048
+    (before_encoder.py:222). The pipe is resident, so every run sets it."""
     pipe.update_components(reference_image_short_edge=edge)
 
 
@@ -1055,12 +1052,12 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     if job.get("references"):
         arguments["references"] = media_references(pipe, job["references"], frames)
         set_reference_edge(pipe, int(job["reference_edge"]))
-        set_picture_edge(pipe, RELEASED_PICTURE_EDGE)
+        set_picture_edge(pipe, int(job["picture_edge"]))
     elif job.get("pictures"):
         from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3AudioReference, MiniMaxH3ImageReference
 
         # The prompt names these as <Picture 1> on, and the track as <Audio 1>, in this order.
-        set_picture_edge(pipe, int(job.get("reference_edge", RELEASED_PICTURE_EDGE)))
+        set_picture_edge(pipe, int(job["picture_edge"]))
         references = [MiniMaxH3ImageReference(image=picture(encoded)) for encoded in job["pictures"]]
         if job.get("audio"):
             rate = int(pipe.audio_sampling_rate)
