@@ -93,8 +93,10 @@ def main():
                 page.screenshot(path="/tmp/music-player-alignment-mobile.png")
         current.locator(".music-track-text").evaluate("pane => pane.scrollTop = pane.scrollHeight")
         assert current.locator(".music-track-text").evaluate("pane => pane.scrollTop > 0")
-        # Style remains available in metadata while lyrics occupy the main player.
-        page.locator(".music-output-details:not([hidden]) .prompt-line").click()
+        # Style remains available in metadata while lyrics occupy the main player. A phone
+        # hides the caption line and opens the details from the Details button.
+        bar = page.locator(".music-output-details:not([hidden])")
+        bar.get_by_role("button", name="Details", exact=True).click()
         expect(page.get_by_role("dialog", name="Music details").locator("dl")).to_contain_text("clear hammer attacks")
         browser.close()
     print("PASS cover-aligned title and transport, scrollable inline lyrics, mobile stack and full Style metadata")
