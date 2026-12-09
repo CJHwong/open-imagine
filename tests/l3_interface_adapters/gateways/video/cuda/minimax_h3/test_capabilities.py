@@ -7,6 +7,8 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     CAPABILITIES,
     FLASH_CAPABILITIES,
     MAX_FRAMES,
+    MAX_PICTURES,
+    MIN_CLIP_FRAMES,
     MIN_FRAMES,
     MOST_PIXELS,
     flash_capabilities,
@@ -190,3 +192,23 @@ def test_video_to_audio_takes_one_source_no_longer_than_the_longest_clip(capabil
     assert (source.minimum, source.maximum, source.max_seconds) == (1, 1, MAX_FRAMES / 24)
     assert [kind.kind for kind in mode.references] == [SOURCE]
     assert MOST_PIXELS == 768 * 1344
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_both_cuda_backends_edit_a_source_with_pictures_and_no_keyframe(capabilities):
+    edit = capabilities.mode("edit")
+
+    assert [(kind.kind, kind.minimum, kind.maximum) for kind in edit.references] == [
+        (SOURCE, 1, 1),
+        (PICTURE, 0, MAX_PICTURES),
+    ]
+    source = edit.kind(SOURCE)
+    assert (source.min_seconds, source.max_seconds) == (MIN_CLIP_FRAMES / 24, MAX_FRAMES / 24)
+    assert edit.sized_source and edit.source_label and not edit.takes_loras
+    assert edit.can_skip_audio is False
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_keyframes_beside_pictures_take_no_number_on_cuda(capabilities):
+    generate = capabilities.mode("generate")
+    assert generate.numbers_keyframes(0) and not generate.numbers_keyframes(1)

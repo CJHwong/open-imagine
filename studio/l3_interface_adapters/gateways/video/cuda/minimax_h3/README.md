@@ -57,8 +57,17 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   checkpoint. diffusers counts sigma points, one more than the calls, so the child asks it for 9
   and 5. diffusers' own default is 50 points.
 
-Edit, the 2K regenerate and the release's prompt system (Context-IR) are not offered. LoRAs are,
-as [LoRAs](#loras) describes.
+- Edit, on base and Flash: a source clip of 22 to 345 frames as `<Video 1>`, with its own sound,
+  and up to 9 pictures after it, on `ref2va` with the released weights. The request names the
+  size and length of the clip it makes. The source goes on a canvas of that size: its short edge
+  is the output's, and its area the output's area. The prompt names the edit once: the gateway
+  adds "The target video is an edited version of <Video 1>." in front when the prompt does not
+  hold it. No Fast mode and no LoRAs. The model writes a new soundtrack from the source's.
+  SGLang warns that `ref2va` treats the source as reference material, not a pixel-aligned edit
+  source, so motion and cuts can change.
+
+The 2K regenerate and the release's prompt system (Context-IR) are not offered. LoRAs are, as
+[LoRAs](#loras) describes.
 
 ## Why it looks like this
 

@@ -25,6 +25,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda
     clip_payload,
     flash_schedule,
 )
+from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import EDIT_SUMMARY
 from tests.support.loras import lora_table
 
 
@@ -609,6 +610,59 @@ def test_both_h3_backends_offer_extend_with_an_ending_frame():
 def test_the_mode_decides_a_source_run_not_the_source():
     """An edit carries a source as well, so a source on another mode does not make a source run."""
     assert "source" not in clip_payload(job(source=VideoSource(name="clip.mp4", data=b"clip")))
+
+
+def edit_job(**overrides):
+    fields = {"mode": "edit", "width": 1024, "height": 576, "source": VideoSource("take.mp4", b"take")}
+    return job(**{**fields, **overrides})
+
+
+def test_an_edit_sends_its_source_with_its_sound_then_its_pictures_on_the_canvas_it_makes():
+    payload = clip_payload(edit_job(pictures=(picture(b"cast"),)))
+
+    assert payload["references"] == [
+        {"kind": "video", "data": encoded(b"take"), "sound": True},
+        {"kind": "picture", "png": encoded(b"cast")},
+    ]
+    assert (payload["reference_edge"], payload["reference_pixels"]) == (576, 1024 * 576)
+    assert (payload["width"], payload["height"], payload["frames"]) == (1024, 576, 124)
+    assert "pictures" not in payload
+
+
+def test_an_edit_prompt_names_the_edit_once_and_a_generate_prompt_never():
+    assert clip_payload(edit_job()).get("prompt") == f"{EDIT_SUMMARY} a fox"
+    named = f"summary: [video editing] {EDIT_SUMMARY.removesuffix('.')} in which a fox runs."
+    assert clip_payload(edit_job(prompt=named))["prompt"] == named
+    assert clip_payload(job())["prompt"] == "a fox"
+
+
+def test_an_edit_takes_no_fast_mode():
+    with pytest.raises(
+        InvalidJob, match=re.escape("MiniMax H3 on CUDA has no Fast mode for Edit. Turn Fast mode off.")
+    ):
+        clip_payload(edit_job(fast_mode=True))
+
+
+def test_an_edit_source_is_counted_before_the_model_loads_and_refused_by_the_source_rule():
+    child, probe = engine(), engine(False, {"frames": 346, "rate": 24})
+
+    with pytest.raises(InvalidJob, match=re.escape("This mode takes a source clip of at most 14.38 s. Trim the clip.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(edit_job())
+
+    assert probe.request.call_args.args[0]["clips"] == [{"index": 0, "kind": "video", "data": encoded(b"take")}]
+    child.request.assert_not_called()
+
+
+def test_an_unreadable_source_is_named_as_the_source():
+    child, probe = engine(), engine(False, {"error": "unreadable"})
+
+    with pytest.raises(InvalidJob, match=re.escape("MiniMax H3 could not read the source clip. Send an MP4 or a MOV.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(edit_job())
+
+
+def test_a_flash_edit_runs_its_six_steps():
+    payload = clip_payload(edit_job(), FLASH_CAPABILITIES.name, flash_schedule)
+    assert (payload["steps"], payload["forwards"]) == (6, 6)
 
 
 def test_a_lora_that_declares_the_fl2va_transformer_runs_on_it_with_viggles_grid_and_pin_release(tmp_path):
