@@ -645,3 +645,34 @@ def test_keyframes_beside_pictures_lose_their_numbers_where_the_engine_hides_the
 
     assert [(one.kind, one.labels) for one in beside.reference_labels] == [("picture", ("<Picture 1>",))]
     assert [one.labels for one in alone.reference_labels] == [("<Picture 1>",), ("<Picture 2>",), ("<Picture 3>",)]
+
+
+EDIT_MODE = VideoMode(
+    "edit",
+    "Edit",
+    references=(ReferenceKind(SOURCE, 1, 1), ReferenceKind(PICTURE, 0, 3)),
+    source_label=True,
+)
+
+
+def test_an_edit_names_its_source_first_and_its_pictures_after():
+    planned = plan_request(source_body("edit", picture_count=2), "video-fake", capabilities(EDIT_MODE))
+
+    assert [(one.kind, one.labels) for one in planned.reference_labels] == [
+        ("source", ("<Video 1>",)),
+        ("picture", ("<Picture 1>",)),
+        ("picture", ("<Picture 2>",)),
+    ]
+
+
+def test_a_lora_that_names_its_modes_is_refused_in_another():
+    from studio.l1_entities.lora import Lora
+
+    remake = Lora("remake", "Remake", modes=("edit",))
+    offered = capabilities(REFERENCE_GENERATE, EDIT_MODE, loras=(remake,), max_loras=1)
+
+    assert video_job(source_body("edit", loras=[{"id": "remake"}]), offered).loras[0].id == "remake"
+    with pytest.raises(InvalidJob, match=r"^LoRA remake runs only in edit\.$"):
+        video_job(body(loras=[{"id": "remake"}]), offered)
+    with pytest.raises(InvalidJob, match="runs only in edit"):
+        plan_request(body(loras=[{"id": "remake"}]), "video-fake", offered)

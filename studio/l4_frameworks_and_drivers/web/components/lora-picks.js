@@ -121,7 +121,7 @@ class LoraPicks extends LitElement {
       const range = lora.recommended
         ? 'Suggested ' + strengthText(lora, lora.recommended[0]) + ' to ' + strengthText(lora, lora.recommended[1]) + '.'
         : '';
-      const note = [lora.hint, range].filter(Boolean).join(' ');
+      const note = [lora.hint, range, lora.credit].filter(Boolean).join(' ');
       return html`<div class="field lora-field" data-lora=${lora.id}>
         <div class="field-head">
           <label for=${sliderId}>${lora.label}</label>

@@ -252,6 +252,74 @@ def check_result_length(browser, base, clip, failures):
     page.context.close()
 
 
+REMAKE = {
+    "id": "remake",
+    "label": "Remake",
+    "strength": 1,
+    "min_strength": 0,
+    "max_strength": 2,
+    "strength_step": 0.05,
+    "recommended": None,
+    "trigger": "",
+    "hint": "",
+    "modes": ["generate"],
+    "credit": "Powered by Example",
+}
+
+
+def check_lora_modes(browser, base, clip, failures):
+    """A LoRA that names its modes is offered only in them, carries its credit beside its slider
+    and beside the clip it made, and a pick survives a trip through another mode. A mode that
+    names its source clip offers <Video 1> beside it. No model on this stub declares either yet,
+    so the page's copy of the record is changed here."""
+    page, _sent = open_form(browser, base)
+    page.evaluate(
+        """(lora) => {
+          const capabilities = STUDIO.video.capabilities;
+          capabilities.loras = [lora];
+          capabilities.max_loras = 1;
+          capabilities.modes.find((mode) => mode.id === 'extend').source_label = true;
+        }""",
+        REMAKE,
+    )
+    slider = page.locator('#video-lora-picks [data-lora="remake"]')
+    for mode, offered in (("extend", 0), ("generate", 1)):
+        page.locator(f'label[for="video-mode-{mode}"]').click()
+        page.wait_for_timeout(400)
+        record(failures, slider.count() == offered, f"lora-offered-in-{mode}", slider.count())
+    record(failures, "Powered by Example" in slider.text_content(), "lora-credit-beside-slider", slider.text_content())
+    page.evaluate("() => videoLoraDoor.setPicks('video', [{id: 'remake', strength: 1}])")
+    page.locator('label[for="video-mode-extend"]').click()
+    page.wait_for_timeout(400)
+    add(page, clip)
+    labels = page.locator(".video-source-labels .video-picture-label").all_inner_texts()
+    record(failures, labels == ["<Video 1>"], "source-named-as-first-video", labels)
+    page.locator('label[for="video-mode-video_to_audio"]').click()
+    page.wait_for_timeout(400)
+    unnamed = page.locator(".video-source-labels").count()
+    record(failures, unnamed == 0, "unnamed-source-has-no-label", unnamed)
+    page.locator('label[for="video-mode-generate"]').click()
+    page.wait_for_timeout(400)
+    kept = page.evaluate("() => videoLoraDoor.picks('video')")
+    record(failures, kept == [{"id": "remake", "strength": 1}], "lora-pick-survives-other-modes", kept)
+
+    def without_loras(route):
+        # The stub offers no LoRA of this name, so the run goes without it.
+        body = json.loads(route.request.post_data or "{}")
+        body.pop("loras", None)
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/video/operations", without_loras)
+    page.fill("#video-prompt", "A red ball rolls.")
+    page.wait_for_timeout(800)
+    page.locator("#video-generate").click()
+    page.wait_for_selector("[data-action=toggle-output-menu]", timeout=90000)
+    page.wait_for_timeout(1000)
+    facts = page.locator(".video-output-facts").first.inner_text()
+    record(failures, "Powered by Example" in facts, "lora-credit-beside-the-result", facts)
+    page.context.close()
+
+
 def check_imported_length(browser, base, clip, failures):
     """A finished run another caller started comes in through the shared state, and keeps the
     length it reports. The record is a stand-in that only this page sees: the state answer
@@ -664,6 +732,7 @@ def main():
         if "extend" in mode_ids:
             check_mac(browser, base, fixtures, failures)
             check_source_limits(browser, base, Path(folder), failures)
+            check_lora_modes(browser, base, fixtures[0], failures)
             ran.append("mac")
         if len(roles) > 1:
             check_cuda(browser, base, fixtures, failures)

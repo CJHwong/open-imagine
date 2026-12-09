@@ -96,7 +96,7 @@ each file under the model's section. These models take them:
 | An LTX pack plugin | ltx-2-mlx | As its family, `ltx_2_5` or `ltx_2_3` |
 | A Qwen checkpoint plugin | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
 | `flux_3_klein` | mflux, in its own script environment | Generate and Edit; `modes` limits a LoRA to some of them |
-| `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate, but not with an audio track. The memory gate takes one LoRA per clip |
+| `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate, but not with an audio track. The memory gate takes one LoRA per clip; `modes` limits a LoRA to some modes |
 
 `flux_2_klein`, `krea_2` and `minimax_h3_image` take no LoRAs, and a table under any of them stops the studio at start.
 
@@ -124,7 +124,8 @@ modes = ["generate"]
 | `recommended` | None | `[low, high]` inside that range, shown as a suggestion. |
 | `trigger` | None | Words added after the prompt when the prompt does not hold them. |
 | `hint` | None | One sentence under the slider. |
-| `modes` | All | Image only: the mode ids the LoRA applies to. A video table refuses it. |
+| `modes` | All | The mode ids the LoRA applies to. An LTX table refuses it. |
+| `credit` | None | Video only: the line the page shows beside the LoRA and each clip it made. |
 | `max_loras` | 1 | On the section: how many LoRAs one run takes. |
 
 Put the tables of an LTX model under its own section, such as `[ltx_2_5]`. A table under

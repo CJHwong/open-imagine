@@ -101,6 +101,12 @@ def discovery_schemas() -> dict[str, Any]:
                     "description": "Words the server adds after the prompt when it does not already hold them.",
                 },
                 "hint": string,
+                "modes": {
+                    "type": "array",
+                    "items": string,
+                    "description": "The mode ids the LoRA runs in. Empty means every mode; a pick in another mode is refused.",
+                },
+                "credit": {"type": "string", "description": "The line its author asks a result to carry, or empty."},
             },
             "description": 'A LoRA the model offers. Send it as {"id": id, "strength": number} in loras.',
         },
@@ -338,6 +344,10 @@ def discovery_schemas() -> dict[str, Any]:
                 "derived_can_skip_audio": {
                     "type": "boolean",
                     "description": "True when can_skip_audio was filled from the model's own can_skip_audio rather than declared by the mode.",
+                },
+                "source_label": {
+                    "type": "boolean",
+                    "description": "True when the prompt names the source clip as <Video 1>, ahead of the pictures, which follow as <Picture n>.",
                 },
                 "adds_frames": {
                     "type": "boolean",

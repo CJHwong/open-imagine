@@ -75,6 +75,8 @@ function videoMetadata(settings, result = {}) {
     // The LoRAs the run applied only in part, as the studio reported them.
     loraSkips: Array.isArray(result.lora_skips) ? result.lora_skips
       : Array.isArray(settings.loraSkips) ? settings.loraSkips : [],
+    // The lines the picked LoRAs' authors ask a clip to carry, as the page that sent it saw them.
+    loraCredits: Array.isArray(settings.loraCredits) ? settings.loraCredits : [],
     seed: Number.isInteger(seed) ? seed : null,
     elapsedSeconds: Number(settings.elapsedSeconds) || 0,
     references: references,
@@ -224,6 +226,7 @@ class VideoStudio extends LitElement {
   // Set by the page from the mode. An edit changes a clip and takes no image references, so
   // the media door refuses an image while it is on.
   needsClip = false;
+  sourceLabel = false;
   // Whether the empty stage may offer the templates. The page sets it from the mode and the
   // capabilities: an edit's prompt is the effect's own words, so templates stay away there.
   templateShortcut = false;
@@ -912,6 +915,7 @@ class VideoStudio extends LitElement {
     this.referenceAudio = this.audioRoles.length > 1 ? this.audioRole === 'reference' : Boolean(mode.reference_audio);
     this.numberedKeyframes = Boolean(mode.numbered_keyframes);
     this.numberedKeyframesBesidePictures = mode.numbered_keyframes_beside_pictures !== false;
+    this.sourceLabel = Boolean(mode.source_label);
     this.keyframesAtEnds = Boolean(mode.keyframes_at_ends);
     if (this.keyframesAtEnds) this.moveKeyframesToEnds();
     this.renderPictures();
@@ -1806,7 +1810,24 @@ class VideoStudio extends LitElement {
       // The first frame of an added video, once its metadata lets the element seek.
       if (!clip.thumbnailUrl && !clip.thumbnailError) this.createThumbnail(clip);
     });
+    // A mode that names its source clip in the prompt offers the name, as it does a picture's.
+    if (this.sourceLabel) list.append(this.sourceLabels(sources[0]));
     this.renderMediaEmptyState();
+  }
+
+  sourceLabels(clip) {
+    const row = document.createElement('div');
+    row.className = 'video-source-labels';
+    const label = '<Video 1>';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'video-picture-label';
+    button.dataset.action = 'insert-picture-label';
+    button.dataset.label = label;
+    button.textContent = label;
+    button.setAttribute('aria-label', t('video.picture.insert', {label, name: clip.name}));
+    row.append(button);
+    return row;
   }
 
   // What the slot lists: every source clip in Generate, and the edit's one target in Edit.
@@ -2767,6 +2788,7 @@ class VideoStudio extends LitElement {
         facts.push(t(blocks ? 'video.output.loraSkip' : 'video.output.loraSkipNoBlocks',
           {id: skip.id, skipped: skip.skipped, total: skip.total, blocks}));
       }
+      facts.push(...(metadata.loraCredits || []));
       facts.push(seed === null ? t('video.output.randomSeed') : t('video.output.seed', {seed}));
       if (timeLabel) facts.push(timeLabel);
       if (references.length) {

@@ -19,6 +19,10 @@ OPTION_FIELDS = frozenset(
 )
 
 
+VIDEO_OPTION_FIELDS = OPTION_FIELDS | {"credit"}
+"""A video model also takes a credit line, which the page shows beside the clip."""
+
+
 @dataclass(frozen=True)
 class LoraTablePolicy:
     mode_scoped: bool

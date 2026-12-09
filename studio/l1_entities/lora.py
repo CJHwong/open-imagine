@@ -27,6 +27,10 @@ class Lora:
     range that its author suggests, which the page shows inside the wider range
     that the model accepts. The range reaches 0, because the page shows every LoRA as a
     slider and a slider at 0 is a LoRA that is off.
+
+    `modes` lists the modes the LoRA runs in; empty means every mode. A pick in another mode is
+    refused, and the page offers the LoRA only in its modes. `credit` is the line its author
+    asks a result to carry, which the page shows beside the LoRA and the clip it made.
     """
 
     id: str
@@ -38,6 +42,8 @@ class Lora:
     recommended: tuple[float, float] | None = None
     trigger: str = ""
     hint: str = ""
+    modes: tuple[str, ...] = ()
+    credit: str = ""
 
     def __post_init__(self) -> None:
         if not LORA_ID.fullmatch(self.id):
@@ -104,14 +110,15 @@ def check_offer(loras: tuple[Lora, ...], max_loras: int, owner: str) -> None:
         raise ValueError(f"{owner} needs a max_loras of 0 or more")
 
 
-def parse_loras(raw: object, offered: tuple[Lora, ...], max_loras: int) -> tuple[LoraUse, ...]:
+def parse_loras(raw: object, offered: tuple[Lora, ...], max_loras: int, mode: str = "") -> tuple[LoraUse, ...]:
     """The picks of a request, checked against what the model offers.
 
     `raw` is a list of {"id", "strength"} objects, as the JSON API sends it, or the
     same list as one JSON string, as a form field carries it. Blank means no LoRA.
     A pick without a strength takes the LoRA's own default strength. A pick at 0 is
     off, the way the page's slider is: it is checked like any other, then left out,
-    so it does not count toward `max_loras`.
+    so it does not count toward `max_loras`. A pick of a LoRA that does not run in `mode` is
+    refused; an empty `mode` names none, for a model whose modes scope their own offer.
     """
     items = _items(raw)
     if not items:
@@ -124,6 +131,9 @@ def parse_loras(raw: object, offered: tuple[Lora, ...], max_loras: int) -> tuple
         pick = _pick(item, by_id)
         if any(chosen.id == pick.id for chosen in picks):
             raise InvalidJob(f"LoRA {pick.id} is picked twice.")
+        modes = by_id[pick.id].modes
+        if mode and modes and mode not in modes:
+            raise InvalidJob(f"LoRA {pick.id} runs only in {', '.join(modes)}.")
         picks.append(pick)
     used = tuple(pick for pick in picks if pick.strength != 0)
     if len(used) > max_loras:

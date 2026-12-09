@@ -686,10 +686,11 @@ An edit plan needs no clip.
 
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
 
-1. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
-2. The pictures of the `pictures` field, or `picture_count` of them.
-3. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
-4. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
+1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`.
+2. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
+3. The pictures of the `pictures` field, or `picture_count` of them.
+4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
+5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
 
 For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.
 
@@ -1068,6 +1069,11 @@ unknown id, a repeated id, a strength outside the LoRA's range, and more picks t
 `max_loras`. The model gets each LoRA's `trigger` words after the prompt, unless the prompt
 holds them already. The result records the prompt that you sent, without them. An empty list,
 or no field, means no LoRA.
+
+A video LoRA lists `modes`, the mode ids it runs in; an empty list means every mode. A pick in
+another mode gets `400`, "LoRA {id} runs only in {modes}.", and the page offers the LoRA only in
+its modes. A LoRA's `credit` is the line its author asks a result to carry. The page shows it
+beside the LoRA and beside each clip the LoRA made.
 
 The result records the LoRAs that ran, each at the strength it got: `loras` on each image and
 each batch item, and the `X-Studio-Loras` header, a JSON list, on a video's MP4.

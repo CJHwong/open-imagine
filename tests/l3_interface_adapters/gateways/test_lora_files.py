@@ -45,6 +45,8 @@ def test_a_video_model_offers_every_lora_in_the_table(tmp_path):
 
     assert [lora.id for lora in record.loras] == ["example_warm", "example_swap"]
     assert record.max_loras == 2 and record.loras_with_audio is False
+    # One list serves every mode, so each LoRA carries the modes its table gave it.
+    assert [lora.modes for lora in record.loras] == [(), ("edit",)]
 
 
 def test_a_lora_that_names_a_mode_the_model_lacks_is_refused():
@@ -52,6 +54,8 @@ def test_a_lora_that_names_a_mode_the_model_lacks_is_refused():
 
     with pytest.raises(StudioError, match="does not have: inpaint"):
         wrong.offer_image(qwen21_capabilities("bf16"))
+    with pytest.raises(StudioError, match="does not have: inpaint"):
+        wrong.offer_video(ltx25_mlx_capabilities())
 
 
 def test_picks_become_files_and_strengths_in_the_order_picked(tmp_path):

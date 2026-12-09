@@ -142,7 +142,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     )
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
-    loras = capabilities.parse_loras(payload.get("loras"))
+    loras = capabilities.parse_loras(payload.get("loras"), mode.id)
     if loras and audio is not None and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return VideoJob(
@@ -252,7 +252,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     role = _plan_role(payload, mode)
     counts = _media_counts(payload, mode, MediaCounts(references, pictures), audio and role == REFERENCE)
     _check_mix(mode, references, pictures, counts.reference_track, counts.clips)
-    loras = capabilities.parse_loras(payload.get("loras"))
+    loras = capabilities.parse_loras(payload.get("loras"), mode.id)
     if loras and audio and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return PlanVideoRequest(
@@ -292,7 +292,9 @@ def _labels(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[Lab
     leading = ((PICTURE, False),) * (counts.pictures - len(picture_entries))
     media = tuple((entry.get("kind"), entry.get("kind") == VIDEO and with_sound(entry)) for entry in listed)
     pictures = sum(kind == PICTURE for kind, _ in leading + media)
-    return reference_labels(leading + media, counts.keyframes, mode.numbers_keyframes(pictures), counts.reference_track)
+    return reference_labels(
+        leading + media, counts.keyframes, mode.numbers_keyframes(pictures), counts.reference_track, mode.source_label
+    )
 
 
 def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, reference_track: bool) -> MediaCounts:

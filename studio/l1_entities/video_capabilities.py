@@ -104,6 +104,10 @@ class VideoMode:
     derived_can_skip_audio: bool = False
     """True when the studio filled `can_skip_audio` from the model's rather than the mode
     declaring it, so a copy of the record with another model value fills it again."""
+    source_label: bool = False
+    """Whether the prompt names the source clip, as <Video 1>, ahead of the pictures. An engine
+    that reads the source as a reference to edit sets it; one that continues or scores the
+    clip does not."""
     adds_frames: bool = False
     """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
     the count of new frames, within the backend's own frame range. A source mode without it
@@ -341,6 +345,10 @@ class VideoCapabilities:
 
     def __post_init__(self) -> None:
         check_offer(self.loras, self.max_loras, f"video model {self.backend_id!r}")
+        modes = {mode.id for mode in self.modes} or {"generate"}
+        unknown = sorted({mode for lora in self.loras for mode in lora.modes} - modes)
+        if unknown:
+            raise ValueError(f"a LoRA of video model {self.backend_id!r} names modes it lacks: {', '.join(unknown)}")
         if self.max_media_megabytes > MAX_CLIP_MEGABYTES:
             raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
         for mode in self.modes:
@@ -402,9 +410,9 @@ class VideoCapabilities:
                 kinds.append(ReferenceKind(AUDIO, 0, 1, role=DRIVE))
         return tuple(kinds)
 
-    def parse_loras(self, raw: object) -> tuple[LoraUse, ...]:
-        """The LoRAs a request picks, checked against the ones this model offers."""
-        return parse_loras(raw, self.loras, self.max_loras)
+    def parse_loras(self, raw: object, mode: str) -> tuple[LoraUse, ...]:
+        """The LoRAs a request picks, checked against the ones this model offers in this mode."""
+        return parse_loras(raw, self.loras, self.max_loras, mode)
 
     def mode(self, mode_id: str) -> VideoMode:
         """The mode with this id. A backend with no modes has one, and it is generate."""

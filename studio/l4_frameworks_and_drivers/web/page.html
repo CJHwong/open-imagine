@@ -1789,7 +1789,12 @@
   function useVideoLoras(door) {
     videoLoraDoor = door;
     door.configure('video', {
-      offer: function () { return videoCapabilities()?.loras || []; },
+      // A LoRA that names its modes is offered only in them. A pick made in another mode stays
+      // stored, and comes back with the mode.
+      offer: function () {
+        const mode = videoModeInForce().id;
+        return (videoCapabilities()?.loras || []).filter((lora) => !(lora.modes || []).length || lora.modes.includes(mode));
+      },
       max: function () { return videoCapabilities()?.max_loras || 0; },
       held: videoLoraHeld,
       changed: function () {
@@ -1804,6 +1809,11 @@
     if (videoLoraDoor) videoLoraDoor.refresh('video');
     // A studio with no video model has no summary to write.
     if (videoCapabilities()) syncVideoSeedSummary();
+  }
+
+  function videoLoraCredits() {
+    const offered = videoCapabilities()?.loras || [];
+    return videoLoraPicks().map((pick) => offered.find((lora) => lora.id === pick.id)?.credit).filter(Boolean);
   }
 
   function videoLoraPicks() {
@@ -2205,6 +2215,7 @@
       audioName: videoStudio.audio ? videoStudio.audio.name : '',
       loras: videoLoraPicks(),
       loraLabel: videoLoraPicks().length && videoLoraDoor ? videoLoraDoor.summary('video') : '',
+      loraCredits: videoLoraCredits(),
       references: sentReferences.map(function (reference) {
         return {
           name: reference.name,

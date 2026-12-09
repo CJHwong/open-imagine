@@ -134,3 +134,13 @@ def test_a_lora_that_does_not_fit_is_refused_in_one_text_on_every_runtime():
 
     assert isinstance(refusal, InvalidJob)
     assert str(refusal) == "LoRA lineart_anime has parts this model cannot take (3 of 412). No clip was made."
+
+
+def test_a_lora_runs_only_in_the_modes_it_names():
+    remake = Lora("remake", "Remake", modes=("edit",))
+
+    assert parse_loras([{"id": "remake"}], (remake,), 1, "edit") == (LoraUse("remake", 1.0),)
+    # A caller that names no mode scopes the offer itself.
+    assert parse_loras([{"id": "remake"}], (remake,), 1) == (LoraUse("remake", 1.0),)
+    with pytest.raises(InvalidJob, match=r"^LoRA remake runs only in edit\.$"):
+        parse_loras([{"id": "remake"}], (remake,), 1, "generate")
