@@ -86,12 +86,16 @@ def test_a_track_is_a_reference_unless_it_is_sent_as_a_drive_that_may_start_part
     assert (mode.max_references, mode.max_pictures, mode.accepts_audio, mode.reference_audio) == (3, 9, True, True)
 
 
-def test_a_picture_beside_a_track_keeps_the_measured_track_factor():
+def test_a_reference_track_adds_no_time_on_base_and_a_picture_beside_it_reads_at_or_above_the_run():
+    """S5 row 10, 2026-12-09, warm, through the studio: a picture on the 512 edge and a 5.17 s
+    reference track at 1024 x 576 x 124 on the full schedule took 190.3 s."""
     from studio.l1_entities.video_estimate import estimate_clip
 
     estimate = minimax_h3_cuda_capabilities().estimate
-    one = estimate_clip(estimate, 512, 288, 124, pictures=1, audio=True).total_seconds
-    assert one == estimate_clip(estimate, 512, 288, 124, audio=True).total_seconds
+    assert estimate is not None and estimate.track_adds_no_time and estimate.guided_factor == 1.0
+    # The plan prices a track on this model as no track, so the picture is what it charges.
+    picture = estimate_clip(estimate, 1024, 576, 124, pictures=1).total_seconds
+    assert picture is not None and 190.3 <= picture <= 190.3 * 1.15
 
 
 def test_flash_keeps_the_base_form_without_fast_mode():

@@ -71,8 +71,14 @@ PICTURE_EDGE = 512
 # A forward costs 1.248 N + 0.0781 N^2 seconds over N thousand latent tokens, counted on the
 # LTX grid of `video_estimate.tokens`. The decode costs 4.9 s plus 0.70 s per megapixel of all
 # the frames. The fit reads each run within 8%. The figure counts the 8 forwards of a full run;
-# `fast_forwards` counts Fast mode's 4. A picture and a track ran 4.4
-# times a text clip at 512 x 288 (360.6 s against 82.3 s), and a first and last frame added 8%.
+# `fast_forwards` counts Fast mode's 4. A first and last frame added 8%.
+#
+# A reference track adds no time: Base runs no guidance here. Through the studio on 2026-12-09,
+# warm, 1024 x 576 x 124 on the full schedule, a picture on the 512 edge with a 5.17 s reference
+# track took 190.3 s at 18.8 s a step, against 186.3 s at 18.5 s a step for text. The former 4.4
+# times a text clip came from a picture at the pipeline's 2048 edge with a cold start: at 512 x 288
+# on Fast's former 19 forwards, a 3.78 thousand token picture makes a 10.5 s step, so 19 steps, the
+# 16 s tail and the 135 s first load come to about 350 s, against the 360.6 s it measured.
 #
 # Pictures without a track, seed 7, two 512 x 512 pictures, through a scratch copy of the child
 # driven directly rather than the studio, on 2026-11-23 and 2026-11-24:
@@ -94,13 +100,13 @@ ESTIMATE = VideoEstimate(
     stage_2=(1.248, 0.0781),
     decode=(4.9, 0.70),
     fixed_seconds=0.6,
-    guided_factor=4.4,
     picture_tokens=PICTURE_TOKENS,
     forwards=STEPS - 1,
     fast_forwards=FAST_STEPS - 1,
     # A drive fills audio rows the clip has anyway. Through the studio on 2026-12-08, warm, first
     # frame, 512 x 288 x 73, seed 42: 101.8 s with a drive against 100.8 s without.
     drive_adds_no_time=True,
+    track_adds_no_time=True,
     excludes=("weight download", "queue wait", "the first load, about 135 s", "keyframe rows"),
 )
 
