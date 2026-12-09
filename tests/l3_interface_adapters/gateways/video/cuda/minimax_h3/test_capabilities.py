@@ -213,7 +213,8 @@ def test_both_cuda_backends_edit_a_source_with_pictures_and_no_keyframe(capabili
     ]
     source = edit.kind(SOURCE)
     assert (source.min_seconds, source.max_seconds) == (MIN_CLIP_FRAMES / 24, MAX_FRAMES / 24)
-    assert edit.sized_source and edit.source_label and not edit.takes_loras
+    # Edit takes LoRAs for Remake, whose table runs it on the FL2VA transformer.
+    assert edit.sized_source and edit.source_label and edit.takes_loras
     assert edit.can_skip_audio is False
 
 

@@ -62,7 +62,7 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   size and length of the clip it makes. The source goes on a canvas of that size: its short edge
   is the output's, and its area the output's area. The prompt names the edit once: the gateway
   adds "The target video is an edited version of <Video 1>." in front when the prompt does not
-  hold it. No Fast mode and no LoRAs. The model writes a new soundtrack from the source's.
+  hold it. No Fast mode. It takes a LoRA, such as Remake (see [LoRAs](#loras)). The model writes a new soundtrack from the source's.
   SGLang warns that `ref2va` treats the source as reference material, not a pixel-aligned edit
   source, so motion and cuts can change.
 
@@ -279,8 +279,8 @@ did not show it, but none ran past 345 frames, the cap of this backend.
 Base and Flash take LoRA files for the transformer. List each file in a `[[minimax_h3.loras]]`
 table under `[minimax_h3]`. The keys are the ones in
 [the configuration reference](../../../../../../docs/reference/configuration.md#loras), with
-`credit`, as on the Mac. `modes` can name only `generate` here, the one mode CUDA offers; a table
-that names a Mac-only mode stops the studio at start. Flash reads the same tables.
+`credit`, as on the Mac. `modes` can name `generate` and `edit` here; a table that names a
+Mac-only mode stops the studio at start. Flash reads the same tables.
 
 The child reads a file with diffusers 0.43's `MiniMaxH3LoraLoaderMixin.lora_state_dict`, which
 converts each known layout to diffusers' module names. It then adds each pair as a forward hook
@@ -332,6 +332,31 @@ were run. It is an example, not a default. Read each license before you use a Lo
 | studio1939-strong | `lovis93/studio-1939-old-animation-lora-minimax-h3` @ `19214d4c` | MiniMax H3 Community License | 262 MB | At 1.0 the subject melts. At 0.25 it holds, with a weak style | At 1.0 the style holds, and the subject distorts at one seed of two |
 | Realism-People | `fal/MiniMax-H3-Realism-People-LoRA` @ `039cc857` | MiniMax H3 Community License | 131 MB | At 0.7 the scene smears | Not run |
 | LineartAnime | `DiffSynth-Studio/MiniMax-H3-LoRA-LineartAnime` @ `6277f8b6` | Apache-2.0 | 1.26 GB | Clean | Refused, by its AdaLN parts |
+
+### Viggle Remake
+
+Remake (`Viggle/Viggle-Remake` @ `7e5be143`, `lora_lowrank/swap-r128/pytorch_lora_weights.safetensors`,
+1.34 GB, sha256 `0257365e…`) edits a source clip toward one to four painted frames. Use Viggle's
+own file here. The Mac's Phosphene build of it is laid out for the MLX runner, and diffusers
+does not read it. Its table declares what it needs:
+
+```toml
+[[minimax_h3.loras]]
+id = "remake"
+label = "Remake"
+path = "~/.cache/open-imagine/h3-loras/viggle-remake-swap-r128.safetensors"
+modes = ["edit"]
+transformer = "fl2va"
+keyframes = [1, 4]
+pictures = false
+credit = "Powered by Viggle Remake (https://huggingface.co/Viggle/Viggle-Remake)"
+```
+
+It runs on Base only, as Viggle's `inference/sample.py` runs it: the FL2VA transformer in the
+picture slot, Viggle's six-step swap grid, the source first and its own sound held as the
+drive, and each painted frame shown as a picture and pinned on its frame until the noise falls
+below 0.9. Flash refuses it. The pictures go through diffusers' vision tower. The Mac shows them
+by text labels only.
 
 ## HyperFlow 8-step LoRA: investigated and rejected
 

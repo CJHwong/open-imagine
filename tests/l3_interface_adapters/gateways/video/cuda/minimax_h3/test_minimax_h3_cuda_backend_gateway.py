@@ -713,15 +713,14 @@ def test_flash_refuses_a_lora_that_needs_the_fl2va_transformer(tmp_path):
 
 
 def remake(**overrides):
-    """A Remake job as the controller makes it: the source clip, painted frames on their frames,
-    and the LoRA that declares FL2VA."""
-    source = VideoClipReference(name="source.mp4", data=b"source", with_sound=True)
+    """A Remake job as the controller makes it: an edit of the source clip, painted frames on
+    their frames, and the LoRA that declares FL2VA. The table takes the edit's pictures away."""
     settings = {
+        "mode": "edit",
         "width": 832,
         "height": 480,
         "num_frames": 226,
-        "clips": (source,),
-        "order": ("video",),
+        "source": VideoSource("source.mp4", b"source"),
         "references": (still(184, b"second"), still(12, b"first")),
         "loras": (LoraUse("remake", 1.0),),
     }
@@ -749,31 +748,25 @@ def test_remake_sends_the_source_first_each_painted_frame_as_a_picture_and_a_pin
         {"png": encoded(b"second"), "frame": 184},
     ]
     assert (payload["audio_drive"], payload["audio_drive_offset"]) == (encoded(b"source"), 0.0)
-    # The source and the pictures sit on the output's short edge, as the Mac reads them.
-    assert (payload["reference_edge"], payload["picture_edge"]) == (480, 480)
-
-
-def test_remake_of_a_source_without_its_sound_sends_no_drive(tmp_path):
-    child = Mock()
-    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
-    source = VideoClipReference(name="source.mp4", data=b"source")
-    remake_gateway(tmp_path, child).run(remake(clips=(source,)))
-    assert "audio_drive" not in child.request.call_args_list[-1].args[0]
+    # The source sits on the output's canvas and the pictures on its short edge, as the Mac reads them.
+    assert (payload["reference_edge"], payload["reference_pixels"], payload["picture_edge"]) == (480, 832 * 480, 480)
+    # It is an edit, so its prompt names the edit once, as every H3 edit prompt does.
+    assert payload["prompt"] == f"{EDIT_SUMMARY} a fox"
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        {"clips": (), "order": ()},
-        {
-            "clips": (VideoClipReference(name="a.mp4", data=b"a"), VideoClipReference(name="b.mp4", data=b"b")),
-            "order": ("video", "video"),
-        },
-        {"sounds": (sound(),), "order": ("video", "audio")},
+        {"source": None},
+        {"pictures": (picture(),)},
+        {"clips": (VideoClipReference(name="a.mp4", data=b"a"),), "order": ("video",)},
+        {"sounds": (sound(),), "order": ("audio",)},
     ],
 )
 def test_remake_takes_one_source_clip_and_no_other_sound(tmp_path, change):
     child = Mock()
-    with pytest.raises(InvalidJob, match="LoRA remake takes one source clip and its painted frames"):
+    with pytest.raises(
+        InvalidJob, match="LoRA remake edits one source clip with its painted frames, and takes nothing else"
+    ):
         remake_gateway(tmp_path, child).run(remake(**change))
     child.request.assert_not_called()

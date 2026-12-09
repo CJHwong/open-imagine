@@ -166,7 +166,7 @@ EDIT = VideoMode(
     ),
     sized_source=True,
     source_label=True,
-    takes_loras=False,
+    takes_loras=True,
     placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",
 )

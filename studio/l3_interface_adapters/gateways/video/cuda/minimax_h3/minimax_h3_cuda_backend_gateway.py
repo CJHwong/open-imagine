@@ -270,29 +270,27 @@ def transformer_run(job: VideoJob, transformers: Mapping[str, str], name: str) -
 
 
 def remake_payload(job: VideoJob, name: str, schedule: Callable[[bool], tuple[int, int]]) -> dict:
-    """A Remake job as Viggle runs it: the source clip first, then each painted frame as a picture
-    in frame order, so the prompt's <Picture 1> is the first; each painted frame is also a pin on
-    its frame, and the source's own sound is held in the clip as its drive. The source and the
-    pictures sit on the output's short edge, as the Mac reads them."""
+    """A Remake job is an edit, laid out as Viggle runs it: the source first, with its own sound
+    held in the clip as its drive rather than shown as a reference, then each painted frame as a
+    picture in frame order, so the prompt's <Picture 1> is the first, and each painted frame also
+    pinned on its frame. The pictures sit on the output's short edge, as the Mac reads them."""
     lora_id = job.loras[0].id
-    if len(job.clips) != 1 or job.sounds or job.audio is not None:
-        raise InvalidJob(f"LoRA {lora_id} takes one source clip and its painted frames, and no other sound.")
+    if job.source is None or job.pictures or job.clips or job.sounds or job.audio is not None:
+        raise InvalidJob(f"LoRA {lora_id} edits one source clip with its painted frames, and takes nothing else.")
     by_frame = stills_by_frame(job, name)
     painted = [by_frame[frame] for frame in sorted(by_frame)]
-    # The rest of the job is a plain clip: the source and the painted frames are placed here.
-    payload = clip_payload(replace(job, clips=(), order=(), references=()), name, schedule)
-    source = job.clips[0]
-    edge = min(job.width, job.height)
+    # The edit places the source on the output's canvas and names the edit in the prompt; the
+    # painted frames are placed here.
+    payload = clip_payload(replace(job, references=()), name, schedule)
+    source = payload["references"][0]
     payload["references"] = [
-        {"kind": "video", "data": _bytes(source.data), "sound": False},
+        {**source, "sound": False},
         *({"kind": "picture", "png": _png(still)} for still in painted),
     ]
     payload["reference_keyframes"] = [{"png": _png(still), "frame": still.frame_index} for still in painted]
-    payload["reference_edge"] = edge
-    payload["picture_edge"] = edge
-    if source.with_sound:
-        payload["audio_drive"] = _bytes(source.data)
-        payload["audio_drive_offset"] = 0.0
+    payload["picture_edge"] = min(job.width, job.height)
+    payload["audio_drive"] = source["data"]
+    payload["audio_drive_offset"] = 0.0
     return payload
 
 
