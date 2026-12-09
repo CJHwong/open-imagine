@@ -1010,7 +1010,7 @@ def test_worker_runs_a_remake_on_the_fl2va_pack_with_its_painted_frames(fake_eng
         transformer="fl2va",
         forwards=8,
         references=[
-            {"kind": "clip", "data": source_clip(frames=60, fps=24), "with_sound": True},
+            {"kind": "clip", "data": source_clip(frames=73, fps=24), "with_sound": True},
             {"kind": "picture", "data": base64.b64encode(png(32, 32, [red])).decode()},
         ],
         keyframes=[{"frame": 12, "png": painted[0]}, {"frame": 40, "png": painted[1]}],
@@ -1029,10 +1029,47 @@ def test_worker_runs_a_remake_on_the_fl2va_pack_with_its_painted_frames(fake_eng
     assert seen["pictures"] == [(64, 48), (48, 64), (32, 32)]
     assert seen["remake"] is True
     clip = seen["entries"][0]
-    # On the target canvas, 60 frames cut to 56, and its sound held in the target, not shown.
-    assert clip.frames.shape == (56, 48, 64, 3) and clip.sound is None
+    # On the target canvas, 73 frames (17n + 5), and its sound held in the target, not shown.
+    assert clip.frames.shape == (73, 48, 64, 3) and clip.sound is None
+    # One decode of the source's sound: the drive, on the source's clock. None for a reference.
     assert seen["sound"].shape == (2, 16000)
-    assert "soundtracks" not in seen
+    assert seen["soundtracks"] == [32000]
+
+
+def test_a_remake_drives_with_the_source_sound_from_its_first_picture(fake_engine, tmp_path, monkeypatch):
+    ordered_references(monkeypatch)
+    seen = {}
+
+    def main():
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--audio-drive")
+        args, _ = parser.parse_known_args(sys.argv[1:])
+        seen["sound"] = fake_engine.read_audio(args.audio_drive, 32000, 0.0, 0.5)
+        fake_engine.save_mp4(None, np.zeros((73, 48, 64, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    # The picture starts 0.1 s after the sound, as a camera can write it.
+    facts = {
+        **{"frames": 73, "fps": 24, "width": 64, "height": 48, "channels": 2, "rate": 32000, "seconds": 4},
+        "times": [[24 + 10 * index, 10] for index in range(73)],
+        "time_base": [1, 240],
+    }
+    source = base64.b64encode(b"\0\0\0\x18ftypfake" + json.dumps(facts).encode()).decode()
+    payload = request(
+        width=64,
+        height=48,
+        frames=73,
+        transformer="fl2va",
+        references=[{"kind": "clip", "data": source, "with_sound": True}],
+        keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
+    )
+
+    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+
+    # Each sample holds its own time: the drive opens on the first picture, not 0.1 s before it.
+    assert seen["sound"].shape == (2, 16000)
+    assert seen["sound"][0, 0] == pytest.approx(0.1, abs=1e-3)
 
 
 def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, monkeypatch):
@@ -1053,7 +1090,7 @@ def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, 
         height=48,
         frames=73,
         transformer="fl2va",
-        references=[{"kind": "clip", "data": source_clip(frames=60, fps=24), "with_sound": False}],
+        references=[{"kind": "clip", "data": source_clip(frames=73, fps=24), "with_sound": False}],
         keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
     )
 
@@ -1123,6 +1160,23 @@ def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, 
                 "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}] * 5,
             },
             "1 to 4 painted frames",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+                "audio": base64.b64encode(b"x").decode(),
+            },
+            "not a track",
+        ),
+        (
+            {
+                "transformer": "fl2va",
+                "references": [{"kind": "clip", "data": source_clip(frames=30, fps=24), "with_sound": False}],
+                "keyframes": [{"frame": 3, "png": base64.b64encode(png(8, 8, [(0, 0, 0)])).decode()}],
+            },
+            "as long as the clip it makes",
         ),
         (
             {

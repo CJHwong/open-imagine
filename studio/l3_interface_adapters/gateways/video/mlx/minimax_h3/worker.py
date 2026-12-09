@@ -244,6 +244,9 @@ def read_references(media, references, request, stills, canvas=None):
             edge = request.get("reference_edge", references.REFERENCE_EDGE)
             width, height = canvas or references.clip_canvas(found["width"], found["height"], edge)
             picture = media.decode_video(data, width, height, references.FPS, frames)
+            if canvas and len(picture) < frames:
+                # Remake's makers hold the last frame of a short source; the studio refuses one first.
+                raise RuntimeError("H3 needs a source clip as long as the clip it makes, for this LoRA.")
             sound = None
             if item["with_sound"]:
                 if not found["has_audio"]:
@@ -271,6 +274,8 @@ def remake_request(media, request):
         raise RuntimeError("H3 needs one source clip, first, for this LoRA.")
     if len(request.get("keyframes", ())) not in REMAKE_PAINTED:
         raise RuntimeError("H3 takes 1 to 4 painted frames for this LoRA.")
+    if request.get("audio"):
+        raise RuntimeError("H3 drives this LoRA with the source's own sound, not a track.")
     source = references[0]
     sound = None
     if source["with_sound"]:
@@ -391,6 +396,11 @@ def render(engine, models, request, emit):
         seconds = request["frames"] / 24 + 1
         if duration_seconds is not None:
             seconds = min(seconds, duration_seconds)
+        if source_sound is not None:
+            # A Remake drive is the source's own sound, so it starts at the source's first picture,
+            # as the source's frames do. A sound that starts earlier would lead the lips.
+            first = round(max(0.0, start_seconds) * sample_rate)
+            return media.decode_source_audio(track, sample_rate)[:, first : first + round(seconds * sample_rate)]
         return media.decode_audio(track, sample_rate, start_seconds, seconds)
 
     original = engine.Recorder

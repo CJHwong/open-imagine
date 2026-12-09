@@ -709,21 +709,26 @@ def test_remake_takes_the_keyframes_out_under_its_release_sigma(remake_engine):
     keep, (start, stop) = references.released_rows(layout, text)
     video = mx.arange(full.num_condition_video_rows + 7 * 12)[None, :, None].astype(mx.float32)
     audio = mx.zeros((1, 60, 1))
-    plan = mx.zeros(full.sequence_length, dtype=mx.int32)
+    # Each row names its own entry in the timestep table, and the last row, a target row, names 0.
+    # Read from any other row, the sigma below would flip the release.
+    plan_np = (np.arange(full.sequence_length) + 1) % 3
+    plan_np[-1] = 0
+    plan = mx.array(plan_np, dtype=mx.int32)
     model = dit.MiniMaxH3DiT()
     rest = (full.video_indices, full.audio_indices, full.text_indices)
 
     # Sigma 0.95: the keyframes stay.
-    held = model(video, audio, "text", mx.array([0.05]), plan, full.token_tags, full.position_ids, *rest)
+    held = model(video, audio, "text", mx.array([0.05, 0.2, 0.2]), plan, full.token_tags, full.position_ids, *rest)
     assert forward.calls[-1]["video"] is video and forward.calls[-1]["positions"] is full.position_ids
     np.testing.assert_array_equal(np.array(held[0]), np.array(video) + 1)
 
     # Sigma 0.8: the released sequence, and the keyframes' places come back without a prediction.
-    out, _ = model(video, audio, "text", mx.array([0.2]), plan, full.token_tags, full.position_ids, *rest, mask=None)
+    table = mx.array([0.2, 0.05, 0.05])
+    out, _ = model(video, audio, "text", table, plan, full.token_tags, full.position_ids, *rest, mask=None)
     call = forward.calls[-1]
     np.testing.assert_array_equal(np.array(call["positions"]), layout["positions"][keep].astype(np.float32))
     assert np.array(call["video"])[0, :, 0].tolist() == [i for i in range(video.shape[1]) if not start <= i < stop]
-    assert np.array(call["plan"]).shape == (int(keep.sum()),)
+    np.testing.assert_array_equal(np.array(call["plan"]), plan_np[keep])
     assert call["extra"] == {"mask": None}
     expected = np.array(video)[0, :, 0] + 1
     expected[start:stop] = 0

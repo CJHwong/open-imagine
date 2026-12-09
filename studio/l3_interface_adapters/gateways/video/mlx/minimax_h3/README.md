@@ -97,8 +97,9 @@ branch tips, so use this utility for reproducibility.
 
 ### The reference pack
 
-A clip or a sound as a reference, an edit and a Remake run on a second transformer: MiniMax's own
-`Ref2VA/transformer`, which reads pictures, clips and sounds in order. Remake runs on `h3-dit-q8`.
+A clip or a sound as a reference, and an edit, run on a second transformer: MiniMax's own
+`Ref2VA/transformer`, which reads pictures, clips and sounds in order. Remake does not: its LoRA
+was trained on the first one, `h3-dit-q8`.
 Fetch the pack with `--reference`:
 
 ```sh
