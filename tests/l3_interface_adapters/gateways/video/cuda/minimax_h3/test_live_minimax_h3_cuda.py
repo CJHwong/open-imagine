@@ -27,6 +27,8 @@ def test_live_minimax_h3_cuda_returns_a_clip_with_its_steps():
         clip = backend.run(job, lambda step, total, _: steps.append((step, total)))
         assert clip.mp4 is not None and clip.mp4[4:8] == b"ftyp"
         assert (clip.width, clip.height, clip.num_frames) == (512, 288, 124)
-        assert steps[-1] == (19, 19)
+        # Fast mode reports its own forward count, which the plan reads from the same record.
+        forwards = backend.capabilities().estimate.fast_forwards
+        assert steps[-1] == (forwards, forwards)
     finally:
         backend.release()
