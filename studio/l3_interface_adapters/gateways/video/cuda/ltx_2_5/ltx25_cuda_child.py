@@ -429,7 +429,7 @@ def decode_track(encoded: str, rate: int, limit: int):
     two channels."""
     samples = decoded_samples(encoded, rate, limit)
     if samples is None:
-        raise ValueError("The audio track holds no sound this child can decode.")
+        raise ValueError("The audio track holds no sound H3 can decode.")
     return samples
 
 

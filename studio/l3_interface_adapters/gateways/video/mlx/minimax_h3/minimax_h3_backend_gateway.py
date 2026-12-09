@@ -104,7 +104,7 @@ def _drive_refusal(reason, start):
     if reason == "drive_past_end":
         return f"The soundtrack ends before its start, {start:g} s in."
     if reason == "drive_silent":
-        return "The audio track holds no sound this child can decode."
+        return "The audio track holds no sound H3 can decode."
     if reason == "drive_short":
         return f"The soundtrack holds less than 0.25 s of sound after its start, {start:g} s in."
     return "H3 could not read the audio track."
