@@ -681,7 +681,10 @@
       if (!mode || typeof mode.id !== 'string') return;
       if (typeof mode.label === 'string') mode.label = label('mode', mode.id, mode.label);
       if (typeof mode.prompt_label === 'string') mode.prompt_label = label('mode', mode.id + '.prompt', mode.prompt_label);
-      if (typeof mode.placeholder === 'string') mode.placeholder = label('mode', mode.id + '.placeholder', mode.placeholder);
+      // A sized source mode remakes a clip it is given, so it does not borrow the words of a
+      // mode with the same id that changes a clip in place: its key carries the flag.
+      const textKey = mode.id + (mode.sized_source ? '.sized' : '');
+      if (typeof mode.placeholder === 'string') mode.placeholder = label('mode', textKey + '.placeholder', mode.placeholder);
       if (typeof mode.run_label === 'string') mode.run_label = label('mode', mode.id + '.run', mode.run_label);
       // A hint belongs to the mode and the model that wrote it: two backends can offer
       // the same mode with different words, so the backend id joins the key.

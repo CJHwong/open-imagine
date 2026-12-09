@@ -3321,6 +3321,14 @@ with sync_playwright() as playwright:
                })"""
         )
         check("a sized source mode shows the length, the shape and the resolution", all(shown), str(shown))
+        # Its words are its own: an edit that changes a clip in place has the same id, and its
+        # translated hint must not stand in for this mode's.
+        hint = sized_page.locator("#video-prompt").get_attribute("placeholder")
+        check(
+            "a sized source mode keeps its own prompt hint, not another mode's of the same id",
+            hint == sized[0]["placeholder"],
+            f"{hint!r} against the record's {sized[0]['placeholder']!r}",
+        )
         sized_page.set_input_files("#video-media-upload", [str(clip)])
         sized_page.wait_for_timeout(1500)
         sized_page.fill("#video-prompt", "The ball turns blue, and nothing else changes.")
@@ -3342,6 +3350,32 @@ with sync_playwright() as playwright:
             str({name: run.get(name) for name in ("mode", "width", "height", "num_frames", "frame_rate")}),
         )
         sized_page.close()
+        # Every mode label stays on one line inside the switch: on the desktop panel, and on the
+        # narrowest phone this suite opens.
+        for width in (1440, 280):
+            narrow = browser.new_context(viewport={"width": width, "height": 900}).new_page()
+            narrow.goto(URL + "?workspace=video")
+            if narrow.locator(".pane-switch").is_visible():
+                narrow.locator('.pane-switch [data-pane="controls"]').click()
+            narrow.wait_for_timeout(1200)
+            fit = narrow.evaluate(
+                """() => {
+                  const box = document.getElementById('video-modes');
+                  const edge = box.getBoundingClientRect().right;
+                  return [...box.querySelectorAll('label')].map((label) => {
+                    const words = document.createRange();
+                    words.selectNodeContents(label);
+                    const lines = new Set([...words.getClientRects()].map((rect) => Math.round(rect.top))).size;
+                    return {label: label.textContent.trim(), lines, inside: label.getBoundingClientRect().right <= edge};
+                  });
+                }"""
+            )
+            check(
+                f"every video mode label keeps one line inside the switch at {width} px",
+                len(fit) >= 4 and all(one["lines"] == 1 and one["inside"] for one in fit),
+                str(fit),
+            )
+            narrow.context.close()
 
     check("no page errors", not errors, str(errors)[:200])
     if session is not None:

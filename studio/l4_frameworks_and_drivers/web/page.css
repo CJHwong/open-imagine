@@ -1086,6 +1086,10 @@
   #video-controls .modes label { text-align: center; line-height: 1.15; }
   /* Three modes share a narrow row, so their words keep the room the glyphs took. */
   @media (max-width: 420px) { #video-controls .modes:has(> label:nth-of-type(3)) label svg { display: none; } }
+  /* Four modes keep one line each: the glyphs go, and each column takes the width of its words,
+     so a long label borrows the room a short one leaves. The words stay at their size. */
+  #video-controls .modes:has(> label:nth-of-type(4)) { grid-auto-columns: auto; }
+  #video-controls .modes:has(> label:nth-of-type(4)) label svg { display: none; }
   /* The adapter's selector reads as a field: the value on the left, the caret on the right. */
   .pill.select { width: 100%; justify-content: space-between; padding: 0 8px 0 10px; }
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; position: relative;
