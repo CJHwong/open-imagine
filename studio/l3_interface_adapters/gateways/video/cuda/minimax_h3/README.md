@@ -389,8 +389,22 @@ credit = "Powered by Viggle Remake (https://huggingface.co/Viggle/Viggle-Remake)
 It runs on Base only, as Viggle's `inference/sample.py` runs it: the FL2VA transformer in the
 picture slot, Viggle's six-step swap grid, the source first and its own sound held as the
 drive, and each painted frame shown as a picture and pinned on its frame until the noise falls
-below 0.9. Flash does not offer it, and refuses a run that names it. The pictures go through diffusers' vision tower. The Mac shows them
-by text labels only.
+below 0.9. Flash does not offer it, and refuses a run that names it. The conditioner reads each painted frame by its text label only,
+as on the Mac: through diffusers' vision tower the swap followed the source at 0.53 motion
+correlation against 0.71 by label.
+
+FL2VA runs in bf16, not NVFP4. In NVFP4 it followed the source at 0.61 against 0.89, both with
+Viggle's own script. A Remake therefore swaps the child's weights:
+
+1. It frees both NVFP4 transformers and lands FL2VA in bf16, about 30 s.
+2. It frees the encoder once the prompt is encoded, so the forwards run beside FL2VA alone.
+3. The next Base job frees FL2VA and lands both NVFP4 transformers and the encoder again, about
+   120 s. A Remake after a Remake lands only the encoder.
+
+So the warm path bends for Remake only: a Base job after a Remake pays a load that a Base job
+after a Base job does not. On the DGX Spark, the studio held 92.1 GiB while a Remake encoded,
+109.9 GiB through its forwards, and 87.2 GiB idle after it, against 62.3 GiB for the NVFP4 pair.
+A config with a Remake table budgets the 87.2, and admission charges a Remake its own peak.
 
 ## HyperFlow 8-step LoRA: investigated and rejected
 
