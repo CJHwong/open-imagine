@@ -178,7 +178,7 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         if not weights_ready(models, self._variant.pack):
             raise InvalidJob(f"{name} weights are incomplete. Complete the {name} weight setup before generating.")
         if picture_pack and (refusal := missing_pack(models, picture_pack)):
-            raise InvalidJob(f"{refusal} Complete the {name} picture pack setup, or remove the pictures.")
+            raise InvalidJob(f"{refusal} Or remove the pictures.")
         seed = job.seed if job.seed is not None else secrets.randbelow(2**32)
         # On an extend, the one keyframe ends the clip, and the worker reads -1 as that frame.
         ending = job.source is not None

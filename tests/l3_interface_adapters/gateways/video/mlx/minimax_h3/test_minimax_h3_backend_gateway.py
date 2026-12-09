@@ -12,6 +12,7 @@ import pytest
 from studio.l1_entities.model_readiness import READY
 from studio.l1_entities.video_estimate import estimate_clip
 from studio.l1_entities.video_job import VideoSource
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import download
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import minimax_h3_backend_gateway as h3_gateway
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
     BASE_FORWARDS,
@@ -673,12 +674,30 @@ def test_the_reference_pack_is_ready_without_a_flash_record(tmp_path):
     (folder / "quant_config.json").write_text('{"bits":8,"group_size":64}')
     (folder / "model.safetensors.index.json").write_text('{"weight_map":{"test.weight":"model-00001.safetensors"}}')
     assert not weights_ready(tmp_path, REFERENCE_PACK)
-    # The edit gateway refuses a clip with these words before it starts the worker.
-    assert missing_pack(tmp_path, REFERENCE_PACK) == "The h3-ref-dit-q8 folder in the H3 model folder is incomplete."
+    assert missing_pack(tmp_path, REFERENCE_PACK)
     (folder / "model-00001.safetensors").write_bytes(b"fixture weights")
     assert weights_ready(tmp_path, REFERENCE_PACK)
     assert missing_pack(tmp_path, REFERENCE_PACK) is None
     assert not (folder / "flash.json").exists()
+
+
+def test_a_missing_reference_pack_names_the_command_that_fetches_it(tmp_path):
+    # Studio fetches no H3 weights, so the refusal is the user's only pointer to the recipe.
+    refusal = missing_pack(tmp_path, REFERENCE_PACK)
+    command = f"uv run python -m {download.__name__} --reference"
+    assert refusal == (
+        f"The h3-ref-dit-q8 folder in the H3 model folder is incomplete. Fetch it, about 21 GB, with `{command}`."
+    )
+    assert download.REFERENCE_SOURCE[2] == REFERENCE_PACK
+
+
+def test_a_missing_flash_picture_pack_names_its_pinned_source(tmp_path):
+    refusal = missing_pack(tmp_path, FLASH_PICTURE_PACK)
+    assert refusal == (
+        "The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete. Download `ref2va_int8_convrot` from "
+        'VideoRebirthAI/hyperflow-h3-flash at 61f1311b and convert it, as "Install the Flash picture pack" in the '
+        "H3 setup guide says."
+    )
 
 
 @pytest.fixture
@@ -946,7 +965,10 @@ def test_flash_refuses_a_picture_when_its_picture_pack_left_the_folder_after_sta
     (models / FLASH_PICTURE_PACK / "model-1.safetensors").unlink()
     gateway = MinimaxH3FlashBackendGateway(flash_pictures_ready)
 
-    with pytest.raises(InvalidJob, match="The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete"):
+    with pytest.raises(
+        InvalidJob,
+        match=r"The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete\. Download `ref2va_int8_convrot`",
+    ):
         gateway.run(job(pictures=(picture(),)))
     flash_pictures_ready.run_process.assert_not_called()
     # The first pack is whole, so a clip without pictures still runs.
