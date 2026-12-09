@@ -1659,9 +1659,8 @@ def score(pipe, job: dict) -> dict:
 
 REMAKE_SIGMAS = {
     "swap": [1, 0.990476, 0.965243, 0.923077, 0.8, 0.631579, 0],
-    "edit": [1, 0.983607, 0.96, 0.923077, 0.857143, 0.705882, 0],
 }
-"""Viggle Remake's six-step grids, `inference/sample.py` at `7e5be143`, in the video stream's sigma."""
+"""Viggle Remake's six-step swap grid, `inference/sample.py` at `7e5be143`, in the video stream's sigma."""
 
 
 def stream_sigmas(grid: list[float], shift: float) -> list[float]:
