@@ -113,14 +113,21 @@ PICTURE_TOKENS = (PICTURE_EDGE * 16 // 9 // 32) * (PICTURE_EDGE // 32) / 1000
 #   Base   1024 x 576     576   8.93   58.0 s   58.4 s    585 s    600 s  (+2.5%)
 #   Base   1280 x 704     704  13.38  113.0 s  112.8 s   1102 s   1090 s  (-1.1%)
 #   Flash  1024 x 576     576   8.93   55.5 s   55.5 s    451 s    460 s  (+1.9%)
+#   Flash  1024 x 576     288   2.16   24.9 s   26.1 s    218 s    230 s  (+5.6%)
 #
 # Each step adds 0.05 thousand rows per latent frame, likely the source's sound, and 1.11 rows per
-# row of the source; the encode adds 12.0 s and 7.24 s per thousand source tokens. The four Base
-# rows set the figures, and the Flash row, which had no part in them, reads within 3%. Every row
-# ran 124 frames, so how the cost grows with a longer source is the fit's assumption, not a
-# measurement.
+# row of the source. The four Base rows set the step term, and both Flash rows, which had no part
+# in it, read within 5% a step. What a clip pays once for its source differs by model. On Base it
+# is 12.0 s and 7.24 s per thousand source tokens, fitted on what the Base rows leave after their
+# steps and decode. On Flash it is 7.5 s per thousand tokens and no constant: the smallest slope
+# that keeps the plan at or above both Flash rows. A line through those two rows would start at
+# -11.9 s and price a short source below nothing. The last row is a warm run of the studio on
+# 2026-12-09, which reached its first step 29.9 s after the request, so its encode is about 5 s.
+# Every row ran 124 frames, so how the cost grows with a longer source is the fit's assumption,
+# not a measurement.
 SOURCE_ROWS = (0.05, 1.11)
 SOURCE_SECONDS = (12.0, 7.24)
+FLASH_SOURCE_SECONDS = (0.0, 7.5)
 ESTIMATE = VideoEstimate(
     load=(0.0, 0.0),
     stage_1=(0.0, 0.0),
@@ -332,7 +339,7 @@ FLASH_ESTIMATE = VideoEstimate(
     track_adds_no_time=True,
     source_edge=REFERENCE_EDGE,
     source_rows=SOURCE_ROWS,
-    source_seconds=SOURCE_SECONDS,
+    source_seconds=FLASH_SOURCE_SECONDS,
     excludes=("weight download", "queue wait", "the first load, about 95 s", "keyframe rows"),
 )
 
