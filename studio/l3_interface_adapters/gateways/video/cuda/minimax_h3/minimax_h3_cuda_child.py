@@ -1624,21 +1624,80 @@ def load(model: str, revision: str, flash: bool = False):
     split_decoder_bias(component(pipe, "vae"))
     # One large component at a time, quantized as it lands, so the bf16 copy on the host is
     # one component and never two.
-    pipe.load_components(names=["text_encoder"], dtype=torch.bfloat16, device_map="cpu")
-    drop_unread_encoder_parts(pipe)
-    land_in_nvfp4(component(pipe, "text_encoder"), kept=("visual", "lm_head"))
+    land_encoder(pipe)
     say(f"encoder on the device in {time.time() - started:.1f}s")
     for name in TRANSFORMERS:
         if flash:
             land_flash_transformer(pipe, name, weights)
+            component(pipe, name).register_forward_pre_hook(count_step)
         else:
-            pipe.load_components(names=[name], dtype=torch.bfloat16, device_map="cpu")
-            land_in_nvfp4(component(pipe, name))
-        component(pipe, name).register_forward_pre_hook(count_step)
+            land_transformer(pipe, name)
         say(f"{name} on the device in {time.time() - started:.1f}s")
     torch.cuda.synchronize()
     say(f"loaded {FLASH_MODEL if flash else model} in {time.time() - started:.1f}s")
     return pipe
+
+
+def land_encoder(pipe) -> None:
+    """The encoder, cut after the layer H3 reads and quantized to NVFP4 as it lands. The vision
+    tower and the dropped head stay in bf16."""
+    import torch
+
+    pipe.load_components(names=["text_encoder"], dtype=torch.bfloat16, device_map="cpu")
+    drop_unread_encoder_parts(pipe)
+    land_in_nvfp4(component(pipe, "text_encoder"), kept=("visual", "lm_head"))
+
+
+def land_transformer(pipe, name: str, nvfp4: bool = True) -> None:
+    """A base transformer on the device, quantized to NVFP4 as it lands or left in bf16, with
+    the hook that counts its steps."""
+    import torch
+
+    pipe.load_components(names=[name], dtype=torch.bfloat16, device_map="cpu")
+    model = component(pipe, name)
+    if nvfp4:
+        land_in_nvfp4(model)
+    else:
+        move_by_way_of_memory(model)
+    model.register_forward_pre_hook(count_step)
+
+
+def free(pipe, name: str) -> None:
+    """Drop a component and hand its memory back."""
+    import gc
+
+    import torch
+
+    pipe.register_components(**{name: None})
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
+RESIDENT = {"weights": "nvfp4"}
+"""The base child's transformers: "nvfp4", both of them as `load` lands them, or "bf16", FL2VA
+alone. Remake runs on bf16 FL2VA, which NVFP4 costs about 0.28 of motion correlation against
+its source. bf16 FL2VA (62 GiB) beside the encoder, both NVFP4 transformers and a run does not
+fit in the DGX Spark's memory, so a Remake job frees both and the encoder leaves after it
+encodes, as Viggle's `inference/sample.py` frees its encoder before the pipeline loads."""
+
+
+def reside(pipe, weights: str) -> None:
+    """Hold the transformers a job runs on, and the encoder. Switching frees the held pair
+    before the other lands; the LoRA hooks sat on the freed modules, so they go too."""
+    if RESIDENT["weights"] != weights:
+        started = time.time()
+        remove_loras()
+        for name in TRANSFORMERS:
+            free(pipe, name)
+        names = ("transformer",) if weights == "bf16" else TRANSFORMERS
+        for name in names:
+            land_transformer(pipe, name, nvfp4=weights == "nvfp4")
+        RESIDENT["weights"] = weights
+        say(f"{weights} transformers on the device in {time.time() - started:.1f}s")
+    if getattr(pipe, "text_encoder", None) is None:
+        started = time.time()
+        land_encoder(pipe)
+        say(f"encoder on the device in {time.time() - started:.1f}s")
 
 
 def picture(encoded: str):
@@ -2184,7 +2243,8 @@ def remade(pipe, job: dict):
             from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep
 
             restore = MiniMaxH3Ref2VATextEncoderStep, MiniMaxH3Ref2VATextEncoderStep.__call__
-            MiniMaxH3Ref2VATextEncoderStep.__call__ = present_text
+            released = job.get("weights") == "bf16"
+            MiniMaxH3Ref2VATextEncoderStep.__call__ = present_text_and_release if released else present_text
         for scheduler, shift in schedulers:
             grid = stream_sigmas(REMAKE_SIGMAS[job["sigmas"]], shift)
             stock_set = scheduler.set_timesteps
@@ -2198,6 +2258,14 @@ def remade(pipe, job: dict):
         if restore is not None:
             step, present = restore
             step.__call__ = present
+
+
+def present_text_and_release(self, components, state):
+    """The text-only presentation, then the encoder off the device: a bf16 FL2VA run has no
+    room for it, and the next job lands it again."""
+    components, state = present_text(self, components, state)
+    free(components, "text_encoder")
+    return components, state
 
 
 def present_text(self, components, state):
@@ -2307,6 +2375,8 @@ def release_pins(denoise, pinned_rows: int, until: float | None):
 def run(pipe, job: dict, flash: bool = False) -> dict:
     import torch
 
+    if not flash:
+        reside(pipe, job.get("weights", "nvfp4"))
     if job.get("source"):
         # A source run applies no LoRA. The last job's hooks stay on the transformer until a job
         # takes them off, and only apply_loras did, so an extend after a LoRA run ran with it.

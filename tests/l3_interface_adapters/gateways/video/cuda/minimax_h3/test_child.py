@@ -91,6 +91,9 @@ class FakePipe:
     def update_components(self, **components):
         self.components.update(components)
 
+    def register_components(self, **components):
+        self.components.update(components)
+
     def __getattr__(self, name):
         if name in self.__dict__.get("components", {}):
             return self.components[name]
@@ -626,6 +629,77 @@ def test_load_takes_one_large_component_at_a_time_and_hooks_both_transformers(wo
     assert world.amax == [0]
     # The floor moves on this pipeline only, not on the class every pipeline shares.
     assert FakePipe().min_duration == 5.0
+
+
+def test_a_bf16_job_frees_both_nvfp4_transformers_and_lands_fl2va_alone_in_bf16(world, monkeypatch):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    handle = Mock()
+    monkeypatch.setitem(child.ADAPTERS, "handles", [handle])
+    pipe.loads.clear()
+    world.quantized.clear()
+
+    child.reside(pipe, "bf16")
+
+    assert pipe.loads == [("transformer",)] and world.quantized == []
+    assert pipe.components["transformer_ref"] is None and len(pipe.components["transformer"].hooks) == 1
+    assert child.RESIDENT["weights"] == "bf16"
+    # The hooks sat on the freed transformers.
+    handle.remove.assert_called_once_with()
+    assert child.ADAPTERS["handles"] == []
+    # A second bf16 job keeps what it holds.
+    child.reside(pipe, "bf16")
+    assert pipe.loads == [("transformer",)]
+
+
+def test_the_next_nvfp4_job_frees_fl2va_and_lands_both_transformers_in_nvfp4(world, monkeypatch):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    child.reside(pipe, "bf16")
+    pipe.loads.clear()
+    world.quantized.clear()
+
+    child.reside(pipe, "nvfp4")
+
+    assert pipe.loads == [("transformer",), ("transformer_ref",)]
+    assert {layer for layer, _ in world.quantized} >= {
+        pipe.components[name].layers["block.linear"] for name in child.TRANSFORMERS
+    }
+    assert all(len(pipe.components[name].hooks) == 1 for name in child.TRANSFORMERS)
+    assert child.RESIDENT["weights"] == "nvfp4"
+
+
+def test_a_job_after_the_encoder_left_lands_it_again(world, monkeypatch):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    child.free(pipe, "text_encoder")
+    pipe.loads.clear()
+
+    child.reside(pipe, "nvfp4")
+
+    assert pipe.loads == [("text_encoder",)]
+    assert len(pipe.components["text_encoder"].model.language_model.layers) == 51
+
+
+class Resided(Exception):
+    pass
+
+
+def test_a_base_run_holds_the_weights_its_job_names_and_flash_holds_its_own(world, monkeypatch):
+    held = []
+
+    def reside(pipe, weights):
+        held.append(weights)
+        raise Resided
+
+    monkeypatch.setattr(child, "reside", reside)
+    with pytest.raises(Resided):
+        child.run(FakePipe(), {"weights": "bf16"})
+    with pytest.raises(Resided):
+        child.run(FakePipe(), {})
+    with pytest.raises(KeyError):
+        child.run(FakePipe(), {}, flash=True)
+    assert held == ["bf16", "nvfp4"]
 
 
 def test_flash_reads_everything_but_the_base_transformers_and_its_own_pinned_pair(world):

@@ -533,3 +533,19 @@ def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_cuda_writer
     assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == [
         label for item in plan.reference_labels for label in item.labels
     ]
+
+
+def test_a_bf16_remake_releases_the_encoder_once_it_has_encoded(monkeypatch):
+    fake_encoders(monkeypatch, TextEncoderStep)
+    with child.remade(Pipe(), {"presentation": "text", "weights": "bf16"}):
+        assert TextEncoderStep.__call__ is child.present_text_and_release
+    with child.remade(Pipe(), {"presentation": "text"}):
+        assert TextEncoderStep.__call__ is child.present_text
+
+    order = []
+    monkeypatch.setattr(
+        child, "present_text", lambda step, components, state: order.append("encode") or (components, state)
+    )
+    monkeypatch.setattr(child, "free", lambda components, name: order.append(name))
+    assert child.present_text_and_release(None, "components", "state") == ("components", "state")
+    assert order == ["encode", "text_encoder"]
