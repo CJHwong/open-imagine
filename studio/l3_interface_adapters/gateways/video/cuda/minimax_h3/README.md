@@ -286,7 +286,8 @@ Base and Flash take LoRA files for the transformer. List each file in a `[[minim
 table under `[minimax_h3]`. The keys are the ones in
 [the configuration reference](../../../../../../docs/reference/configuration.md#loras), with
 `credit`, as on the Mac. `modes` can name `generate` and `edit` here; a table that names a
-Mac-only mode stops the studio at start. Flash reads the same tables.
+Mac-only mode stops the studio at start. Flash reads the same tables, but does not offer one that
+names a `transformer`, because only Base runs it.
 
 The child reads a file with diffusers 0.43's `MiniMaxH3LoraLoaderMixin.lora_state_dict`, which
 converts each known layout to diffusers' module names. It then adds each pair as a forward hook
@@ -361,7 +362,7 @@ credit = "Powered by Viggle Remake (https://huggingface.co/Viggle/Viggle-Remake)
 It runs on Base only, as Viggle's `inference/sample.py` runs it: the FL2VA transformer in the
 picture slot, Viggle's six-step swap grid, the source first and its own sound held as the
 drive, and each painted frame shown as a picture and pinned on its frame until the noise falls
-below 0.9. Flash refuses it. The pictures go through diffusers' vision tower. The Mac shows them
+below 0.9. Flash does not offer it, and refuses a run that names it. The pictures go through diffusers' vision tower. The Mac shows them
 by text labels only.
 
 ## HyperFlow 8-step LoRA: investigated and rejected
