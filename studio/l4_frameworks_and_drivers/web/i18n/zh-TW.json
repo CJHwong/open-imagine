@@ -390,7 +390,7 @@
   "label.backend.yue_2": "生成完整歌曲，樂譜的旋律與和弦可編輯，也能翻唱。以 {engine} 執行。",
   "label.backend.yue_2_nvfp4": "歌詞階段使用 4 位元的 YuE2，速度約為 bf16 的三倍，樂譜編輯與翻唱功能相同。以 {engine} 執行。",
   "label.fastmode.minimax_h3": "使用相同權重，將去噪步數減半。速度較快，但細節與動作可能不同。實測範圍到 1024 x 576、124 格、一張關鍵影格；更大的片段仍可生成，但主體可能重複、動作可能崩壞。",
-  "label.fastmode.minimax_h3_cuda": "使用相同權重，以 20 步去噪取代 50 步。速度較快，但細節與動作可能不同。",
+  "label.fastmode.minimax_h3_cuda": "使用相同權重，以 4 步去噪取代 8 步。速度較快，但細節與動作可能不同。",
   "label.audiotrack.minimax_h3": "關閉後會輸出無聲影片。畫面不變，並略過聲音的解碼。跟隨音軌的影片會保留該音軌作為聲音。",
   "label.audiotrack.minimax_h3_flash": "關閉後會輸出無聲影片。畫面不變，並略過聲音的解碼。跟隨音軌的影片會保留該音軌作為聲音。",
   "label.audiotrack.minimax_h3_cuda": "關閉後會輸出無聲影片，並略過音訊處理。音軌會引導模型生成的聲音，但影片不會對齊音軌的時間，也不會保留原音軌。",

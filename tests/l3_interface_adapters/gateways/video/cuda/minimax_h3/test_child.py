@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import types
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -233,7 +234,7 @@ def workflow_blocks():
             text_switch=Switch("fl2va", ref2va=object(), fl2va=object(), t2va=object()),
             vae_encoder=Switch("keyframes", ref2va=MiniMaxH3Ref2VAReferenceEncoderStep(), keyframes=object()),
             denoise=denoise,
-            decode=object(),
+            decode=Sequence("video", "audio"),
         )
     )
 
@@ -257,6 +258,22 @@ class BlockBase:
 
     def set_block_state(self, state, block_state):
         state.saved = True
+
+
+class VideoDecode(BlockBase):
+    """diffusers' video decode step, as far as the skip subclasses it."""
+
+    @property
+    def inputs(self):
+        return [("input", "latents")]
+
+    def __call__(self, components, state):
+        state.decoded = True
+        return components, state
+
+
+def patchify(latents, patch_size):
+    return ("rows of", latents, patch_size)
 
 
 @pytest.fixture
@@ -317,7 +334,11 @@ def world(monkeypatch, tmp_path):
         Path(output_path).write_bytes(b"mp4")
 
     exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
-    layout = fake_module("diffusers.modular_pipelines.minimax_h3.before_denoise", _ROPE_FRAME_RESCALE=5.0 / 3.0)
+    layout = fake_module(
+        "diffusers.modular_pipelines.minimax_h3.before_denoise",
+        _ROPE_FRAME_RESCALE=5.0 / 3.0,
+        patchify_video_latents=patchify,
+    )
     encoders = fake_module(
         "diffusers.modular_pipelines.minimax_h3.encoders",
         encode_vae_condition=lambda vae, pixels, mean, std, seed: ("keyframe latent", seed),
@@ -328,6 +349,10 @@ def world(monkeypatch, tmp_path):
         ("diffusers.modular_pipelines", modular),
         ("diffusers.modular_pipelines.minimax_h3", references),
         ("diffusers.modular_pipelines.minimax_h3.before_denoise", layout),
+        (
+            "diffusers.modular_pipelines.minimax_h3.decoders",
+            fake_module("diffusers.modular_pipelines.minimax_h3.decoders", MiniMaxH3VideoDecodeStep=VideoDecode),
+        ),
         ("diffusers.utils", types.ModuleType("diffusers.utils")),
         ("diffusers.utils.export_utils", exporter),
     ):
@@ -351,12 +376,28 @@ def world(monkeypatch, tmp_path):
     return record
 
 
-def fake_av(monkeypatch, planes, frames=1):
-    """PyAV with `frames` decoded frames, each resampled to `planes`, then the flush."""
+def stream(kind="audio", start=None, codec="pcm_s16le", padding=0):
+    """A PyAV stream that starts at `start` seconds, or records no start."""
+    context = SimpleNamespace(name=codec, initial_padding=padding, frame_size=1024, sample_rate=32000)
+    stamp = None if start is None else round(start * 32000)
+    return SimpleNamespace(type=kind, codec_context=context, start_time=stamp, time_base=Fraction(1, 32000))
+
+
+def fake_av(monkeypatch, planes, frames=1, times=(), streams=None):
+    """PyAV with `frames` decoded frames, each resampled to `planes`, then the flush. The first
+    frames sit at `times`, in seconds, and the rest carry none. The file holds `streams`, the
+    first audio one decoded; by default one PCM track that records no start."""
+    found = list(streams or [stream()])
+
+    class Streams(list):
+        def __init__(self):
+            super().__init__(found)
+            self.audio = [item for item in found if item.type == "audio"]
 
     class Container:
         def __init__(self, source):
             self.source = source
+            self.streams = Streams()
 
         def __enter__(self):
             return self
@@ -365,7 +406,8 @@ def fake_av(monkeypatch, planes, frames=1):
             return False
 
         def decode(self, audio):
-            return ["frame"] * frames if planes is not None else []
+            stamps = [*times, *[None] * frames][:frames]
+            return [SimpleNamespace(time=stamp) for stamp in stamps] if planes is not None else []
 
     class Resampler:
         def __init__(self, format, layout, rate):
@@ -379,7 +421,9 @@ def fake_av(monkeypatch, planes, frames=1):
             return [SimpleNamespace(to_ndarray=lambda: planes)]
 
     monkeypatch.setitem(
-        sys.modules, "av", fake_module("av", open=Container, AudioResampler=Resampler, FFmpegError=FFmpegError)
+        sys.modules,
+        "av",
+        fake_module("av", open=Container, AudioResampler=Resampler, FFmpegError=FFmpegError),
     )
 
 
@@ -833,7 +877,7 @@ def test_decoding_stops_at_the_clip_and_a_short_track_is_flushed_whole(world, mo
 
 def test_a_track_with_no_sound_is_refused(world, monkeypatch):
     fake_av(monkeypatch, None)
-    with pytest.raises(ValueError, match="holds no sound"):
+    with pytest.raises(child.Rejected, match=r"^drive_silent$"):
         child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100)
 
 
@@ -891,22 +935,21 @@ def test_main_marks_an_undecodable_track_rejected_and_answers_the_next_job(world
 
     assert child.main() == 0
 
-    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert replies[0] == {
-        "error": "InvalidDataError: [Errno 1094995529] Invalid data found when processing input: '<none>'",
-        "kind": "rejected",
-        "request_id": "a",
-    }
+    said = capsys.readouterr()
+    replies = [json.loads(line) for line in said.out.splitlines()]
+    # The person reads one fixed sentence the gateway words; FFmpeg's own words go to the log.
+    assert replies[0] == {"error": "drive_unreadable", "kind": "rejected", "request_id": "a"}
+    assert "InvalidDataError: [Errno 1094995529] Invalid data found when processing input" in said.err
     assert "mp4" in replies[1]
     assert replies[2]["error"].startswith("KeyError") and "kind" not in replies[2]
 
 
 def test_a_track_with_no_sound_from_its_start_is_rejected(world, monkeypatch):
     fake_av(monkeypatch, np.ones((2, 1000), dtype=np.float32), frames=2)
-    with pytest.raises(child.Rejected, match=r"^ValueError: The soundtrack ends before its start, 0\.15625 s in\.$"):
+    with pytest.raises(child.Rejected, match=r"^drive_past_end$"):
         child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100, start=5000)
     fake_av(monkeypatch, None)
-    with pytest.raises(child.Rejected, match=r"^ValueError: The audio track holds no sound"):
+    with pytest.raises(child.Rejected, match=r"^drive_silent$"):
         child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100)
 
 
@@ -1094,16 +1137,20 @@ def test_a_torchao_whose_handlers_changed_refuses_to_start(monkeypatch):
     assert record.table == {}
 
 
-def test_each_workflow_holds_the_drive_before_its_plan_and_releases_it_before_unpacking(world):
+def test_each_workflow_holds_the_drive_and_the_source_before_its_plan_and_releases_them_before_unpacking(world):
+    """The pin rewrites the plan, so it runs right after the plan is made and before the loop."""
     child.load("m", "/local")
 
     assert world.built == "/downloaded"
     for name in ("t2va", "fl2va", "ref2va"):
         steps = list(world.blocks.sub_blocks["denoise"].sub_blocks[name].sub_blocks)
-        assert steps[steps.index("hold_drive") + 1] == "set_timesteps"
-        assert steps[steps.index("release_drive") + 1] == "after_denoise"
+        planned = steps.index("set_timesteps")
+        assert steps[planned - 2 : planned + 2] == ["hold_drive", "hold_source", "set_timesteps", "pin_source"]
+        assert steps[-3:] == ["release_drive", "release_source", "after_denoise"]
         assert steps.index("release_drive") > steps.index("denoise")
     assert list(world.blocks.sub_blocks["text_encoder"].sub_blocks) == ["encode"]
+    decode = world.blocks.sub_blocks["decode"].sub_blocks
+    assert list(decode) == ["video", "audio"] and isinstance(decode["video"], VideoDecode)
 
 
 def test_flash_takes_the_drive_steps_beside_its_own_blocks(flash):
@@ -1263,9 +1310,60 @@ def test_decoding_a_drive_skips_to_its_start_and_stops_after_its_length(world, m
     assert track.shape == (2, 1500) and track[0, 0] == planes[0, 200]
 
 
+def test_a_late_sound_keeps_its_silence_in_front_on_the_file_clock(world, monkeypatch):
+    """The picture starts at 0 and the sound 0.25 s later, so an offset of 0.125 s still opens on
+    silence."""
+    planes = np.arange(1, 2 * 1000 + 1, dtype=np.float32).reshape(2, 1000)
+    fake_av(monkeypatch, planes, frames=3, times=(0.25,), streams=[stream("video", 0.0), stream("audio", 0.25)])
+    track = child.decode_track(base64.b64encode(b"wav").decode(), 32000, 6000, start=4000)
+    assert track.shape == (2, 6000)
+    assert not track[:, :4000].any() and track[0, 4000] == planes[0, 0]
+
+
+def test_the_file_starts_at_its_earliest_stream(world, monkeypatch):
+    planes = np.arange(1, 2 * 1000 + 1, dtype=np.float32).reshape(2, 1000)
+    fake_av(monkeypatch, planes, frames=3, times=(0.0,), streams=[stream("video", 0.5), stream("audio", 0.0)])
+    track = child.decode_track(base64.b64encode(b"wav").decode(), 32000, 1000)
+    # The file starts at the earliest stream: the sound, so nothing is cut.
+    assert track[0, 0] == planes[0, 0]
+
+
+def test_an_aac_lead_in_the_decoder_keeps_is_trimmed(world, monkeypatch):
+    """Both streams start at 1.4 s, and FFmpeg stamps the kept lead-in 32 ms before that."""
+    planes = np.arange(1, 2 * 1000 + 1, dtype=np.float32).reshape(2, 1000)
+    streams = [stream("video", 1.4), stream("audio", 1.368, codec="aac")]
+    fake_av(monkeypatch, planes, frames=3, times=(1.368,), streams=streams)
+    track = child.decode_track(base64.b64encode(b"wav").decode(), 32000, 1000)
+    assert track[0, 0] == planes[0, 24]
+
+
+def test_an_aac_lead_in_the_decoder_drops_itself_is_kept_as_sound(world, monkeypatch):
+    planes = np.arange(1, 2 * 1000 + 1, dtype=np.float32).reshape(2, 1000)
+    fake_av(monkeypatch, planes, frames=2, times=(0.0,), streams=[stream("audio", 0.0, codec="aac", padding=1024)])
+    track = child.decode_track(base64.b64encode(b"wav").decode(), 32000, 1000)
+    assert track[0, 0] == planes[0, 0]
+
+
+@pytest.mark.parametrize("times", [(0.0,), ()])
+def test_a_track_that_records_no_start_opens_on_its_first_sound(world, monkeypatch, times):
+    """A bare ADTS track records no start, and its frames may carry no time either."""
+    planes = np.arange(1, 2 * 1000 + 1, dtype=np.float32).reshape(2, 1000)
+    fake_av(monkeypatch, planes, frames=3, times=times, streams=[stream("audio", None, codec="aac")])
+    track = child.decode_track(base64.b64encode(b"wav").decode(), 32000, 1000)
+    assert track[0, 0] == planes[0, 24]
+
+
+def test_a_track_whose_sound_all_falls_before_the_file_start_is_refused(world, monkeypatch):
+    planes = np.ones((2, 1000), dtype=np.float32)
+    fake_av(monkeypatch, planes, frames=1, times=(0.0,), streams=[stream("audio", 0.0), stream("video", None)])
+    monkeypatch.setattr(child, "file_origin", lambda container: 1.0)
+    with pytest.raises(child.Rejected, match=r"^drive_silent$"):
+        child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100)
+
+
 def test_a_drive_past_the_end_of_its_track_is_refused(world, monkeypatch):
     fake_av(monkeypatch, np.ones((2, 1000), dtype=np.float32), frames=2)
-    with pytest.raises(ValueError, match=r"ends before its start, 0\.15625 s in"):
+    with pytest.raises(child.Rejected, match=r"^drive_past_end$"):
         child.decode_track(base64.b64encode(b"wav").decode(), 32000, 100, start=5000)
 
 
@@ -1722,4 +1820,526 @@ def test_a_probe_child_loads_nothing_needs_no_gpu_and_refuses_a_run(world, monke
     assert replies[1] == {
         "error": "RuntimeError: This child was started with --probe and runs no clip.",
         "request_id": "r",
+    }
+
+
+class Tensor:
+    """A numpy array behind the torch calls the source steps make: device moves, reads back,
+    the pixel arithmetic and the reshapes."""
+
+    def __init__(self, array, device="cuda"):
+        self.array = np.asarray(array)
+        self.device = device
+
+    @property
+    def shape(self):
+        return self.array.shape
+
+    def cpu(self):
+        return Tensor(self.array, "cpu")
+
+    def numpy(self):
+        return self.array
+
+    def to(self, device):
+        return Tensor(self.array, device)
+
+    def float(self):
+        return Tensor(self.array.astype(np.float32), self.device)
+
+    def permute(self, *axes):
+        return Tensor(self.array.transpose(axes), self.device)
+
+    def div(self, value):
+        return Tensor(self.array / value, self.device)
+
+    def view(self, shape):
+        return Tensor(self.array.reshape(shape), self.device)
+
+    def mode(self):
+        return self
+
+    def __getitem__(self, index):
+        return Tensor(self.array[index], self.device)
+
+    def __sub__(self, other):
+        return Tensor(self.array - other.array, self.device)
+
+    def __truediv__(self, other):
+        return Tensor(self.array / other.array, self.device)
+
+
+@pytest.fixture
+def tensors(world, monkeypatch):
+    torch = sys.modules["torch"]
+    monkeypatch.setattr(torch, "from_numpy", lambda array: Tensor(array, "cpu"), raising=False)
+    monkeypatch.setattr(torch, "tensor", lambda values, device: Tensor(np.asarray(values), device), raising=False)
+    return torch
+
+
+def plan_rows(entry):
+    """Every row's value in each column of a plan step."""
+    *columns, indices = entry
+    return [column.array[indices.array] for column in columns]
+
+
+# Rows 0 and 1 are text, 2 a keyframe, 3 and 4 the clip's video, 5 and 6 its audio.
+SOURCE_ROWS = np.array([3, 4])
+
+
+def test_a_base_plan_step_puts_the_source_rows_at_one_and_leaves_the_text_on_the_schedule(tensors):
+    step = (Tensor([0.3, 0.5, 0.999]), Tensor([0, 0, 2, 0, 0, 1, 1]))
+
+    pinned = child.pinned_plan(step, SOURCE_ROWS)
+
+    assert np.allclose(plan_rows(pinned)[0], [0.3, 0.3, 0.999, 1.0, 1.0, 0.5, 0.5])
+    assert pinned[0].array.tolist() == pytest.approx([0.3, 0.5, 0.999, 1.0])
+    assert all(part.device == "cuda" for part in pinned)
+
+
+def test_a_flash_plan_step_puts_both_the_time_and_the_endpoint_of_the_source_rows_at_one(tensors):
+    step = (Tensor([0.3, 0.5, 0.999]), Tensor([0.4, 0.6, 0.999]), Tensor([0, 0, 2, 0, 0, 1, 1]))
+
+    times, endpoints = plan_rows(child.pinned_plan(step, SOURCE_ROWS))
+
+    assert np.allclose(times, [0.3, 0.3, 0.999, 1.0, 1.0, 0.5, 0.5])
+    assert np.allclose(endpoints, [0.4, 0.4, 0.999, 1.0, 1.0, 0.6, 0.6])
+
+
+def source_state(**fields):
+    state = {"source_video_rows": None, "num_condition_video_rows": 2, "num_keyframe_video_rows": 0, **fields}
+    return SimpleNamespace(**state)
+
+
+class VideoRows(AudioRows):
+    pass
+
+
+def test_without_a_source_the_hold_pin_and_release_change_nothing(world, monkeypatch):
+    hold, pin, release, _ = child.source_steps()
+    monkeypatch.setattr(child, "pinned_plan", lambda entry, target: pytest.fail("pinned without a source"))
+    rows = VideoRows(8)
+    state = source_state(latents=rows, row_timestep_plan=["step"], video_indices=Tensor([2, 3]))
+
+    hold()(None, state)
+    pin()(None, state)
+    release()(None, state)
+
+    assert (state.num_keyframe_video_rows, state.num_condition_video_rows, rows.written) == (2, 2, None)
+    assert state.row_timestep_plan == ["step"] and state.saved
+
+
+class Encoded:
+    def __init__(self, count):
+        self.shape = (count, 4)
+
+    def to(self, rows):
+        return ("source rows for", rows)
+
+
+def test_a_source_fills_the_clips_video_rows_and_is_held_and_pinned_until_unpacking(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(child, "pinned_plan", lambda entry, target: seen.append((entry, target.tolist())) or "pinned")
+    hold, pin, release, _ = child.source_steps()
+    rows = VideoRows(8)
+    state = source_state(
+        source_video_rows=Encoded(6), latents=rows, row_timestep_plan=["a", "b"], video_indices=Tensor([2, 3, 4])
+    )
+
+    hold()(None, state)
+    assert rows.written == (slice(2, None), ("source rows for", rows))
+    assert (state.num_keyframe_video_rows, state.num_condition_video_rows) == (2, 8)
+
+    state.num_keyframe_video_rows = 1
+    pin()(None, state)
+    assert seen == [("a", [3, 4]), ("b", [3, 4])] and state.row_timestep_plan == ["pinned", "pinned"]
+
+    release()(None, state)
+    assert state.num_condition_video_rows == 1
+
+
+def test_a_source_of_another_length_than_the_clip_is_refused(world):
+    hold, *_ = child.source_steps()
+    state = source_state(source_video_rows=Encoded(5), latents=VideoRows(8))
+    with pytest.raises(ValueError, match="encodes to 5 rows, where the clip has 6"):
+        hold()(None, state)
+
+
+def test_the_source_steps_declare_what_they_read_and_write(world):
+    hold, pin, release, decode = child.source_steps()
+    assert ("input", "source_video_rows") in hold().inputs
+    assert ("output", "num_keyframe_video_rows") in hold().intermediate_outputs
+    assert ("input", "row_timestep_plan") in pin().inputs and pin().intermediate_outputs == [
+        ("output", "row_timestep_plan")
+    ]
+    assert release().inputs == [("input", "num_keyframe_video_rows")]
+    assert release().intermediate_outputs == [("output", "num_condition_video_rows")]
+    assert decode().inputs == [("input", "latents"), ("input", "source_video_rows")]
+
+
+def test_the_video_decode_runs_for_a_clip_and_is_skipped_for_a_source(world):
+    *_, decode = child.source_steps()
+    clip = source_state()
+    decode()(None, clip)
+    assert clip.decoded
+
+    held = source_state(source_video_rows="rows")
+    decode()(None, held)
+    assert held.videos is None and held.saved and not hasattr(held, "decoded")
+
+
+CANVAS = {"min": 32, "max": 128, "step": 32, "most_pixels": 128 * 64}
+
+
+@pytest.mark.parametrize(("size", "canvas"), [((64, 36), (64, 32)), ((50, 90), (64, 96)), ((40, 40), (32, 32))])
+def test_a_source_is_read_on_its_own_size_on_the_grid(size, canvas):
+    assert child.source_canvas(size[0], size[1], CANVAS) == canvas
+
+
+CUDA_CANVAS = {"min": 256, "max": 1280, "step": 32, "most_pixels": 768 * 1344}
+
+
+@pytest.mark.parametrize(
+    ("size", "canvas"),
+    # 1920 x 1080 fits at 1280 x 720 by its long side; 720 floors to 704, and 704 at 16:9 is
+    # 1251.6, which floors to 1248. 1280 x 704 would be 2.3% wider than the picture.
+    [
+        ((1920, 1080), (1248, 704)),
+        ((1080, 1920), (704, 1248)),
+        ((1600, 1600), (992, 992)),
+        ((3840, 2160), (1248, 704)),
+    ],
+)
+def test_a_source_past_the_largest_side_or_area_is_fitted_with_its_ratio_kept(size, canvas):
+    width, height = child.source_canvas(size[0], size[1], CUDA_CANVAS)
+    assert (width, height) == canvas
+    assert abs(width / height - size[0] / size[1]) < 32 / min(width, height)
+
+
+@pytest.mark.parametrize("size", [(10, 10), (400, 20)])
+def test_a_source_too_small_for_the_canvas_is_refused(size):
+    with pytest.raises(
+        child.Rejected, match=f"at least 64 pixels a side on the model's canvas; this one is {size[0]} x"
+    ):
+        child.source_canvas(size[0], size[1], {**CANVAS, "min": 64})
+
+
+@pytest.mark.parametrize(("count", "window"), [(1, 73), (72, 73), (73, 73), (74, 90), (330, 345), (345, 345)])
+def test_a_window_is_the_shortest_clip_on_the_grid_that_holds_the_source(count, window):
+    assert child.window_frames(count) == window
+
+
+def test_a_window_repeats_the_last_source_frame_and_refuses_a_longer_source():
+    frames = np.arange(3).reshape(3, 1, 1, 1).astype(np.uint8)
+    assert child.held_window(frames, 5).ravel().tolist() == [0, 1, 2, 2, 2]
+    with pytest.raises(child.Rejected, match="runs 3 frames at 24 fps, past the 2"):
+        child.held_window(frames, 2)
+
+
+def fake_video_av(monkeypatch, times, codec="h264", rate=30, streams=True, size=(64, 36), failure=None, durations=None):
+    """PyAV with one picture stream whose frames show their own index in the red channel, and
+    record no duration unless `durations` gives one per frame, in hundredths of a second."""
+    durations = durations or [0] * len(times)
+
+    class Frame:
+        def __init__(self, time, index):
+            self.time, self.index = time, index
+            self.duration, self.time_base = durations[index], 0.01
+
+        def to_image(self):
+            return Image.new("RGB", size, (self.index, 0, 0))
+
+    stream = SimpleNamespace(
+        codec_context=SimpleNamespace(name=codec, width=size[0], height=size[1]), average_rate=rate
+    )
+
+    class Container:
+        def __init__(self, source):
+            if failure is not None:
+                raise failure
+            self.streams = SimpleNamespace(video=[stream] if streams else [])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def decode(self, picture):
+            return [Frame(time, index) for index, time in enumerate(times)]
+
+    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container, FFmpegError=FFmpegError))
+
+
+def read(times, max_seconds=10.0):
+    return child.read_source(base64.b64encode(b"clip").decode(), CANVAS, max_seconds)
+
+
+def test_a_picture_that_starts_late_is_read_from_its_first_frame_with_no_padding(monkeypatch):
+    """A picture that starts 0.083 s into its file, beside a sound at 0, is 73 frames, not 75."""
+    fake_video_av(monkeypatch, [0.083 + index / 24 for index in range(73)], rate=24)
+    source = read(None)
+    assert len(source["frames"]) == 73 and source["duration"] == pytest.approx(73 / 24)
+    assert [int(frame[0, 0, 0]) for frame in source["frames"][:2]] == [0, 1]
+
+
+def test_a_30_fps_source_is_read_at_24_fps_by_the_frame_each_instant_shows(monkeypatch):
+    times = [index / 30 for index in range(30)]
+    fake_video_av(monkeypatch, [*times[:5], None, *times[5:]])
+
+    source = read(times)
+
+    shown = source["frames"][:, 0, 0, 0].tolist()
+    # The frame at index 5 has no time and is skipped, so every later index is one higher.
+    expected = [max(i for i, time in enumerate(times) if time <= k / 24 + 1e-9) for k in range(24)]
+    assert shown == [index + (index >= 5) for index in expected]
+    assert source["frames"].shape == (24, 32, 64, 3)
+    assert (source["width"], source["height"], source["duration"], source["fps"]) == (64, 32, pytest.approx(1.0), 30.0)
+    assert (source["picture_width"], source["picture_height"], source["picture_frames"]) == (64, 36, 30)
+
+
+def test_a_source_without_a_stated_rate_takes_its_rate_from_its_frames(monkeypatch):
+    fake_video_av(monkeypatch, [index / 20 for index in range(21)], rate=None)
+    assert read(None)["fps"] == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"streams": False}, "has no picture"),
+        ({"codec": "mjpeg"}, "picture is mjpeg, which an MP4 cannot carry"),
+        ({"times": [0.0]}, "fewer than two frames"),
+        ({"times": [0.0, 1.0], "durations": [0, 100]}, r"at most 1\.5 s; this one is 2\.00 s"),
+        ({"times": [0.0, 1.48]}, r"at most 1\.5 s; this one is 1\.51 s"),
+        ({"failure": FFmpegError("Invalid data")}, "cannot be read: FFmpegError: Invalid data"),
+        ({"failure": ValueError("bad header")}, "cannot be read: ValueError: bad header"),
+    ],
+)
+def test_a_source_the_child_cannot_hold_is_refused_before_the_gpu(monkeypatch, settings, message):
+    fake_video_av(monkeypatch, **{"times": [0.0, 0.5], **settings})
+    with pytest.raises(child.Rejected, match=message):
+        read(None, max_seconds=1.5)
+
+
+def test_the_source_picture_is_the_vae_posterior_mean_normalized_and_packed(tensors):
+    seen = {}
+
+    class Vae:
+        config = SimpleNamespace(latents_mean=[1.0, 2.0], latents_std=[2.0, 4.0])
+
+        def parameters(self):
+            return iter([SimpleNamespace(device="cuda")])
+
+        def encode(self, pixels, return_dict):
+            seen["pixels"] = pixels.array
+            return [Tensor(np.full((1, 2, 1, 1, 1), 5.0))]
+
+    pipe = SimpleNamespace(vae=Vae(), pixel_mean=(0.0, 0.0, 0.1), pixel_std=(1.0, 2.0, 1.0), patch_size=(1, 2, 2))
+    frames = np.full((2, 1, 1, 3), 51, dtype=np.uint8)
+
+    label, latents, patch = child.source_rows(pipe, frames)
+
+    assert seen["pixels"].shape == (1, 3, 2, 1, 1)
+    assert seen["pixels"][0, :, 0, 0, 0] == pytest.approx([0.2, 0.1, 0.1])
+    assert (label, patch) == ("rows of", (1, 2, 2))
+    assert latents.array.ravel().tolist() == [2.0, 0.75]
+
+
+class Packet:
+    """A picture packet: its bytes, its times in thousandths, and the stream it is muxed to."""
+
+    time_base = 0.001
+
+    def __init__(self, data, dts=0, pts=None):
+        self.data, self.dts = data, dts
+        self.pts = dts if pts is None else pts
+
+    def __bytes__(self):
+        return self.data
+
+
+def box(kind, size):
+    return size.to_bytes(4, "big") + kind + bytes(size - 8)
+
+
+def fake_mux_av(monkeypatch, packets, start_time=None, clips=None):
+    """PyAV reading `packets` off a source and recording what each new MP4 is given. A first pass
+    writes a 24-byte index; the pass with room kept for it writes `clip`. `clips` maps a clip's
+    bytes to its sound track count and picture packets, for the checks that read it back."""
+    record = SimpleNamespace(passes=[], frames=[])
+    picture = SimpleNamespace(start_time=start_time, time_base=0.001)
+
+    class Track:
+        def encode(self, frame):
+            return [("sound", frame)] if frame is not None else [("flush",)]
+
+    class Output:
+        def __init__(self, target, options):
+            self.target, self.options, self.muxed = target, options, []
+            record.passes.append(self)
+
+        def add_stream_from_template(self, template):
+            record.template = template
+            return "copied"
+
+        def add_stream(self, codec, rate, layout):
+            record.track = (codec, rate, layout)
+            return Track()
+
+        def mux(self, packet):
+            self.muxed.append(packet)
+
+    class Source:
+        def __init__(self, data):
+            audio, stored = (clips or {}).get(data, (0, packets))
+            self.streams = SimpleNamespace(video=[picture], audio=[None] * audio)
+            self.stored = stored
+
+        def demux(self, stream):
+            # A demux reads fresh packets each time, so a shift on one pass leaves the next alone.
+            return [Packet(packet.data, packet.dts, packet.pts) for packet in self.stored]
+
+    class Open:
+        def __init__(self, target, mode="r", format=None, options=None):
+            self.target = target
+            self.opened = Output(target, options) if mode == "w" else Source(target.getvalue())
+
+        def __enter__(self):
+            return self.opened
+
+        def __exit__(self, *_):
+            if isinstance(self.opened, Output):
+                self.target.write(b"clip" if self.opened.options else box(b"ftyp", 8) + box(b"moov", 24))
+            return False
+
+    class AudioFrame:
+        @staticmethod
+        def from_ndarray(wave, format, layout):
+            frame = SimpleNamespace(wave=wave, format=format, layout=layout)
+            record.frames.append(frame)
+            return frame
+
+    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Open, AudioFrame=AudioFrame))
+    return record
+
+
+def test_the_new_sound_rides_on_the_source_picture_from_its_first_frame_with_the_index_first(monkeypatch):
+    packets = [Packet(b"a", dts=500), Packet(b"none", dts=None), Packet(b"b", dts=480, pts=520)]
+    record = fake_mux_av(monkeypatch, packets, start_time=500)
+    sound = np.stack([np.linspace(-2, 2, 6), np.ones(6)]).astype(np.float32)
+
+    clip = child.mux_sound(b"source", sound, 4, duration=2.0)
+
+    # The first pass learns the 24-byte index; the second keeps room for it and is the clip.
+    assert clip == b"clip" and [one.options for one in record.passes] == [{}, {"moov_size": "4120"}]
+    assert record.track == ("aac", 4, "stereo")
+    frame = record.frames[-1]
+    # Cut to two seconds at 4 Hz, clipped to [-1, 1], padded with silence, from time 0.
+    assert frame.wave.shape == (2, 8) and frame.wave[0, 0] == -1.0 and frame.wave[0, 5] == 1.0
+    assert frame.wave[:, 6:].tolist() == [[0.0, 0.0], [0.0, 0.0]]
+    assert (frame.sample_rate, frame.pts) == (4, 0)
+    muxed = record.passes[-1].muxed
+    # The picture's first frame becomes time 0, and every packet keeps its distance from it.
+    assert [(packet.stream, bytes(packet), packet.pts, packet.dts) for packet in muxed[:2]] == [
+        ("copied", b"a", 0, 0),
+        ("copied", b"b", 20, -20),
+    ]
+    assert muxed[2:] == [("sound", frame), ("flush",)]
+
+
+def test_a_source_picture_without_a_start_time_keeps_its_packet_times(monkeypatch):
+    record = fake_mux_av(monkeypatch, [Packet(b"a", dts=7)], start_time=None)
+    child.mux_sound(b"source", np.zeros((2, 2), dtype=np.float32), 4, duration=1.0)
+    assert record.passes[-1].muxed[0].pts == 7 and record.frames[-1].wave.shape == (2, 4)
+
+
+def test_the_boxes_of_an_mp4_are_read_with_their_sizes_large_and_open_ended():
+    large = (1).to_bytes(4, "big") + b"mdat" + (24).to_bytes(8, "big") + bytes(8)
+    data = box(b"ftyp", 8) + large + (0).to_bytes(4, "big") + b"free" + bytes(4)
+    assert child.mp4_boxes(data) == [(b"ftyp", 8), (b"mdat", 24), (b"free", 12)]
+
+
+@pytest.mark.parametrize(
+    ("delivered", "message"),
+    [
+        ((0, [Packet(b"a")]), "carries 0 sound tracks"),
+        ((1, [Packet(b"a"), Packet(b"x")]), "picture packets differ"),
+        ((1, [Packet(b"a", dts=40)]), "picture packets differ"),
+    ],
+)
+def test_a_clip_that_lost_its_sound_or_changed_its_picture_is_an_engine_failure(monkeypatch, delivered, message):
+    fake_mux_av(monkeypatch, [], clips={b"source": (1, [Packet(b"a")]), b"clip": delivered})
+    with pytest.raises(RuntimeError, match=message):
+        child.checked_mux(b"source", b"clip")
+
+
+def test_a_clip_with_the_source_packets_at_their_times_and_one_sound_track_passes(monkeypatch):
+    """The source started late and the clip at 0: each packet keeps its time from the start."""
+    stored = [Packet(b"a", dts=1400), Packet(b"skip", dts=None), Packet(b"b", dts=1433)]
+    record = fake_mux_av(monkeypatch, [], start_time=1400, clips={b"source": (1, stored)})
+    record.template = None
+    fake = sys.modules["av"]
+    late = fake.open
+
+    class Clip:
+        def __init__(self, target, *args, **settings):
+            self.inner = late(target, *args, **settings)
+            if target.getvalue() == b"clip":
+                self.inner.opened.stored = [Packet(b"a", dts=0), Packet(b"b", dts=33)]
+                self.inner.opened.streams.video = [SimpleNamespace(start_time=0, time_base=0.001)]
+                self.inner.opened.streams.audio = [None]
+
+        def __enter__(self):
+            return self.inner.opened
+
+        def __exit__(self, *_):
+            return False
+
+    monkeypatch.setattr(fake, "open", Clip)
+    child.checked_mux(b"source", b"clip")
+
+
+def test_video_to_audio_holds_the_source_shows_its_first_frame_and_delivers_its_picture(world, monkeypatch):
+    frames = np.arange(3).reshape(3, 1, 1, 1).repeat(3, axis=3).astype(np.uint8)
+    source = {
+        "frames": frames,
+        "width": 1,
+        "height": 1,
+        "duration": 0.125,
+        "fps": 29.97,
+        "picture_width": 1920,
+        "picture_height": 1080,
+        "picture_frames": 4,
+    }
+    seen = {}
+    monkeypatch.setattr(
+        child, "read_source", lambda encoded, canvas, seconds: seen.update(read=(canvas, seconds)) or source
+    )
+    monkeypatch.setattr(child, "source_rows", lambda pipe, window: seen.update(window=window) or "rows")
+    monkeypatch.setattr(
+        child, "mux_sound", lambda data, sound, rate, duration: seen.update(mux=(data, sound, rate, duration)) or b"out"
+    )
+    monkeypatch.setattr(child, "checked_mux", lambda data, delivered: seen.update(checked=(data, delivered)))
+    pipe = child.load("m", "/local")
+    pipe.sound = Tensor(np.ones((2, 3)))
+    job = {"prompt": "rain", "source": base64.b64encode(b"src").decode(), "canvas": "c", "max_seconds": 14.375}
+
+    reply = child.run(pipe, {**job, "steps": 6, "forwards": 5, "seed": 9})
+
+    call = pipe.calls[-1]
+    assert seen["read"] == ("c", 14.375)
+    assert seen["window"].shape[0] == 73 and seen["window"][-1, 0, 0, 0] == 2
+    assert (call["num_frames"], call["width"], call["height"], call["generator"]) == (73, 1, 1, ("generator", 9))
+    assert call["source_video_rows"] == "rows" and call["output"] == ["audio", "sampling_rate"]
+    assert np.asarray(call["image"]).ravel().tolist() == [0, 0, 0]
+    data, sound, rate, duration = seen["mux"]
+    assert (data, rate, duration, sound.shape) == (b"src", 32000, 0.125, (2, 3))
+    assert seen["checked"] == (b"src", b"out")
+    assert reply == {
+        "mp4": base64.b64encode(b"out").decode(),
+        "width": 1920,
+        "height": 1080,
+        "frames": 4,
+        "frame_rate": 29.97,
+        "steps": 5,
     }
