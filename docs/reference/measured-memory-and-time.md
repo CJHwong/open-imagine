@@ -1619,6 +1619,16 @@ Two pictures at 512 × 288 took 17.1 s a step at 124 frames on 2026-11-24, and 3
 The text clips' sound measured 6.8 dB quieter than base H3 at seed 7 through the same path; the
 picture clips were level. The child lifts a text-only clip's sound by 6.8 dB to match base H3.
 
+On 2026-12-11 on Spark, seed 42, 124 frames, integrated LUFS and true peak:
+
+| Run | Base | Flash with the lift | Flash without it |
+|---|---|---|---|
+| Edit of a clip | -41.5 / -29.9 dBFS | -15.3 / -2.7 dBFS | -22.1 / -9.4 dBFS |
+| Picture + reference clip | -33.8 / -20.0 dBFS | -22.8 / -12.3 dBFS | -29.6 / -18.6 dBFS |
+| Text | -50.5 | -46.7 | |
+
+A Flash run with a source or listed media is louder than Base without the lift, so it gets none.
+
 On 2026-12-04 the video decoder's down projections began adding their bias after the multiply. Fused,
 that one shape ran on an sm80 kernel at 13.6 TFLOP/s and took 26 of the 56 s a 1280 × 704 decode
 spent. A text clip at 1280 × 704, 124 frames, seed 7, through the studio on port 8770 with no other

@@ -105,7 +105,9 @@ engine renders 73 frames, 3.04 s, on the same checkpoint. The two duration check
 floor from the pipeline and nothing else reads it."""
 TEXT_GAIN = 10 ** (6.8 / 20)
 """The Flash text clips measured 6.8 dB quieter than base H3 at seed 7 through the studio; the
-picture clips were level. This is the amplitude ratio that matches the base for text."""
+picture clips were level. This is the amplitude ratio that matches the base for text. A run with
+a source or listed media gets none: on Spark on 2026-12-11 a Flash edit without it read -22.1
+LUFS against -41.5 on Base, and picture + clip -29.6 against -33.8, already the louder side."""
 
 
 def prepare_environment() -> None:
@@ -2389,7 +2391,7 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     elif (
         flash
         and sound is not None
-        and not (job.get("pictures") or job.get("first") or job.get("last") or job.get("audio"))
+        and not any(job.get(field) for field in ("pictures", "first", "last", "audio", "references"))
     ):
         sound = sound * TEXT_GAIN
     payload = encode(video, sound, rate if sound is not None else None)

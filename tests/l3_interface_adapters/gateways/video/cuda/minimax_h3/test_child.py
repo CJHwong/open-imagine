@@ -769,6 +769,26 @@ def test_flash_leaves_its_picture_clip_sound_alone(flash):
     assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
 
 
+@pytest.mark.parametrize(
+    "references",
+    [
+        [{"kind": "video", "data": "c291cmNl", "sound": True}],
+        [{"kind": "image", "data": "cGljdHVyZQ=="}, {"kind": "audio", "data": "c291bmQ="}],
+    ],
+    ids=("edit-source", "listed-media"),
+)
+def test_flash_leaves_the_sound_of_a_run_with_listed_references_alone(flash, monkeypatch, references):
+    """On Spark on 2026-12-11 a Flash edit read -22.1 LUFS without the gain against -41.5 on
+    Base, and -15.3 with it, peaking at -2.7 dBFS. A run with a source or listed media is already
+    louder than Base, so the gain measured on text clips does not apply to it."""
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
+    flash.pipe.sound = np.ones((2, 10), dtype=np.float32)
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: ["listed", len(listed)])
+    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+    child.run(pipe, {**job, "references": references, "reference_edge": 288, "picture_edge": 512}, flash=True)
+    assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
+
+
 def test_the_base_text_sound_keeps_the_model_level(world):
     pipe = child.load("m", "/local")
     world.pipe.sound = np.ones((2, 10), dtype=np.float32)

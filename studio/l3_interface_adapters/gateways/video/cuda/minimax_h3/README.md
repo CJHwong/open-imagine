@@ -245,7 +245,9 @@ megapixel plus 1.178 s per second of audio mux.
 
 The Flash text clips' sound measured 6.8 dB quieter than base H3 at seed 7; the picture clips
 were level. The child lifts a text-only clip's generated sound by 6.8 dB to match base H3. A
-picture clip, a keyframe clip or a clip with a track keeps the model's own level.
+picture clip, a keyframe clip, a clip with a track, an edit and a clip with listed media keep the
+model's own level. On Spark on 2026-12-11, a Flash edit read -22.1 LUFS without the lift against
+-41.5 on Base, and picture + clip -29.6 against -33.8: those runs are already louder than Base.
 
 Flash keeps base H3's encoder, VAEs and workflows. It replaces the two transformers with its own,
 13.7 and 13.9 billion parameters against about 31 billion, where most large layers are low-rank
