@@ -1148,3 +1148,41 @@ def test_a_mode_without_a_budget_counts_nothing():
         "accepted",
         "accepted",
     )
+
+
+def test_a_reference_track_counts_inside_the_budget_and_a_drive_track_does_not():
+    reference = {"references": [picture()], "audio": track(role="reference")}
+    total = TEST_PICTURE + WORST_SOUND
+
+    assert outcomes(budgeted(total - 1), reference) == (over(total, total - 1), over(total, total - 1))
+    assert outcomes(budgeted(total), reference) == ("accepted", "accepted")
+    # A plan that stands in for the track and the picture counts both at their most.
+    planned = {"picture_count": 1, "has_audio": True, "audio_role": "reference"}
+    assert outcomes(budgeted(1024 + WORST_SOUND), planned)[1] == "accepted"
+    assert outcomes(budgeted(1024 + WORST_SOUND - 1), planned)[1] == over(1024 + WORST_SOUND, 1024 + WORST_SOUND - 1)
+    assert outcomes(budgeted(TEST_PICTURE), {"references": [picture()], "audio": track(role="drive")}) == (
+        "accepted",
+        "accepted",
+    )
+
+
+def test_a_clip_kind_without_its_sound_refuses_a_clip_sent_with_it():
+    silent = replace(
+        REFERENCE_GENERATE,
+        references=tuple(
+            replace(kind, with_sound=False) if kind.kind == VIDEO else kind for kind in REFERENCE_GENERATE.references
+        ),
+    )
+    answer = "This video model reads the reference clip 'walk.mp4' without its sound. Turn its sound off."
+
+    assert outcomes(silent, {"references": [picture(), clip(with_sound=True)]}) == (answer, answer)
+    assert outcomes(silent, {"references": [picture(), clip()]}) == ("accepted", "accepted")
+    assert outcomes(REFERENCE_GENERATE, {"references": [picture(), clip(with_sound=True)]}) == ("accepted", "accepted")
+
+
+def test_only_a_video_kind_can_take_its_clips_without_their_sound():
+    from studio.l1_entities.reference import ReferenceKind
+
+    assert ReferenceKind(VIDEO, 0, 3).with_sound is True
+    with pytest.raises(ValueError, match="only a video kind sets with_sound"):
+        ReferenceKind(AUDIO, 0, 3, role="reference", with_sound=False)

@@ -252,7 +252,7 @@ def discovery_schemas() -> dict[str, Any]:
                 "picture_edge": {"type": "integer", "description": "The short edge, in pixels, a picture is read at."},
                 "sound_rows_per_second": {"type": "integer", "description": "The rows a second of sound takes."},
             },
-            "description": "The budget of a mode's listed references: clips, pictures and sounds. It is not the whole conditioning: the source clip of an edit, the keyframes and the track keep their own limits.",
+            "description": "The budget of a mode's references: clips, pictures, sounds and a track in the reference role. It is not the whole conditioning: the source clip of an edit, the keyframes and a drive track keep their own limits.",
         },
         "ReferenceKind": {
             "type": "object",
@@ -293,6 +293,10 @@ def discovery_schemas() -> dict[str, Any]:
                 "start_offset": {
                     "type": "boolean",
                     "description": "True when a drive track can start part way in: send `start_seconds` on the `audio` object. The clip's sound starts there too.",
+                },
+                "with_sound": {
+                    "type": "boolean",
+                    "description": "Video kinds only. True when a reference clip may bring its own soundtrack with `with_sound: true`. False refuses that with 400.",
                 },
             },
             "description": "One kind of reference a mode takes, with its count, its allowed positions and its strength range.",
@@ -436,7 +440,7 @@ def discovery_schemas() -> dict[str, Any]:
                 },
                 "max_reference_rows": {
                     "oneOf": [{"$ref": "#/components/schemas/ReferenceRows"}, {"type": "null"}],
-                    "description": "The rows the listed clips, pictures and sounds of a run may take together, or null for no budget. A plan or a run past it gets 400.",
+                    "description": "The rows the clips, pictures, sounds and reference track of a run may take together, or null for no budget. A plan or a run past it gets 400.",
                 },
                 "source_sound_label": {
                     "type": "string",

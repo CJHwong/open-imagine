@@ -136,11 +136,12 @@ class VideoMode:
     that reads the source as a reference to edit sets it; one that continues or scores the
     clip does not."""
     max_reference_rows: ReferenceRows | None = None
-    """The packed rows the listed references of a run may take together: its clips, its pictures
-    and its sounds. None sets no budget. It is not the whole conditioning: the source clip of an
-    edit, the keyframes and the track keep their own limits, and the memory estimate charges
-    them. A plan counts each reference from its declared size and length, or at the most it can
-    take; a run counts the pictures it decodes and each clip and sound at the target's length."""
+    """The packed rows the references of a run may take together: its clips, its pictures, its
+    sounds and a track in the reference role. None sets no budget. It is not the whole
+    conditioning: the source clip of an edit, the keyframes and a drive track keep their own
+    limits, and the memory estimate charges them. A plan counts each reference from its declared
+    size and length, or at the most it can take; a run counts the pictures it decodes and each
+    clip, sound and reference track at the target's length."""
     source_sound_label: str = SOURCE_SOUND_NEVER
     """Whether the prompt names the source clip's sound as <Audio 1>, ahead of its <Video 1>: never,
     `when_present` when the source carries sound, or `always`. It follows what the runtime hands

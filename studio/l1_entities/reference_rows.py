@@ -36,12 +36,13 @@ SOUND_CHANNELS = 2
 
 @dataclass(frozen=True)
 class ReferenceRows:
-    """The rows a run's listed references may take together: its clips, its pictures and its
-    sounds, each counted as the runtime packs it.
+    """The rows a run's references may take together: its clips, its pictures, its sounds and a
+    track in the reference role, each counted as the runtime packs it. A reference track is a
+    sound the model reads, whichever field it came in.
 
-    It is not the whole conditioning. The source clip of an edit, the keyframes and the track
-    each keep their own limits, and the memory estimate charges them, so this budget leaves them
-    out. `clip_edge` is the short edge a reference clip is read at, `picture_edge` a picture's."""
+    It is not the whole conditioning. The source clip of an edit, the keyframes and a drive
+    track keep their own limits, and the memory estimate charges them, so this budget leaves them
+    out: a drive track fills the target's own audio rows rather than adding rows. `clip_edge` is the short edge a reference clip is read at, `picture_edge` a picture's."""
 
     rows: int
     clip_edge: int

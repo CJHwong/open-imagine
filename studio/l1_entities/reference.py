@@ -87,10 +87,17 @@ class ReferenceKind:
     """Whether a drive track of this kind can start part way in, at the request's
     `start_seconds`. A runtime that has not wired the offset leaves it off, and a request
     that sends one is refused rather than started at the beginning."""
+    with_sound: bool = True
+    """Whether a reference clip of this kind may bring its own soundtrack, `with_sound: true`.
+    Only a video kind sets it False; a page shows the soundtrack switch only when it is True."""
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
             raise ValueError(f"reference kind {self.kind!r} is not one of {', '.join(KINDS)}")
+        if not self.with_sound and self.kind != VIDEO:
+            raise ValueError(
+                f"reference kind {self.kind!r} has no soundtrack to refuse: only a video kind sets with_sound"
+            )
         if not 0 <= self.minimum <= self.maximum:
             raise ValueError(f"reference kind {self.kind!r} takes {self.minimum} to {self.maximum}")
         if self.positions is not None:

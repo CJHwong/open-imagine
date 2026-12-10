@@ -688,18 +688,19 @@ For a video, send `reference_count` in place of `references`, which the plan che
 An edit plan needs no clip.
 An extend or video-to-audio plan needs no clip either. Without one it names "Source clip" in `excludes` and gives no seconds, because the run takes the source's size. To price it, send `source_width`, `source_height` and `source_frames`, read off the clip: its pixels and its frames at the model's `frame_rate`. Send all three. The plan checks them as the run checks the clip: a source too long, or too small once fitted on the model's canvas, gets `400`. It prices the source on that canvas. These three fields belong to a plan only: a run that sends one gets `400`, "source_width only plans a run; send the source".
 
-A mode with `max_reference_rows` caps the packed rows its listed references take together: its clips, its pictures and its sounds. The budget is not the whole conditioning. The source clip of an edit, the keyframes and the track keep their own limits, and the memory estimate charges them, so the budget leaves them out. A run or a plan past it gets `400`, "These references take 9000 rows, and this model takes at most 8000. Remove a reference, or use a shorter or smaller one."
+A mode with `max_reference_rows` caps the packed rows its references take together: its clips, its pictures, its sounds, and a track in the `reference` role. The role decides, not the field: a reference track sent as `audio` is a sound the model reads, so it counts. The budget is not the whole conditioning. The source clip of an edit, the keyframes and a `drive` track keep their own limits, and the memory estimate charges them, so the budget leaves them out. A drive track fills the clip's own audio rows and adds none. A run or a plan past it gets `400`, "These references take 9000 rows, and this model takes at most 8000. Remove a reference, or use a shorter or smaller one."
 
 - A clip is cut to the clip's length and to 17n + 5 frames, then read on its own ratio at `clip_edge`, within 1.75 times the square of that edge. Each latent frame (5n + 2 of them) takes one row per 32-pixel cell.
 - A picture keeps its shape, `picture_edge` on its short side, and takes one row per 32-pixel cell.
 - A sound, or a clip's sound, is cut to the clip's length and takes `sound_rows_per_second` rows a second.
 
-A run reads each picture's size off the picture. It holds a clip and a sound as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan counts the same way, from what it can read:
+A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan counts the same way, from what it can read:
 
 - A picture entry sent with its `image` counts at that image's size.
 - A picture entry may declare `width` and `height` in its place, both positive integers.
 - A clip entry may declare `seconds`, `width` and `height`, and an audio entry `seconds`.
 - A picture of `picture_count`, or an entry with nothing declared, counts at the most it can take: a 4:1 picture, or a clip or a sound at the clip's full length.
+- A reference track, sent or stood in for by `has_audio` in the `reference` role, counts as a sound at the clip's full length.
 
 A run ignores the declared fields: it counts what it reads.
 
@@ -711,7 +712,7 @@ A video plan lists `reference_labels`, one entry per reference, as `{"kind", "la
    - `when_present`: the source takes `<Audio 1>` only when the clip carries sound. Send `source_has_audio`, read off the clip, to plan the labels the run will use. Without it the plan assumes the sound and says so in `label_notes`. `source_has_audio` belongs to a plan only: a run that sends it gets `400`, and a mode without a source gets `400`.
 2. Keyframes, as `<Picture n>`, when the mode sets `numbered_keyframes`, or when a picked LoRA sets `keyframes_as_pictures`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
 3. The pictures of the `pictures` field, or `picture_count` of them.
-4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
+4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`. A video kind whose `with_sound` is false takes its clips without their sound, and refuses `with_sound: true` with `400`, naming the clip.
 5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
 
 For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.

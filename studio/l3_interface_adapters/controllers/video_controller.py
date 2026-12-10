@@ -43,6 +43,7 @@ from studio.l3_interface_adapters.controllers.video_media import (
     ListedMedia,
     MediaCounts,
     check_budget,
+    check_clip_sound,
     check_counts,
     check_track,
     decode_track,
@@ -140,6 +141,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         )
     _check_frames(references, num_frames, mode, adapter)
     pictures = _pictures(_merged_pictures(payload, picture_entries), mode)
+    check_clip_sound(listed_entries, mode)
     listed = listed_media(listed_entries, _leading_pictures(payload), capabilities)
     audio = _audio(payload.get("audio"), mode, capabilities)
     role = track_role(payload["audio"], mode) if audio is not None else DRIVE
@@ -156,13 +158,16 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     _check_mix(mode, counts)
     check_counts(mode, counts)
     if mode.max_reference_rows is not None:
-        # The controller decodes the pictures, so it knows their sizes; a clip and a sound are
-        # bytes here, so each counts at the target's length on the largest canvas. The gateway may
-        # count again after it decodes them.
+        # The controller decodes the pictures, so it knows their sizes; a clip, a sound and a
+        # reference track are bytes here, so each counts at the target's length, a clip on the
+        # largest canvas. The gateway may count again after it decodes them.
         target = _target(num_frames, frame_rate, capabilities)
         sizes: list[tuple[int, int] | None] = [_png_size(picture.png) for picture in pictures]
         clips = [(None, None, clip.with_sound) for clip in listed.clips]
-        total = _listed_rows(mode.max_reference_rows, target, sizes, clips, [None] * len(listed.sounds))
+        # A reference track is one more sound the model reads; a drive track fills the target's own
+        # audio rows, so it adds none.
+        sounds = [None] * (len(listed.sounds) + counts.reference_track)
+        total = _listed_rows(mode.max_reference_rows, target, sizes, clips, sounds)
         mode.max_reference_rows.check(total)
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
@@ -288,6 +293,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         references, pictures, reference_track=audio and role == REFERENCE, drive_track=audio and role == DRIVE
     )
     counts = _media_counts(payload, mode, tracks)
+    check_clip_sound(_split_references(payload.get("references", []), mode)[2], mode)
     _check_mix(mode, counts)
     if mode.max_reference_rows is not None:
         mode.max_reference_rows.check(
@@ -419,6 +425,8 @@ def _planned_rows(payload: Mapping, mode: VideoMode, counts: MediaCounts, target
             clips.append((_declared_seconds(entry), _declared_size(entry), with_sound(entry)))
         else:  # an audio reference: `_split_references` lists no other kind
             sounds.append(_declared_seconds(entry))
+    # A reference track, sent or stood in for by `has_audio`, counts at the target's length.
+    sounds += [None] * counts.reference_track
     assert mode.max_reference_rows is not None  # the caller checks it
     return _listed_rows(mode.max_reference_rows, target, pictures, clips, sounds)
 
