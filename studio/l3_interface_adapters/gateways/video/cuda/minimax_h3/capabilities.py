@@ -164,8 +164,9 @@ ESTIMATE = VideoEstimate(
 # megapixels of the frames it decodes: the source's for video to audio, the new frames' for an
 # extend. An extend's forward also reads the 17 frames of source before its first new frame, 1.45
 # rows per row of them, from the step gaps of the rows below. Each constant and slope is the pair
-# whose worst row reads lowest while every row reads at least 5 s over its run, so the plan's
-# rounding to 10 s never reads under it. Spark, through the studio, warm, seed 42, timed from the
+# whose worst row reads lowest while the plan, as shown rounded to 10 s, reads every row at or
+# above its run. Three Flash rows at 512 x 288 sit under 5 s over: 2.5, 3.9 and 4.7 s. Spark,
+# through the studio, warm, seed 42, timed from the
 # end of the first load (h3-spark S4, S5b and S5c, 2026-12-09):
 #
 #   mode    model  source           new  measured  plan

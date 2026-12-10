@@ -191,8 +191,9 @@ BASE_ESTIMATE = VideoEstimate(
 # extend and an edit. An extend's forward also reads the 17 frames of source before its first new
 # frame, 1.45 rows per row of them, as on CUDA. An edit's forward reads the source at 0.833 rows per
 # row of the clip and 0.137 thousand rows per latent frame, from the step gaps of the three Base
-# edits below. Each constant and slope is the pair whose worst row reads lowest while every row
-# reads at least 5 s over its run, so the plan's rounding to 10 s never reads under it. Office M5
+# edits below. Each constant and slope is the pair whose worst row reads lowest while the plan, as
+# shown rounded to 10 s, reads every row at or above its run. Some rows sit under 5 s over: 1.4 s
+# for video to audio at 768 x 448, 1.6 s at 512 x 288 x 73, 3.0 s for the Flash edit. Office M5
 # Pro 64 GiB, through the studio, seed 42; the child loads per call, so the load is inside each
 # figure. Rows: h3-mac O2, api-7 a3, mac-ref O5, 2026-12-08 and 09, and h3-api F12, 2026-12-10.
 #
