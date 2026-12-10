@@ -1816,5 +1816,13 @@
   "music.menu.send_video_drive": "Use as soundtrack in Video",
   "stage.menu.videoPicture": "Use as picture in Video",
   "page.video.soundtrack": "Soundtrack",
-  "page.video.soundtrackHint": "The clip follows this track and keeps it, trimmed to the set duration"
+  "page.video.soundtrackHint": "The clip follows this track and keeps it, trimmed to the set duration",
+  "video.output.restoreReferences": "Use this run's media again",
+  "video.restore.unreadable": "The studio could not read this run's record.",
+  "video.restore.none": "This run kept no record of its media. A private run keeps none.",
+  "video.restore.missed": {
+    "one": "{count} medium could not come back. An upload's bytes are not kept, a source stays in its own panel, and a result expires after a while.",
+    "other": "{count} media could not come back. An upload's bytes are not kept, a source stays in its own panel, and a result expires after a while."
+  },
+  "video.restore.name": "From {id}"
 }

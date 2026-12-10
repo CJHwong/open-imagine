@@ -22,6 +22,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -394,6 +395,18 @@ def needs_clips(mode_id, name):
     return False
 
 
+def reads_results(name):
+    """Whether the served studio reads earlier results by id and keeps a run's `references`
+    record. Until h3c/reuse reaches main it does neither, and the check says so instead of
+    passing."""
+    with urllib.request.urlopen(BASE + "/api/v1/openapi.json", timeout=30) as answer:
+        if b'"result_id"' in answer.read():
+            return True
+    print(f"SKIP {name}: the served studio reads no earlier result by id", flush=True)
+    skipped.append(name)
+    return False
+
+
 def check_edit_extras(browser, files):
     """MiniMax H3 on MLX Edit as the stub serves it: the first clip is the source, in the Source
     panel; a second clip and a picture join the tray as references, and never the source."""
@@ -602,6 +615,238 @@ def check_heading(browser, files):
     page.close()
 
 
+def operation(body):
+    """Start an operation, wait for it, and return its document."""
+    request = urllib.request.Request(
+        BASE + "/api/v1/operations", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as answer:
+        started = json.load(answer)
+    for _ in range(240):
+        with urllib.request.urlopen(BASE + "/api/v1/operations/" + started["id"], timeout=30) as answer:
+            document = json.load(answer)
+        if document.get("status") in ("succeeded", "failed", "cancelled"):
+            return document
+        time.sleep(0.5)
+    return document
+
+
+def check_restore(browser, files):
+    """A finished run's record brings its media back: a keyframe, a picture and a soundtrack it
+    named by result come back by their ids, the next run names them the same way, and an upload,
+    whose bytes the studio never keeps, is counted as left out."""
+    if not reads_results("restore"):
+        return
+    image = operation({"kind": "image", "prompt": "A red teapot."})
+    batch = operation({"kind": "image", "prompt": "A blue cup.", "items": [{"seed": 1}, {"seed": 2}]})
+    voice = operation(
+        {
+            "kind": "voice",
+            "backend": "auk_base",
+            "mode": "design",
+            "text": "A short line for the clip.",
+            "voice": "A calm, clear voice.",
+            "seconds": 0,
+            "convert": "off",
+            "seed": 7,
+        }
+    )
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    upload = base64.b64encode(Path(files["b.png"]).read_bytes()).decode("ascii")
+    run = operation(
+        {
+            "kind": "video",
+            "backend": "minimax_h3",
+            "mode": "generate",
+            "prompt": "<Picture 1> walks to <Picture 2>.",
+            "width": 512,
+            "height": 288,
+            "num_frames": 73,
+            "frame_rate": 24,
+            "references": [
+                # A frame away from the first proves the record's frame holds. MLX H3 fixes strength at 1.
+                {"result_id": image["id"], "frame_index": 24, "strength": 1.0},
+                {"kind": "picture", "result_id": batch["id"], "item": 2},
+                {"kind": "picture", "name": "b.png", "image": upload},
+            ],
+            "audio": {"result_id": voice["id"], "role": "drive", "start_seconds": 0.5},
+        }
+    )
+    record = run.get("references") or []
+    check("the run keeps a record of its media", len(record) == 4, json.dumps(record)[:300])
+    page, sent, errors = open_page(browser)
+    clip = base64.b64encode(Path(files["walk.mp4"]).read_bytes()).decode("ascii")
+    page.evaluate(
+        """async ([data, id]) => {
+          const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+          await videoStudio.addGeneratedClip(new Blob([bytes], {type: 'video/mp4'}),
+            {operationId: id, duration: 3, prompt: 'A walk.', backend: 'minimax_h3'});
+        }""",
+        [clip, run["id"]],
+    )
+    page.evaluate(
+        """data => videoStudio.addPicture({id: 'held', name: 'held.png', src: 'data:image/png;base64,' + data,
+          base64: data})""",
+        upload,
+    )
+    page.wait_for_function("() => videoStudio.pictures.length === 1")
+    page.locator("[data-action=toggle-output-menu]").click()
+    page.locator("#video-output-menu").get_by_role("menuitem", name="Use this run's media again").click()
+    page.wait_for_function(
+        "() => videoStudio.imageReferences.length === 1 && videoStudio.pictures.length === 1", timeout=15000
+    )
+    page.wait_for_function("() => Boolean(videoStudio.audio)", timeout=15000)
+    held = page.evaluate(
+        """() => ({keyframe: videoStudio.imageReferences.map(r => [r.resultId, r.frameIndex, r.strength]),
+          picture: videoStudio.pictures.map(p => [p.resultId, p.item]), drive: [videoStudio.audio.resultId, videoStudio.audioStart],
+          error: videoStudio.error})"""
+    )
+    check(
+        "the run's results come back by their ids, in place of the form's own",
+        held["keyframe"] == [[image["id"], 24, 1]]
+        and held["picture"] == [[batch["id"], 2]]
+        and held["drive"] == [voice["id"], 0.5],
+        str(held),
+    )
+    check("the upload is counted as left out", held["error"].startswith("1 medium could not come back"), held["error"])
+    page.fill("#video-prompt", "<Picture 1> walks again.")
+    body = submit(page, sent) or {}
+    keyframes = [e for e in body.get("references") or [] if "frame_index" in e]
+    pictures = [
+        e
+        for e in (body.get("pictures") or []) + (body.get("references") or [])
+        if e.get("kind") == "picture" or ("frame_index" not in e and "kind" not in e)
+    ]
+    audio = body.get("audio") or {}
+    check(
+        "the next run names them by result, with no bytes",
+        [(set(e), e.get("frame_index"), e.get("strength")) for e in keyframes]
+        == [({"result_id", "frame_index", "strength"}, 24, 1)]
+        and [(e.get("result_id"), e.get("item")) for e in pictures] == [(batch["id"], 2)]
+        and "image" not in pictures[0]
+        and audio.get("result_id") == voice["id"]
+        and "data" not in audio
+        and audio.get("start_seconds") == 0.5,
+        json.dumps({"keyframes": keyframes, "pictures": pictures, "audio": audio})[:400],
+    )
+    check("no page error (restore)", not errors, str(errors))
+    page.close()
+    check_restore_chain(browser, files, run["id"])
+    check_restore_kept(browser, files, run["id"])
+    check_restore_clips(browser, files, run["id"])
+
+
+def recorded(page, operation_id, record, results):
+    """Serve a recorded run to the page: its record, and each named result from a fixture."""
+    page.route(
+        "**/api/v1/operations/" + operation_id,
+        lambda route: route.fulfill(json={"id": operation_id, "status": "succeeded", "references": record}),
+    )
+
+    def result(route):
+        name = route.request.url.split("/operations/")[1].split("/")[0]
+        if name not in results:
+            route.fulfill(status=404, json={"error": "no such operation"})
+        elif isinstance(results[name], dict):
+            route.fulfill(json=results[name])
+        else:
+            path = Path(results[name])
+            route.fulfill(body=path.read_bytes(), content_type="video/mp4" if path.suffix == ".mp4" else "audio/wav")
+
+    for name in results:
+        page.route(f"**/api/v1/operations/{name}/**", result)
+
+
+def check_restore_kept(browser, files, operation_id):
+    """A run whose media cannot come back, here an upload and a result the studio no longer
+    holds, leaves the form as it was: the person's picture stays, and the toast counts both."""
+    page, _sent, errors = open_page(browser)
+    record = [
+        {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload", "id": "0123456789abcdef"},
+        {"field": "pictures", "position": 1, "kind": "picture", "origin": "result", "id": "gone"},
+    ]
+    recorded(page, operation_id, record, {})
+    add(page, files["a.png"], count=1)
+    page.evaluate("id => videoStudio.restoreReferences(id)", operation_id)
+    held = page.evaluate("() => ({pictures: videoStudio.pictures.map(p => p.name), error: videoStudio.error})")
+    check(
+        "a run whose media are gone leaves the form's own",
+        held["pictures"] == ["a.png"] and held["error"].startswith("2 media could not come back"),
+        str(held),
+    )
+    check("no page error (restore kept)", not errors, str(errors))
+    page.close()
+
+
+def check_restore_clips(browser, files, operation_id):
+    """Clips and a reference sound come back by their ids, each clip with its sound as the run
+    had it, and the next run names them the same way."""
+    page, sent, errors = open_page(browser)
+    record = [
+        {"field": "references", "position": 0, "kind": "video", "origin": "result", "id": "walk", "with_sound": True},
+        {"field": "references", "position": 1, "kind": "video", "origin": "result", "id": "quiet", "with_sound": False},
+        {"field": "references", "position": 2, "kind": "audio", "origin": "result", "id": "rain"},
+    ]
+    recorded(
+        page, operation_id, record, {"walk": files["walk.mp4"], "quiet": files["walk.mp4"], "rain": files["rain.wav"]}
+    )
+    page.evaluate("id => videoStudio.restoreReferences(id)", operation_id)
+    held = page.evaluate(
+        "() => ({tray: videoStudio.trayEntries.map(e => [e.kind, e.resultId, Boolean(e.withSound)]),"
+        " error: videoStudio.error})"
+    )
+    check(
+        "clips and a sound come back by their ids, each clip with its sound",
+        held["tray"] == [["video", "walk", True], ["video", "quiet", False], ["audio", "rain", False]]
+        and not held["error"],
+        str(held),
+    )
+    page.fill("#video-prompt", "<Video 1> and <Video 2> in the rain.")
+    body = submit(page, sent) or {}
+    listed = [(e.get("kind"), e.get("result_id"), e.get("with_sound")) for e in body.get("references") or []]
+    check(
+        "the next run names the clips and the sound by result",
+        listed == [("video", "walk", True), ("video", "quiet", False), ("audio", "rain", None)]
+        and not any("data" in e for e in body.get("references") or []),
+        str(listed),
+    )
+    check("no page error (restore clips)", not errors, str(errors))
+    page.close()
+
+
+def check_restore_chain(browser, files, operation_id):
+    """A run that made several images, an edit's chain, names one of them by `item` with no
+    batch around it, as the studio reads it for a run. The restore takes that image, not the
+    first, and does not look for a batch item route. The page reads a recorded chain here, since
+    the stub makes a chain only through a multi-reference edit."""
+    first, second = (base64.b64encode(Path(files[name]).read_bytes()).decode("ascii") for name in ("a.png", "b.png"))
+    page, _sent, errors = open_page(browser)
+    record = [{"field": "pictures", "position": 0, "kind": "picture", "origin": "result", "id": "chain", "item": 2}]
+    routes = []
+    page.route(
+        "**/api/v1/operations/" + operation_id,
+        lambda route: route.fulfill(json={"id": operation_id, "status": "succeeded", "references": record}),
+    )
+
+    def chain(route):
+        routes.append(route.request.url.split("/operations/")[1])
+        if route.request.url.endswith("/chain/result"):
+            route.fulfill(json={"images": [{"png_base64": first}, {"png_base64": second}]})
+        else:
+            route.fulfill(status=404, json={"error": "no such item"})
+
+    page.route("**/api/v1/operations/chain/**", chain)
+    page.evaluate("id => videoStudio.restoreReferences(id)", operation_id)
+    held = page.evaluate("() => videoStudio.pictures.map(p => [p.base64.length, p.resultId, p.item])")
+    check(
+        "a chain's image comes back by its place, from the run's own result",
+        held == [[len(second), "chain", 2]] and routes == ["chain/result"],
+        str({"held": held, "routes": routes}),
+    )
+    check("no page error (restore chain)", not errors, str(errors))
+    page.close()
+
+
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     files = fixtures(Path(folder))
     browser = playwright.chromium.launch()
@@ -613,6 +858,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_heading(browser, files)
     check_edit_extras(browser, files)
     check_gallery_doors(browser, files)
+    check_restore(browser, files)
     browser.close()
 
 print("SKIPPED:", skipped, flush=True)

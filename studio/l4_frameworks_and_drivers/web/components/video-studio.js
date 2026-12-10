@@ -167,6 +167,33 @@ function releaseClipUrls(clip) {
 
 // A clip or a track in the tray plays from an object URL, which a draft cannot keep, so it is
 // made again from the file when the entry comes back.
+// The fields that name an earlier result in a run body: its id and, in a batch, its item.
+function resultFields(media) {
+  return media.item ? {result_id: media.resultId, item: media.item} : {result_id: media.resultId};
+}
+
+// One medium of an earlier result, read the way the studio reads it for a run: a batch's
+// manifest leads to its item's route, and a run that made several images names one by `item`.
+// Returns the answer and which of its images is meant, or null when the result is gone.
+async function readResult(id, item) {
+  const route = '/api/v1/operations/' + encodeURIComponent(id);
+  const answer = await fetch(route + '/result', {cache: 'no-store'});
+  if (!answer.ok) return null;
+  if (!(answer.headers.get('Content-Type') || '').includes('json')) return {answer, image: 1};
+  const manifest = await answer.clone().json().catch(() => null);
+  if (!Array.isArray(manifest?.items)) return {answer, image: item || 1};
+  const itemAnswer = await fetch(route + '/items/' + (item || 1) + '/result', {cache: 'no-store'});
+  return itemAnswer.ok ? {answer: itemAnswer, image: 1} : null;
+}
+
+// The picture at a place in an image result.
+async function restoredImage(answer, place) {
+  const document = await answer.json().catch(() => null);
+  const image = Array.isArray(document?.images) ? document.images[place - 1] : null;
+  const base64 = typeof image?.png_base64 === 'string' ? image.png_base64 : '';
+  return base64 ? {base64, src: 'data:image/png;base64,' + base64} : null;
+}
+
 function withEntryUrl(entry) {
   return entry.file && entry.kind !== 'picture' ? {...entry, url: URL.createObjectURL(entry.file)} : entry;
 }
@@ -809,6 +836,8 @@ class VideoStudio extends LitElement {
       base64: reference.base64,
       frameIndex: frameIndex,
       strength: this.normalizeReferenceStrength(reference.strength),
+      resultId: reference.resultId || '',
+      item: reference.item || null,
     });
     if (!this.selectedReferenceId) this.selectedReferenceId = reference.id;
     this.renderImageReferences();
@@ -901,7 +930,7 @@ class VideoStudio extends LitElement {
     }
     this.clearError();
     this.addTrayEntry({id: picture.id, kind: 'picture', name: picture.name, src: picture.src, base64: picture.base64,
-      width: picture.width, height: picture.height, resultId: picture.resultId});
+      width: picture.width, height: picture.height, resultId: picture.resultId, item: picture.item || null});
     this.renderImageReferences();
   }
 
@@ -1391,15 +1420,15 @@ class VideoStudio extends LitElement {
 
   // Returns whether the track was added, at once for the soundtrack and after its length is
   // read for an audio reference.
-  addAudioFile(file, epoch = this.captureInputEpoch(), role = this.audioDestination() === 'tray' ? 'reference' : 'drive') {
+  addAudioFile(file, epoch = this.captureInputEpoch(), role = this.audioDestination() === 'tray' ? 'reference' : 'drive', origin = {}) {
     if (!this.canCommitInput(epoch)) return false;
-    if (role === 'reference') return this.addSoundEntry(file, epoch);
+    if (role === 'reference') return this.addSoundEntry(file, epoch, origin);
     const reason = this.audioBlock(file);
     if (reason) {
       this.setError(reason);
       return false;
     }
-    this.audio = { name: file.name, size: file.size, file: file };
+    this.audio = { name: file.name, size: file.size, file: file, ...origin };
     this.clearError();
     this.renderAudio();
     this.renderPictures();
@@ -1426,7 +1455,7 @@ class VideoStudio extends LitElement {
     if (!entry || !this.driveKind || this.audio) return;
     this.trayEntries = this.trayEntries.filter((one) => one.id !== id);
     releaseEntryUrl(entry);
-    this.audio = {name: entry.name, size: entry.size, file: entry.file};
+    this.audio = {name: entry.name, size: entry.size, file: entry.file, resultId: entry.resultId, item: entry.item};
     this.renderAudio();
     this.renderPictures();
     this.inputsChanged();
@@ -1442,7 +1471,9 @@ class VideoStudio extends LitElement {
     }
     this.audio = null;
     this.audioStart = 0;
-    if (!(await this.addSoundEntry(audio.file))) this.audio = audio;
+    if (!(await this.addSoundEntry(audio.file, this.captureInputEpoch(), {resultId: audio.resultId, item: audio.item}))) {
+      this.audio = audio;
+    }
     this.renderAudio();
     this.renderPictures();
   }
@@ -1466,8 +1497,8 @@ class VideoStudio extends LitElement {
     const sound = this.slotSound();
     const audio = sound || (this.driveKind && !this.driveUnused() ? this.audio : null);
     if (!audio) return undefined;
-    const bytes = new Uint8Array(await audio.file.arrayBuffer());
-    const payload = { name: audio.name, data: base64OfBytes(bytes) };
+    const payload = audio.resultId ? resultFields(audio)
+      : {name: audio.name, data: base64OfBytes(new Uint8Array(await audio.file.arrayBuffer()))};
     // A mode that declares its audio kinds is told the role, since an MLX edit refuses a track
     // without one. A mode that declares none, such as LTX, gets the body it always got.
     if (this.audioRoles.length) payload.role = sound ? 'reference' : 'drive';
@@ -2425,17 +2456,13 @@ class VideoStudio extends LitElement {
       // A mode that takes no image references sends none, whatever the generate form left
       // behind: references are a generate input, and the clip is the edit's.
       references: settings.maxReferences > 0 ? this.imageReferences.map(function (reference) {
-        return {
-          name: reference.name,
-          image: reference.base64,
-          frame_index: reference.frameIndex,
-          strength: reference.strength,
-        };
+        const media = reference.resultId ? resultFields(reference) : {name: reference.name, image: reference.base64};
+        return {...media, frame_index: reference.frameIndex, strength: reference.strength};
       }) : [],
       // In the tray's order, which is the order the prompt numbers them.
       pictures: settings.maxPictures > 0 && !this.listsClipsOrSounds()
         ? this.sentEntries().filter((entry) => entry.kind === 'picture')
-          .map((picture) => ({name: picture.name, image: picture.base64})) : [],
+          .map((picture) => (picture.resultId ? resultFields(picture) : {name: picture.name, image: picture.base64})) : [],
     };
   }
 
@@ -2451,9 +2478,11 @@ class VideoStudio extends LitElement {
   async listedReferences() {
     if (!this.listsClipsOrSounds()) return [];
     return Promise.all(this.sentEntries().map(async (entry) => {
-      if (entry.kind === 'picture') return {kind: 'picture', name: entry.name, image: entry.base64};
+      if (entry.kind === 'picture') {
+        return entry.resultId ? {kind: 'picture', ...resultFields(entry)} : {kind: 'picture', name: entry.name, image: entry.base64};
+      }
       // A result goes by its id, with no name or bytes, and the studio reads it.
-      const body = entry.resultId ? {kind: entry.kind, result_id: entry.resultId}
+      const body = entry.resultId ? {kind: entry.kind, ...resultFields(entry)}
         : {kind: entry.kind, name: entry.name, data: base64OfBytes(new Uint8Array(await entry.file.arrayBuffer()))};
       if (entry.kind === 'video') body.with_sound = Boolean(entry.withSound && this.takesClipSound());
       return body;
@@ -3476,6 +3505,7 @@ class VideoStudio extends LitElement {
         if (this.trayKinds.video) {
           menu.append(menuItem('video', t('video.output.useAsReference'), () => this.useClipAsReference(clip.id)));
         }
+
         // One door per mode that reads a clip. A model whose only such mode is Edit keeps the
         // words it always had.
         this.clipModes.forEach((mode) => menu.append(menuItem('brush',
@@ -3488,6 +3518,10 @@ class VideoStudio extends LitElement {
     }
     if (metadata?.prompt) {
       menu.append(menuItem('text', t('video.output.reusePrompt'), () => this.reuseOutput({prompt: metadata.prompt})));
+    }
+    // A run the studio made keeps a record of its media; the door reads it, the clip need not play.
+    if (clip.kind !== 'source' && metadata?.operationId) {
+      menu.append(menuItem('image-in', t('video.output.restoreReferences'), () => this.restoreReferences(metadata.operationId)));
     }
     if (canDownload) {
       const download = menuItem('download', t('video.output.download'), () => root.querySelector('a[download]').click());
@@ -3518,6 +3552,97 @@ class VideoStudio extends LitElement {
     const resultId = clip.kind === 'source' ? '' : (clip.metadata?.operationId || '');
     const file = new File([blob], `${clip.name}.mp4`, {type: blob.type || 'video/mp4'});
     if (await this.addClipEntry(file, epoch, resultId ? {resultId} : {})) navigate('controls', 'video-prompt');
+  }
+
+  // The media an earlier run read, from the `references` record the studio keeps on a public
+  // operation. A medium named by a result comes back by its id, so the next run reads it on the
+  // server again. An upload's bytes were never kept, so it cannot come back, and the toast says
+  // how many stayed out. The form's own media give way to the run's, and only once one of them
+  // is in hand: a run whose media are all gone leaves the form as it was.
+  async restoreReferences(operationId) {
+    closeMenus();
+    const epoch = this.captureInputEpoch();
+    let record;
+    try {
+      const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId), {cache: 'no-store'});
+      if (!answer.ok) throw new Error(String(answer.status));
+      record = (await answer.json()).references;
+    } catch (error) {
+      this.setError(t('video.restore.unreadable'));
+      return;
+    }
+    if (!Array.isArray(record) || !record.length) {
+      this.setError(t('video.restore.none'));
+      return;
+    }
+    const media = await Promise.all(record.map((entry) => this.readRecorded(entry)));
+    if (!this.canCommitInput(epoch)) return;
+    const found = media.filter(Boolean);
+    let missed = record.length - found.length;
+    if (found.length) {
+      this.clearRestorable();
+      for (const medium of found) {
+        if (!this.canCommitInput(epoch)) return;
+        if (!(await this.placeRecorded(medium, epoch))) missed += 1;
+      }
+    }
+    if (missed) this.setError(plural(missed, t('video.restore.missed')));
+    else this.clearError();
+    navigate('controls', 'video-prompt');
+  }
+
+  // Takes the form's keyframes, tray and soundtrack off before a restore puts the run's back.
+  clearRestorable() {
+    [...this.trayEntries].forEach((entry) => this.removeTrayEntry(entry.id));
+    [...this.imageReferences].forEach((reference) => this.removeImageReference(reference.id));
+    this.clearAudio();
+  }
+
+  // One medium of the record, read back by its result id, or null when it cannot come back: an
+  // upload, a source, or a result the studio no longer holds.
+  async readRecorded(entry) {
+    if (entry.origin !== 'result' || !entry.id || !['picture', 'keyframe', 'video', 'audio'].includes(entry.kind)) {
+      return null;
+    }
+    try {
+      const read = await readResult(entry.id, entry.item);
+      if (!read) return null;
+      if (entry.kind === 'picture' || entry.kind === 'keyframe') {
+        const image = await restoredImage(read.answer, read.image);
+        return image ? {entry, image} : null;
+      }
+      const blob = await read.answer.blob();
+      const [extension, type] = entry.kind === 'video' ? ['mp4', 'video/mp4'] : ['wav', 'audio/wav'];
+      return {entry, file: new File([blob], `${entry.id}.${extension}`, {type: blob.type || type})};
+    } catch (error) {
+      // A network fault reads as a medium that did not come back; the toast counts it.
+      return null;
+    }
+  }
+
+  // Puts one medium that came back into the form, in its recorded place. Returns whether it
+  // joined: the form in force refuses what its mode does not take, with its own reason.
+  async placeRecorded({entry, image, file}, epoch) {
+    const origin = {resultId: entry.id, item: entry.item || null};
+    if (image) {
+      const reference = {id: 'restored-' + nextClipId++, name: t('video.restore.name', {id: entry.id}), src: image.src,
+        base64: image.base64, ...origin};
+      if (entry.kind === 'keyframe') {
+        const before = this.imageReferences.length;
+        this.addImageReference({...reference, frameIndex: entry.frame_index, strength: entry.strength}, epoch);
+        return this.imageReferences.length > before;
+      }
+      const before = this.pictures.length;
+      this.addPicture(reference, epoch);
+      return this.pictures.length > before;
+    }
+    if (entry.kind === 'video') {
+      return this.addClipEntry(file, epoch, {...origin, withSound: Boolean(entry.with_sound) && this.takesClipSound()});
+    }
+    const role = entry.field === 'audio' ? (entry.role || 'drive') : 'reference';
+    const added = await this.addAudioFile(file, epoch, role, origin);
+    if (added && role === 'drive' && entry.start_seconds) this.audioStart = entry.start_seconds;
+    return added;
   }
 
   // The menu's door into Edit: the clip is in hand, and the page owns the mode switch.
