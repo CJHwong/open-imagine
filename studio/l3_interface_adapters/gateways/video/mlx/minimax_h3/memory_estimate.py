@@ -7,6 +7,7 @@ from studio.l1_entities.reference import PICTURE
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import PICTURE_ROWS
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_rows
 
 # Staged Q8 MiniMax H3. Two page runs of 175 frames were sampled once a second. From an idle
 # 87%, macOS free memory fell to 33% at 1024 by 576 (34.6 GiB) and to 11% at 1280 by 704
@@ -86,7 +87,7 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     typed_pictures = sum(reference.get("kind") == PICTURE for reference in references if isinstance(reference, Mapping))
     keyframes = len(references) - typed_pictures
     picture_count = len(pictures) + typed_pictures
-    rows = _h3_rows(width, height, frames, keyframes) + picture_count * 2 * PICTURE_ROWS
+    rows = h3_rows(width, height, frames, keyframes) + picture_count * 2 * PICTURE_ROWS
     if rows > H3_LARGE_ROWS:
         return None
     # A straight line between the two runs stays above any need that grows linearly or
@@ -97,13 +98,5 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     return peak + loras * H3_LORA_GIB * max(1.0, rows / H3_SMALL_ROWS)
 
 
-def _h3_rows(width: int, height: int, frames: int, stills: int) -> int:
-    """The packed video rows of one H3 run. 17n + 5 frames make 5n + 2 latent frames of
-    (W / 32) x (H / 32) rows each. A still adds one latent frame of conditioning rows. A
-    track fills the target audio rows, so it adds none."""
-    latent_frames = (frames - 5) // 17 * 5 + 2
-    return (latent_frames + stills) * -(-width // 32) * -(-height // 32)
-
-
-H3_SMALL_ROWS = _h3_rows(1024, 576, H3_MEASURED_FRAMES, 0)
-H3_LARGE_ROWS = _h3_rows(1280, 704, H3_MEASURED_FRAMES, 0)
+H3_SMALL_ROWS = h3_rows(1024, 576, H3_MEASURED_FRAMES, 0)
+H3_LARGE_ROWS = h3_rows(1280, 704, H3_MEASURED_FRAMES, 0)

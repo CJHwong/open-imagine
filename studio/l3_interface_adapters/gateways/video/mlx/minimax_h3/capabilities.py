@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, SOURCE, ReferenceKind, ReferenceStrength
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_latent_frames
 
 # A still at frame 0 is the first frame, and a still on any later frame is a keyframe there.
 # Three were measured on 2026-11-07 on an M5 Pro with 64 GiB, at 512 x 288 and 73 frames.
@@ -115,7 +116,7 @@ FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
 def video_rows(width, height, frames, stills, pictures=0):
     """The packed video rows of a clip: 17n + 5 frames make 5n + 2 latent frames of 32-pixel cells,
     each still adds one more latent frame, and each picture at most PICTURE_ROWS."""
-    return ((frames - 5) // 17 * 5 + 2 + stills) * (width // 32) * (height // 32) + pictures * PICTURE_ROWS
+    return (h3_latent_frames(frames) + stills) * (width // 32) * (height // 32) + pictures * PICTURE_ROWS
 
 
 # 1280 x 704 is the high quality class. It is LTX's own 16:9 size, 2.3 percent wide, so a clip

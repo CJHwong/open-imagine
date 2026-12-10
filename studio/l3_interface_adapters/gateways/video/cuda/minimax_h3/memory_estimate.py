@@ -17,19 +17,11 @@ from collections.abc import Mapping
 
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
-
-
-def _h3_rows(width: int, height: int, frames: int, stills: int) -> int:
-    """The packed video rows of one H3 run. 17n + 5 frames make 5n + 2 latent frames of
-    (W / 32) x (H / 32) rows each. A still adds one latent frame of conditioning rows. A
-    track fills the target audio rows, so it adds none."""
-    latent_frames = (frames - 5) // 17 * 5 + 2
-    return (latent_frames + stills) * -(-width // 32) * -(-height // 32)
-
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_rows
 
 MINIMAX_H3_CUDA_RESIDENT_GIB = 62.3
-MINIMAX_H3_CUDA_SMALL_ROWS = _h3_rows(512, 288, 124, 0)
-MINIMAX_H3_CUDA_LARGE_ROWS = _h3_rows(1280, 704, 124, 0)
+MINIMAX_H3_CUDA_SMALL_ROWS = h3_rows(512, 288, 124, 0)
+MINIMAX_H3_CUDA_LARGE_ROWS = h3_rows(1280, 704, 124, 0)
 MINIMAX_H3_CUDA_SMALL_PEAK_GIB = 71.8
 MINIMAX_H3_CUDA_LARGE_PEAK_GIB = 74.0
 MINIMAX_H3_CUDA_PICTURE_GIB = 3.5
@@ -73,7 +65,7 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     # picture. A drive track fills rows the clip has anyway, so it adds neither.
     effective = len(pictures) or (len(references) if has_audio else 0)
     stills = len(pictures) + len(references)
-    rows = _h3_rows(width, height, frames, stills)
+    rows = h3_rows(width, height, frames, stills)
     if rows <= MINIMAX_H3_CUDA_SMALL_ROWS:
         peak = MINIMAX_H3_CUDA_SMALL_PEAK_GIB
     else:
