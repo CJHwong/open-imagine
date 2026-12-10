@@ -54,13 +54,13 @@ max_in_flight_megabytes = 128
 [private]
 max_megabytes = 512
 
-# Share this studio with the phone app over a dumbpipe ticket. The listener binds
-# 127.0.0.1 and the server prints a QR code at startup. The ticket is a credential:
-# anyone who scans it reaches this studio. The identity file makes the ticket stable
-# across restarts. Keep it owner-only; the server creates it with mode 0600.
+# Share this studio with enrolled devices over an encrypted tunnel.
+# Keep the identity file owner-only. The server creates it with mode 0600.
 [connect]
-enabled = true
+enabled = false
 transport = "dumbpipe"
+# Copy each phone's device public key here before enabling the tunnel.
+allow = []
 # The port the phone must reach. Keep it equal to the studio's --port.
 studio_port = 8765
 # Blank runs the precompiled binary in studio/l4_frameworks_and_drivers/bin.

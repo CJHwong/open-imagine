@@ -42,6 +42,31 @@ class _HomePageState extends State<HomePage> {
     _load();
   }
 
+  Future<void> _showDeviceKey(FFIPipeTransport pipe) async {
+    final text = AppLocalizations.of(context);
+    String message;
+    try {
+      message = await pipe.deviceKey();
+    } catch (error) {
+      debugPrint('Could not derive the device public key: $error');
+      message = text.deviceKeyUnavailable;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.deviceKey),
+        content: SelectableText(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _load() async {
     Pairing? pairing;
     try {
@@ -179,6 +204,7 @@ class _HomePageState extends State<HomePage> {
     final pairing = _pairing;
     final theme = Theme.of(context);
     final text = AppLocalizations.of(context);
+    final pipe = _pipe;
     if (_loading) {
       return Scaffold(
         body: SafeArea(
@@ -256,6 +282,11 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ],
+              if (pipe is FFIPipeTransport)
+                TextButton(
+                  onPressed: _busy ? null : () => _showDeviceKey(pipe),
+                  child: Text(text.deviceKey),
+                ),
               if (kDebugMode) ...[
                 const SizedBox(height: 40),
                 const Divider(height: 1, color: _line),

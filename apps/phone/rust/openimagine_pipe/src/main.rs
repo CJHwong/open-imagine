@@ -8,7 +8,7 @@ mod log;
 mod protocol;
 mod relay;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use iroh::{endpoint::presets, Endpoint, SecretKey};
+use iroh::{endpoint::presets, Endpoint, PublicKey, SecretKey};
 use iroh_tickets::endpoint::EndpointTicket;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
@@ -42,7 +42,7 @@ async fn generate_ticket() -> Result<()> {
     Ok(())
 }
 
-async fn listen(port: u16, identity: Option<PathBuf>) -> Result<()> {
+async fn listen(port: u16, identity: Option<PathBuf>, allowed: HashSet<PublicKey>) -> Result<()> {
     let text = secret_text()?;
     let secret = SecretKey::from_str(&text).context("IROH_SECRET is not a 32 byte hex key")?;
     let ticket = ticket_for(&secret);
@@ -62,6 +62,7 @@ async fn listen(port: u16, identity: Option<PathBuf>) -> Result<()> {
     // One device is one row. Its browser opens several connections at once,
     // so count them and report the device active while any of them is.
     let active: Arc<Mutex<HashMap<String, usize>>> = Arc::new(Mutex::new(HashMap::new()));
+    let allowed = Arc::new(allowed);
     loop {
         let incoming = tokio::select! {
             _ = ticker.tick() => {
@@ -86,11 +87,17 @@ async fn listen(port: u16, identity: Option<PathBuf>) -> Result<()> {
             continue;
         };
         let active = Arc::clone(&active);
+        let allowed = Arc::clone(&allowed);
         tokio::spawn(async move {
             let Ok(connection) = accepting.await else {
                 return;
             };
-            let remote = connection.remote_id().to_string();
+            let peer = connection.remote_id();
+            if !allowed.contains(&peer) {
+                connection.close(1u32.into(), b"device not enrolled");
+                return;
+            }
+            let remote = peer.to_string();
             if let Ok(mut devices) = active.lock() {
                 *devices.entry(remote.clone()).or_insert(0) += 1;
             }
@@ -174,6 +181,10 @@ async fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().collect();
     match arguments.get(1).map(String::as_str) {
         Some("generate-ticket") => generate_ticket().await,
+        Some("device-allowlist-version") => {
+            println!("1");
+            Ok(())
+        }
         Some("listen") => {
             let port = arguments
                 .windows(2)
@@ -184,10 +195,18 @@ async fn main() -> Result<()> {
                 .windows(2)
                 .find(|pair| pair[0] == "--identity")
                 .map(|pair| PathBuf::from(&pair[1]));
-            listen(port, identity).await
+            let allowed = arguments
+                .windows(2)
+                .find(|pair| pair[0] == "--allow")
+                .context("listen needs --allow with at least one device public key")?[1]
+                .split(',')
+                .map(PublicKey::from_str)
+                .collect::<Result<HashSet<_>, _>>()
+                .context("invalid device public key in --allow")?;
+            listen(port, identity, allowed).await
         }
         _ => {
-            eprintln!("usage: openimagine-pipe generate-ticket | listen --port N");
+            eprintln!("usage: openimagine-pipe generate-ticket | listen --port N --allow KEYS");
             std::process::exit(2);
         }
     }

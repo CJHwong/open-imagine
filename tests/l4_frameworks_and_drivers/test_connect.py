@@ -12,11 +12,13 @@ from studio.l4_frameworks_and_drivers.connect import (
 )
 
 TICKET = "endpoint" + "a" * 60
+DEVICE_KEY = "a" * 64
 
 
-def fake_binary(tmp_path, body: str):
+def fake_binary(tmp_path, body: str, *, allowlist_support=True):
     path = tmp_path / "dumbpipe"
-    path.write_text("#!/bin/sh\n" + body)
+    capability = 'if [ "$1" = device-allowlist-version ]; then printf "1\\n"; exit; fi\n'
+    path.write_text("#!/bin/sh\n" + (capability if allowlist_support else "") + body)
     path.chmod(0o755)
     return path
 
@@ -56,6 +58,7 @@ def scripted(tmp_path, listener_exit: int = 0) -> DumbpipeTransport:
         str(binary),
         tmp_path / "identity",
         8765,
+        allow=(DEVICE_KEY,),
         settle=0.05,
         wait=1.0,
     )
@@ -94,7 +97,7 @@ def test_the_listener_watches_the_identity_file_it_was_given(tmp_path):
         f'  listen) printf "%s\\n" "$@" > "{recorded}"; exec sleep 30;;\n'
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
 
     transport.start()
 
@@ -104,6 +107,8 @@ def test_the_listener_watches_the_identity_file_it_was_given(tmp_path):
         "8765",
         "--identity",
         str(tmp_path / "identity"),
+        "--allow",
+        DEVICE_KEY,
     ]
     transport.stop()
 
@@ -119,7 +124,9 @@ def test_preflight_accepts_a_working_transport(tmp_path):
 def test_preflight_refuses_a_missing_binary(tmp_path):
     from studio.l1_entities.errors import StudioError
 
-    transport = DumbpipeTransport(str(tmp_path / "missing"), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(
+        str(tmp_path / "missing"), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01
+    )
 
     with pytest.raises(StudioError, match="missing"):
         transport.preflight()
@@ -148,7 +155,9 @@ def test_refresh_rotates_the_identity_and_the_ticket(tmp_path):
 
 
 def test_a_missing_binary_is_reported_without_stopping_the_studio(tmp_path):
-    transport = DumbpipeTransport(str(tmp_path / "missing"), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(
+        str(tmp_path / "missing"), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01
+    )
 
     status = transport.start()
 
@@ -157,7 +166,7 @@ def test_a_missing_binary_is_reported_without_stopping_the_studio(tmp_path):
 
 def test_a_failed_ticket_is_reported(tmp_path):
     binary = fake_binary(tmp_path, 'case "$1" in generate-ticket) echo "no ticket" >&2; exit 4;; esac\n')
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01)
 
     status = transport.start()
 
@@ -207,7 +216,8 @@ def test_an_existing_identity_is_reused_across_restarts(tmp_path):
 def test_an_identity_that_cannot_be_created_is_reported(tmp_path):
     blocker = tmp_path / "blocker"
     blocker.write_text("a file, not a folder")
-    transport = DumbpipeTransport(str(tmp_path / "dumbpipe"), blocker / "identity", 8765, settle=0.01)
+    binary = fake_binary(tmp_path, "")
+    transport = DumbpipeTransport(str(binary), blocker / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01)
 
     status = transport.start()
 
@@ -216,7 +226,7 @@ def test_an_identity_that_cannot_be_created_is_reported(tmp_path):
 
 def test_dumbpipe_that_prints_no_ticket_is_reported(tmp_path):
     binary = fake_binary(tmp_path, 'case "$1" in generate-ticket) echo "nothing useful";; esac\n')
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01)
 
     status = transport.start()
 
@@ -228,7 +238,7 @@ def test_stop_kills_a_listener_that_ignores_termination(tmp_path):
         tmp_path,
         f'case "$1" in\n  generate-ticket) echo "{TICKET}";;\n  listen) trap \'\' TERM; exec sleep 30;;\nesac\n',
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     assert transport.start().running
 
     transport.stop()
@@ -248,7 +258,7 @@ def test_devices_report_a_connection_from_the_listener(tmp_path):
         f" sleep 30;;\n"
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     transport.start()
     try:
         found = []
@@ -274,7 +284,7 @@ def test_a_device_seen_long_ago_is_not_active(tmp_path):
         f" sleep 30;;\n"
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     transport.start()
     try:
         found = []
@@ -302,7 +312,7 @@ def test_device_status_ignores_lines_it_cannot_read(tmp_path):
         " sleep 30;;\n"
         "esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     transport.start()
     try:
         found = []
@@ -351,7 +361,9 @@ def logging_listener(tmp_path) -> DumbpipeTransport:
     # The log moves aside only once a ticket exists, so a one second ticket deadline made these
     # checks fail whenever a loaded runner was slow to run a freshly written script. The deadline
     # only bounds a hang; a passing run never waits on it.
-    return DumbpipeTransport(str(binary), tmp_path / "state" / "identity", 8765, settle=0.05, wait=30.0)
+    return DumbpipeTransport(
+        str(binary), tmp_path / "state" / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=30.0
+    )
 
 
 def test_the_listener_logs_its_connections_next_to_its_identity(tmp_path):
@@ -390,3 +402,40 @@ def test_a_log_under_the_limit_keeps_growing_in_place(tmp_path):
 
     assert log.read_text() == "one line\n"
     assert not (tmp_path / "state" / "pipe.log.1").exists()
+
+
+def test_the_transport_checks_for_enrollment_before_creating_an_identity(tmp_path):
+    binary = fake_binary(tmp_path, "")
+    identity = tmp_path / "identity"
+    transport = DumbpipeTransport(str(binary), identity, 8765)
+
+    status = transport.start()
+
+    assert not status.running
+    assert "connect.allow" in status.error
+    assert not identity.exists()
+
+
+def test_the_transport_checks_binary_authorization_support(tmp_path):
+    binary = fake_binary(tmp_path, "exit 2\n", allowlist_support=False)
+    identity = tmp_path / "identity"
+    transport = DumbpipeTransport(str(binary), identity, 8765, allow=(DEVICE_KEY,))
+
+    status = transport.start()
+
+    assert not status.running
+    assert "device authorization" in status.error
+    assert not identity.exists()
+
+
+def test_the_transport_reports_that_the_authorization_check_cannot_run(tmp_path):
+    binary = fake_binary(tmp_path, "")
+    binary.chmod(0o600)
+    identity = tmp_path / "identity"
+    transport = DumbpipeTransport(str(binary), identity, 8765, allow=(DEVICE_KEY,))
+
+    status = transport.start()
+
+    assert not status.running
+    assert "could not check phone transport device authorization" in status.error
+    assert not identity.exists()

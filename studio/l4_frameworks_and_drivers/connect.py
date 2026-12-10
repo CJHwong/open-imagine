@@ -1,8 +1,7 @@
 """Share the studio with a phone over a dumbpipe ticket.
 
-A transport starts a listener on 127.0.0.1 and publishes a ticket. The ticket is a
-secret: anyone who holds it reaches this studio. The identity file holds the key that
-makes the ticket stable, so it is created with owner-only access and never logged.
+A transport publishes a ticket that locates the studio. The listener accepts only
+enrolled device keys. The host identity file is owner-only and its key is never logged.
 """
 
 import contextlib
@@ -80,12 +79,14 @@ class DumbpipeTransport:
         identity_path: Path,
         studio_port: int,
         *,
+        allow: tuple[str, ...] = (),
         settle: float = 0.3,
         wait: float = 5.0,
     ):
         self._binary = str(binary or bundled_binary())
         self._identity_path = identity_path
         self._studio_port = studio_port
+        self._allow = allow
         self._settle = settle
         self._wait = wait
         self._lock = threading.RLock()
@@ -103,6 +104,7 @@ class DumbpipeTransport:
             self._ticket = ""
             self._devices = {}
             try:
+                self._require_device_allowlist()
                 secret = self._identity()
                 self._ticket = self._stable_ticket(secret)
                 self._listener = subprocess.Popen(
@@ -113,6 +115,8 @@ class DumbpipeTransport:
                         str(self._studio_port),
                         "--identity",
                         str(self._identity_path),
+                        "--allow",
+                        ",".join(self._allow),
                     ],
                     env={
                         **os.environ,
@@ -182,10 +186,23 @@ class DumbpipeTransport:
 
     def preflight(self) -> None:
         """Refuse to turn the feature on when this machine cannot run the pipe."""
+        self._require_device_allowlist()
+        self._stable_ticket(self._identity())
+
+    def _require_device_allowlist(self) -> None:
         binary = Path(self._binary)
         if not binary.is_file():
             raise StudioError(f"The phone transport is missing at {binary}.")
-        self._stable_ticket(self._identity())
+        if not self._allow:
+            raise StudioError("Set connect.allow to at least one phone device public key.")
+        try:
+            result = subprocess.run(
+                [self._binary, "device-allowlist-version"], capture_output=True, text=True, timeout=self._wait
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise StudioError("Studio could not check phone transport device authorization.") from error
+        if result.returncode != 0 or result.stdout.strip() != "1":
+            raise StudioError("Build an updated openimagine-pipe that supports device authorization.")
 
     def refresh(self) -> ConnectStatus:
         """Rotate the identity, restart the listener and invalidate every old phone."""

@@ -660,7 +660,7 @@ def test_the_connect_flag_starts_the_phone_listener_without_editing_the_file(tmp
 def test_the_connect_flag_keeps_the_default_and_accepts_on_or_off(tmp_path, monkeypatch):
     argv(monkeypatch)
     assert entry.parse_args().connect is None
-    assert load_config(settings_file(tmp_path), connect_enabled=entry.parse_args().connect).connect_enabled is True
+    assert load_config(settings_file(tmp_path), connect_enabled=entry.parse_args().connect).connect_enabled is False
     argv(monkeypatch, "--connect")
     assert entry.parse_args().connect is True
     argv(monkeypatch, "--connect=on")

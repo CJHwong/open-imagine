@@ -156,7 +156,7 @@ def parse_args():
         default=None,
         type=connection_switch,
         metavar="on|off",
-        help="phone connection (on by default); --connect=off disables it for this start",
+        help="phone connection (off by default); --connect enables it for enrolled devices",
     )
     parser.add_argument(
         "--prepare",

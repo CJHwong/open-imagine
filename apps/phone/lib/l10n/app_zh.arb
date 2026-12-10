@@ -1,5 +1,7 @@
 {
   "@@locale": "zh",
+  "deviceKey": "裝置公開金鑰",
+  "deviceKeyUnavailable": "無法取得裝置公開金鑰。",
   "appTitle": "Open Imagine",
   "connectAStudio": "連接工作室",
   "yourStudio": "你的工作室",

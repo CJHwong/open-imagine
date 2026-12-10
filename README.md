@@ -39,7 +39,7 @@ The API also offers Extend and Video to audio. Generate takes [LoRAs](studio/l3_
 
 The [phone app](apps/phone/README.md) opens the same studio page through an encrypted connection.
 It adds Android microphone access, file selection, clipboard import, and downloads.
-Phone connections start by default. Use `--connect=off` to disable them.
+Phone connections are off by default. Enroll a device before you enable the tunnel.
 
 The app source lives in `apps/phone`. Its Flutter and Rust builds run separately from the Python studio.
 

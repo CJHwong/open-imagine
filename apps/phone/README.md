@@ -1,6 +1,6 @@
 # Open Imagine Phone
 
-An Android app for the Open Imagine studio on a Mac. It scans the pairing code that
+An Android app for the Open Imagine studio. It scans the pairing code that
 the studio prints, opens a dumbpipe connection, and shows the full studio page in an
 embedded browser. It uses the studio's web icon as its launcher icon.
 
@@ -9,8 +9,7 @@ embedded browser. It uses the studio's web icon as its launcher icon.
 - The source lives in `apps/phone` in the Open Imagine repository. Run app commands from that directory.
 - Flutter 3.44.8, Java 17, Rust 1.93.0, cargo-ndk 4.1.2, and Android NDK 28.2.13676358 build the app.
 - `rust-toolchain.toml` installs the pinned Rust tools and Android target through rustup.
-- The studio on the Mac. Phone connections start by default; `--connect=off` disables them.
-- The Mac runs `dumbpipe` (`brew install dumbpipe`) and prints a QR code at startup.
+- The studio runs an Open Imagine pipe that supports device authorization. The studio leaves phone connections off by default.
 - The phone runs this app. It builds its own iroh pipe into the APK.
 
 ## Build the pipe library
@@ -36,18 +35,16 @@ The library is not committed. A fresh clone needs the script before `flutter run
 flutter run
 ```
 
-On the Mac:
-
-```sh
-uv run studio --port 8765
-```
+1. Open **Device public key** in the app.
+2. Add the key to the `[connect].allow` list in `studio.toml`.
+3. Start the studio with `uv run studio --connect --port 8765`.
 
 The terminal prints a QR code once the dumbpipe listener is up. Scan it in the app.
 The app stores the ticket and starts the pipe at every launch. Press **Open studio**.
 
-The QR carries `openimagine://pair?v=1&ticket=...&port=8765`. The ticket is a
-credential that reaches the whole studio, including model settings and public
-operations. Rotate the identity file on the Mac and restart to revoke it.
+The QR carries `openimagine://pair?v=1&ticket=...&port=8765`. The ticket locates
+the studio. The listener checks the device key before it forwards traffic.
+To remove a device, remove its key from the list and restart Studio.
 
 ## How it works
 

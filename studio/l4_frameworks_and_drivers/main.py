@@ -410,6 +410,7 @@ def create_studio(
             config.connect_dumbpipe_path or None,
             config.connect_identity_path,
             port or config.connect_studio_port,
+            allow=config.connect_allow,
         )
     return assemble_studio(
         backends,

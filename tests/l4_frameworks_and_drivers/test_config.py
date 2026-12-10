@@ -260,10 +260,10 @@ def test_a_startup_flag_wins_over_the_memory_and_queue_values(tmp_path):
     assert config.queue_max_size == 9
 
 
-def test_the_phone_connection_is_on_by_default(tmp_path):
+def test_the_phone_connection_is_off_by_default(tmp_path):
     config = load_config(write(tmp_path, SETTINGS))
 
-    assert config.connect_enabled is True
+    assert config.connect_enabled is False
     assert config.connect_transport == "dumbpipe"
     assert config.connect_studio_port == 8765
     assert config.connect_identity_path == (Path.home() / ".config/open-imagine/dumbpipe-identity").expanduser()
@@ -288,6 +288,7 @@ def test_a_phone_connection_loads_its_fields_and_resolves_its_identity(tmp_path)
     text = SETTINGS + (
         '\n[connect]\nenabled = true\ntransport = "dumbpipe"\nstudio_port = 9000\n'
         'dumbpipe_path = "/opt/homebrew/bin/dumbpipe"\nidentity_path = "keys/phone"\n'
+        'allow = ["' + "a" * 64 + '"]\n'
     )
 
     config = load_config(write(tmp_path, text))
@@ -295,6 +296,13 @@ def test_a_phone_connection_loads_its_fields_and_resolves_its_identity(tmp_path)
     assert config.connect_enabled is True
     assert config.connect_studio_port == 9000
     assert config.connect_identity_path == tmp_path / "keys/phone"
+    assert config.connect_allow == ("a" * 64,)
+
+
+@pytest.mark.parametrize("value", ['"key"', "[1]", '["short"]'])
+def test_the_phone_allowlist_requires_hexadecimal_keys(tmp_path, value):
+    with pytest.raises(ConfigError, match=r"connect\.allow"):
+        load_config(write(tmp_path, SETTINGS + f"\n[connect]\nallow = {value}\n"))
 
 
 def test_the_tailcat_transport_is_not_built_yet(tmp_path):

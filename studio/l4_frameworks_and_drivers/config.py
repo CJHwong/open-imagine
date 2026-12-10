@@ -1,6 +1,7 @@
 """studio.toml, read once at start, with the command-line flags on top."""
 
 import os
+import re
 import tomllib
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ HOST_TABLES = {
     "memory": frozenset({"policy", "boundary_percent"}),
     "queue": frozenset({"max_size", "max_megabytes", "max_in_flight_megabytes"}),
     "private": frozenset({"max_megabytes"}),
-    "connect": frozenset({"enabled", "transport", "studio_port", "dumbpipe_path", "identity_path"}),
+    "connect": frozenset({"enabled", "transport", "studio_port", "dumbpipe_path", "identity_path", "allow"}),
 }
 """The tables this module owns, and the keys it reads from each."""
 
@@ -69,6 +70,7 @@ class Config:
     connect_studio_port: int = 8765
     connect_dumbpipe_path: str = ""
     connect_identity_path: Path | None = None
+    connect_allow: tuple[str, ...] = ()
     settings_path: Path | None = None
 
     def backend(self, backend_id: str) -> dict:
@@ -165,7 +167,7 @@ def load_config(
     connect = raw.get("connect", {})
     if not isinstance(connect, dict):
         raise ConfigError("[connect] in studio.toml must be a table")
-    enabled_in_file = connect.get("enabled", True)
+    enabled_in_file = connect.get("enabled", False)
     if not isinstance(enabled_in_file, bool):
         raise ConfigError("connect.enabled in studio.toml must be true or false")
     if connect_enabled is not None:
@@ -179,6 +181,11 @@ def load_config(
     dumbpipe_path = connect.get("dumbpipe_path", "")
     if not isinstance(dumbpipe_path, str):
         raise ConfigError("connect.dumbpipe_path in studio.toml must be a path or blank")
+    allow = connect.get("allow", [])
+    if not isinstance(allow, list) or any(
+        not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{64}", key) is None for key in allow
+    ):
+        raise ConfigError("connect.allow in studio.toml must list hexadecimal device public keys")
     identity_path = Path(connect.get("identity_path", "~/.config/open-imagine/dumbpipe-identity")).expanduser()
     if not identity_path.is_absolute():
         identity_path = (path.parent / identity_path).resolve()
@@ -205,6 +212,7 @@ def load_config(
         connect_studio_port=connect_port,
         connect_dumbpipe_path=dumbpipe_path,
         connect_identity_path=identity_path,
+        connect_allow=tuple(allow),
         settings_path=settings_path,
         default_voice_backend=default_voice,
         visible_voice_backends=visible_voice,
