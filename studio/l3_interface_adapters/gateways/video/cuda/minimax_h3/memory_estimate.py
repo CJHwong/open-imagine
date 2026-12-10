@@ -14,7 +14,8 @@ above a text run of its size, and a track adds 1.0.
 
 The Generate figure counts a picture as a still on the target's canvas, as the runs above were
 fitted. The other modes and a Generate with a clip or a sound read their own lines over every row
-of the run (`h3_layout.H3Cost`); until a run sets one, the line is None and the run is unmeasured.
+of the run (`h3_layout.H3Cost`): measured at a measured run's rows, Bounded between and under
+them, None past them. Until a run sets a line, it is None and the run is unmeasured.
 """
 
 from collections.abc import Mapping
@@ -76,11 +77,32 @@ MINIMAX_H3_CUDA_MAX_PICTURES = 9
 MINIMAX_H3_CUDA_MEASURED_PICTURES = 2
 MINIMAX_H3_CUDA_MAX_STILLS = 2
 MINIMAX_H3_CUDA_MAX_DIMENSION = MAX_DIMENSION
-# Edit, extend and video to audio on base H3: the Spark calibration of 2026-12-10
-# (ledger-spark-ops.md) sets these. Until then each mode is unmeasured.
+# Extend and video to audio on base H3: the Spark calibration through the studio API on
+# 2026-12-10, DGX Spark GB10, 121.7 GiB unified, NVFP4, seed 42, one job at a time. The reading is
+# how far MemAvailable fell below the baseline the studio started from, so it holds the resident
+# weights. Only the first run was cold; its 70.73 holds the load, which the warm transients never
+# overlap, so each point takes the larger of 70.73 and its own reading, keeps 1.5 GiB above it as
+# the Generate figures do, and rounds up to the next 0.1 GiB. Rows are `H3Cost.rows`: an extend
+# runs a window of its new frames plus one, with its history; video to audio runs the source.
+#
+#   mode     canvas       source  new   rows    reading   point
+#   extend   512 x 288       49   124    7442    70.73 *   72.3
+#   extend   512 x 288      145   124    7442    65.88     72.3
+#   extend   1280 x 704      49   124   42770    75.93     78.3
+#   extend   1280 x 704     145   124   42770    76.74     78.3
+#   extend   1280 x 704     145   328   96250   100.71    102.3
+#   V2A      512 x 288      124     -    5886    68.20     72.3
+#   V2A      512 x 288      345     -   15982    69.61     72.3
+#   V2A      1280 x 704     124     -   33854    73.31 **  74.9
+#
+# * cold, the load inside the run. ** its last minute ran beside a disk walk on the same machine,
+# which can only lower MemAvailable, so the reading may sit high: kept, as the safe side.
+# An extend's source length adds no rows, and the two lengths read within 0.9 GiB of each other.
+# No edit ran yet, and no video to audio of 1280 x 704 past 124 frames, so past 33854 rows a
+# video to audio names no figure.
 BASE_EDIT_LINE: PeakLine | None = None
-BASE_EXTEND_LINE: PeakLine | None = None
-BASE_SCORE_LINE: PeakLine | None = None
+BASE_EXTEND_LINE = PeakLine(((7442, 72.3), (42770, 78.3), (96250, 102.3)))
+BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
 # A Generate with a reference clip or a sound: no run yet; gpu-requests-est.md names the rows.
 BASE_MEDIA_LINE: PeakLine | None = None
 

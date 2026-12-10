@@ -2,6 +2,8 @@
 same child and the same form, with its own transformers and schedule."""
 
 import base64
+import binascii
+import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -313,6 +315,10 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         self._reference_edge = reference_edge
         self._loras = loras or LoraFiles()
         self._transformers = transformers or {}
+        # What a memory check read of each clip, by the digest of its bytes, so the length check of
+        # the run that follows asks the child nothing again. Facts only, never the bytes; the run
+        # takes its entries out, and the oldest go once PROBED_KEPT clips wait.
+        self._probed: dict[str, dict] = {}
 
     def capabilities(self) -> VideoCapabilities:
         return self._capabilities
@@ -376,7 +382,8 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         self._child.stop()
 
     def media_facts(self, payload):
-        """The payload's media as the child decodes them in memory: no clip goes to disk."""
+        """The payload's media as the child decodes them in memory: no clip goes to disk. The run
+        that follows reuses what this read, so a clip starts no second probe."""
         return with_decoded_facts(payload, self._clip_facts)
 
     def _clip_facts(self, encoded: list[str]) -> list[ClipFacts | None]:
@@ -393,9 +400,21 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         ]
 
     def _probe_clips(self, clips: list[dict]) -> dict:
-        """The child's reading of `clips`. A loaded child answers between runs; otherwise a child
-        that loads no weights answers, so a probe never costs a model load."""
-        request = {"type": "probe", "clips": clips, "rate": self._capabilities.frame_rate}
+        """The child's reading of `clips`, asking only for those a memory check has not read. A
+        loaded child answers between runs; otherwise a child that loads no weights answers, so a
+        probe never costs a model load."""
+        keys = [_digest(clip["data"]) for clip in clips]
+        wanted = {key: clip for clip, key in zip(clips, keys, strict=True) if key not in self._probed}
+        if wanted:
+            request = {"type": "probe", "clips": list(wanted.values()), "rate": self._capabilities.frame_rate}
+            for key, reading in zip(wanted, self._ask(request)["clips"], strict=True):
+                self._probed[key] = {name: value for name, value in reading.items() if name != "index"}
+        readings = [self._probed[key] for key in keys]
+        for stale in list(self._probed)[:-PROBED_KEPT]:
+            self._probed.pop(stale, None)
+        return {"clips": [{"index": clip["index"], **facts} for clip, facts in zip(clips, readings, strict=True)]}
+
+    def _ask(self, request: dict) -> dict:
         if self._child.running() or self._probe is None:
             return self._child.request(request, lambda step, total: None, lambda: False)
         try:
@@ -415,7 +434,11 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         ]
         if not clips:
             return
-        reply = self._probe_clips(clips)
+        try:
+            reply = self._probe_clips(clips)
+        finally:
+            for clip in clips:
+                self._probed.pop(_digest(str(clip["data"])), None)
         # An edit's one clip is its source, held to the source's own rule.
         record = self._capabilities.mode(mode)
         kind = record.kind(SOURCE) or record.kind(VIDEO)
@@ -425,6 +448,19 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))
+
+
+# The clips a memory check read and no run has taken yet: a queue of a few jobs, not a store.
+PROBED_KEPT = 16
+
+
+def _digest(encoded: str) -> str:
+    """The digest of a clip's bytes, so two spellings of one clip's base64 find one reading."""
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        data = encoded.encode()
+    return hashlib.sha256(data).hexdigest()
 
 
 def unfit_refusal(refused: RejectedInput) -> RejectedInput:

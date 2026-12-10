@@ -44,40 +44,61 @@ H3_MEASURED_FRAMES = 175
 H3_LORA_GIB = 2.5
 H3_MEASURED_SIDE = 1280
 
-# Extend and video to audio on Base, through the Studio API on 2026-12-08: M5 Pro 64 GiB, Q8, seed
-# 42, 73-frame sources, one run at a time. The peak is the phys_footprint of the studio's process
-# tree, sampled once a second, and each point keeps 1 GiB above it, as the figures above keep,
-# rounded up to the next 0.1 GiB.
-# An extend by 73 runs a 90-frame window with the source's last frame as its first and the
-# source's tail carried before it; video to audio runs a 73-frame window with its first frame.
+# Extend, video to audio and edit on Base: M5 Pro 64 GiB, Q8, seed 42, one run at a time, through
+# the Studio API. The reading is the peak phys_footprint of the studio's process tree, sampled once
+# a second. Each point keeps 1 GiB above its reading, as the figures above keep, rounded up to the
+# next 0.1 GiB; where two runs share a point's rows, the higher reading sets it. An extend by 73
+# runs a 90-frame window with the source's last frame as its first and the source's tail carried
+# before it; video to audio runs a window of the source's own length; an edit carries its source
+# with its sound on the target's short edge, and its pictures at 1024 x 576. Rows are
+# `H3Cost.rows`. The runs of 2026-12-08 are marked a; the office calibration of 2026-12-10
+# (mac-ref, group 1, tree 269f72e1) is marked c.
 #
-#   mode             512 x 288   768 x 448   1280 x 704
-#   extend by 73      38.48       39.82       40.44
-#   video to audio    40.12       41.48 *     43.52
+#   mode             canvas        source  pictures   rows   reading      point
+#   extend by 73     512 x 288        73       -       5112  38.48 a       40.7
+#   extend by 73     512 x 288        73       -       5112  39.61 c
+#   extend by 73     512 x 288       145       -       5112  39.65 c
+#   extend by 73     768 x 448        73       -      11448  39.82 a       40.9
+#   extend by 73     1280 x 704       73       -      29400  40.44 a       41.6
+#   extend by 73     1280 x 704       73       -      29400  40.40 c
+#   extend by 73     1280 x 704      145       -      29400  40.59 c
+#   extend by 73     704 x 1280       73       -      29400  40.40 c
+#   video to audio   512 x 288        73       -       3556  40.12 a, c    41.2
+#   video to audio   512 x 288       124       -       5886  40.57 c       41.6
+#   video to audio   768 x 448        73       -       7972  41.48 a *     42.5
+#   video to audio   1280 x 704       73       -      20484  43.52 a, 43.53 c   44.6
+#   video to audio   1280 x 704      124       -      33854  46.20 c       47.2
+#   edit, 73         512 x 288        73       0       7400  40.15 c       41.2
+#   edit, 73         512 x 288        73       1       8296  45.34 c       46.4
+#   edit, 73         512 x 288        73       9      15464  45.85 c       46.9
 #
 # * through the worker's own protocol, with two windows of 73 frames, not the studio's path. It
 # stays a point: a line from 512 x 288 to 1280 x 704 alone reads 42.1 there, under it, because the
 # peak grows slower than the rows.
+# The first picture costs 5.2 GiB and the next eight 0.5 GiB together, far more than its rows, so
+# an edit with pictures reads its own line: a line from the bare edit would price a small edit with
+# one picture under that step. A bare edit has one point, so only edits at or under its rows have
+# a figure, a bound under it.
 #
-# The 1280 x 704 runs took 1,272.7 s for the extend and 894.2 s for video to audio.
+# The 1280 x 704 runs of 2026-12-08 took 1,272.7 s for the extend and 894.2 s for video to audio.
 EXTEND_LINE = PeakLine(
     (
-        (target_cost(512, 288, 90, keyframes=1, history=True).rows, 39.5),
+        (target_cost(512, 288, 90, keyframes=1, history=True).rows, 40.7),
         (target_cost(768, 448, 90, keyframes=1, history=True).rows, 40.9),
-        (target_cost(1280, 704, 90, keyframes=1, history=True).rows, 41.5),
+        (target_cost(1280, 704, 90, keyframes=1, history=True).rows, 41.6),
     )
 )
 SCORE_LINE = PeakLine(
     (
         (target_cost(512, 288, 73, keyframes=1).rows, 41.2),
+        (target_cost(512, 288, 124, keyframes=1).rows, 41.6),
         (target_cost(768, 448, 73, keyframes=1).rows, 42.5),
         (target_cost(1280, 704, 73, keyframes=1).rows, 44.6),
+        (target_cost(1280, 704, 124, keyframes=1).rows, 47.2),
     )
 )
-# An edit on Base: the source as <Video 1> on the target's canvas, with its sound, and up to nine
-# pictures. Unmeasured until the office calibration of 2026-12-10 (ledger-mac-ref.md) lands: the
-# line stays None, and an edit runs unchecked.
-EDIT_LINE: PeakLine | None = None
+EDIT_LINE: PeakLine | None = PeakLine(((7400, 41.2),))
+EDIT_PICTURES_LINE: PeakLine | None = PeakLine(((8296, 46.4), (15464, 46.9)))
 # A Generate with a reference clip or a sound. The gateway refuses both until the MLX lane lands
 # them, so no run exists; gpu-requests-est.md names the rows that would set this line.
 MEDIA_LINE: PeakLine | None = None
@@ -163,13 +184,14 @@ def _edit_peak(payload: Mapping[str, object], media: RequestMedia, loras: int) -
     width = _positive_integer(payload.get("width"))
     height = _positive_integer(payload.get("height"))
     frames = _positive_integer(payload.get("num_frames"))
-    if EDIT_LINE is None or loras or width is None or height is None or frames is None:
+    line = EDIT_PICTURES_LINE if media.pictures else EDIT_LINE
+    if line is None or loras or width is None or height is None or frames is None:
         return None
     source = _source_facts(payload)
     cost = generate_cost(width, height, frames, media) + reference_cost(
         source, frames, min(width, height), PICTURE_SIZE
     )
-    return _on_line(EDIT_LINE, cost)
+    return _on_line(line, cost)
 
 
 def _source_facts(payload: Mapping[str, object]) -> ReferenceFacts:

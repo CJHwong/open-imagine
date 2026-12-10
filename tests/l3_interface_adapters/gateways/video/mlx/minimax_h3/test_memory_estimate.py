@@ -158,49 +158,86 @@ def test_h3_charges_an_extend_of_unknown_size_its_largest_measured_reading_as_a_
     # The request names no size: the studio reads it from the source clip.
     peak = h3(mode="extend", num_frames=73, source={"name": "clip.mp4", "data": "AAAA"})
 
-    assert isinstance(peak, Bounded) and peak == 41.5
+    assert isinstance(peak, Bounded) and peak == 41.6
 
 
 @pytest.mark.parametrize(
-    ("mode", "size", "figure"),
+    ("mode", "size", "frames", "figure"),
     (
-        ("extend", (512, 288), 39.5),
-        ("extend", (768, 448), 40.9),
-        ("extend", (1280, 704), 41.5),
-        ("video_to_audio", (512, 288), 41.2),
-        ("video_to_audio", (768, 448), 42.5),
-        ("video_to_audio", (1280, 704), 44.6),
+        ("extend", (512, 288), 73, 40.7),
+        ("extend", (512, 288), 145, 40.7),
+        ("extend", (768, 448), 73, 40.9),
+        ("extend", (1280, 704), 73, 41.6),
+        ("extend", (704, 1280), 73, 41.6),
+        ("video_to_audio", (512, 288), 73, 41.2),
+        ("video_to_audio", (512, 288), 124, 41.6),
+        ("video_to_audio", (768, 448), 73, 42.5),
+        ("video_to_audio", (1280, 704), 73, 44.6),
+        ("video_to_audio", (1280, 704), 124, 47.2),
     ),
 )
-def test_h3_reads_a_source_run_of_known_size_off_its_measured_rows(mode, size, figure):
+def test_h3_reads_a_source_run_of_known_size_off_its_measured_rows(mode, size, frames, figure):
     width, height = size
-    sized = {"source_width": width, "source_height": height, "source_frames": 73}
+    sized = {"source_width": width, "source_height": height, "source_frames": frames}
     peak = h3(mode=mode, num_frames=73 if mode == "extend" else None, **sized)
 
-    assert not isinstance(peak, Bounded) and peak == pytest.approx(figure)
+    assert type(peak) is float and peak == pytest.approx(figure)
 
 
-def test_h3_reads_a_source_size_between_runs_off_the_line():
-    # 1024 x 576 sits between the 768 x 448 and 1280 x 704 runs.
-    peak = h3(mode="extend", num_frames=73, source_width=1024, source_height=576)
+def test_h3_reads_a_source_size_between_or_under_runs_as_a_bound():
+    # 1024 x 576 sits between the 768 x 448 and 1280 x 704 runs; 256 x 256 under the smallest.
+    between = h3(mode="extend", num_frames=73, source_width=1024, source_height=576)
+    under = h3(mode="video_to_audio", source_width=256, source_height=256, source_frames=73)
 
-    assert 40.9 < peak < 41.5
+    assert isinstance(between, Bounded) and 40.9 < between < 41.6
+    assert isinstance(under, Bounded) and under == 41.2
 
 
 @pytest.mark.parametrize(
     "request_",
     (
-        {"mode": "video_to_audio"},
-        {"mode": "video_to_audio", "source_frames": 124, "source_width": 1280, "source_height": 704},
+        {"mode": "video_to_audio", "source_frames": 145, "source_width": 1280, "source_height": 704},
         {"mode": "extend", "num_frames": 124},
         {"mode": "extend"},
     ),
-    ids=("score-unknown-length", "score-124", "extend-124", "extend-no-length"),
+    ids=("score-145", "extend-124", "extend-no-length"),
 )
 def test_h3_names_no_figure_for_a_source_run_past_its_measured_rows(request_):
-    # A video to audio of unknown length takes the longest source the mode accepts, 124 frames,
-    # and every run measured a 73-frame source: at 1280 x 704 that passes the largest run's rows.
+    # Every extend added 73 frames, and no video to audio ran a source past 124 frames.
     assert h3(**request_) is None
+
+
+def test_h3_charges_a_video_to_audio_of_unknown_length_the_longest_run_as_a_bound():
+    # An unknown source takes the largest canvas and the longest source the mode accepts.
+    peak = h3(mode="video_to_audio")
+
+    assert isinstance(peak, Bounded) and peak == 47.2
+
+
+EDIT = {"mode": "edit", "width": 512, "height": 288, "num_frames": 73, "source": {"data": "AAAA"}}
+EDIT_SOURCE = {"source_width": 512, "source_height": 288, "source_frames": 73}
+PICTURE = {"kind": "picture", "data": "p", "width": 1024, "height": 576}
+
+
+@pytest.mark.parametrize(("pictures", "figure"), ((0, 41.2), (1, 46.4), (9, 46.9)))
+def test_h3_reads_each_calibration_edit_off_its_own_point(pictures, figure):
+    peak = h3(**EDIT, **EDIT_SOURCE, references=[PICTURE] * pictures)
+
+    assert type(peak) is float and peak == figure
+
+
+def test_h3_an_edit_with_a_picture_never_reads_under_the_first_pictures_step():
+    # A smaller edit with one picture has fewer rows than the bare 512 x 288 edit's point plus one
+    # picture; a line from the bare edit would price it near 41 GiB, under the 46.4 one picture took.
+    small = {**EDIT, "width": 448, "height": 256}
+    peak = h3(**small, source_width=448, source_height=256, source_frames=73, references=[PICTURE])
+
+    assert isinstance(peak, Bounded) and peak == 46.4
+
+
+def test_h3_an_edit_past_its_runs_names_no_figure():
+    assert h3(**{**EDIT, "width": 1280, "height": 704}, source_width=1280, source_height=704) is None
+    assert h3(**EDIT, **EDIT_SOURCE, references=[PICTURE] * 10) is None
 
 
 @pytest.mark.parametrize(
@@ -221,8 +258,17 @@ def test_h3_never_charges_a_clip_or_a_sound_the_text_figure(media):
     assert h3(**request, **media) is None
 
 
+class EveryRowMeasured(PeakLine):
+    """A line that reads every row it covers as measured, so a test sees only the estimator's
+    own bound: the one an unknown size or length adds."""
+
+    def at(self, rows):
+        figure = super().at(rows)
+        return None if figure is None else float(figure)
+
+
 def test_h3_reads_a_clip_on_its_own_line_once_one_is_measured(monkeypatch):
-    line = PeakLine(((1, 40.0), (100_000, 50.0)))
+    line = EveryRowMeasured(((1, 40.0), (100_000, 50.0)))
     monkeypatch.setattr(memory_estimate, "MEDIA_LINE", line)
     request = {"width": 512, "height": 288, "num_frames": 73}
     sized = {"kind": "video", "data": "c", "width": 512, "height": 288, "seconds": 2.0, "with_sound": True}
@@ -238,11 +284,11 @@ def test_h3_reads_a_clip_on_its_own_line_once_one_is_measured(monkeypatch):
     assert h3(**request, references=[sized], loras=[{"id": "lora"}]) is None
 
 
-def test_h3_edit_is_unmeasured_until_its_line_is_set(monkeypatch):
+def test_h3_edit_of_an_unknown_source_is_a_bound_on_its_line(monkeypatch):
     request = {"mode": "edit", "width": 512, "height": 288, "num_frames": 73, "source": {"data": "AAAA"}}
     assert h3(**request) is None
 
-    monkeypatch.setattr(memory_estimate, "EDIT_LINE", PeakLine(((1, 40.0), (100_000, 50.0))))
+    monkeypatch.setattr(memory_estimate, "EDIT_LINE", EveryRowMeasured(((1, 40.0), (100_000, 50.0))))
     unknown = h3(**request)
     known = h3(**request, source_width=512, source_height=288, source_frames=73, source_has_audio=False)
     with_sound = h3(**request, source_width=512, source_height=288, source_frames=73)

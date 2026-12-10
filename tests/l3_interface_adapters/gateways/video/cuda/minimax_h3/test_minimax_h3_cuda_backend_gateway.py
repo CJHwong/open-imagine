@@ -25,6 +25,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     REFERENCE_EDGE,
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+    PROBED_KEPT,
     MinimaxH3CudaBackendGateway,
     base_schedule,
     clip_payload,
@@ -820,3 +821,63 @@ def test_media_facts_without_a_clip_start_no_child():
 
     assert MinimaxH3CudaBackendGateway(child, probe=probe).media_facts(payload) == payload
     probe.request.assert_not_called()
+
+
+READ = {"frames": 24, "rate": 24, "width": 512, "height": 288, "has_audio": False}
+
+
+def facts_payload(*names):
+    return {"references": [{"kind": "video", "data": encoded(name.encode())} for name in names]}
+
+
+def test_a_run_reuses_what_its_memory_check_read_so_a_clip_starts_the_probe_child_once():
+    """The check at Run and the length check before the run read the same clip: one probe."""
+    child, probe = engine(), engine(False, READ)
+    gateway = MinimaxH3CudaBackendGateway(child, probe=probe)
+
+    gateway.media_facts(facts_payload("walk.mp4"))
+    gateway.run(clip_job("walk.mp4"))
+
+    assert probe.request.call_count == 1 and probe.stop.call_count == 1
+    assert child.request.call_count == 1 and "references" in child.request.call_args.args[0]
+
+
+def test_a_reused_reading_still_refuses_a_clip_of_a_length_the_model_cannot_take():
+    child, probe = engine(), engine(False, {"frames": 4, "rate": 24, "width": 8, "height": 8, "has_audio": False})
+    gateway = MinimaxH3CudaBackendGateway(child, probe=probe)
+    gateway.media_facts(facts_payload("walk.mp4"))
+
+    with pytest.raises(InvalidJob):
+        gateway.run(clip_job("walk.mp4"))
+    assert probe.request.call_count == 1
+    child.request.assert_not_called()
+
+
+def test_a_clip_the_memory_check_did_not_read_is_probed_alone_and_a_run_keeps_no_reading():
+    child, probe = engine(), engine(False, READ)
+    gateway = MinimaxH3CudaBackendGateway(child, probe=probe)
+    gateway.media_facts(facts_payload("walk.mp4"))
+
+    gateway.run(clip_job("walk.mp4", "run.mp4"))
+
+    assert [clip["data"] for clip in probe.request.call_args.args[0]["clips"]] == [encoded(b"run.mp4")]
+    assert gateway._probed == {}
+    gateway.run(clip_job("walk.mp4"))
+    assert probe.request.call_count == 3
+
+
+def test_readings_no_run_takes_stay_only_for_the_newest_clips():
+    gateway = MinimaxH3CudaBackendGateway(engine(), probe=engine(False, READ))
+
+    gateway.media_facts(facts_payload(*(f"clip{number}.mp4" for number in range(PROBED_KEPT + 3))))
+
+    assert len(gateway._probed) == PROBED_KEPT
+    gateway.media_facts(facts_payload("clip0.mp4"))
+    assert len(gateway._probed) == PROBED_KEPT
+
+
+def test_a_clip_that_is_not_base64_is_still_read_by_its_text():
+    probe = engine()
+    gateway = MinimaxH3CudaBackendGateway(engine(), probe=probe)
+    gateway._check_clips({"references": [{"kind": "video", "data": "not base64!"}]})
+    assert probe.request.call_args.args[0]["clips"][0]["data"] == "not base64!"

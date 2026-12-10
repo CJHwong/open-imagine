@@ -157,8 +157,18 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate
 from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine  # noqa: E402
 from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import request_media  # noqa: E402
 
+
+class EveryRowMeasured(PeakLine):
+    """A line that reads every row it covers as measured, so a test sees only the estimator's
+    own bound: the one an unknown size or length adds."""
+
+    def at(self, rows):
+        figure = super().at(rows)
+        return None if figure is None else float(figure)
+
+
 CLIP = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
-LINE = PeakLine(((1, 70.0), (200_000, 90.0)))
+LINE = EveryRowMeasured(((1, 70.0), (200_000, 90.0)))
 
 
 @pytest.mark.parametrize("count", (1, 2, 3, 9))
@@ -209,8 +219,46 @@ def test_a_clip_reads_its_own_line_once_one_is_measured_on_the_configured_edge()
 def test_a_source_mode_is_unmeasured_until_its_line_is_set(mode):
     payload = {**CLIP, "mode": mode, "source": {"data": "AAAA"}}
 
-    assert estimate_peak_gib(payload) is None
     assert flash_memory_estimate.estimate_peak_gib(payload) is None
+    if mode == "edit":
+        assert estimate_peak_gib(payload) is None
+
+
+# The Spark calibration of 2026-12-10, as the plan's decoded facts name each run.
+CALIBRATION = (
+    ({"mode": "extend", "num_frames": 124}, (512, 288, 49), 72.3),
+    ({"mode": "extend", "num_frames": 124}, (512, 288, 145), 72.3),
+    ({"mode": "extend", "num_frames": 124}, (1280, 704, 49), 78.3),
+    ({"mode": "extend", "num_frames": 124}, (1280, 704, 145), 78.3),
+    ({"mode": "extend", "num_frames": 328}, (1280, 704, 145), 102.3),
+    ({"mode": "video_to_audio"}, (512, 288, 124), 72.3),
+    ({"mode": "video_to_audio"}, (512, 288, 345), 72.3),
+    ({"mode": "video_to_audio"}, (1280, 704, 124), 74.9),
+)
+
+
+def source(width, height, frames):
+    return {"source_width": width, "source_height": height, "source_frames": frames}
+
+
+@pytest.mark.parametrize(("request_", "clip", "point"), CALIBRATION)
+def test_each_calibration_run_reads_its_own_point_as_measured(request_, clip, point):
+    figure = estimate_peak_gib({**request_, **source(*clip)})
+
+    assert figure == point and type(figure) is float
+
+
+def test_a_source_run_between_calibration_runs_is_a_bound_and_past_them_names_none():
+    between = estimate_peak_gib({"mode": "extend", "num_frames": 200, **source(1024, 576, 145)})
+    under = estimate_peak_gib({"mode": "video_to_audio", **source(256, 256, 73)})
+    past = estimate_peak_gib({"mode": "video_to_audio", **source(1280, 704, 345)})
+    unknown = estimate_peak_gib({"mode": "extend", "num_frames": 124})
+
+    assert isinstance(between, Bounded) and 72.3 < between < 102.3
+    assert isinstance(under, Bounded) and under == 72.3
+    assert past is None
+    # Without the source's size the run takes the largest canvas, and is a bound even on a point.
+    assert isinstance(unknown, Bounded) and unknown == 78.3
 
 
 @pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio"))
