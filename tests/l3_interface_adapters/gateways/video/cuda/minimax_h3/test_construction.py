@@ -248,3 +248,17 @@ def test_flash_offers_no_table_whose_transformer_only_base_runs(monkeypatch, tmp
     assert [lora.id for lora in minimax_h3_cuda_backend(config).capabilities().loras] == ["remake", "old_film"]
     # A caller that names it anyway still gets the run's refusal, which needs the declaration.
     assert flash._transformers == {"remake": "fl2va"}
+
+
+@pytest.mark.parametrize("provider", (PROVIDER, FLASH_PROVIDER))
+def test_each_entry_estimates_a_clip_on_the_configured_reference_edge(provider, monkeypatch):
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import flash_memory_estimate, memory_estimate
+
+    seen = []
+    for module in (memory_estimate, flash_memory_estimate):
+        monkeypatch.setattr(module, "estimate_with", lambda fit, payload, edge: seen.append(edge))
+    assert provider.estimator is not None
+    provider.estimator(Config({"reference_edge": 448}))({"mode": "generate"})
+    provider.estimator(Config({}))({"mode": "generate"})
+
+    assert seen == [448, 288]

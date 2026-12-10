@@ -1,6 +1,7 @@
 import pytest
 
 from studio.l1_entities.errors import InvalidJob
+from studio.l1_entities.reference import AUDIO, PICTURE, VIDEO
 from studio.l1_entities.reference_rows import ReferenceRows
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import references
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import (
@@ -33,6 +34,143 @@ def test_a_clip_has_one_row_per_32_pixel_cell_of_each_latent_frame_and_a_still_a
 
 def test_a_side_off_the_grid_counts_its_partial_cell():
     assert h3_rows(500, 290, 124) == h3_rows(512, 320, 124)
+
+
+# -- the cost of a run, row by row --------------------------------------------------------------
+
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import minimax_h3_cuda_child as child  # noqa: E402
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (  # noqa: E402
+    _window as mlx_window,
+)
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import (  # noqa: E402
+    AUDIO_LATENTS_PER_SECOND,
+    HISTORY_AUDIO_LATENTS,
+    HISTORY_FRAMES,
+    H3Cost,
+    ReferenceFacts,
+    reference_cost,
+    source_window,
+    target_audio_rows,
+    target_cost,
+)
+
+
+class Picture:
+    """A prepared picture: the packer reads only its size."""
+
+    def __init__(self, width, height):
+        self.size = (width, height)
+
+
+def test_the_audio_rate_is_the_packers_and_the_childs():
+    assert AUDIO_LATENTS_PER_SECOND == references.AUDIO_RATE // references.AUDIO_HOP == child.AUDIO_LATENTS_PER_SECOND
+    # 73 frames are 3.04 s: 122 latents of each of two channels.
+    assert target_audio_rows(73) == 2 * 122
+
+
+def picture_canvas(width, height, edge):
+    """The pixels a picture is encoded on, as diffusers sizes it: `edge` on its short side, each
+    side rounded to 32 pixels."""
+    scale = edge / min(width, height)
+    return round(width * scale / 32) * 32, round(height * scale / 32) * 32
+
+
+def test_the_cost_counts_every_row_the_mlx_packer_lays_out():
+    """512 x 288 x 73 with a first frame; a 1024 x 768 picture; a 2 s 1080p clip with its sound;
+    and a 1.5 s sound. Each count is the packer's own."""
+    frames, picture = 73, picture_canvas(1024, 768, 512)
+    clip = references.clip_canvas(1920, 1080, 288)
+    kept = trimmed_frames(48)
+    entries = [
+        Picture(*picture),
+        references.Clip(np.zeros((kept, clip[1], clip[0], 3), np.uint8), np.zeros((2, 64000), np.float32)),
+        references.Sound(np.zeros((2, 48000), np.float32)),
+    ]
+    target = (references.latent_frames(frames), 288 // 16, 512 // 16, round(frames / 24 * 40))
+    layout = references.build_layout([1] * 5, entries, target, (1, 2, 2), ("first",))
+
+    cost = target_cost(512, 288, frames, keyframes=1)
+    for facts in (
+        ReferenceFacts(PICTURE, 1024, 768),
+        ReferenceFacts(VIDEO, 1920, 1080, seconds=2.0, sound=True),
+        ReferenceFacts(AUDIO, seconds=1.5),
+    ):
+        cost += reference_cost(facts, frames, 288, 512)
+
+    assert cost.exact
+    assert cost.keyframes == layout["keyframe_rows"]
+    assert cost.pictures + cost.clips == layout["condition_video_rows"] - layout["keyframe_rows"]
+    assert cost.reference_audio == layout["condition_audio_rows"]
+    assert cost.rows - cost.picture_vision - cost.clip_vision == len(layout["positions"]) - 5
+
+
+def test_vision_tokens_are_one_per_32_pixel_cell_of_each_picture_and_merged_pair_of_frames():
+    picture = picture_canvas(1024, 768, 512)
+    flat, _ = references.picture_patches(Image.new("RGB", picture))
+    assert reference_cost(ReferenceFacts(PICTURE, 1024, 768), 73, 288, 512).picture_vision == len(flat) // 4
+
+    clip = references.clip_canvas(1920, 1080, 288)
+    kept = trimmed_frames(48)
+    sampled, _ = references.sample_vision_frames(np.zeros((kept, clip[1], clip[0], 3), np.uint8))
+    flat, _ = references.video_patches(sampled)
+    assert reference_cost(ReferenceFacts(VIDEO, 1920, 1080, seconds=2.0), 73, 288, 512).clip_vision == len(flat) // 4
+
+
+def test_a_reference_is_cut_to_the_clip_being_made():
+    long = reference_cost(ReferenceFacts(VIDEO, 512, 288, seconds=20.0, sound=True), 73, 288, 512)
+    exact = reference_cost(ReferenceFacts(VIDEO, 512, 288, seconds=73 / 24, sound=True), 73, 288, 512)
+    assert long == exact
+    assert reference_cost(ReferenceFacts(AUDIO, seconds=20.0), 73, 288, 512).reference_audio == target_audio_rows(73)
+
+
+def test_a_clip_without_its_sound_adds_no_audio_rows():
+    assert reference_cost(ReferenceFacts(VIDEO, 512, 288, seconds=2.0), 73, 288, 512).reference_audio == 0
+
+
+@pytest.mark.parametrize("kind", (PICTURE, VIDEO, AUDIO))
+def test_an_unknown_shape_or_length_costs_at_least_any_known_one_and_is_no_count(kind):
+    bound = reference_cost(ReferenceFacts(kind, sound=True), 124, 288, 512)
+    assert not bound.exact
+    for width, height in ((2048, 512), (512, 2048), (1920, 1080), (1000, 999), (4000, 1001)):
+        for seconds in (1.0, 5.17, 30.0):
+            known = reference_cost(ReferenceFacts(kind, width, height, seconds, sound=True), 124, 288, 512)
+            assert known.exact
+            assert known.rows <= bound.rows
+
+
+def test_a_shape_without_a_length_is_still_a_bound():
+    assert not reference_cost(ReferenceFacts(VIDEO, 512, 288), 73, 288, 512).exact
+    assert not reference_cost(ReferenceFacts(VIDEO, seconds=2.0), 73, 288, 512).exact
+
+
+def test_an_unknown_kind_has_no_cost():
+    with pytest.raises(ValueError, match="no reference of kind"):
+        reference_cost(ReferenceFacts("keyframe"), 73, 288, 512)
+
+
+def test_an_extend_carries_the_childs_history_rows():
+    """The child carries one whole VAE clip of 17 frames, 5 latents, and 30 sound latents."""
+    assert HISTORY_FRAMES == child.HISTORY_FRAMES
+    window = {"frames": 7, "height": 4, "width": 6, "audio": 12, "patch": (1, 2, 2), "channels": 2}
+    carried = {"frames": 5, "audio": HISTORY_AUDIO_LATENTS, "offset": 0.0}
+    layout = child.carried_layout(7, window, (), carried)
+    cost = target_cost(6 * 16, 4 * 16, 22, history=True)
+    assert cost.history == layout["condition_video"] + layout["condition_audio"]
+    assert target_cost(6 * 16, 4 * 16, 22).history == 0
+
+
+@pytest.mark.parametrize("frames", (1, 50, 73, 74, 90, 91, 124, 175, 176, 300))
+def test_a_source_window_is_the_engines(frames):
+    assert source_window(frames, 73, 175) == mlx_window(frames)
+    assert source_window(frames, 73, 345) == min(345, child.window_frames(frames))
+
+
+def test_costs_add_field_by_field_and_a_bound_stays_a_bound():
+    total = H3Cost(target_video=1, clips=2) + H3Cost(reference_audio=4, exact=False)
+    assert (total.rows, total.media_rows, total.exact) == (7, 6, False)
 
 
 # The reference row counter against the MLX runtime's own packing helpers, not a copy of them.

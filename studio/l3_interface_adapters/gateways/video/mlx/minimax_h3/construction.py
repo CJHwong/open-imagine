@@ -22,7 +22,10 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities imp
     TRANSFORMERS,
     flash_capabilities,
 )
-from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import estimate_peak_gib
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import (
+    estimate_peak_gib,
+    flash_estimate_peak_gib,
+)
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (
     MinimaxH3BackendGateway,
 )
@@ -122,6 +125,10 @@ def memory_estimator(config):
     return estimate_peak_gib
 
 
+def flash_memory_estimator(config):
+    return flash_estimate_peak_gib
+
+
 def environments(config):
     return (engine_environment(Path(__file__).with_name("worker.py")),)
 
@@ -141,17 +148,14 @@ PROVIDER = ModelProvider(
     setup='Install them as "Install the engine" in the H3 setup guide says, or pick another Video model.',
 )
 
-# Flash peaks lower than base H3, because it runs no guidance and drops three blocks: a spike on
-# 2026-11-11 saw 26.9 GiB in the text encoder and 22.8 GiB in the denoise at 768 x 448 and 124
-# frames. On 2026-12-01 nine runs with one picture at 768 x 448 and 73 frames took 26.4 to
-# 27.8 GiB of macOS free memory. No run sampled a large clip, so the gate keeps the base figure,
-# which is higher.
+# Flash peaks lower than base H3, and no run sampled a large Flash clip, so the gate charges the
+# base figure as a bound: memory_estimate.flash_estimate_peak_gib.
 FLASH_PROVIDER = ModelProvider(
     "minimax_h3_flash",
     "video",
     minimax_h3_flash_backend,
     settings=(("minimax_h3", H3_KEYS),),
-    estimator=memory_estimator,
+    estimator=flash_memory_estimator,
     storage_assets=flash_storage_assets,
     storage_name="HyperFlow H3 Flash",
     environments=environments,

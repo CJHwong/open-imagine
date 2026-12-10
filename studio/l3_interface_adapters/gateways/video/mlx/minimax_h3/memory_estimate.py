@@ -3,11 +3,27 @@
 import json
 from collections.abc import Mapping
 
-from studio.l1_entities.reference import PICTURE
+from studio.l1_entities.reference import DRIVE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
-from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import PICTURE_ROWS
-from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_rows
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
+    CAPABILITIES,
+    PICTURE_ROWS,
+    PICTURE_SIZE,
+    SCORE_SOURCE_SECONDS,
+)
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.references import REFERENCE_EDGE
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import (
+    FPS,
+    H3Cost,
+    ReferenceFacts,
+    h3_rows,
+    reference_cost,
+    source_window,
+    target_cost,
+)
+from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import RequestMedia, request_media
 
 # Staged Q8 MiniMax H3. Two page runs of 175 frames were sampled once a second. From an idle
 # 87%, macOS free memory fell to 33% at 1024 by 576 (34.6 GiB) and to 11% at 1280 by 704
@@ -28,22 +44,45 @@ H3_MEASURED_FRAMES = 175
 H3_LORA_GIB = 2.5
 H3_MEASURED_SIDE = 1280
 
-
 # Extend and video to audio on Base, through the Studio API on 2026-12-08: M5 Pro 64 GiB, Q8, seed
 # 42, 73-frame sources, one run at a time. The peak is the phys_footprint of the studio's process
-# tree, sampled once a second. A request names no size, because the studio reads it from the
-# source clip, so each mode keeps one figure: its reading at 1280 x 704, the largest canvas H3
-# makes, and 1 GiB above it, as the figures above keep. It charges a small clip more than it
-# needs and never less than the largest clip needs.
+# tree, sampled once a second, and each point keeps 1 GiB above it, as the figures above keep,
+# rounded up to the next 0.1 GiB.
+# An extend by 73 runs a 90-frame window with the source's last frame as its first and the
+# source's tail carried before it; video to audio runs a 73-frame window with its first frame.
 #
 #   mode             512 x 288   768 x 448   1280 x 704
 #   extend by 73      38.48       39.82       40.44
 #   video to audio    40.12       41.48 *     43.52
 #
-# * through the worker's own protocol, with two windows of 73 frames.
+# * through the worker's own protocol, with two windows of 73 frames, not the studio's path. It
+# stays a point: a line from 512 x 288 to 1280 x 704 alone reads 42.1 there, under it, because the
+# peak grows slower than the rows.
 #
 # The 1280 x 704 runs took 1,272.7 s for the extend and 894.2 s for video to audio.
-SOURCE_PEAK_GIB = {"extend": 41.5, "video_to_audio": 44.6}
+EXTEND_LINE = PeakLine(
+    (
+        (target_cost(512, 288, 90, keyframes=1, history=True).rows, 39.5),
+        (target_cost(768, 448, 90, keyframes=1, history=True).rows, 40.9),
+        (target_cost(1280, 704, 90, keyframes=1, history=True).rows, 41.5),
+    )
+)
+SCORE_LINE = PeakLine(
+    (
+        (target_cost(512, 288, 73, keyframes=1).rows, 41.2),
+        (target_cost(768, 448, 73, keyframes=1).rows, 42.5),
+        (target_cost(1280, 704, 73, keyframes=1).rows, 44.6),
+    )
+)
+# An edit on Base: the source as <Video 1> on the target's canvas, with its sound, and up to nine
+# pictures. Unmeasured until the office calibration of 2026-12-10 (ledger-mac-ref.md) lands: the
+# line stays None, and an edit runs unchecked.
+EDIT_LINE: PeakLine | None = None
+# A Generate with a reference clip or a sound. The gateway refuses both until the MLX lane lands
+# them, so no run exists; gpu-requests-est.md names the rows that would set this line.
+MEDIA_LINE: PeakLine | None = None
+# The largest canvas H3 makes, which a source run of unknown size takes.
+LARGEST = max(CAPABILITIES.shapes, key=lambda shape: shape.width * shape.height)
 
 
 def _lora_count(raw: object) -> int | None:
@@ -60,22 +99,29 @@ def _lora_count(raw: object) -> int | None:
 
 def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     mode = payload.get("mode") or "generate"
-    source_peak = SOURCE_PEAK_GIB.get(mode) if isinstance(mode, str) else None
-    if source_peak is not None:
-        # The gateway refuses pictures, a track and LoRAs on these modes, so nothing adds to it.
-        return Bounded(source_peak)
+    if mode in ("extend", "video_to_audio"):
+        # The gateway refuses pictures, a track and LoRAs on these modes, so nothing adds to them.
+        return _source_peak(payload, str(mode))
     loras = _lora_count(payload.get("loras"))
-    if mode != "generate" or loras is None or loras > 1:
+    media = request_media(payload, DRIVE)
+    if loras is None or loras > 1 or media is None:
         return None
-    references = payload.get("references") or []
-    pictures = payload.get("pictures") or []
-    if not isinstance(references, list) or not isinstance(pictures, list):
+    if mode == "edit":
+        return _edit_peak(payload, media, loras)
+    if mode != "generate":
         return None
     width = _positive_integer(payload.get("width"))
     height = _positive_integer(payload.get("height"))
     frames = _positive_integer(payload.get("num_frames"))
     if width is None or height is None or frames is None:
         return None
+    if media.clips or media.sounds or media.sound_track:
+        return _media_peak(width, height, frames, media, loras)
+    return _generate_peak(width, height, frames, media, loras)
+
+
+def _generate_peak(width: int, height: int, frames: int, media: RequestMedia, loras: int) -> float | None:
+    """A Generate from text, keyframes and pictures, on the two measured runs."""
     # The audio rows grow with the frame count and are not counted below, so a longer clip
     # is unmeasured at any size.
     if max(width, height) > H3_MEASURED_SIDE or frames > H3_MEASURED_FRAMES or (frames - 5) % 17:
@@ -84,10 +130,7 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     # one token for each 32 x 32 block. One square picture at 1024 measured 1,024 video rows and
     # 1,072 text tokens. The gate reads no image, so it counts each picture at the most rows
     # that its shape can take.
-    typed_pictures = sum(reference.get("kind") == PICTURE for reference in references if isinstance(reference, Mapping))
-    keyframes = len(references) - typed_pictures
-    picture_count = len(pictures) + typed_pictures
-    rows = h3_rows(width, height, frames, keyframes) + picture_count * 2 * PICTURE_ROWS
+    rows = h3_rows(width, height, frames, media.keyframes) + media.pictures * 2 * PICTURE_ROWS
     if rows > H3_LARGE_ROWS:
         return None
     # A straight line between the two runs stays above any need that grows linearly or
@@ -96,6 +139,96 @@ def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
     peak = H3_SMALL_CLIP_PEAK_GIB + (H3_LARGE_CLIP_PEAK_GIB - H3_SMALL_CLIP_PEAK_GIB) * fraction
     # A smaller clip keeps the measured LoRA figure, as it keeps the run's own.
     return peak + loras * H3_LORA_GIB * max(1.0, rows / H3_SMALL_ROWS)
+
+
+def generate_cost(width: int, height: int, frames: int, media: RequestMedia) -> H3Cost:
+    """Every row of a Generate: the target, its keyframes, and each reference in order. A clip sits
+    on the fixed reference edge and a picture on PICTURE_SIZE, as the gateway sends them."""
+    cost = target_cost(width, height, frames, media.keyframes)
+    for facts in (*media.references, *((media.sound_track,) if media.sound_track else ())):
+        cost += reference_cost(facts, frames, REFERENCE_EDGE, PICTURE_SIZE)
+    return cost
+
+
+def _media_peak(width: int, height: int, frames: int, media: RequestMedia, loras: int) -> float | None:
+    """A Generate with a clip or a sound: never the text figure, because a clip adds more rows than
+    any text run held. No run measured one, so this names no figure until MEDIA_LINE is set."""
+    if MEDIA_LINE is None or loras:
+        return None
+    return _on_line(MEDIA_LINE, generate_cost(width, height, frames, media))
+
+
+def _edit_peak(payload: Mapping[str, object], media: RequestMedia, loras: int) -> float | None:
+    """An edit: its source rides as a clip on the target's own short edge."""
+    width = _positive_integer(payload.get("width"))
+    height = _positive_integer(payload.get("height"))
+    frames = _positive_integer(payload.get("num_frames"))
+    if EDIT_LINE is None or loras or width is None or height is None or frames is None:
+        return None
+    source = _source_facts(payload)
+    cost = generate_cost(width, height, frames, media) + reference_cost(
+        source, frames, min(width, height), PICTURE_SIZE
+    )
+    return _on_line(EDIT_LINE, cost)
+
+
+def _source_facts(payload: Mapping[str, object]) -> ReferenceFacts:
+    """The source clip as the request knows it. A plan sends its size and length; a run's request
+    carries only the bytes, so the cost takes the most the clip can be, with its sound."""
+    width = _positive_integer(payload.get("source_width"))
+    height = _positive_integer(payload.get("source_height"))
+    frames = _positive_integer(payload.get("source_frames"))
+    sound = payload.get("source_has_audio") is not False
+    known = width is not None and height is not None
+    return ReferenceFacts(
+        VIDEO,
+        width if known else None,
+        height if known else None,
+        seconds=frames / FPS if frames is not None else None,
+        sound=sound,
+    )
+
+
+def _source_peak(payload: Mapping[str, object], mode: str) -> float | None:
+    """An extend or a video to audio, on the line through the runs above. The run's request names
+    no size, because the studio reads it from the source clip; without it the cost takes the
+    largest canvas H3 makes, a bound. A video to audio's window is the source's own length, so an
+    unknown source takes the longest the mode accepts."""
+    width = _positive_integer(payload.get("source_width"))
+    height = _positive_integer(payload.get("source_height"))
+    known = width is not None and height is not None
+    if mode == "extend":
+        added = _positive_integer(payload.get("num_frames"))
+        if added is None:
+            return None
+        window = source_window(added + 1, CAPABILITIES.min_frames, CAPABILITIES.max_frames)
+        cost = target_cost(width or LARGEST.width, height or LARGEST.height, window, 1, history=True)
+        line = EXTEND_LINE
+    else:
+        frames = _positive_integer(payload.get("source_frames")) or round(SCORE_SOURCE_SECONDS * FPS)
+        window = source_window(frames, CAPABILITIES.min_frames, CAPABILITIES.max_frames)
+        cost = target_cost(width or LARGEST.width, height or LARGEST.height, window, 1)
+        line = SCORE_LINE
+    figure = _on_line(line, cost)
+    return Bounded(figure) if figure is not None and not known else figure
+
+
+def _on_line(line: PeakLine, cost: H3Cost) -> float | None:
+    """The line's figure for `cost`, marked a bound when a reference's shape or length was taken
+    at its most."""
+    figure = line.at(cost.rows)
+    if figure is None:
+        return None
+    return figure if cost.exact else Bounded(figure)
+
+
+def flash_estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
+    """H3 Flash borrows Base's figure as a bound. Flash peaks lower, because it runs no guidance and
+    drops three blocks: a spike on 2026-11-11 saw 26.9 GiB in the text encoder and 22.8 GiB in the
+    denoise at 768 x 448 and 124 frames, and on 2026-12-01 nine runs with one picture at 768 x 448
+    and 73 frames took 26.4 to 27.8 GiB of macOS free memory. No run sampled a large Flash clip."""
+    figure = estimate_peak_gib(payload)
+    return None if figure is None else Bounded(figure)
 
 
 H3_SMALL_ROWS = h3_rows(1024, 576, H3_MEASURED_FRAMES, 0)

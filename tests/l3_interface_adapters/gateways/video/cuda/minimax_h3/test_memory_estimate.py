@@ -138,3 +138,103 @@ def test_three_to_nine_pictures_are_a_bound():
     for count in (3, 9):
         payload = {"width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}] * count}
         assert isinstance(estimate_peak_gib(payload), Bounded)
+
+
+# -- typed references and the modes with a source ---------------------------------------------
+
+from dataclasses import replace  # noqa: E402
+
+import pytest  # noqa: E402
+
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import (  # noqa: E402
+    flash_memory_estimate,
+)
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (  # noqa: E402
+    BASE_FIT,
+    estimate_with,
+    generate_cost,
+)
+from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine  # noqa: E402
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import request_media  # noqa: E402
+
+CLIP = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
+LINE = PeakLine(((1, 70.0), (200_000, 90.0)))
+
+
+@pytest.mark.parametrize("count", (1, 2, 3, 9))
+def test_a_typed_picture_costs_what_a_picture_in_the_older_field_costs(count):
+    typed = estimate_peak_gib({**CLIP, "references": [{"kind": "picture", "data": "a"}] * count})
+    legacy = estimate_peak_gib({**CLIP, "pictures": [{"image": "a"}] * count})
+
+    assert typed == legacy and type(typed) is type(legacy)
+
+
+def test_keyframes_beside_typed_pictures_count_apart():
+    # Two keyframes and one picture: the line's rows hold three stills, and the picture adds its term.
+    payload = {**CLIP, "references": [{"frame_index": 0}, {"frame_index": 9}, {"kind": "picture", "data": "a"}]}
+
+    assert estimate_peak_gib(payload) == 75.3
+
+
+@pytest.mark.parametrize("estimate", (estimate_peak_gib, flash_memory_estimate.estimate_peak_gib))
+@pytest.mark.parametrize(
+    "media",
+    (
+        {"references": [{"kind": "video", "data": "c"}]},
+        {"references": [{"kind": "picture", "data": "a"}, {"kind": "audio", "data": "s"}]},
+    ),
+    ids=("clip", "sound"),
+)
+def test_a_clip_or_a_sound_is_never_charged_the_text_figure(estimate, media):
+    assert estimate(CLIP) is not None
+    assert estimate({**CLIP, **media}) is None
+
+
+def test_a_clip_reads_its_own_line_once_one_is_measured_on_the_configured_edge():
+    fit = replace(BASE_FIT, media=LINE)
+    sized = {"kind": "video", "data": "c", "width": 1920, "height": 1080, "seconds": 3.0, "with_sound": True}
+
+    unknown = estimate_with(fit, {**CLIP, "references": [{"kind": "video", "data": "c"}]}, 288)
+    known = estimate_with(fit, {**CLIP, "references": [sized]}, 288)
+    wider = estimate_with(fit, {**CLIP, "references": [sized]}, 448)
+    media = request_media({"references": [sized]}, "reference")
+    assert media is not None
+
+    assert isinstance(unknown, Bounded) and not isinstance(known, Bounded)
+    assert known == pytest.approx(LINE.at(generate_cost(512, 288, 124, media, 288).rows))
+    assert known is not None and wider is not None and known < wider
+
+
+@pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio"))
+def test_a_source_mode_is_unmeasured_until_its_line_is_set(mode):
+    payload = {**CLIP, "mode": mode, "source": {"data": "AAAA"}}
+
+    assert estimate_peak_gib(payload) is None
+    assert flash_memory_estimate.estimate_peak_gib(payload) is None
+
+
+@pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio"))
+def test_a_source_mode_reads_its_line_and_is_a_bound_without_the_sources_size(mode):
+    fit = replace(BASE_FIT, edit=LINE, extend=LINE, score=LINE)
+    payload = {**CLIP, "mode": mode, "source": {"data": "AAAA"}}
+    sized = {**payload, "source_width": 512, "source_height": 288, "source_frames": 124}
+
+    unknown = estimate_with(fit, payload, 288)
+    known = estimate_with(fit, sized, 288)
+    assert isinstance(unknown, Bounded) and not isinstance(known, Bounded)
+    assert known is not None and known < unknown
+
+
+def test_an_edit_with_a_lora_or_an_extend_without_a_length_names_no_figure():
+    fit = replace(BASE_FIT, edit=LINE, extend=LINE)
+
+    assert estimate_with(fit, {**CLIP, "mode": "edit", "loras": [{"id": "remake"}]}, 288) is None
+    assert estimate_with(fit, {"mode": "extend"}, 288) is None
+    assert estimate_with(fit, {**CLIP, "mode": "remix"}, 288) is None
+    assert estimate_with(fit, {**CLIP, "references": [{"kind": "smell"}]}, 288) is None
+
+
+def test_a_source_run_past_its_line_names_no_figure():
+    fit = replace(BASE_FIT, score=PeakLine(((1, 70.0),)))
+
+    assert estimate_with(fit, {"mode": "video_to_audio"}, 288) is None

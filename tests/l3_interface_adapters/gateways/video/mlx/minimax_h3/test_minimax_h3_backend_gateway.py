@@ -32,6 +32,10 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction imp
     minimax_h3_backend,
     minimax_h3_flash_backend,
 )
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import (
+    estimate_peak_gib,
+    flash_estimate_peak_gib,
+)
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (
     MinimaxH3BackendGateway,
 )
@@ -766,7 +770,9 @@ def test_flash_is_a_second_model_on_the_h3_settings_with_its_own_record():
     assert (FLASH_CAPABILITIES.min_frames, FLASH_CAPABILITIES.max_frames) == (73, 175)
     assert FLASH_CAPABILITIES.estimate is not None and FLASH_CAPABILITIES.estimate.forwards == FLASH_FORWARDS == 6
     assert FLASH_PROVIDER.estimator is not None and PROVIDER.estimator is not None
-    assert FLASH_PROVIDER.estimator(config) is PROVIDER.estimator(config)
+    # Flash charges base H3's figure as a bound: no run sampled a large Flash clip.
+    assert FLASH_PROVIDER.estimator(config) is flash_estimate_peak_gib
+    assert PROVIDER.estimator(config) is estimate_peak_gib
     # Flash owns only its transformers, inside the model folder of base H3.
     assert [(asset.location, asset.kind) for asset in flash_storage_assets(config)] == [
         ("/weights/h3/h3-flash-dit-q8", "weights"),

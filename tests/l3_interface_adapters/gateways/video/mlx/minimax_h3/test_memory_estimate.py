@@ -3,6 +3,9 @@ import pytest
 from studio.l1_entities.errors import InsufficientMemory
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.api.resource_admission import GIB
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import memory_estimate
+from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import request_media
 from tests.support.memory_estimates import admission_for, estimate
 from tests.support.memory_estimates import calibrated_mac_estimate_platform as calibrated_mac_estimate_platform
 
@@ -130,7 +133,7 @@ def test_h3_admission_takes_one_lora_on_the_measured_clip_and_refuses_it_on_the_
 @pytest.mark.parametrize(
     "changes",
     (
-        {"mode": "edit"},
+        {"mode": "remix"},
         {"loras": [{"id": "lora"}, {"id": "other"}]},
         {"loras": "not json"},
         {"loras": {"id": "lora"}},
@@ -151,9 +154,107 @@ def test_h3_fails_closed_for_unmeasured_modes_and_inputs(changes):
     assert h3(**request) is None
 
 
-@pytest.mark.parametrize(("mode", "figure"), (("extend", 41.5), ("video_to_audio", 44.6)))
-def test_h3_charges_a_source_run_its_largest_measured_reading_as_a_bound(mode, figure):
+def test_h3_charges_an_extend_of_unknown_size_its_largest_measured_reading_as_a_bound():
     # The request names no size: the studio reads it from the source clip.
-    peak = h3(mode=mode, num_frames=73 if mode == "extend" else None, source={"name": "clip.mp4", "data": "AAAA"})
+    peak = h3(mode="extend", num_frames=73, source={"name": "clip.mp4", "data": "AAAA"})
 
-    assert isinstance(peak, Bounded) and peak == figure
+    assert isinstance(peak, Bounded) and peak == 41.5
+
+
+@pytest.mark.parametrize(
+    ("mode", "size", "figure"),
+    (
+        ("extend", (512, 288), 39.5),
+        ("extend", (768, 448), 40.9),
+        ("extend", (1280, 704), 41.5),
+        ("video_to_audio", (512, 288), 41.2),
+        ("video_to_audio", (768, 448), 42.5),
+        ("video_to_audio", (1280, 704), 44.6),
+    ),
+)
+def test_h3_reads_a_source_run_of_known_size_off_its_measured_rows(mode, size, figure):
+    width, height = size
+    sized = {"source_width": width, "source_height": height, "source_frames": 73}
+    peak = h3(mode=mode, num_frames=73 if mode == "extend" else None, **sized)
+
+    assert not isinstance(peak, Bounded) and peak == pytest.approx(figure)
+
+
+def test_h3_reads_a_source_size_between_runs_off_the_line():
+    # 1024 x 576 sits between the 768 x 448 and 1280 x 704 runs.
+    peak = h3(mode="extend", num_frames=73, source_width=1024, source_height=576)
+
+    assert 40.9 < peak < 41.5
+
+
+@pytest.mark.parametrize(
+    "request_",
+    (
+        {"mode": "video_to_audio"},
+        {"mode": "video_to_audio", "source_frames": 124, "source_width": 1280, "source_height": 704},
+        {"mode": "extend", "num_frames": 124},
+        {"mode": "extend"},
+    ),
+    ids=("score-unknown-length", "score-124", "extend-124", "extend-no-length"),
+)
+def test_h3_names_no_figure_for_a_source_run_past_its_measured_rows(request_):
+    # A video to audio of unknown length takes the longest source the mode accepts, 124 frames,
+    # and every run measured a 73-frame source: at 1280 x 704 that passes the largest run's rows.
+    assert h3(**request_) is None
+
+
+@pytest.mark.parametrize(
+    "media",
+    (
+        {"references": [{"kind": "video", "data": "c"}]},
+        {"references": [{"kind": "video", "data": "c", "width": 512, "height": 288, "seconds": 1.0}]},
+        {"references": [{"kind": "picture"}, {"kind": "audio", "data": "s"}]},
+        {"audio": {"data": "t", "role": "reference"}},
+    ),
+    ids=("clip", "small-clip", "sound", "reference-track"),
+)
+def test_h3_never_charges_a_clip_or_a_sound_the_text_figure(media):
+    # The keyframe path used to count each of these as one more latent frame.
+    request = {"width": 512, "height": 288, "num_frames": 73}
+
+    assert h3(**request) == pytest.approx(35.6)
+    assert h3(**request, **media) is None
+
+
+def test_h3_reads_a_clip_on_its_own_line_once_one_is_measured(monkeypatch):
+    line = PeakLine(((1, 40.0), (100_000, 50.0)))
+    monkeypatch.setattr(memory_estimate, "MEDIA_LINE", line)
+    request = {"width": 512, "height": 288, "num_frames": 73}
+    sized = {"kind": "video", "data": "c", "width": 512, "height": 288, "seconds": 2.0, "with_sound": True}
+
+    unknown = h3(**request, references=[{"kind": "video", "data": "c"}])
+    known = h3(**request, references=[sized])
+    media = request_media({"references": [sized]}, "drive")
+    assert media is not None
+    expected = line.at(memory_estimate.generate_cost(512, 288, 73, media).rows)
+
+    assert isinstance(unknown, Bounded) and unknown > known
+    assert not isinstance(known, Bounded) and known == pytest.approx(expected)
+    assert h3(**request, references=[sized], loras=[{"id": "lora"}]) is None
+
+
+def test_h3_edit_is_unmeasured_until_its_line_is_set(monkeypatch):
+    request = {"mode": "edit", "width": 512, "height": 288, "num_frames": 73, "source": {"data": "AAAA"}}
+    assert h3(**request) is None
+
+    monkeypatch.setattr(memory_estimate, "EDIT_LINE", PeakLine(((1, 40.0), (100_000, 50.0))))
+    unknown = h3(**request)
+    known = h3(**request, source_width=512, source_height=288, source_frames=73, source_has_audio=False)
+    with_sound = h3(**request, source_width=512, source_height=288, source_frames=73)
+    assert isinstance(unknown, Bounded) and not isinstance(known, Bounded)
+    assert known < with_sound <= unknown
+    assert h3(**request, loras=[{"id": "remake"}]) is None
+    assert h3(**{**request, "width": None}) is None
+
+
+def test_h3_flash_charges_the_base_figure_as_a_bound():
+    for request in ({"width": 512, "height": 288, "num_frames": 73}, {"mode": "extend", "num_frames": 73}):
+        base = h3(**request)
+        flash = estimate("video", "minimax_h3_flash", **request)
+        assert isinstance(flash, Bounded) and flash == base
+    assert estimate("video", "minimax_h3_flash", mode="edit") is None
