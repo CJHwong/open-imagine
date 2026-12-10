@@ -3112,7 +3112,13 @@ def finished_image(api, owner=""):
     import base64
 
     operation = api.reserve({"kind": "rewrite", "workspace": "image"}, owner=owner)
-    png = base64.b64encode(b"\x89PNG\r\n\x1a\nstill").decode("ascii")
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), (20, 40, 60)).save(buffer, format="PNG")
+    png = base64.b64encode(buffer.getvalue()).decode("ascii")
     api.complete(operation["id"], lambda: {"images": [{"png_base64": png, "width": 8, "height": 8}]})
     return operation["id"], png
 
@@ -3336,3 +3342,40 @@ def test_items_past_the_batch_limit_lose_their_origins_too():
 
     assert payload == {"kind": "image", "items": [{"prompt": "a"}, "x"]}
     assert many["items"] == [{"prompt": "a"}] * 17
+
+
+def test_a_result_reference_is_decoded_at_run_like_sent_bytes():
+    """The resolver puts a named result's bytes in the run body before the reservation, so the
+    Run's check on decoded media reads the result itself, as it reads an upload."""
+    import base64
+    from unittest.mock import Mock
+
+    class Recording(DecodingVideo):
+        def __init__(self):
+            super().__init__()
+            self.decoded = []
+
+        def media_facts(self, payload):
+            self.decoded.append(payload)
+            return super().media_facts(payload)
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = Recording()
+    api = api_for(FakeController(), video, resource_admission=admission)
+    drawn = {"kind": "video", "prompt": "clip", "width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+    clip = api.reserve(drawn)["id"]
+    api.execute_operation(api._operations.get(clip), drawn)
+    image, png = finished_image(api)
+    video.decoded.clear()
+    scored = api.resolve_sources({"kind": "video", "mode": "video_to_audio", "source": {"result_id": clip}})
+    api.execute_operation(api.reserve(scored), scored)
+    drawn_from = api.resolve_sources({**drawn, "prompt": "b", "pictures": [{"result_id": image}]})
+    api.execute_operation(api.reserve(drawn_from), drawn_from)
+
+    source, pictures = video.decoded
+    assert source["source"] == {"name": f"{clip}.mp4", "data": base64.b64encode(b"mp4").decode("ascii")}
+    assert pictures["pictures"] == [{"name": f"{image}.png", "image": png}]
+    assert "result_id" not in str([source["source"], pictures["pictures"]])
+    [checked] = [call.args[0] for call in admission.check.call_args_list]
+    assert checked["source_width"] == 1920
