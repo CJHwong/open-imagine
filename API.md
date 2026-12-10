@@ -215,6 +215,8 @@ Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture sho
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
 Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures beside up to 3 keyframes. There the keyframes take no number, so the first picture is `<Picture 1>`. HyperFlow H3 Flash on MLX takes pictures only when its optional picture pack is installed: it then reports `max_pictures: 9`, and `0` without the pack.
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
+A track sent without a `role` takes the mode's `default_audio_role`: `drive` on MiniMax H3 on MLX, `reference` on MiniMax H3 on CUDA. The order of the mode's `references` does not decide it.
+Read the mode's `clips_with_keyframes` as you read `pictures_with_keyframes`: when it is false, a request with reference clips and keyframes gets `400`.
 A track beside keyframes needs a picture as well. Without one, MiniMax H3 on CUDA answers `400`: "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. Add a picture of who or what to show, or send the track with role drive."
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.
 Audio uses `audio: {"name":"voice.wav","data":"<base64>"}`.
@@ -681,7 +683,7 @@ A plan does not load the model to find out. It reads the list that the state rou
 
 A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
-For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track. If the estimate sets `track_adds_no_time`, a track of either role is priced as the clip without a track, pictures included.
+For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model, the mode's `default_audio_role`. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track. If the estimate sets `track_adds_no_time`, a track of either role is priced as the clip without a track, pictures included.
 An edit plan needs no clip.
 An extend or video-to-audio plan needs no clip either. Without one it names "Source clip" in `excludes` and gives no seconds, because the run takes the source's size. To price it, send `source_width`, `source_height` and `source_frames`, read off the clip: its pixels and its frames at the model's `frame_rate`. Send all three. The plan checks them as the run checks the clip: a source too long, or too small once fitted on the model's canvas, gets `400`. It prices the source on that canvas. These three fields belong to a plan only: a run that sends one gets `400`, "source_width only plans a run; send the source".
 
@@ -1102,7 +1104,8 @@ other reason refuses the run: "LoRA {id} has parts this model cannot take ({n} o
 was made."
 
 Every item of a video batch must pick the same LoRAs. Set `loras` once at the top level. A
-video model with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`.
+video mode with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`. A mode takes the
+model's `loras_with_audio` unless it declares its own.
 
 ## Installed model plugins
 

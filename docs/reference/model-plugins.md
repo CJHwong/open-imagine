@@ -177,6 +177,9 @@ Two more rules apply to video only:
   pipeline. The host refuses a batch whose items pick different LoRAs.
 - Set `loras_with_audio=True` only if the engine applies LoRAs to an audio-conditioned clip.
   If it is false, the host refuses LoRAs with an audio track, and the page holds the picks.
+  A `VideoMode` can set its own `loras_with_audio`; without it, the mode takes the model's.
+- A mode that declares a drive track and an audio reference names `default_audio_role`, the
+  role of a track sent without one. Without it, the record fails to build.
 
 The example package declares neutral LoRAs that shift the color of its output, so a pick has
 a visible result without a trained model.
