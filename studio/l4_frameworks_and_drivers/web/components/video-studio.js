@@ -2442,9 +2442,9 @@ class VideoStudio extends LitElement {
     if (!this.listsClipsOrSounds()) return [];
     return Promise.all(this.sentEntries().map(async (entry) => {
       if (entry.kind === 'picture') return {kind: 'picture', name: entry.name, image: entry.base64};
-      const body = {kind: entry.kind, name: entry.name};
-      if (entry.resultId) body.result_id = entry.resultId;
-      else body.data = base64OfBytes(new Uint8Array(await entry.file.arrayBuffer()));
+      // A result goes by its id, with no name or bytes, and the studio reads it.
+      const body = entry.resultId ? {kind: entry.kind, result_id: entry.resultId}
+        : {kind: entry.kind, name: entry.name, data: base64OfBytes(new Uint8Array(await entry.file.arrayBuffer()))};
       if (entry.kind === 'video') body.with_sound = Boolean(entry.withSound && this.takesClipSound());
       return body;
     }));
@@ -2455,6 +2455,9 @@ class VideoStudio extends LitElement {
     if (!this.listsClipsOrSounds()) return [];
     return this.sentEntries().map((entry) => {
       const facts = {kind: entry.kind};
+      // The plan counts the bytes of what the run will send; a result is read on the server.
+      if (entry.resultId) facts.result_id = entry.resultId;
+      else if (entry.size) facts.bytes = entry.size;
       if (entry.seconds) facts.seconds = Number(entry.seconds.toFixed(3));
       if (entry.kind !== 'audio' && entry.width && entry.height) Object.assign(facts, {width: entry.width, height: entry.height});
       if (entry.kind === 'video') {
@@ -3460,6 +3463,9 @@ class VideoStudio extends LitElement {
       if (this.needsClip) {
         menu.append(menuItem('image-in', t('video.reference.addFrame'), () => this.captureFrameForVideo()));
       } else {
+        if (this.trayKinds.video) {
+          menu.append(menuItem('video', t('video.output.useAsReference'), () => this.useClipAsReference(clip.id)));
+        }
         // One door per mode that reads a clip. A model whose only such mode is Edit keeps the
         // words it always had.
         this.clipModes.forEach((mode) => menu.append(menuItem('brush',
@@ -3483,6 +3489,25 @@ class VideoStudio extends LitElement {
       remove.className = 'mobile-preview-action';
       menu.append(remove);
     }
+  }
+
+  // A finished clip into the tray as a reference clip. A clip the studio made goes by its
+  // operation id, so the run reads it on the server and the request carries no bytes.
+  async useClipAsReference(clipId) {
+    closeMenus();
+    const clip = this.clips.find((one) => one.id === clipId);
+    if (!clip?.url) return;
+    const epoch = this.captureInputEpoch();
+    let blob;
+    try {
+      blob = await (await fetch(clip.url)).blob();
+    } catch (error) {
+      this.setError(t('video.tray.unreadable', {name: clip.name}));
+      return;
+    }
+    const resultId = clip.kind === 'source' ? '' : (clip.metadata?.operationId || '');
+    const file = new File([blob], `${clip.name}.mp4`, {type: blob.type || 'video/mp4'});
+    if (await this.addClipEntry(file, epoch, resultId ? {resultId} : {})) navigate('controls', 'video-prompt');
   }
 
   // The menu's door into Edit: the clip is in hand, and the page owns the mode switch.

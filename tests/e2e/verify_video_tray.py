@@ -17,6 +17,7 @@ the run body the page sends without running it. What they check:
 - a mode or a model that does not use an entry keeps it, marks it and holds the run.
 """
 
+import base64
 import json
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 from video_tray_records import multimodal_capabilities, plan_answer, record_json
+from voice_helpers import choose_voice_profile
 
 PORT = sys.argv[1]
 BASE = f"http://127.0.0.1:{PORT}"
@@ -371,6 +373,148 @@ def check_hidden_keyframes(browser, files):
     page.close()
 
 
+def check_gallery_doors(browser, files):
+    """The Gallery's doors into the tray, on MiniMax H3 on MLX as the stub serves it: a finished
+    clip goes in as a reference clip by its operation id, a voice take as the role its Generate
+    does not take by default, and an image as a picture."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page, sent, errors = open_page(browser)
+    plans = []
+
+    def heard(request, plans=plans):
+        if request.url.endswith("/videos/plan"):
+            plans.append(json.loads(request.post_data or "{}"))
+
+    page.on("request", heard)
+    clip = base64.b64encode(Path(files["walk.mp4"]).read_bytes()).decode("ascii")
+    page.evaluate(
+        """async (data) => {
+          const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+          await videoStudio.addGeneratedClip(new Blob([bytes], {type: 'video/mp4'}),
+            {operationId: 'op-gallery', duration: 3, prompt: 'A walk.', backend: 'minimax_h3'});
+        }""",
+        clip,
+    )
+    page.locator("[data-action=toggle-output-menu]").click()
+    door = page.locator("#video-output-menu").get_by_role("menuitem", name="Use as video reference", exact=True)
+    check("a finished clip offers Use as video reference", door.count() == 1)
+    door.click()
+    page.wait_for_function("() => videoStudio.trayEntries.some(e => e.kind === 'video')")
+    entry = page.evaluate("() => videoStudio.trayEntries.map(e => ({kind: e.kind, resultId: e.resultId}))")
+    check(
+        "the clip joins the tray by its operation id",
+        entry == [{"kind": "video", "resultId": "op-gallery"}],
+        str(entry),
+    )
+    page.fill("#video-prompt", "<Video 1> walks on.")
+    wait_labels(page, [["<Video 1>"]], "the reused clip takes the plan's label")
+    planned = [e for body in plans for e in body.get("references") or [] if e.get("kind") == "video"]
+    check(
+        "the plan names the result, with no bytes",
+        bool(planned)
+        and planned[-1].get("result_id") == "op-gallery"
+        and "bytes" not in planned[-1]
+        and "data" not in planned[-1],
+        str(planned[-1:]),
+    )
+    body = submit(page, sent) or {}
+    listed = [e for e in body.get("references") or [] if e.get("kind") == "video"]
+    check(
+        "the run names the result and carries no bytes or name",
+        listed == [{"kind": "video", "result_id": "op-gallery", "with_sound": False}],
+        str(listed),
+    )
+    role = page.evaluate("() => videoAudioRole()")
+    check("a model that takes a track in two roles offers the other one", role == "reference", role)
+    check("an image can go in as a picture here", page.evaluate("() => videoTakesPictures()") is True)
+    check("no page error (gallery)", not errors, str(errors))
+    page.close()
+
+    # A voice take, through its own menu.
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    voice = context.new_page()
+    voice_errors = []
+    voice.on("pageerror", lambda error: voice_errors.append(str(error)))
+    context.request.post(BASE + "/api/v1/voice/backend", data={"backend": "auk_base"})
+    voice.goto(BASE + "/?workspace=voice&lang=en")
+    voice.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
+    choose_voice_profile(voice)
+    voice.locator("#voice-text").fill("A take for the tray.")
+    voice.locator("#voice-generate").click()
+    voice.wait_for_function(
+        "document.getElementById('voice-studio').takesCount === 1 && !document.getElementById('voice-studio').locked"
+    )
+    voice.wait_for_function("document.getElementById('voice-audio-preview').duration > .3")
+    voice.locator("#voice-track-toggle").click()
+    other = voice.locator("#voice-selected-video-role")
+    check(
+        "the voice menu offers the other role by name",
+        other.count() == 1 and other.inner_text() == "Use as audio reference in Video",
+        other.all_inner_texts(),
+    )
+    other.click()
+    voice.wait_for_function("() => document.getElementById('media-video-mode').getAttribute('aria-pressed') === 'true'")
+    voice.wait_for_function("() => videoStudio.trayEntries.some(e => e.kind === 'audio')", timeout=10000)
+    held = voice.evaluate("() => ({drive: Boolean(videoStudio.audio), sounds: videoStudio.trayEntries.length})")
+    check("the take lands in the tray, not the soundtrack", held == {"drive": False, "sounds": 1}, str(held))
+    check("no page error (voice)", not voice_errors, str(voice_errors))
+    context.close()
+
+    # A song, through its own menu. The stub marks a song a stub, which offers no send, so the
+    # metadata says otherwise, as verify_music.py does.
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    music = context.new_page()
+    music_errors = []
+    music.on("pageerror", lambda error: music_errors.append(str(error)))
+
+    def real_song(route):
+        answer = route.fetch()
+        route.fulfill(response=answer, json={**answer.json(), "stub": False})
+
+    music.route("**/operations/*/metadata", real_song)
+    music.goto(BASE + "/?workspace=music&lang=en")
+    music.locator("#music-style").fill("English, warm piano pop, 88 BPM")
+    music.locator("#music-generate").click()
+    music.locator(".music-song").first.wait_for(timeout=60000)
+    door = music.locator(".music-output-details [data-music-send-role=reference]")
+    door.wait_for(state="attached", timeout=10000)
+    check(
+        "the music menu offers the other role by name",
+        door.inner_text() == "Use as audio reference in Video",
+        door.inner_text(),
+    )
+    door.evaluate("(button) => button.click()")
+    music.wait_for_function("() => videoStudio.trayEntries.some(e => e.kind === 'audio')", timeout=10000)
+    check("the song lands in the tray", not music.evaluate("() => Boolean(videoStudio.audio)"))
+    check("no page error (music)", not music_errors, str(music_errors))
+    context.close()
+
+    # An image result, through the stage's More menu.
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    image = context.new_page()
+    image_errors = []
+    image.on("pageerror", lambda error: image_errors.append(str(error)))
+    image.goto(BASE + "/?lang=en")
+    image.locator("#prompt").fill("A blue ceramic cup on a table")
+    image.locator("#go").click()
+    # The stage draws its menu again when the run settles, so the press waits for that.
+    image.locator("#go[data-state='busy']").wait_for(state="visible", timeout=30000)
+    image.locator("#go[data-state='idle']").wait_for(state="visible", timeout=60000)
+    image.get_by_role("button", name="More actions", exact=True).wait_for(timeout=60000)
+    image.get_by_role("button", name="More actions", exact=True).click()
+    picture_door = image.get_by_role("menuitem", name="Use as picture in Video", exact=True)
+    keyframe_door = image.get_by_role("menuitem", name="Use as video reference", exact=True)
+    check(
+        "the image menu offers a picture door beside the keyframe door",
+        picture_door.count() == 1 and keyframe_door.count() == 1,
+    )
+    picture_door.click()
+    image.wait_for_function("() => videoStudio.pictures.length === 1", timeout=10000)
+    check("the image lands as a picture", image.evaluate("() => videoStudio.imageReferences.length") == 0)
+    check("no page error (image)", not image_errors, str(image_errors))
+    context.close()
+
+
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     files = fixtures(Path(folder))
     browser = playwright.chromium.launch()
@@ -379,6 +523,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_model_switch(browser, files)
     check_source_sound(browser, files)
     check_hidden_keyframes(browser, files)
+    check_gallery_doors(browser, files)
     browser.close()
 
 print("FAILURES:", failures, flush=True)

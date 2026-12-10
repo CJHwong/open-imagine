@@ -1695,15 +1695,40 @@
     return true;
   }
 
-  function shareImageWithVideo(entry) {
+  // The Generate mode of the video model in force, which every Gallery door opens.
+  function videoGenerateRecord() {
+    return ((STUDIO.video && STUDIO.video.capabilities && STUDIO.video.capabilities.modes) || [])
+      .find(function (mode) { return mode.id === 'generate'; }) || null;
+  }
+
+  // The audio role a Gallery door offers beside the default one, or '' when Generate takes a
+  // track in one role only.
+  function videoAudioRole() {
+    const generate = videoGenerateRecord();
+    const roles = ((generate && generate.references) || []).filter(function (kind) { return kind.kind === 'audio'; })
+      .map(function (kind) { return kind.role; });
+    if (roles.length < 2) return '';
+    return (generate.default_audio_role || 'drive') === 'reference' ? 'drive' : 'reference';
+  }
+
+  // Whether Generate runs pictures beside its keyframes, so an image can go in as either.
+  function videoTakesPictures() {
+    const generate = videoGenerateRecord();
+    return Boolean(generate && generate.max_pictures && generate.max_references && generate.pictures_with_keyframes);
+  }
+
+  // `kind` is "picture" to put the image in the References tray; without one it is a keyframe.
+  function shareImageWithVideo(entry, kind = '') {
     dataUrlFor(entry).then(function (src) {
       chooseVideoMode('generate');
-      videoStudio.addImageReference({
+      const image = {
         id: 'image-' + entry.id,
         name: t('page.seed.imageName', {seed: entry.seed}),
         src: src,
         base64: base64FromDataUrl(src),
-      });
+      };
+      if (kind === 'picture') videoStudio.addPicture(image);
+      else videoStudio.addImageReference(image);
       setMediaMode('video').then(function () { if (mediaMode === 'video') setPane('controls'); });
     }).catch(function (error) {
       showToast('error', t('page.error.imageAsVideoRef', {message: error.message}));
@@ -3006,6 +3031,7 @@
       referFrom: referFrom,
       editThis: editThis,
       useInVideo: shareImageWithVideo,
+      videoTakesPictures: videoTakesPictures,
       refreshForm: function () { return formApi.refreshForm(); },
       growPrompt: function () { return formApi.growPrompt(); },
       openTemplates: function () { return formApi.openTemplates(); },
@@ -3568,6 +3594,7 @@
           translateServerLabels(STUDIO);
           musicStudio.configure?.({capabilities: music.capabilities, clientId: CLIENT_ID, libraryId: LIBRARY_ID,
             keeping: () => keeping, autoplay: () => autoplay, notify: showToast, onSendToVideo: sendVoiceToVideo,
+            videoAudioRole: videoAudioRole,
             onBusyChange: () => { setWorkspaceControlsDisabled(); renderBackendSelector(); }});
         }
         const voice = state.voice;
@@ -3582,7 +3609,7 @@
           translateServerLabels(STUDIO);
           if (voiceStudio.configure) voiceStudio.configure({capabilities: voice.capabilities, clientId: CLIENT_ID,
             libraryId: LIBRARY_ID, keeping: function () { return keeping; }, autoplay: function () { return autoplay; }, notify: showToast,
-            onSendToVideo: sendVoiceToVideo,
+            onSendToVideo: sendVoiceToVideo, videoAudioRole: videoAudioRole,
             onBusyChange: function () { setWorkspaceControlsDisabled(); renderBackendSelector(); }});
         }
         const image = state.image;

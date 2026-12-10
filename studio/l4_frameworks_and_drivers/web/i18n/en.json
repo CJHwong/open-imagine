@@ -1808,5 +1808,11 @@
     "one": "it takes at most {count} keyframe.",
     "other": "it takes at most {count} keyframes."
   },
-  "video.audio.needsVisual": "An audio reference needs a picture or a clip beside it, and a keyframe is neither. Add one first, or use the sound as the soundtrack."
+  "video.audio.needsVisual": "An audio reference needs a picture or a clip beside it, and a keyframe is neither. Add one first, or use the sound as the soundtrack.",
+  "video.output.useAsReference": "Use as video reference",
+  "voice.action.sendVideo_reference": "Use as audio reference in Video",
+  "voice.action.sendVideo_drive": "Use as soundtrack in Video",
+  "music.menu.send_video_reference": "Use as audio reference in Video",
+  "music.menu.send_video_drive": "Use as soundtrack in Video",
+  "stage.menu.videoPicture": "Use as picture in Video"
 }

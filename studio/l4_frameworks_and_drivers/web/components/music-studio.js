@@ -2496,6 +2496,14 @@ class MusicStudio extends HTMLElement {
       });
       send.dataset.musicSend = ''; send.dataset.stub = String(song.stub);
       send.disabled = this.busy || song.stub;
+      // A video model that takes a track in two roles gets a second door, for the role its
+      // Generate does not put a track in by default.
+      const otherRole = this.options.videoAudioRole?.() || '';
+      const sendAs = otherRole ? menuItem('music', t(`music.menu.send_video_${otherRole}`), () => {
+        if (this.busy || song.stub) return;
+        this.options.onSendToVideo({blob: song.blob, name: `music-${song.seed}.wav`}, otherRole).catch(error => this.options.notify('error', error.message));
+      }) : null;
+      if (sendAs) { sendAs.dataset.musicSendRole = otherRole; sendAs.disabled = send.disabled; }
       const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'icon-btn danger labeled-action icon-only'; remove.setAttribute('aria-label', t('music.common.delete'));
       remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg><span class="control-label"></span>';
       remove.querySelector('.control-label').textContent = t('ui.action.remove');
@@ -2546,7 +2554,7 @@ class MusicStudio extends HTMLElement {
       toggle.setAttribute('aria-controls', menu.id); toggle.setAttribute('aria-expanded', 'false'); toggle.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label"></span>'; toggle.querySelector('.control-label').textContent = t('ui.action.more'); toggle.addEventListener('click', () => toggleMenu(menu));
       // A score has no recording, so it never offers Send to Video.
       menu.append(...(song.score ? [useScore] : []), ...(song.sourceId ? [useOriginal] : []),
-        ...(hasAudio ? [useReference, send] : []));
+        ...(hasAudio ? [useReference, send, ...(sendAs ? [sendAs] : [])] : []));
       const reuse = menuItem('text', t('music.menu.reuse'), () => {
         if (this.busy) return;
         for (const key of ['style', 'lyrics']) this.controls.querySelector('#music-' + key).value = song.settings?.[key] || '';
