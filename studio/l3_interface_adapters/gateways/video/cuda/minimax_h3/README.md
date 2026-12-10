@@ -336,7 +336,9 @@ What a job gets:
 - A file trained for clips without pictures does not run in a clip with pictures, and the
   reverse. A file in diffusers' own names, with no partition, is a file for clips without
   pictures.
-- A LoRA beside an audio track is refused, as on the Mac. No run has tried one.
+- A LoRA runs beside a drive or a reference track on Generate. A LoRA is a forward hook on the
+  transformer's layers, which read audio rows as they read video rows, and Remake already runs
+  its LoRA with a drive. No plain Generate has run one beside a track on hardware.
 
 Some community LoRAs damage Base at the scale their card names. The table lists the LoRAs that
 were run. It is an example, not a default. Read each license before you use a LoRA.

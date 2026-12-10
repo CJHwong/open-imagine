@@ -9,7 +9,7 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput, StudioError
 from studio.l1_entities.lora import LoraSkip, LoraUse, lora_unfit
-from studio.l1_entities.reference import AUDIO, PICTURE, REFERENCE, VIDEO
+from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, VIDEO
 from studio.l1_entities.video_job import (
     VideoAudio,
     VideoClipReference,
@@ -219,13 +219,34 @@ def test_a_lora_whose_file_is_gone_is_refused_by_its_id_before_the_child(tmp_pat
     child.request.assert_not_called()
 
 
-def test_a_lora_with_an_audio_track_is_refused_as_on_the_mac(tmp_path):
-    # No run has tried a LoRA beside a track, so CUDA refuses it in the Mac's words.
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+@pytest.mark.parametrize(
+    "track",
+    [{"audio": sound(), "audio_role": DRIVE}, {"pictures": (picture(),), "audio": sound(), "audio_role": REFERENCE}],
+)
+def test_a_generate_lora_rides_beside_a_drive_or_a_reference_track(tmp_path, capabilities, track):
+    """The child hooks a LoRA onto the transformer's layers, which read audio rows as they read
+    video rows, and a drive only holds rows between steps, so a track changes nothing about it."""
     table = lora_table(tmp_path, "old_film")
     child = Mock()
+    child.request.return_value = reply()
+
+    MinimaxH3CudaBackendGateway(child, capabilities, loras=table).run(job(**track, loras=(LoraUse("old_film", 1.0),)))
+
+    sent = child.request.call_args.args[0]
+    assert [lora["id"] for lora in sent["loras"]] == ["old_film"]
+    assert ("audio_drive" in sent) == (track["audio_role"] == DRIVE)
+    assert ("audio" in sent) == (track["audio_role"] == REFERENCE)
+
+
+def test_a_mode_that_takes_no_lora_beside_a_track_is_refused_by_its_own_flag(tmp_path):
+    table = lora_table(tmp_path, "old_film")
+    child = Mock()
+    generate = replace(CAPABILITIES.mode("generate"), loras_with_audio=False, derived_loras_with_audio=False)
+    capabilities = replace(CAPABILITIES, loras_with_audio=True, modes=(generate, *CAPABILITIES.modes[1:]))
     with pytest.raises(InvalidJob, match="H3 applies no LoRA to a clip that follows a track"):
-        MinimaxH3CudaBackendGateway(child, loras=table).run(
-            job(pictures=(picture(),), audio=sound(), audio_role=REFERENCE, loras=(LoraUse("old_film", 1.0),))
+        MinimaxH3CudaBackendGateway(child, capabilities, loras=table).run(
+            job(audio=sound(), audio_role=DRIVE, loras=(LoraUse("old_film", 1.0),))
         )
     child.request.assert_not_called()
 

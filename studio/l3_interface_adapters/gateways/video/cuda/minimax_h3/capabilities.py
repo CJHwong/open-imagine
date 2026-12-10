@@ -255,6 +255,12 @@ GENERATE = VideoMode(
     # diffusers' own total (before_encoder.py:175): 12 references of any kind in one request.
     max_media_references=UPSTREAM_REFERENCES,
     default_audio_role=REFERENCE,
+    # A LoRA is a forward hook on the transformer's linear layers (the child's `attach_lora`),
+    # which read audio rows as they read video rows. A drive only holds its rows between steps,
+    # and a reference track is one more reference, so a track changes nothing about the hooks.
+    # Remake already runs its LoRA with the source's sound as a drive. No plain generate has run
+    # a LoRA beside a track on hardware yet.
+    loras_with_audio=True,
     # Keyframes beside pictures, reference clips or audio references ride the `ref2va` layout,
     # each spliced in on its own frame (the child's `splice_keyframes`), as Remake runs them.
     pictures_with_keyframes=True,

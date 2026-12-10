@@ -338,7 +338,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     ) -> VideoResult:
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
-        if job.loras and job.audio is not None and not self._capabilities.loras_with_audio:
+        if job.loras and job.audio is not None and not self._capabilities.mode(job.mode).loras_with_audio:
             raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
         remake = transformer_run(job, self._transformers, self._capabilities.name)
         if remake:
