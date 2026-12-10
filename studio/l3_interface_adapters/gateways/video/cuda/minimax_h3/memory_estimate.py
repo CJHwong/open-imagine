@@ -25,13 +25,16 @@ from studio.l1_entities.reference import REFERENCE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
+    CAPABILITIES,
     MAX_FRAMES,
     MIN_FRAMES,
+    MOST_PIXELS,
     PICTURE_EDGE,
     REFERENCE_EDGE,
     SCORE_SOURCE_SECONDS,
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import (
+    CELL,
     FPS,
     H3Cost,
     ReferenceFacts,
@@ -44,8 +47,20 @@ from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine
 from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import RequestMedia, request_media
 
 MAX_DIMENSION = 1280
-# The largest canvas a source run of unknown size can take.
-LARGEST = (1280, 704)
+
+
+def _largest_source_canvas() -> tuple[int, int]:
+    """The source canvas with the most cells that the child takes: each side on the grid and at
+    most the longest side, and at most MOST_PIXELS (`source_canvas` in the child). It is 1152 x
+    896, 1,008 cells, over 1280 x 800's 1,000 and 1280 x 704's 880."""
+    step = CAPABILITIES.dimension_step
+    sides = range(CAPABILITIES.min_dimension, CAPABILITIES.max_dimension + 1, step)
+    fitting = ((wide, tall) for wide in sides for tall in sides if wide >= tall and wide * tall <= MOST_PIXELS)
+    return max(fitting, key=lambda canvas: (canvas[0] // CELL) * (canvas[1] // CELL))
+
+
+# The largest canvas a source run of unknown size can take, so a plan never reads under the run.
+LARGEST = _largest_source_canvas()
 
 
 @dataclass(frozen=True)

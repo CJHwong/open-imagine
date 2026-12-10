@@ -257,8 +257,9 @@ def test_a_source_run_between_calibration_runs_is_a_bound_and_past_them_names_no
     assert isinstance(between, Bounded) and 72.3 < between < 102.3
     assert isinstance(under, Bounded) and under == 72.3
     assert past is None
-    # Without the source's size the run takes the largest canvas, and is a bound even on a point.
-    assert isinstance(unknown, Bounded) and unknown == 78.3
+    # Without the source's size the run takes the largest canvas, 1152 x 896, and is a bound.
+    largest = estimate_peak_gib({"mode": "extend", "num_frames": 124, **source(1152, 896, 145)})
+    assert isinstance(unknown, Bounded) and unknown == largest and unknown > 78.3
 
 
 @pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio"))
@@ -286,3 +287,40 @@ def test_a_source_run_past_its_line_names_no_figure():
     fit = replace(BASE_FIT, score=PeakLine(((1, 70.0),)))
 
     assert estimate_with(fit, {"mode": "video_to_audio"}, 288) is None
+
+
+def accepted_canvases():
+    """Every source canvas the child reads a source on: `source_canvas` keeps a source on the grid
+    within the longest side and MOST_PIXELS, either way round."""
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES, MOST_PIXELS
+
+    sides = range(CAPABILITIES.min_dimension, CAPABILITIES.max_dimension + 1, CAPABILITIES.dimension_step)
+    return [(wide, tall) for wide in sides for tall in sides if wide * tall <= MOST_PIXELS]
+
+
+SOURCE_PLANS = (
+    *({"mode": "extend", "num_frames": frames} for frames in (73, 124, 200, 328)),
+    *({"mode": "video_to_audio", "source_frames": frames} for frames in (73, 124, 200, 345)),
+    {"mode": "video_to_audio"},
+)
+
+
+@pytest.mark.parametrize("plan", SOURCE_PLANS, ids=lambda plan: "-".join(str(value) for value in plan.values()))
+def test_a_source_plan_without_the_sources_size_never_reads_under_any_size_it_may_have(plan):
+    """A plan that admits a run the decoded size then refuses is a lie the user pays for: the plan
+    reads None where any size reads None, and otherwise at least what every size reads."""
+    planned = estimate_peak_gib(plan)
+
+    for width, height in accepted_canvases():
+        decoded = estimate_peak_gib({**plan, "source_width": width, "source_height": height})
+        if decoded is None:
+            assert planned is None, (width, height)
+        else:
+            assert planned is None or planned >= decoded, (width, height)
+
+
+def test_the_largest_source_canvas_is_the_one_with_the_most_cells_not_the_widest():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import LARGEST
+
+    assert LARGEST == (1152, 896)
+    assert max((wide // 32) * (tall // 32) for wide, tall in accepted_canvases()) == 36 * 28
