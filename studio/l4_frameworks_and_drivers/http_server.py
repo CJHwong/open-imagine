@@ -436,7 +436,7 @@ def make_handler(
         def _connect_qr(self) -> None:
             if connect is None or not connect.status().running:
                 self._send(
-                    "The phone connection is off. Set [connect] enabled = true and restart the studio.",
+                    "Phone access is off. Add a device key to connect.allow and restart with --connect.",
                     status=404,
                     content_type="text/plain",
                 )

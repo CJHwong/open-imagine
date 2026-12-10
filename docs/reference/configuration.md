@@ -16,7 +16,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `--allow-origin` | None | Let a page at this origin post, such as a Tailscale serve URL. Repeat it for each origin. See [Open from another device](../how-to/open-from-another-device.md). |
 | `--prepare` | Off | Load each configured model and its prompt rewriter once, building any pack, then exit. A model with a declared file missing refuses to run, and only a prepare builds a pack. |
 | `--stub` | Off | Simulated engines: placeholder images, a Voice test tone, and Video metadata. No model loading. |
-| `--connect[=on|off]` | On | Start the phone connection and print its QR code. `--connect=off` disables it for this start. |
+| `--connect[=on|off]` | Off | Start the phone connection and print its QR code for enrolled devices. |
 
 ## Settings
 
@@ -35,7 +35,8 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[queue].max_megabytes` | `256`. The media the waiting operations may hold together. A request that would pass it answers `429`. `0` removes the budget. |
 | `[queue].max_in_flight_megabytes` | `128`. The request bodies read at one time, in total. A 64 MB clip is about 93 MB of base64 while it arrives, which the queue's byte cap counts only after parsing. A body that finds no room answers `429`. `0` removes the budget. |
 | `[private].max_megabytes` | `512`. The encrypted bytes private results may hold on disk. The oldest goes first, and a caller whose result went reads "no retained result". `0` removes the budget. |
-| `[connect].enabled` | `true`. Start the dumbpipe listener and print a phone pairing QR code at startup. |
+| `[connect].enabled` | `false`. Start the phone listener and print a QR code at startup when enabled. |
+| `[connect].allow` | A list of device public keys. The listener needs at least one key to start. |
 | `[connect].transport` | `dumbpipe`. The Tailcat adapter is not built yet. |
 | `[connect].studio_port` | `8765`. The port the phone binds on its own loopback. Keep it equal to the studio's `--port`. |
 | `[connect].dumbpipe_path` | Blank runs the precompiled `openimagine-pipe` build for this platform in `studio/l4_frameworks_and_drivers/bin`. Set a path to use another build. |
@@ -214,22 +215,15 @@ the preferences file to return to the configured default.
 
 ## Phone connection
 
-Phone connections start by default. The dumbpipe listener binds `127.0.0.1:studio_port`
-and prints a QR code after the server binds. `--connect=off` disables it for one start.
-Set `[connect] enabled = false` to keep it off. `--connect` or `--connect=on` overrides that setting.
-The QR carries the ticket and the loopback
-port. The phone runs `dumbpipe connect-tcp` and opens `http://127.0.0.1:<port>` in
-its embedded browser.
+1. In the phone app, open **Device public key** and copy the key.
+2. Add the key to the `[connect].allow` list in `studio.toml`.
+3. Start the studio with `--connect`, or set `[connect].enabled = true`.
+4. Scan the QR code the studio prints.
 
-The ticket is a credential. Anyone who scans it reaches the studio, including its
-model settings and public operations. Rotate the identity file and restart to revoke
-it. The file is created with mode 0600 and is never logged. The listener binds
-loopback only; nothing is exposed on the local network.
+The QR carries the studio address and the phone's loopback port. The listener
+only forwards traffic for devices in the allowlist. To remove a device, remove
+its key and restart Studio. **New code** rotates the studio address and requires
+each enrolled phone to scan again. Studio stores its identity with mode `0600`.
 
-The terminal prints the pairing QR once the listener runs. The page's **Phone** button
-shows the same QR, and **New code** rotates the identity and restarts the listener, so
-every phone that held the old ticket stops working. The app stores the ticket from the
-QR and keeps it. The ticket stays the same across a restart while the identity file
-stays. The studio exits at startup when the connection is enabled but the transport
-cannot start, instead of leaving the feature on and broken. The Tailcat adapter is not
-built yet; the transport port exists so it can be added without changing the app.
+A custom transport binary must support device authorization. The studio reports
+an error when the listener cannot start.

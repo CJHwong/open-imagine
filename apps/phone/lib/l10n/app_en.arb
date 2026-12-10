@@ -5,6 +5,8 @@
   "yourStudio": "Your studio",
   "scanHint": "Scan the code from Settings > Phone on your studio.",
   "scanTheCode": "Scan the code",
+  "deviceKey": "Device public key",
+  "deviceKeyUnavailable": "Could not get the device public key.",
   "scanNewCode": "Scan a new code",
   "connected": "Connected",
   "connecting": "Connecting",

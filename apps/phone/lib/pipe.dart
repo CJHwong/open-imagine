@@ -36,6 +36,8 @@ typedef _StartNative = Int32 Function(Pointer<Utf8>, Uint16, Pointer<Utf8>);
 typedef _Start = int Function(Pointer<Utf8>, int, Pointer<Utf8>);
 typedef _StopNative = Void Function();
 typedef _Stop = void Function();
+typedef _DeviceKeyNative = Int32 Function(Pointer<Utf8>, Pointer<Uint8>);
+typedef _DeviceKey = int Function(Pointer<Utf8>, Pointer<Uint8>);
 
 class FFIPipeTransport implements PipeTransport {
   static const MethodChannel _channel = MethodChannel('open_imagine/native');
@@ -44,6 +46,8 @@ class FFIPipeTransport implements PipeTransport {
 
   _Start? _start;
   _Stop? _stop;
+  _DeviceKey? _deviceKey;
+  Future<String>? _identityInProgress;
   bool _running = false;
   int _generation = 0;
   String? _error;
@@ -56,7 +60,13 @@ class FFIPipeTransport implements PipeTransport {
 
   /// One identity per device. A new one on every start would make the studio
   /// show the same phone as a new device after each restart.
-  Future<String> _identity() async {
+  Future<String> _identity() {
+    return _identityInProgress ??= _loadIdentity().whenComplete(() {
+      _identityInProgress = null;
+    });
+  }
+
+  Future<String> _loadIdentity() async {
     final stored = await _storage.read(key: _secretKey);
     if (stored != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(stored)) {
       return stored;
@@ -71,12 +81,31 @@ class FFIPipeTransport implements PipeTransport {
   }
 
   Future<void> _load() async {
-    if (_start != null) return;
+    if (_deviceKey != null) return;
     final directory =
         await _channel.invokeMethod<String>('nativeLibraryDir') ?? '';
     final library = DynamicLibrary.open('$directory/libopenimagine_pipe.so');
     _start = library.lookupFunction<_StartNative, _Start>('oi_pipe_start');
     _stop = library.lookupFunction<_StopNative, _Stop>('oi_pipe_stop');
+    _deviceKey = library.lookupFunction<_DeviceKeyNative, _DeviceKey>(
+      'oi_pipe_device_key',
+    );
+  }
+
+  Future<String> deviceKey() async {
+    await _load();
+    final identity = await _identity();
+    final secret = identity.toNativeUtf8();
+    final output = malloc<Uint8>(64);
+    try {
+      if (_deviceKey!(secret, output) != 0) {
+        throw StateError('Could not derive the device public key.');
+      }
+      return String.fromCharCodes(output.asTypedList(64));
+    } finally {
+      malloc.free(output);
+      malloc.free(secret);
+    }
   }
 
   @override
