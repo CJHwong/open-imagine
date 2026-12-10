@@ -432,13 +432,18 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             for index, entry in enumerate(payload.get("references", ()))
             if entry["kind"] == "video"
         ]
-        if not clips:
-            return
+        # The run takes out what the memory check read of its media: its clips, and the source of
+        # an extend or a video to audio, which the run reads no facts of here.
+        read = [str(clip["data"]) for clip in clips]
+        if isinstance(payload.get("source"), str):
+            read.append(payload["source"])
         try:
+            if not clips:
+                return
             reply = self._probe_clips(clips)
         finally:
-            for clip in clips:
-                self._probed.pop(_digest(str(clip["data"])), None)
+            for encoded in read:
+                self._probed.pop(_digest(encoded), None)
         # An edit's one clip is its source, held to the source's own rule.
         record = self._capabilities.mode(mode)
         kind = record.kind(SOURCE) or record.kind(VIDEO)

@@ -881,3 +881,18 @@ def test_a_clip_that_is_not_base64_is_still_read_by_its_text():
     gateway = MinimaxH3CudaBackendGateway(engine(), probe=probe)
     gateway._check_clips({"references": [{"kind": "video", "data": "not base64!"}]})
     assert probe.request.call_args.args[0]["clips"][0]["data"] == "not base64!"
+
+
+def test_a_source_run_takes_out_what_its_memory_check_read_of_the_source():
+    """An extend or a video to audio reads its source's facts only for the memory check, so the
+    run removes them: no digest of a private source stays behind it."""
+    child = Mock()
+    child.running.return_value = False
+    child.request.return_value = {"mp4": encoded(b"mp4"), "width": 512, "height": 288, "frames": 73, "frame_rate": 24}
+    gateway = MinimaxH3CudaBackendGateway(child, probe=engine(False, READ))
+    gateway.media_facts({"mode": "video_to_audio", "source": {"data": encoded(b"clip")}})
+    assert len(gateway._probed) == 1
+
+    gateway.run(scoring())
+
+    assert gateway._probed == {}
