@@ -346,8 +346,13 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             payload = remake_payload(job, self._capabilities.name, self._schedule)
         else:
             payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
-        found = self._check_clips(payload, job.mode)
-        self._sound_as_found(payload, found, job.mode)
+        try:
+            found = self._check_clips(payload, job.mode)
+            self._sound_as_found(payload, found, job.mode)
+        except InvalidJob as error:
+            # The checks send a loaded child a probe and nothing else, so the model is as it was,
+            # and the run use case keeps it loaded only for a RejectedInput.
+            raise RejectedInput(str(error)) from None
         payload.update(remake)
         if job.loras:
             # The child loads each file itself. The path goes to it on stdin and nowhere else.

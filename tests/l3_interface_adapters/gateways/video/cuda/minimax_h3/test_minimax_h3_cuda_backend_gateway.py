@@ -1145,3 +1145,28 @@ def test_a_reference_clip_sent_with_its_sound_but_holding_none_is_refused_by_its
         MinimaxH3CudaBackendGateway(child, probe=probe).run(make(clips))
 
     child.request.assert_not_called()
+
+
+SILENT = {"frames": 124, "rate": 24, "has_audio": False}
+
+
+@pytest.mark.parametrize(
+    ("reading", "make"),
+    [
+        (SILENT, lambda: job(clips=(VideoClipReference("talk.mp4", b"talk", with_sound=True),), order=(VIDEO,))),
+        ({"error": "unreadable"}, lambda: clip_job("walk.mp4")),
+        ({"frames": 346, "rate": 24, "has_audio": False}, lambda: clip_job("walk.mp4")),
+        ({"error": "unreadable"}, lambda: scoring(mode="extend", num_frames=48)),
+    ],
+    ids=("no-soundtrack", "unreadable-clip", "long-clip", "unreadable-source"),
+)
+def test_a_clip_refused_before_the_run_keeps_the_loaded_model(reading, make):
+    """A warm child answers the probe and is never sent the job, so the engine is as it was. The
+    refusal is a RejectedInput, which the run use case leaves loaded; a plain InvalidJob freed the
+    model, and the next run on Spark paid a 78 s reload."""
+    child = engine(True, reading)
+
+    with pytest.raises(RejectedInput):
+        MinimaxH3CudaBackendGateway(child).run(make())
+
+    assert [call.args[0]["type"] for call in child.request.call_args_list] == ["probe"]
