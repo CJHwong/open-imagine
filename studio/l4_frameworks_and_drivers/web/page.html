@@ -1034,12 +1034,23 @@
     button.disabled = sharedBusy() || running || rewriting || !ready;
     // The plan is asked before the line is drawn, so a changed form drops the old figure
     // instead of showing the last shape's time beside the new one.
-    // The plan names the references too, so it is asked for as the form changes, prompt or not.
-    if (!running && !rewriting && !sharedBusy()) scheduleVideoPlan();
+    // A ready form asks for its plan. A mode that names its inputs in the prompt also asks for
+    // their labels as media arrive, prompt or not; elsewhere, as on LTX, nothing goes before
+    // the form is ready.
+    if ((ready || videoLabelsOwed(mode)) && !running && !rewriting && !sharedBusy()) scheduleVideoPlan();
     document.getElementById('video-go-sub').textContent =
       videoRunState !== 'idle' ? ''
         : rewriting ? t('page.video.waitRewrite')
           : videoRunReason() || videoPlanText;
+  }
+
+  // Whether the plan owes labels to a form that is not ready: the mode names its inputs in the
+  // prompt, the form holds one (its source counts where the mode has one), and an edit has
+  // its clip.
+  function videoLabelsOwed(mode) {
+    const names = mode.lists_media || mode.numbered_keyframes || mode.max_pictures > 0 || mode.source_label;
+    const held = videoStudio.trayEntries?.length || videoStudio.imageReferences?.length || (mode.source && videoClip.id);
+    return Boolean(names && held && (!mode.needs_clip || videoClip.id));
   }
 
   function setVideoRunState(state) {
@@ -2644,8 +2655,8 @@
     );
     try {
       // The run sheet reads what this page is about to send.
-      videoStudio.rememberRun(settings);
       await videoStudio.settleResults();
+      videoStudio.rememberRun(settings);
       // Capture controls and references before reading any media. A switch in another
       // client may redraw the form while the bytes are being read.
       const payload = videoStudio.requestPayload({

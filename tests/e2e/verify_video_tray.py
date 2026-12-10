@@ -708,7 +708,11 @@ def check_restore(browser, files):
         and held["drive"] == [voice["id"], 0.5],
         str(held),
     )
-    check("the upload is counted as left out", held["error"].startswith("1 medium could not come back"), held["error"])
+    check(
+        "the message names what the run's media replaced, then the upload left out",
+        held["error"].startswith("This run's media replaced the 1 input the form held. 1 medium could not come back"),
+        held["error"],
+    )
     page.fill("#video-prompt", "<Picture 1> walks again.")
     body = submit(page, sent) or {}
     keyframes = [e for e in body.get("references") or [] if "frame_index" in e]
@@ -855,10 +859,138 @@ def check_expired_result(browser, files):
     try:
         with urllib.request.urlopen(started, timeout=60) as answer:
             status = answer.status
+            finish(json.load(answer)["id"])
     except urllib.error.HTTPError as error:
         status = error.code
     check("the studio takes that run, with no 400", status == 202, str(status))
     check("no page error (expired result)", not errors, str(errors))
+    page.close()
+
+
+def check_expired_keyframe(browser, files):
+    """A keyframe that names a result the studio no longer holds goes as its bytes, in the plan
+    and in the run, on the stub alone: no other lane has to land for a page to hold one. The
+    studio answers an expired result and one it never made with the same 404."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page, sent, errors = open_page(browser)
+    looked, plans = [], []
+    page.on(
+        "request",
+        lambda request: (
+            looked.append(request.url.rsplit("/", 1)[1])
+            if request.method == "GET" and "/api/v1/operations/" in request.url
+            else None
+        ),
+    )
+    page.on(
+        "response",
+        lambda response: (
+            plans.append((response.status, response.request.post_data or ""))
+            if response.url.endswith("/videos/plan")
+            else None
+        ),
+    )
+    data = base64.b64encode(Path(files["a.png"]).read_bytes()).decode("ascii")
+    page.evaluate(
+        """data => videoStudio.addImageReference({id: 'old-frame', name: 'old.png', base64: data,
+          src: 'data:image/png;base64,' + data, resultId: 'expired0000'})""",
+        data,
+    )
+    for words in ("<Picture 1> turns.", "<Picture 1> turns slowly.", "<Picture 1> turns."):
+        page.fill("#video-prompt", words)
+        page.wait_for_timeout(1200)
+    last = plans[-1] if plans else (None, "")
+    check(
+        "an expired keyframe is planned as bytes, once asked, and the plan is clean",
+        last[0] == 200
+        and "expired0000" not in last[1]
+        and looked.count("expired0000") == 1
+        and not page.evaluate("() => videoStudio.planError"),
+        str({"status": last[0], "looked": looked, "error": page.evaluate("() => videoStudio.planError")}),
+    )
+    body = submit(page, sent) or {}
+    keyframes = body.get("references") or []
+    check(
+        "the run sends the expired keyframe's bytes",
+        len(keyframes) == 1 and "image" in keyframes[0] and "result_id" not in keyframes[0],
+        str([sorted(e) for e in keyframes]),
+    )
+    status = None
+    if len(keyframes) == 1:
+        started = urllib.request.Request(
+            BASE + "/api/v1/operations",
+            data=json.dumps(
+                {
+                    "kind": "video",
+                    "backend": "minimax_h3",
+                    "mode": "generate",
+                    "prompt": "<Picture 1> turns.",
+                    "width": 512,
+                    "height": 288,
+                    "num_frames": 73,
+                    "frame_rate": 24,
+                    "references": keyframes,
+                }
+            ).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(started, timeout=60) as answer:
+                status = answer.status
+                finish(json.load(answer)["id"])
+        except urllib.error.HTTPError as error:
+            status = error.code
+    check("the studio takes that run, with no 400 (keyframe)", status == 202, str(status))
+    check("no page error (expired keyframe)", not errors, str(errors))
+    page.close()
+
+
+def finish(operation_id):
+    """Wait for a run to end, so the next check can switch the model."""
+    for _ in range(240):
+        with urllib.request.urlopen(BASE + "/api/v1/operations/" + operation_id, timeout=30) as answer:
+            if json.load(answer).get("status") in ("succeeded", "failed", "cancelled"):
+                return
+        time.sleep(0.5)
+
+
+def check_ltx_soundtrack_body(browser, files):
+    """An LTX soundtrack goes in the body LTX always got: a name and its data, with no role, since
+    LTX reads a track one way only."""
+    api("/api/v1/videos/backend", {"backend": "ltx_2_5"})
+    page, sent, errors = open_page(browser)
+    page.locator("#video-media-upload").set_input_files([files["rain.wav"]])
+    page.wait_for_function("() => Boolean(videoStudio.audio)")
+    page.fill("#video-prompt", "Rain on a tin roof at night.")
+    body = submit(page, sent) or {}
+    audio = body.get("audio") or {}
+    check("an LTX soundtrack carries no role", sorted(audio) == ["data", "name"], str(sorted(audio)))
+    check("no page error (LTX soundtrack)", not errors, str(errors))
+    page.close()
+
+
+def check_ltx_plan_gate(browser):
+    """LTX asks for no plan before its form is ready, as main did: not on an empty prompt, and
+    not in Edit with no clip. A ready form asks once more."""
+    api("/api/v1/videos/backend", {"backend": "ltx_2_5"})
+    page, _sent, errors = open_page(browser)
+    plans = []
+    page.on("request", lambda request: plans.append(request.url) if request.url.endswith("/videos/plan") else None)
+    page.wait_for_timeout(1500)
+    empty = len(plans)
+    page.evaluate("() => chooseVideoMode('edit')")
+    page.wait_for_timeout(1500)
+    edit = len(plans) - empty
+    page.evaluate("() => chooseVideoMode('generate')")
+    page.fill("#video-prompt", "A red sailboat crosses calm water.")
+    page.wait_for_timeout(1500)
+    ready = len(plans) - empty - edit
+    check(
+        "LTX plans only a ready form",
+        empty == 0 and edit == 0 and ready >= 1,
+        str({"empty prompt": empty, "edit with no clip": edit, "ready": ready}),
+    )
+    check("no page error (LTX plan gate)", not errors, str(errors))
     page.close()
 
 
@@ -891,11 +1023,13 @@ def recorded(page, operation_id, record, results):
 
 
 def check_restore_kept(browser, files, operation_id):
-    """A run whose media cannot come back, here an upload and a result the studio no longer
-    holds, leaves the form as it was: the person's picture stays, and the toast counts both."""
+    """A run whose media cannot come back, here an upload, an entry that is no record at all and
+    a result the studio no longer holds, leaves the form as it was: the person's picture stays,
+    and the message counts all three."""
     page, _sent, errors = open_page(browser)
     record = [
         {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload", "id": "0123456789abcdef"},
+        None,
         {"field": "pictures", "position": 1, "kind": "picture", "origin": "result", "id": "gone"},
     ]
     recorded(page, operation_id, record, {})
@@ -904,7 +1038,7 @@ def check_restore_kept(browser, files, operation_id):
     held = page.evaluate("() => ({pictures: videoStudio.pictures.map(p => p.name), error: videoStudio.error})")
     check(
         "a run whose media are gone leaves the form's own",
-        held["pictures"] == ["a.png"] and held["error"].startswith("2 media could not come back"),
+        held["pictures"] == ["a.png"] and held["error"].startswith("3 media could not come back"),
         str(held),
     )
     check("no page error (restore kept)", not errors, str(errors))
@@ -992,6 +1126,9 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_edit_extras(browser, files)
     check_gallery_doors(browser, files)
     check_restore_door(browser, files)
+    check_expired_keyframe(browser, files)
+    check_ltx_plan_gate(browser)
+    check_ltx_soundtrack_body(browser, files)
     check_restore(browser, files)
     browser.close()
 

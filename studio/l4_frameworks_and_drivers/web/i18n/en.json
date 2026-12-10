@@ -1824,5 +1824,9 @@
     "one": "{count} medium could not come back. An upload's bytes are not kept, a source stays in its own panel, and a result expires after a while.",
     "other": "{count} media could not come back. An upload's bytes are not kept, a source stays in its own panel, and a result expires after a while."
   },
-  "video.restore.name": "From {id}"
+  "video.restore.name": "From {id}",
+  "video.restore.replaced": {
+    "one": "This run's media replaced the {count} input the form held.",
+    "other": "This run's media replaced the {count} inputs the form held."
+  }
 }

@@ -291,6 +291,7 @@ class VideoStudio extends LitElement {
   // On an empty form of a one-kind model, what the next image becomes.
   intakeKind = 'picture';
   referenceAudio = false;
+  audioRoleRequired = false;
   // The roles this mode reads a track in, the role of the track in the Audio slot, and where a
   // soundtrack starts. An audio reference is a tray entry; the slot holds the soundtrack, or on
   // a mode that lists no media, the one track the run sends.
@@ -1215,6 +1216,7 @@ class VideoStudio extends LitElement {
     this.defaultAudioRole = mode.default_audio_role || (referenceKind && !this.driveKind ? 'reference' : 'drive');
     this.audioRole = 'drive';
     this.referenceAudio = Boolean(referenceKind);
+    this.audioRoleRequired = Boolean(mode.audio_role_required);
     this.numberedKeyframes = Boolean(mode.numbered_keyframes);
     this.numberedKeyframesBesidePictures = mode.numbered_keyframes_beside_pictures !== false;
     this.sourceLabel = Boolean(mode.source_label);
@@ -1523,9 +1525,12 @@ class VideoStudio extends LitElement {
     if (!audio) return undefined;
     const payload = audio.resultId ? resultFields(audio)
       : {name: audio.name, data: base64OfBytes(new Uint8Array(await audio.file.arrayBuffer()))};
-    // A mode that declares its audio kinds is told the role, since an MLX edit refuses a track
-    // without one. A mode that declares none, such as LTX, gets the body it always got.
-    if (this.audioRoles.length) payload.role = sound ? 'reference' : 'drive';
+    // A mode that reads a track as a reference too, or asks for a role, as an MLX edit does, is
+    // told the role. One that reads a track one way only, such as LTX with its drive, gets the
+    // body it always got, and the controller applies that way.
+    if (this.referenceAudio || this.audioRoles.length > 1 || this.audioRoleRequired) {
+      payload.role = sound ? 'reference' : 'drive';
+    }
     if (!sound && this.driveKind?.start_offset && this.audioStart > 0) {
       payload.start_seconds = this.audioStart;
     }
@@ -3606,14 +3611,18 @@ class VideoStudio extends LitElement {
     if (!this.canCommitInput(epoch)) return;
     const found = media.filter(Boolean);
     let missed = record.length - found.length;
+    let replaced = 0;
     if (found.length) {
+      replaced = this.trayEntries.length + this.imageReferences.length + (this.audio ? 1 : 0);
       this.clearRestorable();
       for (const medium of found) {
         if (!this.canCommitInput(epoch)) return;
         if (!(await this.placeRecorded(medium, epoch))) missed += 1;
       }
     }
-    if (missed) this.setError(plural(missed, t('video.restore.missed')));
+    const said = [replaced ? plural(replaced, t('video.restore.replaced')) : '',
+      missed ? plural(missed, t('video.restore.missed')) : ''].filter(Boolean).join(' ');
+    if (said) this.setError(said);
     else this.clearError();
     navigate('controls', 'video-prompt');
   }
@@ -3649,7 +3658,7 @@ class VideoStudio extends LitElement {
   // One medium of the record, read back by its result id, or null when it cannot come back: an
   // upload, a source, or a result the studio no longer holds.
   async readRecorded(entry) {
-    if (entry.origin !== 'result' || !entry.id || !['picture', 'keyframe', 'video', 'audio'].includes(entry.kind)) {
+    if (!entry || typeof entry !== 'object' || entry.origin !== 'result' || !entry.id || !['picture', 'keyframe', 'video', 'audio'].includes(entry.kind)) {
       return null;
     }
     try {

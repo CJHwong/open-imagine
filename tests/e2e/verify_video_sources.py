@@ -570,8 +570,9 @@ def check_mac(browser, base, fixtures, failures):
     page.context.close()
 
     page, sent = open_form(browser, base)
-    # A keyframe left from Generate stays on the rail, and the run sends none in a mode that
-    # takes none. The plan counts what the run sends, so it does not refuse the keyframe.
+    # A keyframe left from Generate stays on the rail, marked unused, and the form waits. A
+    # form that is not ready asks for no plan, as on main. Once the person removes the unused
+    # keyframe, the plan counts what the run sends: no keyframe.
     add(page, stills[0])
     page.locator("#video-pictures .video-picture").first.locator("button", has_text="Keyframe").click()
     page.wait_for_timeout(400)
@@ -580,13 +581,7 @@ def check_mac(browser, base, fixtures, failures):
     add(page, clip)
     page.fill("#video-prompt", "Rain on a tin roof.")
     page.wait_for_timeout(900)
-    plan = last(sent, "/videos/plan")
-    record(
-        failures,
-        left == 1 and plan.get("mode") == "video_to_audio" and plan.get("reference_count") == 0,
-        "v2a-plan-counts-what-the-run-sends",
-        {"left": left, "plan": plan, "button": page.locator("#video-generate").inner_text()},
-    )
+    blocked = [body for url, body in sent if url.endswith("/videos/plan") and body.get("mode") == "video_to_audio"]
     record(
         failures,
         not page.locator("#video-source-panel button.pill[data-action=add-media]").is_visible(),
@@ -603,7 +598,14 @@ def check_mac(browser, base, fixtures, failures):
     marked = page.locator("#video-references .video-tray-unused").is_visible()
     record(failures, marked and page.locator("#video-generate").is_disabled(), "v2a-keyframe-kept-and-marked", marked)
     page.locator("#video-references [data-action=remove-unused-inputs]").click()
-    page.wait_for_timeout(400)
+    page.wait_for_timeout(900)
+    plan = last(sent, "/videos/plan")
+    record(
+        failures,
+        left == 1 and not blocked and plan.get("mode") == "video_to_audio" and plan.get("reference_count") == 0,
+        "v2a-plan-counts-what-the-run-sends",
+        {"left": left, "blocked plans": len(blocked), "plan": plan},
+    )
     page.locator("#video-generate").click()
     page.wait_for_timeout(2500)
     run = last(sent, "/video/operations")

@@ -1795,5 +1795,8 @@
   "video.restore.missed": {
     "other": "有 {count} 個素材無法帶回。上傳的內容不會保留，來源影片留在自己的面板，產生的結果過一段時間會失效。"
   },
-  "video.restore.name": "來自 {id}"
+  "video.restore.name": "來自 {id}",
+  "video.restore.replaced": {
+    "other": "這次的素材取代了表單原有的 {count} 個素材。"
+  }
 }
