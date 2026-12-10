@@ -2454,7 +2454,9 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         result = pipe(**arguments)
     video = result["videos"][0]
     rate = int(result["sampling_rate"])
-    sound = result["audio"][0] if job.get("include_audio", True) else None
+    # The decoded audio is a few MB on the device, inside a cached block the size of the denoise's
+    # peak. While it lives, the cache cannot hand that block back, so it comes off the device first.
+    sound = result["audio"][0].cpu() if job.get("include_audio", True) else None
     if drive is not None and sound is not None:
         # The clip carries the soundtrack it followed, not the audio VAE's copy of it.
         sound = torch.from_numpy(drive)

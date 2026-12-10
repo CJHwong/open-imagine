@@ -6,6 +6,7 @@ import types
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import Mock
 
 import numpy as np
@@ -105,7 +106,22 @@ class FakePipe:
             for hook in self.components["transformer"].hooks:
                 hook()
         frames = [Image.new("RGB", (arguments["width"], arguments["height"])) for _ in range(arguments["num_frames"])]
-        return {"videos": [frames], "audio": [self.sound], "sampling_rate": 32000}
+        sound = self.sound if hasattr(self.sound, "cpu") else OnDevice(self.sound)
+        return {"videos": [frames], "audio": [sound], "sampling_rate": 32000}
+
+
+class OnDevice:
+    """A decoded output left on the device, as diffusers leaves the audio. `cpu` hands back the
+    value and records that it was moved."""
+
+    moves: ClassVar[list] = []
+
+    def __init__(self, value):
+        self.value = value
+
+    def cpu(self):
+        OnDevice.moves.append(self.value)
+        return self.value
 
 
 class Steps(dict):
@@ -892,11 +908,16 @@ def test_a_run_counts_the_calls_its_job_names(world, capsys):
 def test_a_run_releases_its_result_and_its_arguments_before_it_makes_the_mp4(world, monkeypatch):
     pipe = child.load("m", "/local")
     released = []
+    monkeypatch.setattr(OnDevice, "moves", [])
     monkeypatch.setattr(
-        child, "release_run", lambda *held: released.append(([sorted(one) for one in held], len(world.encoded)))
+        child,
+        "release_run",
+        lambda *held: released.append(([sorted(one) for one in held], len(world.encoded), len(OnDevice.moves))),
     )
     child.run(pipe, {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0})
-    ((held, encoded_then),) = released
+    ((held, encoded_then, moved_then),) = released
+    # The audio came off the device before the release, so no live block pins the cache.
+    assert moved_then == 1
     assert held[0] == ["audio", "sampling_rate", "videos"]
     assert {"prompt", "num_frames", "generator"} <= set(held[1])
     assert encoded_then == 0 and len(world.encoded) == 1
