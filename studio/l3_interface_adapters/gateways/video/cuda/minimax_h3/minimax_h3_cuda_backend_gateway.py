@@ -387,6 +387,10 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         A track without a role is a reference here, and adds rows."""
         return with_decoded_facts(payload, self._media_facts, REFERENCE)
 
+    def forget_media_facts(self) -> None:
+        """The operation ended: no clip it read waits for a run."""
+        self._probed.clear()
+
     def _media_facts(
         self, clips: list[str], sounds: list[str], longest: float | None
     ) -> tuple[list[ClipFacts | None], list[float | None]]:

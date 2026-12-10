@@ -424,7 +424,7 @@ class JsonApi:
             resource_payload["items"] = self._batches.execute(
                 {**payload, "kind": operation["kind"], "backend": operation["backend"]}
             )
-        elif operation["kind"] == "video" and self._video is not None:
+        if operation["kind"] == "video" and self._video is not None:
             resource_payload = self._recheck_decoded(resource_payload)
         self._resource_admission.prepare(
             resource_payload,
@@ -433,12 +433,40 @@ class JsonApi:
 
     def _recheck_decoded(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Check a video run again on what its model decodes of the media, in memory: the request
-        names no clip's size or length, so the check before held it at the most it can be."""
+        names no clip's size or length, so the check before held it at the most it can be. A
+        batch's items are each read the same way."""
         assert self._resource_admission is not None and self._video is not None
-        decoded = {**self._video.media_facts(payload)}
+        items = payload.get("items")
+        if isinstance(items, list):
+            decoded = self._decoded_items(payload, items)
+        else:
+            decoded = {**self._video.media_facts(payload)}
         if decoded != payload:
             self._resource_admission.check(decoded)
         return decoded
+
+    def _decoded_items(self, payload: Mapping[str, Any], items: list) -> dict[str, Any]:
+        """A batch with each item read as one run: the shared fields and the item together, as
+        admission prices them. A shared field the reading dropped, a fact the request claimed,
+        leaves the shared part too, so it cannot return under an item."""
+        assert self._video is not None
+        shared = {key: value for key, value in payload.items() if key != "items"}
+        decoded = [
+            {**self._video.media_facts({**shared, **item})} if isinstance(item, Mapping) else item for item in items
+        ]
+        runs = [item for item in decoded if isinstance(item, Mapping)]
+        kept = {key: value for key, value in shared.items() if all(key in item for item in runs)}
+        return {**kept, "items": decoded}
+
+    def _forget_media_facts(self, operation_id: str, payload: Mapping[str, object] | None) -> None:
+        """Drop what the memory check read of a video operation's media, once it ends: a run that
+        never came, a refusal or a cancel included, so no fact of a private clip waits behind it."""
+        if payload is None or self._video is None or self._resource_admission is None:
+            return
+        operation = self._operations.get(operation_id)
+        if operation["kind"] != "video":
+            return
+        self._video.forget_media_facts({"backend": operation["backend"]})
 
     def _validate_resource_requests(self, kind: str, payload: Mapping[str, object]) -> None:
         requests = payload.get("items")
@@ -485,6 +513,8 @@ class JsonApi:
                 if self._readiness is not None:
                     self._readiness.mark_unprepared(backend)
                 raise
+            finally:
+                self._forget_media_facts(operation_id, payload)
             return OperationOutput(result, serialize(result) if serialize else result)
 
         completed = self._completion.execute(operation_id, adapted_action)

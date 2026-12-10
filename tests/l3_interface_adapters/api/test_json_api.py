@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, InvalidJob, StudioError
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, StudioError
 from studio.l1_entities.image_job import ImageResult
 from studio.l1_entities.run_progress import RunProgress
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoMode, VideoShape
@@ -93,6 +93,7 @@ class FakeVideo(VideoController):
     def __init__(self, error=None):
         self.payloads = []
         self.error = error
+        self.forgotten = []
 
     def run(self, payload):
         self.payloads.append(payload)
@@ -106,6 +107,9 @@ class FakeVideo(VideoController):
 
     def media_facts(self, payload):
         return payload
+
+    def forget_media_facts(self, payload):
+        self.forgotten.append(payload)
 
 
 class Checking:
@@ -2995,3 +2999,110 @@ def test_a_refusal_on_the_decoded_media_stops_the_run_before_the_model():
     with pytest.raises(InsufficientMemory):
         api.execute_operation(operation, payload)
     assert video.payloads == []
+
+
+class StrippingVideo(FakeVideoWithMedia):
+    """A model that reads every picture as 1024 x 576, drops the size a request claims, and keeps
+    what it read of a source until the operation ends."""
+
+    def __init__(self):
+        super().__init__()
+        self.kept = {}
+
+    def media_facts(self, payload):
+        decoded = {key: value for key, value in payload.items() if key != "claimed"}
+        references = payload.get("references")
+        if isinstance(references, list):
+            decoded["references"] = [{**entry, "width": 1024, "height": 576} for entry in references]
+        if payload.get("source"):
+            self.kept[payload["source"]["data"]] = (1920, 1080)
+        return decoded
+
+    def forget_media_facts(self, payload):
+        super().forget_media_facts(payload)
+        self.kept.clear()
+
+    def run_batch(self, payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, self.run(payload))
+
+
+def test_each_video_batch_item_is_checked_again_on_its_decoded_media():
+    """An item's claimed picture size, its own or shared by the batch, never reaches the check, and
+    a shared field the reading drops does not come back under an item."""
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(FakeController(), StrippingVideo(), resource_admission=admission)
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 36)).save(buffer, "PNG")
+    image = base64.b64encode(buffer.getvalue()).decode("ascii")
+    picture = {"kind": "picture", "name": "p.png", "image": image, "width": 32, "height": 32}
+    shape = {"width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+    payload = {
+        "kind": "video",
+        "claimed": True,
+        "references": [picture],
+        "items": [{**shape, "prompt": "a"}, {**shape, "prompt": "b", "references": [{**picture, "name": "q.png"}]}],
+    }
+    operation = api.reserve(payload)
+    admission.reset_mock()
+
+    api.execute_operation(operation, payload)
+
+    [checked] = [call.args[0] for call in admission.check.call_args_list]
+    assert "claimed" not in checked and checked["backend"] == operation["backend"]
+    shared = {key: value for key, value in checked.items() if key != "items"}
+    for item in checked["items"]:
+        assert "claimed" not in item
+        assert [(entry["width"], entry["height"]) for entry in {**shared, **item}["references"]] == [(1024, 576)]
+    assert admission.prepare.call_args.args[0] == checked
+
+
+@pytest.mark.parametrize("outcome", ("refused", "cancelled", "ran"))
+def test_what_the_memory_check_read_is_dropped_when_the_operation_ends(outcome):
+    """A refused run never reaches the model, so the model cannot drop what it read; the studio
+    does, on every way out."""
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import InsufficientMemory
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = StrippingVideo()
+    api = api_for(FakeController(), video, resource_admission=admission)
+    payload = {"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP}
+    operation = api.reserve(payload)
+    if outcome == "refused":
+        admission.prepare.side_effect = InsufficientMemory("needs 90 GiB")
+    if outcome == "cancelled":
+        admission.prepare.side_effect = Cancelled("The operation was cancelled before it started.")
+
+    if outcome == "ran":
+        api.execute_operation(operation, payload)
+    else:
+        with pytest.raises((InsufficientMemory, Cancelled)):
+            api.execute_operation(operation, payload)
+
+    assert video.kept == {} and video.forgotten == [{"backend": operation["backend"]}]
+    assert (video.payloads == []) is (outcome != "ran")
+
+
+def test_an_image_operation_asks_the_video_model_to_forget_nothing():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = FakeVideo()
+    api = api_for(_planning_controller(), video, resource_admission=admission)
+    operation = api.reserve({"kind": "image"})
+
+    api.execute_operation(operation, {"kind": "image"})
+
+    assert video.forgotten == []

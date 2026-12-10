@@ -973,3 +973,14 @@ def test_a_source_the_memory_check_read_starts_no_probe_at_run():
     probe.request.assert_not_called()
     assert [call.args[0].get("type") for call in child.request.call_args_list] == [None]
     assert gateway._probed == {}
+
+
+def test_forgetting_media_facts_drops_every_clip_the_memory_check_read():
+    """Admission refused the run, so no run takes the source out; the studio's forget does."""
+    gateway = MinimaxH3CudaBackendGateway(engine(), probe=engine(False, READ))
+    gateway.media_facts({"mode": "video_to_audio", "source": {"data": encoded(b"clip")}})
+    assert len(gateway._probed) == 1
+
+    gateway.forget_media_facts()
+
+    assert gateway._probed == {}
