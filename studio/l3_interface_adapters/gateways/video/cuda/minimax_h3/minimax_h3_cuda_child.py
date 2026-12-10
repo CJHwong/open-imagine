@@ -2303,6 +2303,11 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     import torch
 
     if job.get("source"):
+        # A source run applies no LoRA. The last job's hooks stay on the transformer until a job
+        # takes them off, and only apply_loras did, so an extend after a LoRA run ran with it.
+        if job.get("loras"):
+            raise Rejected("An H3 extend or video-to-audio run takes no LoRAs.")
+        remove_loras()
         return extend(pipe, job) if job.get("extend_frames") else score(pipe, job)
     steps = int(job["steps"])
     frames = int(job["frames"])

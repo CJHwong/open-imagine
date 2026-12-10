@@ -318,3 +318,81 @@ def test_a_full_precision_layer_takes_its_lora_in_full_precision():
     assert child.lora_dtype(nn.Linear(4, 4).float()) == torch.float32
     assert child.lora_dtype(nn.Linear(4, 4).to(torch.bfloat16)) == torch.bfloat16
     assert child.lora_dtype(nn.Module()) == torch.bfloat16
+
+
+class RunPipe(Pipe):
+    """A pipe that records the LoRA hooks on its transformers when it runs."""
+
+    def __init__(self):
+        super().__init__()
+        self.hooks_at_run = []
+
+    def __call__(self, **arguments):
+        from PIL import Image
+
+        self.hooks_at_run.append(hooks_on(self))
+        return {"videos": [[Image.new("RGB", (8, 8))]], "audio": [None], "sampling_rate": 48000}
+
+
+def hooks_on(pipe) -> int:
+    # During Remake both names point at one transformer, so each module counts once.
+    modules = {
+        id(module): module for name in ("transformer", "transformer_ref") for module in getattr(pipe, name).modules()
+    }
+    return sum(len(module._forward_hooks) for module in modules.values())
+
+
+def clip_job(**fields) -> dict:
+    job = {"prompt": "a fox", "width": 8, "height": 8, "frames": 1, "steps": 2, "forwards": 1, "seed": 1}
+    return {**job, "include_audio": False, **fields}
+
+
+PICTURE_JOB = {"references": [{"kind": "picture"}], "reference_edge": 8, "picture_edge": 8}
+
+
+@pytest.fixture
+def runnable(files, monkeypatch):
+    monkeypatch.setattr(child, "encode", lambda frames, audio, rate: b"mp4")
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: [])
+    monkeypatch.setattr(child, "set_reference_edge", lambda pipe, edge, pixels: None)
+    monkeypatch.setattr(child, "set_picture_edge", lambda pipe, edge: None)
+    files["old_film.safetensors"] = pairs()
+    return RunPipe()
+
+
+@pytest.mark.parametrize(
+    "lora_job",
+    [
+        pytest.param(clip_job(loras=[pick()]), id="text"),
+        # Remake swaps the FL2VA transformer into the picture slot and restores it after.
+        pytest.param(clip_job(loras=[pick()], ref_transformer="fl2va", **PICTURE_JOB), id="remake"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("entry", "follow"),
+    [
+        ("pipe", clip_job()),
+        ("pipe", clip_job(**PICTURE_JOB)),
+        ("extend", clip_job(source="clip", extend_frames=24)),
+        ("score", clip_job(source="clip")),
+    ],
+    ids=["text", "pictures", "extend", "video_to_audio"],
+)
+def test_a_job_without_loras_runs_with_none_of_the_last_jobs_hooks(runnable, monkeypatch, lora_job, entry, follow):
+    pipe = runnable
+    for name in ("extend", "score"):
+        monkeypatch.setattr(child, name, lambda pipe, job: pipe.hooks_at_run.append(hooks_on(pipe)) or {})
+    child.run(pipe, lora_job)
+    assert pipe.hooks_at_run == [4] and pipe.transformer_ref is not pipe.transformer
+
+    child.run(pipe, follow)
+
+    assert pipe.hooks_at_run == [4, 0] and child.ADAPTERS["handles"] == []
+
+
+def test_a_source_run_refuses_a_lora_before_it_touches_the_hooks(runnable):
+    child.run(runnable, clip_job(loras=[pick()]))
+
+    with pytest.raises(child.Rejected, match=r"^An H3 extend or video-to-audio run takes no LoRAs\.$"):
+        child.run(runnable, clip_job(source="clip", loras=[pick()]))
+    assert hooks_on(runnable) == 4
