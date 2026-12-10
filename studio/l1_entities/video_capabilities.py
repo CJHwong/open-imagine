@@ -64,6 +64,9 @@ class VideoMode:
     pictures_with_keyframes: bool = False
     """Whether a clip can take pictures and keyframes together. An engine that runs them as
     two workflows takes one kind or the other."""
+    clips_with_keyframes: bool = False
+    """Whether a clip can take reference clips and keyframes together. An engine that has not
+    shown the two in one layout takes one kind or the other."""
     keyframes_at_ends: bool = False
     """Whether a keyframe sits only on the first or the last frame. An engine that takes no
     keyframe between them refuses one there, so the form places none there."""

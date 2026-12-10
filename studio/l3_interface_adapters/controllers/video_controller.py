@@ -36,6 +36,7 @@ from studio.l3_interface_adapters.controllers.video_media import (
     MediaCounts,
     check_budget,
     check_counts,
+    check_track,
     decode_track,
     listed_media,
     source_clip,
@@ -136,17 +137,16 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     role = track_role(payload["audio"], mode) if audio is not None else DRIVE
     start = track_start(payload["audio"], mode, role) if audio is not None else 0.0
     source = source_clip(payload.get("source"), mode, capabilities)
-    _check_mix(mode, len(references), len(pictures), audio is not None and role == REFERENCE, len(listed.clips))
-    check_counts(
-        mode,
-        MediaCounts(
-            len(references),
-            len(pictures),
-            len(listed.clips),
-            len(listed.sounds),
-            audio is not None and role == REFERENCE,
-        ),
+    counts = MediaCounts(
+        len(references),
+        len(pictures),
+        len(listed.clips),
+        len(listed.sounds),
+        audio is not None and role == REFERENCE,
+        audio is not None and role == DRIVE,
     )
+    _check_mix(mode, counts)
+    check_counts(mode, counts)
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
     if loras and audio is not None and not capabilities.loras_with_audio:
@@ -265,8 +265,11 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     pictures = _picture_count(payload, mode)
     audio = _has_audio(payload, mode, capabilities)
     role = _plan_role(payload, mode)
-    counts = _media_counts(payload, mode, MediaCounts(references, pictures), audio and role == REFERENCE)
-    _check_mix(mode, references, pictures, counts.reference_track, counts.clips)
+    tracks = MediaCounts(
+        references, pictures, reference_track=audio and role == REFERENCE, drive_track=audio and role == DRIVE
+    )
+    counts = _media_counts(payload, mode, tracks)
+    _check_mix(mode, counts)
     if loras and audio and not capabilities.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return PlanVideoRequest(
@@ -313,7 +316,7 @@ def _labels(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[Lab
     )
 
 
-def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, reference_track: bool) -> MediaCounts:
+def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> MediaCounts:
     """The references of a plan, checked as a run checks them but counted without their
     bytes. A track the plan stands in for with `has_audio` keeps the role it always had."""
     _, _, listed = _split_references(payload.get("references", []), mode)
@@ -321,7 +324,6 @@ def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts, refere
         counts,
         clips=sum(entry.get("kind") == VIDEO for entry in listed),
         sounds=sum(entry.get("kind") == AUDIO for entry in listed),
-        reference_track=reference_track,
     )
     check_counts(mode, counts)
     return counts
@@ -417,19 +419,16 @@ def _picture_count(payload: Mapping, mode: VideoMode) -> int:
     return count
 
 
-def _check_mix(mode: VideoMode, keyframes: int, pictures: int, reference_track: bool, clips: int = 0) -> None:
+def _check_mix(mode: VideoMode, counts: MediaCounts) -> None:
     """The pictures and the reference clips against the keyframes, on a model that runs them
-    as two workflows, and a reference track against what it needs beside it. A track sent
-    with keyframes and no pictures is the older form of a reference run, in which every
-    keyframe stands for a picture, so it stays accepted."""
-    if pictures and keyframes and not mode.pictures_with_keyframes:
+    as two workflows, and a reference track against what its kind needs beside it."""
+    if counts.pictures and counts.keyframes and not mode.pictures_with_keyframes:
         raise InvalidJob(
             "This video model takes pictures or keyframes, not both. Remove the keyframes or the pictures."
         )
-    if clips and keyframes:
+    if counts.clips and counts.keyframes and not mode.clips_with_keyframes:
         raise InvalidJob("This video model takes reference clips or keyframes, not both. Remove one of them.")
-    if reference_track and not (pictures or keyframes or clips):
-        raise InvalidJob("This video model needs a picture with an audio track. Add a picture of who or what to show.")
+    check_track(mode, counts)
 
 
 def _check_frames(

@@ -347,6 +347,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "False when a clip takes pictures or keyframes, not both.",
                 },
+                "clips_with_keyframes": {
+                    "type": "boolean",
+                    "description": "False when a clip takes reference clips or keyframes, not both.",
+                },
                 "keyframes_at_ends": {
                     "type": "boolean",
                     "description": "True when a keyframe goes only on the first or the last frame.",

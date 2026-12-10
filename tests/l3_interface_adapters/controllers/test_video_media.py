@@ -243,6 +243,16 @@ def test_reference_clips_and_keyframes_do_not_mix():
         video_job(body(references=[keyframe, clip()]), capabilities(mixed))
 
 
+def test_a_mode_that_declares_clips_with_keyframes_takes_both():
+    keyframe = {"name": "first.png", "image": png(), "frame_index": 0, "strength": 1.0}
+    both = replace(WITH_KEYFRAMES, clips_with_keyframes=True)
+
+    job = video_job(body(references=[keyframe, clip()]), capabilities(both))
+    planned = plan_request(body(references=[keyframe, clip()]), "video-fake", capabilities(both))
+
+    assert (len(job.references), len(job.clips), planned.references) == (1, 1, 1)
+
+
 def test_media_past_the_run_budget_are_refused():
     with pytest.raises(InvalidJob, match=r"add up to more than 0\.0001 MB"):
         video_job(body(references=[picture(), clip()]), capabilities(max_media_megabytes=0.0001))
@@ -889,3 +899,89 @@ def test_a_track_without_a_role_takes_the_named_default_whatever_order_the_kinds
     stand_in = plan_request(body(picture_count=1, has_audio=True), "video-fake", record)
 
     assert (run.audio_role, planned.audio_role, stand_in.audio_role) == (default, default, default)
+
+
+def outcomes(mode, fields):
+    """What the run and the plan of the same body answer: "accepted" or the refusal."""
+
+    def outcome(call):
+        try:
+            call()
+        except InvalidJob as error:
+            return str(error)
+        return "accepted"
+
+    run = outcome(lambda: video_job(body(**fields), capabilities(mode)))
+    return run, outcome(lambda: plan_request(body(**fields), "video-fake", capabilities(mode)))
+
+
+TRACK_ALONE = "This video model needs a picture with an audio track. Add a picture of who or what to show."
+
+
+@pytest.mark.parametrize(
+    ("needs", "fields", "answer"),
+    [
+        ({}, {}, "accepted"),
+        ({"requires": (PICTURE,)}, {}, TRACK_ALONE),
+        ({"requires": (PICTURE,)}, {"references": [picture()]}, "accepted"),
+        ({"requires": (PICTURE,)}, {"references": [KEYFRAME_ENTRY]}, "accepted"),
+        ({"requires_any": (VIDEO,)}, {"references": [picture()]}, TRACK_ALONE),
+        ({"requires_any": (VIDEO,)}, {"references": [clip()]}, "accepted"),
+    ],
+)
+def test_a_reference_track_needs_what_its_kind_declares_and_a_keyframe_stands_for_a_picture(needs, fields, answer):
+    mode = VideoMode(
+        "generate",
+        "Generate",
+        references=(
+            ReferenceKind(KEYFRAME, 0, 2),
+            ReferenceKind(PICTURE, 0, 9),
+            ReferenceKind(VIDEO, 0, 3),
+            ReferenceKind(AUDIO, 0, 1, role="reference", **needs),
+        ),
+        lists_media=True,
+        pictures_with_keyframes=True,
+        clips_with_keyframes=True,
+    )
+
+    assert outcomes(mode, {**fields, "audio": track(role="reference")}) == (answer, answer)
+
+
+@pytest.mark.parametrize(
+    ("kinds", "fields", "answer"),
+    [
+        ((ReferenceKind(VIDEO, 1, 3),), {}, "This run needs at least 1 reference clip."),
+        ((ReferenceKind(VIDEO, 2, 3),), {"references": [clip()]}, "This run needs at least 2 reference clips."),
+        ((ReferenceKind(PICTURE, 1, 9),), {}, "This run needs at least 1 picture."),
+        (
+            (ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 2, 3, role="reference")),
+            {"references": [picture(), sound()]},
+            "This run needs at least 2 audio references.",
+        ),
+        (
+            (ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 2, 3, role="reference")),
+            {"references": [picture(), sound()], "audio": track(role="reference")},
+            "accepted",
+        ),
+        ((ReferenceKind(AUDIO, 1, 1, role="drive"),), {}, "This run needs at least 1 drive track."),
+        (
+            (ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3, requires=(PICTURE,))),
+            {"references": [clip()]},
+            "A reference clip needs a picture beside it.",
+        ),
+        (
+            (ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 1, role="drive", requires=(PICTURE,))),
+            {"audio": track()},
+            "A drive track needs a picture beside it.",
+        ),
+        (
+            (ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3, requires=(KEYFRAME,), requires_any=(PICTURE,))),
+            {"references": [clip()]},
+            "A reference clip needs a keyframe beside it.",
+        ),
+    ],
+)
+def test_every_listed_kind_keeps_its_minimum_and_what_it_needs_beside_it(kinds, fields, answer):
+    mode = VideoMode("generate", "Generate", references=(ReferenceKind(KEYFRAME, 0, 2), *kinds), lists_media=True)
+
+    assert outcomes(mode, fields) == (answer, answer)
