@@ -2487,7 +2487,7 @@
         });
         const answer = await response.json().catch(function () { return null; });
         if (token !== videoPlanToken) return;
-        if (order && response.ok && answer) videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.label_notes || []);
+        if (order && response.ok && answer) videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
         else if (order && answer && answer.error) videoStudio.setPlanError(answer.error);
         const seconds = answer && answer.estimate ? answer.estimate.total_seconds : 0;
         videoPlanText = response.ok && seconds && formApi && formApi.spell

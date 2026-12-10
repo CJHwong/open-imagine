@@ -1091,8 +1091,8 @@
   "page.video.addMediaHint": "Choose an image or audio file.",
   "page.video.addMediaTitle": "Add an image reference or a source clip",
   "page.video.addRefOrAudio": "Add an image reference or audio",
-  "page.video.audio": "Soundtrack",
-  "page.video.audioHint": "The clip follows this track and keeps it, trimmed to the set duration",
+  "page.video.audio": "Audio",
+  "page.video.audioHint": "Use this audio, trimmed to the selected duration",
   "page.video.changeClipWith": "Choose an effect",
   "page.video.clipToEdit": "Clip to edit",
   "page.video.dropPasteClip": "Choose a video file.",
@@ -1814,5 +1814,7 @@
   "voice.action.sendVideo_drive": "Use as soundtrack in Video",
   "music.menu.send_video_reference": "Use as audio reference in Video",
   "music.menu.send_video_drive": "Use as soundtrack in Video",
-  "stage.menu.videoPicture": "Use as picture in Video"
+  "stage.menu.videoPicture": "Use as picture in Video",
+  "page.video.soundtrack": "Soundtrack",
+  "page.video.soundtrackHint": "The clip follows this track and keeps it, trimmed to the set duration"
 }

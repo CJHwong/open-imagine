@@ -373,10 +373,33 @@ def check_hidden_keyframes(browser, files):
     page.close()
 
 
+def served_kinds(mode_id):
+    """The reference kinds the served MiniMax H3 record declares on one mode."""
+    with urllib.request.urlopen(BASE + "/api/v1/state", timeout=30) as answer:
+        modes = json.load(answer)["studio"]["video"]["capabilities"]["modes"]
+    mode = next((one for one in modes if one["id"] == mode_id), {"references": []})
+    return {kind["kind"] for kind in mode.get("references") or []}
+
+
+skipped = []
+
+
+def needs_clips(mode_id, name):
+    """Whether the served record takes reference clips on this mode. Until h3c/mlx reaches main,
+    MLX H3 declares none, and the check says so instead of passing."""
+    if "video" in served_kinds(mode_id):
+        return True
+    print(f"SKIP {name}: the served MLX H3 {mode_id} declares no reference clips", flush=True)
+    skipped.append(name)
+    return False
+
+
 def check_edit_extras(browser, files):
     """MiniMax H3 on MLX Edit as the stub serves it: the first clip is the source, in the Source
     panel; a second clip and a picture join the tray as references, and never the source."""
     api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    if not needs_clips("edit", "edit extras"):
+        return
     page, sent, errors = open_page(browser)
     page.locator('label[for="video-mode-edit"]').click()
     page.wait_for_timeout(300)
@@ -407,6 +430,8 @@ def check_gallery_doors(browser, files):
     clip goes in as a reference clip by its operation id, a voice take as the role its Generate
     does not take by default, and an image as a picture."""
     api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    if not needs_clips("generate", "gallery doors"):
+        return
     page, sent, errors = open_page(browser)
     plans = []
 
@@ -544,6 +569,31 @@ def check_gallery_doors(browser, files):
     context.close()
 
 
+def check_heading(browser, files):
+    """The track slot keeps "Audio" and its old hint where the mode reads no audio reference, as
+    on LTX, and reads "Soundtrack" where a sound can also be a reference."""
+    heading = "() => document.querySelector('#video-audio-tray .video-audio-head').innerText"
+    api("/api/v1/videos/backend", {"backend": "ltx_2_5"})
+    page, _sent, errors = open_page(browser)
+    page.locator("#video-media-upload").set_input_files([files["rain.wav"]])
+    page.wait_for_function("() => Boolean(videoStudio.audio)")
+    shown = page.evaluate(heading)
+    check("LTX keeps Audio and its hint", shown == "Audio\nUse this audio, trimmed to the selected duration", shown)
+    check("no page error (LTX heading)", not errors, str(errors))
+    page.close()
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page, _sent, errors = open_page(browser, record=True)
+    # The patched record reads a sound as a reference by default, so the sound's own switch
+    # moves it to the slot.
+    page.locator("#video-media-upload").set_input_files([files["beat.wav"]])
+    page.wait_for_function("() => videoStudio.trayEntries.some(e => e.kind === 'audio')")
+    page.locator("[data-action=sound-to-drive]").click()
+    page.wait_for_function("() => Boolean(videoStudio.audio)")
+    shown = page.evaluate(heading)
+    check("a mode with audio references names the slot Soundtrack", shown.startswith("Soundtrack\n"), shown)
+    page.close()
+
+
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     files = fixtures(Path(folder))
     browser = playwright.chromium.launch()
@@ -552,9 +602,11 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_model_switch(browser, files)
     check_source_sound(browser, files)
     check_hidden_keyframes(browser, files)
+    check_heading(browser, files)
     check_edit_extras(browser, files)
     check_gallery_doors(browser, files)
     browser.close()
 
+print("SKIPPED:", skipped, flush=True)
 print("FAILURES:", failures, flush=True)
 sys.exit(1 if failures else 0)

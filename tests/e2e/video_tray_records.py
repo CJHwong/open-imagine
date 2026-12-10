@@ -56,6 +56,6 @@ def plan_answer(body, capabilities):
         "estimate": None,
         "reference_labels": [{"kind": one.kind, "labels": list(one.labels)} for one in request.reference_labels],
     }
-    if request.label_notes:
-        document["label_notes"] = list(request.label_notes)
+    if request.notes:
+        document["notes"] = list(request.notes)
     return 200, document

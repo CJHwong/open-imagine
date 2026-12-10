@@ -1466,9 +1466,9 @@ class VideoStudio extends LitElement {
     if (!audio) return undefined;
     const bytes = new Uint8Array(await audio.file.arrayBuffer());
     const payload = { name: audio.name, data: base64OfBytes(bytes) };
-    // A model that reads a track both ways is told which. One that reads it one way gets the
-    // body it always got, and the controller applies that way.
-    if (this.audioRoles.length > 1) payload.role = sound ? 'reference' : 'drive';
+    // A mode that declares its audio kinds is told the role, since an MLX edit refuses a track
+    // without one. A mode that declares none, such as LTX, gets the body it always got.
+    if (this.audioRoles.length) payload.role = sound ? 'reference' : 'drive';
     if (!sound && this.driveKind?.start_offset && this.audioStart > 0) {
       payload.start_seconds = this.audioStart;
     }
@@ -1481,6 +1481,14 @@ class VideoStudio extends LitElement {
     if (!tray || !list) return;
     this.roleChoice();
     tray.hidden = this.needsClip || !this.audio;
+    // A mode that also reads a sound as a reference names this slot the soundtrack, so the two
+    // read apart. Elsewhere it keeps the words it always had.
+    const named = this.trayKinds.audio ? 'page.video.soundtrack' : 'page.video.audio';
+    const head = tray.querySelector('.video-audio-head strong');
+    const hint = tray.querySelector('.video-audio-head span');
+    if (head) head.textContent = t(named);
+    if (hint) hint.textContent = t(named + 'Hint');
+    tray.setAttribute('aria-label', t(named));
     list.replaceChildren();
     if (!this.audio) return;
     const row = document.createElement('div');
