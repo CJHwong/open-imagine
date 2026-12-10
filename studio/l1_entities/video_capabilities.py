@@ -412,8 +412,9 @@ class VideoCapabilities:
     engine: str = "mlx"
     """The engine this build runs on. The same model id can be offered on MLX and CUDA."""
     max_media_megabytes: float = MAX_CLIP_MEGABYTES
-    """The most media one run takes, summed over the bytes sent in every field: each picture,
-    still, track and clip, the source and an edit's clip. A plan checks the same sum. A run
+    """The most media one run takes on a mode that lists media or takes a source, summed over
+    the bytes sent in every field: each picture, still, track and clip, and the source. A plan
+    checks the same sum. Other modes have no media budget; the body cap bounds them. A run
     that carries a reference clip, an audio reference or a source clip checks its stills again
     as decoded. The request reader sizes its body cap for one clip of `MAX_CLIP_MEGABYTES`, so
     the budget stays at or under that, and a run inside it never meets the cap."""

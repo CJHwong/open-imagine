@@ -557,7 +557,7 @@ def discovery_schemas() -> dict[str, Any]:
                 "max_clip_megabytes": number,
                 "max_media_megabytes": {
                     "type": "number",
-                    "description": "The most media one run takes, summed over the bytes sent in every field: stills, pictures, track, clips, source and an edit clip. A plan checks the same sum, with the bytes a described medium declares. A run that carries a reference clip, an audio reference or a source clip checks its stills again as decoded.",
+                    "description": "The most media one run takes, on a mode that lists media or takes a source, summed over the bytes sent in every field: stills, pictures, track, clips and source. A plan checks the same sum, with the bytes a described medium declares. A run that carries a reference clip, an audio reference or a source clip checks its stills again as decoded. Other modes have no media budget; the request body cap bounds them.",
                 },
                 "private_media_reviewed": {
                     "type": "boolean",

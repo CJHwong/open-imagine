@@ -45,6 +45,7 @@ from studio.l3_interface_adapters.controllers.video_media import (
     TRACK_ON_EDIT,
     ListedMedia,
     MediaCounts,
+    budgets_media,
     check_budget,
     check_clip_sound,
     check_counts,
@@ -189,7 +190,8 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         sounds = len(listed.sounds) + counts.reference_track
         total = _listed_rows(mode.max_reference_rows, target, sizes, clip_sounds, sounds)
         mode.max_reference_rows.check(total)
-    check_budget(capabilities, sent_sizes(payload))
+    if budgets_media(mode):
+        check_budget(capabilities, sent_sizes(payload))
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
     # An audio reference of the list follows the same rule as a track in either role.
@@ -322,7 +324,8 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     if mode.max_reference_rows is not None:
         mode.max_reference_rows.check(_planned_rows(payload, mode, counts, run_target))
     _check_held_media(payload, mode, capabilities, num_frames, held)
-    check_budget(capabilities, sent_sizes(payload, declared=True))
+    if budgets_media(mode):
+        check_budget(capabilities, sent_sizes(payload, declared=True))
     if loras and (audio or counts.sounds) and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))

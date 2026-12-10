@@ -261,7 +261,7 @@ Limits, checked before the run is reserved:
 1. One body, or one batch item, names at most 24 results. The studio counts them before it reads one.
 2. Each result is at most 64 MB.
 3. The results of one body, or one batch item, add up to at most 64 MB.
-4. The run then checks every medium against the model's `max_media_megabytes`, as for uploaded bytes.
+4. On a mode that lists media or takes a source, the run then checks every medium against the model's `max_media_megabytes`, as for uploaded bytes.
 
 A public video operation then carries `references`: one entry for each medium the run reads.
 It holds no bytes, no file names and no paths. A run with no media has no `references` field.
@@ -727,10 +727,12 @@ The plan counts it by its kind and checks the facts it declares. The run never t
 ]}
 ```
 
-The plan and the run check one media budget, the model's `max_media_megabytes`, 64 MB on every shipped model.
-They add the bytes of every medium sent: `references`, `pictures`, `audio`, `source` and an effect edit's `clip`.
+On a mode that sets `lists_media` or takes a source, the plan and the run check one media budget.
+The budget is the model's `max_media_megabytes`, 64 MB on every shipped model.
+They add the bytes of every medium sent: `references`, `pictures`, `audio` and `source`.
 The plan also adds the `bytes` of each described medium. A plan cannot read a `result_id`, so it counts no bytes for one.
 A run that carries a reference clip, an audio reference or a source also checks its stills as decoded, because a still can grow when it is decoded.
+Any other mode, such as LTX Generate or an effect edit with its `clip`, has no media budget. The body cap is its only bound.
 The JSON body itself is at most 93 MB: 64 MB of media is 85.3 MB of base64, and the body keeps 8 MB for the rest.
 
 | Field | Meaning |

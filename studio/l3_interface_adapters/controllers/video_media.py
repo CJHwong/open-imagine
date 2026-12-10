@@ -266,11 +266,18 @@ def _check_requires(kind: ReferenceKind, present: Mapping[str, int]) -> None:
         raise InvalidJob(f"{article} {subject} needs {missing} beside it.")
 
 
+def budgets_media(mode: VideoMode) -> bool:
+    """Whether a mode checks one budget over the bytes sent in every field: a mode that lists
+    media or takes a source. Any other mode, such as an effect edit, keeps the request body cap
+    as its only bound, as it always has."""
+    return mode.lists_media or mode.kind(SOURCE) is not None
+
+
 def check_budget(capabilities: VideoCapabilities, sizes: list[int]) -> None:
-    """Media against the model's one budget for a run. A run checks the bytes each medium was
-    sent as, in every field, and a plan the same bytes or the sizes a client declares for media
-    it has not sent. A run that carries a clip, an audio reference or a source clip checks the
-    stills again as decoded, because a still grows when it is decoded."""
+    """Media against the model's one budget for a run. On a mode that `budgets_media`, a run
+    checks the bytes each medium was sent as, and a plan the same bytes or the sizes a client
+    declares for media it has not sent. A run that carries a clip, an audio reference or a
+    source clip checks the stills again as decoded, because a still grows when it is decoded."""
     if sum(sizes) > capabilities.max_media_megabytes * MEGABYTE:
         raise InvalidJob(f"The media of one video run add up to more than {capabilities.max_media_megabytes:g} MB.")
 
@@ -344,11 +351,11 @@ DECLARED_NUMBERS = ("seconds", "width", "height", "bytes")
 
 def sent_sizes(payload: Mapping, *, declared: bool = False) -> list[int]:
     """The bytes of every medium a run body sends: the stills of `references` and `pictures`,
-    the listed clips and audio references, the audio track, the source and an edit's clip. A plan
+    the listed clips and audio references, the audio track and the source. A plan
     passes `declared` to count the `bytes` a client declares for an entry it sends without
     media. A run never counts them: it reads the bytes it was sent."""
     entries = [*_listed_values(payload.get("references")), *_listed_values(payload.get("pictures"))]
-    entries += [payload[field] for field in ("audio", "source", "clip") if isinstance(payload.get(field), Mapping)]
+    entries += [payload[field] for field in ("audio", "source") if isinstance(payload.get(field), Mapping)]
     sizes = []
     for entry in entries:
         encoded = next((entry[field] for field in MEDIA_FIELDS if isinstance(entry.get(field), str)), None)

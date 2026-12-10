@@ -1,5 +1,6 @@
 import base64
 import io
+import random
 import threading
 from dataclasses import replace
 
@@ -1146,3 +1147,25 @@ def test_forgetting_media_facts_reaches_the_named_model_or_the_active_one(monkey
     controller.forget_media_facts({"backend": 7})
 
     assert forgotten == ["other", "active"]
+
+
+def test_an_effect_edit_keeps_the_body_cap_as_its_only_media_bound():
+    """A layout-to-render edit with a 63.9 MB clip and its look image ran before the one media
+    budget, and still runs: that budget covers modes that list media or take a source only."""
+    from studio.l3_interface_adapters.gateways.video.shared.capabilities import ltx25_mlx_capabilities
+
+    caps = ltx25_mlx_capabilities()
+    clip = clip_payload(data=base64.b64encode(bytes(int(63.9 * 1024 * 1024))).decode("ascii"))
+    buffer = io.BytesIO()
+    Image.frombytes("RGB", (256, 256), random.Random(7).randbytes(256 * 256 * 3)).save(buffer, format="PNG")
+    look = {"name": "look.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    look.update(frame_index=0, strength=1.0)
+    value = payload(
+        mode="edit", adapter="layout-to-render", clip=clip, width=768, height=448, num_frames=49, references=[look]
+    )
+
+    job = video_job(value, caps)
+
+    # Together they pass the 64 MB a media budget would hold.
+    assert job.edit is not None and len(job.edit.clip) == int(63.9 * 1024 * 1024)
+    assert len(job.edit.clip) + len(buffer.getvalue()) > caps.max_media_megabytes * 1024 * 1024

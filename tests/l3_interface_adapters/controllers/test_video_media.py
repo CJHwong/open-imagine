@@ -333,6 +333,25 @@ def test_a_run_budgets_the_bytes_sent_in_every_field(fields):
     video_job(body(**fields), capabilities(keyed, max_media_megabytes=megabytes(sent)))
 
 
+def test_a_mode_without_listed_media_or_a_source_keeps_its_older_bound():
+    """LTX and the checkpoint models list no media and take no source. Their run and their plan
+    keep the request body cap as the only bound, as before the one media budget."""
+    plain = VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9)
+    caps = capabilities(plain, max_media_megabytes=0.0001)
+    request = body(pictures=[{"name": "cast.png", "image": png()}], audio=track())
+
+    assert len(video_job(request, caps).pictures) == 1
+    assert plan_request({**request, "references": [{"kind": "picture", "bytes": 10**9}]}, "video-fake", caps)
+
+
+def test_a_source_mode_budgets_every_field_it_is_sent():
+    keyframe = {"name": "last.png", "image": png(), "frame_index": 72, "strength": 1.0}
+    request = source_body("extend", num_frames=73, references=[keyframe])
+
+    with pytest.raises(InvalidJob, match="add up to more than"):
+        video_job(request, capabilities(EXTEND_MODE, max_media_megabytes=megabytes(len(MP4))))
+
+
 def test_the_base64_size_is_the_decoded_size():
     from studio.l3_interface_adapters.controllers.video_media import base64_size
 

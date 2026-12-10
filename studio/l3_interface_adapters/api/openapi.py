@@ -1104,7 +1104,11 @@ DECLARED_MEDIUM = {
         "seconds": {"type": "number", "minimum": 0, "description": "Checked against the kind's lengths"},
         "width": {"type": "integer", "minimum": 0},
         "height": {"type": "integer", "minimum": 0},
-        "bytes": {"type": "integer", "minimum": 0, "description": "Counted against max_media_megabytes"},
+        "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Counted against max_media_megabytes on a mode that lists media or takes a source",
+        },
         "with_sound": {"type": "boolean"},
         "has_audio": {"type": "boolean", "description": "Whether the clip carries sound. False refuses with_sound"},
         "frame_index": {"type": "integer"},
