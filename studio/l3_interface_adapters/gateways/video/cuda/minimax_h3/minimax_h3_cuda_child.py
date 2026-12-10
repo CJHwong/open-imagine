@@ -2391,7 +2391,7 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     elif (
         flash
         and sound is not None
-        and not any(job.get(field) for field in ("pictures", "first", "last", "audio", "references"))
+        and not any(job.get(field) for field in ("pictures", "first", "last", "keyframes", "audio", "references"))
     ):
         sound = sound * TEXT_GAIN
     payload = encode(video, sound, rate if sound is not None else None)

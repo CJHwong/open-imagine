@@ -789,6 +789,16 @@ def test_flash_leaves_the_sound_of_a_run_with_listed_references_alone(flash, mon
     assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
 
 
+def test_flash_leaves_the_sound_of_a_clip_with_an_inside_keyframe_alone(flash):
+    """The gain was measured on text clips alone. A keyframe on frame 62 makes a keyframe clip,
+    which keeps the model's level as a first or last frame does."""
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
+    flash.pipe.sound = np.ones((2, 10), dtype=np.float32)
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+    child.run(pipe, {**job, "keyframes": [{"png": png(size=(20, 20)), "frame": 62}]}, flash=True)
+    assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
+
+
 def test_the_base_text_sound_keeps_the_model_level(world):
     pipe = child.load("m", "/local")
     world.pipe.sound = np.ones((2, 10), dtype=np.float32)
