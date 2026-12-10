@@ -19,6 +19,18 @@ The built-in integration drives Phosphene's staged runner at commit
   within 4:1. A cutout goes on white. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
   text; at the engine's default of 2048 they took 599 s and carried one picture's backdrop into
   the scene. Two were run. Flash takes pictures on its own picture pack: see [H3 Flash](#h3-flash).
+- Reference clips and audio references, listed in `references` beside the pictures, in the order
+  the prompt numbers them: up to 3 clips, 3 sounds and 12 references together, the engine's own
+  limits. A run with one of them sends its pictures in the same ordered list and runs on the
+  reference pack, `h3-ref-dit-q8` (Flash: `h3-flash-ref-dit-q8`), which it refuses by name when
+  the folder is incomplete. Text, keyframes and pictures alone keep the transformer and the request
+  they always had. A clip is read at 288 on its short edge and cut to the clip being made, needs
+  22 frames at 24 fps, and must be within 4:1; `with_sound` adds its soundtrack. A sound needs a
+  picture or a clip beside it, because the model has no layout for a sound alone. Keyframes and a
+  drive track go beside them. The gateway reads each clip and sound before the worker starts and
+  refuses one it cannot take by its number. No run has measured these inputs yet, so the counts
+  are what the model takes, not a measured envelope. An edit takes them after its source, one
+  clip fewer, and takes keyframes as Generate does.
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
   its sound. WAV, MP3, FLAC, OGG, M4A and AIFF decode in memory, including an M4A that keeps
   its index after its audio data. A track sent without a role drives the clip, as it always has.

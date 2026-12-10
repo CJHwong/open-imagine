@@ -221,6 +221,7 @@ A track sent without a `role` takes the mode's `default_audio_role`: `drive` on 
 Read the mode's `clips_with_keyframes` as you read `pictures_with_keyframes`: when it is false, a request with reference clips and keyframes gets `400`.
 MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take keyframes beside reference clips and audio references. Each keyframe keeps its frame and takes no label, so the prompt names only the listed media.
 A track beside keyframes needs a picture or a reference clip as well. Without one, MiniMax H3 on CUDA answers `400`: "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. Add a picture of who or what to show, or send the track with role drive."
+MiniMax H3 on MLX answers `400` for the same request, and for an audio reference with no picture or clip at all: "H3 reads an audio reference beside a picture or a reference clip, and a keyframe is neither. Add a picture or a clip, or send the track with \"role\": \"drive\"."
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.
 Audio uses `audio: {"name":"voice.wav","data":"<base64>"}`.
 An effect edit uses `kind: "video"`, `mode: "edit"`, `adapter`, `adapter_strength`, and `clip`.
