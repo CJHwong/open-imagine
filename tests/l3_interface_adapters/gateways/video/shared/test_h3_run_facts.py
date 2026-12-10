@@ -150,7 +150,56 @@ def test_a_sources_sent_size_length_and_sound_change_nothing_at_run(platform, re
 
     figure = at_run(platform, lying, probe(clip=read))
 
-    assert figure == at_run(platform, {**request_, **source}, probe(clip=read))
+    if (platform, read, request_["mode"]) == ("cuda", None, "video_to_audio"):
+        # No measured CUDA score row reaches the largest source; see CUDA_SCORE_UNMEASURED.
+        assert figure is None and at_run(platform, {**request_, **source}, probe(clip=read)) is None
+        return
+
+    assert figure is not None and figure == at_run(platform, {**request_, **source}, probe(clip=read))
     if read is not None:
         # The lie names a smaller, shorter, silent source; the bytes give 1280 x 704 x 124.
         assert figure != (PLATFORMS[platform][0])({**request_, **source, **SOURCE_LIES})
+
+
+# Clips of every size and length a caller might send, the largest past what any mode accepts.
+SWEEP = [
+    ClipFacts(width, height, seconds, True)
+    for width, height in ((256, 256), (1280, 704), (1920, 1080), (3840, 2160))
+    for seconds in (0.5, 3.0, 124 / 24, 10.0, 600.0)
+]
+# CUDA's video to audio line has no measured row past 33,854 rows, and the largest canvas at the
+# longest source is past it, so an unreadable source has no figure there until that row lands.
+CUDA_SCORE_UNMEASURED = pytest.mark.xfail(strict=True, reason="no measured CUDA score row that far")
+
+
+def the_most(platform, payload):
+    """The highest figure any readable clip in the sweep gives `payload`."""
+    figures = [at_run(platform, payload, probe(clip=clip)) for clip in SWEEP]
+    return max(figure for figure in figures if figure is not None)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_clip_that_cannot_be_read_takes_the_most_a_clip_can_be(platform):
+    lying = {**GENERATE, "references": [{"kind": "video", "data": "Y2xpcA==", "with_sound": True, "seconds": 0.1}]}
+
+    figure = at_run(platform, lying, probe(clip=None))
+
+    assert figure is not None and figure >= the_most(platform, lying)
+
+
+@pytest.mark.parametrize(
+    ("platform", "request_"),
+    (
+        ("mlx", {"mode": "extend", "num_frames": 73}),
+        ("cuda", {"mode": "extend", "num_frames": 73}),
+        ("mlx", {"mode": "video_to_audio"}),
+        pytest.param("cuda", {"mode": "video_to_audio"}, marks=CUDA_SCORE_UNMEASURED),
+    ),
+    ids=("mlx-extend", "cuda-extend", "mlx-v2a", "cuda-v2a"),
+)
+def test_a_source_that_cannot_be_read_takes_the_most_a_source_can_be(platform, request_):
+    lying = {**request_, "source": {"name": "s.mp4", "data": "c291cmNl"}, **SOURCE_LIES}
+
+    figure = at_run(platform, lying, probe(clip=None))
+
+    assert figure is not None and figure >= the_most(platform, lying)
