@@ -2452,10 +2452,6 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
     with remade(pipe, job) as partition:
         loras = apply_loras(pipe, job.get("loras", []), partition)
         result = pipe(**arguments)
-    # The mp4 is made on the CPU, from the same unified memory. The denoise's peak stays in
-    # PyTorch's cache until it is handed back, and a bf16 Remake on the DGX Spark fell from 9.2 to
-    # 6.6 GiB available while that cache held about 22 GiB.
-    torch.cuda.empty_cache()
     video = result["videos"][0]
     rate = int(result["sampling_rate"])
     sound = result["audio"][0] if job.get("include_audio", True) else None
@@ -2468,6 +2464,7 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         and not any(job.get(field) for field in ("pictures", "first", "last", "keyframes", "audio", "references"))
     ):
         sound = sound * TEXT_GAIN
+    release_run(result, arguments)
     payload = encode(video, sound, rate if sound is not None else None)
     width, height = video[0].size
     return {
@@ -2478,6 +2475,21 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
         "steps": STEP["count"],
         "loras": loras,
     }
+
+
+def release_run(*held: dict) -> None:
+    """Empty what a run still holds, then hand its memory back. The mp4 is made on the CPU, from
+    the same unified memory, and a bf16 Remake on the DGX Spark fell from 9.3 to 6.7 GiB
+    available while about 22 GiB stayed held until the run returned. Emptying the cache alone did
+    not move it, so the run's own references go first, and a collection breaks any cycle."""
+    import gc
+
+    import torch
+
+    for mapping in held:
+        mapping.clear()
+    gc.collect()
+    torch.cuda.empty_cache()
 
 
 def main() -> int:

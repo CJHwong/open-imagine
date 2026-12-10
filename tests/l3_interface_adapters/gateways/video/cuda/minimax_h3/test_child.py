@@ -889,12 +889,26 @@ def test_a_run_counts_the_calls_its_job_names(world, capsys):
     assert "step 5/6" in capsys.readouterr().err
 
 
-def test_a_run_hands_the_cache_back_before_it_makes_the_mp4(world):
+def test_a_run_releases_its_result_and_its_arguments_before_it_makes_the_mp4(world, monkeypatch):
     pipe = child.load("m", "/local")
-    encoded_at_release = []
-    sys.modules["torch"].cuda.empty_cache = lambda: encoded_at_release.append(len(world.encoded))
+    released = []
+    monkeypatch.setattr(
+        child, "release_run", lambda *held: released.append(([sorted(one) for one in held], len(world.encoded)))
+    )
     child.run(pipe, {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0})
-    assert encoded_at_release[-1] == 0 and len(world.encoded) == 1
+    ((held, encoded_then),) = released
+    assert held[0] == ["audio", "sampling_rate", "videos"]
+    assert {"prompt", "num_frames", "generator"} <= set(held[1])
+    assert encoded_then == 0 and len(world.encoded) == 1
+
+
+def test_releasing_a_run_empties_what_it_held_then_collects_then_hands_the_cache_back(world, monkeypatch):
+    order = []
+    monkeypatch.setattr("gc.collect", lambda: order.append("collect"))
+    sys.modules["torch"].cuda.empty_cache = lambda: order.append("empty")
+    result, arguments = {"videos": [1]}, {"prompt": "p"}
+    child.release_run(result, arguments)
+    assert result == {} and arguments == {} and order == ["collect", "empty"]
 
 
 def test_main_passes_the_flash_flag_to_the_loader(world, monkeypatch):
