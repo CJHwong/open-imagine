@@ -36,8 +36,16 @@ FLASH_CUDA_MAX_DIMENSION = 1280
 FLASH_EDIT_LINE: PeakLine | None = None
 FLASH_EXTEND_LINE: PeakLine | None = None
 FLASH_SCORE_LINE: PeakLine | None = None
-# A Generate with a reference clip or a sound: no run yet; gpu-requests-est.md names the rows.
-FLASH_MEDIA_LINE: PeakLine | None = None
+# A Generate with a reference clip or a sound on Flash: the same Spark est rows as base H3's
+# media line, six steps. Each point takes the larger of the cold load's 48.96 and its reading,
+# keeps 1.5 GiB above it, and rounds up to the next 0.1 GiB.
+#
+#   row  rows    reading   point
+#   C4    7038    46.09     50.5
+#   C1    8862    49.15     50.7
+#   C2   39580    59.01     60.6
+#   C5   47644    67.10     68.6
+FLASH_MEDIA_LINE = PeakLine(((7038, 50.5), (8862, 50.7), (39580, 60.6), (47644, 68.6)))
 
 FLASH_FIT = CudaFit(
     FLASH_CUDA_SMALL_PEAK_GIB,
