@@ -1086,8 +1086,8 @@
   "page.video.addMediaHint": "選擇圖片或音訊檔案。",
   "page.video.addMediaTitle": "加入圖片參考或來源影片",
   "page.video.addRefOrAudio": "加入圖片參考或音訊",
-  "page.video.audio": "音訊",
-  "page.video.audioHint": "使用此音訊，並依設定時長裁切",
+  "page.video.audio": "配樂",
+  "page.video.audioHint": "影片跟隨並保留這條音軌，依設定時長裁切",
   "page.video.changeClipWith": "選擇效果",
   "page.video.clipToEdit": "要編輯的影片",
   "page.video.dropPasteClip": "選擇影片檔案。",
@@ -1720,5 +1720,60 @@
   "clipboard.reading": "正在貼上…",
   "clipboard.ready": "剪貼簿有可用的媒體。",
   "clipboard.empty": "剪貼簿沒有支援的檔案。",
-  "clipboard.unavailable": "無法讀取剪貼簿。請選擇檔案，或再次選擇「貼上」。"
+  "clipboard.unavailable": "無法讀取剪貼簿。請選擇檔案，或再次選擇「貼上」。",
+  "video.tray.remove.video": "移除參考影片 {name}",
+  "video.tray.remove.audio": "移除參考音訊 {name}",
+  "video.tray.seconds": "{time} 秒",
+  "video.tray.playClip": "播放或停止參考影片 {name}",
+  "video.tray.playAudio": "播放或停止參考音訊 {name}",
+  "video.tray.withSound": "包含原聲",
+  "video.tray.withSoundOn": "模型也會聽這段影片的原聲，當作參考音訊。",
+  "video.tray.withSoundOff": "模型只讀畫面與動作，不使用這段影片的聲音。",
+  "video.tray.noSound": "這段影片沒有聲音。",
+  "video.tray.moveUp": "把 {name} 往上移",
+  "video.tray.moveDown": "把 {name} 往下移",
+  "video.tray.up": "上移",
+  "video.tray.down": "下移",
+  "video.tray.labelPending": "標籤取得中",
+  "video.tray.count.picture": {
+    "other": "{count} 張參考圖"
+  },
+  "video.tray.count.video": {
+    "other": "{count} 段影片"
+  },
+  "video.tray.count.audio": {
+    "other": "{count} 段音訊"
+  },
+  "video.tray.none.picture": "它不接受參考圖。",
+  "video.tray.none.video": "它不接受參考影片。",
+  "video.tray.none.audio": "它不接受參考音訊。",
+  "video.tray.max.picture": {
+    "other": "它最多接受 {count} 張參考圖。"
+  },
+  "video.tray.max.video": {
+    "other": "它最多接受 {count} 段參考影片。"
+  },
+  "video.tray.max.audio": {
+    "other": "它最多接受 {count} 段參考音訊。"
+  },
+  "video.tray.maxTotal": {
+    "other": "它最多總共接受 {count} 個參考素材。"
+  },
+  "video.tray.unused": "{mode} 不會使用：{reason}",
+  "video.tray.unusedBlock": "有些素材這個模型或模式不會使用。請移除，或切換回原本的設定再使用。",
+  "video.tray.removeUnused": "移除未使用的素材",
+  "video.tray.labelFlag": "請檢查提示詞：{labels} 已不再指向原本的參考素材。能確定對應的標籤已自動跟著素材更新。",
+  "video.tray.labelMismatch": "標籤無法對應到參考素材。請調整表單後再試一次。",
+  "video.tray.keyframesBesideClips": "這個模型只能用參考影片或關鍵影格其中一種。請先移除參考影片，再加入關鍵影格。",
+  "video.tray.clipsBesideKeyframes": "這個模型只能用參考影片或關鍵影格其中一種。請先移除關鍵影格，再加入參考影片。",
+  "video.tray.unreadable": "瀏覽器無法讀取 {name}。請選擇其他影片檔。",
+  "video.tray.clipLong": "這段影片長 {seconds} 秒。參考影片最長 {limit} 秒。請先裁短。",
+  "video.audio.noDrive": "它不會跟隨配樂。",
+  "video.audio.oneTrackField": "它每次只接受一條音軌，參考音訊已經佔用。",
+  "video.audio.toReference": "參考",
+  "video.audio.toReferenceLabel": "把 {name} 當作參考音訊",
+  "video.audio.toDrive": "配樂",
+  "video.audio.toDriveLabel": "把 {name} 當作配樂",
+  "page.video.switchKept": "{name} 無法使用表單上的部分素材。素材已保留並標示。請移除，或切換回原本的設定。",
+  "video.tray.audioHint": "參考音訊是讓模型參考的聲音，模型會另外生成新的配樂。配樂則會保留為影片本身的聲音。"
 }

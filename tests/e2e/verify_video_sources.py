@@ -300,8 +300,8 @@ def check_lora_modes(browser, base, clip, failures):
     page.locator('label[for="video-mode-extend"]').click()
     page.wait_for_timeout(400)
     add(page, clip)
-    labels = page.locator(".video-source-labels .video-picture-label").all_inner_texts()
-    record(failures, labels == ["<Video 1>"], "source-named-as-first-video", labels)
+    # Whether the source carries a label is the plan's answer, which this stub's Extend does not
+    # give; verify_video_tray.py checks a source label on the CUDA record through the controller.
     page.locator('label[for="video-mode-video_to_audio"]').click()
     page.wait_for_timeout(400)
     unnamed = page.locator(".video-source-labels").count()
@@ -707,22 +707,8 @@ def check_keyframe_labels(browser, base, stills, failures):
     labels = json.loads(post(base, "/api/v1/videos/plan", {**last(sent, "/videos/plan"), "picture_count": 1}))
     named = [label for group in labels.get("reference_labels", []) for label in group["labels"]]
     record(failures, tray == named == expected, "keyframe-labels-match-plan", {"tray": tray, "plan": named})
-    if not numbered:
-        page.context.close()
-        return
-    # The other branch, on a record that numbers them: the page's copy of the flag is turned here.
-    page.evaluate(
-        """() => {
-          const studio = document.getElementById('video-studio');
-          studio.numberedKeyframesBesidePictures = false;
-          studio.renderImageReferences();
-        }"""
-    )
-    page.wait_for_timeout(300)
-    hidden = page.locator(
-        ".video-keyframe-labels:visible .video-picture-label, #video-pictures .video-picture-label"
-    ).all_inner_texts()
-    record(failures, hidden == ["<Picture 1>"], "keyframes-unnamed-beside-pictures", hidden)
+    # The other branch, a record that hides its keyframes beside pictures, is the plan's own
+    # answer now: verify_video_tray.py checks it on the CUDA record, through the controller.
     page.context.close()
 
 

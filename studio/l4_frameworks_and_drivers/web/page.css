@@ -965,6 +965,28 @@
   #video-source-panel[data-kind-choice] :is(#video-picture-tray, #video-reference-tray) > .video-reference-head { display: none; }
   #video-media-count { margin-left: 8px; color: var(--text-3); font-size: 11px; }
   .video-picture .video-audio-remove { align-self: start; }
+  /* The References tray holds clips and sounds beside the pictures, in the run's order. A clip
+     and a track play in their own print; a row's arrows move it one place, and the order is
+     the prompt's numbering. A row the mode does not use is dimmed and says why. */
+  .video-tray-labels { display: flex; flex-wrap: wrap; gap: 4px; }
+  .video-tray-labels .video-picture-label { white-space: nowrap; }
+  .video-tray-pending { color: var(--text-3); font: 10px var(--mono); }
+  .video-tray-facts { color: var(--text-3); font: 9px var(--mono); }
+  .video-tray-play { padding: 0; cursor: pointer; }
+  .video-tray-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .video-tray-play[aria-pressed=true] { border-color: var(--accent-fill); }
+  .video-tray-play video { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 1px; pointer-events: none; }
+  .video-tray-sound-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .video-tray-sound { min-height: 32px; font-size: 11px; }
+  .video-tray-sound-note { color: var(--text-3); font-size: 10px; }
+  .video-tray-details { display: flex; align-items: center; gap: 8px; min-height: 0; }
+  .video-tray-move { display: flex; gap: 2px; }
+  .video-tray-move .video-kind-switch { min-width: 30px; min-height: 24px; padding: 0 4px; }
+  .video-tray-move .video-kind-switch:disabled { opacity: .35; cursor: default; }
+  .video-tray-up .icon { transform: rotate(180deg); }
+  .video-audio.unused > :first-child { opacity: .45; }
+  .video-tray-unused { color: var(--danger, var(--text-2)); font-size: 10px; line-height: 1.4; }
+  #video-picture-tray > .caption.video-tray-warning { color: var(--text); }
   .strip-head { display: flex; justify-content: space-between; align-items: center;
     padding: 0 2px 2px; color: var(--text-3); font-size: 12px; }
   .strip-actions { display: flex; gap: 14px; }

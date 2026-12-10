@@ -1,0 +1,348 @@
+"""Check the video References tray: pictures, reference clips and audio references in one order.
+
+    uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>
+    uv run --with playwright python tests/e2e/verify_video_tray.py <port>
+
+The stub's MiniMax H3 takes pictures alone, so the first check runs on it as served: the tray
+must look and send as it always has. The rest hand the page a record whose Generate takes clips
+and sounds too (`video_tray_records`), answer its plan with the studio's own controller, and read
+the run body the page sends without running it. What they check:
+
+- each kind lands in the tray in the order added, with its length and size;
+- a sound goes to the tray as a reference, and its switch moves it to the soundtrack slot;
+- a clip's own sound is sent only when its switch is on, and a silent clip cannot turn it on;
+- the labels are the plan's, and a reorder or a removal moves or flags the prompt's labels;
+- the arrows reorder from the keyboard;
+- the run body lists every entry in the tray's order;
+- a mode or a model that does not use an entry keeps it, marks it and holds the run.
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+from video_tray_records import multimodal_capabilities, plan_answer, record_json
+
+PORT = sys.argv[1]
+BASE = f"http://127.0.0.1:{PORT}"
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + (f" ({detail})" if detail else ""), flush=True)
+    if not ok:
+        failures.append(name)
+
+
+def api(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(BASE + path, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.loads(answer.read() or b"null")
+
+
+def ffmpeg(*arguments):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *arguments, "-y"], check=True)
+
+
+def fixtures(folder):
+    paths = {name: folder / name for name in ("a.png", "b.png", "walk.mp4", "silent.mp4", "rain.wav", "beat.wav")}
+    for name, colour in (("a.png", "red"), ("b.png", "blue")):
+        ffmpeg("-f", "lavfi", "-i", f"color=c={colour}:size=256x256", "-frames:v", "1", str(paths[name]))
+    ffmpeg(
+        "-f", "lavfi", "-i", "testsrc2=size=512x288:rate=24:duration=3",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(paths["walk.mp4"]),
+    )  # fmt: skip
+    ffmpeg(
+        "-f", "lavfi", "-i", "testsrc2=size=288x512:rate=24:duration=2",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(paths["silent.mp4"]),
+    )  # fmt: skip
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=330:duration=4", str(paths["rain.wav"]))
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:duration=5", str(paths["beat.wav"]))
+    return {name: str(path) for name, path in paths.items()}
+
+
+def tray(page):
+    return page.evaluate(
+        """() => {
+          const studio = document.getElementById('video-studio');
+          const rows = [...document.querySelectorAll('#video-pictures .video-picture')];
+          return {
+            entries: studio.trayEntries.map(e => ({id: e.id, kind: e.kind, name: e.name, sound: Boolean(e.withSound)})),
+            rows: rows.map(row => ({kind: row.dataset.kind, unused: row.classList.contains('unused'),
+              labels: [...row.querySelectorAll('.video-picture-label')].map(b => b.textContent),
+              facts: row.querySelector('.video-tray-facts')?.textContent || ''})),
+            drive: studio.audio ? studio.audio.name : null,
+            hint: document.querySelector('#video-picture-tray > .caption').textContent,
+            reason: document.getElementById('video-go-sub').textContent,
+            disabled: document.getElementById('video-generate').disabled,
+          };
+        }"""
+    )
+
+
+def labels(page):
+    return [row["labels"] for row in tray(page)["rows"]]
+
+
+def wait_labels(page, expected, name):
+    try:
+        page.wait_for_function(
+            """(expected) => JSON.stringify([...document.querySelectorAll('#video-pictures .video-picture')]
+              .map(row => [...row.querySelectorAll('.video-picture-label')].map(b => b.textContent)))
+              === JSON.stringify(expected)""",
+            arg=expected,
+            timeout=8000,
+        )
+        check(name, True, str(expected))
+    except Exception:
+        check(name, False, str(labels(page)))
+
+
+def add(page, *paths, count):
+    page.locator("#video-media-upload").set_input_files(list(paths))
+    page.wait_for_function(
+        "(count) => document.getElementById('video-studio').trayEntries.length === count", arg=count, timeout=10000
+    )
+
+
+def open_page(browser, record=None):
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    sent = []
+    capabilities = multimodal_capabilities() if record else None
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        if capabilities is None or body.get("backend") != "minimax_h3":
+            route.continue_()
+            return
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        sent.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.route("**/video/operations", run)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function("() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video")
+    if record:
+        page.evaluate(
+            """(record) => {
+              STUDIO.video.capabilities = record;
+              applyVideoCapabilities();
+              videoStudio.setModelCapabilities(record);
+              syncVideoMode();
+            }""",
+            record_json(capabilities),
+        )
+    page.wait_for_timeout(300)
+    return page, sent, errors
+
+
+def submit(page, sent):
+    before = len(sent)
+    page.locator("#video-generate").click()
+    for _ in range(100):
+        if len(sent) > before:
+            return sent[-1]
+        page.wait_for_timeout(100)
+    return None
+
+
+def check_pictures_only(browser, files):
+    """MiniMax H3 on MLX as the stub serves it: pictures alone, sent in the `pictures` field."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page, sent, errors = open_page(browser)
+    add(page, files["a.png"], files["b.png"], count=2)
+    wait_labels(page, [["<Picture 1>"], ["<Picture 2>"]], "pictures take the plan's labels")
+    state = tray(page)
+    check("no sound switch on a picture", page.locator(".video-tray-sound").count() == 0)
+    check("the hint keeps its words", state["hint"] == "Tap a label to put it in the prompt.", state["hint"])
+    page.fill("#video-prompt", "<Picture 1> meets <Picture 2>.")
+    body = submit(page, sent)
+    check(
+        "pictures go in the pictures field",
+        body is not None and [p["name"] for p in body.get("pictures", [])] == ["a.png", "b.png"]
+        and not [r for r in body.get("references", []) if r.get("kind")],
+        str(body and {k: body.get(k) for k in ("pictures", "references")})[:300],
+    )
+    check("no page error (pictures only)", not errors, str(errors))
+    page.close()
+
+
+def check_multimodal(browser, files):
+    page, sent, errors = open_page(browser, record=True)
+    add(page, files["a.png"], count=1)
+    add(page, files["walk.mp4"], count=2)
+    add(page, files["rain.wav"], count=3)
+    state = tray(page)
+    check("kinds land in the order added", [e["kind"] for e in state["entries"]] == ["picture", "video", "audio"],
+          str(state["entries"]))
+    check("a sound goes to the tray, not the soundtrack", state["drive"] is None)
+    check("a clip shows its length and size", state["rows"][1]["facts"] == "3.0 s, 512 × 288", state["rows"][1]["facts"])
+    check("a sound shows its length", state["rows"][2]["facts"].startswith("4.0 s"), state["rows"][2]["facts"])
+    wait_labels(page, [["<Picture 1>"], ["<Video 1>"], ["<Audio 1>"]], "each kind numbers on its own")
+
+    page.locator(".video-tray-sound").first.click()
+    wait_labels(page, [["<Picture 1>"], ["<Audio 1>", "<Video 1>"], ["<Audio 2>"]],
+                "a clip's own sound takes an Audio label before its Video label")
+
+    add(page, files["silent.mp4"], count=4)
+    switches = page.locator(".video-tray-sound")
+    check("a silent clip cannot send its sound", switches.nth(1).is_disabled())
+
+    page.fill("#video-prompt", "<Picture 1> dances like <Video 1> to <Audio 2>, then <Video 2>.")
+    # Move the sound above the walking clip from the keyboard: focus its Up arrow, press Enter.
+    up = page.locator('#video-pictures .video-picture[data-kind="audio"] [data-action=move-tray-entry][data-step="-1"]')
+    up.focus()
+    page.keyboard.press("Enter")
+    order = [e["kind"] for e in tray(page)["entries"]]
+    check("Enter on Up moves the entry", order == ["picture", "audio", "video", "video"], str(order))
+    focused = page.evaluate("() => document.activeElement?.dataset?.action")
+    check("the focus stays on the moved entry's arrow", focused == "move-tray-entry", str(focused))
+    wait_labels(page, [["<Picture 1>"], ["<Audio 1>"], ["<Audio 2>", "<Video 1>"], ["<Video 2>"]],
+                "the labels follow the new order")
+    page.wait_for_function(
+        "() => document.getElementById('video-prompt').value.includes('to <Audio 1>')", timeout=8000)
+    prompt = page.input_value("#video-prompt")
+    check("the prompt's label moves with its sound",
+          prompt == "<Picture 1> dances like <Video 1> to <Audio 1>, then <Video 2>.", prompt)
+
+    body = submit(page, sent)
+    listed = [r for r in (body or {}).get("references", []) if r.get("kind")]
+    check("the run lists every entry in the tray's order",
+          [(r["kind"], r.get("name"), r.get("with_sound")) for r in listed]
+          == [("picture", "a.png", None), ("audio", "rain.wav", None), ("video", "walk.mp4", True),
+              ("video", "silent.mp4", False)],
+          str([(r["kind"], r.get("name"), r.get("with_sound")) for r in listed]))
+    check("listed entries carry their bytes", all(r.get("image") or r.get("data") for r in listed))
+    check("pictures do not also go in the pictures field", not (body or {}).get("pictures"))
+    check("a sound in the tray is not the soundtrack", not (body or {}).get("audio"))
+
+    # The picture goes; the prompt's <Picture 1> named it, so the hint flags it.
+    page.locator('#video-pictures .video-picture[data-kind="picture"] [data-action=remove-picture]').click()
+    page.wait_for_function(
+        "() => document.querySelector('#video-picture-tray > .caption').textContent.includes('<Picture 1>')",
+        timeout=8000)
+    check("a label whose entry went is flagged", "<Picture 1>" in tray(page)["hint"], tray(page)["hint"])
+
+    # The sound's switch makes it the soundtrack, which the run sends in `audio` as a drive.
+    page.locator('#video-pictures .video-picture[data-kind="audio"] [data-action=sound-to-drive]').click()
+    state = tray(page)
+    check("the switch moves the sound to the soundtrack", state["drive"] == "rain.wav"
+          and [e["kind"] for e in state["entries"]] == ["video", "video"], str(state["entries"]))
+    page.fill("#video-prompt", "<Video 1> in the rain.")
+    body = submit(page, sent)
+    audio = (body or {}).get("audio") or {}
+    check("the soundtrack goes as a drive", audio.get("role") == "drive" and audio.get("name") == "rain.wav",
+          str({k: audio.get(k) for k in ("role", "name")}))
+
+    # A mode that takes no clips keeps them, marked, and holds the run.
+    page.locator('label[for="video-mode-video_to_audio"]').click()
+    page.wait_for_timeout(500)
+    state = tray(page)
+    check("a mode that takes no clips keeps them", len(state["entries"]) == 2, str(state["entries"]))
+    check("each kept clip is marked unused", all(row["unused"] for row in state["rows"]), str(state["rows"]))
+    page.locator('label[for="video-mode-generate"]').click()
+    page.wait_for_timeout(500)
+    check("back in Generate the clips are used again", not any(row["unused"] for row in tray(page)["rows"]))
+    check("no page error (multimodal)", not errors, str(errors))
+    page.close()
+
+
+def check_model_switch(browser, files):
+    """A switch to a model that takes no clips keeps them, says why, and holds the run until
+    the person removes them."""
+    page, sent, errors = open_page(browser, record=True)
+    add(page, files["walk.mp4"], count=1)
+    add(page, files["a.png"], count=2)
+    page.fill("#video-prompt", "A walk.")
+    api("/api/v1/videos/backend", {"backend": "ltx_2_5"})
+    page.wait_for_function("() => STUDIO.video.backend.id === 'ltx_2_5'", timeout=30000)
+    page.wait_for_timeout(800)
+    state = tray(page)
+    check("the clip and picture stay after the switch", len(state["entries"]) == 2, str(state["entries"]))
+    check("they are marked unused", all(row["unused"] for row in state["rows"]), str(state["rows"]))
+    check("the run waits on them", state["disabled"] and "not used" in state["reason"], state["reason"])
+    # A press that takes the focus off the prompt redraws the rewrite help above the tray and
+    # moves the button under the pointer (a fault older than the tray), so the prompt lets go first.
+    page.locator("#video-prompt").evaluate("(prompt) => prompt.blur()")
+    page.wait_for_timeout(300)
+    page.locator("[data-action=remove-unused-inputs]").click()
+    page.wait_for_timeout(500)
+    state = tray(page)
+    check("one press removes every unused input", not state["entries"], str(state["entries"]))
+    check("the run is free again", not state["disabled"], state["reason"])
+    check("no page error (model switch)", not errors, str(errors))
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page.close()
+
+
+def source_labels(page, expected, name):
+    try:
+        page.wait_for_function(
+            """(expected) => JSON.stringify([...document.querySelectorAll('.video-source-labels .video-picture-label')]
+              .map(b => b.textContent)) === JSON.stringify(expected)""",
+            arg=expected,
+            timeout=10000,
+        )
+        check(name, True, str(expected))
+    except Exception:
+        check(name, False, str(page.locator(".video-source-labels .video-picture-label").all_inner_texts()))
+
+
+def check_source_sound(browser, files):
+    """MiniMax H3 on MLX names an Edit source's sound <Audio 1> only when the source has sound.
+    The page reads the clip and tells the plan, and the served plan names the labels."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    for clip, expected in (("silent.mp4", ["<Video 1>"]), ("walk.mp4", ["<Audio 1>", "<Video 1>"])):
+        page, _sent, errors = open_page(browser)
+        page.locator('label[for="video-mode-edit"]').click()
+        page.wait_for_timeout(300)
+        bodies = []
+        page.on("request", lambda request: bodies.append(json.loads(request.post_data or "{}"))
+                if request.url.endswith("/videos/plan") else None)
+        page.locator("#video-media-upload").set_input_files([files[clip]])
+        source_labels(page, expected, f"an Edit source {clip} is named {expected}")
+        told = [body.get("source_has_audio") for body in bodies if "source_has_audio" in body]
+        check(f"the plan is told whether {clip} has sound", told[-1:] == [clip == "walk.mp4"], str(told))
+        check(f"no page error ({clip})", not errors, str(errors))
+        page.close()
+
+
+def check_hidden_keyframes(browser, files):
+    """H3 on CUDA hides keyframes from its vision tower beside pictures, so the plan names the
+    picture <Picture 1> and the keyframes take no label."""
+    page, _sent, errors = open_page(browser, record=True)
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.locator("#video-pictures [data-action=picture-to-keyframe]").first.click()
+    page.wait_for_timeout(300)
+    wait_labels(page, [["<Picture 1>"]], "the picture beside a keyframe is <Picture 1>")
+    shown = page.locator(".video-keyframe-labels:visible .video-picture-label").count()
+    check("the keyframe takes no label beside a picture", shown == 0, str(shown))
+    check("no page error (keyframes)", not errors, str(errors))
+    page.close()
+
+
+with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
+    files = fixtures(Path(folder))
+    browser = playwright.chromium.launch()
+    check_pictures_only(browser, files)
+    check_multimodal(browser, files)
+    check_model_switch(browser, files)
+    check_source_sound(browser, files)
+    check_hidden_keyframes(browser, files)
+    browser.close()
+
+print("FAILURES:", failures, flush=True)
+sys.exit(1 if failures else 0)
