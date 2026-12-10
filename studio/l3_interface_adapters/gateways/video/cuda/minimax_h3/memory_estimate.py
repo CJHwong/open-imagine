@@ -124,16 +124,38 @@ BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
 # reference_edge 288, warm, one job at a time. The reading is how far MemAvailable fell below the
 # idle baseline, 118.96 GiB. Each point takes the larger of the cold load's 70.73 (the extend
 # calibration above) and its reading, keeps 1.5 GiB above it, and rounds up to the next 0.1 GiB.
-# The clip is 1920 x 1080 at 24 fps with its sound; a picture is 1024 x 576; the sound is 5.0 s.
+# The C rows' clip is 1920 x 1080 at 24 fps with its sound; a picture is 1024 x 576; the sound is
+# 5.0 s. Block B ran the same day on a measurement build of 1e03b4e7 that takes 3 clips and 3
+# sounds: 3.0 s clips of 512 x 288, a 512 x 512 picture, sounds of 6.0 s (speech, drum) and 5.0 s.
 #
-#   row  target            references                    rows    reading   point
-#   C4   512 x 288 x 124   1 picture, 1 sound 5.0 s      7038    63.40     72.3
-#   C1   512 x 288 x 124   1 clip 3.0 s with sound       8862    66.81     72.3
-#   C2   1280 x 704 x 124  1 clip 5.17 s with sound     39580    75.21     76.8
-#   C5   1280 x 704 x 124  C2's clip and 9 pictures     47644    82.60     84.1
+#   row  target            references                          rows    reading   point
+#   B1   512 x 288 x 73    1 clip 3.0 s                         6292    65.97     72.3
+#   C4   512 x 288 x 124   1 picture, 1 sound 5.0 s             7038    63.40     72.3
+#   B4   512 x 288 x 124   1 picture, 2 sounds 6.0 s            7082    63.28 *   72.3
+#   B5   512 x 288 x 124   1 picture, 3 sounds 6, 6, 5 s        7482    63.33     72.3
+#   C1   512 x 288 x 124   1 clip 3.0 s with sound              8862    66.81     72.3
+#   B2   512 x 288 x 73    2 clips 3.0 s                        9172    66.05     72.3
+#   B6   512 x 288 x 124   1 clip with sound, 2 sounds, 1 pic  10188    66.27     72.3
+#   B3   512 x 288 x 73    3 clips 3.0 s                       12052    67.31     72.3
+#   C2   1280 x 704 x 124  1 clip 5.17 s with sound            39580    75.21     76.8
+#   C5   1280 x 704 x 124  C2's clip and 9 pictures            47644    82.60     84.1
 #
+# * the larger of the two sound orders; the other read 63.27.
 # Past 47644 rows no run measured anything, so a larger Generate with media names no figure.
-BASE_MEDIA_LINE = PeakLine(((7038, 72.3), (8862, 72.3), (39580, 76.8), (47644, 84.1)))
+BASE_MEDIA_LINE = PeakLine(
+    (
+        (6292, 72.3),
+        (7038, 72.3),
+        (7082, 72.3),
+        (7482, 72.3),
+        (8862, 72.3),
+        (9172, 72.3),
+        (10188, 72.3),
+        (12052, 72.3),
+        (39580, 76.8),
+        (47644, 84.1),
+    )
+)
 
 BASE_FIT = CudaFit(
     MINIMAX_H3_CUDA_SMALL_PEAK_GIB,
