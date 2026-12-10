@@ -430,6 +430,19 @@ def test_a_still_has_no_length_to_check():
     assert planned.pictures == 1
 
 
+def test_a_plan_checks_a_described_drive_track_against_the_drive_kind():
+    capped = replace(
+        REFERENCE_GENERATE,
+        references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 1, role="drive", max_seconds=5.0)),
+        default_audio_role="drive",
+    )
+    track = {"result_id": "earlier-voice", "role": "drive"}
+
+    assert plan_request(body(audio={**track, "seconds": 5}), "video-fake", capabilities(capped)).audio
+    with pytest.raises(InvalidJob, match="track of at most 5 s"):
+        plan_request(body(audio={**track, "seconds": 5.5}), "video-fake", capabilities(capped))
+
+
 def test_a_plan_checks_a_declared_track_length():
     capped = replace(
         REFERENCE_GENERATE,

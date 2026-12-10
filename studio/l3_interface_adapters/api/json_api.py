@@ -741,13 +741,17 @@ class JsonApi:
         whole clip, so a body that reserve will refuse reads none.
         """
         if payload.get("kind", "video") != "video":
-            return dict(payload)
+            # A page route runs any body as a video, so even a body that names no video kind
+            # loses the origins only the resolver may write.
+            return _without_origins(payload)
         resolved = self._with_source(payload, viewer)
         items = payload.get("items")
         if isinstance(items, list) and len(items) <= BATCH_LIMIT:
             resolved["items"] = [
                 self._with_item_source(item, resolved, viewer) if isinstance(item, Mapping) else item for item in items
             ]
+        elif isinstance(items, list):
+            resolved["items"] = [_without_origins(item) if isinstance(item, Mapping) else item for item in items]
         return resolved
 
     def _with_item_source(self, item: Mapping[str, object], body: Mapping[str, Any], viewer: str) -> dict[str, Any]:
@@ -1210,6 +1214,15 @@ class JsonApi:
         if self._video is None:
             raise StudioError("Video generation is not configured.")
         return self._video
+
+
+def _without_origins(body: Mapping[str, Any]) -> dict[str, Any]:
+    """A body as sent, less the origins a client may not write, at its top and in each item."""
+    stripped = {key: value for key, value in body.items() if key != ORIGINS}
+    items = body.get("items")
+    if isinstance(items, list):
+        stripped["items"] = [_without_origins(item) if isinstance(item, Mapping) else item for item in items]
+    return stripped
 
 
 def visible(record: Mapping[str, Any], viewer: str) -> bool:

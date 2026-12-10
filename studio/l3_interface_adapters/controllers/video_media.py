@@ -368,10 +368,11 @@ def base64_size(encoded: str) -> int:
     return len(encoded) // 4 * 3 - (len(encoded) - len(encoded.rstrip("="))) if encoded else 0
 
 
-def check_declared(entry: Mapping, mode: VideoMode, frame_rate: int) -> None:
+def check_declared(entry: Mapping, mode: VideoMode, frame_rate: int, *, track_role: str = "") -> None:
     """The facts a plan entry declares for a medium it does not send, checked as the run will
     check the medium: `seconds`, `width`, `height`, `bytes`, `with_sound`, `has_audio` and
-    `result_id`. A run never trusts them: it reads each fact off the medium itself."""
+    `result_id`. A run never trusts them: it reads each fact off the medium itself. The audio
+    track has no kind of its own, so its role names the kind its length is checked against."""
     for name in DECLARED_NUMBERS:
         if name in entry and not _declared_number(entry[name], name):
             raise InvalidJob(
@@ -384,11 +385,11 @@ def check_declared(entry: Mapping, mode: VideoMode, frame_rate: int) -> None:
     result_id = entry.get("result_id")
     if "result_id" in entry and (not isinstance(result_id, str) or not result_id):
         raise InvalidJob("result_id must be an operation id")
-    kind = entry.get("kind")
+    kind = AUDIO if track_role else entry.get("kind")
     if kind == VIDEO and with_sound(entry) and entry.get("has_audio") is False:
         raise InvalidJob("That reference clip has no sound. Send with_sound false, or use a clip with sound.")
     if "seconds" in entry:
-        _check_declared_length(entry["seconds"], kind, mode, frame_rate)
+        _check_declared_length(entry["seconds"], kind, mode, frame_rate, track_role or REFERENCE)
 
 
 def _declared_number(value, name: str) -> bool:
@@ -398,10 +399,10 @@ def _declared_number(value, name: str) -> bool:
     return type(value) is int and value >= 0
 
 
-def _check_declared_length(seconds: float, kind, mode: VideoMode, frame_rate: int) -> None:
+def _check_declared_length(seconds: float, kind, mode: VideoMode, frame_rate: int, role: str) -> None:
     """A declared length against the kind's, in the model's frames for a clip and in
     milliseconds for a track."""
-    declared = mode.kind(VIDEO) if kind == VIDEO else mode.kind(AUDIO, REFERENCE) if kind == AUDIO else None
+    declared = mode.kind(VIDEO) if kind == VIDEO else mode.kind(AUDIO, role) if kind == AUDIO else None
     rate = frame_rate if kind == VIDEO else 1000
     if declared is not None:
         declared.check_length(round(seconds * rate), rate)

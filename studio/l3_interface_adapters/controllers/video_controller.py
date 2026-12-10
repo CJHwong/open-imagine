@@ -365,7 +365,7 @@ def _check_declared_entries(payload: Mapping, mode: VideoMode, capabilities: Vid
                 check_declared(entry, mode, capabilities.frame_rate)
     audio = payload.get("audio")
     if isinstance(audio, Mapping) and is_declared(audio):
-        check_declared(audio, mode, capabilities.frame_rate)
+        check_declared(audio, mode, capabilities.frame_rate, track_role=_plan_role(payload, mode))
 
 
 def _names_result(source) -> bool:

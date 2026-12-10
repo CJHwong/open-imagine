@@ -3299,3 +3299,40 @@ def test_a_batch_item_is_read_with_the_same_key_rule(monkeypatch, owner):
     if owner:
         with pytest.raises(OperationMissing, match="expired or does not exist"):
             api.resolve_sources(named, "b" * 64)
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        {"pictures": [{"result_id": "someone-elses"}]},
+        {"pictures": [{}]},
+        {"pictures": []},
+        {"pictures": 5},
+        "junk",
+    ],
+)
+def test_a_body_of_any_kind_loses_the_origins_a_client_sent(forged):
+    """A page route runs a body as a video whatever kind it names, so the resolver strips the
+    origins on every branch: a forged one never reaches the record, and a malformed one never
+    breaks the reservation."""
+    api = source_api([1000.0])
+    _, png = finished_image(api)
+    body = {"kind": "image", "prompt": "a", "pictures": [{"name": "a.png", "image": png}], "_reference_origins": forged}
+
+    payload = api.resolve_sources(body)
+    operation = api.reserve({**payload, "kind": "video"})
+
+    assert "_reference_origins" not in payload
+    assert operation["references"][0]["origin"] == "upload"
+    assert "someone-elses" not in str(operation)
+
+
+def test_items_past_the_batch_limit_lose_their_origins_too():
+    api = source_api([1000.0])
+    forged = {"prompt": "a", "_reference_origins": {"pictures": [{}]}}
+
+    payload = api.resolve_sources({"kind": "image", "items": [forged, "x"], "_reference_origins": {}})
+    many = api.resolve_sources({"items": [forged] * 17})
+
+    assert payload == {"kind": "image", "items": [{"prompt": "a"}, "x"]}
+    assert many["items"] == [{"prompt": "a"}] * 17

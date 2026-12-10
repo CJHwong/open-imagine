@@ -2933,3 +2933,34 @@ def test_a_reference_result_answers_another_caller_exactly_as_a_missing_one(serv
             plain = {"Content-Type": "application/json"}
             assert answer(path, clip, field, **plain) == answer(path, "no-such-operation", field, **plain)
             assert answer(path, clip, field, **plain)[0] == 404
+
+
+def test_a_page_route_body_cannot_forge_where_its_media_came_from(served):
+    """The page route runs a body as a video whatever kind it names. Origins a client wrote
+    never reach the record, so a malformed one cannot break the run with a 500."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    server = served[1]
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 16), (20, 40, 60)).save(buffer, format="PNG")
+    still = {"name": "a.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    run = {
+        "kind": "image",
+        "prompt": "a pear",
+        "width": 960,
+        "height": 544,
+        "num_frames": 121,
+        "frame_rate": 24,
+        "references": [{**still, "frame_index": 0, "strength": 1.0}],
+        "_reference_origins": {"references": [{}]},
+    }
+
+    status, _, body = post_json(server, "/api/v1/videos/generate", run)
+
+    assert status == 200, body
+    state = json.loads(call(server, "/api/v1/state")[2])
+    record = next(one for one in state["operations"] if one["kind"] == "video")
+    assert record["references"][0]["origin"] == "upload"
