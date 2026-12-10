@@ -458,3 +458,46 @@ def test_a_clip_with_more_keyframes_than_the_model_takes_names_no_figure():
 
     assert estimate_peak_gib({**CLIP, "references": [*keyframes, TINY_CLIP]}) is None
     assert estimate_peak_gib({**CLIP, "references": [*keyframes[:2], TINY_CLIP]}) is not None
+
+
+def block_b_clip(sound=False):
+    return {"kind": "video", "data": "c", "width": 512, "height": 288, "seconds": 3.0, "with_sound": sound}
+
+
+BLOCK_B_PICTURE = {"kind": "picture", "image": "p", "width": 512, "height": 512}
+
+
+def block_b_sound(seconds):
+    return {"kind": "audio", "data": "s", "seconds": seconds}
+
+
+# Spark block B and L1 (pr-cuda.md), 512 x 288: the frames, the references, and the base and Flash
+# points.
+BLOCK_B = {
+    "B1": (73, [block_b_clip()], 72.3, 50.5),
+    "B2": (73, [block_b_clip()] * 2, 72.3, 50.5),
+    "B3": (73, [block_b_clip()] * 3, 72.3, 52.0),
+    "B4": (124, [BLOCK_B_PICTURE, block_b_sound(6.0), block_b_sound(6.0)], 72.3, 50.5),
+    "B5": (124, [BLOCK_B_PICTURE, block_b_sound(6.0), block_b_sound(6.0), block_b_sound(5.0)], 72.3, 50.5),
+    "B6": (124, [block_b_clip(True), block_b_sound(6.0), block_b_sound(5.0), BLOCK_B_PICTURE], 72.3, 50.7),
+    # L1, the long clip: 1320 x 400 for the full 345 frames, silent, on h3c/cuda 1e03b4e7.
+    "L1": (
+        345,
+        [{"kind": "video", "data": "c", "width": 1320, "height": 400, "seconds": 345 / 24, "with_sound": False}],
+        72.5,
+        56.7,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", BLOCK_B)
+def test_each_block_b_and_l1_row_reads_at_least_its_measured_point(name):
+    """Flash B3 read 51.73 on the line before block B, under the 52.0 it measured."""
+    frames, references, base, flash = BLOCK_B[name]
+    payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": frames, "references": references}
+
+    base_figure = estimate_peak_gib(payload)
+    flash_figure = flash_memory_estimate.estimate_peak_gib(payload)
+
+    assert base_figure is not None and base_figure >= base
+    assert flash_figure is not None and flash_figure >= flash
