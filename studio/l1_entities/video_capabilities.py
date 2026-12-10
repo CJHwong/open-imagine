@@ -19,6 +19,13 @@ from studio.l1_entities.reference import (
     ReferenceStrength,
 )
 
+# How a runtime names the sound of the source clip it shows the prompt: never, only when the source
+# carries sound, or always, because it hands the model a soundtrack either way.
+SOURCE_SOUND_NEVER = "never"
+SOURCE_SOUND_WHEN_PRESENT = "when_present"
+SOURCE_SOUND_ALWAYS = "always"
+SOURCE_SOUND_LABELS = (SOURCE_SOUND_NEVER, SOURCE_SOUND_WHEN_PRESENT, SOURCE_SOUND_ALWAYS)
+
 # The largest clip an edit takes. The request reader sizes its body cap from this number,
 # because a clip crosses as base64 inside JSON: a cap below the encoded size would refuse a
 # clip this limit accepts. One home for the number keeps the two from drifting apart.
@@ -127,6 +134,10 @@ class VideoMode:
     """Whether the prompt names the source clip, as <Video 1>, ahead of the pictures. An engine
     that reads the source as a reference to edit sets it; one that continues or scores the
     clip does not."""
+    source_sound_label: str = SOURCE_SOUND_NEVER
+    """Whether the prompt names the source clip's sound as <Audio 1>, ahead of its <Video 1>: never,
+    `when_present` when the source carries sound, or `always`. It follows what the runtime hands
+    the model, so the plan's labels name what the run's prompt does."""
     adds_frames: bool = False
     """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
     the count of new frames, within the backend's own frame range. A source mode without it
@@ -411,6 +422,7 @@ class VideoCapabilities:
             raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
         for mode in self.modes:
             _check_listing(mode)
+            _check_source_sound(mode)
             if mode.can_skip_audio and not mode.derived_can_skip_audio and not self.can_skip_audio:
                 raise ValueError(f"mode {mode.id!r} leaves its sound out, so the model declares can_skip_audio")
         modes = tuple(self._with_silence(self._with_references(mode)) for mode in self.modes)
@@ -559,6 +571,15 @@ def _default_audio_role(mode: VideoMode) -> str:
     if len(roles) > 1:
         raise ValueError(f"mode {mode.id!r} takes a drive track and an audio reference, so it names default_audio_role")
     return roles.pop()
+
+
+def _check_source_sound(mode: VideoMode) -> None:
+    if mode.source_sound_label not in SOURCE_SOUND_LABELS:
+        raise ValueError(
+            f"mode {mode.id!r} names its source's sound {mode.source_sound_label!r}, not one of {SOURCE_SOUND_LABELS}"
+        )
+    if mode.source_sound_label != SOURCE_SOUND_NEVER and not mode.source_label:
+        raise ValueError(f"mode {mode.id!r} names its source's sound, so it names the source too: set source_label")
 
 
 def _check_listing(mode: VideoMode) -> None:

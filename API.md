@@ -653,6 +653,7 @@ A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route 
 | `estimate.resident` | Whether the studio holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
 | `estimate.with_load_seconds` | The time with the model load. See "Load". |
 | `reference_labels` | Video only. The prompt's name for each reference, in the order the model reads them. See below. |
+| `label_notes` | Video only, and only when a label rests on what the plan could not read. See below. |
 | `estimate.may_add` | Costs that a first run may add, such as a compile for a new shape. No figure holds them. |
 
 ### Stages
@@ -689,13 +690,18 @@ An extend or video-to-audio plan needs no clip either. Without one it names "Sou
 
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
 
-1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`.
-2. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
+1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`. The mode's `source_sound_label` says when the source's sound takes `<Audio 1>` before it:
+   - `never`: the source has no audio label.
+   - `always`: the runtime hands the model the source's sound track, silent or not, so the source is `<Audio 1>` and `<Video 1>`.
+   - `when_present`: the source takes `<Audio 1>` only when the clip carries sound. Send `source_has_audio`, read off the clip, to plan the labels the run will use. Without it the plan assumes the sound and says so in `label_notes`. `source_has_audio` belongs to a plan only: a run that sends it gets `400`, and a mode without a source gets `400`.
+2. Keyframes, as `<Picture n>`, when the mode sets `numbered_keyframes`, or when a picked LoRA sets `keyframes_as_pictures`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
 3. The pictures of the `pictures` field, or `picture_count` of them.
 4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
 5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
 
 For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.
+
+A LoRA that sets `keyframes_as_pictures`, such as MiniMax H3's Remake, shows each keyframe to the prompt as a picture right after the source, in frame order. Its runtime hands the source over without its sound. So a Remake edit with two painted frames is `<Video 1>`, `<Picture 1>`, `<Picture 2>`.
 
 An image figure is the figure that the page shows under the run button for a fresh tab.
 It uses the same constants and the same formula.

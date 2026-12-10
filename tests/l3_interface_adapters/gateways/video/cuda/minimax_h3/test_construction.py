@@ -223,6 +223,12 @@ def test_a_remake_table_is_offered_at_the_forwards_its_run_takes(monkeypatch, tm
         lora.id: lora.forwards for lora in minimax_h3_cuda_backend(Config({"loras": tables})).capabilities().loras
     }
     assert offered == {"remake": TRANSFORMER_RUNS["fl2va"]["forwards"], "old_film": 0}
+    # remake_payload shows the painted frames as pictures; the plan names them so.
+    shown = {
+        lora.id: lora.keyframes_as_pictures
+        for lora in minimax_h3_cuda_backend(Config({"loras": tables})).capabilities().loras
+    }
+    assert shown == {"remake": True, "old_film": False}
     assert TRANSFORMER_RUNS["fl2va"]["forwards"] == 6
 
 

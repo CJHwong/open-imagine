@@ -1,6 +1,7 @@
 """The child's Remake pieces: the FL2VA transformer in the picture slot, Viggle's sigma grid,
 the keyframe release and the hook on full-precision layers."""
 
+import re
 import sys
 import types
 
@@ -292,3 +293,49 @@ def test_a_text_presentation_job_replaces_the_stock_step_for_the_job_only(monkey
     assert TextEncoderStep.__call__ is stock
     with child.remade(Pipe(), {"pictures": ["png"]}):
         assert TextEncoderStep.__call__ is stock
+
+
+@pytest.mark.parametrize("painted", [1, 3])
+def test_a_remake_plan_names_its_references_as_the_child_presents_them(monkeypatch, painted):
+
+    from studio.l1_entities.lora import Lora, LoraUse
+    from studio.l1_entities.video_job import VideoJob, VideoReference, VideoSource
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction import offer
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        remake_payload,
+    )
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4), pictures=False)
+    tables = LoraFiles((LoraFile(remake, "remake.safetensors", transformer="fl2va"),), max_loras=1)
+
+    body = {"mode": "edit", "prompt": "p", "width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+    body = {**body, "reference_count": painted, "loras": [{"id": "remake", "strength": 1.0}]}
+    planned = plan_request(body, CAPABILITIES.backend_id, offer(tables, CAPABILITIES))
+    stills = tuple(VideoReference("k.png", b"png", 10 * index, 1.0) for index in range(painted))
+    job = VideoJob(
+        "p",
+        512,
+        288,
+        73,
+        24,
+        7,
+        stills,
+        source=VideoSource("s.mp4", b"clip"),
+        loras=(LoraUse("remake", 1.0),),
+        mode="edit",
+    )
+    sent = remake_payload(job, "H3", lambda fast: (6, 6))["references"]
+    shown = [
+        reference("video", 2, sound=entry["sound"]) if entry["kind"] == "video" else reference("image")
+        for entry in sent
+    ]
+    step = TextEncoderStep(shown)
+    embedded = fake_encoders(monkeypatch, TextEncoderStep)
+
+    child.present_text(step, components(), None)
+
+    labels = [label for item in planned.reference_labels for label in item.labels]
+    assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == labels

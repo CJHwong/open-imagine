@@ -1020,3 +1020,35 @@ def test_a_mode_can_say_for_itself_whether_a_driven_clip_takes_loras(model, mode
         answer,
         answer,
     )
+
+
+SOUNDED_EDIT = replace(SIZED_EDIT_MODE, source_label=True, source_sound_label="when_present")
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"source_has_audio": "yes"}, "source_has_audio must be a boolean"),
+    ],
+)
+def test_a_plan_checks_the_source_sound_it_is_sent(fields, message):
+    with pytest.raises(InvalidJob, match=message):
+        plan_request(body(mode="edit", **fields), "video-fake", capabilities(SOUNDED_EDIT))
+
+
+def test_a_mode_without_a_source_takes_no_source_sound():
+    with pytest.raises(InvalidJob, match="takes no source_has_audio"):
+        plan_request(body(source_has_audio=True), "video-fake", capabilities())
+
+
+def test_a_run_reads_the_source_sound_off_the_clip_and_refuses_the_plan_field():
+    with pytest.raises(InvalidJob, match="source_has_audio only plans a run; send the source"):
+        video_job(body(mode="edit", source_has_audio=True), capabilities(SOUNDED_EDIT))
+
+
+@pytest.mark.parametrize(("label", "sent", "first"), [("never", True, "<Video 1>"), ("always", False, "<Audio 1>")])
+def test_a_source_sound_rule_other_than_when_present_ignores_what_the_plan_is_sent(label, sent, first):
+    mode = replace(SOUNDED_EDIT, source_sound_label=label)
+    planned = plan_request(body(mode="edit", source_has_audio=sent), "video-fake", capabilities(mode))
+
+    assert (planned.reference_labels[0].labels[0], planned.label_notes) == (first, ())

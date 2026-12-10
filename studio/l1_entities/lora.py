@@ -54,6 +54,10 @@ class Lora:
     keyframes: tuple[int, int] = (0, 0)
     pictures: bool = True
     forwards: int = 0
+    keyframes_as_pictures: bool = False
+    """Whether a run with this LoRA also shows each keyframe to the prompt as a picture, right after
+    the source clip and in frame order, so the prompt names them <Picture 1> on. Viggle Remake's
+    painted frames are such pictures."""
 
     def __post_init__(self) -> None:
         if not LORA_ID.fullmatch(self.id):

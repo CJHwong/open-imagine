@@ -70,11 +70,13 @@ def _check_transformer(item):
 
 def offer(loras, capabilities):
     """The model with its LoRA tables, a Remake table at the forwards its run takes, so the plan
-    prices the run the gateway sends."""
+    prices the run the gateway sends, and with its keyframes named as pictures, as the worker's
+    remake_request shows them."""
     offered = loras.offer_video(capabilities)
     transformers = loras.transformers()
     priced = tuple(
-        replace(lora, forwards=REMAKE_FORWARDS) if lora.id in transformers else lora for lora in offered.loras
+        replace(lora, forwards=REMAKE_FORWARDS, keyframes_as_pictures=True) if lora.id in transformers else lora
+        for lora in offered.loras
     )
     return replace(offered, loras=priced)
 

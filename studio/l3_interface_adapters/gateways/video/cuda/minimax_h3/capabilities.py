@@ -21,7 +21,13 @@ from studio.l1_entities.reference import (
     ReferenceKind,
     ReferenceStrength,
 )
-from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
+from studio.l1_entities.video_capabilities import (
+    SOURCE_SOUND_ALWAYS,
+    VideoCapabilities,
+    VideoEstimate,
+    VideoMode,
+    VideoShape,
+)
 
 # Sigma points, the unit diffusers' MiniMaxH3Scheduler counts: n points make n - 1 transformer
 # calls. 9 and 5 points are 8 calls and 4 in Fast mode, the counts the MLX backend runs on the
@@ -262,6 +268,9 @@ EDIT = VideoMode(
     ),
     sized_source=True,
     source_label=True,
+    # The gateway always sends the source with its sound (edit_references), so diffusers names it
+    # <Audio 1> before <Video 1>, silent source or not.
+    source_sound_label=SOURCE_SOUND_ALWAYS,
     takes_loras=True,
     placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",

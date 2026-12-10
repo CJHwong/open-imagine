@@ -157,6 +157,7 @@ def reference_labels(
     numbered_keyframes: bool,
     reference_track: bool,
     source: bool = False,
+    source_sound: bool = False,
 ) -> tuple[Labelled, ...]:
     """The prompt's names for a run's references, in the order the model packs them.
 
@@ -164,7 +165,8 @@ def reference_labels(
     the order sent. Each kind counts on its own: <Picture n>, <Video n>, <Audio n>. A clip
     with its own sound takes an <Audio n> before its <Video n>. A model that packs keyframes
     as pictures names them first, so its pictures start after them. A reference track comes
-    last, as the next <Audio n>. A `source` clip the prompt names comes first, as <Video 1>.
+    last, as the next <Audio n>. A `source` clip the prompt names comes first, as <Video 1>, and
+    with `source_sound` its sound takes <Audio 1> before it, as a clip with its own sound does.
     """
     counts = {PICTURE: 0, VIDEO: 0, AUDIO: 0}
 
@@ -172,7 +174,10 @@ def reference_labels(
         counts[kind] += 1
         return f"<{kind.capitalize()} {counts[kind]}>"
 
-    labelled = [Labelled(SOURCE, (label(VIDEO),))] if source else []
+    labelled = []
+    if source:
+        sound = (label(AUDIO),) if source_sound else ()
+        labelled.append(Labelled(SOURCE, (*sound, label(VIDEO))))
     labelled += [Labelled(KEYFRAME, (label(PICTURE),)) for _ in range(keyframes if numbered_keyframes else 0)]
     for kind, with_sound in media:
         sound = (label(AUDIO),) if kind == VIDEO and with_sound else ()

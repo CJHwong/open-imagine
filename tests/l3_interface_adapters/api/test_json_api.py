@@ -1327,6 +1327,21 @@ def test_a_video_plan_is_the_video_controller_s_plan_as_a_document():
     assert document["estimate"]["excludes"] == ["queue wait"]
     assert document["estimate"]["total_seconds"] == 280.0
     assert document["reference_labels"] == []
+    assert "label_notes" not in document
+
+
+def test_a_video_plan_document_carries_the_notes_its_labels_rest_on():
+    from studio.l1_entities.reference import Labelled
+    from studio.l1_entities.video_estimate import ClipEstimate
+    from studio.l2_use_cases.plan_video_use_case import PlanVideoResponse
+
+    estimate = ClipEstimate("provisional", 11, 960, 544, 0, 190.0, 90.0, 280.0)
+    labels = (Labelled("source", ("<Audio 1>", "<Video 1>")),)
+    response = PlanVideoResponse("video-fake", "edit", 1, {}, (), False, estimate, labels, ("assumed sound",))
+
+    document = api_for(FakeController(), video=PlanningVideo(response)).video_plan({"width": 960})
+
+    assert document["label_notes"] == ["assumed sound"]
 
 
 def test_a_video_plan_document_lists_the_reference_labels():

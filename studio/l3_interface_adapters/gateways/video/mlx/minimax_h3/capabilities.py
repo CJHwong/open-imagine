@@ -3,7 +3,13 @@
 from dataclasses import dataclass, replace
 
 from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, SOURCE, ReferenceKind, ReferenceStrength
-from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
+from studio.l1_entities.video_capabilities import (
+    SOURCE_SOUND_WHEN_PRESENT,
+    VideoCapabilities,
+    VideoEstimate,
+    VideoMode,
+    VideoShape,
+)
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_latent_frames
 
 # A still at frame 0 is the first frame, and a still on any later frame is a keyframe there.
@@ -87,6 +93,9 @@ EDIT = VideoMode(
     placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",
     source_label=True,
+    # The gateway sends the source with its sound when the probe finds one, and the worker then
+    # names it <Audio 1> before <Video 1> (minimax_h3_backend_gateway._edit_references).
+    source_sound_label=SOURCE_SOUND_WHEN_PRESENT,
     sized_source=True,
     references=(
         ReferenceKind(SOURCE, 1, 1, min_seconds=22 / 24, max_seconds=EDIT_SOURCE_SECONDS),

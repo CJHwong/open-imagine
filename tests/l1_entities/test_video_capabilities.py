@@ -414,3 +414,17 @@ def test_a_derived_mode_cannot_name_a_role_its_fields_do_not_give():
 
     with pytest.raises(ValueError, match="a role it lacks"):
         replace(capabilities(), modes=(named,))
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"source_label": True, "source_sound_label": "sometimes"}, "not one of"),
+        ({"source_sound_label": "always"}, "set source_label"),
+    ],
+)
+def test_a_mode_names_its_source_sound_by_a_known_rule_and_names_its_source(fields, message):
+    edit = VideoMode("edit", "Edit", references=(ReferenceKind(SOURCE, 1, 1),), **fields)
+
+    with pytest.raises(ValueError, match=message):
+        replace(capabilities(), modes=(edit,))

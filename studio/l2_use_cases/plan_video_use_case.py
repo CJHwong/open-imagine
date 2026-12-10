@@ -46,6 +46,8 @@ class PlanVideoRequest:
     audio_role: str = ""
     """The role of the track, "drive" or "reference", when `audio` is set."""
     reference_labels: tuple[Labelled, ...] = ()
+    label_notes: tuple[str, ...] = ()
+    """What a label depends on that the plan could not read, such as whether the source has sound."""
     """The prompt's names for the references, in the order the model packs them."""
 
 
@@ -60,6 +62,8 @@ class PlanVideoResponse:
     offers_loras: bool
     estimate: ClipEstimate
     reference_labels: tuple[Labelled, ...] = ()
+    label_notes: tuple[str, ...] = ()
+    """What a label depends on that the plan could not read, such as whether the source has sound."""
 
 
 class PlanVideoUseCase:
@@ -127,6 +131,7 @@ class PlanVideoUseCase:
             bool(capabilities.loras),
             estimate,
             request.reference_labels,
+            request.label_notes,
         )
 
 

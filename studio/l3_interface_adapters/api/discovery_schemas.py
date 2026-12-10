@@ -122,6 +122,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "integer",
                     "description": "The transformer calls a run with this LoRA takes. 0 keeps the model's.",
                 },
+                "keyframes_as_pictures": {
+                    "type": "boolean",
+                    "description": "True when a run with this LoRA also names each keyframe as <Picture n>, after the source clip, in frame order.",
+                },
             },
             "description": 'A LoRA the model offers. Send it as {"id": id, "strength": number} in loras.',
         },
@@ -415,6 +419,11 @@ def discovery_schemas() -> dict[str, Any]:
                 "source_label": {
                     "type": "boolean",
                     "description": "True when the prompt names the source clip as <Video 1>, ahead of the pictures, which follow as <Picture n>.",
+                },
+                "source_sound_label": {
+                    "type": "string",
+                    "enum": ["never", "when_present", "always"],
+                    "description": "When the prompt names the source clip's sound as <Audio 1>, ahead of its <Video 1>: never, when the source carries sound, or always.",
                 },
                 "adds_frames": {
                     "type": "boolean",

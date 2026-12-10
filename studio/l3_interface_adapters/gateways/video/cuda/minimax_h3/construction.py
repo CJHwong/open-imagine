@@ -84,11 +84,14 @@ def lora_tables(config: ModelConfigurationGateway) -> LoraFiles:
 
 
 def offer(loras: LoraFiles, capabilities: VideoCapabilities) -> VideoCapabilities:
-    """The model with its LoRA tables, each one that declares a transformer at its run's forwards."""
+    """The model with its LoRA tables, each one that declares a transformer at its run's forwards,
+    and with its keyframes named as pictures, as remake_payload sends them."""
     offered = loras.offer_video(capabilities)
     transformers = loras.transformers()
     priced = tuple(
-        replace(lora, forwards=TRANSFORMER_RUNS[transformers[lora.id]]["forwards"]) if lora.id in transformers else lora
+        replace(lora, forwards=TRANSFORMER_RUNS[transformers[lora.id]]["forwards"], keyframes_as_pictures=True)
+        if lora.id in transformers
+        else lora
         for lora in offered.loras
     )
     return replace(offered, loras=priced)

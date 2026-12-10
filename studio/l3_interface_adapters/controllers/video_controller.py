@@ -10,6 +10,7 @@ from dataclasses import replace
 from PIL import Image, UnidentifiedImageError
 
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
+from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.reference import (
     AUDIO,
     CLIP,
@@ -23,7 +24,13 @@ from studio.l1_entities.reference import (
     Labelled,
     reference_labels,
 )
-from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoMode
+from studio.l1_entities.video_capabilities import (
+    SOURCE_SOUND_ALWAYS,
+    SOURCE_SOUND_WHEN_PRESENT,
+    VideoAdapter,
+    VideoCapabilities,
+    VideoMode,
+)
 from studio.l1_entities.video_estimate import AUDIO_REFERENCES, REFERENCE_CLIPS, SOURCE_CLIP
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoPicture, VideoReference, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
@@ -272,6 +279,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     _check_mix(mode, counts)
     if loras and audio and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
+    labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))
     return PlanVideoRequest(
         backend=backend_id,
         mode=mode.id,
@@ -294,7 +302,8 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         source=mode.kind(SOURCE) is not None and (mode.sized_source or bool(source_size)),
         source_frames=source_frames if mode.adds_frames else 0,
         audio_role=role if audio else "",
-        reference_labels=_labels(payload, mode, counts),
+        reference_labels=labels,
+        label_notes=notes,
     )
 
 
@@ -304,16 +313,54 @@ def _names_result(source) -> bool:
     return isinstance(source, Mapping) and "result_id" in source
 
 
-def _labels(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> tuple[Labelled, ...]:
-    """The prompt's names for the plan's references. The pictures of the older `pictures`
-    field, or `picture_count` in their place, come before the listed references."""
+def _labels(
+    payload: Mapping, mode: VideoMode, counts: MediaCounts, keyframe_pictures: bool
+) -> tuple[tuple[Labelled, ...], tuple[str, ...]]:
+    """The prompt's names for the plan's references, and what they depend on that the plan could
+    not read. The pictures of the older `pictures` field, or `picture_count` in their place, come
+    before the listed references. A LoRA that shows its keyframes as pictures, as Remake does,
+    numbers them after the source, and its runtime hands the source over without its sound."""
     _, picture_entries, listed = _split_references(payload.get("references", []), mode)
     leading = ((PICTURE, False),) * (counts.pictures - len(picture_entries))
     media = tuple((entry.get("kind"), entry.get("kind") == VIDEO and with_sound(entry)) for entry in listed)
     pictures = sum(kind == PICTURE for kind, _ in leading + media)
-    return reference_labels(
-        leading + media, counts.keyframes, mode.numbers_keyframes(pictures), counts.reference_track, mode.source_label
+    sound, notes = (False, ()) if keyframe_pictures else _source_sound(payload, mode)
+    labelled = reference_labels(
+        leading + media,
+        counts.keyframes,
+        keyframe_pictures or mode.numbers_keyframes(pictures),
+        counts.reference_track,
+        mode.source_label,
+        sound,
     )
+    return labelled, notes
+
+
+SOURCE_SOUND_NOTE = (
+    "<Audio 1> names the source clip's sound, and only when the source carries sound; without it every "
+    "later <Audio n> moves down by one. Send source_has_audio to plan the labels the run will use."
+)
+
+
+def _source_sound(payload: Mapping, mode: VideoMode) -> tuple[bool, tuple[str, ...]]:
+    """Whether the plan names the source's sound as <Audio 1>, as the runtime will, and a note when
+    that rests on a sound the plan assumed. `source_has_audio`, read off the clip by the client,
+    says it; a plan without it assumes the sound, so the labels it gives are never a silent guess."""
+    sent = payload.get("source_has_audio")
+    if sent is not None and type(sent) is not bool:
+        raise InvalidJob("source_has_audio must be a boolean")
+    if sent is not None and mode.kind(SOURCE) is None:
+        raise InvalidJob("This mode takes no source_has_audio. Leave it out.")
+    if mode.source_sound_label == SOURCE_SOUND_ALWAYS:
+        return True, ()
+    if mode.source_sound_label == SOURCE_SOUND_WHEN_PRESENT:
+        return (sent, ()) if sent is not None else (True, (SOURCE_SOUND_NOTE,))
+    return False, ()
+
+
+def _shows_keyframes_as_pictures(loras: tuple[LoraUse, ...], capabilities: VideoCapabilities) -> bool:
+    picked = {pick.id for pick in loras}
+    return any(lora.keyframes_as_pictures for lora in capabilities.loras if lora.id in picked)
 
 
 def _media_counts(payload: Mapping, mode: VideoMode, counts: MediaCounts) -> MediaCounts:
@@ -522,10 +569,10 @@ def _include_audio(value, mode: VideoMode, capabilities: VideoCapabilities, has_
 def run_video_mode(payload: Mapping) -> str:
     """The mode of a run body. `has_audio` stands in for a track only in a plan: a run that sent
     it would be charged for a track and then render without one. The source's size stands in for
-    the clip only in a plan too: a run reads the clip itself."""
+    the clip only in a plan too, and so does whether it has sound: a run reads the clip itself."""
     if "has_audio" in payload:
         raise InvalidJob("has_audio only plans a run; send audio")
-    sent = next((name for name in SOURCE_SIZE if name in payload), None)
+    sent = next((name for name in (*SOURCE_SIZE, "source_has_audio") if name in payload), None)
     if sent:
         raise InvalidJob(f"{sent} only plans a run; send the source")
     return video_mode(payload)

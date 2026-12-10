@@ -864,14 +864,68 @@ def test_the_cuda_plan_names_each_reference_as_the_runtime_writes_it(kinds, keyf
     assert planned(kinds, keyframes, CUDA_GENERATE, reference_track=track) == written(shown, entries)
 
 
-def test_an_edit_of_a_silent_source_names_it_as_the_runtime_does():
-    assert planned(["picture"], 0, MLX_GENERATE, source=True) == written(0, [clip(False), object()])
+# An edit and a Remake run through the controller's plan on each runtime's own record, so the
+# labels come from the declared fields the plan reads.
+
+EDIT_BODY = {"mode": "edit", "prompt": "p", "width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+PICTURE_ENTRY = {"kind": "picture", "name": "cast.png", "image": "unused"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="An edit's source with its sound takes <Audio 1> in both runtimes and not in the plan; "
-    "reported to the lead on 2026-12-10, open.",
-)
-def test_an_edit_of_a_source_with_sound_names_it_as_the_runtime_does():
-    assert planned(["picture"], 0, MLX_GENERATE, source=True) == written(0, [clip(True), object()])
+def plan_labels(record, **fields):
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request
+
+    planned = plan_request({**EDIT_BODY, "picture_count": 1, **fields}, record.backend_id, record)
+    return [label for item in planned.reference_labels for label in item.labels], planned.label_notes
+
+
+@pytest.mark.parametrize("sound", [True, False])
+def test_an_mlx_edit_names_its_source_sound_as_the_worker_does_when_the_plan_knows_it(sound):
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    # The gateway sends the source with its sound exactly when the probe finds one.
+    assert plan_labels(CAPABILITIES, source_has_audio=sound) == (written(0, [clip(sound), object()]), ())
+
+
+def test_an_mlx_edit_planned_without_the_source_sound_assumes_it_and_says_so():
+    from studio.l3_interface_adapters.controllers.video_controller import SOURCE_SOUND_NOTE
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    assert plan_labels(CAPABILITIES) == (written(0, [clip(True), object()]), (SOURCE_SOUND_NOTE,))
+
+
+@pytest.mark.parametrize("sound", [True, False, None])
+def test_a_cuda_edit_names_its_source_sound_as_the_gateway_always_sends_it(sound):
+    from studio.l1_entities.video_job import VideoJob, VideoPicture, VideoSource
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        edit_references,
+    )
+
+    job = VideoJob(
+        "p", 512, 288, 73, 24, 7, source=VideoSource("s.mp4", b"clip"), pictures=(VideoPicture("c", b"png"),)
+    )
+    sent = edit_references({}, job, 288)["references"]
+    # The child's references in the order sent; diffusers labels them as `presentation` does.
+    entries = [clip(entry["sound"]) if entry["kind"] == "video" else object() for entry in sent]
+    fields = {} if sound is None else {"source_has_audio": sound}
+
+    assert plan_labels(CAPABILITIES, **fields) == (written(0, entries), ())
+
+
+@pytest.mark.parametrize("painted", [1, 3])
+def test_a_remake_plan_names_its_painted_frames_as_the_worker_does(painted):
+    from studio.l1_entities.lora import Lora
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import offer
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4), pictures=False)
+    tables = LoraFiles((LoraFile(remake, "remake.safetensors", transformer="fl2va"),), max_loras=1)
+
+    record = offer(tables, CAPABILITIES)
+    labels, notes = plan_labels(
+        record, picture_count=0, reference_count=painted, loras=[{"id": "remake", "strength": 1.0}]
+    )
+    shown = references.remake_segments([0.25], painted, "p")
+
+    assert (labels, notes) == ([piece.rstrip(": ") for piece in shown if LABEL.fullmatch(piece.rstrip(": "))], ())
