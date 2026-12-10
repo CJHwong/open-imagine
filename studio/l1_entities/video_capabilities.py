@@ -85,6 +85,9 @@ class VideoMode:
     """What a track sent without a role does: `drive` or `reference`, and empty on a mode that
     takes no track. A mode that declares both roles names it, so the order of its kinds never
     decides it. A mode with one role takes that one."""
+    derived_default_audio_role: bool = False
+    """True when the studio filled `default_audio_role` rather than the mode naming it, so a copy
+    of the mode with other audio kinds fills it again."""
 
     references: tuple[ReferenceKind, ...] = ()
     """The reference contract this mode exposes to the API and the page. Filled from the
@@ -440,9 +443,16 @@ class VideoCapabilities:
                 accepts_audio=bool(role),
                 reference_audio=role == REFERENCE,
                 default_audio_role=role,
+                derived_default_audio_role=not _named_role(mode),
             )
-        role = (REFERENCE if mode.reference_audio else DRIVE) if mode.accepts_audio else ""
-        return replace(mode, references=self._reference_kinds(mode), derived_references=True, default_audio_role=role)
+        kinds = self._reference_kinds(mode)
+        return replace(
+            mode,
+            references=kinds,
+            derived_references=True,
+            default_audio_role=_default_audio_role(replace(mode, references=kinds)),
+            derived_default_audio_role=not _named_role(mode),
+        )
 
     def _reference_kinds(self, mode: VideoMode) -> tuple[ReferenceKind, ...]:
         kinds = []
@@ -530,16 +540,22 @@ class VideoCapabilities:
         return tuple(adapter for adapter in self.adapters if adapter.mode == mode_id)
 
 
+def _named_role(mode: VideoMode) -> str:
+    """The default role the mode itself names, or empty when it names none."""
+    return "" if mode.derived_default_audio_role else mode.default_audio_role
+
+
 def _default_audio_role(mode: VideoMode) -> str:
-    """The role of a track sent without one, on a mode that declares its kinds. A mode without a
-    track has none, whatever it names, so a copy that drops its track stays valid."""
+    """The role of a track sent without one, from the mode's audio kinds. A mode without a track
+    has none, whatever it names, so a copy that drops its track stays valid."""
     roles = {kind.role for kind in mode.references if kind.kind == AUDIO}
     if not roles:
         return ""
-    if mode.default_audio_role:
-        if mode.default_audio_role not in roles:
-            raise ValueError(f"mode {mode.id!r} defaults its track to {mode.default_audio_role!r}, a role it lacks")
-        return mode.default_audio_role
+    named = _named_role(mode)
+    if named:
+        if named not in roles:
+            raise ValueError(f"mode {mode.id!r} defaults its track to {named!r}, a role it lacks")
+        return named
     if len(roles) > 1:
         raise ValueError(f"mode {mode.id!r} takes a drive track and an audio reference, so it names default_audio_role")
     return roles.pop()

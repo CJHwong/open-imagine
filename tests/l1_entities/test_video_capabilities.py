@@ -393,3 +393,24 @@ def test_a_mode_takes_the_models_lora_rule_for_a_driven_clip_until_it_declares_i
     assert [mode.loras_with_audio for mode in record.modes] == [False, True]
     assert [mode.loras_with_audio for mode in replace(copy, loras_with_audio=False).modes] == [False, True]
     assert copy.mode("generate").loras_with_audio is True
+
+
+def test_a_copy_that_swaps_its_one_role_takes_the_new_one():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", references=(DRIVE_TRACK,)),))
+    swapped = replace(built.mode("generate"), references=(ReferenceKind(PICTURE, 0, 9), REFERENCE_TRACK))
+
+    assert replace(built, modes=(swapped,)).mode("generate").default_audio_role == "reference"
+
+
+def test_a_copy_of_a_derived_mode_with_the_other_role_takes_it():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", max_pictures=1, accepts_audio=True),))
+    flipped = replace(built.mode("generate"), reference_audio=True)
+
+    assert replace(built, modes=(flipped,)).mode("generate").default_audio_role == "reference"
+
+
+def test_a_derived_mode_cannot_name_a_role_its_fields_do_not_give():
+    named = VideoMode("generate", "Generate", accepts_audio=True, default_audio_role="reference")
+
+    with pytest.raises(ValueError, match="a role it lacks"):
+        replace(capabilities(), modes=(named,))
