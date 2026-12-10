@@ -75,7 +75,8 @@ The built-in integration drives Phosphene's staged runner at commit
   the pack, the run is refused with the step that fetches it. Fast mode is off for it.
 - Remake: a LoRA whose table says `transformer = "fl2va"`, such as Viggle Remake, runs an edit
   on the first pack, `h3-dit-q8`, with 1 to 4 painted keyframes and the source's own sound. It
-  runs six forwards and lets the keyframes go once the noise falls below 0.9. It runs on Base
+  runs six forwards and lets the keyframes go once the noise falls below 0.9. A source with no
+  sound makes a silent clip, as on CUDA, and not a sound the model invents. It runs on Base
   only; Flash refuses it.
 - Ordered batches use Studio's sequential fallback. One child renders one clip.
 - Cancellation stops the owned process group, including its media encoder.

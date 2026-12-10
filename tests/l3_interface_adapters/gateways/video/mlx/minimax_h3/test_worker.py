@@ -1100,7 +1100,7 @@ def test_a_remake_drives_with_the_source_sound_from_its_first_picture(fake_engin
     assert seen["sound"][0, 0] == pytest.approx(0.1, abs=1e-3)
 
 
-def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, monkeypatch):
+def test_a_remake_of_a_silent_source_has_no_drive_and_delivers_no_sound(fake_engine, tmp_path, monkeypatch):
     ordered_references(monkeypatch)
     seen = {}
 
@@ -1123,9 +1123,11 @@ def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, 
         keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
     )
 
-    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+    delivered = worker.render(fake_engine, tmp_path, payload, lambda _: None)
 
+    # No drive, and no sound the model made up in its place: the clip has no audio stream, as CUDA's.
     assert seen == {"drive": None}
+    assert not json.loads(delivered[len(b"\0\0\0\x18ftypfake") :]).get("channels")
 
 
 @pytest.mark.parametrize(

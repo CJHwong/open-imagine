@@ -356,7 +356,9 @@ def render(engine, models, request, emit):
         # The engine reads the track from this point, for the picture and for the delivered sound.
         if request.get("audio_start"):
             flags += ["--audio-drive-offset", repr(float(request["audio_start"]))]
-    silent = request.get("include_audio") is False
+    # A Remake keeps its source's sound as the drive. A source with no sound has none to keep, and
+    # the clip stays silent rather than take a sound the model invents, as on CUDA.
+    silent = request.get("include_audio") is False or (fl2va and source_sound is None)
     # A source clip: the engine extends it, or keeps its picture and makes its sound.
     clip = base64.b64decode(request["source"]) if request.get("source") else None
     if clip is not None and request.get("extend_frames"):
