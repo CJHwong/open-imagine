@@ -137,10 +137,12 @@ BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
 #   B2   512 x 288 x 73    2 clips 3.0 s                        9172    66.05     72.3
 #   B6   512 x 288 x 124   1 clip with sound, 2 sounds, 1 pic  10188    66.27     72.3
 #   B3   512 x 288 x 73    3 clips 3.0 s                       12052    67.31     72.3
+#   L1   512 x 288 x 345   1 clip 1320 x 400, 14.375 s, silent 33856    70.93     72.5
 #   C2   1280 x 704 x 124  1 clip 5.17 s with sound            39580    75.21     76.8
 #   C5   1280 x 704 x 124  C2's clip and 9 pictures            47644    82.60     84.1
 #
-# * the larger of the two sound orders; the other read 63.27.
+# * the larger of the two sound orders; the other read 63.27. L1 ran on h3c/cuda 1e03b4e7 itself,
+# with no row budget, its clip on the 288 edge.
 # Past 47644 rows no run measured anything, so a larger Generate with media names no figure.
 BASE_MEDIA_LINE = PeakLine(
     (
@@ -152,6 +154,7 @@ BASE_MEDIA_LINE = PeakLine(
         (9172, 72.3),
         (10188, 72.3),
         (12052, 72.3),
+        (33856, 72.5),
         (39580, 76.8),
         (47644, 84.1),
     )
