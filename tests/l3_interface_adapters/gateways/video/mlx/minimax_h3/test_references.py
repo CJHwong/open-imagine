@@ -929,3 +929,19 @@ def test_a_remake_plan_names_its_painted_frames_as_the_worker_does(painted):
     shown = references.remake_segments([0.25], painted, "p")
 
     assert (labels, notes) == ([piece.rstrip(": ") for piece in shown if LABEL.fullmatch(piece.rstrip(": "))], ())
+
+
+def test_a_remake_plan_checks_the_source_sound_it_is_sent_though_its_runtime_drops_the_sound():
+    from studio.l1_entities.errors import InvalidJob
+    from studio.l1_entities.lora import Lora
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import offer
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4), pictures=False)
+    record = offer(LoraFiles((LoraFile(remake, "remake.safetensors", transformer="fl2va"),), max_loras=1), CAPABILITIES)
+    picks = {"picture_count": 0, "reference_count": 1, "loras": [{"id": "remake", "strength": 1.0}]}
+
+    with pytest.raises(InvalidJob, match="source_has_audio must be a boolean"):
+        plan_labels(record, source_has_audio="yes", **picks)
+    assert plan_labels(record, source_has_audio=True, **picks) == (["<Video 1>", "<Picture 1>"], ())

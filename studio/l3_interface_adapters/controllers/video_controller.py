@@ -324,7 +324,8 @@ def _labels(
     leading = ((PICTURE, False),) * (counts.pictures - len(picture_entries))
     media = tuple((entry.get("kind"), entry.get("kind") == VIDEO and with_sound(entry)) for entry in listed)
     pictures = sum(kind == PICTURE for kind, _ in leading + media)
-    sound, notes = (False, ()) if keyframe_pictures else _source_sound(payload, mode)
+    sent = _sent_source_sound(payload, mode)
+    sound, notes = (False, ()) if keyframe_pictures else _source_sound(sent, mode)
     labelled = reference_labels(
         leading + media,
         counts.keyframes,
@@ -342,15 +343,20 @@ SOURCE_SOUND_NOTE = (
 )
 
 
-def _source_sound(payload: Mapping, mode: VideoMode) -> tuple[bool, tuple[str, ...]]:
-    """Whether the plan names the source's sound as <Audio 1>, as the runtime will, and a note when
-    that rests on a sound the plan assumed. `source_has_audio`, read off the clip by the client,
-    says it; a plan without it assumes the sound, so the labels it gives are never a silent guess."""
+def _sent_source_sound(payload: Mapping, mode: VideoMode) -> bool | None:
+    """`source_has_audio` as the client read it off the clip, or None when it sent none."""
     sent = payload.get("source_has_audio")
     if sent is not None and type(sent) is not bool:
         raise InvalidJob("source_has_audio must be a boolean")
     if sent is not None and mode.kind(SOURCE) is None:
         raise InvalidJob("This mode takes no source_has_audio. Leave it out.")
+    return sent
+
+
+def _source_sound(sent: bool | None, mode: VideoMode) -> tuple[bool, tuple[str, ...]]:
+    """Whether the plan names the source's sound as <Audio 1>, as the runtime will, and a note when
+    that rests on a sound the plan assumed. A plan without `source_has_audio` assumes the sound,
+    so the labels it gives are never a silent guess."""
     if mode.source_sound_label == SOURCE_SOUND_ALWAYS:
         return True, ()
     if mode.source_sound_label == SOURCE_SOUND_WHEN_PRESENT:
