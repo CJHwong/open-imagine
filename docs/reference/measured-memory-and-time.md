@@ -573,6 +573,40 @@ plus 1 GiB, because a request names no size: 41.5 GiB for an extend and 44.6 GiB
 The source clip held 73 packets but decoded to 75 frames, so an extend by 73 delivered 148. The
 1280 × 704 extend started with 33.5 GiB free, so its free drop reads smaller than its need.
 
+Reference clips and sounds ran through the Studio API on 2026-12-11 at `8273a307`, Base, seed 42,
+512 × 288, one run at a time, every run cold: the worker starts for each run. The peak is the
+`phys_footprint` of the studio's process tree. Free before and the floor are free plus inactive
+pages, the measure admission reads. OrbStack held about 15 GB throughout. A clip is 512 × 288; one
+of 3.04 s goes with 73 frames, one of 5.04 s with 124. A picture is 832 × 480, except 910 × 512 in
+the first row. A sound is 8.0 s, and the run reads it up to the clip's length.
+
+| Request | Peak footprint (GiB) | Floor (GiB) | Free before (GiB) | Time (s) | Result |
+| --- | --- | --- | --- | --- | --- |
+| generate, 73 frames, text only | 33.06 | 19.16 | 46.89 | 78.6 | Decoded |
+| generate, 124 frames, one picture | 33.04 | 17.41 | 46.65 | 156.7 | Decoded |
+| generate, 73 frames, one clip | 40.26 | 6.96 | 45.27 | 193.4 | Decoded |
+| generate, 73 frames, two clips | 40.35 | 6.52 | 47.04 | 327.2 | Decoded |
+| generate, 73 frames, three clips | 40.47 | 6.45 | 45.75 | 484.8 | Decoded |
+| generate, 73 frames, two keyframes and a clip | 40.17 | 7.14 | 45.80 | 208.9 | Decoded |
+| generate, 73 frames, a clip and a drive track | 40.26 | 6.89 | 45.58 | 188.4 | Decoded |
+| generate, 124 frames, one clip with its sound | 40.56 | 6.88 | 45.90 | 330.1 | Decoded |
+| generate, 124 frames, a clip and a sound | 40.56 | 6.78 | 46.16 | 330.1 | Decoded |
+| generate, 124 frames, a picture and a sound | 28.07 | 19.74 | 48.39 | 162.1 | Decoded |
+| generate, 124 frames, a picture and two sounds | 28.10 | 17.34 | 45.51 | 172.2 | Decoded |
+| generate, 124 frames, a picture and three sounds | 28.04 | 15.92 | 43.28 | 182.5 | Decoded |
+| generate, 73 frames, a picture and a clip | 45.66 | 3.50 | 44.81 | 215.0 | Decoded |
+| generate, 124 frames, a picture and a clip | 45.96 | 3.35 | 46.63 | 344.1 | Decoded |
+| generate, 124 frames, a picture, a clip and a sound | 45.96 | 3.46 | 47.12 | 358.1 | Decoded |
+| generate, 124 frames, two keyframes, a picture, a clip and a sound | 45.98 | 3.08 | 45.03 | 381.4 | Decoded |
+| generate, 124 frames, 6 pictures, 3 clips and 3 sounds | 46.57 | 2.94 | 41.62 | 1002.0 | Decoded |
+| edit a 5.17 s source, 124 frames, a picture, a clip and a sound | 46.64 | 3.04 | 43.87 | 657.8 | Decoded |
+
+A Generate with a clip or a sound on the Mac names no memory figure yet, so admission does not
+check it. Several of these runs took more than the free memory admission reads before the run
+(46.57 GiB against 41.62 free, and 45.66 against 44.81), and finished. Any honest figure plus the
+8 GiB reserve would refuse them on this machine, until admission reads the memory macOS can give
+a run.
+
 #### LTX-2.3 (`ltx_2_3`)
 
 | Request | Free drop (GiB) | Peak footprint (GiB) | Time (s) | Result | Source |
