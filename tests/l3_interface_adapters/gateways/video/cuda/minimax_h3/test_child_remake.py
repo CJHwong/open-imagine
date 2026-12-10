@@ -535,8 +535,45 @@ def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_cuda_writer
     ]
 
 
+class VideoDecodeStep:
+    def __call__(self, components, state):
+        return components, state
+
+
+def fake_decoders(monkeypatch):
+    module = types.ModuleType("diffusers.modular_pipelines.minimax_h3.decoders")
+    monkeypatch.setattr(module, "MiniMaxH3VideoDecodeStep", VideoDecodeStep, raising=False)
+    monkeypatch.setitem(sys.modules, "diffusers.modular_pipelines.minimax_h3.decoders", module)
+
+
+def test_a_bf16_job_decodes_after_handing_the_cache_back_and_for_the_job_only(monkeypatch):
+    fake_decoders(monkeypatch)
+    stock = VideoDecodeStep.__call__
+    order = []
+    monkeypatch.setattr(child, "hand_back", lambda: order.append("hand back"))
+    with pytest.raises(RuntimeError), child.remade(Pipe(), {"weights": "bf16"}):
+        assert VideoDecodeStep.__call__ is not stock
+        assert VideoDecodeStep()("components", "state") == ("components", "state")
+        raise RuntimeError("out of memory")
+    assert order == ["hand back"]
+    assert VideoDecodeStep.__call__ is stock
+    with child.remade(Pipe(), {"weights": "nvfp4"}):
+        assert VideoDecodeStep.__call__ is stock
+    with child.remade(Pipe(), {}):
+        assert VideoDecodeStep.__call__ is stock
+
+
+def test_handing_back_collects_then_empties_the_cache(monkeypatch):
+    order = []
+    monkeypatch.setattr("gc.collect", lambda: order.append("collect"))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: order.append("empty"))
+    child.hand_back()
+    assert order == ["collect", "empty"]
+
+
 def test_a_bf16_remake_releases_the_encoder_once_it_has_encoded(monkeypatch):
     fake_encoders(monkeypatch, TextEncoderStep)
+    fake_decoders(monkeypatch)
     with child.remade(Pipe(), {"presentation": "text", "weights": "bf16"}):
         assert TextEncoderStep.__call__ is child.present_text_and_release
     with child.remade(Pipe(), {"presentation": "text"}):

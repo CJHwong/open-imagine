@@ -2236,6 +2236,7 @@ def remade(pipe, job: dict):
     swapped = job.get("ref_transformer") == "fl2va"
     schedulers = ((pipe.scheduler, 12.0), (pipe.audio_scheduler, 3.0)) if job.get("sigmas") else ()
     restore = None
+    decode = None
     try:
         if swapped:
             pipe.transformer_ref = pipe.transformer
@@ -2245,6 +2246,11 @@ def remade(pipe, job: dict):
             restore = MiniMaxH3Ref2VATextEncoderStep, MiniMaxH3Ref2VATextEncoderStep.__call__
             released = job.get("weights") == "bf16"
             MiniMaxH3Ref2VATextEncoderStep.__call__ = present_text_and_release if released else present_text
+        if job.get("weights") == "bf16":
+            from diffusers.modular_pipelines.minimax_h3.decoders import MiniMaxH3VideoDecodeStep
+
+            decode = MiniMaxH3VideoDecodeStep, MiniMaxH3VideoDecodeStep.__call__
+            MiniMaxH3VideoDecodeStep.__call__ = handed_back_first(decode[1])
         for scheduler, shift in schedulers:
             grid = stream_sigmas(REMAKE_SIGMAS[job["sigmas"]], shift)
             stock_set = scheduler.set_timesteps
@@ -2258,6 +2264,21 @@ def remade(pipe, job: dict):
         if restore is not None:
             step, present = restore
             step.__call__ = present
+        if decode is not None:
+            step, stock_decode = decode
+            step.__call__ = stock_decode
+
+
+def handed_back_first(stock):
+    """The video decode, after the cache is handed back. A bf16 FL2VA run ends its forwards with
+    about 23 GiB in PyTorch's cache, and the decode's own peak on top of it took the DGX Spark to
+    6.7 GiB available, the run's floor."""
+
+    def decode_with_room(self, components, state):
+        hand_back()
+        return stock(self, components, state)
+
+    return decode_with_room
 
 
 def present_text_and_release(self, components, state):
@@ -2480,16 +2501,20 @@ def run(pipe, job: dict, flash: bool = False) -> dict:
 
 
 def release_run(*held: dict) -> None:
-    """Empty what a run still holds, then hand its memory back. The mp4 is made on the CPU, from
-    the same unified memory, and a bf16 Remake on the DGX Spark fell from 9.3 to 6.7 GiB
-    available while about 22 GiB stayed held until the run returned. Emptying the cache alone did
-    not move it, so the run's own references go first, and a collection breaks any cycle."""
+    """Empty what a run still holds, then hand its memory back before the mp4 is made on the CPU,
+    from the same unified memory. After a bf16 Remake on the DGX Spark this handed back 23.5 GiB of
+    PyTorch's cache, and the available memory rose from 8.1 to 31.3 GiB."""
+    for mapping in held:
+        mapping.clear()
+    hand_back()
+
+
+def hand_back() -> None:
+    """Collect, so a cycle lets go of its tensors, then hand PyTorch's cache back."""
     import gc
 
     import torch
 
-    for mapping in held:
-        mapping.clear()
     gc.collect()
     torch.cuda.empty_cache()
 
