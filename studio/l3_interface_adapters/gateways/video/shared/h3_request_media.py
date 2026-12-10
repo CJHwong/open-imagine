@@ -109,37 +109,75 @@ class ClipFacts:
     has_audio: bool
 
 
-ClipProbe = Callable[[list[str]], list[ClipFacts | None]]
-"""Reads base64 clips in memory and returns the facts of each, or None for one it cannot read."""
+MediaProbe = Callable[[list[str], list[str], float | None], tuple[list[ClipFacts | None], list[float | None]]]
+"""Reads base64 clips and sounds in memory, in one pass of the runtime's reader. It returns each
+clip's facts and each sound's length in seconds, or None for one it cannot read. A sound past the
+third argument, the length of the clip being made, may be read as that length: both runtimes cut
+a sound to it."""
+
+# What a request may say about its own media. At Run only the decoded bytes say it.
+ENTRY_FACTS = ("width", "height", "seconds", "has_audio")
+SOURCE_FACTS = ("source_width", "source_height", "source_frames", "source_has_audio")
 
 
-def with_decoded_facts(payload: Mapping[str, object], probe: ClipProbe) -> dict[str, object]:
+def with_decoded_facts(payload: Mapping[str, object], probe: MediaProbe, default_role: str) -> dict[str, object]:
     """`payload` with the facts of its media as decoded, for the memory check at Run: each
-    picture's size from its header, and each reference clip's and the source's size, length and
-    sound from `probe`. Nothing goes to disk. A medium that cannot be read keeps no facts, so its
-    cost stays at the most it can be, and the run's own checks refuse it."""
-    decoded: dict[str, object] = dict(payload)
-    references = [dict(entry) if isinstance(entry, Mapping) else entry for entry in _list(payload.get("references"))]
-    pictures = [dict(entry) if isinstance(entry, Mapping) else entry for entry in _list(payload.get("pictures"))]
+    picture's size from its header, each reference clip's and the source's size, length and sound,
+    and each sound's length, from `probe`. Nothing goes to disk.
+
+    Every fact the request sent is dropped first: a browser's account of a file is not evidence,
+    and a short `seconds` on a long track would lower the figure. `with_sound` stays, because it
+    is the caller's choice, not a fact. A medium that cannot be read keeps no facts, so its cost
+    takes the most it can be, and the run's own checks refuse it. A track is read only when it
+    adds rows, in the reference role; `default_role` is the role of a track sent without one."""
+    decoded = {name: value for name, value in payload.items() if name not in SOURCE_FACTS}
+    references = [
+        _without_facts(entry) if isinstance(entry, Mapping) else entry for entry in _list(payload.get("references"))
+    ]
+    pictures = [
+        _without_facts(entry) if isinstance(entry, Mapping) else entry for entry in _list(payload.get("pictures"))
+    ]
     for entry in (*pictures, *(item for item in references if _kind(item) == PICTURE)):
         if isinstance(entry, dict):
             entry.update(_picture_size(entry.get("image")))
     clips = [entry for entry in references if _kind(entry) == VIDEO and isinstance(entry.get("data"), str)]
     source = payload.get("source")
     sources = [source] if isinstance(source, Mapping) and isinstance(source.get("data"), str) else []
-    found = probe([str(entry["data"]) for entry in (*clips, *sources)]) if clips or sources else []
+    sounds = [entry for entry in references if _kind(entry) == AUDIO and isinstance(entry.get("data"), str)]
+    sent = payload.get("audio")
+    if isinstance(sent, Mapping):
+        track = decoded["audio"] = _without_facts(sent)
+        if isinstance(track.get("data"), str) and _sound_track(payload, default_role):
+            sounds.append(track)
+    read = [str(entry["data"]) for entry in (*clips, *sources)]
+    heard = [str(entry["data"]) for entry in sounds]
+    found, lengths = probe(read, heard, _target_seconds(payload)) if read or heard else ([], [])
     for entry, facts in zip(clips, found, strict=False):
         if facts is not None:
             entry.update(width=facts.width, height=facts.height, seconds=facts.seconds, has_audio=facts.has_audio)
     if sources and len(found) > len(clips) and (facts := found[len(clips)]) is not None:
         decoded.update(source_width=facts.width, source_height=facts.height)
         decoded.update(source_frames=round(facts.seconds * FPS), source_has_audio=facts.has_audio)
+    for entry, seconds in zip(sounds, lengths, strict=False):
+        if seconds is not None:
+            entry["seconds"] = seconds
     # A field of another shape stays as sent, so the estimate still finds it unreadable.
     if isinstance(payload.get("references"), list):
         decoded["references"] = references
     if isinstance(payload.get("pictures"), list):
         decoded["pictures"] = pictures
     return decoded
+
+
+def _without_facts(entry: Mapping) -> dict:
+    """A copy of a media entry without the facts a request may claim."""
+    return {name: value for name, value in entry.items() if name not in ENTRY_FACTS}
+
+
+def _target_seconds(payload: Mapping[str, object]) -> float | None:
+    """The length of the clip being made, when the request names it."""
+    frames = _positive(payload.get("num_frames"))
+    return frames / FPS if frames is not None else None
 
 
 def _list(value: object) -> list:

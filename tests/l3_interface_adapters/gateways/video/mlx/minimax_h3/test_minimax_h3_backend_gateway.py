@@ -1545,3 +1545,34 @@ def test_a_clip_ffprobe_cannot_read_keeps_no_facts(media_tools, data):
     )
 
     assert "width" not in decoded["references"][0]
+
+
+def test_a_sounds_length_at_run_is_read_from_its_bytes_and_its_sent_seconds_dropped(monkeypatch):
+    """A `seconds` the request sends is a claim, not a fact; the memory check reads the track."""
+    heard = []
+
+    def probe_sound(data, longest):
+        heard.append((data, longest))
+        if data == b"broken":
+            raise RuntimeError("H3 could not read the audio track.")
+        return 20.0
+
+    monkeypatch.setattr(h3_gateway, "probe_sound", probe_sound)
+    track = base64.b64encode(b"track").decode("ascii")
+    broken = base64.b64encode(b"broken").decode("ascii")
+    payload = {
+        "num_frames": 73,
+        "references": [
+            {"kind": "audio", "data": track, "seconds": 0.1},
+            {"kind": "audio", "data": broken, "seconds": 0.1},
+        ],
+        # A track without a role drives the clip on the Mac: it adds no rows, so nothing reads it.
+        "audio": {"name": "t.wav", "data": track, "seconds": 0.1},
+    }
+
+    decoded = MinimaxH3BackendGateway(Mock(capabilities=None)).media_facts(payload)
+
+    read, unreadable = decoded["references"]
+    assert read["seconds"] == 20.0 and "seconds" not in unreadable
+    assert "seconds" not in decoded["audio"]
+    assert heard == [(b"track", 73 / 24), (b"broken", 73 / 24)]

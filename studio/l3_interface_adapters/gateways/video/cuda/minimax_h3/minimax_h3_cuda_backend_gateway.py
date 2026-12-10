@@ -10,7 +10,7 @@ from dataclasses import replace
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
 from studio.l1_entities.lora import LoraSkip, lora_unfit
-from studio.l1_entities.reference import DRIVE, SOURCE, VIDEO, format_seconds
+from studio.l1_entities.reference import DRIVE, REFERENCE, SOURCE, VIDEO, format_seconds
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l1_entities.video_job import (
     VideoAudio,
@@ -382,34 +382,44 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         self._child.stop()
 
     def media_facts(self, payload):
-        """The payload's media as the child decodes them in memory: no clip goes to disk. The run
-        that follows reuses what this read, so a clip starts no second probe."""
-        return with_decoded_facts(payload, self._clip_facts)
+        """The payload's media as the child decodes them in memory: no clip or sound goes to disk.
+        The run that follows reuses what this read of each clip, so a clip starts no second probe.
+        A track without a role is a reference here, and adds rows."""
+        return with_decoded_facts(payload, self._media_facts, REFERENCE)
 
-    def _clip_facts(self, encoded: list[str]) -> list[ClipFacts | None]:
-        reply = self._probe_clips(
-            [{"index": index, "kind": "video", "data": data} for index, data in enumerate(encoded)]
-        )
-        return [
-            None
-            if "error" in clip
-            else ClipFacts(
-                int(clip["width"]), int(clip["height"]), clip["frames"] / clip["rate"], bool(clip["has_audio"])
-            )
-            for clip in reply["clips"]
+    def _media_facts(
+        self, clips: list[str], sounds: list[str], longest: float | None
+    ) -> tuple[list[ClipFacts | None], list[float | None]]:
+        """Each clip's facts and each sound's length in seconds, from one probe."""
+        entries = [{"index": index, "kind": "video", "data": data} for index, data in enumerate(clips)]
+        entries += [{"index": len(clips) + index, "kind": "audio", "data": data} for index, data in enumerate(sounds)]
+        replies = self._probe_clips(entries)["clips"]
+        return [_clip_facts(reply) for reply in replies[: len(clips)]], [
+            None if "error" in reply else float(reply["seconds"]) for reply in replies[len(clips) :]
         ]
 
     def _probe_clips(self, clips: list[dict]) -> dict:
         """The child's reading of `clips`, asking only for those a memory check has not read. A
-        loaded child answers between runs; otherwise a child that loads no weights answers, so a
-        probe never costs a model load."""
-        keys = [_digest(clip["data"]) for clip in clips]
-        wanted = {key: clip for clip, key in zip(clips, keys, strict=True) if key not in self._probed}
+        sound is read each time and kept nowhere: only the length check of a clip reuses a
+        reading. A loaded child answers between runs; otherwise a child that loads no weights
+        answers, so a probe never costs a model load."""
+        keys = [_digest(clip["data"]) if clip["kind"] == "video" else None for clip in clips]
+        wanted: dict[object, dict] = {}
+        for position, (clip, key) in enumerate(zip(clips, keys, strict=True)):
+            if key is None:
+                wanted[("sound", position)] = clip
+            elif key not in self._probed:
+                wanted[key] = clip
+        heard: dict[int, dict] = {}
         if wanted:
             request = {"type": "probe", "clips": list(wanted.values()), "rate": self._capabilities.frame_rate}
-            for key, reading in zip(wanted, self._ask(request)["clips"], strict=True):
-                self._probed[key] = {name: value for name, value in reading.items() if name != "index"}
-        readings = [self._probed[key] for key in keys]
+            for slot, reading in zip(wanted, self._ask(request)["clips"], strict=True):
+                facts = {name: value for name, value in reading.items() if name != "index"}
+                if isinstance(slot, tuple):
+                    heard[slot[1]] = facts
+                else:
+                    self._probed[str(slot)] = facts
+        readings = [heard[position] if key is None else self._probed[key] for position, key in enumerate(keys)]
         for stale in list(self._probed)[:-PROBED_KEPT]:
             self._probed.pop(stale, None)
         return {"clips": [{"index": clip["index"], **facts} for clip, facts in zip(clips, readings, strict=True)]}
@@ -453,6 +463,14 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))
+
+
+def _clip_facts(reply: dict) -> ClipFacts | None:
+    if "error" in reply:
+        return None
+    return ClipFacts(
+        int(reply["width"]), int(reply["height"]), reply["frames"] / reply["rate"], bool(reply["has_audio"])
+    )
 
 
 # The clips a memory check read and no run has taken yet: a queue of a few jobs, not a store.

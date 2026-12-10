@@ -1828,9 +1828,15 @@ def probe_clips(job: dict) -> dict:
 def probe_clip(entry: dict, rate: float) -> dict:
     """One clip's frames after diffusers' resample onto `rate` (before_encoder.py, the slot of
     frame i is floor(i * rate / fps + 0.5)), counted before any cut to the window, with its
-    upright size and whether it carries sound, for the studio's memory check."""
+    upright size and whether it carries sound, for the studio's memory check. A sound, of kind
+    audio, gives its length instead."""
     import av
 
+    if entry.get("kind") == "audio":
+        try:
+            return {"index": entry["index"], "seconds": sound_seconds(entry["data"])}
+        except (av.FFmpegError, ValueError, OSError):
+            return {"index": entry["index"], "error": "unreadable"}
     try:
         count, fps, width, height, sound = count_frames(entry["data"])
     except (av.FFmpegError, ValueError, OSError):
@@ -1844,6 +1850,22 @@ def probe_clip(entry: dict, rate: float) -> dict:
         "height": height,
         "has_audio": sound,
     }
+
+
+def sound_seconds(encoded: str) -> float:
+    """A sound's length as its decoded frames count it, read in memory. A container's own
+    duration is not used: an MP3's is a guess from its bit rate."""
+    import av
+
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.audio:
+            raise ValueError("no sound")
+        stream = container.streams.audio[0]
+        samples = sum(frame.samples for frame in container.decode(stream))
+        rate = stream.rate or stream.codec_context.sample_rate
+    if not samples or not rate:
+        raise ValueError("no sound")
+    return samples / rate
 
 
 def count_frames(encoded: str) -> tuple[int, float, int, int, bool]:

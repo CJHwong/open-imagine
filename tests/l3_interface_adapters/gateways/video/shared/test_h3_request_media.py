@@ -104,9 +104,9 @@ def png(width, height):
 def test_pictures_take_their_size_from_their_header_and_clips_and_the_source_from_the_probe():
     asked = []
 
-    def probe(clips):
-        asked.append(clips)
-        return [ClipFacts(1920, 1080, 2.5, True), None, ClipFacts(512, 288, 73 / 24, False)]
+    def probe(clips, sounds, longest):
+        asked.append((clips, sounds, longest))
+        return [ClipFacts(1920, 1080, 2.5, True), None, ClipFacts(512, 288, 73 / 24, False)], []
 
     payload = {
         "mode": "edit",
@@ -120,9 +120,9 @@ def test_pictures_take_their_size_from_their_header_and_clips_and_the_source_fro
         ],
         "source": {"name": "s.mp4", "data": "c291cmNl"},
     }
-    decoded = with_decoded_facts(payload, probe)
+    decoded = with_decoded_facts(payload, probe, REFERENCE)
 
-    assert asked == [["Y2xpcA==", "YnJva2Vu", "c291cmNl"]]
+    assert asked == [(["Y2xpcA==", "YnJva2Vu", "c291cmNl"], [], None)]
     pictures, references = decoded["pictures"], decoded["references"]
     assert isinstance(pictures, list) and isinstance(references, list)
     assert pictures[0] | {"image": ""} == {"name": "a", "image": "", "width": 40, "height": 30}
@@ -136,24 +136,29 @@ def test_pictures_take_their_size_from_their_header_and_clips_and_the_source_fro
     assert "width" not in payload["references"][1]
 
 
-def test_a_run_without_a_clip_or_a_source_asks_no_probe():
-    def probe(clips):
-        raise AssertionError("no clip to probe")
+def test_a_run_without_a_clip_a_source_or_a_sound_asks_no_probe():
+    def probe(clips, sounds, longest):
+        raise AssertionError("nothing to probe")
 
-    payload = {"references": [{"kind": "audio", "data": "c291bmQ="}], "pictures": "odd"}
-    assert with_decoded_facts(payload, probe) == payload
-    assert with_decoded_facts({"source": {"result_id": "r"}}, probe) == {"source": {"result_id": "r"}}
+    payload = {"references": [{"kind": "audio", "name": "s"}], "pictures": "odd", "audio": "odd"}
+    assert with_decoded_facts(payload, probe, REFERENCE) == payload
+    assert with_decoded_facts({"source": {"result_id": "r"}}, probe, REFERENCE) == {"source": {"result_id": "r"}}
+    # A driving track adds no rows, so it is not read.
+    drive = {"audio": {"data": "dHJhY2s=", "role": "drive", "seconds": 4.0}}
+    assert with_decoded_facts(drive, probe, REFERENCE) == {"audio": {"data": "dHJhY2s=", "role": "drive"}}
 
 
 def test_a_source_the_probe_cannot_read_keeps_no_facts():
-    decoded = with_decoded_facts({"source": {"data": "c291cmNl"}}, lambda clips: [None])
+    decoded = with_decoded_facts(
+        {"source": {"data": "c291cmNl"}}, lambda clips, sounds, longest: ([None], []), REFERENCE
+    )
     assert "source_width" not in decoded
 
 
 def test_a_picture_entry_without_an_image_or_of_another_shape_keeps_no_facts():
     payload = {"pictures": ["odd", {"name": "b"}], "references": [{"kind": "picture", "image": 7}]}
 
-    assert with_decoded_facts(payload, lambda clips: []) == payload
+    assert with_decoded_facts(payload, lambda clips, sounds, longest: ([], []), REFERENCE) == payload
 
 
 def png_header(width, height):
@@ -173,4 +178,4 @@ def test_a_picture_header_past_pillows_pixel_limit_is_refused_as_unreadable_not_
     entry = {"image": png_header(20_000, 20_000)} | ({"kind": "picture"} if field == "references" else {})
 
     with pytest.raises(UnreadableImage, match=r"^Could not read that image\.$"):
-        with_decoded_facts({field: [entry]}, lambda clips: [])
+        with_decoded_facts({field: [entry]}, lambda clips, sounds, longest: ([], []), REFERENCE)

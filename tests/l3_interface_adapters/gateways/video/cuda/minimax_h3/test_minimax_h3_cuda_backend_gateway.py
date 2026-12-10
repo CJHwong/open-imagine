@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import itertools
 import re
 from dataclasses import replace
@@ -896,3 +897,44 @@ def test_a_source_run_takes_out_what_its_memory_check_read_of_the_source():
     gateway.run(scoring())
 
     assert gateway._probed == {}
+
+
+def test_a_runs_sounds_are_read_in_the_same_probe_as_its_clips_and_kept_nowhere():
+    """One child start reads every clip and every sound; a sound's sent seconds are dropped."""
+    probe = Mock()
+
+    def answer(request, on_step, cancelled):
+        return {
+            "clips": [
+                {"index": clip["index"], **READ}
+                if clip["kind"] == "video"
+                else {"index": clip["index"], **({"seconds": 20.0} if clip["data"] != "YnJva2Vu" else {"error": "x"})}
+                for clip in request["clips"]
+            ]
+        }
+
+    probe.request.side_effect = answer
+    gateway = MinimaxH3CudaBackendGateway(engine(), probe=probe)
+    payload = {
+        "references": [
+            {"kind": "video", "data": encoded(b"walk.mp4"), "seconds": 0.1},
+            {"kind": "audio", "data": "c291bmQ=", "seconds": 0.1},
+            {"kind": "audio", "data": "YnJva2Vu", "seconds": 0.1},
+        ],
+        "audio": {"name": "t.wav", "data": "dHJhY2s=", "seconds": 0.1},
+    }
+
+    decoded = gateway.media_facts(payload)
+
+    [asked] = [call.args[0] for call in probe.request.call_args_list]
+    assert [(clip["index"], clip["kind"]) for clip in asked["clips"]] == [
+        (0, "video"),
+        (1, "audio"),
+        (2, "audio"),
+        (3, "audio"),
+    ]
+    clip, sound, broken = decoded["references"]
+    assert clip["seconds"] == 1.0 and sound["seconds"] == 20.0 and "seconds" not in broken
+    # A track without a role is a reference on CUDA: it adds rows, so it is read too.
+    assert decoded["audio"]["seconds"] == 20.0
+    assert list(gateway._probed) == [hashlib.sha256(b"walk.mp4").hexdigest()]
