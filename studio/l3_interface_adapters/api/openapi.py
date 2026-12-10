@@ -30,7 +30,7 @@ from studio.l3_interface_adapters.api.voice_prompt_guides import (
     VOICE_START_HERE,
 )
 
-DESCRIPTION = """Use the same model controls as the Studio page through JSON.
+DESCRIPTION = """Use the same model controls as the Open Imagine page through JSON.
 
 1. Read `GET /api/v1/studio` for available model IDs and `GET /api/v1/state` for active work.
 2. Inspect a candidate with `GET /api/v1/{images|videos|voice|music}/backends/{id}`. This does not load or select it.
@@ -85,7 +85,7 @@ def openapi_document() -> dict[str, Any]:
     document: dict[str, Any] = {
         "openapi": "3.1.0",
         "info": {
-            "title": "Image Gen Studio",
+            "title": "Open Imagine",
             "version": "1.0.0",
             "description": DESCRIPTION + "\n" + VOICE_START_HERE,
         },
@@ -131,7 +131,7 @@ def openapi_document() -> dict[str, Any]:
                     "summary": "Models, modes, sizes, Looks and templates",
                     "responses": {
                         "200": {
-                            "description": "The studio's current models and their capabilities, including installed and enabled model plugins. Use the selected model's declared modes, parameters and limits rather than assuming a built-in model recipe.",
+                            "description": "Open Imagine's current models and their capabilities, including installed and enabled model plugins. Use the selected model's declared modes, parameters and limits rather than assuming a built-in model recipe.",
                             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Studio"}}},
                         }
                     },
@@ -404,7 +404,7 @@ def openapi_document() -> dict[str, Any]:
                         },
                         "audio": {
                             "type": "object",
-                            "description": "A track the clip follows. Studio pads a shorter track with silence and limits it to the output duration.",
+                            "description": "A track the clip follows. Open Imagine pads a shorter track with silence and limits it to the output duration.",
                             "required": ["name", "data"],
                             "properties": {
                                 "name": {"type": "string"},
@@ -489,7 +489,7 @@ def openapi_document() -> dict[str, Any]:
                         },
                         "references": {
                             "type": "array",
-                            "description": "layout-to-render requires exactly one art-directed image made from the layout's first frame, frame_index 0 and strength 1 recommended. Studio forwards it at virtual time -1 in both stages. Other shipped Edit effects accept no images. Read adapter min_references and max_references from discovery.",
+                            "description": "layout-to-render requires exactly one art-directed image made from the layout's first frame, frame_index 0 and strength 1 recommended. Open Imagine forwards it at virtual time -1 in both stages. Other shipped Edit effects accept no images. Read adapter min_references and max_references from discovery.",
                             "items": {
                                 "type": "object",
                                 "required": ["name", "image", "frame_index", "strength"],
@@ -725,7 +725,7 @@ PRIVATE_KEY = {
     "required": False,
     "description": "Optional. 32 to 512 visible ASCII characters. An operation started with this key is private: "
     "its record keeps no prompt or settings, only the same key can read it, and each result or batch item "
-    "stays encrypted on disk for one hour and supports repeated downloads. Other callers see only that the studio is busy. "
+    "stays encrypted on disk for one hour and supports repeated downloads. Other callers see only that Open Imagine is busy. "
     "A write accepts it on POST /api/v1/operations, its cancel route, and DELETE /api/v1/operations/{id}. Any other write, and any route "
     "outside /api/v1/, answers 400 with this header.",
     "schema": {"type": "string", "minLength": 32, "maxLength": 512},

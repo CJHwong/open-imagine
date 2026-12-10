@@ -1,17 +1,17 @@
-# Studio API
+# Open Imagine API
 
 The API and page use the same controllers, model checks, model preparation, and shared model memory.
 
-With memory checking enabled, Studio requires a calibrated estimate and enough available memory.
+With memory checking enabled, Open Imagine requires a calibrated estimate and enough available memory.
 It keeps an 8 GiB reserve for the operating system.
-With memory checking disabled, Studio skips the free-memory check.
+With memory checking disabled, Open Imagine skips the free-memory check.
 Acceptance does not guarantee enough memory. Model validation and the shared operation lock still apply.
-With memory checking on or off, Studio refuses with `400` a request that the calibrated machine can never hold. Today only LTX-2.5 has such a figure, on the 64 GiB Apple M5 Pro with the pinned `dgrauet/ltx-2.5-mlx-q8` pack in a folder the pinned download filled (docs/how-to/set-up-models.md). A hub id in `model_ltx25` has no figure, even this pack's, because the download takes the repository's latest commit. The figure carries the measured line past the largest clip measured, so it is an estimate, not a measured peak. A generate is refused when that figure passes the machine's memory less the 8 GiB reserve, for example 1920 x 1088 at 273 frames or more. The refusal comes at submit, before a queue slot, and again when a queued request starts. Another Mac, another SoC or another pack has no figure: the request runs, `unmeasured` when the check is on.
+With memory checking on or off, Open Imagine refuses with `400` a request that the calibrated machine can never hold. Today only LTX-2.5 has such a figure, on the 64 GiB Apple M5 Pro with the pinned `dgrauet/ltx-2.5-mlx-q8` pack in a folder the pinned download filled (docs/how-to/set-up-models.md). A hub id in `model_ltx25` has no figure, even this pack's, because the download takes the repository's latest commit. The figure carries the measured line past the largest clip measured, so it is an estimate, not a measured peak. A generate is refused when that figure passes the machine's memory less the 8 GiB reserve, for example 1920 x 1088 at 273 frames or more. The refusal comes at submit, before a queue slot, and again when a queued request starts. Another Mac, another SoC or another pack has no figure: the request runs, `unmeasured` when the check is on.
 Qwen remains at full precision. Selecting a model does not load its weights.
 Official Qwen Turbo temporarily raises the MLX wired-memory budget during Generate, Edit, and batch prompt preparation, bounded by MLX’s recommended working set and 75% of physical RAM. It synchronizes outstanding work and restores the previous process limit after success, failure, or cancellation. This internal memory policy also applies to UI requests; it adds no request parameter and changes no sampling settings.
 
 The server checks trusted Host values on every request. Explicit `--allow-origin` entries also identify trusted proxy hosts.
-This check does not authenticate remote callers. The studio still has no login.
+This check does not authenticate remote callers. Open Imagine still has no login.
 Form and JSON bodies have a 64 MiB limit. Raw image imports have the same byte limit.
 Reference images also have a 64-megapixel limit before pixel decoding.
 Body reads have a 30-second deadline. Invalid lengths, unsupported transfer encoding, and incomplete bodies return client errors.
@@ -81,13 +81,13 @@ One operation runs at a time. Asynchronous requests wait in FIFO order when
 sets to 8. A queued operation reports `queue_position`, and its memory admission runs
 when its turn comes. A full queue returns `429`. Setting `max_size = 0` restores the
 previous behavior, where a conflicting request returns `409` and is not queued.
-Synchronous generate routes are never queued and keep returning `409` while the
-studio is busy. A stale cancellation also returns `409` and cannot stop a newer operation.
+Synchronous generate routes are never queued and keep returning `409` while
+Open Imagine is busy. A stale cancellation also returns `409` and cannot stop a newer operation.
 A run never downloads, packs or builds a model. A run for a model that is not prepared returns
 `409` with a reason that names the fix, before any queue slot is taken. See "Prepare a model".
 That answer carries `"code": "model_not_ready"` and the model's id in `backend`, so a program can
 prepare that model and send the same request again without reading the sentence. The page does
-exactly that on a model's first run. A busy studio's `409` carries no `code`.
+exactly that on a model's first run. When Open Imagine is busy, its `409` carries no `code`.
 An accepted asynchronous request can fail later. Read its terminal status and error.
 
 `GET /api/v1/state` carries `studio_revision`, a digest of its `studio` block. Send it back as
@@ -114,7 +114,7 @@ curl -sS http://localhost:8765/api/v1/operations \
   -d '{"kind":"image","prompt":"A red teapot on a wooden table.","client_id":"job-1"}'
 ```
 
-The studio keeps the SHA-256 of the key, not the key.
+Open Imagine keeps the SHA-256 of the key, not the key.
 `/api/v1/studio` reports `"private_operations": true` when the server supports this.
 An image model can refuse the key. Its capabilities then report `"private_operations": false`, and a request with the key answers `400`.
 MiniMax H3-Image refuses it, because its engine reads the prompt and the references from plaintext files.
@@ -156,7 +156,7 @@ Read the encrypted result with the original key for its dimensions, seed, and ot
 ### What a run still holds
 
 The record keeps none of your words, but the run needs them.
-These copies stay on the studio machine. No HTTP answer to another caller contains them.
+These copies stay on the machine that runs Open Imagine. No HTTP answer to another caller contains them.
 
 | Copy | How long it lasts |
 |---|---|
@@ -299,7 +299,7 @@ A deblur trigger cannot replace a scene instruction for another effect.
 Use the named `deblur` or `day_to_night` example for specialized effects.
 For a freeform Video Edit without a task LoRA, choose `adapter: "custom"` and supply your
 own prompt and clip. No LoRA file or download is needed. Custom declares zero geometry in
-discovery because it fixes no size or length of its own. The studio does not take the size from
+discovery because it fixes no size or length of its own. Open Imagine does not take the size from
 the clip, so send `width`, `height` and `num_frames` yourself. Choose a size nearest the input
 clip within the model's `min_dimension` to `max_dimension` on its `dimension_step` grid, and
 snap the length to the frame grid. Today only LTX models offer adapters: LTX-2.5 on the Mac
@@ -637,7 +637,7 @@ curl -sS http://localhost:8765/api/v1/images/plan \
 ```
 
 A request that the run refuses gets the same `400` error from the plan.
-A model that the studio does not offer also gets `400`.
+A model that Open Imagine does not offer also gets `400`.
 An image plan for more than 16 images gets `400`, because a JSON run stops at 16.
 A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route except `POST /api/v1/operations`.
 
@@ -650,7 +650,7 @@ A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route 
 | `estimate.excludes` | The time that the figure does not hold. |
 | `estimate.stages` | `total_seconds` in named parts. See "Stages". |
 | `estimate.load_seconds` | The model's measured cold load, or `null` when no run measured it. |
-| `estimate.resident` | Whether the studio holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
+| `estimate.resident` | Whether Open Imagine holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
 | `estimate.with_load_seconds` | The time with the model load. See "Load". |
 | `reference_labels` | Video only. The prompt's name for each reference, in the order the model reads them. See below. |
 | `notes` | Video only, and only when the plan assumed what it could not read: a source's sound for its labels, or a picture's size for the reference budget. See below. |
@@ -769,7 +769,7 @@ A voice or music plan finds its model as the run does, so it also answers for a 
 ## Cut an audio selection
 
 `POST /api/v1/audio/trim` cuts a WAV recording without a model or generation operation.
-It also runs while the studio generates another result.
+It also runs while Open Imagine generates another result.
 
 ```json
 {
@@ -875,7 +875,7 @@ Choose backend explicitly, then use only its discovered modes and parameters.
 | Duration / progress | script-driven / indeterminate during synthesis | seconds=0 selects automatically / sampler steps |
 
 Drama sampling defaults match the pinned MLX Audio implementation: temperature=0.7, top_p=0.7
-and top_k=30. Studio sets max_tokens=2048 per internal chunk, increased from the engine default of
+and top_k=30. Open Imagine sets max_tokens=2048 per internal chunk, increased from the engine default of
 1024 to allow more completion headroom. It remains a ceiling, not a target length; looping output may
 run longer before failing. These are implementation and product defaults, not a Fish Audio
 recommendation established as best for every task. See the [pinned MLX source](https://github.com/Blaizzy/mlx-audio/blob/2209e6d76c18d0a24f7ff64d35b4176258acd909/mlx_audio/tts/models/fish_drama3/drama3.py).
@@ -899,46 +899,46 @@ UI trimming is not applied to API payloads.
 
 ## Official Voice prompting references
 
-Read the primary model guide first, then discover the selected Studio model/mode.
+Read the primary model guide first, then discover the selected Open Imagine model/mode.
 For Drama put spoken words and inline directions in text. For AuK Design put only spoken words in text and
 speaker attributes in voice, or select an offered template. For AuK Edit put the change instruction in text
 and supply reference.wav_base64. Never paste upstream ChatML, CLI commands, or hosted request envelopes into text.
 
-The guides describe upstream systems too. Studio does not expose Fish hosted voice IDs/reference_id arrays,
+The guides describe upstream systems too. Open Imagine does not expose Fish hosted voice IDs/reference_id arrays,
 multi-reference speaker casting, previous_takes/continuation editing, streaming responses, pronunciation
 dictionary management, or an AuK Prompt Enhancer flag. Additional fields are ignored rather than enabling them.
 Delivery/phoneme markup stays in the script passed to the local engine, but every upstream tag/language has
 not been tested on the pinned MLX checkpoint. Language-switch markup is experimental upstream; local
 unconditioned Chinese has measured completion failures. Prefer short probes and a clean reference where needed.
 Upstream reference lengths, normalization controls, duration budgets and serving speeds do not override
-Studio discovery. Links were checked 2026-10-22; current upstream pages may evolve beyond our pinned engines.
+Open Imagine discovery. Links were checked 2026-10-22; current upstream pages may evolve beyond our pinned engines.
 
 | Model | Reference | Scope and use |
 |---|---|---|
 | drama_3 | [Drama-3 direction guide](https://docs.fish.audio/features/text-to-speech/drama-3) | primary: Delivery, sounds, pauses, word-scoped tags, language changes and phonemes. |
-| drama_3 | [Drama-3 model examples](https://huggingface.co/fishaudio/drama-3#example-usage) | upstream examples: Point cues and continuation editing; Studio does not expose continuation history. |
+| drama_3 | [Drama-3 model examples](https://huggingface.co/fishaudio/drama-3#example-usage) | upstream examples: Point cues and continuation editing; Open Imagine does not expose continuation history. |
 | drama_3 | [English pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/english) | upstream syntax: CMU Arpabet notation; test the desired pronunciation on the pinned MLX model. |
 | drama_3 | [Chinese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/chinese) | upstream syntax: Tone-number pinyin; local unconditioned Chinese has measured completion limitations. |
 | drama_3 | [Japanese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/japanese) | upstream syntax: Romaji and pitch notation; not independently certified by Studio. |
-| drama_3 | [Recording a clone reference](https://docs.fish.audio/developer-guide/best-practices/voice-cloning) | shared recording advice: Recording quality; its hosted recording lengths do not override Studio's 15-second limit. |
+| drama_3 | [Recording a clone reference](https://docs.fish.audio/developer-guide/best-practices/voice-cloning) | shared recording advice: Recording quality; its hosted recording lengths do not override Open Imagine's 15-second limit. |
 | drama_3 | [Emotion vocabulary](https://docs.fish.audio/developer-guide/core-features/emotions) | S2 background: Additional cue ideas. This page describes S2 and legacy S1; prefer the Drama-3 guide for syntax. |
 | drama_3 | [Fine control background](https://docs.fish.audio/developer-guide/core-features/fine-grained-control) | mixed-version background: Pronunciation and older control forms; avoid copying legacy parenthesis syntax into Drama scripts. |
-| drama_3 | [Fish documentation index](https://docs.fish.audio/llms.txt) | publisher index: Discover current canonical documentation; hosted API fields are not Studio fields. |
-| drama_3 | [Open-weight inference](https://speech.fish.audio/inference/#drama-3) | upstream runtime: Reference/transcript examples for the official runtime; Studio uses a separate MLX adapter. |
+| drama_3 | [Fish documentation index](https://docs.fish.audio/llms.txt) | publisher index: Discover current canonical documentation; hosted API fields are not Open Imagine fields. |
+| drama_3 | [Open-weight inference](https://speech.fish.audio/inference/#drama-3) | upstream runtime: Reference/transcript examples for the official runtime; Open Imagine uses a separate MLX adapter. |
 | drama_3 | [Drama-3 serving cookbook](https://sgl-project.github.io/sglang-omni/cookbook/fishaudio_drama3.html) | model-card-linked integration: More request examples; reference limits, streaming and performance are specific to that runtime. |
 | drama_3 | [Drama-3 vLLM recipe](https://recipes.vllm.ai/fishaudio/drama-3) | model-card-linked integration: Alternative serving examples, not parameters accepted by this Studio. |
 | auk, auk_base | [AuK instruction cookbook](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md) | primary: Bilingual instructions across generation, editing, restoration and separation. |
-| auk, auk_base | [AuK cloning and voice design](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#1-speech-generation) | task instructions: Map the target script to text and the designed speaker to voice; Studio builds the model instruction. |
+| auk, auk_base | [AuK cloning and voice design](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#1-speech-generation) | task instructions: Map the target script to text and the designed speaker to voice; Open Imagine builds the model instruction. |
 | auk, auk_base | [AuK word and lyric edits](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#2-content-editing) | task instructions: Edit instructions; upstream lyric recipes have input requirements and are not all locally validated. |
 | auk, auk_base | [AuK acoustic edits](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#3-acoustic-editing) | task instructions: Pitch, speed and volume instructions for Edit. |
 | auk, auk_base | [AuK expressive edits](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#4-paralinguistic-editing) | task instructions: Emotion, timbre, accent, nonverbal sounds and whisper conversion. |
 | auk, auk_base | [AuK restoration and isolation](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#5-enhancement--separation) | task instructions: Cleanup and source-isolation recipes; use an offered Edit template when available. |
 | auk, auk_base | [AuK demo prompts](https://github.com/Tencent-Hunyuan/AuK/blob/main/src/auk/infer/infer_gradio.py) | publisher examples: Concrete English/Chinese instructions paired with example source audio and durations. |
-| auk, auk_base | [AuK Prompt Enhancer](https://github.com/Tencent-Hunyuan/AuK#prompt-enhancer) | upstream tooling: Optional upstream instruction preparation; Studio does not expose this CLI tool or a PE request flag. |
-| auk, auk_base | [AuK ComfyUI notes](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COMFYUI.md) | upstream integration: Duration and Flash examples; ComfyUI's shared 30-second budget is not Studio's duration contract. |
+| auk, auk_base | [AuK Prompt Enhancer](https://github.com/Tencent-Hunyuan/AuK#prompt-enhancer) | upstream tooling: Optional upstream instruction preparation; Open Imagine does not expose this CLI tool or a PE request flag. |
+| auk, auk_base | [AuK ComfyUI notes](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COMFYUI.md) | upstream integration: Duration and Flash examples; ComfyUI's shared 30-second budget is not Open Imagine's duration contract. |
 | auk, auk_base | [AuK authors' audio demos](https://auk-project.github.io/) | authors' demonstrations: Listen to task examples; the site is maintained by the paper authors. |
-| auk_base | [AuK model card](https://huggingface.co/tencent/AuK) | publisher model card: Base-model context and links; use Studio's pinned MLX settings rather than copying inference flags. |
-| auk | [AuK Flash model card](https://huggingface.co/tencent/AuK-Flash) | publisher model card: Distilled variant context; Studio fixes the Flash sampler to four steps. |
+| auk_base | [AuK model card](https://huggingface.co/tencent/AuK) | publisher model card: Base-model context and links; use Open Imagine's pinned MLX settings rather than copying inference flags. |
+| auk | [AuK Flash model card](https://huggingface.co/tencent/AuK-Flash) | publisher model card: Distilled variant context; Open Imagine fixes the Flash sampler to four steps. |
 
 ## Official Image prompting references
 
@@ -951,7 +951,7 @@ when supplying multiple references, explain each image's role. For lettering, sp
 and their placement. Use the model card's transparency wording only if the discovered local output path
 supports the required alpha behavior; a prompt alone is not an output-format guarantee.
 
-These sources describe the full upstream model. Studio's selected backend capabilities determine reference
+These sources describe the full upstream model. Open Imagine's selected backend capabilities determine reference
 counts, dimensions, alpha output and available controls. Turbo is a separate accelerated checkpoint:
 do not copy the full-model step count into Turbo requests. Use discovered defaults and named API examples.
 Prompt examples are guidance, not proof that every upstream task works on the pinned MLX engine.
@@ -971,16 +971,16 @@ movement or dialogue in one framing; do not assume 2.5-specific behavior transfe
 | [LTX-2.3 model card](https://huggingface.co/Lightricks/LTX-2.3) | Version-specific upstream assets and examples. |
 | [LTX-2.5 model card](https://huggingface.co/Lightricks/LTX-2.5) | Version-specific upstream assets and examples. |
 | [Text-to-Video](https://docs.ltx.io/open-source-model/usage-guides/text-to-video) | LTX-2.5 workflow and prompting examples. |
-| [Image-to-Video](https://docs.ltx.io/open-source-model/usage-guides/image-to-video) | LTX-2.5 motion from an opening image; upstream first/last-frame controls are not automatically Studio controls. |
+| [Image-to-Video](https://docs.ltx.io/open-source-model/usage-guides/image-to-video) | LTX-2.5 motion from an opening image; upstream first/last-frame controls are not automatically Open Imagine controls. |
 | [Audio-to-Video](https://docs.ltx.io/open-source-model/usage-guides/audio-to-video) | LTX-2.5 supplied-audio conditioning; describe compatible visible action rather than contradictory dialogue. |
 | [Workflow and asset compatibility](https://docs.ltx.io/open-source-model/reference/workflow-asset-compatibility) | Check 2.3 versus 2.5 compatibility before choosing an adapter. |
 | [Publisher documentation index](https://docs.ltx.io/llms.txt) | Discover current guides and task-specific adapter instructions. |
 
-The publisher covers hosted services, ComfyUI and native PyTorch. Studio uses pinned MLX pipelines:
+The publisher covers hosted services, ComfyUI and native PyTorch. Open Imagine uses pinned MLX pipelines:
 its discovered modes, adapters, reference formats, frame counts and size limits are the API contract.
 Hosted retake/extend/reframe, duration prediction, HDR and other upstream workflows are not enabled by
-adding their fields to a Studio payload. Multi-shot prose does not create an API batch or guarantee cuts
-on the pinned checkpoint. Studio enhances LTX Generate prompts by default, including 2.3 and 2.5;
+adding their fields to an Open Imagine payload. Multi-shot prose does not create an API batch or guarantee cuts
+on the pinned checkpoint. Open Imagine enhances LTX Generate prompts by default, including 2.3 and 2.5;
 send enhance=false to keep a prompt word for word. The page always enhances. Rewrite remains
 a separate API operation. References checked 2026-10-22.
 
@@ -1091,8 +1091,8 @@ mode, as `loras` and `max_loras`. For a video model they are on its capabilities
 }
 ```
 
-A pick without `strength` gets the LoRA's own `strength`. A pick at strength 0 is off: Studio
-checks it, then leaves it out, so it does not count toward `max_loras`. Studio refuses an
+A pick without `strength` gets the LoRA's own `strength`. A pick at strength 0 is off: Open Imagine
+checks it, then leaves it out, so it does not count toward `max_loras`. Open Imagine refuses an
 unknown id, a repeated id, a strength outside the LoRA's range, and more picks than
 `max_loras`. The model gets each LoRA's `trigger` words after the prompt, unless the prompt
 holds them already. The result records the prompt that you sent, without them. An empty list,
@@ -1140,7 +1140,7 @@ Use `POST /api/v1/videos/edit` with `adapter: "layout-to-render"`, or submit the
 payload through `/api/v1/operations` with `kind: "video", mode: "edit"`.
 The layout MP4 in `clip` supplies camera, framing and motion. Exactly one image in `references`
 must depict its first frame with the desired materials and lighting (`frame_index: 0`, recommended
-`strength: 1`). Studio maps that image to virtual position -1 and reapplies both references in
+`strength: 1`). Open Imagine maps that image to virtual position -1 and reapplies both references in
 both stages. Other shipped Edit adapters accept no image references.
 Describe the finished shot in one or two sentences; avoid describing the clay/blockout source.
 Use 24 fps, supported dimensions divisible by 64 and 8k+1 frames. The official known-good size
@@ -1441,19 +1441,19 @@ restarts. The UI exposes it in Settings → Generation. Stub servers keep the se
 only for their session. Unknown keys and non-boolean values return 400; these
 routes refuse `X-Studio-Private-Key`. The file holds no operation data.
 
-With `true`, Studio checks a measured setup against the memory available when the run
+With `true`, Open Imagine checks a measured setup against the memory available when the run
 starts, and refuses it with 503 if it does not fit. The check counts the memory of a model
 that the run unloads first as free. The operation carries `memory_check` with one of three values:
 
-- `"measured"`: measured rows cover the request. Studio checks it.
+- `"measured"`: measured rows cover the request. Open Imagine checks it.
 - `"bounded"`: the figure is a bound inferred from other setups, not a measured peak, such as a
-  variant never run in this combination or a build that borrows a larger build's figure. Studio
+  variant never run in this combination or a build that borrows a larger build's figure. Open Imagine
   checks it like a measured one.
 - `"unmeasured"`: no figure exists. The request runs unchecked.
 
 In a batch, the items with a figure decide the check. One unmeasured item marks the batch
 `unmeasured`; otherwise one bounded item marks it `bounded`. With `false`,
-Studio skips the free-memory check and the operation has no `memory_check`. The refusal of a
+Open Imagine skips the free-memory check and the operation has no `memory_check`. The refusal of a
 request the calibrated machine can never hold still applies, as described at the top. A policy change
 does not cancel operations already admitted.
 
@@ -1473,7 +1473,7 @@ when the page leaves its workspace. `boundary` keeps loaded models and frees the
 oldest first, and only when the next model's resident footprint would take the total
 past `boundary_percent` of physical memory. A model with no measured footprint is
 never kept. The boundary controls retention. When memory checks are enabled,
-Studio checks a run's peak against free memory with the 8 GiB system reserve.
+Open Imagine checks a run's peak against free memory with the 8 GiB system reserve.
 
 Under `boundary`, an image rewriter with a measured footprint stays loaded between rewrites. It
 appears in `resident` as `<backend>:rewriter`, for example `qwen_image_2_1_turbo:rewriter`, and
@@ -1513,12 +1513,12 @@ managed, or overlapping another declared path. Review this before deleting anyth
 
 `POST /api/v1/model-storage/remove` accepts the same selection plus the preview's
 `revision`. It returns removed asset IDs and reclaimed bytes. Changed files invalidate
-the preview (`400`); active operations or model loading block deletion (`409`). Studio
+the preview (`400`); active operations or model loading block deletion (`409`). Open Imagine
 releases resident engines before removal. No route accepts filesystem paths.
 
 Cleanup covers explicitly declared built-in weights and selected dedicated runtimes.
 Hugging Face repositories are removed through its cache API, retaining blobs referenced
-by other revisions. Repositories used outside Studio cannot be detected; other apps may
+by other revisions. Repositories used outside Open Imagine cannot be detected; other apps may
 need to download those files again. A model whose files are removed needs a prepare again
 before it runs. Shared built-in assets require selecting every owning
 model. Configured installed-plugin checkpoints are protected. Unmanaged paths, symlinked

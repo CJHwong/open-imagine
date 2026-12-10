@@ -404,7 +404,7 @@ def discovery_schemas() -> dict[str, Any]:
                 },
                 "derived_references": {
                     "type": "boolean",
-                    "description": "True when the studio built `references` from the flags of this mode; false when the model declared it.",
+                    "description": "True when Open Imagine built `references` from the flags of this mode; false when the model declared it.",
                 },
                 "max_media_references": {
                     "type": ["integer", "null"],
@@ -512,7 +512,7 @@ def discovery_schemas() -> dict[str, Any]:
                     "description": "This effect's own time fit, [overhead, step_cost, exponent] over thousands of output tokens, or null for the edit fit.",
                 },
             },
-            "description": "Send id as adapter and strength as adapter_strength. Use the declared width, height and num_frames, including portrait swaps where supported. Zero width, height or num_frames means the effect fixes no size or length of its own. The studio does not read them from the input clip: send a width and height that the model's VideoCapabilities accept, each side from min_dimension to max_dimension on the dimension_step grid, and a frame count on its frame grid. A clip with a side under min_dimension needs a larger output size. doubles_output means the width and height name the output, twice a size that fits; the clip enters at half of them. On CUDA LTX-2.5 the clip is scaled to cover the size, cropped at the center and cut at num_frames. On the Mac the runner hands the clip to the engine as it is.",
+            "description": "Send id as adapter and strength as adapter_strength. Use the declared width, height and num_frames, including portrait swaps where supported. Zero width, height or num_frames means the effect fixes no size or length of its own. Open Imagine does not read them from the input clip: send a width and height that the model's VideoCapabilities accept, each side from min_dimension to max_dimension on the dimension_step grid, and a frame count on its frame grid. A clip with a side under min_dimension needs a larger output size. doubles_output means the width and height name the output, twice a size that fits; the clip enters at half of them. On CUDA LTX-2.5 the clip is scaled to cover the size, cropped at the center and cut at num_frames. On the Mac the runner hands the clip to the engine as it is.",
         },
         "VideoCapabilities": {
             "type": "object",

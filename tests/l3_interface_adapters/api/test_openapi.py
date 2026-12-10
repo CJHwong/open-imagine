@@ -373,3 +373,10 @@ def test_the_reference_offers_the_model_list_and_the_prepare_operation():
     assert "prepare" in kinds
     assert set(schemas["OperationPrepareRequest"]["properties"]) == {"workspace", "backend"}
     assert "never downloads" in document["paths"]["/api/v1/operations"]["post"]["description"]
+
+
+def test_the_api_document_names_the_product_open_imagine():
+    document = openapi_document()
+
+    assert document["info"]["title"] == "Open Imagine"
+    assert "Open Imagine page" in document["info"]["description"]
