@@ -240,6 +240,20 @@ def discovery_schemas() -> dict[str, Any]:
             },
             "description": "The range a reference's strength takes, and the value it opens on.",
         },
+        "ReferenceRows": {
+            "type": "object",
+            "required": ["rows", "clip_edge", "picture_edge", "sound_rows_per_second"],
+            "properties": {
+                "rows": {"type": "integer", "description": "The most packed rows the listed references take together."},
+                "clip_edge": {
+                    "type": "integer",
+                    "description": "The short edge, in pixels, a reference clip is read at.",
+                },
+                "picture_edge": {"type": "integer", "description": "The short edge, in pixels, a picture is read at."},
+                "sound_rows_per_second": {"type": "integer", "description": "The rows a second of sound takes."},
+            },
+            "description": "The budget of a mode's listed references: clips, pictures and sounds. It is not the whole conditioning: the source clip of an edit, the keyframes and the track keep their own limits.",
+        },
         "ReferenceKind": {
             "type": "object",
             "properties": {
@@ -419,6 +433,10 @@ def discovery_schemas() -> dict[str, Any]:
                 "source_label": {
                     "type": "boolean",
                     "description": "True when the prompt names the source clip as <Video 1>, ahead of the pictures, which follow as <Picture n>.",
+                },
+                "max_reference_rows": {
+                    "oneOf": [{"$ref": "#/components/schemas/ReferenceRows"}, {"type": "null"}],
+                    "description": "The rows the listed clips, pictures and sounds of a run may take together, or null for no budget. A plan or a run past it gets 400.",
                 },
                 "source_sound_label": {
                     "type": "string",

@@ -24,6 +24,7 @@ from studio.l1_entities.reference import (
     Labelled,
     reference_labels,
 )
+from studio.l1_entities.reference_rows import ReferenceRows
 from studio.l1_entities.video_capabilities import (
     SOURCE_SOUND_ALWAYS,
     SOURCE_SOUND_WHEN_PRESENT,
@@ -154,6 +155,15 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     )
     _check_mix(mode, counts)
     check_counts(mode, counts)
+    if mode.max_reference_rows is not None:
+        # The controller decodes the pictures, so it knows their sizes; a clip and a sound are
+        # bytes here, so each counts at the target's length on the largest canvas. The gateway may
+        # count again after it decodes them.
+        target = _target(num_frames, frame_rate, capabilities)
+        sizes: list[tuple[int, int] | None] = [_png_size(picture.png) for picture in pictures]
+        clips = [(None, None, clip.with_sound) for clip in listed.clips]
+        total = _listed_rows(mode.max_reference_rows, target, sizes, clips, [None] * len(listed.sounds))
+        mode.max_reference_rows.check(total)
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
     if loras and audio is not None and not mode.loras_with_audio:
@@ -279,6 +289,10 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     )
     counts = _media_counts(payload, mode, tracks)
     _check_mix(mode, counts)
+    if mode.max_reference_rows is not None:
+        mode.max_reference_rows.check(
+            _planned_rows(payload, mode, counts, _target(num_frames, frame_rate, capabilities))
+        )
     if loras and audio and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))
@@ -364,6 +378,81 @@ def _source_sound(sent: bool | None, mode: VideoMode) -> tuple[bool, tuple[str, 
     if mode.source_sound_label == SOURCE_SOUND_WHEN_PRESENT:
         return (sent, ()) if sent is not None else (True, (SOURCE_SOUND_NOTE,))
     return False, ()
+
+
+def _target(num_frames: int, frame_rate: int, capabilities: VideoCapabilities) -> tuple[int, int]:
+    """The frames and the rate references are cut to: the run's, or the longest the model makes
+    when the run keeps its source's length and the plan does not know it."""
+    return num_frames or capabilities.max_frames, frame_rate or capabilities.frame_rate
+
+
+def _listed_rows(
+    budget: ReferenceRows,
+    target: tuple[int, int],
+    pictures: list[tuple[int, int] | None],
+    clips: list[tuple[float | None, tuple[int, int] | None, bool]],
+    sounds: list[float | None],
+) -> int:
+    """The rows of the listed references. A picture is (width, height) or None; a clip is
+    (seconds, size, with its sound); a sound is its seconds. None counts at the most it can take."""
+    frames, rate = target
+    seconds = frames / rate
+    total = sum(budget.picture(size) for size in pictures)
+    for length, size, sound in clips:
+        total += budget.clip(frames if length is None else round(length * rate), frames, size)
+        total += budget.sound(seconds if length is None else length, seconds) if sound else 0
+    return total + sum(budget.sound(seconds if length is None else length, seconds) for length in sounds)
+
+
+def _planned_rows(payload: Mapping, mode: VideoMode, counts: MediaCounts, target: tuple[int, int]) -> int:
+    """The rows of a plan's listed references, from the sizes and lengths it declares on each
+    entry or the picture it was sent, and at the most each can take where it has neither, as a
+    `picture_count` picture has."""
+    _, picture_entries, listed = _split_references(payload.get("references", []), mode)
+    pictures = [None] * (counts.pictures - len(picture_entries))
+    clips, sounds = [], []
+    for entry in listed:
+        kind = entry.get("kind")
+        if kind == PICTURE:
+            pictures.append(_declared_size(entry) or _sent_size(entry))
+        elif kind == VIDEO:
+            clips.append((_declared_seconds(entry), _declared_size(entry), with_sound(entry)))
+        else:  # an audio reference: `_split_references` lists no other kind
+            sounds.append(_declared_seconds(entry))
+    assert mode.max_reference_rows is not None  # the caller checks it
+    return _listed_rows(mode.max_reference_rows, target, pictures, clips, sounds)
+
+
+def _declared_size(entry: Mapping) -> tuple[int, int] | None:
+    """A plan entry's `width` and `height`, read off the media by the client, or None."""
+    width, height = entry.get("width"), entry.get("height")
+    if width is None and height is None:
+        return None
+    if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
+        raise InvalidJob("A reference's width and height are positive integers, sent together.")
+    return width, height
+
+
+def _declared_seconds(entry: Mapping) -> float | None:
+    """A plan entry's `seconds`, read off the clip or the sound by the client, or None."""
+    seconds = entry.get("seconds")
+    if seconds is None:
+        return None
+    if type(seconds) not in (int, float) or not 0 < seconds < float("inf"):
+        raise InvalidJob("A reference's seconds is a positive number.")
+    return float(seconds)
+
+
+def _sent_size(entry: Mapping) -> tuple[int, int]:
+    """The size of a picture entry's image, read as the run reads it. A plan has already decoded
+    each picture entry in `_picture_count`, so every one carries an image."""
+    _, width, height = _decode_png(entry.get("image"))
+    return width, height
+
+
+def _png_size(png: bytes) -> tuple[int, int]:
+    with Image.open(io.BytesIO(png)) as image:
+        return image.width, image.height
 
 
 def _shows_keyframes_as_pictures(loras: tuple[LoraUse, ...], capabilities: VideoCapabilities) -> bool:

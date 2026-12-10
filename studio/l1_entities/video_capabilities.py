@@ -18,6 +18,7 @@ from studio.l1_entities.reference import (
     ReferenceKind,
     ReferenceStrength,
 )
+from studio.l1_entities.reference_rows import ReferenceRows
 
 # How a runtime names the sound of the source clip it shows the prompt: never, only when the source
 # carries sound, or always, because it hands the model a soundtrack either way.
@@ -134,6 +135,12 @@ class VideoMode:
     """Whether the prompt names the source clip, as <Video 1>, ahead of the pictures. An engine
     that reads the source as a reference to edit sets it; one that continues or scores the
     clip does not."""
+    max_reference_rows: ReferenceRows | None = None
+    """The packed rows the listed references of a run may take together: its clips, its pictures
+    and its sounds. None sets no budget. It is not the whole conditioning: the source clip of an
+    edit, the keyframes and the track keep their own limits, and the memory estimate charges
+    them. A plan counts each reference from its declared size and length, or at the most it can
+    take; a run counts the pictures it decodes and each clip and sound at the target's length."""
     source_sound_label: str = SOURCE_SOUND_NEVER
     """Whether the prompt names the source clip's sound as <Audio 1>, ahead of its <Video 1>: never,
     `when_present` when the source carries sound, or `always`. It follows what the runtime hands

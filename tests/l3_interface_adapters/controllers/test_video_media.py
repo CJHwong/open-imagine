@@ -1068,3 +1068,83 @@ def test_a_source_sound_rule_other_than_when_present_ignores_what_the_plan_is_se
     planned = plan_request(body(mode="edit", source_has_audio=sent), "video-fake", capabilities(mode))
 
     assert (planned.reference_labels[0].labels[0], planned.label_notes) == (first, ())
+
+
+# A budget for the listed references. The body is 145 frames at 24 fps: a clip of unknown size and
+# length counts 42 latent frames on the widest 288 canvas, 154 cells; a sound counts 6.04 s, 484
+# rows; the 32 x 24 test picture counts 21 x 16 cells at 512.
+WORST_CLIP, WORST_SOUND, TEST_PICTURE = 42 * 154, 484, 21 * 16
+
+
+def budgeted(rows):
+    from studio.l1_entities.reference_rows import ReferenceRows
+
+    return replace(REFERENCE_GENERATE, max_reference_rows=ReferenceRows(rows, clip_edge=288, picture_edge=512))
+
+
+def over(total, rows):
+    return f"These references take {total} rows, and this model takes at most {rows}. " + (
+        "Remove a reference, or use a shorter or smaller one."
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "total"),
+    [
+        ({"references": [picture(), clip()]}, TEST_PICTURE + WORST_CLIP),
+        ({"references": [picture(), clip(with_sound=True)]}, TEST_PICTURE + WORST_CLIP + WORST_SOUND),
+        ({"references": [picture(), sound()]}, TEST_PICTURE + WORST_SOUND),
+    ],
+)
+def test_a_run_and_its_plan_count_the_listed_references_alike(fields, total):
+    assert outcomes(budgeted(total), fields) == ("accepted", "accepted")
+    assert outcomes(budgeted(total - 1), fields) == (over(total, total - 1), over(total, total - 1))
+
+
+def test_a_plan_counts_a_clip_and_a_sound_from_the_size_and_length_it_declares():
+    declared = [
+        {**picture(), "width": 32, "height": 24},
+        clip(seconds=1.0, width=512, height=288),
+        {**sound(), "seconds": 2.0},
+    ]
+    planned = plan_request(
+        body(references=declared), "video-fake", capabilities(budgeted(TEST_PICTURE + 7 * 144 + 160))
+    )
+
+    assert planned.references == 0
+    with pytest.raises(InvalidJob, match=over(TEST_PICTURE + 7 * 144 + 160, TEST_PICTURE + 7 * 144 + 159)):
+        plan_request(body(references=declared), "video-fake", capabilities(budgeted(TEST_PICTURE + 7 * 144 + 159)))
+
+
+def test_a_plan_counts_a_picture_it_cannot_measure_at_the_widest():
+    fields = {"picture_count": 2, "references": []}
+    planned = plan_request(body(**fields), "video-fake", capabilities(budgeted(1024 * 2)))
+
+    assert planned.pictures == 2
+    with pytest.raises(InvalidJob, match=over(2048, 2047)):
+        plan_request(body(**fields), "video-fake", capabilities(budgeted(1024 * 2 - 1)))
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({**picture(), "width": 32}, "width and height are positive integers"),
+        ({**picture(), "width": 0, "height": 24}, "width and height are positive integers"),
+        (clip(seconds="1"), "seconds is a positive number"),
+        (clip(seconds=float("inf")), "seconds is a positive number"),
+        ({**sound(), "seconds": -1}, "seconds is a positive number"),
+        ({**picture(), "image": "not a png"}, "Could not read"),
+    ],
+)
+def test_a_plan_refuses_a_size_or_a_length_it_cannot_count(entry, message):
+    from studio.l1_entities.errors import UnreadableImage
+
+    with pytest.raises((InvalidJob, UnreadableImage), match=message):
+        plan_request(body(references=[picture(), entry]), "video-fake", capabilities(budgeted(100_000)))
+
+
+def test_a_mode_without_a_budget_counts_nothing():
+    assert outcomes(REFERENCE_GENERATE, {"references": [picture(), clip(with_sound=True), sound()]}) == (
+        "accepted",
+        "accepted",
+    )
