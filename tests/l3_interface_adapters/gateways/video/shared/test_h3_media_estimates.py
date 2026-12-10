@@ -1,5 +1,5 @@
 """Every H3 memory estimate, on both platforms and both models: a request with a reference clip or
-a sound never gets the figure of the same request without it."""
+a sound never reads under the figure of the same request without it."""
 
 import itertools
 
@@ -31,9 +31,13 @@ BASES = [
 
 
 @pytest.mark.parametrize("name", ESTIMATES)
-def test_a_clip_or_a_sound_never_gets_the_figure_of_the_request_without_it(name):
+def test_a_clip_or_a_sound_never_reads_under_the_figure_of_the_request_without_it(name):
     estimate = ESTIMATES[name]
     for (base, stills), media in itertools.product(BASES, MEDIA):
         text = estimate({**base, "references": stills})
         with_media = estimate({**base, "references": [*stills, *media]})
-        assert with_media is None or text is None or with_media > text, (base, stills, media)
+        # Not strictly more: CUDA's measured media line can read under the text line's cold-case
+        # picture term, and a tiny clip shares the text line's floor, so a media figure is held
+        # at the text figure there. It is never less, because admission must never read lower
+        # for a request that holds more.
+        assert with_media is None or text is None or with_media >= text, (base, stills, media)

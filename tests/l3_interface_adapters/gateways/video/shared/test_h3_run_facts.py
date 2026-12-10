@@ -27,7 +27,7 @@ class EveryRowMeasured(PeakLine):
         return None if figure is None else float(figure)
 
 
-LINE = EveryRowMeasured(((1, 40.0), (400_000, 140.0)))
+LINE = EveryRowMeasured(((1, 80.0), (400_000, 180.0)))
 CUDA_FIT = replace(cuda.BASE_FIT, media=LINE, edit=LINE)
 
 

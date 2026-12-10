@@ -168,7 +168,8 @@ class EveryRowMeasured(PeakLine):
 
 
 CLIP = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
-LINE = EveryRowMeasured(((1, 70.0), (200_000, 90.0)))
+# Above the text line's 71.8 to 74.0, so the floor at the text figure never decides here.
+LINE = EveryRowMeasured(((1, 80.0), (200_000, 100.0)))
 
 
 @pytest.mark.parametrize("count", (1, 2, 3, 9))
@@ -186,18 +187,68 @@ def test_keyframes_beside_typed_pictures_count_apart():
     assert estimate_peak_gib(payload) == 75.3
 
 
-@pytest.mark.parametrize("estimate", (estimate_peak_gib, flash_memory_estimate.estimate_peak_gib))
+def spark_clip(seconds):
+    return {"kind": "video", "data": "c", "width": 1920, "height": 1080, "seconds": seconds, "with_sound": True}
+
+
+SPARK_PICTURE = {"kind": "picture", "image": "p", "width": 1024, "height": 576}
+# The Spark est rows (gpu-requests-est.md): the bodies as spark-ops sent them, with the facts the
+# run decodes.
+SPARK_ROWS = {
+    "C4": (512, 288, [SPARK_PICTURE, {"kind": "audio", "data": "s", "seconds": 5.0}]),
+    "C1": (512, 288, [spark_clip(3.0)]),
+    "C2": (1280, 704, [spark_clip(124 / 24)]),
+    "C5": (1280, 704, [spark_clip(124 / 24), *[SPARK_PICTURE] * 9]),
+}
+
+
 @pytest.mark.parametrize(
-    "media",
+    ("estimate", "figures"),
     (
-        {"references": [{"kind": "video", "data": "c"}]},
-        {"references": [{"kind": "picture", "data": "a"}, {"kind": "audio", "data": "s"}]},
+        # C4 and C5 read the text figure of their pictures (the text line plus 3.5 GiB a picture),
+        # which sits above their own measured points, 72.3 and 84.1 on base: see the floor in
+        # `estimate_with`.
+        (estimate_peak_gib, {"C4": 75.3, "C1": 72.3, "C2": 76.8, "C5": 106.1}),
+        (flash_memory_estimate.estimate_peak_gib, {"C4": 54.0, "C1": 50.7, "C2": 60.6, "C5": 92.3}),
     ),
-    ids=("clip", "sound"),
+    ids=("base", "flash"),
 )
-def test_a_clip_or_a_sound_is_never_charged_the_text_figure(estimate, media):
-    assert estimate(CLIP) is not None
-    assert estimate({**CLIP, **media}) is None
+def test_each_measured_spark_media_row_reads_its_figure(estimate, figures):
+    for name, (width, height, references) in SPARK_ROWS.items():
+        payload = {"mode": "generate", "width": width, "height": height, "num_frames": 124, "references": references}
+        assert estimate(payload) == pytest.approx(figures[name]), name
+
+
+@pytest.mark.parametrize(
+    ("estimate", "alone"),
+    ((estimate_peak_gib, 75.3), (flash_memory_estimate.estimate_peak_gib, 54.0)),
+    ids=("base", "flash"),
+)
+def test_a_picture_and_a_clip_never_read_under_the_picture_alone(estimate, alone):
+    """On base the measured media line reads 72.39 here, under the text line's 75.3 for the
+    picture alone, because the picture term covers a cold load. Admission never reads less for
+    a request that holds more."""
+    picture = {**CLIP, "num_frames": 73, "references": [{"kind": "picture"}]}
+    with_clip = {**picture, "references": [{"kind": "picture"}, {"kind": "video", "data": "c"}]}
+
+    assert estimate(picture) == alone
+    assert estimate(with_clip) == alone
+
+
+def test_a_tiny_clip_on_flash_reads_the_text_floor_it_shares():
+    """A 64 x 64 half-second clip adds few rows, so the media line's floor and the text line's
+    floor are the same 50.5: equal, never under. This is the case the strict invariant broke on;
+    the floor does not decide it, so only the relaxed `>=` lets it pass."""
+    text = {**CLIP, "num_frames": 73}
+    tiny = {**text, "references": [{"kind": "video", "data": "c", "width": 64, "height": 64, "seconds": 0.5}]}
+
+    assert flash_memory_estimate.estimate_peak_gib(tiny) == flash_memory_estimate.estimate_peak_gib(text) == 50.5
+
+
+def test_a_media_figure_stays_none_past_the_measured_line_whatever_the_text_figure():
+    longest = {**CLIP, "width": 1280, "height": 704, "num_frames": 345, "references": [spark_clip(14.4)]}
+
+    assert estimate_peak_gib(longest) is None
 
 
 def test_a_clip_reads_its_own_line_once_one_is_measured_on_the_configured_edge():

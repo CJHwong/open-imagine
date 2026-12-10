@@ -19,10 +19,10 @@ them, None past them. Until a run sets a line, it is None and the run is unmeasu
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.reference import REFERENCE, VIDEO
+from studio.l1_entities.reference import PICTURE, REFERENCE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
@@ -119,8 +119,21 @@ MINIMAX_H3_CUDA_MAX_DIMENSION = MAX_DIMENSION
 BASE_EDIT_LINE: PeakLine | None = None
 BASE_EXTEND_LINE = PeakLine(((7442, 72.3), (42770, 78.3), (96250, 102.3)))
 BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
-# A Generate with a reference clip or a sound: no run yet; gpu-requests-est.md names the rows.
-BASE_MEDIA_LINE: PeakLine | None = None
+# A Generate with a reference clip or a sound on base H3: the Spark est rows of 2026-12-11
+# (ledger-spark-ops.md), the studio API on h3c/cuda 1e03b4e7, NVFP4, seed 42, the full schedule,
+# reference_edge 288, warm, one job at a time. The reading is how far MemAvailable fell below the
+# idle baseline, 118.96 GiB. Each point takes the larger of the cold load's 70.73 (the extend
+# calibration above) and its reading, keeps 1.5 GiB above it, and rounds up to the next 0.1 GiB.
+# The clip is 1920 x 1080 at 24 fps with its sound; a picture is 1024 x 576; the sound is 5.0 s.
+#
+#   row  target            references                    rows    reading   point
+#   C4   512 x 288 x 124   1 picture, 1 sound 5.0 s      7038    63.40     72.3
+#   C1   512 x 288 x 124   1 clip 3.0 s with sound       8862    66.81     72.3
+#   C2   1280 x 704 x 124  1 clip 5.17 s with sound     39580    75.21     76.8
+#   C5   1280 x 704 x 124  C2's clip and 9 pictures     47644    82.60     84.1
+#
+# Past 47644 rows no run measured anything, so a larger Generate with media names no figure.
+BASE_MEDIA_LINE = PeakLine(((7038, 72.3), (8862, 72.3), (39580, 76.8), (47644, 84.1)))
 
 BASE_FIT = CudaFit(
     MINIMAX_H3_CUDA_SMALL_PEAK_GIB,
@@ -161,8 +174,21 @@ def estimate_with(fit: CudaFit, payload: Mapping[str, object], reference_edge: i
     if mode != "generate":
         return None
     if media.clips or media.sounds:
-        return _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
+        figure = _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
+        # The text line's picture term is a cold-case allowance, so a small run with pictures
+        # can read above the measured media line. Admission never reads less for a request that
+        # holds more, so the figure is at least that of the same request without its clips and
+        # sounds.
+        stills = replace(media, references=tuple(facts for facts in media.references if facts.kind == PICTURE))
+        return _at_least(figure, _generate_peak(fit, width, height, frames, stills))
     return _generate_peak(fit, width, height, frames, media)
+
+
+def _at_least(figure: float | None, floor: float | None) -> float | None:
+    """`figure`, or `floor` when the figure reads under it; None stays None."""
+    if figure is None or floor is None or figure >= floor:
+        return figure
+    return floor
 
 
 def _generate_peak(fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia) -> float | None:
