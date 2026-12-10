@@ -265,6 +265,8 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     if payload.get("seed") not in (None, ""):
         _seed(payload.get("seed"), capabilities)
     references = _reference_count(payload, num_frames, mode, capabilities, adapter)
+    # The run refuses too few keyframes, as a Remake with none, so the plan refuses them as well.
+    _check_fewest_keyframes(references, mode)
     if adapter is not None and not adapter.min_references <= references <= adapter.max_references:
         raise InvalidJob(
             f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."

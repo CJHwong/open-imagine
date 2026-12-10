@@ -782,6 +782,22 @@ def test_an_edit_takes_keyframes_only_from_a_lora_that_adds_them(fields, message
         video_job(source_body("edit", **fields), remake_offer())
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [{"reference_count": 0, "source": None}, {"references": []}, {}],
+)
+def test_a_plan_refuses_a_remake_without_its_keyframes_as_the_run_does(fields):
+    # The run reads the source; the plan reads reference_count or the keyframes themselves.
+    run_body = source_body("edit", loras=[{"id": "remake"}])
+    plan_body = source_body("edit", loras=[{"id": "remake"}], **fields)
+    with pytest.raises(InvalidJob) as run:
+        video_job(run_body, remake_offer())
+    with pytest.raises(InvalidJob) as plan:
+        plan_request(plan_body, "video-fake", remake_offer())
+
+    assert str(plan.value) == str(run.value) == "This run needs at least 1 keyframe."
+
+
 def test_a_plan_counts_the_keyframes_a_lora_adds():
     planned = plan_request(
         source_body("edit", loras=[{"id": "remake"}], reference_count=4, source=None), "video-fake", remake_offer()
