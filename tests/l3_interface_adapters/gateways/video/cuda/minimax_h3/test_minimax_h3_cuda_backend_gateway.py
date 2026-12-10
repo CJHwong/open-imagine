@@ -450,7 +450,7 @@ def engine(running=False, *probe_replies):
     frames at 24 fps by default, and a run with a clip."""
     child = Mock()
     child.running.return_value = running
-    replies = itertools.cycle(probe_replies or ({"frames": 24, "rate": 24},))
+    replies = itertools.cycle(probe_replies or ({"frames": 24, "rate": 24, "has_audio": True},))
 
     def request(payload, on_step, cancelled):
         if payload.get("type") == "probe":
@@ -789,7 +789,7 @@ def test_a_flash_edit_runs_its_six_steps():
 
 def test_a_lora_that_declares_the_fl2va_transformer_runs_on_it_with_viggles_grid_and_pin_release(tmp_path):
     child = Mock()
-    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0, "has_audio": True}]}, reply()]
     remake_gateway(tmp_path, child).run(remake())
 
     payload = child.request.call_args_list[-1].args[0]
@@ -852,7 +852,7 @@ def remake_gateway(tmp_path, child):
 
 def test_remake_sends_the_source_first_each_painted_frame_as_a_picture_and_a_pin_and_the_source_sound(tmp_path):
     child = Mock()
-    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0, "has_audio": True}]}, reply()]
     remake_gateway(tmp_path, child).run(remake())
 
     payload = child.request.call_args_list[-1].args[0]
@@ -1089,3 +1089,34 @@ def test_forgetting_media_facts_drops_every_clip_the_memory_check_read():
     gateway.forget_media_facts()
 
     assert gateway._probed == {}
+
+
+def test_a_silent_edit_source_goes_without_its_sound_and_one_with_sound_keeps_it():
+    """Asking diffusers for the sound of a source with no sound stream crashed the child with an
+    IndexError, so every CUDA edit of a silent clip failed. The probe now says which it is."""
+    for has_audio in (False, True):
+        child = engine(True, {"frames": 124, "rate": 24, "has_audio": has_audio})
+        MinimaxH3CudaBackendGateway(child).run(edit_job())
+        sent = child.request.call_args.args[0]
+        assert sent["references"][0] == {"kind": "video", "data": encoded(b"take"), "sound": has_audio}
+        assert sent["include_audio"] is True and "audio_drive" not in sent
+
+
+def test_a_silent_remake_source_keeps_no_soundtrack_and_makes_none(tmp_path):
+    """Remake keeps its source's sound as a drive. A silent source has none to keep, so the clip is
+    silent too, never a soundtrack the model made up."""
+    child = Mock()
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0, "has_audio": False}]}, reply()]
+
+    remake_gateway(tmp_path, child).run(remake())
+
+    sent = child.request.call_args.args[0]
+    assert "audio_drive" not in sent and "audio_drive_offset" not in sent
+    assert sent["include_audio"] is False and sent["references"][0]["sound"] is False
+
+
+def test_a_generate_run_has_no_source_to_silence():
+    clip = VideoClipReference(name="walk.mp4", data=b"walk")
+    child = engine(True, {"frames": 124, "rate": 24, "has_audio": False})
+    MinimaxH3CudaBackendGateway(child).run(job(clips=(clip,), order=(VIDEO,)))
+    assert child.request.call_args.args[0]["references"][0]["sound"] is False

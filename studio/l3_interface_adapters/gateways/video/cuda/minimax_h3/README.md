@@ -64,7 +64,8 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   checkpoint. diffusers counts sigma points, one more than the calls, so the child asks it for 9
   and 5. diffusers' own default is 50 points.
 
-- Edit, on base and Flash: a source clip of 22 to 345 frames as `<Video 1>`, with its own sound,
+- Edit, on base and Flash: a source clip of 22 to 345 frames as `<Video 1>`, with its own sound
+  as `<Audio 1>` when the probe finds a sound stream in it (a silent source goes without one),
   then up to 9 pictures, one reference clip and one audio reference in the order sent, on
   `ref2va` with the released weights. The listed media count on after the source, so a clip with
   its sound is `<Audio 2>` and `<Video 2>`. A reference clip there is held to the reference clip
@@ -342,6 +343,7 @@ What a job gets:
 - A LoRA runs beside a drive or a reference track on Generate and Edit. A LoRA is a forward
   hook on the transformer's layers, which read audio rows as they read video rows, and Remake
   already runs its LoRA with a drive. No plain Generate has run one beside a track on hardware.
+- Remake of a silent source keeps no soundtrack, so the clip it makes is silent too.
 - A LoRA that declares a transformer, such as Remake, takes no pictures, clips or audio
   references, whatever its table says: its run refuses them, and its plan does too.
 

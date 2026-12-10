@@ -22,7 +22,7 @@ from studio.l1_entities.reference import (
     ReferenceStrength,
 )
 from studio.l1_entities.video_capabilities import (
-    SOURCE_SOUND_ALWAYS,
+    SOURCE_SOUND_WHEN_PRESENT,
     VideoCapabilities,
     VideoEstimate,
     VideoMode,
@@ -317,9 +317,9 @@ EDIT = VideoMode(
     loras_with_audio=True,
     sized_source=True,
     source_label=True,
-    # The gateway always sends the source with its sound (edit_references), so diffusers names it
-    # <Audio 1> before <Video 1>, silent source or not.
-    source_sound_label=SOURCE_SOUND_ALWAYS,
+    # The gateway sends the source with its sound when the probe finds a sound stream in it
+    # (_sound_as_found), so diffusers names it <Audio 1> before <Video 1> only then, as on the Mac.
+    source_sound_label=SOURCE_SOUND_WHEN_PRESENT,
     takes_loras=True,
     placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",

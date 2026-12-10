@@ -894,22 +894,32 @@ def test_an_mlx_edit_planned_without_the_source_sound_assumes_it_and_says_so():
 
 
 @pytest.mark.parametrize("sound", [True, False, None])
-def test_a_cuda_edit_names_its_source_sound_as_the_gateway_always_sends_it(sound):
+def test_a_cuda_edit_names_its_source_sound_as_the_gateway_sends_it(sound):
+    """The CUDA gateway sends the source's sound only when its probe finds a stream. A plan
+    without source_has_audio assumes the sound, as the run of a source with sound does, and
+    says so in a note."""
+    from unittest.mock import Mock
+
     from studio.l1_entities.video_job import VideoJob, VideoPicture, VideoSource
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        MinimaxH3CudaBackendGateway,
         edit_references,
     )
 
     job = VideoJob(
         "p", 512, 288, 73, 24, 7, source=VideoSource("s.mp4", b"clip"), pictures=(VideoPicture("c", b"png"),)
     )
-    sent = edit_references({}, job, 288)["references"]
+    payload = edit_references({}, job, 288)
+    found = {0: {"has_audio": sound is not False}}
+    MinimaxH3CudaBackendGateway(Mock())._sound_as_found(payload, found, "edit")
     # The child's references in the order sent; diffusers labels them as `presentation` does.
-    entries = [clip(entry["sound"]) if entry["kind"] == "video" else object() for entry in sent]
+    entries = [clip(entry["sound"]) if entry["kind"] == "video" else object() for entry in payload["references"]]
     fields = {} if sound is None else {"source_has_audio": sound}
 
-    assert plan_labels(CAPABILITIES, **fields) == (written(0, entries), ())
+    labels, notes = plan_labels(CAPABILITIES, **fields)
+    assert labels == written(0, entries)
+    assert bool(notes) is (sound is None)
 
 
 @pytest.mark.parametrize("painted", [1, 3])

@@ -1712,6 +1712,9 @@ def _decoded(av, encoded: str, rate: int, limit: int, start: int):
 
     pieces, kept, lead, cut = [], 0, None, 0
     with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.audio:
+            # A file with no sound stream, such as a silent clip, holds no sound to decode.
+            raise Rejected(DRIVE_SILENT)
         origin = file_origin(container)
         stream = container.streams.audio[0]
         primed = priming(stream)

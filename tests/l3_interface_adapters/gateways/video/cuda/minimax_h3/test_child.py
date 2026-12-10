@@ -1887,6 +1887,14 @@ def test_a_probe_names_a_clips_upright_size_and_its_sound(world, monkeypatch, ro
     assert ((clip["width"], clip["height"]), clip["has_audio"]) == (size, True)
 
 
+def test_a_track_with_no_sound_stream_is_refused_as_silent_rather_than_crashing(world, monkeypatch):
+    """A silent MP4 sent as a track or as a clip's own sound held no audio stream, and indexing
+    one raised IndexError past every refusal, so the run failed as an engine error."""
+    fake_av(monkeypatch, 2, streams=[stream(kind="video")])
+    with pytest.raises(child.Rejected, match=child.DRIVE_SILENT):
+        child.decode_track(base64.b64encode(b"mp4").decode(), 32000, 100)
+
+
 @pytest.mark.parametrize("settings", [{"video": False}, {"rate": 0}, {"count": 0}])
 def test_a_clip_the_probe_cannot_read_is_named_unreadable(world, monkeypatch, settings):
     fake_clip_av(monkeypatch, **{"count": 3, **settings})

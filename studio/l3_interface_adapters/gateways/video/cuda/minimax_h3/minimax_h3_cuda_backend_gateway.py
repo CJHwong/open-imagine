@@ -104,7 +104,8 @@ def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
 
 
 def edit_references(payload: dict, job: VideoJob, reference_edge: int) -> dict:
-    """An edit on `ref2va`: the source as <Video 1> with its own sound, then the listed media in
+    """An edit on `ref2va`: the source as <Video 1> with its own sound when it has one (the run
+    asks the probe), then the listed media in
     the order sent, with a reference track last, and the prompt names the edit once. The source goes on the reference edge, as a reference clip does,
     and never above the short edge of the clip being made. Through the studio on Spark on
     2026-12-09, a 1024 x 576 x 124 edit took 28.1 s a step with its source on 288 against 58.0 s
@@ -345,7 +346,8 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             payload = remake_payload(job, self._capabilities.name, self._schedule)
         else:
             payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
-        self._check_clips(payload, job.mode)
+        found = self._check_clips(payload, job.mode)
+        self._sound_as_found(payload, found, job.mode)
         payload.update(remake)
         if job.loras:
             # The child loads each file itself. The path goes to it on stdin and nowhere else.
@@ -445,12 +447,13 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         finally:
             self._probe.stop()
 
-    def _check_clips(self, payload: dict, mode: str = "generate") -> None:
+    def _check_clips(self, payload: dict, mode: str = "generate") -> dict[int, dict]:
         """Refuse a reference clip of a length the model does not take, and a source clip the
         child cannot read, before the run, from what the child decodes on the model's clock. Only
         the child can read a clip here. A loaded child answers between runs; otherwise a child
         that loads no weights answers, so a refusal never costs a model load. A clip the memory
-        check read starts no probe at all."""
+        check read starts no probe at all. Returns what the child found of each reference clip, by
+        its place among the media."""
         clips = [
             {"index": index, "kind": "video", "data": entry["data"]}
             for index, entry in enumerate(payload.get("references", ()))
@@ -464,21 +467,34 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         read = [str(clip["data"]) for clip in (*clips, *sources)]
         try:
             if not read:
-                return
+                return {}
             readings = self._probe_clips([*clips, *sources])["clips"]
         finally:
             for encoded in read:
                 self._probed.pop(_digest(encoded), None)
         if sources and "error" in readings[-1]:
             raise InvalidJob(f"{self._capabilities.name} could not read the source clip. Send an MP4 or a MOV.")
-        if not clips:
-            return
-        for clip in readings[: len(clips)]:
+        found = readings[: len(clips)]
+        for clip in found:
             kind = self._clip_kind(mode, clip["index"])
             what = "source clip" if kind.kind == SOURCE else "reference clip"
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))
+        return {clip["index"]: clip for clip in found}
+
+    def _sound_as_found(self, payload: dict, found: dict[int, dict], mode: str) -> None:
+        """Ask for a source's own sound only when the probe found a sound stream in it. A silent
+        source edits without one, and the prompt names it as <Video 1> alone, as the mode's
+        `when_present` label says. A silent Remake source has no soundtrack to keep, so the clip
+        it makes carries none rather than a sound the model made up."""
+        if self._capabilities.mode(mode).kind(SOURCE) is None or 0 not in found or found[0]["has_audio"]:
+            return
+        source = payload["references"][0]
+        payload["references"][0] = {**source, "sound": False}
+        if payload.get("audio_drive") == source["data"]:
+            del payload["audio_drive"], payload["audio_drive_offset"]
+            payload["include_audio"] = False
 
     def _clip_kind(self, mode: str, index: int):
         """The rule a clip at this place among the media is held to. A mode with a source sends
