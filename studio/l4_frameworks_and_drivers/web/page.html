@@ -2503,6 +2503,14 @@
     const token = ++videoPlanToken;
     videoPlanTimer = window.setTimeout(async function () {
       try {
+        // A medium whose result expired goes as bytes, and the plan is asked again for that form.
+        if (await videoStudio.settleResults()) {
+          if (token !== videoPlanToken) return;
+          videoPlanKey = '';
+          scheduleVideoPlan();
+          return;
+        }
+        if (token !== videoPlanToken) return;
         const response = await fetch('/api/v1/videos/plan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -779,8 +779,11 @@ def check_restore_door(browser, files):
 
 
 def check_expired_result(browser, files):
-    """A clip whose result the studio no longer holds goes as the bytes the page has, and the
-    studio takes the run. The studio answers an expired result and one it never made with the
+    """A clip whose result the studio no longer holds goes as the bytes the page has, in the plan
+    and in the run, so the plan describes the body the run sends, and the studio takes the run.
+    A plan never reads a result, so the plan was never refused on it; what changes is what the
+    plan describes. The page asks once about an
+    id it learned is gone, however often the form changes. The studio answers an expired result and one it never made with the
     same 404, so a clip named by an id it never made stands in for one twenty minutes old. A
     fresh clip goes by its id with no check."""
     page, sent, errors = open_page(browser)
@@ -798,7 +801,28 @@ def check_expired_result(browser, files):
         gallery_clip(page, files, operation_id, minutes, True, name)
         page.evaluate("id => videoStudio.useClipAsReference('video-operation-' + id)", operation_id)
     page.wait_for_function("() => videoStudio.trayEntries.filter(e => e.kind === 'video').length === 2")
-    page.fill("#video-prompt", "<Video 1> meets <Video 2>.")
+    plans = []
+
+    def planned(response):
+        if response.url.endswith("/videos/plan"):
+            plans.append((response.status, json.loads(response.request.post_data or "{}")))
+
+    page.on("response", planned)
+    for words in ("<Video 1> meets <Video 2>.", "<Video 1> walks to <Video 2>.", "<Video 1> meets <Video 2>."):
+        page.fill("#video-prompt", words)
+        page.wait_for_timeout(1200)
+    last = plans[-1] if plans else (None, {})
+    named = [e.get("result_id") for e in last[1].get("references") or [] if e.get("kind") == "video"]
+    check(
+        "an expired result is planned as the bytes the run sends, and the plan is clean",
+        last[0] == 200 and named == [fresh_id, None] and not page.evaluate("() => videoStudio.planError"),
+        str({"status": last[0], "named": named, "error": page.evaluate("() => videoStudio.planError")}),
+    )
+    check(
+        "the page asks once about a result it learned is gone",
+        looked.count("expired0000") == 1,
+        str(looked),
+    )
     body = submit(page, sent) or {}
     listed = [(e.get("result_id"), "data" in e) for e in body.get("references") or [] if e.get("kind") == "video"]
     check(

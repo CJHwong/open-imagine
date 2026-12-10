@@ -24,6 +24,23 @@ let nextClipId = 1;
 // younger than five minutes goes by its id unchecked.
 const RESULT_KEPT_MS = 10 * 60 * 1000;
 const RESULT_FRESH_MS = 5 * 60 * 1000;
+// What the page learned of each earlier result, for its lifetime. A result the studio no
+// longer holds never comes back, so that answer stays. One it holds expires on its own clock,
+// so that answer is reused for a minute only: a plan on every form change asks once.
+const RESULT_HELD_RECHECK_MS = 60 * 1000;
+const resultChecks = new Map();
+
+// Whether the studio no longer holds a result. A network fault proves nothing, so it reads as
+// held and is not kept: the run then reports whatever the studio answers.
+async function resultGone(id, now) {
+  const known = resultChecks.get(id);
+  if (known && (known.gone || now - known.at < RESULT_HELD_RECHECK_MS)) return known.gone;
+  const answer = await fetch('/api/v1/operations/' + encodeURIComponent(id), {cache: 'no-store'}).catch(() => null);
+  if (!answer) return false;
+  const gone = answer.status === 404;
+  resultChecks.set(id, {gone, at: now});
+  return gone;
+}
 // The plan names the source clip and a track sent in the track's field by these ids.
 const SOURCE_ENTRY = 'source';
 const SLOT_ENTRY = 'track';
@@ -3601,26 +3618,25 @@ class VideoStudio extends LitElement {
     navigate('controls', 'video-prompt');
   }
 
-  // Before a run. A medium named by an earlier result goes by its id while the studio holds
-  // that result. One older than five minutes, or of unknown age, is checked first, and one the
-  // studio no longer holds goes as the bytes the page has, so a person's run does not fail on
-  // it. A result that expires between the check and the run fails that run, and its 400 names it.
+  // Before a plan and before a run. A medium named by an earlier result goes by its id while
+  // the studio holds that result. One older than five minutes, or of unknown age, is checked
+  // first, and one the studio no longer holds goes as the bytes the page has, so neither the
+  // plan nor the run fails on it. A result that expires between the check and the run fails
+  // that run, and its 400 names it. Returns whether a medium changed to its bytes.
   async settleResults(now = Date.now()) {
     const media = [...this.trayEntries, ...this.imageReferences, ...(this.audio ? [this.audio] : [])];
     const doubtful = new Set(media.filter((medium) => medium.resultId
       && !(medium.madeAt && now - medium.madeAt < RESULT_FRESH_MS)).map((medium) => medium.resultId));
     const gone = new Set();
     await Promise.all([...doubtful].map(async (id) => {
-      // A network fault proves nothing about the result, so the medium keeps its id; the run
-      // then reports whatever the studio answers.
-      const answer = await fetch('/api/v1/operations/' + encodeURIComponent(id), {cache: 'no-store'}).catch(() => null);
-      if (answer?.status === 404) gone.add(id);
+      if (await resultGone(id, now)) gone.add(id);
     }));
-    if (!gone.size) return;
+    if (!gone.size) return false;
     const asBytes = (medium) => (gone.has(medium.resultId) ? {...medium, resultId: '', item: null, madeAt: null} : medium);
     this.trayEntries = this.trayEntries.map(asBytes);
     this.imageReferences = this.imageReferences.map(asBytes);
     if (this.audio) this.audio = asBytes(this.audio);
+    return true;
   }
 
   // Takes the form's keyframes, tray and soundtrack off before a restore puts the run's back.
