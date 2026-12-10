@@ -291,9 +291,11 @@ with sync_playwright() as playwright:
     )
     sent, answer = generate(page)
     check(
-        f"the run on {first} sends its sound and only the stills it takes",
+        # A model that cannot leave its sound out turned Sound on above. One that can, such as
+        # H3 Flash, keeps the choice the form carried over, and the run follows the switch.
+        f"the run on {first} sends the Sound the form shows and only the stills it takes",
         sent["backend"] == first
-        and sent.get("include_audio", True) is True
+        and sent.get("include_audio", True) is (after["sound"] == "true")
         and len(sent.get("references") or []) <= models[first]["max_references"],
         f"include_audio {sent.get('include_audio')}, {len(sent.get('references') or [])} stills",
     )
