@@ -220,7 +220,7 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
     clip, and the sizes the child may read it on. The child decodes the clip and holds its own
     facts to these limits, because the studio has no decoder on this host and a client's account
     of a clip is not evidence."""
-    if job.pictures or job.audio is not None or job.clips or job.sounds:
+    if job.pictures or job.audio is not None or job.clips or job.sounds or job.loras:
         raise InvalidJob("An H3 extend or video-to-audio run takes no pictures, track or LoRAs.")
     # As on the Mac: a source run's cost and quality are measured on the full schedule only.
     if job.fast_mode:

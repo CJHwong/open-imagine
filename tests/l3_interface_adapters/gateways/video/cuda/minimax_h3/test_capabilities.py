@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, SOURCE, VIDEO
 from studio.l1_entities.video_estimate import estimate_clip
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
@@ -345,3 +346,15 @@ def test_a_track_without_a_role_stays_a_reference_whatever_order_the_kinds_take(
     declared = replace(GENERATE, references=GENERATE.references[::order])
 
     assert replace(CAPABILITIES, modes=(declared,)).mode("generate").default_audio_role == REFERENCE
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+@pytest.mark.parametrize("mode", ["extend", "video_to_audio"])
+def test_a_source_run_refuses_a_lora_it_would_not_apply(capabilities, mode):
+    from studio.l1_entities.lora import Lora
+
+    offered = replace(capabilities, loras=(Lora("warm", "Warm"),), max_loras=1)
+
+    with pytest.raises(InvalidJob, match=r"^This mode takes no LoRAs\.$"):
+        offered.parse_loras([{"id": "warm"}], mode)
+    assert offered.parse_loras([{"id": "warm"}], "generate")[0].id == "warm"

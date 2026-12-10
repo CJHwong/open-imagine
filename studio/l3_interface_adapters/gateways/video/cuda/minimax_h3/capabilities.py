@@ -266,6 +266,8 @@ VIDEO_TO_AUDIO = VideoMode(
     "Video to audio",
     placeholder="Describe the sound: the voices, the effects and the music.",
     run_label="Make the sound",
+    # The child's source runs apply no LoRA, so a pick is refused rather than dropped, as on the Mac.
+    takes_loras=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
     estimate=V2A_ESTIMATE,
     no_fast=NO_FAST_SOURCE,
@@ -310,6 +312,8 @@ EXTEND = VideoMode(
     run_label="Extend video",
     adds_frames=True,
     max_frames=MAX_EXTEND_FRAMES,
+    # As for video to audio: the source run applies no LoRA.
+    takes_loras=False,
     # The new frames continue the source's own sound.
     can_skip_audio=False,
     references=(

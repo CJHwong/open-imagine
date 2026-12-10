@@ -552,6 +552,7 @@ def test_video_to_audio_sends_the_source_and_the_sizes_the_child_may_read_it_on(
             "takes no pictures, track or LoRAs",
         ),
         ({"sounds": (sound(),), "order": ("audio",)}, "takes no pictures, track or LoRAs"),
+        ({"loras": (LoraUse("old_film", 1.0),)}, "takes no pictures, track or LoRAs"),
     ],
 )
 def test_video_to_audio_takes_nothing_beside_its_source(change, message):
@@ -601,6 +602,8 @@ def test_an_extend_sends_its_source_the_frames_it_adds_and_its_ending_frame():
         ({"references": (still(47), still(47, b"again"))}, "^An H3 extend takes one keyframe, on its last frame\\.$"),
         ({"num_frames": 345}, "^MiniMax H3 on CUDA extends a clip by at most 328 frames\\.$"),
         ({"pictures": (picture(),)}, "^An H3 extend or video-to-audio run takes no pictures, track or LoRAs\\.$"),
+        # The child's extend applies no LoRA, so a pick past the page is refused, not dropped.
+        ({"loras": (LoraUse("old_film", 1.0),)}, "takes no pictures, track or LoRAs"),
     ],
 )
 def test_an_extend_refuses_what_it_cannot_place(change, message):
