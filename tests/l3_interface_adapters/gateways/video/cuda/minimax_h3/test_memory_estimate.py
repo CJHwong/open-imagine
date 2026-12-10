@@ -236,14 +236,41 @@ def test_a_picture_and_a_clip_never_read_under_the_picture_alone(estimate, alone
     assert estimate(with_clip) == alone
 
 
-def test_a_tiny_clip_on_flash_reads_the_text_floor_it_shares():
-    """A 64 x 64 half-second clip adds few rows, so the media line's floor and the text line's
-    floor are the same 50.5: equal, never under. This is the case the strict invariant broke on;
-    the floor does not decide it, so only the relaxed `>=` lets it pass."""
-    text = {**CLIP, "num_frames": 73}
-    tiny = {**text, "references": [{"kind": "video", "data": "c", "width": 64, "height": 64, "seconds": 0.5}]}
+TINY_CLIP = {"kind": "video", "data": "c", "width": 64, "height": 64, "seconds": 0.5}
 
-    assert flash_memory_estimate.estimate_peak_gib(tiny) == flash_memory_estimate.estimate_peak_gib(text) == 50.5
+
+def test_a_floored_figure_stays_bounded_when_the_media_figure_was():
+    """The media line infers 72.48 for a clip of unknown length, and the picture's measured 75.3
+    wins. The figure is still an inference, so admission must not call it measured."""
+    picture = {**CLIP, "references": [{"kind": "picture"}]}
+    with_clip = {**picture, "references": [{"kind": "picture"}, {"kind": "video", "data": "c"}]}
+
+    figure = estimate_peak_gib(with_clip)
+
+    assert not isinstance(estimate_peak_gib(picture), Bounded)
+    assert figure == 75.3 and isinstance(figure, Bounded)
+
+
+@pytest.mark.parametrize(
+    "estimate", (estimate_peak_gib, flash_memory_estimate.estimate_peak_gib), ids=("base", "flash")
+)
+@pytest.mark.parametrize("count", (10, 20))
+def test_a_clip_with_more_pictures_than_the_model_takes_names_no_figure(estimate, count):
+    payload = {**CLIP, "references": [TINY_CLIP, *[{"kind": "picture"}] * count]}
+
+    assert estimate(payload) is None
+
+
+def test_the_floor_is_the_request_without_its_track_as_well():
+    """A reference track adds 1.0 GiB to the text figure, 76.3 against 75.3. The floor is the
+    request's pictures and keyframes alone, so the track cannot raise it."""
+    payload = {
+        **CLIP,
+        "references": [{"kind": "picture"}, TINY_CLIP],
+        "audio": {"data": "t", "role": "reference", "seconds": 0.5},
+    }
+
+    assert estimate_peak_gib(payload) == 75.3
 
 
 def test_a_media_figure_stays_none_past_the_measured_line_whatever_the_text_figure():
@@ -424,3 +451,10 @@ def test_c5_reads_its_own_measurement_over_the_inferred_text_figure(estimate, me
 
     assert isinstance(estimate(pictures), Bounded)
     assert estimate(payload) == measured and not isinstance(estimate(payload), Bounded)
+
+
+def test_a_clip_with_more_keyframes_than_the_model_takes_names_no_figure():
+    keyframes = [{"frame_index": frame} for frame in (0, 40, 80)]
+
+    assert estimate_peak_gib({**CLIP, "references": [*keyframes, TINY_CLIP]}) is None
+    assert estimate_peak_gib({**CLIP, "references": [*keyframes[:2], TINY_CLIP]}) is not None

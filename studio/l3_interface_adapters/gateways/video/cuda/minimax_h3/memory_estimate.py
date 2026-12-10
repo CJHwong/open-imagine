@@ -174,25 +174,30 @@ def estimate_with(fit: CudaFit, payload: Mapping[str, object], reference_edge: i
     if mode != "generate":
         return None
     if media.clips or media.sounds:
+        if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
+            return None
         figure = _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
         # The text line's picture term is a cold-case allowance, so a small run with pictures
         # can read above the measured media line. Admission never reads less for a request that
         # holds more, so the figure is at least that of the same request without its clips and
-        # sounds. The one exception: an inferred text figure, such as nine pictures past the
-        # large text run, never overrides a measured media row.
-        stills = replace(media, references=tuple(facts for facts in media.references if facts.kind == PICTURE))
+        # sounds and its track: its pictures and keyframes alone. The one exception: an inferred
+        # text figure, such as nine pictures past the large text run, never overrides a measured
+        # media row.
+        pictures = tuple(facts for facts in media.references if facts.kind == PICTURE)
+        stills = replace(media, references=pictures, sound_track=None)
         return _at_least(figure, _generate_peak(fit, width, height, frames, stills))
     return _generate_peak(fit, width, height, frames, media)
 
 
 def _at_least(figure: float | None, floor: float | None) -> float | None:
     """`figure`, or `floor` when the figure reads under it, except that an inferred (Bounded)
-    floor never overrides a measured figure. None stays None."""
+    floor never overrides a measured figure. A floor that wins stays Bounded when either side was:
+    it is a measurement only when both were. None stays None."""
     if figure is None or floor is None or figure >= floor:
         return figure
     if isinstance(floor, Bounded) and not isinstance(figure, Bounded):
         return figure
-    return floor
+    return Bounded(floor) if isinstance(figure, Bounded) else floor
 
 
 def _generate_peak(fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia) -> float | None:
