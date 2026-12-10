@@ -1436,6 +1436,28 @@
   // Generate opened. Extensions are matched one by one, so a clip cannot be offered here.
   const GENERATE_MEDIA = '.png,.jpg,.jpeg,.webp,.gif,.heic,.heif,.wav,.mp3,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff';
   const EDIT_MEDIA = '.mp4,.m4v,.mov,.webm,.ogv';
+  const IMAGE_MEDIA = '.png,.jpg,.jpeg,.webp,.heic,.heif';
+  const AUDIO_MEDIA = '.wav,.mp3,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff';
+
+  // What the media chooser offers: the mode's own door, as before, and every kind its References
+  // tray declares besides, so an edit with its source in place still offers a clip, a picture or
+  // a sound for the tray.
+  function videoMediaAccept(mode, sourceLoaded) {
+    const base = sourceLoaded ? IMAGE_MEDIA : mode.needs_clip ? EDIT_MEDIA + (mode.max_references ? ',' + IMAGE_MEDIA : '') : GENERATE_MEDIA;
+    const offered = base.split(',');
+    const tray = videoTrayKinds(mode);
+    const extra = [].concat(tray.video ? EDIT_MEDIA.split(',') : [], tray.picture ? IMAGE_MEDIA.split(',') : [],
+      tray.audio ? AUDIO_MEDIA.split(',') : []);
+    extra.forEach(function (type) { if (!offered.includes(type)) offered.push(type); });
+    return offered.join(',');
+  }
+
+  // The kinds a mode's References tray takes, apart from the source and the keyframes.
+  function videoTrayKinds(mode) {
+    const kinds = (mode.references || []).filter(function (kind) { return kind.maximum > 0; });
+    return {picture: Boolean(mode.max_pictures), video: kinds.some(function (kind) { return kind.kind === 'video'; }),
+      audio: kinds.some(function (kind) { return kind.kind === 'audio' && kind.role === 'reference'; })};
+  }
 
   // The source clip a mode works on, as its record declares it, or null.
   function videoSourceKind(mode) {
@@ -1536,8 +1558,9 @@
     // A source mode takes one clip, then only its ending frame, so the door offers a clip until
     // the slot holds one and the images after.
     const sourceLoaded = Boolean(source && videoClip.id);
-    mediaUpload.accept = sourceLoaded ? '.png,.jpg,.jpeg,.webp,.heic,.heif' : mode.needs_clip ? EDIT_MEDIA + (mode.max_references ? ',.png,.jpg,.jpeg,.webp,.heic,.heif' : '') : GENERATE_MEDIA;
-    mediaUpload.multiple = !mode.needs_clip || mode.max_references > 0;
+    mediaUpload.accept = videoMediaAccept(mode, sourceLoaded);
+    const tray = videoTrayKinds(mode);
+    mediaUpload.multiple = !mode.needs_clip || mode.max_references > 0 || tray.picture || tray.video || tray.audio;
     document.querySelector('clipboard-paste[for="video-media-upload"]').setAttribute('context', 'video:' + mode.id);
     // Edit's block is the image form's block, word for word: one labelled slot, a zone that
     // takes the click, and no "Optional" on the one input the mode cannot run without. The

@@ -405,6 +405,14 @@ def check_edit_extras(browser, files):
     page.wait_for_timeout(300)
     page.locator("#video-media-upload").set_input_files([files["walk.mp4"]])
     page.wait_for_function("() => videoStudio.editTargetId !== null && videoStudio.editTargetId !== ''")
+    # A test can hand the input any file, so the chooser's own filter is read: a person picks
+    # through it, and it has to offer every kind the tray takes beside the source.
+    offered = page.locator("#video-media-upload").get_attribute("accept").split(",")
+    check(
+        "with its source in, Edit's chooser offers a clip, a picture and a sound",
+        all(kind in offered for kind in (".mp4", ".png", ".wav")),
+        ",".join(offered),
+    )
     page.locator("#video-media-upload").set_input_files([files["silent.mp4"]])
     page.wait_for_function("() => videoStudio.trayEntries.length === 1", timeout=10000)
     page.locator("#video-media-upload").set_input_files([files["a.png"]])

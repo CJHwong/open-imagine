@@ -840,8 +840,10 @@ class VideoStudio extends LitElement {
   // that frame, and does not come through here.
   addsAsPicture() {
     if (!this.maxPictures) return false;
-    // An edit's images are pictures where its mode takes them; it has no timeline of its own.
-    if (this.needsClip) return !this.maxReferences;
+    // An edit's images are pictures where its mode takes them and no keyframes. One that runs
+    // pictures beside keyframes, as MLX H3 Edit does, takes a picture first, as Generate does,
+    // and its switch moves it onto the source's timeline.
+    if (this.needsClip && (!this.maxReferences || !this.picturesWithKeyframes)) return !this.maxReferences;
     // On an empty form of a one-kind model, the choice says what the first image becomes.
     if (this.takesOneKind() && !this.pictures.length && !this.imageReferences.length
       && this.intakeKind === 'keyframe' && !this.keyframeBlock()) return false;
