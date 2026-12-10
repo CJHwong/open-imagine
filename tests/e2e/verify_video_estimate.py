@@ -23,7 +23,9 @@ from studio.l4_frameworks_and_drivers.main import IMAGE_BACKEND_FACTORIES, creat
 @contextmanager
 def stub():
     config = load_config(Path("studio.toml"), backend="qwen_image_2_1", visible=tuple(IMAGE_BACKEND_FACTORIES))
-    config = replace(config, visible_video_backends=("ltx_2_5", "ltx_2_3"))
+    # The checks read LTX's plan. studio.toml now opens Video on H3 Flash, so the stub names its
+    # own default among the two models it offers.
+    config = replace(config, default_video_backend="ltx_2_5", visible_video_backends=("ltx_2_5", "ltx_2_3"))
     studio = create_studio(config, stub=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

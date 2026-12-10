@@ -936,6 +936,14 @@
   // Why the button is off, in the second line of it, the way the image form says it. Empty
   // means the form is ready. The order is the image form's: the thing a person can see is
   // missing comes first, then the words.
+  // Why the form's inputs cannot all go into the run, or empty. An input the mode does not use
+  // stays on the form with its reason, and the run waits until it goes or the mode that uses
+  // it comes back: a run never leaves out something the form shows.
+  function videoInputBlock() {
+    const unused = typeof videoStudio.unusedInputsReason === 'function' ? videoStudio.unusedInputsReason() : '';
+    return unused || videoLoraHeld();
+  }
+
   function videoRunReason() {
     const prompt = document.getElementById('video-prompt').value.trim();
     const mode = videoModeInForce();
@@ -953,10 +961,28 @@
     if (mode.reference_frame_index != null && videoStudio.imageReferences?.[0]?.frameIndex !== mode.reference_frame_index) return t('page.video.reason.frameZero');
     const pictures = mode.needs_clip ? 0 : (videoStudio.pictures || []).length;
     if (pictures && (videoStudio.imageReferences || []).length && !mode.pictures_with_keyframes) return t('page.video.reason.picturesOrKeyframes');
-    if (videoStudio.referenceAudio && videoStudio.audio && !pictures && !(videoStudio.imageReferences || []).length) return t('page.video.reason.audioPicture');
+    const blocked = videoInputBlock();
+    if (blocked) return blocked;
+    if (videoSoundNeedsVisual(mode)) return t('page.video.reason.audioPicture');
     if (!prompt) return mode.needs_clip && !mode.source ? t('page.video.reason.describeChange') : t('page.video.reason.writePrompt');
     if (STUDIO_TEMPLATE_BLANK.test(prompt)) return t('page.video.reason.brackets');
     return '';
+  }
+
+  // Whether the tray's audio references lack what their kind needs beside them: a picture or a
+  // clip on a model that reads a sound only with something to see. A keyframe stands for a
+  // picture only where the sound travels as the track, on a mode that lists no media, as the
+  // controller reads it. Beside listed media a keyframe is neither, as both H3 gateways say.
+  function videoSoundNeedsVisual(mode) {
+    const entries = mode.needs_clip ? [] : (videoStudio.trayEntries || []);
+    if (!entries.some(function (entry) { return entry.kind === 'audio'; })) return false;
+    const kind = (mode.references || []).find(function (one) { return one.kind === 'audio' && one.role === 'reference'; });
+    const needs = kind ? (kind.requires_any || []) : ['picture'];
+    if (!needs.length) return false;
+    const held = {picture: entries.some(function (entry) { return entry.kind === 'picture'; })
+      || (!mode.lists_media && (videoStudio.imageReferences || []).length > 0),
+      video: entries.some(function (entry) { return entry.kind === 'video'; })};
+    return !needs.some(function (name) { return held[name]; });
   }
 
   // Why the clip in the slot is longer than the source mode takes, or empty. The page reads the
@@ -1001,17 +1027,30 @@
     const unfilled = STUDIO_TEMPLATE_BLANK.test(prompt);
     const ready = mode.needs_clip
       ? Boolean(prompt && !unfilled && videoClip.id && !videoClip.stub && (mode.source || videoAdapterInForce()) && !videoRunReason())
-      : Boolean(prompt && !unfilled && !(mode.keyframes_from_lora && videoStudio.imageReferences.length < mode.min_references));
+      : Boolean(prompt && !unfilled && !(mode.keyframes_from_lora && videoStudio.imageReferences.length < mode.min_references)
+        && !videoInputBlock());
     // The run's only Cancel is the status bar's, as in the other three workspaces, so this
     // button keeps its verb and waits, disabled, until the run ends.
     button.disabled = sharedBusy() || running || rewriting || !ready;
     // The plan is asked before the line is drawn, so a changed form drops the old figure
     // instead of showing the last shape's time beside the new one.
-    if (ready && !running && !rewriting && !sharedBusy()) scheduleVideoPlan();
+    // A ready form asks for its plan. A mode that names its inputs in the prompt also asks for
+    // their labels as media arrive, prompt or not; elsewhere, as on LTX, nothing goes before
+    // the form is ready.
+    if ((ready || videoLabelsOwed(mode)) && !running && !rewriting && !sharedBusy()) scheduleVideoPlan();
     document.getElementById('video-go-sub').textContent =
       videoRunState !== 'idle' ? ''
         : rewriting ? t('page.video.waitRewrite')
           : videoRunReason() || videoPlanText;
+  }
+
+  // Whether the plan owes labels to a form that is not ready: the mode names its inputs in the
+  // prompt, the form holds one (its source counts where the mode has one), and an edit has
+  // its clip.
+  function videoLabelsOwed(mode) {
+    const names = mode.lists_media || mode.numbered_keyframes || mode.max_pictures > 0 || mode.source_label;
+    const held = videoStudio.trayEntries?.length || videoStudio.imageReferences?.length || (mode.source && videoClip.id);
+    return Boolean(names && held && (!mode.needs_clip || videoClip.id));
   }
 
   function setVideoRunState(state) {
@@ -1272,21 +1311,24 @@
   try { setControlsShown(localStorage.getItem('studio-controls-shown') !== 'no'); }
   catch (error) { setControlsShown(true); }
 
-  async function sendVoiceToVideo(selection) {
+  // `role` is "reference" to put the take in the tray as an audio reference, or "drive" to set
+  // it as the soundtrack. Without one it goes where the mode's default role puts a track.
+  async function sendVoiceToVideo(selection, role = '') {
     if (sharedOperation || musicStudio.busy || voiceStudio.busy || busy() || videoRunState !== 'idle' || workspaceSwitchPending) {
       throw new Error(t('page.error.operationActive'));
     }
     if (!STUDIO.video) throw new Error(t('page.error.videoUnavailable'));
-    if (videoStudio.audio) throw new Error(t('page.error.removeVideoAudio'));
     const epoch = videoStudio.captureInputEpoch();
     if (!videoStudio.canCommitInput(epoch)) throw new Error(t('page.error.videoBusy'));
     chooseVideoMode('generate');
+    const asSound = role ? role === 'reference' : videoStudio.audioDestination() === 'tray';
+    if (videoStudio.audio && !asSound) throw new Error(t('page.error.removeVideoAudio'));
     const take = new File([selection.blob], selection.name, {type: 'audio/wav'});
     // The reason is read before the add. A refused add would also raise the Video form's own
     // toast, and the person would read one refusal twice.
-    const refused = videoStudio.audioBlock(take);
+    const refused = asSound ? videoStudio.trayKindBlock('audio') : videoStudio.audioBlock(take);
     if (refused) throw new Error(refused);
-    if (!videoStudio.addAudioFile(take, epoch)) {
+    if (!(await videoStudio.addAudioFile(take, epoch, role || undefined))) {
       throw new Error(t('page.error.audioNotAdded'));
     }
     voiceStudio.pausePlayback();
@@ -1361,7 +1403,7 @@
   function videoModeInForce() {
     const mode = videoBaseMode();
     const offered = videoCapabilities()?.loras || [];
-    // The picks the run sends: none while an audio track holds them.
+    // The picks the run sends.
     const picks = videoLoraPicks();
     const chosen = offered.filter((lora) => picks.some((pick) => pick.id === lora.id));
     const added = chosen.filter((lora) => lora.keyframes && lora.keyframes[1]);
@@ -1405,6 +1447,28 @@
   // Generate opened. Extensions are matched one by one, so a clip cannot be offered here.
   const GENERATE_MEDIA = '.png,.jpg,.jpeg,.webp,.gif,.heic,.heif,.wav,.mp3,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff';
   const EDIT_MEDIA = '.mp4,.m4v,.mov,.webm,.ogv';
+  const IMAGE_MEDIA = '.png,.jpg,.jpeg,.webp,.heic,.heif';
+  const AUDIO_MEDIA = '.wav,.mp3,.flac,.ogg,.oga,.m4a,.aac,.aif,.aiff';
+
+  // What the media chooser offers: the mode's own door, as before, and every kind its References
+  // tray declares besides, so an edit with its source in place still offers a clip, a picture or
+  // a sound for the tray.
+  function videoMediaAccept(mode, sourceLoaded) {
+    const base = sourceLoaded ? IMAGE_MEDIA : mode.needs_clip ? EDIT_MEDIA + (mode.max_references ? ',' + IMAGE_MEDIA : '') : GENERATE_MEDIA;
+    const offered = base.split(',');
+    const tray = videoTrayKinds(mode);
+    const extra = [].concat(tray.video ? EDIT_MEDIA.split(',') : [], tray.picture ? IMAGE_MEDIA.split(',') : [],
+      tray.audio ? AUDIO_MEDIA.split(',') : []);
+    extra.forEach(function (type) { if (!offered.includes(type)) offered.push(type); });
+    return offered.join(',');
+  }
+
+  // The kinds a mode's References tray takes, apart from the source and the keyframes.
+  function videoTrayKinds(mode) {
+    const kinds = (mode.references || []).filter(function (kind) { return kind.maximum > 0; });
+    return {picture: Boolean(mode.max_pictures), video: kinds.some(function (kind) { return kind.kind === 'video'; }),
+      audio: kinds.some(function (kind) { return kind.kind === 'audio' && kind.role === 'reference'; })};
+  }
 
   // The source clip a mode works on, as its record declares it, or null.
   function videoSourceKind(mode) {
@@ -1462,7 +1526,8 @@
     // media door follows the mode too, because one door takes the chooser, a drop and a paste:
     // Edit offers video files only, one per pick, and the component refuses an image that
     // arrives anyway. Generate keeps both kinds.
-    document.getElementById('video-reference-tray').hidden = mode.max_references === 0;
+    // Keyframes a mode takes none of stay in sight, marked, so the person can remove them.
+    document.getElementById('video-reference-tray').hidden = mode.max_references === 0 && !videoStudio.imageReferences?.length;
     // The rail holds keyframes, each on its frame. A mode that needs one look image says so.
     // A keyframe kind held to the last frame is the clip's ending frame, and the rail says so.
     const keyframeKind = (mode.references || []).find(function (kind) { return kind.kind === 'keyframe'; });
@@ -1504,8 +1569,9 @@
     // A source mode takes one clip, then only its ending frame, so the door offers a clip until
     // the slot holds one and the images after.
     const sourceLoaded = Boolean(source && videoClip.id);
-    mediaUpload.accept = sourceLoaded ? '.png,.jpg,.jpeg,.webp,.heic,.heif' : mode.needs_clip ? EDIT_MEDIA + (mode.max_references ? ',.png,.jpg,.jpeg,.webp,.heic,.heif' : '') : GENERATE_MEDIA;
-    mediaUpload.multiple = !mode.needs_clip || mode.max_references > 0;
+    mediaUpload.accept = videoMediaAccept(mode, sourceLoaded);
+    const tray = videoTrayKinds(mode);
+    mediaUpload.multiple = !mode.needs_clip || mode.max_references > 0 || tray.picture || tray.video || tray.audio;
     document.querySelector('clipboard-paste[for="video-media-upload"]').setAttribute('context', 'video:' + mode.id);
     // Edit's block is the image form's block, word for word: one labelled slot, a zone that
     // takes the click, and no "Optional" on the one input the mode cannot run without. The
@@ -1663,15 +1729,40 @@
     return true;
   }
 
-  function shareImageWithVideo(entry) {
+  // The Generate mode of the video model in force, which every Gallery door opens.
+  function videoGenerateRecord() {
+    return ((STUDIO.video && STUDIO.video.capabilities && STUDIO.video.capabilities.modes) || [])
+      .find(function (mode) { return mode.id === 'generate'; }) || null;
+  }
+
+  // The audio role a Gallery door offers beside the default one, or '' when Generate takes a
+  // track in one role only.
+  function videoAudioRole() {
+    const generate = videoGenerateRecord();
+    const roles = ((generate && generate.references) || []).filter(function (kind) { return kind.kind === 'audio'; })
+      .map(function (kind) { return kind.role; });
+    if (roles.length < 2) return '';
+    return (generate.default_audio_role || 'drive') === 'reference' ? 'drive' : 'reference';
+  }
+
+  // Whether Generate runs pictures beside its keyframes, so an image can go in as either.
+  function videoTakesPictures() {
+    const generate = videoGenerateRecord();
+    return Boolean(generate && generate.max_pictures && generate.max_references && generate.pictures_with_keyframes);
+  }
+
+  // `kind` is "picture" to put the image in the References tray; without one it is a keyframe.
+  function shareImageWithVideo(entry, kind = '') {
     dataUrlFor(entry).then(function (src) {
       chooseVideoMode('generate');
-      videoStudio.addImageReference({
+      const image = {
         id: 'image-' + entry.id,
         name: t('page.seed.imageName', {seed: entry.seed}),
         src: src,
         base64: base64FromDataUrl(src),
-      });
+      };
+      if (kind === 'picture') videoStudio.addPicture(image);
+      else videoStudio.addImageReference(image);
       setMediaMode('video').then(function () { if (mediaMode === 'video') setPane('controls'); });
     }).catch(function (error) {
       showToast('error', t('page.error.imageAsVideoRef', {message: error.message}));
@@ -1819,14 +1910,15 @@
   }
 
   // The LoRAs the video model offers. The picker keeps the picks; the page says what is
-  // offered, and holds the picks while an audio track is set on a model that cannot
-  // apply LoRAs to a clip that follows one. A held pick stays on screen and is not sent.
+  // offered, and names the conflict while a soundtrack is set on a mode that cannot apply
+  // LoRAs to a clip that follows one. The run waits until one of them goes: a pick on screen
+  // is never left out of the run.
   let videoLoraDoor = null;
 
   function videoLoraHeld() {
-    const capabilities = videoCapabilities();
-    if (!capabilities || capabilities.loras_with_audio) return '';
-    if (videoBaseMode().needs_clip || !videoStudio.audio) return '';
+    const mode = videoBaseMode();
+    if (!videoCapabilities() || mode.loras_with_audio || mode.needs_clip || !videoStudio.audio) return '';
+    if (!videoLoraDoor || !videoLoraDoor.picks('video').length) return '';
     return t('page.video.loraHeld');
   }
 
@@ -1864,7 +1956,7 @@
   }
 
   function videoLoraPicks() {
-    return videoLoraDoor && !videoLoraHeld() ? videoLoraDoor.picks('video') : [];
+    return videoLoraDoor ? videoLoraDoor.picks('video') : [];
   }
 
   // Fast mode means a different thing on each model: float16 on LTX-2.5, fewer steps on H3.
@@ -2323,11 +2415,9 @@
       num_frames: settings.numFrames,
       frame_rate: settings.frameRate,
       seed: settings.seed,
-      // The media stays on the page: the plan reads the count, not the pictures.
+      // The media stays on the page: the plan reads the counts and the tray's facts, not the bytes.
       reference_count: settings.references.length,
-      picture_count: videoModeInForce().max_pictures ? (videoStudio.pictures || []).length : 0,
-      has_audio: Boolean(videoStudio.audio),
-      audio_role: videoStudio.audio && videoStudio.audioRoles.length > 1 ? videoStudio.audioRole : undefined,
+      ...videoTrayPlanFields(),
       include_audio: settings.includeAudio,
       enhance: settings.enhance,
       fast_mode: settings.fastMode,
@@ -2358,9 +2448,29 @@
       num_frames: mode.adds_frames || sized ? settings.numFrames : undefined,
       seed: settings.seed,
       reference_count: settings.references.length,
-      picture_count: mode.max_pictures ? (videoStudio.pictures || []).length : 0,
+      ...videoTrayPlanFields(),
+      // Whether the source carries sound decides whether the run names it <Audio 1>.
+      source_has_audio: typeof videoSourceClip()?.hasAudio === 'boolean' ? videoSourceClip().hasAudio : undefined,
       loras: settings.loras,
     };
+  }
+
+  // The tray as a plan reads it: a picture count while the tray holds pictures alone, else every
+  // entry in the run's order with what the page knows of it and no bytes; and the track the run
+  // sends in its own field, with its role where the model takes both.
+  function videoTrayPlanFields() {
+    const listed = videoStudio.plannedReferences ? videoStudio.plannedReferences() : [];
+    const sent = videoStudio.sentEntries ? videoStudio.sentEntries() : [];
+    const sound = videoStudio.slotSound ? videoStudio.slotSound() : null;
+    const drive = Boolean(videoStudio.audio) && !(videoStudio.driveUnused && videoStudio.driveUnused());
+    const pictures = sent.filter(function (entry) { return entry.kind === 'picture'; }).length;
+    const fields = {
+      picture_count: listed.length ? undefined : (videoModeInForce().max_pictures ? pictures : 0),
+      has_audio: Boolean(sound) || drive,
+    };
+    if (listed.length) fields.references = listed;
+    if ((sound || drive) && videoStudio.audioRoles.length > 1) fields.audio_role = sound ? 'reference' : 'drive';
+    return fields;
   }
 
   // Shape a run body for a source mode: the clip goes as `source`, and nothing the controller
@@ -2383,14 +2493,20 @@
 
   function scheduleVideoPlan() {
     let body;
+    let order;
     try {
       body = videoPlanBody(videoRunSettings());
+      // The ids the plan will name, in the order it names them, taken with the body.
+      const mode = videoModeInForce();
+      const keyframes = mode.max_references > 0 ? videoStudio.imageReferences : [];
+      order = videoStudio.planOrder ? videoStudio.planOrder(Boolean(mode.source_label), keyframes) : null;
     } catch (error) {
       // The form is not a run yet. The button says why, and no figure is owed.
       return;
     }
-    // A seed changes the run, not its cost, so it stays out of the key.
-    const key = JSON.stringify(Object.assign({}, body, {seed: undefined}));
+    // A seed changes the run, not its cost, so it stays out of the key. The order of the ids is
+    // in it: a reorder of two pictures sends the same body and moves their labels.
+    const key = JSON.stringify(Object.assign({}, body, {seed: undefined, order: order}));
     if (key === videoPlanKey) return;
     videoPlanKey = key;
     videoPlanText = '';
@@ -2398,6 +2514,14 @@
     const token = ++videoPlanToken;
     videoPlanTimer = window.setTimeout(async function () {
       try {
+        // A medium whose result expired goes as bytes, and the plan is asked again for that form.
+        if (await videoStudio.settleResults()) {
+          if (token !== videoPlanToken) return;
+          videoPlanKey = '';
+          scheduleVideoPlan();
+          return;
+        }
+        if (token !== videoPlanToken) return;
         const response = await fetch('/api/v1/videos/plan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2405,6 +2529,8 @@
         });
         const answer = await response.json().catch(function () { return null; });
         if (token !== videoPlanToken) return;
+        if (order && response.ok && answer) videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
+        else if (order && answer && answer.error) videoStudio.setPlanError(answer.error);
         const seconds = answer && answer.estimate ? answer.estimate.total_seconds : 0;
         videoPlanText = response.ok && seconds && formApi && formApi.spell
           ? t('form.estimate.about', {time: formApi.spell(seconds)}) : '';
@@ -2491,6 +2617,11 @@
     // unchanged Rewrite outputs, avoiding duplicate work.
     // A Look pick is appended after those words, the way the image form adds its own. The
     // rewrite sees the box alone, because the Look is added here and not written into it.
+    const blocked = videoInputBlock();
+    if (blocked) {
+      videoStudio.setError(blocked);
+      return;
+    }
     try {
       settings = videoRunSettings();
     } catch (error) {
@@ -2524,6 +2655,7 @@
     );
     try {
       // The run sheet reads what this page is about to send.
+      await videoStudio.settleResults();
       videoStudio.rememberRun(settings);
       // Capture controls and references before reading any media. A switch in another
       // client may redraw the form while the bytes are being read.
@@ -2551,6 +2683,8 @@
       const sourceMode = videoModeInForce().source ? videoModeInForce() : null;
       payload.clip = editing && !sourceMode ? await selectedClipPayload() : undefined;
       payload.audio = !editing ? await videoStudio.audioPayload() : undefined;
+      // The tray's clips and sounds, with its pictures in their order, after the keyframes.
+      payload.references = payload.references.concat(await videoStudio.listedReferences());
       // The studio answers at once and keeps the run. The page follows it by polling, so a
       // request that drops while the phone sleeps does not take the clip with it.
       const post = function (body) {
@@ -2578,6 +2712,7 @@
       settings.memoryCheck = operation.memory_check;
       followingVideoId = operation.id;
       const outcome = await followVideoOperation(operation, runSeconds);
+      settings.keptMedia = Array.isArray(outcome.references) && outcome.references.length > 0;
       settings.createdAt = Number(outcome.finished_at) * 1000 || Date.now();
       // A stop or a failure is reported here, so the shared poll does not report it again.
       if (outcome.status !== 'succeeded' || !outcome.result_url) {
@@ -2940,6 +3075,7 @@
       referFrom: referFrom,
       editThis: editThis,
       useInVideo: shareImageWithVideo,
+      videoTakesPictures: videoTakesPictures,
       refreshForm: function () { return formApi.refreshForm(); },
       growPrompt: function () { return formApi.growPrompt(); },
       openTemplates: function () { return formApi.openTemplates(); },
@@ -3502,6 +3638,7 @@
           translateServerLabels(STUDIO);
           musicStudio.configure?.({capabilities: music.capabilities, clientId: CLIENT_ID, libraryId: LIBRARY_ID,
             keeping: () => keeping, autoplay: () => autoplay, notify: showToast, onSendToVideo: sendVoiceToVideo,
+            videoAudioRole: videoAudioRole,
             onBusyChange: () => { setWorkspaceControlsDisabled(); renderBackendSelector(); }});
         }
         const voice = state.voice;
@@ -3516,7 +3653,7 @@
           translateServerLabels(STUDIO);
           if (voiceStudio.configure) voiceStudio.configure({capabilities: voice.capabilities, clientId: CLIENT_ID,
             libraryId: LIBRARY_ID, keeping: function () { return keeping; }, autoplay: function () { return autoplay; }, notify: showToast,
-            onSendToVideo: sendVoiceToVideo,
+            onSendToVideo: sendVoiceToVideo, videoAudioRole: videoAudioRole,
             onBusyChange: function () { setWorkspaceControlsDisabled(); renderBackendSelector(); }});
         }
         const image = state.image;
@@ -3552,20 +3689,12 @@
           applyVideoCapabilities();
           if (typeof videoStudio.setModelCapabilities === 'function') {
             videoStudio.setModelCapabilities(video.capabilities);
-            // The form keeps its inputs. Remove the ones the new model refuses: stills past its
-            // limit, and a track that its mode cannot follow. The drafts are paused, so the old
-            // model's draft keeps them.
-            const extra = videoStudio.imageReferences.slice(video.capabilities.max_references || 0);
-            extra.forEach(function (reference) { videoStudio.removeImageReference(reference.id); });
-            const mode = videoModeInForce();
-            const extraPictures = (videoStudio.pictures || []).slice(mode.max_pictures || 0);
-            extraPictures.forEach(function (picture) { videoStudio.removePicture(picture.id); });
-            extra.push(...extraPictures);
-            const track = Boolean(videoStudio.audio) && !mode.needs_clip && !mode.accepts_audio;
-            if (track) videoStudio.clearAudio();
-            if (extra.length || track) {
-              showToast('info', t('page.video.switchRemoved', {name: STUDIO.video.backend.name}));
-            }
+            // The form keeps its inputs. The keyframes, the tray and the soundtrack mark the
+            // ones the new model does not use, and the run waits until they go or the model
+            // comes back. The drafts are paused, so the old model's draft keeps them too.
+            syncVideoMode();
+            const unused = videoStudio.unusedInputsReason ? videoStudio.unusedInputsReason() : '';
+            if (unused) showToast('info', t('page.video.switchKept', {name: STUDIO.video.backend.name}));
           }
           syncVideoFrameCount();
           if (drafts) drafts.restore('video');

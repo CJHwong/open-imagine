@@ -1740,5 +1740,93 @@
   "clipboard.reading": "Pasting…",
   "clipboard.ready": "Copied media is available.",
   "clipboard.empty": "No supported file in the clipboard.",
-  "clipboard.unavailable": "Cannot read the clipboard. Choose a file, or try Paste again."
+  "clipboard.unavailable": "Cannot read the clipboard. Choose a file, or try Paste again.",
+  "video.tray.remove.video": "Remove reference clip {name}",
+  "video.tray.remove.audio": "Remove audio reference {name}",
+  "video.tray.seconds": "{time} s",
+  "video.tray.playClip": "Play or stop reference clip {name}",
+  "video.tray.playAudio": "Play or stop audio reference {name}",
+  "video.tray.withSound": "Include its sound",
+  "video.tray.withSoundOn": "The model also hears this clip's own sound, as an audio reference.",
+  "video.tray.withSoundOff": "The model reads the picture and motion only. Its sound is left out.",
+  "video.tray.noSound": "This clip has no sound to include.",
+  "video.tray.moveUp": "Move {name} up",
+  "video.tray.moveDown": "Move {name} down",
+  "video.tray.up": "Up",
+  "video.tray.down": "Down",
+  "video.tray.labelPending": "Label pending",
+  "video.tray.count.picture": {
+    "one": "{count} picture",
+    "other": "{count} pictures"
+  },
+  "video.tray.count.video": {
+    "one": "{count} clip",
+    "other": "{count} clips"
+  },
+  "video.tray.count.audio": {
+    "one": "{count} sound",
+    "other": "{count} sounds"
+  },
+  "video.tray.none.picture": "it takes no pictures.",
+  "video.tray.none.video": "it takes no reference clips.",
+  "video.tray.none.audio": "it takes no audio references.",
+  "video.tray.max.picture": {
+    "one": "it takes at most {count} picture.",
+    "other": "it takes at most {count} pictures."
+  },
+  "video.tray.max.video": {
+    "one": "it takes at most {count} reference clip.",
+    "other": "it takes at most {count} reference clips."
+  },
+  "video.tray.max.audio": {
+    "one": "it takes at most {count} audio reference.",
+    "other": "it takes at most {count} audio references."
+  },
+  "video.tray.maxTotal": {
+    "one": "it takes at most {count} reference in all.",
+    "other": "it takes at most {count} references in all."
+  },
+  "video.tray.unused": "Not used by {mode}: {reason}",
+  "video.tray.unusedBlock": "Some inputs are not used by this model or mode. Remove them, or switch back to use them.",
+  "video.tray.removeUnused": "Remove unused inputs",
+  "video.tray.labelFlag": "Check the prompt: {labels} no longer names the reference it named. Labels moved with their references where that was clear.",
+  "video.tray.labelMismatch": "The labels could not be matched to the references. Change the form to ask again.",
+  "video.tray.keyframesBesideClips": "This model takes reference clips or keyframes, not both. Remove the reference clips to add a keyframe.",
+  "video.tray.clipsBesideKeyframes": "This model takes reference clips or keyframes, not both. Remove the keyframes to add a reference clip.",
+  "video.tray.unreadable": "The browser could not read {name}. Choose another video file.",
+  "video.tray.clipLong": "This clip is {seconds} s. A reference clip can be at most {limit} s. Trim the clip.",
+  "video.audio.noDrive": "it does not follow a soundtrack.",
+  "video.audio.oneTrackField": "it takes one track per run, and the audio reference already uses it.",
+  "video.audio.toReference": "Reference",
+  "video.audio.toReferenceLabel": "Use {name} as an audio reference",
+  "video.audio.toDrive": "Soundtrack",
+  "video.audio.toDriveLabel": "Use {name} as the soundtrack",
+  "page.video.switchKept": "{name} cannot use some inputs on the form. They are kept and marked. Remove them, or switch back.",
+  "video.tray.audioHint": "An audio reference is a sound to follow: the model writes a new soundtrack. A soundtrack is kept as the clip's own sound.",
+  "video.tray.none.keyframe": "it takes no keyframes.",
+  "video.tray.max.keyframe": {
+    "one": "it takes at most {count} keyframe.",
+    "other": "it takes at most {count} keyframes."
+  },
+  "video.audio.needsVisual": "An audio reference needs a picture or a clip beside it, and a keyframe is neither. Add one first, or use the sound as the soundtrack.",
+  "video.output.useAsReference": "Use as video reference",
+  "voice.action.sendVideo_reference": "Use as audio reference in Video",
+  "voice.action.sendVideo_drive": "Use as soundtrack in Video",
+  "music.menu.send_video_reference": "Use as audio reference in Video",
+  "music.menu.send_video_drive": "Use as soundtrack in Video",
+  "stage.menu.videoPicture": "Use as picture in Video",
+  "page.video.soundtrack": "Soundtrack",
+  "page.video.soundtrackHint": "The clip follows this track and keeps it, trimmed to the set duration",
+  "video.output.restoreReferences": "Use this run's media again",
+  "video.restore.unreadable": "The studio could not read this run's record.",
+  "video.restore.none": "This run kept no record of its media. A private run keeps none.",
+  "video.restore.missed": {
+    "one": "{count} medium could not come back. An upload's bytes are not kept, a source stays in its own panel, and a result expires after a while.",
+    "other": "{count} media could not come back. An upload's bytes are not kept, a source stays in its own panel, and a result expires after a while."
+  },
+  "video.restore.name": "From {id}",
+  "video.restore.replaced": {
+    "one": "This run's media replaced the {count} input the form held.",
+    "other": "This run's media replaced the {count} inputs the form held."
+  }
 }

@@ -300,8 +300,8 @@ def check_lora_modes(browser, base, clip, failures):
     page.locator('label[for="video-mode-extend"]').click()
     page.wait_for_timeout(400)
     add(page, clip)
-    labels = page.locator(".video-source-labels .video-picture-label").all_inner_texts()
-    record(failures, labels == ["<Video 1>"], "source-named-as-first-video", labels)
+    # Whether the source carries a label is the plan's answer, which this stub's Extend does not
+    # give; verify_video_tray.py checks a source label on the CUDA record through the controller.
     page.locator('label[for="video-mode-video_to_audio"]').click()
     page.wait_for_timeout(400)
     unnamed = page.locator(".video-source-labels").count()
@@ -570,8 +570,9 @@ def check_mac(browser, base, fixtures, failures):
     page.context.close()
 
     page, sent = open_form(browser, base)
-    # A keyframe left from Generate stays on the rail, and the run sends none in a mode that
-    # takes none. The plan counts what the run sends, so it does not refuse the keyframe.
+    # A keyframe left from Generate stays on the rail, marked unused, and the form waits. A
+    # form that is not ready asks for no plan, as on main. Once the person removes the unused
+    # keyframe, the plan counts what the run sends: no keyframe.
     add(page, stills[0])
     page.locator("#video-pictures .video-picture").first.locator("button", has_text="Keyframe").click()
     page.wait_for_timeout(400)
@@ -580,13 +581,7 @@ def check_mac(browser, base, fixtures, failures):
     add(page, clip)
     page.fill("#video-prompt", "Rain on a tin roof.")
     page.wait_for_timeout(900)
-    plan = last(sent, "/videos/plan")
-    record(
-        failures,
-        left == 1 and plan.get("mode") == "video_to_audio" and plan.get("reference_count") == 0,
-        "v2a-plan-counts-what-the-run-sends",
-        {"left": left, "plan": plan, "button": page.locator("#video-generate").inner_text()},
-    )
+    blocked = [body for url, body in sent if url.endswith("/videos/plan") and body.get("mode") == "video_to_audio"]
     record(
         failures,
         not page.locator("#video-source-panel button.pill[data-action=add-media]").is_visible(),
@@ -598,6 +593,18 @@ def check_mac(browser, base, fixtures, failures):
         not page.locator("#video-duration").is_visible() and not page.locator("#video-fast-field").is_visible(),
         "v2a-no-length-or-fast",
         "a length or Fast mode control in Video to audio",
+    )
+    # The keyframe is kept and marked, and the run waits until it goes: one press removes it.
+    marked = page.locator("#video-references .video-tray-unused").is_visible()
+    record(failures, marked and page.locator("#video-generate").is_disabled(), "v2a-keyframe-kept-and-marked", marked)
+    page.locator("#video-references [data-action=remove-unused-inputs]").click()
+    page.wait_for_timeout(900)
+    plan = last(sent, "/videos/plan")
+    record(
+        failures,
+        left == 1 and not blocked and plan.get("mode") == "video_to_audio" and plan.get("reference_count") == 0,
+        "v2a-plan-counts-what-the-run-sends",
+        {"left": left, "blocked plans": len(blocked), "plan": plan},
     )
     page.locator("#video-generate").click()
     page.wait_for_timeout(2500)
@@ -707,40 +714,47 @@ def check_keyframe_labels(browser, base, stills, failures):
     labels = json.loads(post(base, "/api/v1/videos/plan", {**last(sent, "/videos/plan"), "picture_count": 1}))
     named = [label for group in labels.get("reference_labels", []) for label in group["labels"]]
     record(failures, tray == named == expected, "keyframe-labels-match-plan", {"tray": tray, "plan": named})
-    if not numbered:
-        page.context.close()
-        return
-    # The other branch, on a record that numbers them: the page's copy of the flag is turned here.
-    page.evaluate(
-        """() => {
-          const studio = document.getElementById('video-studio');
-          studio.numberedKeyframesBesidePictures = false;
-          studio.renderImageReferences();
-        }"""
-    )
-    page.wait_for_timeout(300)
-    hidden = page.locator(
-        ".video-keyframe-labels:visible .video-picture-label, #video-pictures .video-picture-label"
-    ).all_inner_texts()
-    record(failures, hidden == ["<Picture 1>"], "keyframes-unnamed-beside-pictures", hidden)
+    # The other branch, a record that hides its keyframes beside pictures, is the plan's own
+    # answer now: verify_video_tray.py checks it on the CUDA record, through the controller.
     page.context.close()
 
 
-def check_cuda(browser, base, fixtures, failures):
+def check_audio_roles(browser, base, fixtures, failures):
+    """A model whose Generate takes a track in two roles: a sound lands where the record's
+    default_audio_role puts it, the tray sound as a reference or the Soundtrack slot as a drive,
+    and a switch on each moves it. The plan names the role the run will use."""
     _clip, _long, track, stills = fixtures
+    default = h3_generate(base)["modes"][0].get("default_audio_role") or "drive"
     page, sent = open_form(browser, base)
     add(page, stills[0], stills[1])
     add(page, track)
-    role = page.locator("#video-audio-role")
-    record(failures, role.is_visible(), "cuda-role-shown", "no role choice beside pictures and a track")
-    pressed = role.locator("[aria-pressed=true]").get_attribute("data-role")
-    record(failures, pressed == "reference", "cuda-role-default-reference", pressed)
-    page.fill("#video-prompt", "<Picture 1> sings <Audio 1>.")
+    page.wait_for_timeout(400)
+    held = page.evaluate(
+        "() => { const s = document.getElementById('video-studio');"
+        " return {drive: Boolean(s.audio), sounds: s.trayEntries.filter(e => e.kind === 'audio').length}; }"
+    )
+    landed = "drive" if held["drive"] else "reference" if held["sounds"] == 1 else "nowhere"
+    record(failures, landed == default, "track-lands-by-default-role", {"default": default, "held": held})
+    page.fill("#video-prompt", "<Picture 1> sings along.")
     page.wait_for_timeout(900)
     plan = last(sent, "/videos/plan")
-    record(failures, plan.get("audio_role") == "reference", "cuda-plan-role", plan.get("audio_role"))
+    sounds = [entry for entry in plan.get("references") or [] if entry.get("kind") == "audio"]
+    planned = "reference" if sounds else plan.get("audio_role")
+    record(failures, planned == default, "plan-names-default-role", plan)
+    other = "sound-to-drive" if default == "reference" else "drive-to-sound"
+    page.locator(f"[data-action={other}]").first.click()
+    page.wait_for_timeout(900)
+    plan = last(sent, "/videos/plan")
+    sounds = [entry for entry in plan.get("references") or [] if entry.get("kind") == "audio"]
+    moved = "reference" if sounds else plan.get("audio_role")
+    record(failures, moved not in (default, None), "switch-moves-the-track", plan)
     page.context.close()
 
+
+def check_keyframe_track(browser, base, fixtures, failures):
+    """A keyframe is neither a picture nor a clip, so a track beside keyframes alone stays a
+    drive: the move to a reference is refused, and the drive keeps its offset."""
+    _clip, _long, track, stills = fixtures
     # A model that takes one kind of image per run asks what the next image becomes. A model that
     # runs pictures beside keyframes takes the still as a picture, and its switch moves it to the
     # timeline. The record says which, so the check reads it.
@@ -756,17 +770,26 @@ def check_cuda(browser, base, fixtures, failures):
         "() => { const studio = document.getElementById('video-studio');"
         " return [studio.imageReferences.length, studio.pictures.length]; }"
     )
-    record(failures, kinds == [1, 0], "cuda-still-is-keyframe", f"keyframes and pictures {kinds}")
+    record(failures, kinds == [1, 0], "still-is-keyframe", f"keyframes and pictures {kinds}")
     add(page, track)
-    reference = page.locator("#video-audio-role [data-role=reference]")
+    page.wait_for_timeout(400)
+    drive = page.evaluate("() => Boolean(document.getElementById('video-studio').audio)")
+    record(failures, drive, "keyframe-track-is-a-drive", "the track did not land in the Soundtrack slot")
+    move = page.locator("[data-action=drive-to-sound]")
     record(
-        failures, reference.is_disabled(), "cuda-keyframe-takes-soundtrack", "Reference stays open beside a keyframe"
+        failures,
+        move.count() == 1 and move.get_attribute("aria-disabled") == "true",
+        "keyframe-keeps-the-soundtrack",
+        "the move to a reference stays open beside a keyframe",
     )
     page.fill("#video-audio-start", "1.5")
     page.fill("#video-prompt", "She sings along to the track.")
     page.wait_for_timeout(900)
     record(
-        failures, last(sent, "/videos/plan").get("audio_role") == "drive", "cuda-plan-drive", last(sent, "/videos/plan")
+        failures,
+        last(sent, "/videos/plan").get("audio_role") == "drive",
+        "keyframe-plan-drive",
+        last(sent, "/videos/plan"),
     )
     page.locator("#video-generate").click()
     page.wait_for_timeout(2500)
@@ -774,7 +797,7 @@ def check_cuda(browser, base, fixtures, failures):
     record(
         failures,
         audio.get("role") == "drive" and audio.get("start_seconds") == 1.5,
-        "cuda-run-drive",
+        "keyframe-run-drive",
         {key: value for key, value in audio.items() if key != "data"},
     )
     page.context.close()
@@ -854,8 +877,9 @@ def main():
             check_lora_modes(browser, base, fixtures[0], failures)
             ran.append("mac")
         if len(roles) > 1:
-            check_cuda(browser, base, fixtures, failures)
-            ran.append("cuda")
+            check_audio_roles(browser, base, fixtures, failures)
+            check_keyframe_track(browser, base, fixtures, failures)
+            ran.append("roles")
         if generate.get("pictures_with_keyframes") and generate.get("numbered_keyframes"):
             check_keyframe_labels(browser, base, fixtures[3], failures)
             ran.append("labels")

@@ -234,6 +234,7 @@ async function importVideo(operation, answer, identity = operation.id) {
     numFrames: operation.num_frames ?? operation.settings?.num_frames,
     frameRate: operation.frame_rate ?? operation.settings?.frame_rate,
     elapsedSeconds: elapsed(operation),
+    keptMedia: Array.isArray(operation.references) && operation.references.length > 0,
   });
   // The studio reports the length it measured; an older studio reports only frames and a rate.
   settings.duration = operation.duration ?? settings.numFrames / settings.frameRate;

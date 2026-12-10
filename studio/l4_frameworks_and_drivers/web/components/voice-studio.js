@@ -975,12 +975,21 @@ class VoiceStudio extends LitElement {
     this.querySelector('audio-preview')?.pause();
   }
 
+  // The preview crops the selection, then answers with an event; the role waits for it here.
+  sendSelectionToVideo(role) {
+    closeMenus();
+    this.videoRole = role;
+    this.querySelector('audio-preview')?.action('video');
+  }
+
   async useSelection(event) {
     if (this.hidden) return;
     if (this.locked) { this.fail(t('voice.reason.operationActive')); return; }
     const {action, blob, start, end, name} = event.detail;
     if (action === 'video') {
-      try { await this.options.onSendToVideo?.({blob, name}); }
+      const role = this.videoRole || '';
+      this.videoRole = '';
+      try { await this.options.onSendToVideo?.({blob, name}, role); }
       catch (error) { this.fail(error.message); }
       return;
     }
@@ -1387,6 +1396,8 @@ class VoiceStudio extends LitElement {
     const joined = this.selectedTakes.length > 1;
     const canReuse = !this.locked && !this.recording && !this.referenceBusy;
     const selectionReady = this.previewReady && this.previewSource === item.take.blob && !this.previewBusy;
+    // A video model that takes a track in two roles gets a second door, for the other role.
+    const otherRole = this.options?.videoAudioRole?.() || '';
     return html`<div class="menu-anchor">
       <button type="button" class="icon-btn labeled-action icon-only" id="voice-track-toggle" aria-label=${t('voice.menu.moreActions')}
         aria-controls="voice-track-menu" aria-expanded="false" @click=${() => toggleMenu(this.querySelector('#voice-track-menu'))}>
@@ -1395,7 +1406,10 @@ class VoiceStudio extends LitElement {
         <button type="button" role="menuitem" id="voice-selected-reuse" ?disabled=${!canReuse}
           @click=${() => this.reuseSettings(item)}>${t('voice.action.reuse')}</button>
         <button type="button" role="menuitem" id="voice-selected-video" ?disabled=${!selectionReady || this.locked}
-          @click=${() => { closeMenus(); this.querySelector('audio-preview')?.action('video'); }}>${t('voice.action.sendVideo')}</button>
+          @click=${() => this.sendSelectionToVideo('')}>${t('voice.action.sendVideo')}</button>
+        ${otherRole ? html`<button type="button" role="menuitem" id="voice-selected-video-role" data-role=${otherRole}
+          ?disabled=${!selectionReady || this.locked}
+          @click=${() => this.sendSelectionToVideo(otherRole)}>${t(`voice.action.sendVideo_${otherRole}`)}</button>` : nothing}
         <button type="button" role="menuitem" id="voice-selected-clone" ?disabled=${!selectionReady || !canReuse}
           @click=${() => { closeMenus(); this.querySelector('audio-preview')?.action('clone'); }}>${t('voice.action.sendClone')}</button>
         <button type="button" role="menuitem" class="mobile-preview-action" ?disabled=${!selectionReady}

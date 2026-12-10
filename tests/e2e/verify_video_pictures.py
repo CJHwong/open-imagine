@@ -12,6 +12,7 @@ offers under each id, so the checks follow the rules the served mode publishes: 
 the mixing checks and a CUDA host runs the one-kind checks. Run it on both.
 """
 
+import contextlib
 import io
 import json
 import sys
@@ -60,7 +61,7 @@ def state(page):
         """() => {
           const studio = document.getElementById('video-studio');
           return {pictures: studio.pictures.map(p => p.name), keyframes: studio.imageReferences.map(r => r.name),
-            frames: studio.imageReferences.map(r => r.frameIndex), audio: Boolean(studio.audio),
+            frames: studio.imageReferences.map(r => r.frameIndex), audio: Boolean(studio.audio) || studio.referenceTrack(),
             error: studio.error || '',
             bytes: Object.fromEntries([...studio.pictures, ...studio.imageReferences].map(i => [i.name, i.base64]))};
         }"""
@@ -116,7 +117,28 @@ def add(page, *files, kind="pictures", count=None):
     )
 
 
-def labels(page):
+# A track is the soundtrack, or on a model that reads it as a reference, a sound in the tray.
+HAS_TRACK = (
+    "() => { const s = document.getElementById('video-studio'); return Boolean(s.audio) || s.referenceTrack(); }"
+)
+CLEAR_TRACK = """() => {
+  const s = document.getElementById('video-studio');
+  s.clearAudio();
+  s.trayEntries.filter(e => e.kind === 'audio').forEach(e => s.removeTrayEntry(e.id));
+}"""
+
+
+def labels(page, expected=None):
+    """The tray's labels. They come from the plan, a moment after the form changes, so a check
+    that knows what it wants waits for it, and reads what is there when the wait runs out."""
+    if expected is not None:
+        with contextlib.suppress(Exception):
+            page.wait_for_function(
+                "(expected) => JSON.stringify([...document.querySelectorAll('#video-pictures .video-picture-label')]"
+                ".map(b => b.textContent)) === JSON.stringify(expected)",
+                arg=expected,
+                timeout=8000,
+            )
     return page.locator("#video-pictures .video-picture-label").all_inner_texts()
 
 
@@ -130,7 +152,7 @@ def empty(page):
     page.evaluate(
         """() => {
           const studio = document.getElementById('video-studio');
-          [...studio.pictures].forEach(p => studio.removePicture(p.id));
+          [...studio.trayEntries].forEach(p => studio.removeTrayEntry(p.id));
           [...studio.imageReferences].forEach(r => studio.removeImageReference(r.id));
           studio.clearAudio();
         }"""
@@ -194,7 +216,7 @@ def check_ltx(page):
         page.locator("[data-action=keyframe-to-picture], [data-action=picture-to-keyframe]").count() == 0,
     )
     page.locator("#video-media-upload").set_input_files(track())
-    page.wait_for_function("() => Boolean(document.getElementById('video-studio').audio)")
+    page.wait_for_function(HAS_TRACK)
     check("LTX takes a track beside a keyframe", not state(page)["error"], state(page)["error"])
 
 
@@ -202,7 +224,11 @@ def check_mixing(page):
     """H3 on MLX: keyframes and pictures in one run."""
     add(page, picture("a.png", "red"), picture("b.png", "blue"))
     check("an added image is a picture", state(page)["keyframes"] == [], brief(page))
-    check("the tray numbers two pictures", labels(page) == ["<Picture 1>", "<Picture 2>"], str(labels(page)))
+    check(
+        "the tray numbers two pictures",
+        labels(page, ["<Picture 1>", "<Picture 2>"]) == ["<Picture 1>", "<Picture 2>"],
+        str(labels(page)),
+    )
     check("the tray shows itself", page.locator("#video-picture-tray").is_visible())
     add(page, picture("tall.png", "teal", (300, 720)))
     boxes = page.eval_on_selector_all(
@@ -226,7 +252,11 @@ def check_mixing(page):
         after["keyframes"] == ["a.png"] and after["pictures"] == ["b.png"] and after["bytes"]["a.png"] == original,
         str({k: after[k] for k in ("keyframes", "pictures")}),
     )
-    check("the picture left is numbered after the keyframe", labels(page) == ["<Picture 2>"], str(labels(page)))
+    check(
+        "the picture left is numbered after the keyframe",
+        labels(page, ["<Picture 2>"]) == ["<Picture 2>"],
+        str(labels(page)),
+    )
     body = sent_body(page, "<Picture 2> walks in.")
     check(
         "the run sends the keyframe and the picture together",
@@ -270,7 +300,7 @@ def check_one_kind(page):
         page.locator("#video-image-kind").is_visible() and pressed(page) == "picture",
     )
     page.locator("#video-media-upload").set_input_files(track())
-    page.wait_for_function("() => Boolean(document.getElementById('video-studio').audio)")
+    page.wait_for_function(HAS_TRACK)
     press(page, KEYFRAMES)
     check(
         "on an empty form beside a reference track, Keyframes is off and a press says why",
@@ -279,16 +309,16 @@ def check_one_kind(page):
         and "keyframes or references, not both" in state(page)["error"],
         state(page)["error"],
     )
-    page.evaluate("() => document.getElementById('video-studio').clearAudio()")
+    page.evaluate(CLEAR_TRACK)
     press(page, KEYFRAMES)
     page.locator("#video-media-upload").set_input_files(track())
-    page.wait_for_function("() => Boolean(document.getElementById('video-studio').audio)")
+    page.wait_for_function(HAS_TRACK)
     check(
         "a track added after the Keyframes choice turns the choice back to Pictures",
         pressed(page) == "picture" and page.locator(KEYFRAMES).get_attribute("aria-disabled") == "true",
         str(pressed(page)),
     )
-    page.evaluate("() => document.getElementById('video-studio').clearAudio()")
+    page.evaluate(CLEAR_TRACK)
     check("with the track gone, the choice is Keyframes again", pressed(page) == "keyframe", str(pressed(page)))
     add(page, picture("first.png", "red"), kind="keyframes")
     check("on an empty form the choice sets what the next image becomes", state(page)["pictures"] == [], brief(page))
@@ -305,7 +335,11 @@ def check_one_kind(page):
     press(page, PICTURES)
     add(page, picture("cube.png", "green"), picture("star.png", "purple"))
     check("an added image is a picture", state(page)["keyframes"] == [], brief(page))
-    check("the tray numbers two pictures", labels(page) == ["<Picture 1>", "<Picture 2>"], str(labels(page)))
+    check(
+        "the tray numbers two pictures",
+        labels(page, ["<Picture 1>", "<Picture 2>"]) == ["<Picture 1>", "<Picture 2>"],
+        str(labels(page)),
+    )
     page.fill("#video-prompt", "The cube slides under")
     page.locator("#video-pictures .video-picture-label").nth(1).click()
     prompt = page.input_value("#video-prompt")
@@ -325,8 +359,12 @@ def check_one_kind(page):
 
     add(page, picture("table.png", "brown"))
     page.locator("#video-media-upload").set_input_files(track())
-    page.wait_for_function("() => Boolean(document.getElementById('video-studio').audio)")
-    check("the track sits in the tray as <Audio 1>", labels(page)[-1] == "<Audio 1>", str(labels(page)))
+    page.wait_for_function(HAS_TRACK)
+    check(
+        "the track sits in the tray as <Audio 1>",
+        labels(page, ["<Picture 1>", "<Picture 2>", "<Picture 3>", "<Audio 1>"])[-1:] == ["<Audio 1>"],
+        str(labels(page)),
+    )
     check("the soundtrack tray stays hidden", page.locator("#video-audio-tray").is_hidden())
     press(page, KEYFRAMES)
     check(

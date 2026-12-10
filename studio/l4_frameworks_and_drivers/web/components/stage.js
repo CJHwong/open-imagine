@@ -265,13 +265,19 @@ function renderStageBar(entry) {
   moreMenu.id = 'more-menu';
   moreMenu.setAttribute('role', 'menu');
   moreMenu.hidden = true;
+  const bothKinds = Boolean(page.videoTakesPictures?.());
   moreMenu.append(
     menus.menuItem('image-in', t('stage.menu.reference'), function () {
       page.referFrom(entry);
     }),
+    // The first door adds a keyframe, under the words it always had. A video model that runs
+    // pictures beside keyframes gets a second door, for a picture.
     menus.menuItem('image-in', t('stage.menu.video'), function () {
       page.useInVideo(entry);
     }),
+    ...(bothKinds ? [menus.menuItem('image-in', t('stage.menu.videoPicture'), function () {
+      page.useInVideo(entry, 'picture');
+    })] : []),
     menus.menuItem('hash', t('stage.menu.reuseSeed', {seed: entry.seed}), function () {
       navigate('controls', 'seed');
       document.getElementById('seed').value = entry.seed;
