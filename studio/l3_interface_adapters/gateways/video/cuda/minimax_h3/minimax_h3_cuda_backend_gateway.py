@@ -484,12 +484,26 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         return {clip["index"]: clip for clip in found}
 
     def _sound_as_found(self, payload: dict, found: dict[int, dict], mode: str) -> None:
-        """Ask for a source's own sound only when the probe found a sound stream in it. A silent
-        source edits without one, and the prompt names it as <Video 1> alone, as the mode's
+        """Ask for a clip's own sound only where the probe found a sound stream. A silent source
+        edits without one, and the prompt names it as <Video 1> alone, as the mode's
         `when_present` label says. A silent Remake source has no soundtrack to keep, so the clip
-        it makes carries none rather than a sound the model made up."""
-        if self._capabilities.mode(mode).kind(SOURCE) is None or 0 not in found or found[0]["has_audio"]:
-            return
+        it makes carries none rather than a sound the model made up. A reference clip sent with
+        its sound and holding none is refused by its label, before the model loads."""
+        has_source = self._capabilities.mode(mode).kind(SOURCE) is not None
+        videos = 0
+        for index, entry in enumerate(payload.get("references", ())):
+            if entry["kind"] != "video":
+                continue
+            videos += 1
+            if found[index]["has_audio"]:
+                continue
+            if has_source and index == 0:
+                self._silent_source(payload)
+            elif entry["sound"]:
+                raise InvalidJob(f"<Video {videos}> has no sound track. Turn off its soundtrack.")
+
+    @staticmethod
+    def _silent_source(payload: dict) -> None:
         source = payload["references"][0]
         payload["references"][0] = {**source, "sound": False}
         if payload.get("audio_drive") == source["data"]:

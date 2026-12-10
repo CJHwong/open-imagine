@@ -42,7 +42,9 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   references in the order the request lists them, with a reference track last. The clip goes on
   a canvas of `reference_edge` on its short side, 288 by default. Before a run the gateway asks
   the child for the clip's frame count after the resample to 24 fps, and refuses a clip outside
-  those lengths before any weight loads. `ref2va` takes three clips;
+  those lengths before any weight loads. The same probe finds whether the clip holds a sound
+  stream: a clip sent `with_sound: true` that holds none is refused by its label, "<Video n> has no
+  sound track. Turn off its soundtrack." `ref2va` takes three clips;
   three ran the Spark out of memory at 288p on 2026-11-24. diffusers takes 12 references in all.
 - Stills beside a reference clip or an audio reference keep their frames, as stills beside
   pictures do: each is spliced in at the first target audio row, after every reference's own

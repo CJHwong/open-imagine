@@ -520,7 +520,7 @@ def test_a_clip_of_a_length_the_model_cannot_take_is_refused_before_the_run_by_t
 
 @pytest.mark.parametrize("frames", [22, 345])
 def test_the_shortest_and_longest_clip_the_model_takes_both_run(frames):
-    child = engine(True, {"frames": frames, "rate": 24})
+    child = engine(True, {"frames": frames, "rate": 24, "has_audio": False})
     assert MinimaxH3CudaBackendGateway(child).run(clip_job("walk.mp4")).mp4 == b"out"
 
 
@@ -1120,3 +1120,28 @@ def test_a_generate_run_has_no_source_to_silence():
     child = engine(True, {"frames": 124, "rate": 24, "has_audio": False})
     MinimaxH3CudaBackendGateway(child).run(job(clips=(clip,), order=(VIDEO,)))
     assert child.request.call_args.args[0]["references"][0]["sound"] is False
+
+
+@pytest.mark.parametrize(
+    ("make", "label"),
+    [
+        (lambda clips: job(clips=clips, order=(VIDEO,) * len(clips)), "<Video 2>"),
+        (lambda clips: edit_job(clips=clips[1:], order=(VIDEO,)), "<Video 2>"),
+    ],
+)
+def test_a_reference_clip_sent_with_its_sound_but_holding_none_is_refused_by_its_label(make, label):
+    """A clip with no sound stream cannot lend its sound. It is refused before the model loads,
+    by the label the prompt uses for it, rather than run without the sound it was sent for."""
+    clips = (
+        VideoClipReference(name="walk.mp4", data=b"walk", with_sound=False),
+        VideoClipReference(name="talk.mp4", data=b"talk", with_sound=True),
+    )
+    child, probe = (
+        engine(),
+        engine(False, {"frames": 124, "rate": 24, "has_audio": True}, {"frames": 124, "rate": 24, "has_audio": False}),
+    )
+
+    with pytest.raises(InvalidJob, match=re.escape(f"{label} has no sound track. Turn off its soundtrack.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(make(clips))
+
+    child.request.assert_not_called()
