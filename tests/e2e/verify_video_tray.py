@@ -162,14 +162,16 @@ def submit(page, sent):
 
 
 def check_pictures_only(browser, files):
-    """MiniMax H3 on MLX as the stub serves it: pictures alone, sent in the `pictures` field."""
+    """MiniMax H3 on MLX as the stub serves it, with pictures alone: no clip switch, and the run
+    sends them in the order of the tray."""
     api("/api/v1/videos/backend", {"backend": "minimax_h3"})
     page, sent, errors = open_page(browser)
     add(page, files["a.png"], files["b.png"], count=2)
     wait_labels(page, [["<Picture 1>"], ["<Picture 2>"]], "pictures take the plan's labels")
     state = tray(page)
     check("no sound switch on a picture", page.locator(".video-tray-sound").count() == 0)
-    check("the hint keeps its words", state["hint"] == "Tap a label to put it in the prompt.", state["hint"])
+    # The record takes audio references too, so the hint says what one is.
+    check("the hint keeps its words", state["hint"].startswith("Tap a label to put it in the prompt."), state["hint"])
     page.fill("#video-prompt", "<Picture 1> meets <Picture 2>.")
     body = submit(page, sent)
     check(

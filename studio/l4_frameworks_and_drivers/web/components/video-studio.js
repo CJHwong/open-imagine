@@ -855,14 +855,21 @@ class VideoStudio extends LitElement {
     if (!declared) return t(`video.tray.none.${kind}`);
     const held = this.trayEntries.filter((entry) => entry.kind === kind).length;
     if (held >= declared.maximum) return plural(declared.maximum, t(`video.tray.max.${kind}`));
-    // A model that takes one kind per run reads its references beside pictures, not keyframes.
-    if (kind === 'audio' && !this.picturesWithKeyframes && this.maxPictures && this.imageReferences.length) {
-      return t('video.audio.keyframesBlocked');
+    // A sound the model reads needs a picture or a clip beside it, as its kind says, and a
+    // keyframe is neither. A model that takes one kind per run has no room for the picture.
+    if (kind === 'audio' && this.imageReferences.length && !this.soundHasVisual(declared)) {
+      return !this.picturesWithKeyframes && this.maxPictures ? t('video.audio.keyframesBlocked') : t('video.audio.needsVisual');
     }
     if (this.maxMediaReferences !== null && this.trayEntries.length >= this.maxMediaReferences) {
       return plural(this.maxMediaReferences, t('video.tray.maxTotal'));
     }
     return '';
+  }
+
+  // Whether the tray holds what a sound of this kind needs beside it: a picture or a clip.
+  soundHasVisual(declared) {
+    const needs = declared.requires_any || [];
+    return !needs.length || this.trayEntries.some((entry) => needs.includes(entry.kind));
   }
 
   // Why a picture cannot join the form now, or empty when it can.
@@ -1373,8 +1380,11 @@ class VideoStudio extends LitElement {
   // soundtrack. The mode's default role decides, and a row's own switch moves it later.
   audioDestination() {
     if (this.needsClip) return 'drive';
-    if (this.trayKinds.audio && (this.defaultAudioRole === 'reference' || !this.driveKind)) return 'tray';
-    return 'drive';
+    if (!this.trayKinds.audio || (this.defaultAudioRole !== 'reference' && this.driveKind)) return 'drive';
+    // Beside keyframes alone a sound has nothing to see, so a model that also takes a drive
+    // follows the track instead of refusing it.
+    const blind = this.imageReferences.length && !this.soundHasVisual(this.trayKinds.audio);
+    return blind && this.driveKind ? 'drive' : 'tray';
   }
 
   // Returns whether the track was added, at once for the soundtrack and after its length is

@@ -1779,5 +1779,6 @@
   "video.tray.none.keyframe": "它不接受關鍵影格。",
   "video.tray.max.keyframe": {
     "other": "它最多接受 {count} 個關鍵影格。"
-  }
+  },
+  "video.audio.needsVisual": "音訊參考要搭配參考圖或參考影片，關鍵影格不算。請先加入一個，或把聲音當配樂。"
 }

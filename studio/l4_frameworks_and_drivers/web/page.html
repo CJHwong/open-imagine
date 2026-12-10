@@ -971,7 +971,8 @@
 
   // Whether the tray's audio references lack what their kind needs beside them: a picture or a
   // clip on a model that reads a sound only with something to see. A keyframe stands for a
-  // picture where the track is the older form of a reference run, as the controller reads it.
+  // picture only where the sound travels as the track, on a mode that lists no media, as the
+  // controller reads it. Beside listed media a keyframe is neither, as both H3 gateways say.
   function videoSoundNeedsVisual(mode) {
     const entries = mode.needs_clip ? [] : (videoStudio.trayEntries || []);
     if (!entries.some(function (entry) { return entry.kind === 'audio'; })) return false;
@@ -979,7 +980,7 @@
     const needs = kind ? (kind.requires_any || []) : ['picture'];
     if (!needs.length) return false;
     const held = {picture: entries.some(function (entry) { return entry.kind === 'picture'; })
-      || (videoStudio.imageReferences || []).length > 0,
+      || (!mode.lists_media && (videoStudio.imageReferences || []).length > 0),
       video: entries.some(function (entry) { return entry.kind === 'video'; })};
     return !needs.some(function (name) { return held[name]; });
   }
