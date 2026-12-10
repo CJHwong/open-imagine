@@ -344,7 +344,10 @@ What a job gets:
   pictures.
 - A LoRA runs beside a drive or a reference track on Generate and Edit. A LoRA is a forward
   hook on the transformer's layers, which read audio rows as they read video rows, and Remake
-  already runs its LoRA with a drive. No plain Generate has run one beside a track on hardware.
+  already runs its LoRA with a drive. A reference track, or a listed sound, always comes with a
+  picture or a clip, so only a file trained for clips with pictures runs beside one. On Spark on
+  2026-12-11, a drive beside studio1939-strong kept its sound, and that file refused a picture
+  with a reference track, as the rule above says.
 - Remake of a silent source keeps no soundtrack, so the clip it makes is silent too.
 - A LoRA that declares a transformer, such as Remake, takes no pictures, clips or audio
   references, whatever its table says: its run refuses them, and its plan does too.
