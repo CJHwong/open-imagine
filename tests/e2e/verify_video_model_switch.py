@@ -94,6 +94,18 @@ def inputs(page):
     )
 
 
+def held(page):
+    """Whether the run waits on inputs the model in force does not use."""
+    return page.evaluate("() => Boolean(document.getElementById('video-studio').unusedInputsReason())")
+
+
+def remove_unused(page):
+    """Press the tray's Remove unused inputs, where the form holds any, or call it where the
+    only unused input is a keyframe or the soundtrack and the tray is empty."""
+    page.evaluate("() => document.getElementById('video-studio').removeUnusedInputs()")
+    page.wait_for_timeout(200)
+
+
 def switch(page, backend, name):
     api("/api/v1/videos/backend", {"backend": backend})
     page.wait_for_function(
@@ -257,19 +269,25 @@ with sync_playwright() as playwright:
         json.dumps(shown),
     )
     after = inputs(page)
+    over = before["stills"] > models[first]["max_references"]
     check(
-        f"{first} keeps the stills it can take and drops the rest",
-        after["stills"] == min(before["stills"], models[first]["max_references"]),
-        f"{after['stills']} of {before['stills']}, limit {models[first]['max_references']}",
+        f"{first} keeps every still, and the run waits only while some are past its limit",
+        after["stills"] == before["stills"] and held(page) == over,
+        f"{after['stills']} of {before['stills']}, limit {models[first]['max_references']}, held {held(page)}",
     )
     if not models[first]["can_skip_audio"]:
         check(f"{first} cannot leave out its sound, so Sound is on again", after["sound"] == "true", after["sound"])
-    removed = after["stills"] < before["stills"]
     toasts = toasts_seen(page)
     check(
-        "a toast says what left the form, and only when something did",
-        ("cannot use some pictures" in toasts) == removed,
+        "a toast says some inputs are kept and unused, and only when some are",
+        ("cannot use some inputs" in toasts) == over,
         toasts,
+    )
+    remove_unused(page)
+    check(
+        "one press removes the stills past the limit and frees the run",
+        inputs(page)["stills"] == min(before["stills"], models[first]["max_references"]) and not held(page),
+        json.dumps(inputs(page)),
     )
     sent, answer = generate(page)
     check(
@@ -307,12 +325,22 @@ with sync_playwright() as playwright:
     first_mode = (models[first]["modes"] or [{"accepts_audio": False}])[0]
     kept_audio = first_mode.get("accepts_audio", False)
     after = inputs(page)
-    check(f"{first} keeps the track only if its mode follows one", after["audio"] == kept_audio, json.dumps(after))
+    check(
+        f"{first} keeps the track, marked unless its mode follows one",
+        after["audio"] and held(page) == (not kept_audio or after["stills"] > models[first]["max_references"]),
+        json.dumps(after),
+    )
     toasts = toasts_seen(page)
     check(
-        "a toast says the track left the form, and only when it did",
-        ("cannot use some pictures" in toasts) == (not kept_audio or after["stills"] < stills),
+        "a toast says some inputs are kept and unused, and only when some are",
+        ("cannot use some inputs" in toasts) == (not kept_audio or after["stills"] > models[first]["max_references"]),
         toasts,
+    )
+    remove_unused(page)
+    check(
+        f"{first} keeps the track only if its mode follows one",
+        inputs(page)["audio"] == kept_audio,
+        json.dumps(inputs(page)),
     )
     sent, answer = generate(page)
     check(

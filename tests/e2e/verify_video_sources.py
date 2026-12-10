@@ -599,6 +599,11 @@ def check_mac(browser, base, fixtures, failures):
         "v2a-no-length-or-fast",
         "a length or Fast mode control in Video to audio",
     )
+    # The keyframe is kept and marked, and the run waits until it goes: one press removes it.
+    marked = page.locator("#video-references .video-tray-unused").is_visible()
+    record(failures, marked and page.locator("#video-generate").is_disabled(), "v2a-keyframe-kept-and-marked", marked)
+    page.locator("#video-references [data-action=remove-unused-inputs]").click()
+    page.wait_for_timeout(400)
     page.locator("#video-generate").click()
     page.wait_for_timeout(2500)
     run = last(sent, "/video/operations")

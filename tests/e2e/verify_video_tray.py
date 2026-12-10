@@ -134,7 +134,9 @@ def open_page(browser, record=None):
     page.route("**/video/operations", run)
     page.goto(BASE + "/?lang=en")
     page.evaluate("() => document.getElementById('media-video-mode').click()")
-    page.wait_for_function("() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
     if record:
         page.evaluate(
             """(record) => {
@@ -172,7 +174,8 @@ def check_pictures_only(browser, files):
     body = submit(page, sent)
     check(
         "pictures go in the pictures field",
-        body is not None and [p["name"] for p in body.get("pictures", [])] == ["a.png", "b.png"]
+        body is not None
+        and [p["name"] for p in body.get("pictures", [])] == ["a.png", "b.png"]
         and not [r for r in body.get("references", []) if r.get("kind")],
         str(body and {k: body.get(k) for k in ("pictures", "references")})[:300],
     )
@@ -186,16 +189,26 @@ def check_multimodal(browser, files):
     add(page, files["walk.mp4"], count=2)
     add(page, files["rain.wav"], count=3)
     state = tray(page)
-    check("kinds land in the order added", [e["kind"] for e in state["entries"]] == ["picture", "video", "audio"],
-          str(state["entries"]))
+    check(
+        "kinds land in the order added",
+        [e["kind"] for e in state["entries"]] == ["picture", "video", "audio"],
+        str(state["entries"]),
+    )
     check("a sound goes to the tray, not the soundtrack", state["drive"] is None)
-    check("a clip shows its length and size", state["rows"][1]["facts"] == "3.0 s, 512 × 288", state["rows"][1]["facts"])
+    check(
+        "a clip shows its length and size",
+        state["rows"][1]["facts"] == "3.0 s, 512 \u00d7 288",
+        state["rows"][1]["facts"],
+    )
     check("a sound shows its length", state["rows"][2]["facts"].startswith("4.0 s"), state["rows"][2]["facts"])
     wait_labels(page, [["<Picture 1>"], ["<Video 1>"], ["<Audio 1>"]], "each kind numbers on its own")
 
     page.locator(".video-tray-sound").first.click()
-    wait_labels(page, [["<Picture 1>"], ["<Audio 1>", "<Video 1>"], ["<Audio 2>"]],
-                "a clip's own sound takes an Audio label before its Video label")
+    wait_labels(
+        page,
+        [["<Picture 1>"], ["<Audio 1>", "<Video 1>"], ["<Audio 2>"]],
+        "a clip's own sound takes an Audio label before its Video label",
+    )
 
     add(page, files["silent.mp4"], count=4)
     switches = page.locator(".video-tray-sound")
@@ -210,21 +223,32 @@ def check_multimodal(browser, files):
     check("Enter on Up moves the entry", order == ["picture", "audio", "video", "video"], str(order))
     focused = page.evaluate("() => document.activeElement?.dataset?.action")
     check("the focus stays on the moved entry's arrow", focused == "move-tray-entry", str(focused))
-    wait_labels(page, [["<Picture 1>"], ["<Audio 1>"], ["<Audio 2>", "<Video 1>"], ["<Video 2>"]],
-                "the labels follow the new order")
-    page.wait_for_function(
-        "() => document.getElementById('video-prompt').value.includes('to <Audio 1>')", timeout=8000)
+    wait_labels(
+        page,
+        [["<Picture 1>"], ["<Audio 1>"], ["<Audio 2>", "<Video 1>"], ["<Video 2>"]],
+        "the labels follow the new order",
+    )
+    page.wait_for_function("() => document.getElementById('video-prompt').value.includes('to <Audio 1>')", timeout=8000)
     prompt = page.input_value("#video-prompt")
-    check("the prompt's label moves with its sound",
-          prompt == "<Picture 1> dances like <Video 1> to <Audio 1>, then <Video 2>.", prompt)
+    check(
+        "the prompt's label moves with its sound",
+        prompt == "<Picture 1> dances like <Video 1> to <Audio 1>, then <Video 2>.",
+        prompt,
+    )
 
     body = submit(page, sent)
     listed = [r for r in (body or {}).get("references", []) if r.get("kind")]
-    check("the run lists every entry in the tray's order",
-          [(r["kind"], r.get("name"), r.get("with_sound")) for r in listed]
-          == [("picture", "a.png", None), ("audio", "rain.wav", None), ("video", "walk.mp4", True),
-              ("video", "silent.mp4", False)],
-          str([(r["kind"], r.get("name"), r.get("with_sound")) for r in listed]))
+    check(
+        "the run lists every entry in the tray's order",
+        [(r["kind"], r.get("name"), r.get("with_sound")) for r in listed]
+        == [
+            ("picture", "a.png", None),
+            ("audio", "rain.wav", None),
+            ("video", "walk.mp4", True),
+            ("video", "silent.mp4", False),
+        ],
+        str([(r["kind"], r.get("name"), r.get("with_sound")) for r in listed]),
+    )
     check("listed entries carry their bytes", all(r.get("image") or r.get("data") for r in listed))
     check("pictures do not also go in the pictures field", not (body or {}).get("pictures"))
     check("a sound in the tray is not the soundtrack", not (body or {}).get("audio"))
@@ -233,19 +257,26 @@ def check_multimodal(browser, files):
     page.locator('#video-pictures .video-picture[data-kind="picture"] [data-action=remove-picture]').click()
     page.wait_for_function(
         "() => document.querySelector('#video-picture-tray > .caption').textContent.includes('<Picture 1>')",
-        timeout=8000)
+        timeout=8000,
+    )
     check("a label whose entry went is flagged", "<Picture 1>" in tray(page)["hint"], tray(page)["hint"])
 
     # The sound's switch makes it the soundtrack, which the run sends in `audio` as a drive.
     page.locator('#video-pictures .video-picture[data-kind="audio"] [data-action=sound-to-drive]').click()
     state = tray(page)
-    check("the switch moves the sound to the soundtrack", state["drive"] == "rain.wav"
-          and [e["kind"] for e in state["entries"]] == ["video", "video"], str(state["entries"]))
+    check(
+        "the switch moves the sound to the soundtrack",
+        state["drive"] == "rain.wav" and [e["kind"] for e in state["entries"]] == ["video", "video"],
+        str(state["entries"]),
+    )
     page.fill("#video-prompt", "<Video 1> in the rain.")
     body = submit(page, sent)
     audio = (body or {}).get("audio") or {}
-    check("the soundtrack goes as a drive", audio.get("role") == "drive" and audio.get("name") == "rain.wav",
-          str({k: audio.get(k) for k in ("role", "name")}))
+    check(
+        "the soundtrack goes as a drive",
+        audio.get("role") == "drive" and audio.get("name") == "rain.wav",
+        str({k: audio.get(k) for k in ("role", "name")}),
+    )
 
     # A mode that takes no clips keeps them, marked, and holds the run.
     page.locator('label[for="video-mode-video_to_audio"]').click()
@@ -263,7 +294,7 @@ def check_multimodal(browser, files):
 def check_model_switch(browser, files):
     """A switch to a model that takes no clips keeps them, says why, and holds the run until
     the person removes them."""
-    page, sent, errors = open_page(browser, record=True)
+    page, _sent, errors = open_page(browser, record=True)
     add(page, files["walk.mp4"], count=1)
     add(page, files["a.png"], count=2)
     page.fill("#video-prompt", "A walk.")
@@ -310,8 +341,12 @@ def check_source_sound(browser, files):
         page.locator('label[for="video-mode-edit"]').click()
         page.wait_for_timeout(300)
         bodies = []
-        page.on("request", lambda request: bodies.append(json.loads(request.post_data or "{}"))
-                if request.url.endswith("/videos/plan") else None)
+
+        def heard(request, bodies=bodies):
+            if request.url.endswith("/videos/plan"):
+                bodies.append(json.loads(request.post_data or "{}"))
+
+        page.on("request", heard)
         page.locator("#video-media-upload").set_input_files([files[clip]])
         source_labels(page, expected, f"an Edit source {clip} is named {expected}")
         told = [body.get("source_has_audio") for body in bodies if "source_has_audio" in body]

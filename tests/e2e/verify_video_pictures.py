@@ -12,6 +12,7 @@ offers under each id, so the checks follow the rules the served mode publishes: 
 the mixing checks and a CUDA host runs the one-kind checks. Run it on both.
 """
 
+import contextlib
 import io
 import json
 import sys
@@ -117,7 +118,9 @@ def add(page, *files, kind="pictures", count=None):
 
 
 # A track is the soundtrack, or on a model that reads it as a reference, a sound in the tray.
-HAS_TRACK = "() => { const s = document.getElementById('video-studio'); return Boolean(s.audio) || s.referenceTrack(); }"
+HAS_TRACK = (
+    "() => { const s = document.getElementById('video-studio'); return Boolean(s.audio) || s.referenceTrack(); }"
+)
 CLEAR_TRACK = """() => {
   const s = document.getElementById('video-studio');
   s.clearAudio();
@@ -129,15 +132,13 @@ def labels(page, expected=None):
     """The tray's labels. They come from the plan, a moment after the form changes, so a check
     that knows what it wants waits for it, and reads what is there when the wait runs out."""
     if expected is not None:
-        try:
+        with contextlib.suppress(Exception):
             page.wait_for_function(
                 "(expected) => JSON.stringify([...document.querySelectorAll('#video-pictures .video-picture-label')]"
                 ".map(b => b.textContent)) === JSON.stringify(expected)",
                 arg=expected,
                 timeout=8000,
             )
-        except Exception:
-            pass
     return page.locator("#video-pictures .video-picture-label").all_inner_texts()
 
 
@@ -223,7 +224,11 @@ def check_mixing(page):
     """H3 on MLX: keyframes and pictures in one run."""
     add(page, picture("a.png", "red"), picture("b.png", "blue"))
     check("an added image is a picture", state(page)["keyframes"] == [], brief(page))
-    check("the tray numbers two pictures", labels(page, ["<Picture 1>", "<Picture 2>"]) == ["<Picture 1>", "<Picture 2>"], str(labels(page)))
+    check(
+        "the tray numbers two pictures",
+        labels(page, ["<Picture 1>", "<Picture 2>"]) == ["<Picture 1>", "<Picture 2>"],
+        str(labels(page)),
+    )
     check("the tray shows itself", page.locator("#video-picture-tray").is_visible())
     add(page, picture("tall.png", "teal", (300, 720)))
     boxes = page.eval_on_selector_all(
@@ -247,7 +252,11 @@ def check_mixing(page):
         after["keyframes"] == ["a.png"] and after["pictures"] == ["b.png"] and after["bytes"]["a.png"] == original,
         str({k: after[k] for k in ("keyframes", "pictures")}),
     )
-    check("the picture left is numbered after the keyframe", labels(page, ["<Picture 2>"]) == ["<Picture 2>"], str(labels(page)))
+    check(
+        "the picture left is numbered after the keyframe",
+        labels(page, ["<Picture 2>"]) == ["<Picture 2>"],
+        str(labels(page)),
+    )
     body = sent_body(page, "<Picture 2> walks in.")
     check(
         "the run sends the keyframe and the picture together",
@@ -326,7 +335,11 @@ def check_one_kind(page):
     press(page, PICTURES)
     add(page, picture("cube.png", "green"), picture("star.png", "purple"))
     check("an added image is a picture", state(page)["keyframes"] == [], brief(page))
-    check("the tray numbers two pictures", labels(page, ["<Picture 1>", "<Picture 2>"]) == ["<Picture 1>", "<Picture 2>"], str(labels(page)))
+    check(
+        "the tray numbers two pictures",
+        labels(page, ["<Picture 1>", "<Picture 2>"]) == ["<Picture 1>", "<Picture 2>"],
+        str(labels(page)),
+    )
     page.fill("#video-prompt", "The cube slides under")
     page.locator("#video-pictures .video-picture-label").nth(1).click()
     prompt = page.input_value("#video-prompt")

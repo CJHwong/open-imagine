@@ -1802,5 +1802,10 @@
   "video.audio.toDrive": "Soundtrack",
   "video.audio.toDriveLabel": "Use {name} as the soundtrack",
   "page.video.switchKept": "{name} cannot use some inputs on the form. They are kept and marked. Remove them, or switch back.",
-  "video.tray.audioHint": "An audio reference is a sound to follow: the model writes a new soundtrack. A soundtrack is kept as the clip's own sound."
+  "video.tray.audioHint": "An audio reference is a sound to follow: the model writes a new soundtrack. A soundtrack is kept as the clip's own sound.",
+  "video.tray.none.keyframe": "it takes no keyframes.",
+  "video.tray.max.keyframe": {
+    "one": "it takes at most {count} keyframe.",
+    "other": "it takes at most {count} keyframes."
+  }
 }

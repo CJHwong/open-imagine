@@ -1492,7 +1492,8 @@
     // media door follows the mode too, because one door takes the chooser, a drop and a paste:
     // Edit offers video files only, one per pick, and the component refuses an image that
     // arrives anyway. Generate keeps both kinds.
-    document.getElementById('video-reference-tray').hidden = mode.max_references === 0;
+    // Keyframes a mode takes none of stay in sight, marked, so the person can remove them.
+    document.getElementById('video-reference-tray').hidden = mode.max_references === 0 && !videoStudio.imageReferences?.length;
     // The rail holds keyframes, each on its frame. A mode that needs one look image says so.
     // A keyframe kind held to the last frame is the clip's ending frame, and the rail says so.
     const keyframeKind = (mode.references || []).find(function (kind) { return kind.kind === 'keyframe'; });
@@ -3616,15 +3617,11 @@
           applyVideoCapabilities();
           if (typeof videoStudio.setModelCapabilities === 'function') {
             videoStudio.setModelCapabilities(video.capabilities);
-            // The form keeps its inputs. The tray and the soundtrack mark the ones the new
-            // model does not use, and the run waits until they go or the model comes back.
-            // Keyframes past its limit are taken off, as before: the timeline has no place for
-            // them, and the drafts are paused, so the old model's draft keeps them.
-            const extra = videoStudio.imageReferences.slice(video.capabilities.max_references || 0);
-            extra.forEach(function (reference) { videoStudio.removeImageReference(reference.id); });
+            // The form keeps its inputs. The keyframes, the tray and the soundtrack mark the
+            // ones the new model does not use, and the run waits until they go or the model
+            // comes back. The drafts are paused, so the old model's draft keeps them too.
             syncVideoMode();
             const unused = videoStudio.unusedInputsReason ? videoStudio.unusedInputsReason() : '';
-            if (extra.length) showToast('info', t('page.video.switchRemoved', {name: STUDIO.video.backend.name}));
             if (unused) showToast('info', t('page.video.switchKept', {name: STUDIO.video.backend.name}));
           }
           syncVideoFrameCount();

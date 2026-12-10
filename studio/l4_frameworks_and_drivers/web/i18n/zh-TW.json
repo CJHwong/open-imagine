@@ -1775,5 +1775,9 @@
   "video.audio.toDrive": "配樂",
   "video.audio.toDriveLabel": "把 {name} 當作配樂",
   "page.video.switchKept": "{name} 無法使用表單上的部分素材。素材已保留並標示。請移除，或切換回原本的設定。",
-  "video.tray.audioHint": "參考音訊是讓模型參考的聲音，模型會另外生成新的配樂。配樂則會保留為影片本身的聲音。"
+  "video.tray.audioHint": "參考音訊是讓模型參考的聲音，模型會另外生成新的配樂。配樂則會保留為影片本身的聲音。",
+  "video.tray.none.keyframe": "它不接受關鍵影格。",
+  "video.tray.max.keyframe": {
+    "other": "它最多接受 {count} 個關鍵影格。"
+  }
 }

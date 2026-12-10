@@ -700,14 +700,33 @@ class VideoStudio extends LitElement {
       this.audio = null;
       this.audioStart = 0;
     }
+    // Keyframes past the limit go from the end, so the ones the mode can use stay.
+    if (this.keyframesUnused()) {
+      this.imageReferences = this.imageReferences.slice(0, this.maxReferences);
+      if (!this.imageReferences.some((one) => one.id === this.selectedReferenceId)) {
+        this.selectedReferenceId = this.imageReferences[0]?.id ?? null;
+      }
+      this.renderImageReferences();
+    }
     this.renderAudio();
     this.renderPictures();
     this.inputsChanged();
   }
 
+  // Why the mode in force does not use the keyframes, or empty when it uses every one.
+  keyframesUnused() {
+    const held = this.imageReferences.length;
+    if (!held || this.maxReferences === null) return '';
+    if (this.maxReferences === 0) return t('video.tray.unused', {mode: this.modeLabel, reason: t('video.tray.none.keyframe')});
+    if (held > this.maxReferences) {
+      return t('video.tray.unused', {mode: this.modeLabel, reason: plural(this.maxReferences, t('video.tray.max.keyframe'))});
+    }
+    return '';
+  }
+
   // Why the run waits on the inputs, or empty when every one is used.
   unusedInputsReason() {
-    return this.unusedEntries().size || this.driveUnused() ? t('video.tray.unusedBlock') : '';
+    return this.unusedEntries().size || this.driveUnused() || this.keyframesUnused() ? t('video.tray.unusedBlock') : '';
   }
 
   captureInputEpoch() {
@@ -1139,6 +1158,8 @@ class VideoStudio extends LitElement {
     this.sourceLabel = Boolean(mode.source_label);
     this.keyframesAtEnds = Boolean(mode.keyframes_at_ends);
     if (this.keyframesAtEnds) this.moveKeyframesToEnds();
+    // The keyframes are drawn again too: a mode that takes fewer marks the ones it cannot use.
+    if (this.imageReferences.length) this.renderImageReferences();
     this.renderPictures();
     this.renderAudio();
   }
@@ -1657,6 +1678,20 @@ class VideoStudio extends LitElement {
     rail.append(scale, line, lanes, caption);
     this.imageReferences.forEach((reference) => lanes.append(this.referenceSlot(reference)));
     list.append(rail);
+    const unused = this.keyframesUnused();
+    if (unused) {
+      const note = document.createElement('p');
+      note.className = 'video-tray-unused';
+      note.textContent = unused + ' ';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'text-btn video-tray-remove-unused';
+      button.dataset.action = 'remove-unused-inputs';
+      button.textContent = t('video.tray.removeUnused');
+      note.append(button);
+      list.append(note);
+    }
+    list.classList.toggle('unused', Boolean(unused));
     if (this.numberedKeyframes) list.append(this.keyframeLabels());
     if (busy) list.append(busy);
     this.railWidth = rail.clientWidth;
@@ -2334,8 +2369,8 @@ class VideoStudio extends LitElement {
     if (!sourceGroup || !referenceTray || !emptyState) return;
     const hasClips = this.shownClips().length > 0;
     // An edit takes no image references, so one left from Generate stays out of its panel.
-    const hasReferences = (!this.needsClip || this.maxReferences > 0)
-      && (this.imageReferences.length > 0 || Boolean(this.importingImage));
+    // Keyframes show wherever they are held, so a mode that takes none shows them marked.
+    const hasReferences = this.imageReferences.length > 0 || Boolean(this.importingImage);
     const hasAudio = !this.needsClip && Boolean(this.audio);
     // The tray shows wherever it holds entries, so an entry the mode does not use stays in sight.
     const hasPictures = this.trayEntries.length > 0 || Boolean(this.importingPicture);
