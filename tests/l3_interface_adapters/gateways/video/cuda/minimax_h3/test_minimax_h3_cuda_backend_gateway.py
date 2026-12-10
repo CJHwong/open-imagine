@@ -916,6 +916,7 @@ def test_a_runs_sounds_are_read_in_the_same_probe_as_its_clips_and_kept_nowhere(
     probe.request.side_effect = answer
     gateway = MinimaxH3CudaBackendGateway(engine(), probe=probe)
     payload = {
+        "num_frames": 73,
         "references": [
             {"kind": "video", "data": encoded(b"walk.mp4"), "seconds": 0.1},
             {"kind": "audio", "data": "c291bmQ=", "seconds": 0.1},
@@ -933,6 +934,8 @@ def test_a_runs_sounds_are_read_in_the_same_probe_as_its_clips_and_kept_nowhere(
         (2, "audio"),
         (3, "audio"),
     ]
+    # Each sound is read one second past the clip being made, and no further.
+    assert [clip.get("longest") for clip in asked["clips"]] == [None, 73 / 24, 73 / 24, 73 / 24]
     clip, sound, broken = decoded["references"]
     assert clip["seconds"] == 1.0 and sound["seconds"] == 20.0 and "seconds" not in broken
     # A track without a role is a reference on CUDA: it adds rows, so it is read too.

@@ -2876,8 +2876,10 @@ def test_a_plan_never_reads_a_source_smaller_than_the_child_does(size):
 
 
 def fake_sound_av(monkeypatch, samples, rate=48000, audio=True):
-    """PyAV holding one sound stream of frames with `samples` each, or no sound."""
+    """PyAV holding one sound stream of frames with `samples` each, or no sound. The frames it
+    decoded are returned."""
     sound = SimpleNamespace(rate=rate, codec_context=SimpleNamespace(sample_rate=rate))
+    decoded = []
 
     class Container:
         def __init__(self, source):
@@ -2890,9 +2892,12 @@ def fake_sound_av(monkeypatch, samples, rate=48000, audio=True):
             return False
 
         def decode(self, stream):
-            return [SimpleNamespace(samples=count) for count in samples]
+            for count in samples:
+                decoded.append(count)
+                yield SimpleNamespace(samples=count)
 
     monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container, FFmpegError=FFmpegError))
+    return decoded
 
 
 def test_a_probe_reads_a_sounds_length_from_its_decoded_samples(world, monkeypatch):
@@ -2907,3 +2912,12 @@ def test_a_sound_the_probe_cannot_read_is_named_unreadable(world, monkeypatch, s
     fake_sound_av(monkeypatch, **{"samples": [10], **settings})
     reply = child.probe_clips({"clips": [{"index": 0, "kind": "audio", "data": "AA=="}]})
     assert reply == {"clips": [{"index": 0, "error": "unreadable"}]}
+
+
+def test_a_sound_probe_stops_one_second_past_the_clip_being_made(world, monkeypatch):
+    """A 20 s track for a 1 s clip decodes 2.5 s, the first half second past 2 s, as the Mac does."""
+    decoded = fake_sound_av(monkeypatch, [24000] * 40)
+    entry = {"index": 0, "kind": "audio", "data": "AA==", "longest": 1.0}
+
+    assert child.probe_clips({"clips": [entry]}) == {"clips": [{"index": 0, "seconds": 2.5}]}
+    assert len(decoded) == 5

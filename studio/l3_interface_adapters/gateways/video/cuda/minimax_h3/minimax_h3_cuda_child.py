@@ -1834,7 +1834,7 @@ def probe_clip(entry: dict, rate: float) -> dict:
 
     if entry.get("kind") == "audio":
         try:
-            return {"index": entry["index"], "seconds": sound_seconds(entry["data"])}
+            return {"index": entry["index"], "seconds": sound_seconds(entry["data"], entry.get("longest"))}
         except (av.FFmpegError, ValueError, OSError):
             return {"index": entry["index"], "error": "unreadable"}
     try:
@@ -1852,18 +1852,26 @@ def probe_clip(entry: dict, rate: float) -> dict:
     }
 
 
-def sound_seconds(encoded: str) -> float:
+def sound_seconds(encoded: str, longest: float | None = None) -> float:
     """A sound's length as its decoded frames count it, read in memory. A container's own
-    duration is not used: an MP3's is a guess from its bit rate."""
+    duration is not used: an MP3's is a guess from its bit rate. With `longest`, it stops one
+    second past that, the window the Mac's probe reads, so a long track costs no long decode."""
     import av
 
     with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
         if not container.streams.audio:
             raise ValueError("no sound")
         stream = container.streams.audio[0]
-        samples = sum(frame.samples for frame in container.decode(stream))
         rate = stream.rate or stream.codec_context.sample_rate
-    if not samples or not rate:
+        if not rate:
+            raise ValueError("no sound")
+        enough = None if longest is None else (longest + 1) * rate
+        samples = 0
+        for frame in container.decode(stream):
+            samples += frame.samples
+            if enough is not None and samples > enough:
+                break
+    if not samples:
         raise ValueError("no sound")
     return samples / rate
 

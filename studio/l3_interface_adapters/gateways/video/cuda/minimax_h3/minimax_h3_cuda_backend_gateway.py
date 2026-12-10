@@ -391,8 +391,13 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         self, clips: list[str], sounds: list[str], longest: float | None
     ) -> tuple[list[ClipFacts | None], list[float | None]]:
         """Each clip's facts and each sound's length in seconds, from one probe."""
-        entries = [{"index": index, "kind": "video", "data": data} for index, data in enumerate(clips)]
-        entries += [{"index": len(clips) + index, "kind": "audio", "data": data} for index, data in enumerate(sounds)]
+        entries: list[dict[str, object]] = [
+            {"index": index, "kind": "video", "data": data} for index, data in enumerate(clips)
+        ]
+        entries += [
+            {"index": len(clips) + index, "kind": "audio", "data": data, "longest": longest}
+            for index, data in enumerate(sounds)
+        ]
         replies = self._probe_clips(entries)["clips"]
         return [_clip_facts(reply) for reply in replies[: len(clips)]], [
             None if "error" in reply else float(reply["seconds"]) for reply in replies[len(clips) :]
