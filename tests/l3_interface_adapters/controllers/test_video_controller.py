@@ -1133,3 +1133,16 @@ def test_media_facts_ask_the_named_model_or_the_active_one_and_a_model_that_read
     assert controller.media_facts({**body, "backend": "video-other"}) == {"seen": True}
     assert controller.media_facts({**body, "backend": 7}) == {**body, "backend": 7}
     assert asked == [{**body, "backend": "video-other"}]
+
+
+def test_forgetting_media_facts_reaches_the_named_model_or_the_active_one(monkeypatch):
+    controller, catalog = build_video_controller()
+    forgotten = []
+    monkeypatch.setattr(catalog.get("video-other"), "forget_media_facts", lambda: forgotten.append("other"))
+    monkeypatch.setattr(catalog.get(catalog.active_id()), "forget_media_facts", lambda: forgotten.append("active"))
+
+    controller.forget_media_facts({"backend": "video-other"})
+    controller.forget_media_facts({})
+    controller.forget_media_facts({"backend": 7})
+
+    assert forgotten == ["other", "active"]

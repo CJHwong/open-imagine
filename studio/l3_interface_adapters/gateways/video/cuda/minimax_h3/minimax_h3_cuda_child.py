@@ -1828,9 +1828,15 @@ def probe_clips(job: dict) -> dict:
 def probe_clip(entry: dict, rate: float) -> dict:
     """One clip's frames after diffusers' resample onto `rate` (before_encoder.py, the slot of
     frame i is floor(i * rate / fps + 0.5)), counted before any cut to the window, with its
-    upright size and whether it carries sound, for the studio's memory check."""
+    upright size and whether it carries sound, for the studio's memory check. A sound, of kind
+    audio, gives its length instead."""
     import av
 
+    if entry.get("kind") == "audio":
+        try:
+            return {"index": entry["index"], "seconds": sound_seconds(entry["data"], entry.get("longest"))}
+        except (av.FFmpegError, ValueError, OSError):
+            return {"index": entry["index"], "error": "unreadable"}
     try:
         count, fps, width, height, sound = count_frames(entry["data"])
     except (av.FFmpegError, ValueError, OSError):
@@ -1844,6 +1850,30 @@ def probe_clip(entry: dict, rate: float) -> dict:
         "height": height,
         "has_audio": sound,
     }
+
+
+def sound_seconds(encoded: str, longest: float | None = None) -> float:
+    """A sound's length as its decoded frames count it, read in memory. A container's own
+    duration is not used: an MP3's is a guess from its bit rate. With `longest`, it stops one
+    second past that, the window the Mac's probe reads, so a long track costs no long decode."""
+    import av
+
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.audio:
+            raise ValueError("no sound")
+        stream = container.streams.audio[0]
+        rate = stream.rate or stream.codec_context.sample_rate
+        if not rate:
+            raise ValueError("no sound")
+        enough = None if longest is None else (longest + 1) * rate
+        samples = 0
+        for frame in container.decode(stream):
+            samples += frame.samples
+            if enough is not None and samples > enough:
+                break
+    if not samples:
+        raise ValueError("no sound")
+    return samples / rate
 
 
 def count_frames(encoded: str) -> tuple[int, float, int, int, bool]:

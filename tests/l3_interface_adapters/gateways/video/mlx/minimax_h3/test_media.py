@@ -479,3 +479,50 @@ def test_an_aac_track_needs_ffprobe_to_read_its_priming(fake_av, monkeypatch):
     monkeypatch.setattr(media.shutil, "which", lambda _: "/usr/bin/false")
     with pytest.raises(RuntimeError, match="could not read the audio"):
         media.decode_audio(track())
+
+
+def ffprobe_answer(monkeypatch, answer, code=0):
+    """ffprobe as a pipe that answers `answer`; the commands it was given are returned."""
+    commands = []
+
+    def run(command, input, capture_output, timeout):
+        commands.append((command, input))
+        return subprocess.CompletedProcess(command, code, json.dumps(answer).encode())
+
+    monkeypatch.setattr(media.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(media.subprocess, "run", run)
+    return commands
+
+
+def test_a_sound_is_as_long_as_its_decoded_frames_from_a_pipe(monkeypatch):
+    answer = {"streams": [{"sample_rate": "48000"}], "frames": [{"nb_samples": 24000}] * 3}
+    commands = ffprobe_answer(monkeypatch, answer)
+
+    assert media.probe_sound(b"track") == 1.5
+    assert media.probe_sound(b"track", 5.04) == 1.5
+    whole, window = (command for command, _ in commands)
+    assert whole[-1] == "pipe:0" and "-read_intervals" not in whole
+    assert window[window.index("-read_intervals") + 1] == "%+6.04"
+    assert all(given == b"track" for _, given in commands)
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    (
+        ({}, 1),
+        ({"streams": [{"sample_rate": "48000"}], "frames": []}, 0),
+        ({"streams": [{}], "frames": [{"nb_samples": 10}]}, 0),
+        ({}, 0),
+    ),
+    ids=("ffprobe-fails", "no-frames", "no-rate", "no-sound"),
+)
+def test_a_sound_ffprobe_cannot_count_is_unreadable(monkeypatch, answer, code):
+    ffprobe_answer(monkeypatch, answer, code)
+    with pytest.raises(RuntimeError, match="could not read the audio track"):
+        media.probe_sound(b"track")
+
+
+def test_a_sound_needs_ffprobe(monkeypatch):
+    monkeypatch.setattr(media.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="Install ffprobe"):
+        media.probe_sound(b"track")

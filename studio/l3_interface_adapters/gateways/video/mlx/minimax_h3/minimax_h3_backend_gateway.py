@@ -13,7 +13,7 @@ from PIL import Image
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import with_triggers
-from studio.l1_entities.reference import REFERENCE, SOURCE, format_seconds
+from studio.l1_entities.reference import DRIVE, REFERENCE, SOURCE, format_seconds
 from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
@@ -31,7 +31,7 @@ from .capabilities import (
     VIDEO_TO_AUDIO,
 )
 from .launcher import uv_launcher
-from .media import probe_media
+from .media import probe_media, probe_sound
 from .runtime import (
     DEFAULT_ENGINE,
     DEFAULT_MODELS,
@@ -86,6 +86,20 @@ def _probed(encoded):
         return None
     seconds = facts["frames"] / facts["fps"]
     return ClipFacts(facts["width"], facts["height"], seconds, bool(facts["has_audio"]))
+
+
+def _probe_media(clips, sounds, longest):
+    """Each clip's facts and each sound's length, read in memory."""
+    return [_probed(encoded) for encoded in clips], [_heard(encoded, longest) for encoded in sounds]
+
+
+def _heard(encoded, longest):
+    """A sound's length in seconds, or None for one ffprobe cannot read. It reads no further than
+    `longest`, the clip being made, because the run cuts the sound there."""
+    try:
+        return probe_sound(base64.b64decode(encoded), longest)
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        return None
 
 
 def _probe_source(source, kind):
@@ -185,9 +199,10 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         return self._capabilities
 
     def media_facts(self, payload):
-        """The payload's media as ffprobe reads them from a pipe: the bytes go in on its standard
-        input and never touch the disk, so a private run's clips stay in memory."""
-        return with_decoded_facts(payload, lambda clips: [_probed(encoded) for encoded in clips])
+        """The payload's media as ffprobe and the track decoder read them from memory: the bytes go
+        in on a pipe or a buffer and never touch the disk, so a private run's media stay in memory.
+        A track without a role drives the clip here, and adds no rows."""
+        return with_decoded_facts(payload, _probe_media, DRIVE)
 
     def run(self, job, progress=None, cancelled=None):
         if cancelled and cancelled():

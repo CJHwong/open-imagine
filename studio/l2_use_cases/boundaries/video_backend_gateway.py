@@ -30,6 +30,10 @@ class VideoBackendGateway(ModelLifecycleGateway, ABC):
         whose estimate reads none of these returns the payload as it is."""
         return payload
 
+    def forget_media_facts(self) -> None:
+        """Drop anything `media_facts` kept for the run that follows. The studio calls this when
+        the operation ends, whether its run came or not."""
+
     def run_batch(
         self,
         jobs: list[VideoJob],

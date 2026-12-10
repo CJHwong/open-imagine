@@ -2873,3 +2873,51 @@ def test_a_plan_never_reads_a_source_smaller_than_the_child_does(size):
     run = child.source_canvas(size[0], size[1], CUDA_CANVAS)
 
     assert min(plan) == min(run) and max(run) <= max(plan) <= max(run) + 32
+
+
+def fake_sound_av(monkeypatch, samples, rate=48000, audio=True):
+    """PyAV holding one sound stream of frames with `samples` each, or no sound. The frames it
+    decoded are returned."""
+    sound = SimpleNamespace(rate=rate, codec_context=SimpleNamespace(sample_rate=rate))
+    decoded = []
+
+    class Container:
+        def __init__(self, source):
+            self.streams = SimpleNamespace(audio=[sound] if audio else [], video=[])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def decode(self, stream):
+            for count in samples:
+                decoded.append(count)
+                yield SimpleNamespace(samples=count)
+
+    monkeypatch.setitem(sys.modules, "av", fake_module("av", open=Container, FFmpegError=FFmpegError))
+    return decoded
+
+
+def test_a_probe_reads_a_sounds_length_from_its_decoded_samples(world, monkeypatch):
+    """A track's own duration can be a guess, so the probe counts what decodes: 1.5 s here."""
+    fake_sound_av(monkeypatch, [24000, 24000, 24000])
+    reply = child.probe_clips({"clips": [{"index": 2, "kind": "audio", "data": "AA=="}], "rate": 24})
+    assert reply == {"clips": [{"index": 2, "seconds": 1.5}]}
+
+
+@pytest.mark.parametrize("settings", [{"audio": False}, {"samples": []}, {"samples": [10], "rate": 0}])
+def test_a_sound_the_probe_cannot_read_is_named_unreadable(world, monkeypatch, settings):
+    fake_sound_av(monkeypatch, **{"samples": [10], **settings})
+    reply = child.probe_clips({"clips": [{"index": 0, "kind": "audio", "data": "AA=="}]})
+    assert reply == {"clips": [{"index": 0, "error": "unreadable"}]}
+
+
+def test_a_sound_probe_stops_one_second_past_the_clip_being_made(world, monkeypatch):
+    """A 20 s track for a 1 s clip decodes 2.5 s, the first half second past 2 s, as the Mac does."""
+    decoded = fake_sound_av(monkeypatch, [24000] * 40)
+    entry = {"index": 0, "kind": "audio", "data": "AA==", "longest": 1.0}
+
+    assert child.probe_clips({"clips": [entry]}) == {"clips": [{"index": 0, "seconds": 2.5}]}
+    assert len(decoded) == 5

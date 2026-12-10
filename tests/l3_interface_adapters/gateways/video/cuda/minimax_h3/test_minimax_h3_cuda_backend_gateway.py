@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import itertools
 import re
 from dataclasses import replace
@@ -567,8 +568,9 @@ def test_a_video_to_audio_clip_reports_the_sources_own_size_length_and_rate():
         "frames": 120,
         "frame_rate": 29.97,
     }
+    child.running.return_value = False
 
-    result = MinimaxH3CudaBackendGateway(child).run(scoring())
+    result = MinimaxH3CudaBackendGateway(child, probe=engine(False, READ)).run(scoring())
 
     assert (result.width, result.height, result.num_frames, result.frame_rate) == (1920, 1080, 120, 30)
 
@@ -894,5 +896,91 @@ def test_a_source_run_takes_out_what_its_memory_check_read_of_the_source():
     assert len(gateway._probed) == 1
 
     gateway.run(scoring())
+
+    assert gateway._probed == {}
+
+
+def test_a_runs_sounds_are_read_in_the_same_probe_as_its_clips_and_kept_nowhere():
+    """One child start reads every clip and every sound; a sound's sent seconds are dropped."""
+    probe = Mock()
+
+    def answer(request, on_step, cancelled):
+        return {
+            "clips": [
+                {"index": clip["index"], **READ}
+                if clip["kind"] == "video"
+                else {"index": clip["index"], **({"seconds": 20.0} if clip["data"] != "YnJva2Vu" else {"error": "x"})}
+                for clip in request["clips"]
+            ]
+        }
+
+    probe.request.side_effect = answer
+    gateway = MinimaxH3CudaBackendGateway(engine(), probe=probe)
+    payload = {
+        "num_frames": 73,
+        "references": [
+            {"kind": "video", "data": encoded(b"walk.mp4"), "seconds": 0.1},
+            {"kind": "audio", "data": "c291bmQ=", "seconds": 0.1},
+            {"kind": "audio", "data": "YnJva2Vu", "seconds": 0.1},
+        ],
+        "audio": {"name": "t.wav", "data": "dHJhY2s=", "seconds": 0.1},
+    }
+
+    decoded = gateway.media_facts(payload)
+
+    [asked] = [call.args[0] for call in probe.request.call_args_list]
+    assert [(clip["index"], clip["kind"]) for clip in asked["clips"]] == [
+        (0, "video"),
+        (1, "audio"),
+        (2, "audio"),
+        (3, "audio"),
+    ]
+    # Each sound is read one second past the clip being made, and no further.
+    assert [clip.get("longest") for clip in asked["clips"]] == [None, 73 / 24, 73 / 24, 73 / 24]
+    clip, sound, broken = decoded["references"]
+    assert clip["seconds"] == 1.0 and sound["seconds"] == 20.0 and "seconds" not in broken
+    # A track without a role is a reference on CUDA: it adds rows, so it is read too.
+    assert decoded["audio"]["seconds"] == 20.0
+    assert list(gateway._probed) == [hashlib.sha256(b"walk.mp4").hexdigest()]
+
+
+@pytest.mark.parametrize("source_job", (scoring(), scoring(mode="extend", num_frames=48)), ids=("v2a", "extend"))
+def test_a_source_the_child_cannot_read_is_refused_before_the_run_loads_weights(source_job):
+    """A refusal here comes from the probe child, which loads no weights; the run's child, which
+    loads them on its start, is never asked."""
+    child = Mock()
+    child.running.return_value = False
+    gateway = MinimaxH3CudaBackendGateway(child, probe=engine(False, {"error": "unreadable"}))
+
+    with pytest.raises(InvalidJob, match=r"^MiniMax H3 could not read the source clip\. Send an MP4 or a MOV\.$"):
+        gateway.run(source_job)
+
+    child.request.assert_not_called()
+    assert gateway._probed == {}
+
+
+def test_a_source_the_memory_check_read_starts_no_probe_at_run():
+    child = Mock()
+    child.running.return_value = False
+    child.request.return_value = {"mp4": encoded(b"mp4"), "width": 512, "height": 288, "frames": 73, "frame_rate": 24}
+    probe = engine(False, READ)
+    gateway = MinimaxH3CudaBackendGateway(child, probe=probe)
+    gateway.media_facts({"mode": "video_to_audio", "source": {"data": encoded(b"clip")}})
+    probe.request.reset_mock()
+
+    gateway.run(scoring())
+
+    probe.request.assert_not_called()
+    assert [call.args[0].get("type") for call in child.request.call_args_list] == [None]
+    assert gateway._probed == {}
+
+
+def test_forgetting_media_facts_drops_every_clip_the_memory_check_read():
+    """Admission refused the run, so no run takes the source out; the studio's forget does."""
+    gateway = MinimaxH3CudaBackendGateway(engine(), probe=engine(False, READ))
+    gateway.media_facts({"mode": "video_to_audio", "source": {"data": encoded(b"clip")}})
+    assert len(gateway._probed) == 1
+
+    gateway.forget_media_facts()
 
     assert gateway._probed == {}

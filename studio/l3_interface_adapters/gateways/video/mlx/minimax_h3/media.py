@@ -165,6 +165,28 @@ def probe_media(data):
     }
 
 
+def probe_sound(data, longest=None):
+    """A track's length in seconds as its decoded frames count it, for a track held in memory: the
+    bytes go to ffprobe on its standard input. With `longest`, it reads no further than that, and
+    a longer track reads as at least that long. A container's own duration is not used, because
+    a pipe often has none and an MP3's is a guess from its bit rate."""
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        raise RuntimeError("Install ffprobe for H3 audio references.")
+    window = [] if longest is None else ["-read_intervals", f"%+{longest + 1:g}"]
+    entries = ["-show_entries", "stream=sample_rate:frame=nb_samples", "-of", "json"]
+    command = [ffprobe, "-v", "error", "-select_streams", "a:0", *window, *entries, "pipe:0"]
+    result = subprocess.run(command, input=faststart(data), capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError(AUDIO_ERROR)
+    found = json.loads(result.stdout or b"{}")
+    rate = int(((found.get("streams") or [{}])[0]).get("sample_rate") or 0)
+    samples = sum(int(frame.get("nb_samples") or 0) for frame in found.get("frames") or [])
+    if not rate or not samples:
+        raise RuntimeError(AUDIO_ERROR)
+    return samples / rate
+
+
 def decode_video(data, width, height, fps=24.0, max_frames=None):
     """Decode a clip held in memory as the engine's `read_video_frames` decodes a file:
     `(frames, height, width, 3)` uint8 at `fps`, cover-scaled onto the canvas. The `fps` filter
