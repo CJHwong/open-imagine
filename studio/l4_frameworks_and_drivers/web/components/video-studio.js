@@ -19,6 +19,11 @@ import {insertLabel, labelButton, relabelPrompt, renderReferenceTray, strayLabel
 import {clipFacts, clipHasSound, trackSeconds} from '../lib/media-facts.js';
 
 let nextClipId = 1;
+// A public result stays on the server ten minutes at most, and less once its limits fill
+// (API.md, "Tabs and retained results"); its run's `references` record goes with it. A result
+// younger than five minutes goes by its id unchecked.
+const RESULT_KEPT_MS = 10 * 60 * 1000;
+const RESULT_FRESH_MS = 5 * 60 * 1000;
 // The plan names the source clip and a track sent in the track's field by these ids.
 const SOURCE_ENTRY = 'source';
 const SLOT_ENTRY = 'track';
@@ -65,6 +70,8 @@ function videoMetadata(settings, result = {}) {
     prompt: settings.prompt || '',
     pipeline: settings.pipeline || '',
     audio: settings.audioName || '',
+    // Whether the run left a `references` record, which the restore door reads.
+    keptMedia: Boolean(settings.keptMedia),
     look: settings.look || '',
     // The page that sent the run names the picks by label. A clip taken in from an operation
     // has only the ids it was sent with, so it names them by id.
@@ -3519,8 +3526,10 @@ class VideoStudio extends LitElement {
     if (metadata?.prompt) {
       menu.append(menuItem('text', t('video.output.reusePrompt'), () => this.reuseOutput({prompt: metadata.prompt})));
     }
-    // A run the studio made keeps a record of its media; the door reads it, the clip need not play.
-    if (clip.kind !== 'source' && metadata?.operationId) {
+    // A run the studio made keeps a record of its media while it keeps the result. The door shows
+    // only while that record can be there; the clip need not play.
+    if (clip.kind !== 'source' && metadata?.operationId && metadata.keptMedia
+        && Date.now() - clip.createdAt < RESULT_KEPT_MS) {
       menu.append(menuItem('image-in', t('video.output.restoreReferences'), () => this.restoreReferences(metadata.operationId)));
     }
     if (canDownload) {
@@ -3551,7 +3560,8 @@ class VideoStudio extends LitElement {
     }
     const resultId = clip.kind === 'source' ? '' : (clip.metadata?.operationId || '');
     const file = new File([blob], `${clip.name}.mp4`, {type: blob.type || 'video/mp4'});
-    if (await this.addClipEntry(file, epoch, resultId ? {resultId} : {})) navigate('controls', 'video-prompt');
+    const origin = resultId ? {resultId, madeAt: clip.createdAt} : {};
+    if (await this.addClipEntry(file, epoch, origin)) navigate('controls', 'video-prompt');
   }
 
   // The media an earlier run read, from the `references` record the studio keeps on a public
@@ -3589,6 +3599,28 @@ class VideoStudio extends LitElement {
     if (missed) this.setError(plural(missed, t('video.restore.missed')));
     else this.clearError();
     navigate('controls', 'video-prompt');
+  }
+
+  // Before a run. A medium named by an earlier result goes by its id while the studio holds
+  // that result. One older than five minutes, or of unknown age, is checked first, and one the
+  // studio no longer holds goes as the bytes the page has, so a person's run does not fail on
+  // it. A result that expires between the check and the run fails that run, and its 400 names it.
+  async settleResults(now = Date.now()) {
+    const media = [...this.trayEntries, ...this.imageReferences, ...(this.audio ? [this.audio] : [])];
+    const doubtful = new Set(media.filter((medium) => medium.resultId
+      && !(medium.madeAt && now - medium.madeAt < RESULT_FRESH_MS)).map((medium) => medium.resultId));
+    const gone = new Set();
+    await Promise.all([...doubtful].map(async (id) => {
+      // A network fault proves nothing about the result, so the medium keeps its id; the run
+      // then reports whatever the studio answers.
+      const answer = await fetch('/api/v1/operations/' + encodeURIComponent(id), {cache: 'no-store'}).catch(() => null);
+      if (answer?.status === 404) gone.add(id);
+    }));
+    if (!gone.size) return;
+    const asBytes = (medium) => (gone.has(medium.resultId) ? {...medium, resultId: '', item: null, madeAt: null} : medium);
+    this.trayEntries = this.trayEntries.map(asBytes);
+    this.imageReferences = this.imageReferences.map(asBytes);
+    if (this.audio) this.audio = asBytes(this.audio);
   }
 
   // Takes the form's keyframes, tray and soundtrack off before a restore puts the run's back.

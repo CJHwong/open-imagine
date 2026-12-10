@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -675,15 +676,14 @@ def check_restore(browser, files):
     record = run.get("references") or []
     check("the run keeps a record of its media", len(record) == 4, json.dumps(record)[:300])
     page, sent, errors = open_page(browser)
-    clip = base64.b64encode(Path(files["walk.mp4"]).read_bytes()).decode("ascii")
-    page.evaluate(
-        """async ([data, id]) => {
-          const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-          await videoStudio.addGeneratedClip(new Blob([bytes], {type: 'video/mp4'}),
-            {operationId: id, duration: 3, prompt: 'A walk.', backend: 'minimax_h3'});
-        }""",
-        [clip, run["id"]],
+    page.wait_for_function(
+        "id => videoStudio.clips.some(c => c.metadata?.operationId === id)", arg=run["id"], timeout=20000
     )
+    kept = page.evaluate(
+        "id => videoStudio.clips.find(c => c.metadata.operationId === id).metadata.keptMedia", run["id"]
+    )
+    check("the page marks a run it takes in as keeping a record", kept is True, str(kept))
+    page.evaluate("id => videoStudio.selectClip?.('video-operation-' + id)", run["id"])
     page.evaluate(
         """data => videoStudio.addPicture({id: 'held', name: 'held.png', src: 'data:image/png;base64,' + data,
           base64: data})""",
@@ -733,7 +733,114 @@ def check_restore(browser, files):
     page.close()
     check_restore_chain(browser, files, run["id"])
     check_restore_kept(browser, files, run["id"])
+    check_expired_result(browser, files)
     check_restore_clips(browser, files, run["id"])
+
+
+def gallery_clip(page, files, operation_id, minutes_ago, kept, name="walk.mp4"):
+    """Put a studio clip in the Gallery, made some minutes ago, whose run kept a record or not."""
+    clip = base64.b64encode(Path(files[name]).read_bytes()).decode("ascii")
+    page.evaluate(
+        """async ([data, id, minutes, kept]) => {
+          const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+          await videoStudio.addGeneratedClip(new Blob([bytes], {type: 'video/mp4'}),
+            {operationId: id, duration: 3, prompt: 'A walk.', backend: 'minimax_h3', keptMedia: kept,
+             createdAt: Date.now() - minutes * 60000});
+        }""",
+        [clip, operation_id, minutes_ago, kept],
+    )
+
+
+def output_menu(page, clip_id):
+    """The menu items of one Gallery clip."""
+    page.evaluate("id => videoStudio.selectClip?.(id)", clip_id)
+    page.locator("[data-action=toggle-output-menu]").click()
+    items = page.locator("#video-output-menu [role=menuitem]").all_inner_texts()
+    page.keyboard.press("Escape")
+    return items
+
+
+def check_restore_door(browser, files):
+    """The restore door shows only while the run's record can be there: on a clip whose run kept
+    one, and for the ten minutes the studio keeps it. Otherwise it is hidden, not a dead end."""
+    page, _sent, errors = open_page(browser)
+    door = "Use this run's media again"
+    shown = {}
+    for name, minutes, kept in (("fresh", 1, True), ("none", 1, False), ("old", 11, True)):
+        gallery_clip(page, files, "door-" + name, minutes, kept)
+        shown[name] = door in output_menu(page, "video-operation-door-" + name)
+    check(
+        "the restore door shows only on a run that kept a record, within ten minutes",
+        shown == {"fresh": True, "none": False, "old": False},
+        str(shown),
+    )
+    check("no page error (restore door)", not errors, str(errors))
+    page.close()
+
+
+def check_expired_result(browser, files):
+    """A clip whose result the studio no longer holds goes as the bytes the page has, and the
+    studio takes the run. The studio answers an expired result and one it never made with the
+    same 404, so a clip named by an id it never made stands in for one twenty minutes old. A
+    fresh clip goes by its id with no check."""
+    page, sent, errors = open_page(browser)
+    fresh_id = "fresh0000"
+    looked = []
+    page.on(
+        "request",
+        lambda request: (
+            looked.append(request.url.rsplit("/", 1)[1])
+            if request.method == "GET" and "/api/v1/operations/" in request.url
+            else None
+        ),
+    )
+    for operation_id, minutes, name in ((fresh_id, 1, "walk.mp4"), ("expired0000", 20, "silent.mp4")):
+        gallery_clip(page, files, operation_id, minutes, True, name)
+        page.evaluate("id => videoStudio.useClipAsReference('video-operation-' + id)", operation_id)
+    page.wait_for_function("() => videoStudio.trayEntries.filter(e => e.kind === 'video').length === 2")
+    page.fill("#video-prompt", "<Video 1> meets <Video 2>.")
+    body = submit(page, sent) or {}
+    listed = [(e.get("result_id"), "data" in e) for e in body.get("references") or [] if e.get("kind") == "video"]
+    check(
+        "an expired result goes as bytes, a fresh one by its id unchecked",
+        listed == [(fresh_id, False), (None, True)] and "expired0000" in looked and fresh_id not in looked,
+        str({"listed": listed, "looked": looked}),
+    )
+    expired = next((e for e in body.get("references") or [] if e.get("kind") == "video" and "data" in e), None)
+    if expired is None:
+        check("the studio takes that run, with no 400", False, "the page sent no bytes to run")
+        page.close()
+        return
+    started = urllib.request.Request(
+        BASE + "/api/v1/operations",
+        data=json.dumps(
+            {
+                "kind": "video",
+                "backend": "minimax_h3",
+                "mode": "generate",
+                "prompt": "<Video 1> walks.",
+                "width": 512,
+                "height": 288,
+                "num_frames": 73,
+                "frame_rate": 24,
+                "references": [expired],
+            }
+        ).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(started, timeout=60) as answer:
+            status = answer.status
+    except urllib.error.HTTPError as error:
+        status = error.code
+    check("the studio takes that run, with no 400", status == 202, str(status))
+    check("no page error (expired result)", not errors, str(errors))
+    page.close()
+
+
+def still_held(name):
+    """A route that answers an operation the studio still holds."""
+    return lambda route: route.fulfill(json={"id": name, "status": "succeeded"})
 
 
 def recorded(page, operation_id, record, results):
@@ -755,6 +862,8 @@ def recorded(page, operation_id, record, results):
 
     for name in results:
         page.route(f"**/api/v1/operations/{name}/**", result)
+        # The studio still holds each result, so a check before the run finds it.
+        page.route(f"**/api/v1/operations/{name}", still_held(name))
 
 
 def check_restore_kept(browser, files, operation_id):
@@ -858,6 +967,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_heading(browser, files)
     check_edit_extras(browser, files)
     check_gallery_doors(browser, files)
+    check_restore_door(browser, files)
     check_restore(browser, files)
     browser.close()
 

@@ -2637,6 +2637,7 @@
     try {
       // The run sheet reads what this page is about to send.
       videoStudio.rememberRun(settings);
+      await videoStudio.settleResults();
       // Capture controls and references before reading any media. A switch in another
       // client may redraw the form while the bytes are being read.
       const payload = videoStudio.requestPayload({
@@ -2692,6 +2693,7 @@
       settings.memoryCheck = operation.memory_check;
       followingVideoId = operation.id;
       const outcome = await followVideoOperation(operation, runSeconds);
+      settings.keptMedia = Array.isArray(outcome.references) && outcome.references.length > 0;
       settings.createdAt = Number(outcome.finished_at) * 1000 || Date.now();
       // A stop or a failure is reported here, so the shared poll does not report it again.
       if (outcome.status !== 'succeeded' || !outcome.result_url) {
