@@ -198,3 +198,11 @@ def test_flash_without_its_reference_pack_lists_no_clip_or_sound_and_with_it_lis
     assert _kinds(plain) == [("keyframe", "", 0, 3), ("audio", DRIVE, 0, 1)]
     assert not plain.lists_media and not plain.clips_with_keyframes and plain.max_media_references is None
     assert flash_capabilities(True).mode("generate") == CAPABILITIES.mode("generate")
+
+
+def test_an_mlx_edit_refuses_a_track_without_a_role_because_on_mlx_that_means_a_drive():
+    edit = CAPABILITIES.mode("edit")
+
+    # The edit's only role is a reference, but it never reads a role-less track as one.
+    assert edit.audio_role_required and edit.default_audio_role == REFERENCE
+    assert not CAPABILITIES.mode("generate").audio_role_required

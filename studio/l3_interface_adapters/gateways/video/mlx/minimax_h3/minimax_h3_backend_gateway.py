@@ -520,7 +520,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         A missing file is refused by its id. Nothing goes to the log, because the pick of a
         private operation is part of its settings.
         """
-        if job.loras and job.audio is not None and not self._capabilities.mode(job.mode).loras_with_audio:
+        audio = job.audio is not None or job.sounds
+        if job.loras and audio and not self._capabilities.mode(job.mode).loras_with_audio:
             raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
         loras = []
         for pick in job.loras:

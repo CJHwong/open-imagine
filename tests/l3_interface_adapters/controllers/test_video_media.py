@@ -1378,3 +1378,45 @@ def test_a_plan_sent_its_pictures_adds_no_budget_note():
     planned = plan_request(body(references=[picture()]), "video-fake", capabilities(budgeted(1024)))
 
     assert planned.notes == ()
+
+
+@pytest.mark.parametrize("loras_with_audio", [False, True])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"audio": track(role="drive")},
+        {"audio": track(role="reference"), "references": [picture()]},
+        {"references": [picture(), sound()]},
+    ],
+)
+def test_every_audio_input_takes_loras_by_the_mode_s_one_rule(fields, loras_with_audio):
+    # A drive, a reference track and a listed audio reference all follow loras_with_audio.
+    references = (*REFERENCE_GENERATE.references, ReferenceKind(AUDIO, 0, 1, role="drive"))
+    mode = replace(REFERENCE_GENERATE, references=references, default_audio_role="reference")
+    answer = "accepted" if loras_with_audio else LORA_ON_TRACK
+    loras = {"loras": [{"id": "plain", "strength": 1.0}]}
+
+    assert outcomes(
+        mode, {**fields, **loras}, loras=(Lora("plain", "Plain"),), max_loras=1, loras_with_audio=loras_with_audio
+    ) == (answer, answer)
+
+
+ROLE_REQUIRED = replace(REFERENCE_GENERATE, audio_role_required=True)
+NAME_THE_ROLE = 'This mode reads a track as an audio reference only. Send it with "role": "reference".'
+
+
+def test_a_mode_that_requires_a_role_refuses_a_track_without_one_and_takes_one_with_it():
+    assert outcomes(ROLE_REQUIRED, {"audio": track(), "references": [picture()]}) == (NAME_THE_ROLE, NAME_THE_ROLE)
+    assert outcomes(ROLE_REQUIRED, {"audio": track(role="reference"), "references": [picture()]}) == (
+        "accepted",
+        "accepted",
+    )
+
+
+def test_a_plan_with_has_audio_and_no_role_is_refused_on_a_mode_that_requires_one():
+    with pytest.raises(InvalidJob, match=NAME_THE_ROLE.replace(".", r"\.")):
+        plan_request(body(has_audio=True, picture_count=1), "video-fake", capabilities(ROLE_REQUIRED))
+    planned = plan_request(
+        body(has_audio=True, audio_role="reference", picture_count=1), "video-fake", capabilities(ROLE_REQUIRED)
+    )
+    assert planned.mode == "generate"

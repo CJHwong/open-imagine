@@ -101,6 +101,7 @@ def track_role(value: Mapping, mode: VideoMode) -> str:
     always done on this mode."""
     role = value.get("role")
     if role is None:
+        check_role_named(mode)
         return REFERENCE if mode.reference_audio else DRIVE
     if role not in ROLES:
         raise InvalidJob('The audio role must be "drive" or "reference".')
@@ -109,6 +110,18 @@ def track_role(value: Mapping, mode: VideoMode) -> str:
             raise InvalidJob('This video model does not follow an audio track. Send it with "role": "reference".')
         raise InvalidJob('This video model does not read an audio reference. Send the track with "role": "drive".')
     return role
+
+
+def check_role_named(mode: VideoMode) -> None:
+    """Refuse a track without a role on a mode whose one role is not what such a track means."""
+    if mode.audio_role_required:
+        raise InvalidJob(
+            f'This mode reads a track as {_role_words(mode.default_audio_role)} only. Send it with "role": "{mode.default_audio_role}".'
+        )
+
+
+def _role_words(role: str) -> str:
+    return "an audio reference" if role == REFERENCE else "a drive track"
 
 
 def track_start(value: Mapping, mode: VideoMode, role: str) -> float:

@@ -1912,3 +1912,12 @@ def test_a_flash_edit_without_its_reference_pack_names_the_pack_beside_pictures_
     with pytest.raises(InvalidJob, match=r"^The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete\."):
         MinimaxH3FlashBackendGateway(flash_ready).run(edit)
     flash_ready.run_process.assert_not_called()
+
+
+def test_a_listed_sound_takes_loras_by_the_same_rule_as_a_track(offered):
+    with_reference_pack(offered)
+    listed = job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"), loras=(LoraUse("detail", 1.0),))
+
+    with pytest.raises(InvalidJob, match="applies no LoRA to a clip that follows a track"):
+        MinimaxH3BackendGateway(offered).run(listed)
+    offered.run_process.assert_not_called()
