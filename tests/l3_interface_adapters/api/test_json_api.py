@@ -104,6 +104,9 @@ class FakeVideo(VideoController):
         self.payloads.append(payload)
         return True
 
+    def media_facts(self, payload):
+        return payload
+
 
 class Checking:
     """An admission that runs one check and leaves the coverage unrecorded."""
@@ -2932,3 +2935,63 @@ def test_a_plan_refuses_a_mode_its_model_does_not_declare_as_the_run_does():
         api_for(FakeController(), FakeVideoWithMedia()).video_plan(request)
     with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
         api_for(FakeController(), FakeVideoWithMedia()).video_plan({**request, "backend": ""})
+
+
+class DecodingVideo(FakeVideoWithMedia):
+    """A video controller whose model decodes a clip's size at Run."""
+
+    def media_facts(self, payload):
+        if not payload.get("source"):
+            return payload
+        return {**payload, "source_width": 1920, "source_height": 1080}
+
+
+def test_a_video_run_is_checked_again_on_its_decoded_media_before_it_runs():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(FakeController(), DecodingVideo(), resource_admission=admission)
+    payload = {"kind": "video", "mode": "video_to_audio", "source": {"name": "s.mp4", "data": "AAAA"}}
+    operation = api.reserve(payload)
+    admission.reset_mock()
+
+    api.execute_operation(operation, payload)
+
+    [checked] = [call.args[0] for call in admission.check.call_args_list]
+    assert checked["source_width"] == 1920 and checked["backend"] == operation["backend"]
+    assert admission.prepare.call_args.args[0] == checked
+
+
+def test_a_video_run_its_model_decodes_nothing_of_is_not_checked_twice():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(FakeController(), DecodingVideo(), resource_admission=admission)
+    payload = {"kind": "video", "prompt": "a pear", "width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+    operation = api.reserve(payload)
+    admission.reset_mock()
+
+    api.execute_operation(operation, payload)
+
+    admission.check.assert_not_called()
+    admission.prepare.assert_called_once()
+
+
+def test_a_refusal_on_the_decoded_media_stops_the_run_before_the_model():
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import InsufficientMemory
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = DecodingVideo()
+    api = api_for(FakeController(), video, resource_admission=admission)
+    payload = {"kind": "video", "mode": "video_to_audio", "source": {"name": "s.mp4", "data": "AAAA"}}
+    operation = api.reserve(payload)
+    admission.check.side_effect = InsufficientMemory("needs 90 GiB")
+
+    with pytest.raises(InsufficientMemory):
+        api.execute_operation(operation, payload)
+    assert video.payloads == []

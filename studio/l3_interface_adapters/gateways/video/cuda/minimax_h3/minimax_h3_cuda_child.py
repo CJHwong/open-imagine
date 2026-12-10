@@ -1827,21 +1827,32 @@ def probe_clips(job: dict) -> dict:
 
 def probe_clip(entry: dict, rate: float) -> dict:
     """One clip's frames after diffusers' resample onto `rate` (before_encoder.py, the slot of
-    frame i is floor(i * rate / fps + 0.5)), counted before any cut to the window."""
+    frame i is floor(i * rate / fps + 0.5)), counted before any cut to the window, with its
+    upright size and whether it carries sound, for the studio's memory check."""
     import av
 
     try:
-        count, fps = count_frames(entry["data"])
+        count, fps, width, height, sound = count_frames(entry["data"])
     except (av.FFmpegError, ValueError, OSError):
         return {"index": entry["index"], "error": "unreadable"}
     frames = count if fps == rate else math.floor(count * rate / fps + 0.5)
-    return {"index": entry["index"], "frames": frames, "rate": rate}
+    return {
+        "index": entry["index"],
+        "frames": frames,
+        "rate": rate,
+        "width": width,
+        "height": height,
+        "has_audio": sound,
+    }
 
 
-def count_frames(encoded: str) -> tuple[int, float]:
-    """The decoded frame count of a clip and the rate it carries, read in memory."""
+def count_frames(encoded: str) -> tuple[int, float, int, int, bool]:
+    """The decoded frame count of a clip, the rate it carries, its upright width and height, and
+    whether it holds sound, read in memory. A quarter turn swaps the sides, as `decode_clip` turns
+    the frames."""
     import av
 
+    width = height = 0
     with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
         if not container.streams.video:
             raise ValueError("no video")
@@ -1849,10 +1860,17 @@ def count_frames(encoded: str) -> tuple[int, float]:
         fps = float(stream.average_rate or stream.guessed_rate or 0)
         if fps <= 0:
             raise ValueError("no rate")
-        count = sum(1 for _ in container.decode(stream))
+        sound = bool(container.streams.audio)
+        count = 0
+        for frame in container.decode(stream):
+            if not count:
+                height, width = frame.to_ndarray(format="rgb24").shape[:2]
+                if round(frame.rotation / 90.0) % 2:
+                    width, height = height, width
+            count += 1
     if not count:
         raise ValueError("no frame")
-    return count, fps
+    return count, fps, width, height, sound
 
 
 REFERENCE_AREA = 1344 / 768

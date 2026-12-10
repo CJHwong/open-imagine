@@ -18,6 +18,7 @@ from studio.l1_entities.video_job import VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import ClipFacts, with_decoded_facts
 
 from .capabilities import (
     BASE,
@@ -73,6 +74,18 @@ def _window(frames):
     the clip lengths H3 makes. A longer run takes more windows of the longest length."""
     steps = -(-max(0, frames - CAPABILITIES.min_frames) // CAPABILITIES.frame_step)
     return min(CAPABILITIES.max_frames, CAPABILITIES.min_frames + steps * CAPABILITIES.frame_step)
+
+
+def _probed(encoded):
+    """One clip's facts, or None for one ffprobe cannot read."""
+    try:
+        facts = probe_media(base64.b64decode(encoded))
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        return None
+    if not facts["frames"] or not facts["fps"] or not facts["width"] or not facts["height"]:
+        return None
+    seconds = facts["frames"] / facts["fps"]
+    return ClipFacts(facts["width"], facts["height"], seconds, bool(facts["has_audio"]))
 
 
 def _probe_source(source, kind):
@@ -170,6 +183,11 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
 
     def capabilities(self):
         return self._capabilities
+
+    def media_facts(self, payload):
+        """The payload's media as ffprobe reads them from a pipe: the bytes go in on its standard
+        input and never touch the disk, so a private run's clips stay in memory."""
+        return with_decoded_facts(payload, lambda clips: [_probed(encoded) for encoded in clips])
 
     def run(self, job, progress=None, cancelled=None):
         if cancelled and cancelled():

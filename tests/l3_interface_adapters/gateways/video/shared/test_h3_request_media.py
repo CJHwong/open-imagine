@@ -77,3 +77,77 @@ def test_a_shape_this_cannot_read_has_no_media(payload):
 def test_a_track_adds_rows_in_the_reference_role_only(payload, default, track):
     media = request_media(payload, default)
     assert media is not None and media.sound_track == track
+
+
+# -- the facts a runtime decodes at Run ---------------------------------------------------------
+
+import base64  # noqa: E402
+import io  # noqa: E402
+
+from PIL import Image  # noqa: E402
+
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import (  # noqa: E402
+    ClipFacts,
+    with_decoded_facts,
+)
+
+
+def png(width, height):
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height)).save(buffer, "PNG")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def test_pictures_take_their_size_from_their_header_and_clips_and_the_source_from_the_probe():
+    asked = []
+
+    def probe(clips):
+        asked.append(clips)
+        return [ClipFacts(1920, 1080, 2.5, True), None, ClipFacts(512, 288, 73 / 24, False)]
+
+    payload = {
+        "mode": "edit",
+        "pictures": [{"name": "a", "image": png(40, 30)}],
+        "references": [
+            {"frame_index": 0, "image": png(8, 8)},
+            {"kind": "picture", "image": png(30, 40)},
+            {"kind": "video", "data": "Y2xpcA=="},
+            {"kind": "video", "data": "YnJva2Vu"},
+            {"kind": "picture", "image": "bm90IGFuIGltYWdl"},
+        ],
+        "source": {"name": "s.mp4", "data": "c291cmNl"},
+    }
+    decoded = with_decoded_facts(payload, probe)
+
+    assert asked == [["Y2xpcA==", "YnJva2Vu", "c291cmNl"]]
+    pictures, references = decoded["pictures"], decoded["references"]
+    assert isinstance(pictures, list) and isinstance(references, list)
+    assert pictures[0] | {"image": ""} == {"name": "a", "image": "", "width": 40, "height": 30}
+    first, picture, clip, broken, unreadable = references
+    assert "width" not in first and (picture["width"], picture["height"]) == (30, 40)
+    assert (clip["width"], clip["height"], clip["seconds"], clip["has_audio"]) == (1920, 1080, 2.5, True)
+    assert "width" not in broken and "width" not in unreadable
+    assert (decoded["source_width"], decoded["source_height"], decoded["source_frames"]) == (512, 288, 73)
+    assert decoded["source_has_audio"] is False
+    # The request itself is left as it was.
+    assert "width" not in payload["references"][1]
+
+
+def test_a_run_without_a_clip_or_a_source_asks_no_probe():
+    def probe(clips):
+        raise AssertionError("no clip to probe")
+
+    payload = {"references": [{"kind": "audio", "data": "c291bmQ="}], "pictures": "odd"}
+    assert with_decoded_facts(payload, probe) == payload
+    assert with_decoded_facts({"source": {"result_id": "r"}}, probe) == {"source": {"result_id": "r"}}
+
+
+def test_a_source_the_probe_cannot_read_keeps_no_facts():
+    decoded = with_decoded_facts({"source": {"data": "c291cmNl"}}, lambda clips: [None])
+    assert "source_width" not in decoded
+
+
+def test_a_picture_entry_without_an_image_or_of_another_shape_keeps_no_facts():
+    payload = {"pictures": ["odd", {"name": "b"}], "references": [{"kind": "picture", "image": 7}]}
+
+    assert with_decoded_facts(payload, lambda clips: []) == payload

@@ -1121,3 +1121,15 @@ def test_a_run_refuses_has_audio_because_it_only_plans_one(has_audio):
             lambda index, total: None,
             lambda: False,
         )
+
+
+def test_media_facts_ask_the_named_model_or_the_active_one_and_a_model_that_reads_none_adds_none(monkeypatch):
+    controller, catalog = build_video_controller()
+    asked = []
+    monkeypatch.setattr(catalog.get("video-other"), "media_facts", lambda body: asked.append(body) or {"seen": True})
+    body = {"references": [{"kind": "video", "data": "AAAA"}]}
+
+    assert controller.media_facts(body) is body
+    assert controller.media_facts({**body, "backend": "video-other"}) == {"seen": True}
+    assert controller.media_facts({**body, "backend": 7}) == {**body, "backend": 7}
+    assert asked == [{**body, "backend": "video-other"}]

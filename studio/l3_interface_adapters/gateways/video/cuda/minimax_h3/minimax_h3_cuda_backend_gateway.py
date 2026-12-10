@@ -38,6 +38,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     VIDEO_TO_AUDIO,
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import ClipFacts, with_decoded_facts
 
 
 def drive_refusal(reason: str, start: float) -> str | None:
@@ -374,6 +375,34 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     def release(self) -> None:
         self._child.stop()
 
+    def media_facts(self, payload):
+        """The payload's media as the child decodes them in memory: no clip goes to disk."""
+        return with_decoded_facts(payload, self._clip_facts)
+
+    def _clip_facts(self, encoded: list[str]) -> list[ClipFacts | None]:
+        reply = self._probe_clips(
+            [{"index": index, "kind": "video", "data": data} for index, data in enumerate(encoded)]
+        )
+        return [
+            None
+            if "error" in clip
+            else ClipFacts(
+                int(clip["width"]), int(clip["height"]), clip["frames"] / clip["rate"], bool(clip["has_audio"])
+            )
+            for clip in reply["clips"]
+        ]
+
+    def _probe_clips(self, clips: list[dict]) -> dict:
+        """The child's reading of `clips`. A loaded child answers between runs; otherwise a child
+        that loads no weights answers, so a probe never costs a model load."""
+        request = {"type": "probe", "clips": clips, "rate": self._capabilities.frame_rate}
+        if self._child.running() or self._probe is None:
+            return self._child.request(request, lambda step, total: None, lambda: False)
+        try:
+            return self._probe.request(request, lambda step, total: None, lambda: False)
+        finally:
+            self._probe.stop()
+
     def _check_clips(self, payload: dict, mode: str = "generate") -> None:
         """Refuse a reference clip of a length the model does not take, before the run, from the
         frames the child decodes on the model's clock. Only the child can read a clip here. A
@@ -386,14 +415,7 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         ]
         if not clips:
             return
-        request = {"type": "probe", "clips": clips, "rate": self._capabilities.frame_rate}
-        if self._child.running() or self._probe is None:
-            reply = self._child.request(request, lambda step, total: None, lambda: False)
-        else:
-            try:
-                reply = self._probe.request(request, lambda step, total: None, lambda: False)
-            finally:
-                self._probe.stop()
+        reply = self._probe_clips(clips)
         # An edit's one clip is its source, held to the source's own rule.
         record = self._capabilities.mode(mode)
         kind = record.kind(SOURCE) or record.kind(VIDEO)

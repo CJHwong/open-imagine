@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from studio.l1_entities.errors import Cancelled
 from studio.l1_entities.video_capabilities import VideoCapabilities
@@ -22,6 +22,13 @@ class VideoBackendGateway(ModelLifecycleGateway, ABC):
         cancelled: Callable[[], bool] | None = None,
     ) -> VideoResult:
         """Return the encoded video and its output settings."""
+
+    def media_facts(self, payload: Mapping[str, object]) -> Mapping[str, object]:
+        """Return `payload` with what the model decodes of its media, in memory, for the memory
+        check at Run: each reference's `width`, `height`, `seconds` and `has_audio`, and the
+        source's `source_width`, `source_height`, `source_frames` and `source_has_audio`. A model
+        whose estimate reads none of these returns the payload as it is."""
+        return payload
 
     def run_batch(
         self,

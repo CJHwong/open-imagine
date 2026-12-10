@@ -6,11 +6,15 @@ add each reference's `width`, `height` and `seconds`, and `has_audio` for a clip
 a missing fact at its most (`h3_layout.ReferenceFacts`).
 """
 
-from collections.abc import Mapping
+import base64
+import io
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from PIL import Image, UnidentifiedImageError
+
 from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, VIDEO
-from studio.l3_interface_adapters.gateways.video.shared.h3_layout import ReferenceFacts
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import FPS, ReferenceFacts
 
 
 @dataclass(frozen=True)
@@ -92,3 +96,65 @@ def _sound_track(payload: Mapping[str, object], default_role: str) -> ReferenceF
     else:
         return None
     return None if role == DRIVE else ReferenceFacts(AUDIO, seconds=_positive(sent.get("seconds")))
+
+
+@dataclass(frozen=True)
+class ClipFacts:
+    """What a runtime decoded of one clip, in memory."""
+
+    width: int
+    height: int
+    seconds: float
+    has_audio: bool
+
+
+ClipProbe = Callable[[list[str]], list[ClipFacts | None]]
+"""Reads base64 clips in memory and returns the facts of each, or None for one it cannot read."""
+
+
+def with_decoded_facts(payload: Mapping[str, object], probe: ClipProbe) -> dict[str, object]:
+    """`payload` with the facts of its media as decoded, for the memory check at Run: each
+    picture's size from its header, and each reference clip's and the source's size, length and
+    sound from `probe`. Nothing goes to disk. A medium that cannot be read keeps no facts, so its
+    cost stays at the most it can be, and the run's own checks refuse it."""
+    decoded: dict[str, object] = dict(payload)
+    references = [dict(entry) if isinstance(entry, Mapping) else entry for entry in _list(payload.get("references"))]
+    pictures = [dict(entry) if isinstance(entry, Mapping) else entry for entry in _list(payload.get("pictures"))]
+    for entry in (*pictures, *(item for item in references if _kind(item) == PICTURE)):
+        if isinstance(entry, dict):
+            entry.update(_picture_size(entry.get("image")))
+    clips = [entry for entry in references if _kind(entry) == VIDEO and isinstance(entry.get("data"), str)]
+    source = payload.get("source")
+    sources = [source] if isinstance(source, Mapping) and isinstance(source.get("data"), str) else []
+    found = probe([str(entry["data"]) for entry in (*clips, *sources)]) if clips or sources else []
+    for entry, facts in zip(clips, found, strict=False):
+        if facts is not None:
+            entry.update(width=facts.width, height=facts.height, seconds=facts.seconds, has_audio=facts.has_audio)
+    if sources and len(found) > len(clips) and (facts := found[len(clips)]) is not None:
+        decoded.update(source_width=facts.width, source_height=facts.height)
+        decoded.update(source_frames=round(facts.seconds * FPS), source_has_audio=facts.has_audio)
+    # A field of another shape stays as sent, so the estimate still finds it unreadable.
+    if isinstance(payload.get("references"), list):
+        decoded["references"] = references
+    if isinstance(payload.get("pictures"), list):
+        decoded["pictures"] = pictures
+    return decoded
+
+
+def _list(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _kind(entry: object) -> object:
+    return entry.get("kind") if isinstance(entry, Mapping) else None
+
+
+def _picture_size(encoded: object) -> dict[str, int]:
+    """A picture's size from its header, read in memory, or nothing for bytes that are no image."""
+    if not isinstance(encoded, str):
+        return {}
+    try:
+        with Image.open(io.BytesIO(base64.b64decode(encoded))) as image:
+            return {"width": image.width, "height": image.height}
+    except (ValueError, OSError, UnidentifiedImageError):
+        return {}

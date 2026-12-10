@@ -780,3 +780,43 @@ def test_remake_takes_one_source_clip_and_no_other_sound(tmp_path, change):
     ):
         remake_gateway(tmp_path, child).run(remake(**change))
     child.request.assert_not_called()
+
+
+def test_media_facts_come_from_the_probe_child_in_memory_for_the_clips_and_the_source():
+    """The bytes go to the child on its pipe, as a run's do; the studio writes no file."""
+    child = engine(
+        False,
+        {"frames": 72, "rate": 24, "width": 1920, "height": 1080, "has_audio": True},
+        {"error": "unreadable"},
+        {"frames": 124, "rate": 24, "width": 512, "height": 288, "has_audio": False},
+    )
+    probe = engine(
+        False,
+        {"frames": 72, "rate": 24, "width": 1920, "height": 1080, "has_audio": True},
+        {"error": "unreadable"},
+        {"frames": 124, "rate": 24, "width": 512, "height": 288, "has_audio": False},
+    )
+    payload = {
+        "mode": "edit",
+        "references": [{"kind": "video", "data": "a"}, {"kind": "video", "data": "b"}],
+        "source": {"name": "s.mp4", "data": "s"},
+    }
+
+    decoded = MinimaxH3CudaBackendGateway(child, probe=probe).media_facts(payload)
+
+    asked = probe.request.call_args.args[0]
+    assert [clip["data"] for clip in asked["clips"]] == ["a", "b", "s"] and asked["type"] == "probe"
+    probe.stop.assert_called_once()
+    first, second = decoded["references"]
+    assert (first["width"], first["height"], first["seconds"], first["has_audio"]) == (1920, 1080, 3.0, True)
+    assert "width" not in second
+    assert (decoded["source_width"], decoded["source_frames"], decoded["source_has_audio"]) == (512, 124, False)
+    child.request.assert_not_called()
+
+
+def test_media_facts_without_a_clip_start_no_child():
+    child, probe = engine(), engine()
+    payload = {"references": [{"kind": "picture", "image": "x"}]}
+
+    assert MinimaxH3CudaBackendGateway(child, probe=probe).media_facts(payload) == payload
+    probe.request.assert_not_called()

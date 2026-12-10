@@ -85,6 +85,13 @@ class VideoController:
         backend = self._catalog.get(backend_id)
         return self._run.execute(video_job(payload, backend.capabilities()), backend_id, request_id)
 
+    def media_facts(self, payload: Mapping) -> Mapping:
+        """The run's payload with what its model decodes of the media, for the memory check at Run."""
+        backend_id = payload.get("backend") or self._catalog.active_id()
+        if not isinstance(backend_id, str):
+            return payload
+        return self._catalog.get(backend_id).media_facts(payload)
+
     def plan(self, payload: Mapping) -> PlanVideoResponse:
         """What the run of this body would do, on the model it names or the active one. It
         switches nothing, so the model need not be the active one."""
