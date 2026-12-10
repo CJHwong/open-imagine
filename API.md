@@ -173,7 +173,9 @@ It does not keep your work from a person who can read the memory, disk or proces
 
 The optional built-in MiniMax H3 backend on MLX (`minimax_h3`) transfers prompts, keyframes, pictures, audio tracks, source clips and MP4 results through memory pipes.
 It writes no plaintext prompt, metrics or media files and uses no persistent prompt cache.
-MiniMax H3 on CUDA (`minimax_h3`) and HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) keep the prompt, the stills, the pictures and the track in memory, and write the finished MP4 to a scratch file while they encode it.
+MiniMax H3 on CUDA (`minimax_h3`) and HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) keep the prompt, the stills, the pictures, the reference clips, the audio references, the track and the source clip in memory. They write the finished MP4 to a scratch file while they encode it.
+A cancel kills the engine child, and the studio then removes the child's scratch folder with that file in it.
+Both take reference clips, audio references and source clips in a private operation.
 Its results follow the same private ownership and encrypted retention rules as other Video results.
 
 ## Prompt aids and reference inputs

@@ -448,3 +448,10 @@ def test_remake_takes_no_reference_clip_or_audio_reference_in_its_plan_as_its_ru
         with pytest.raises(InvalidJob, match=message):
             plan_request(_edit_body(listed, **picks), CAPABILITIES.backend_id, offered)
     assert plan_request(_edit_body(**picks), CAPABILITIES.backend_id, offered).mode == "edit"
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_both_cuda_backends_take_private_clips_sounds_and_sources_after_the_review(capabilities):
+    """The child decodes every medium from memory and writes only the finished clip, inside the
+    scratch folder StdioChild removes (test_child_privacy.py, test_child.py)."""
+    assert capabilities.private_media_reviewed

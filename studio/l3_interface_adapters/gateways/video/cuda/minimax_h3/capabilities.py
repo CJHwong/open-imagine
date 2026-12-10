@@ -402,6 +402,12 @@ CAPABILITIES = VideoCapabilities(
     dimension_step=32,
     engine="cuda",
     precision="nvfp4",
+    # A private run's prompt, stills, pictures, clips, sounds, drive and source go to the child on
+    # its stdin and are decoded from memory buffers (test_child_privacy.py). The one file a run
+    # writes is the finished clip, in a temporary folder inside SPEECH_GEN_SCRATCH, which the
+    # child removes after the encode and StdioChild removes after a cancel's kill. The code review
+    # on 2026-12-10 is in API.md's "What a run still holds"; Flash runs the same child.
+    private_media_reviewed=True,
     fast_mode=True,
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3_cuda. Change both.
     fast_mode_note="Runs 4 denoise steps instead of 8 on the same weights. Faster; details and motion may differ.",
