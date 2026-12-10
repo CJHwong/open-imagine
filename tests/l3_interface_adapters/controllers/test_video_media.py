@@ -205,14 +205,13 @@ def test_a_kind_with_its_own_field_says_where_it_goes_or_that_the_mode_takes_non
     assert str(refused.value) == answer
 
 
-@pytest.mark.parametrize("kind", [["x"], {"x": 1}, 3])
-def test_a_kind_that_is_not_a_word_is_refused_as_a_bad_request(kind):
-    fields = {"references": [{"kind": kind}]}
+@pytest.mark.parametrize("kind", [["x"], {"x": 1}, ["x"] * 1_000_000, "mystery", 3])
+def test_a_kind_the_studio_does_not_know_is_refused_without_its_value(kind):
+    # A list or a dict crashed the field lookup with a 500 once; the int never did. The refusal
+    # names no client value: a five-megabyte kind would come back five megabytes long.
+    answer = "references kind must be keyframe or picture."
 
-    assert outcomes(REFERENCE_GENERATE, fields) == (
-        f"references kind must be keyframe or picture, not {kind!r}.",
-        f"references kind must be keyframe or picture, not {kind!r}.",
-    )
+    assert outcomes(REFERENCE_GENERATE, {"references": [{"kind": kind}]}) == (answer, answer)
 
 
 def test_an_audio_reference_on_a_remake_says_to_remove_it():
@@ -1333,3 +1332,23 @@ def test_a_source_mode_cuts_references_to_the_frames_the_run_knows():
         plan_request(source_body("video_to_audio", **plan), "video-fake", capabilities(scored))
 
     assert str(planned.value) == str(run.value) == over(TEST_PICTURE + rows, TEST_PICTURE + rows - 1)
+
+
+def test_a_plan_checks_a_clip_s_sound_before_it_reads_the_clip_as_the_run_does():
+    silent = replace(
+        REFERENCE_GENERATE, references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3, with_sound=False))
+    )
+    unreadable = {**clip(with_sound=True), "data": "@@@"}
+    answer = "This video model reads reference clip 1 without its sound. Turn its sound off."
+
+    assert outcomes(silent, {"references": [picture(), unreadable]}) == (answer, answer)
+
+
+def test_a_plan_weighs_the_media_it_holds_against_the_run_s_one_budget():
+    # The clip fits its own limit, and with the picture the run's media pass the total.
+    fields = {"references": [picture(), clip()]}
+    limit = (len(MP4) + 50) / 2**20
+    answer = f"The media of one video run add up to more than {limit:g} MB."
+
+    assert outcomes(REFERENCE_GENERATE, fields, max_media_megabytes=limit) == (answer, answer)
+    assert outcomes(REFERENCE_GENERATE, fields, max_media_megabytes=1.0) == ("accepted", "accepted")
