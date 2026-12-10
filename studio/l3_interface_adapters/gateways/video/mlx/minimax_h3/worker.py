@@ -240,7 +240,8 @@ def read_references(media, references, request, stills, canvas=None):
         elif item["kind"] == "clip":
             found = media.probe_media(data)
             # An edit reads its source at the clip's own short edge; a reference clip at the fixed one.
-            edge = request.get("reference_edge", references.REFERENCE_EDGE)
+            # A clip that names its own edge, such as an edit's further clip, is read at that one.
+            edge = item.get("edge") or request.get("reference_edge", references.REFERENCE_EDGE)
             width, height = canvas or references.clip_canvas(found["width"], found["height"], edge)
             picture = media.decode_video(data, width, height, references.FPS, frames)
             if canvas and len(picture) < frames:

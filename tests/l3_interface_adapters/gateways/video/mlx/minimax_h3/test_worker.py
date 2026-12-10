@@ -950,6 +950,31 @@ def test_worker_reads_a_clip_at_the_edge_the_request_names(fake_engine, tmp_path
     assert seen["entries"][0].frames.shape[1:] == (576, 768, 3)
 
 
+def test_worker_reads_a_clip_that_names_its_own_edge_at_that_edge(fake_engine, tmp_path, monkeypatch):
+    # An edit's source goes at the output's short edge, and a further clip at the one it names.
+    seen = ordered_references(monkeypatch)
+
+    def main():
+        fake_engine.save_mp4(None, np.zeros((73, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    clip = source_clip(frames=30, fps=24)
+    references = [
+        {"kind": "clip", "data": clip, "with_sound": False},
+        {"kind": "clip", "data": clip, "with_sound": False, "edge": 288},
+    ]
+
+    worker.render(
+        fake_engine,
+        tmp_path,
+        request(frames=73, references=references, picture_size=512, reference_edge=576),
+        lambda _: None,
+    )
+
+    assert [entry.frames.shape[1:] for entry in seen["entries"]] == [(576, 768, 3), (288, 384, 3)]
+
+
 def test_worker_runs_flash_references_on_the_picture_pack(fake_engine, tmp_path, monkeypatch):
     ordered_references(monkeypatch)
     seen = []
