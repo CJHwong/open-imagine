@@ -7,6 +7,7 @@ runs against a stand-in for the runner module.
 
 import base64
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -16,7 +17,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from studio.l1_entities.reference import AUDIO, PICTURE, VIDEO, reference_labels
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import GENERATE as CUDA_GENERATE
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import references
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import GENERATE as MLX_GENERATE
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.references import Clip, Sound
 
 GOLDEN = json.loads((Path(__file__).with_name("ref2va_golden.json")).read_text())
@@ -771,3 +775,221 @@ def test_remake_encodes_its_segments_as_text_alone(conditioner):
     assert tags.tolist() == [references.TAG_TEXT] * len("".join(words)) and hidden.shape[1] == len(tags)
     assert conditioner == [(None, None)]
     assert encoder.vision.calls == []
+
+
+# -- the prompt's names, as the plan gives them and as the runtime writes them -------------------
+#
+# `reference_labels` feeds the plan. The worker writes its own labels in `presentation`, which the
+# golden test above checks against the presentation diffusers tokenizes for the CUDA child. So one
+# comparison with `presentation` covers both runtimes for one order of references; the CUDA cases
+# take the CUDA mode's own keyframe rule.
+
+LABEL = re.compile(r"<(Picture|Video|Audio) \d+>")
+
+
+class Words:
+    """A tokenizer that keeps each piece whole, so the labels read back as written."""
+
+    def __call__(self, value, add_special_tokens=False):
+        return {"input_ids": [value]}
+
+    def convert_tokens_to_ids(self, token):
+        return token
+
+
+def clip(sound):
+    return Clip(np.zeros((22, 32, 32, 3), np.uint8), np.zeros((2, 10), np.float32) if sound else None)
+
+
+ENTRIES = {
+    "picture": lambda: object(),
+    "clip": lambda: clip(False),
+    "clip+sound": lambda: clip(True),
+    "sound": lambda: Sound(np.zeros((2, 10), np.float32)),
+}
+MEDIA = {"picture": (PICTURE, False), "clip": (VIDEO, False), "clip+sound": (VIDEO, True), "sound": (AUDIO, False)}
+
+
+def written(keyframes, entries):
+    """The labels the runtime writes, in the order of its text."""
+    clips = sum(isinstance(entry, Clip) for entry in entries)
+    ids, _ = references.presentation(
+        Words(), "prompt", keyframes, entries, [1] * (keyframes + len(entries)), [[1]] * clips, [[0.25]] * clips
+    )
+    return [piece.rstrip(": ") for piece in ids if isinstance(piece, str) and LABEL.fullmatch(piece.rstrip(": "))]
+
+
+def planned(kinds, keyframes, mode, reference_track=False, source=False):
+    media = tuple(MEDIA[kind] for kind in kinds)
+    pictures = sum(kind == PICTURE for kind, _ in media)
+    labelled = reference_labels(media, keyframes, mode.numbers_keyframes(pictures), reference_track, source)
+    return [label for item in labelled for label in item.labels]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "keyframes"),
+    [
+        (["picture", "picture"], 0),
+        (["picture"], 2),
+        (["clip"], 0),
+        (["clip+sound"], 0),
+        (["sound"], 0),
+        (["picture", "clip+sound", "sound", "clip", "picture"], 0),
+        (["picture", "clip+sound", "sound", "clip", "picture"], 2),
+        (["sound", "clip+sound", "sound", "clip+sound"], 1),
+    ],
+)
+def test_the_mlx_plan_names_each_reference_as_the_runtime_writes_it(kinds, keyframes):
+    assert planned(kinds, keyframes, MLX_GENERATE) == written(keyframes, [ENTRIES[kind]() for kind in kinds])
+
+
+def test_a_clip_with_its_own_sound_takes_the_audio_label_before_the_video_label():
+    assert written(0, [clip(True), clip(True)]) == ["<Audio 1>", "<Video 1>", "<Audio 2>", "<Video 2>"]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "keyframes", "track", "shown"),
+    [
+        # Keyframes alone run diffusers' keyframe workflow, which names each as <Picture i>.
+        ([], 2, False, 2),
+        # Beside pictures they ride the video rows, and only the pictures reach the text, the
+        # reference track last.
+        (["picture", "picture"], 2, True, 0),
+        (["picture", "clip+sound", "sound"], 0, True, 0),
+    ],
+)
+def test_the_cuda_plan_names_each_reference_as_the_runtime_writes_it(kinds, keyframes, track, shown):
+    entries = [ENTRIES[kind]() for kind in kinds] + ([Sound(np.zeros((2, 10), np.float32))] if track else [])
+
+    assert planned(kinds, keyframes, CUDA_GENERATE, reference_track=track) == written(shown, entries)
+
+
+# An edit and a Remake run through the controller's plan on each runtime's own record, so the
+# labels come from the declared fields the plan reads.
+
+EDIT_BODY = {"mode": "edit", "prompt": "p", "width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+PICTURE_ENTRY = {"kind": "picture", "name": "cast.png", "image": "unused"}
+
+
+def plan_labels(record, **fields):
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request
+
+    planned = plan_request({**EDIT_BODY, "picture_count": 1, **fields}, record.backend_id, record)
+    return [label for item in planned.reference_labels for label in item.labels], planned.notes
+
+
+@pytest.mark.parametrize("sound", [True, False])
+def test_an_mlx_edit_names_its_source_sound_as_the_worker_does_when_the_plan_knows_it(sound):
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    # The gateway sends the source with its sound exactly when the probe finds one.
+    assert plan_labels(CAPABILITIES, source_has_audio=sound) == (written(0, [clip(sound), object()]), ())
+
+
+def test_an_mlx_edit_planned_without_the_source_sound_assumes_it_and_says_so():
+    from studio.l3_interface_adapters.controllers.video_controller import SOURCE_SOUND_NOTE
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    assert plan_labels(CAPABILITIES) == (written(0, [clip(True), object()]), (SOURCE_SOUND_NOTE,))
+
+
+@pytest.mark.parametrize("sound", [True, False, None])
+def test_a_cuda_edit_names_its_source_sound_as_the_gateway_always_sends_it(sound):
+    from studio.l1_entities.video_job import VideoJob, VideoPicture, VideoSource
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        edit_references,
+    )
+
+    job = VideoJob(
+        "p", 512, 288, 73, 24, 7, source=VideoSource("s.mp4", b"clip"), pictures=(VideoPicture("c", b"png"),)
+    )
+    sent = edit_references({}, job, 288)["references"]
+    # The child's references in the order sent; diffusers labels them as `presentation` does.
+    entries = [clip(entry["sound"]) if entry["kind"] == "video" else object() for entry in sent]
+    fields = {} if sound is None else {"source_has_audio": sound}
+
+    assert plan_labels(CAPABILITIES, **fields) == (written(0, entries), ())
+
+
+@pytest.mark.parametrize("painted", [1, 3])
+def test_a_remake_plan_names_its_painted_frames_as_the_worker_does(painted):
+    from studio.l1_entities.lora import Lora
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import offer
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4), pictures=False)
+    tables = LoraFiles((LoraFile(remake, "remake.safetensors", transformer="fl2va"),), max_loras=1)
+
+    record = offer(tables, CAPABILITIES)
+    labels, notes = plan_labels(
+        record, picture_count=0, reference_count=painted, loras=[{"id": "remake", "strength": 1.0}]
+    )
+    shown = references.remake_segments([0.25], painted, "p")
+
+    assert (labels, notes) == ([piece.rstrip(": ") for piece in shown if LABEL.fullmatch(piece.rstrip(": "))], ())
+
+
+def test_a_remake_plan_checks_the_source_sound_it_is_sent_though_its_runtime_drops_the_sound():
+    from studio.l1_entities.errors import InvalidJob
+    from studio.l1_entities.lora import Lora
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import offer
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4), pictures=False)
+    record = offer(LoraFiles((LoraFile(remake, "remake.safetensors", transformer="fl2va"),), max_loras=1), CAPABILITIES)
+    picks = {"picture_count": 0, "reference_count": 1, "loras": [{"id": "remake", "strength": 1.0}]}
+
+    with pytest.raises(InvalidJob, match="source_has_audio must be a boolean"):
+        plan_labels(record, source_has_audio="yes", **picks)
+    assert plan_labels(record, source_has_audio=True, **picks) == (["<Video 1>", "<Picture 1>"], ())
+
+
+def one_request_body():
+    """A picture, a clip with its sound and a reference track: one body for the plan and the run."""
+    import io
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 24)).save(buffer, format="PNG")
+    picture = {"kind": "picture", "name": "cast.png", "image": base64.b64encode(buffer.getvalue()).decode()}
+    mp4 = base64.b64encode(b"\x00\x00\x00\x18ftypmp42").decode()
+    wav = base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt ").decode()
+    return {
+        "prompt": "p",
+        "width": 512,
+        "height": 288,
+        "num_frames": 73,
+        "frame_rate": 24,
+        "seed": 1,
+        "references": [picture, {"kind": "video", "name": "walk.mp4", "data": mp4, "with_sound": True}],
+        "audio": {"name": "voice.wav", "data": wav, "role": "reference"},
+    }
+
+
+def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_runtime_writer():
+    # The same body goes to the plan and to the run. The run's references reach the child in the
+    # order clip_payload sends them, and the MLX writer labels that list; the CUDA child's writer
+    # labels it in test_child_remake.
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request, video_job
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        clip_payload,
+    )
+
+    body = one_request_body()
+    sent = clip_payload(video_job(body, CAPABILITIES))["references"]
+    shown = [
+        clip(entry["sound"])
+        if entry["kind"] == "video"
+        else Sound(np.zeros((2, 10), np.float32))
+        if entry["kind"] == "audio"
+        else object()
+        for entry in sent
+    ]
+    plan = plan_request(body, CAPABILITIES.backend_id, CAPABILITIES)
+    labels = [label for item in plan.reference_labels for label in item.labels]
+
+    assert labels == written(0, shown)
+    assert labels == ["<Picture 1>", "<Audio 1>", "<Video 1>", "<Audio 2>"]

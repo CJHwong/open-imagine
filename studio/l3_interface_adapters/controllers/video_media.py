@@ -56,6 +56,29 @@ def _clip_reference(entry: Mapping, capabilities: VideoCapabilities) -> VideoCli
     return VideoClipReference(name, data, with_sound(entry))
 
 
+def check_clip_sound(entries: list, mode: VideoMode) -> None:
+    """A reference clip sent `with_sound: true` on a video kind that takes clips without it. The
+    refusal names the clip by its place among the clips, never by its file name: a name can say
+    what a private operation holds."""
+    kind = mode.kind(VIDEO)
+    if kind is None or kind.with_sound:
+        return
+    clips = [entry for entry in entries if entry.get("kind") == VIDEO]
+    for number, entry in enumerate(clips, start=1):
+        if with_sound(entry):
+            raise InvalidJob(f"This video model reads reference clip {number} without its sound. Turn its sound off.")
+
+
+MEDIA_FIELDS = ("image", "data")
+"""The fields that carry a medium's bytes: a still's `image`, and every other medium's `data`."""
+
+
+def is_declared(value) -> bool:
+    """Whether a plan entry describes a medium without sending it: no `image` and no `data`. An
+    entry that names an earlier result is one, because a plan holds no key to read it."""
+    return isinstance(value, Mapping) and not any(field in value for field in MEDIA_FIELDS)
+
+
 def with_sound(entry: Mapping) -> bool:
     """Whether a reference clip brings its own sound. It has none unless the request says so."""
     value = entry.get("with_sound", False)
@@ -136,36 +159,100 @@ class MediaCounts:
     clips: int = 0
     sounds: int = 0
     reference_track: bool = False
+    drive_track: bool = False
 
 
 def check_counts(mode: VideoMode, counts: MediaCounts) -> None:
     """Each kind against its own limit and what it needs beside it, then every reference
-    together against the mode's total."""
+    together against the mode's total. A reference track counts against the audio references'
+    limits; what it needs beside it is `check_track`'s, because a keyframe stands in for its
+    picture."""
     clip_kind = mode.kind(VIDEO)
     if clip_kind is not None and counts.clips > clip_kind.maximum:
         raise InvalidJob(f"A video can use at most {clip_kind.maximum} reference clips")
     sounds = counts.sounds + counts.reference_track
     sound_kind = mode.kind(AUDIO, REFERENCE)
-    if counts.sounds and sound_kind is not None:
-        if sounds > sound_kind.maximum:
-            raise InvalidJob(f"A video can use at most {sound_kind.maximum} audio references")
-        present = {KEYFRAME: counts.keyframes, PICTURE: counts.pictures, VIDEO: counts.clips}
-        _check_requires(sound_kind, present)
+    if counts.sounds and sound_kind is not None and sounds > sound_kind.maximum:
+        raise InvalidJob(f"A video can use at most {sound_kind.maximum} audio references")
+    present = {KEYFRAME: counts.keyframes, PICTURE: counts.pictures, VIDEO: counts.clips, AUDIO: sounds}
+    for kind in mode.references:
+        counted = _kind_counts(kind, counts)
+        if counted is None:
+            continue
+        total, listed = counted
+        if total < kind.minimum:
+            raise InvalidJob(f"This run needs at least {kind.minimum} {_plural(kind, kind.minimum)}.")
+        if listed:
+            _check_requires(kind, present)
     total = counts.pictures + counts.clips + sounds
     if mode.max_media_references is not None and total > mode.max_media_references:
         raise InvalidJob(f"A video can use at most {mode.max_media_references} references together")
 
 
+def check_track(mode: VideoMode, counts: MediaCounts) -> None:
+    """A reference track against what its kind needs beside it. A track sent with keyframes and
+    no pictures is the older form of a reference run, in which every keyframe stands for a
+    picture, so a keyframe counts as one here. When a picture would complete the run, the
+    refusal asks for one in the words it always has."""
+    kind = mode.kind(AUDIO, REFERENCE)
+    if not counts.reference_track or kind is None:
+        return
+    present = {KEYFRAME: counts.keyframes, PICTURE: counts.pictures + counts.keyframes, VIDEO: counts.clips}
+    if _required(kind, present) and not _required(kind, {**present, PICTURE: 1}):
+        raise InvalidJob("This video model needs a picture with an audio track. Add a picture of who or what to show.")
+    _check_requires(kind, present)
+
+
+def _kind_counts(kind: ReferenceKind, counts: MediaCounts) -> tuple[int, int] | None:
+    """How many of this kind a run carries, and how many of them were listed beside the others,
+    or None for a kind whose own field keeps its checks: keyframes, a source and an edit clip. A
+    reference track counts in the total of the audio references only."""
+    if kind.kind == PICTURE:
+        return counts.pictures, counts.pictures
+    if kind.kind == VIDEO:
+        return counts.clips, counts.clips
+    if kind.kind == AUDIO and kind.role == REFERENCE:
+        return counts.sounds + counts.reference_track, counts.sounds
+    if kind.kind == AUDIO:
+        return int(counts.drive_track), int(counts.drive_track)
+    return None
+
+
 NAMES = {KEYFRAME: "a keyframe", PICTURE: "a picture", VIDEO: "a reference clip"}
+SUBJECTS = {
+    KEYFRAME: "keyframe",
+    PICTURE: "picture",
+    VIDEO: "reference clip",
+    REFERENCE: "audio reference",
+    DRIVE: "drive track",
+}
+
+
+def _subject(kind: ReferenceKind) -> str:
+    return SUBJECTS[kind.role or kind.kind]
+
+
+def _plural(kind: ReferenceKind, count: int) -> str:
+    return _subject(kind) + ("" if count == 1 else "s")
+
+
+def _required(kind: ReferenceKind, present: Mapping[str, int]) -> str:
+    """What this kind needs beside it and the run lacks, in words, or empty: first every one of
+    `requires`, then one of `requires_any`."""
+    missing = [NAMES.get(required, f"a {required}") for required in kind.requires if not present.get(required)]
+    if missing:
+        return " and ".join(missing)
+    if kind.requires_any and not any(present.get(required) for required in kind.requires_any):
+        return " or ".join(NAMES.get(required, f"a {required}") for required in kind.requires_any)
+    return ""
 
 
 def _check_requires(kind: ReferenceKind, present: Mapping[str, int]) -> None:
-    missing = [NAMES.get(required, f"a {required}") for required in kind.requires if not present.get(required)]
+    missing = _required(kind, present)
     if missing:
-        raise InvalidJob(f"An audio reference needs {' and '.join(missing)} beside it.")
-    if kind.requires_any and not any(present.get(required) for required in kind.requires_any):
-        names = " or ".join(NAMES.get(required, f"a {required}") for required in kind.requires_any)
-        raise InvalidJob(f"An audio reference needs {names} beside it.")
+        subject = _subject(kind)
+        article = "An" if subject[0] in "aeiou" else "A"
+        raise InvalidJob(f"{article} {subject} needs {missing} beside it.")
 
 
 def check_budget(capabilities: VideoCapabilities, sizes: list[int]) -> None:

@@ -170,6 +170,16 @@ def test_a_derived_track_that_is_no_reference_is_a_drive():
     (track,) = caps.mode("generate").references
 
     assert (track.kind, track.role, track.requires) == (AUDIO, "drive", ())
+    assert caps.mode("generate").default_audio_role == "drive"
+
+
+@pytest.mark.parametrize(
+    ("fields", "default"), [({}, ""), ({"accepts_audio": True, "reference_audio": True}, "reference")]
+)
+def test_a_derived_mode_defaults_its_track_to_its_one_role(fields, default):
+    caps = replace(capabilities(), modes=(VideoMode("generate", "Generate", max_pictures=1, **fields),))
+
+    assert caps.mode("generate").default_audio_role == default
 
 
 def test_a_declared_audio_kind_fills_the_older_audio_fields():
@@ -193,22 +203,52 @@ def test_a_declared_audio_kind_fills_the_older_audio_fields():
     assert (built_reference.accepts_audio, built_reference.reference_audio) == (True, True)
 
 
-def test_the_first_audio_kind_keeps_the_meaning_of_a_track_sent_without_a_role():
+REFERENCE_TRACK = ReferenceKind(AUDIO, 0, 1, role="reference")
+DRIVE_TRACK = ReferenceKind(AUDIO, 0, 1, role="drive")
+
+
+@pytest.mark.parametrize("default", ["drive", "reference"])
+@pytest.mark.parametrize("tracks", [(REFERENCE_TRACK, DRIVE_TRACK), (DRIVE_TRACK, REFERENCE_TRACK)])
+def test_a_mode_with_both_roles_keeps_the_default_it_names_in_either_order(default, tracks):
     both = VideoMode(
-        "generate",
-        "Generate",
-        references=(
-            ReferenceKind(PICTURE, 0, 9),
-            ReferenceKind(AUDIO, 0, 1, role="reference"),
-            ReferenceKind(AUDIO, 0, 1, role="drive"),
-        ),
+        "generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9), *tracks), default_audio_role=default
     )
 
     built = replace(capabilities(), modes=(both,)).mode("generate")
 
-    assert built.reference_audio is True
+    assert (built.default_audio_role, built.reference_audio) == (default, default == "reference")
     assert built.kind(AUDIO, "drive").role == "drive"
     assert built.kind(AUDIO, "reference").maximum == 1
+
+
+def test_a_mode_with_both_roles_names_its_default():
+    both = VideoMode("generate", "Generate", references=(REFERENCE_TRACK, DRIVE_TRACK))
+
+    with pytest.raises(ValueError, match="names default_audio_role"):
+        replace(capabilities(), modes=(both,))
+
+
+def test_a_mode_cannot_default_to_a_role_it_lacks():
+    drive = VideoMode("generate", "Generate", references=(DRIVE_TRACK,), default_audio_role="reference")
+
+    with pytest.raises(ValueError, match="a role it lacks"):
+        replace(capabilities(), modes=(drive,))
+
+
+@pytest.mark.parametrize(("tracks", "default"), [((DRIVE_TRACK,), "drive"), ((REFERENCE_TRACK,), "reference")])
+def test_a_mode_with_one_role_defaults_to_it(tracks, default):
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", references=tracks),)).mode("generate")
+
+    assert built.default_audio_role == default
+
+
+def test_a_copy_that_drops_its_track_keeps_no_default():
+    drive = VideoMode("generate", "Generate", references=(DRIVE_TRACK,), default_audio_role="drive")
+    built = replace(capabilities(), modes=(drive,)).mode("generate")
+
+    silent = replace(capabilities(), modes=(replace(built, references=(ReferenceKind(PICTURE, 0, 9),)),))
+
+    assert (silent.mode("generate").default_audio_role, silent.mode("generate").accepts_audio) == ("", False)
 
 
 def test_a_mode_that_declares_no_audio_kind_takes_no_track():
@@ -342,3 +382,49 @@ def test_a_source_is_read_on_its_own_canvas_within_the_models_limits(source, can
         return
     assert capabilities.source_canvas(*source) == canvas
     assert replace(capabilities, most_pixels=1920 * 1088).source_canvas(1920, 1080) == (1280, 704)
+
+
+def test_a_mode_takes_the_models_lora_rule_for_a_driven_clip_until_it_declares_its_own():
+    own = VideoMode("edit", "Edit", needs_clip=True, loras_with_audio=True)
+    record = replace(capabilities(), modes=(VideoMode("generate", "Generate"), own), loras_with_audio=False)
+
+    copy = replace(record, loras_with_audio=True)
+
+    assert [mode.loras_with_audio for mode in record.modes] == [False, True]
+    assert [mode.loras_with_audio for mode in replace(copy, loras_with_audio=False).modes] == [False, True]
+    assert copy.mode("generate").loras_with_audio is True
+
+
+def test_a_copy_that_swaps_its_one_role_takes_the_new_one():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", references=(DRIVE_TRACK,)),))
+    swapped = replace(built.mode("generate"), references=(ReferenceKind(PICTURE, 0, 9), REFERENCE_TRACK))
+
+    assert replace(built, modes=(swapped,)).mode("generate").default_audio_role == "reference"
+
+
+def test_a_copy_of_a_derived_mode_with_the_other_role_takes_it():
+    built = replace(capabilities(), modes=(VideoMode("generate", "Generate", max_pictures=1, accepts_audio=True),))
+    flipped = replace(built.mode("generate"), reference_audio=True)
+
+    assert replace(built, modes=(flipped,)).mode("generate").default_audio_role == "reference"
+
+
+def test_a_derived_mode_cannot_name_a_role_its_fields_do_not_give():
+    named = VideoMode("generate", "Generate", accepts_audio=True, default_audio_role="reference")
+
+    with pytest.raises(ValueError, match="a role it lacks"):
+        replace(capabilities(), modes=(named,))
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"source_label": True, "source_sound_label": "sometimes"}, "not one of"),
+        ({"source_sound_label": "always"}, "set source_label"),
+    ],
+)
+def test_a_mode_names_its_source_sound_by_a_known_rule_and_names_its_source(fields, message):
+    edit = VideoMode("edit", "Edit", references=(ReferenceKind(SOURCE, 1, 1),), **fields)
+
+    with pytest.raises(ValueError, match=message):
+        replace(capabilities(), modes=(edit,))

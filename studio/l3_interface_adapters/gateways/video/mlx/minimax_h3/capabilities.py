@@ -3,7 +3,14 @@
 from dataclasses import dataclass, replace
 
 from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, SOURCE, ReferenceKind, ReferenceStrength
-from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate, VideoMode, VideoShape
+from studio.l1_entities.video_capabilities import (
+    SOURCE_SOUND_WHEN_PRESENT,
+    VideoCapabilities,
+    VideoEstimate,
+    VideoMode,
+    VideoShape,
+)
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_latent_frames
 
 # A still at frame 0 is the first frame, and a still on any later frame is a keyframe there.
 # Three were measured on 2026-11-07 on an M5 Pro with 64 GiB, at 512 x 288 and 73 frames.
@@ -34,6 +41,9 @@ GENERATE = VideoMode(
     "generate",
     "Generate",
     references=(KEYFRAMES, ReferenceKind(PICTURE, 0, MAX_PICTURES), DRIVE_TRACK),
+    # A track sent without a role drives the clip, as it always has here, even once the mode takes
+    # audio references too.
+    default_audio_role=DRIVE,
     pictures_with_keyframes=True,
     # The gateway sends the pictures after the keyframes, which the prompt numbers first.
     numbered_keyframes=True,
@@ -83,6 +93,9 @@ EDIT = VideoMode(
     placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",
     source_label=True,
+    # The gateway sends the source with its sound when the probe finds one, and the worker then
+    # names it <Audio 1> before <Video 1> (minimax_h3_backend_gateway._edit_references).
+    source_sound_label=SOURCE_SOUND_WHEN_PRESENT,
     sized_source=True,
     references=(
         ReferenceKind(SOURCE, 1, 1, min_seconds=22 / 24, max_seconds=EDIT_SOURCE_SECONDS),
@@ -115,7 +128,7 @@ FAST_MEASURED_ROWS = (37 + 1) * (1024 // 32) * (576 // 32)
 def video_rows(width, height, frames, stills, pictures=0):
     """The packed video rows of a clip: 17n + 5 frames make 5n + 2 latent frames of 32-pixel cells,
     each still adds one more latent frame, and each picture at most PICTURE_ROWS."""
-    return ((frames - 5) // 17 * 5 + 2 + stills) * (width // 32) * (height // 32) + pictures * PICTURE_ROWS
+    return (h3_latent_frames(frames) + stills) * (width // 32) * (height // 32) + pictures * PICTURE_ROWS
 
 
 # 1280 x 704 is the high quality class. It is LTX's own 16:9 size, 2.3 percent wide, so a clip

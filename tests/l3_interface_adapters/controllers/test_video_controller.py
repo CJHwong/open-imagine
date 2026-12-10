@@ -1058,9 +1058,16 @@ def test_a_unified_reference_array_splits_pictures_from_keyframes():
     assert len(job.references) == 1 and len(job.pictures) == 1
 
 
-@pytest.mark.parametrize("kind", ["audio", "clip", "image"])
-def test_a_unified_array_names_the_field_for_a_reference_that_has_its_own(kind):
-    with pytest.raises(InvalidJob, match=f"A {kind} reference travels"):
+@pytest.mark.parametrize(
+    ("kind", "answer"),
+    [
+        ("audio", "Send it in audio, not in references"),
+        ("clip", "This mode takes no clip to edit"),
+        ("image", 'kind "picture"'),
+    ],
+)
+def test_a_unified_array_names_the_field_for_a_reference_that_has_its_own(kind, answer):
+    with pytest.raises(InvalidJob, match=answer):
         video_job(payload(references=[{"kind": kind, "name": "x", "image": png_data()}]), picture_capabilities())
 
 

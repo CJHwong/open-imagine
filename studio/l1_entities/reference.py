@@ -87,10 +87,17 @@ class ReferenceKind:
     """Whether a drive track of this kind can start part way in, at the request's
     `start_seconds`. A runtime that has not wired the offset leaves it off, and a request
     that sends one is refused rather than started at the beginning."""
+    with_sound: bool = True
+    """Whether a reference clip of this kind may bring its own soundtrack, `with_sound: true`.
+    Only a video kind sets it False; a page shows the soundtrack switch only when it is True."""
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
             raise ValueError(f"reference kind {self.kind!r} is not one of {', '.join(KINDS)}")
+        if not self.with_sound and self.kind != VIDEO:
+            raise ValueError(
+                f"reference kind {self.kind!r} has no soundtrack to refuse: only a video kind sets with_sound"
+            )
         if not 0 <= self.minimum <= self.maximum:
             raise ValueError(f"reference kind {self.kind!r} takes {self.minimum} to {self.maximum}")
         if self.positions is not None:
@@ -157,6 +164,7 @@ def reference_labels(
     numbered_keyframes: bool,
     reference_track: bool,
     source: bool = False,
+    source_sound: bool = False,
 ) -> tuple[Labelled, ...]:
     """The prompt's names for a run's references, in the order the model packs them.
 
@@ -164,7 +172,8 @@ def reference_labels(
     the order sent. Each kind counts on its own: <Picture n>, <Video n>, <Audio n>. A clip
     with its own sound takes an <Audio n> before its <Video n>. A model that packs keyframes
     as pictures names them first, so its pictures start after them. A reference track comes
-    last, as the next <Audio n>. A `source` clip the prompt names comes first, as <Video 1>.
+    last, as the next <Audio n>. A `source` clip the prompt names comes first, as <Video 1>, and
+    with `source_sound` its sound takes <Audio 1> before it, as a clip with its own sound does.
     """
     counts = {PICTURE: 0, VIDEO: 0, AUDIO: 0}
 
@@ -172,7 +181,10 @@ def reference_labels(
         counts[kind] += 1
         return f"<{kind.capitalize()} {counts[kind]}>"
 
-    labelled = [Labelled(SOURCE, (label(VIDEO),))] if source else []
+    labelled = []
+    if source:
+        sound = (label(AUDIO),) if source_sound else ()
+        labelled.append(Labelled(SOURCE, (*sound, label(VIDEO))))
     labelled += [Labelled(KEYFRAME, (label(PICTURE),)) for _ in range(keyframes if numbered_keyframes else 0)]
     for kind, with_sound in media:
         sound = (label(AUDIO),) if kind == VIDEO and with_sound else ()

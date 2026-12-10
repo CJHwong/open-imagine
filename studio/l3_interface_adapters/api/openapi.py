@@ -1506,6 +1506,12 @@ def plan_schemas() -> dict[str, Any]:
                     "minimum": 1,
                     "description": "The source clip's frames at the model's frame_rate. See source_width",
                 },
+                "source_has_audio": {
+                    "type": "boolean",
+                    "description": "Whether the source clip carries sound, read off the clip by the client, for a "
+                    "mode that names its source. On a model that names the source's sound only when it has one, "
+                    "it decides whether the source takes <Audio 1>. A plan only: a run answers 400",
+                },
                 "audio_role": {
                     "type": "string",
                     "enum": ["drive", "reference"],
@@ -1545,6 +1551,13 @@ def plan_schemas() -> dict[str, Any]:
                             "labels": {"type": "array", "items": {"type": "string"}},
                         },
                     },
+                },
+                "notes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Video only, and present only when the plan assumed what it could not read: "
+                    "the sound of an edit's source, planned without source_has_audio, which the labels then "
+                    "assume; or the size of a picture_count picture, which the reference budget counts at 4:1",
                 },
             },
         },

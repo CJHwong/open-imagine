@@ -1454,6 +1454,10 @@ def test_the_plan_prices_a_remake_pick_at_the_forwards_its_run_takes(tmp_path):
     gateway = minimax_h3_backend(config, execute_process=Mock())
     backend = gateway.capabilities().backend_id
     assert {lora.id: lora.forwards for lora in gateway.capabilities().loras} == {"remake": 6, "old_film": 0}
+    assert {lora.id: lora.keyframes_as_pictures for lora in gateway.capabilities().loras} == {
+        "remake": True,
+        "old_film": False,
+    }
     assert REMAKE_FORWARDS == 6
 
     plans = PlanVideoUseCase(InMemoryVideoBackendCatalogGateway({backend: gateway}, backend, (backend,)))

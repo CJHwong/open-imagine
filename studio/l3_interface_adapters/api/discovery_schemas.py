@@ -122,6 +122,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "integer",
                     "description": "The transformer calls a run with this LoRA takes. 0 keeps the model's.",
                 },
+                "keyframes_as_pictures": {
+                    "type": "boolean",
+                    "description": "True when a run with this LoRA also names each keyframe as <Picture n>, after the source clip, in frame order.",
+                },
             },
             "description": 'A LoRA the model offers. Send it as {"id": id, "strength": number} in loras.',
         },
@@ -236,6 +240,20 @@ def discovery_schemas() -> dict[str, Any]:
             },
             "description": "The range a reference's strength takes, and the value it opens on.",
         },
+        "ReferenceRows": {
+            "type": "object",
+            "required": ["rows", "clip_edge", "picture_edge", "sound_rows_per_second"],
+            "properties": {
+                "rows": {"type": "integer", "description": "The most packed rows the listed references take together."},
+                "clip_edge": {
+                    "type": "integer",
+                    "description": "The short edge, in pixels, a reference clip is read at.",
+                },
+                "picture_edge": {"type": "integer", "description": "The short edge, in pixels, a picture is read at."},
+                "sound_rows_per_second": {"type": "integer", "description": "The rows a second of sound takes."},
+            },
+            "description": "The budget of a mode's references: clips, pictures, sounds and a track in the reference role. It is not the whole conditioning: the source clip of an edit, the keyframes and a drive track keep their own limits.",
+        },
         "ReferenceKind": {
             "type": "object",
             "properties": {
@@ -275,6 +293,10 @@ def discovery_schemas() -> dict[str, Any]:
                 "start_offset": {
                     "type": "boolean",
                     "description": "True when a drive track can start part way in: send `start_seconds` on the `audio` object. The clip's sound starts there too.",
+                },
+                "with_sound": {
+                    "type": "boolean",
+                    "description": "Video kinds only. True when a reference clip may bring its own soundtrack with `with_sound: true`. False refuses that with 400.",
                 },
             },
             "description": "One kind of reference a mode takes, with its count, its allowed positions and its strength range.",
@@ -347,6 +369,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "False when a clip takes pictures or keyframes, not both.",
                 },
+                "clips_with_keyframes": {
+                    "type": "boolean",
+                    "description": "False when a clip takes reference clips or keyframes, not both.",
+                },
                 "keyframes_at_ends": {
                     "type": "boolean",
                     "description": "True when a keyframe goes only on the first or the last frame.",
@@ -362,6 +388,15 @@ def discovery_schemas() -> dict[str, Any]:
                 "reference_audio": {
                     "type": "boolean",
                     "description": "True when an audio track is a reference: it needs a picture, the prompt names it as <Audio 1>, and it follows the pictures' rule for keyframes.",
+                },
+                "default_audio_role": {
+                    "type": "string",
+                    "enum": ["", "drive", "reference"],
+                    "description": "The role of a track sent without one. Empty when the mode takes no track. A mode that takes both roles names it; the order of `references` never decides it.",
+                },
+                "derived_default_audio_role": {
+                    "type": "boolean",
+                    "description": "True when default_audio_role was filled from the mode's one audio role rather than named by the mode.",
                 },
                 "lists_media": {
                     "type": "boolean",
@@ -387,6 +422,14 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when can_skip_audio was filled from the model's own can_skip_audio rather than declared by the mode.",
                 },
+                "loras_with_audio": {
+                    "type": "boolean",
+                    "description": "Whether a run in this mode that follows an audio track can also apply LoRAs. Filled from the model's loras_with_audio unless the mode declares its own.",
+                },
+                "derived_loras_with_audio": {
+                    "type": "boolean",
+                    "description": "True when loras_with_audio was filled from the model's own loras_with_audio rather than declared by the mode.",
+                },
                 "takes_loras": {
                     "type": "boolean",
                     "description": "False when a run in this mode applies no LoRA: the mode offers none and refuses a pick.",
@@ -394,6 +437,15 @@ def discovery_schemas() -> dict[str, Any]:
                 "source_label": {
                     "type": "boolean",
                     "description": "True when the prompt names the source clip as <Video 1>, ahead of the pictures, which follow as <Picture n>.",
+                },
+                "max_reference_rows": {
+                    "oneOf": [{"$ref": "#/components/schemas/ReferenceRows"}, {"type": "null"}],
+                    "description": "The rows the clips, pictures, sounds and reference track of a run may take together, or null for no budget. A plan or a run past it gets 400.",
+                },
+                "source_sound_label": {
+                    "type": "string",
+                    "enum": ["never", "when_present", "always"],
+                    "description": "When the prompt names the source clip's sound as <Audio 1>, ahead of its <Video 1>: never, when the source carries sound, or always.",
                 },
                 "adds_frames": {
                     "type": "boolean",

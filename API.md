@@ -215,6 +215,8 @@ Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture sho
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
 Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures beside up to 3 keyframes. There the keyframes take no number, so the first picture is `<Picture 1>`. HyperFlow H3 Flash on MLX takes pictures only when its optional picture pack is installed: it then reports `max_pictures: 9`, and `0` without the pack.
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
+A track sent without a `role` takes the mode's `default_audio_role`: `drive` on MiniMax H3 on MLX, `reference` on MiniMax H3 on CUDA. The order of the mode's `references` does not decide it.
+Read the mode's `clips_with_keyframes` as you read `pictures_with_keyframes`: when it is false, a request with reference clips and keyframes gets `400`.
 A track beside keyframes needs a picture as well. Without one, MiniMax H3 on CUDA answers `400`: "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. Add a picture of who or what to show, or send the track with role drive."
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.
 Audio uses `audio: {"name":"voice.wav","data":"<base64>"}`.
@@ -651,6 +653,7 @@ A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route 
 | `estimate.resident` | Whether the studio holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
 | `estimate.with_load_seconds` | The time with the model load. See "Load". |
 | `reference_labels` | Video only. The prompt's name for each reference, in the order the model reads them. See below. |
+| `notes` | Video only, and only when the plan assumed what it could not read: a source's sound for its labels, or a picture's size for the reference budget. See below. |
 | `estimate.may_add` | Costs that a first run may add, such as a compile for a new shape. No figure holds them. |
 
 ### Stages
@@ -681,19 +684,36 @@ A plan does not load the model to find out. It reads the list that the state rou
 
 A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
-For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track. If the estimate sets `track_adds_no_time`, a track of either role is priced as the clip without a track, pictures included.
+For a video, send `reference_count` in place of `references`, which the plan checks as the run checks the keyframes: a Remake LoRA that needs at least one keyframe gets `400`, "This run needs at least 1 keyframe.", with none. Send `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model, the mode's `default_audio_role`. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track. If the estimate sets `track_adds_no_time`, a track of either role is priced as the clip without a track, pictures included.
 An edit plan needs no clip.
 An extend or video-to-audio plan needs no clip either. Without one it names "Source clip" in `excludes` and gives no seconds, because the run takes the source's size. To price it, send `source_width`, `source_height` and `source_frames`, read off the clip: its pixels and its frames at the model's `frame_rate`. Send all three. The plan checks them as the run checks the clip: a source too long, or too small once fitted on the model's canvas, gets `400`. It prices the source on that canvas. These three fields belong to a plan only: a run that sends one gets `400`, "source_width only plans a run; send the source".
 
+A mode with `max_reference_rows` caps the packed rows its references take together: its clips, its pictures, its sounds, and a track in the `reference` role. The role decides, not the field: a reference track sent as `audio` is a sound the model reads, so it counts. The budget is not the whole conditioning. The source clip of an edit, the keyframes and a `drive` track keep their own limits, and the memory estimate charges them, so the budget leaves them out. A drive track fills the clip's own audio rows and adds none. A run or a plan past it gets `400`, "These references take 9000 rows, and this model takes at most 8000. Remove a reference, or use a shorter or smaller one."
+
+- A clip is cut to the clip's length and to 17n + 5 frames, then read on its own ratio at `clip_edge`, within 1.75 times the square of that edge. Each latent frame (5n + 2 of them) takes one row per 32-pixel cell.
+- A picture keeps its shape, `picture_edge` on its short side, and takes one row per 32-pixel cell.
+- A sound, or a clip's sound, is cut to the clip's length and takes `sound_rows_per_second` rows a second.
+
+A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan counts by the same rule, so a plan never accepts what the run refuses:
+
+- A picture sent with its `image`, in `pictures` or in `references`, counts at that image's size.
+- A picture of `picture_count` counts at the most a picture takes, a 4:1 picture. So does a picture entry the plan is sent without its `image`, such as one that names an earlier result: a declared `width` and `height` never stand in for the image. The plan then says so in `notes`.
+- A clip, a sound and a reference track, sent or stood in for by `has_audio` in the `reference` role, count as the run counts them, at the clip's full length.
+
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
 
-1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`.
-2. Keyframes, as `<Picture n>`, only when the mode sets `numbered_keyframes`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
+1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`. The mode's `source_sound_label` says when the source's sound takes `<Audio 1>` before it:
+   - `never`: the source has no audio label.
+   - `always`: the runtime hands the model the source's sound track, silent or not, so the source is `<Audio 1>` and `<Video 1>`.
+   - `when_present`: the source takes `<Audio 1>` only when the clip carries sound. Send `source_has_audio`, read off the clip, to plan the labels the run will use. Without it the plan assumes the sound and says so in `notes`. `source_has_audio` belongs to a plan only: a run that sends it gets `400`, and a mode without a source gets `400`.
+2. Keyframes, as `<Picture n>`, when the mode sets `numbered_keyframes`, or when a picked LoRA sets `keyframes_as_pictures`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
 3. The pictures of the `pictures` field, or `picture_count` of them.
-4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`.
+4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`. A video kind whose `with_sound` is false takes its clips without their sound, and refuses `with_sound: true` with `400`, naming the clip.
 5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
 
 For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.
+
+A LoRA that sets `keyframes_as_pictures`, such as MiniMax H3's Remake, shows each keyframe to the prompt as a picture right after the source, in frame order. Its runtime hands the source over without its sound. So a Remake edit with two painted frames is `<Video 1>`, `<Picture 1>`, `<Picture 2>`.
 
 An image figure is the figure that the page shows under the run button for a fresh tab.
 It uses the same constants and the same formula.
@@ -1102,7 +1122,8 @@ other reason refuses the run: "LoRA {id} has parts this model cannot take ({n} o
 was made."
 
 Every item of a video batch must pick the same LoRAs. Set `loras` once at the top level. A
-video model with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`.
+video mode with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`. A mode takes the
+model's `loras_with_audio` unless it declares its own.
 
 ## Installed model plugins
 

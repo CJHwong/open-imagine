@@ -18,6 +18,14 @@ from studio.l1_entities.reference import (
     ReferenceKind,
     ReferenceStrength,
 )
+from studio.l1_entities.reference_rows import ReferenceRows
+
+# How a runtime names the sound of the source clip it shows the prompt: never, only when the source
+# carries sound, or always, because it hands the model a soundtrack either way.
+SOURCE_SOUND_NEVER = "never"
+SOURCE_SOUND_WHEN_PRESENT = "when_present"
+SOURCE_SOUND_ALWAYS = "always"
+SOURCE_SOUND_LABELS = (SOURCE_SOUND_NEVER, SOURCE_SOUND_WHEN_PRESENT, SOURCE_SOUND_ALWAYS)
 
 # The largest clip an edit takes. The request reader sizes its body cap from this number,
 # because a clip crosses as base64 inside JSON: a cap below the encoded size would refuse a
@@ -64,6 +72,9 @@ class VideoMode:
     pictures_with_keyframes: bool = False
     """Whether a clip can take pictures and keyframes together. An engine that runs them as
     two workflows takes one kind or the other."""
+    clips_with_keyframes: bool = False
+    """Whether a clip can take reference clips and keyframes together. An engine that has not
+    shown the two in one layout takes one kind or the other."""
     keyframes_at_ends: bool = False
     """Whether a keyframe sits only on the first or the last frame. An engine that takes no
     keyframe between them refuses one there, so the form places none there."""
@@ -78,11 +89,18 @@ class VideoMode:
     """Whether an audio track is a reference like the pictures rather than a soundtrack. Such a
     track needs a picture beside it, the prompt names it as <Audio 1>, and it follows the
     pictures' rule for keyframes."""
+    default_audio_role: str = ""
+    """What a track sent without a role does: `drive` or `reference`, and empty on a mode that
+    takes no track. A mode that declares both roles names it, so the order of its kinds never
+    decides it. A mode with one role takes that one."""
+    derived_default_audio_role: bool = False
+    """True when the studio filled `default_audio_role` rather than the mode naming it, so a copy
+    of the mode with other audio kinds fills it again."""
 
     references: tuple[ReferenceKind, ...] = ()
     """The reference contract this mode exposes to the API and the page. Filled from the
     fields above when a model does not declare it. A declared contract fills those fields in
-    turn, and its first audio kind decides what a track sent without a role does."""
+    turn, and `default_audio_role` decides what a track sent without a role does."""
     lists_media: bool = False
     """Whether the `references` array takes this mode's reference clips and audio references,
     in the order the model reads them. A mode says so itself: a mode without it takes
@@ -107,10 +125,27 @@ class VideoMode:
     derived_can_skip_audio: bool = False
     """True when the studio filled `can_skip_audio` from the model's rather than the mode
     declaring it, so a copy of the record with another model value fills it again."""
+    loras_with_audio: bool | None = None
+    """Whether a run in this mode that follows an audio track can also apply LoRAs. None takes the
+    model's `loras_with_audio`."""
+    derived_loras_with_audio: bool = False
+    """True when the studio filled `loras_with_audio` from the model's rather than the mode
+    declaring it, so a copy of the record with another model value fills it again."""
     source_label: bool = False
     """Whether the prompt names the source clip, as <Video 1>, ahead of the pictures. An engine
     that reads the source as a reference to edit sets it; one that continues or scores the
     clip does not."""
+    max_reference_rows: ReferenceRows | None = None
+    """The packed rows the references of a run may take together: its clips, its pictures, its
+    sounds and a track in the reference role. None sets no budget. It is not the whole
+    conditioning: the source clip of an edit, the keyframes and a drive track keep their own
+    limits, and the memory estimate charges them. A plan and a run count alike: each picture at
+    its own size, or at 4:1 when a plan has only `picture_count`, and each clip, sound and
+    reference track at the target's length."""
+    source_sound_label: str = SOURCE_SOUND_NEVER
+    """Whether the prompt names the source clip's sound as <Audio 1>, ahead of its <Video 1>: never,
+    `when_present` when the source carries sound, or `always`. It follows what the runtime hands
+    the model, so the plan's labels name what the run's prompt does."""
     adds_frames: bool = False
     """Whether a source mode makes new frames after its clip. Such a mode takes `num_frames` as
     the count of new frames, within the backend's own frame range. A source mode without it
@@ -361,7 +396,8 @@ class VideoCapabilities:
     """How many LoRAs one clip takes. Each one costs memory for the whole run."""
     loras_with_audio: bool = False
     """Whether a clip that follows an audio track can also pick LoRAs. An engine whose audio
-    path cannot apply them says so here, and the form clears the picks when a track is set."""
+    path cannot apply them says so here, and the form clears the picks when a track is set. A
+    mode can say otherwise for itself."""
     estimate: VideoEstimate | None = None
     """The constants of the time that a clip costs. None means that a plan names no seconds."""
     load_seconds: float | None = None
@@ -394,10 +430,11 @@ class VideoCapabilities:
             raise ValueError(f"the media budget cannot pass the {MAX_CLIP_MEGABYTES:g} MB the request reader takes")
         for mode in self.modes:
             _check_listing(mode)
+            _check_source_sound(mode)
             if mode.can_skip_audio and not mode.derived_can_skip_audio and not self.can_skip_audio:
                 raise ValueError(f"mode {mode.id!r} leaves its sound out, so the model declares can_skip_audio")
-        modes = tuple(self._with_references(mode) for mode in self.modes)
-        object.__setattr__(self, "modes", tuple(self._with_silence(mode) for mode in modes))
+        modes = tuple(self._with_silence(self._with_references(mode)) for mode in self.modes)
+        object.__setattr__(self, "modes", tuple(self._with_lora_audio(mode) for mode in modes))
 
     def _with_silence(self, mode: VideoMode) -> VideoMode:
         if mode.can_skip_audio is not None and not mode.derived_can_skip_audio:
@@ -405,23 +442,37 @@ class VideoCapabilities:
         reads_clip = mode.needs_clip or mode.kind(SOURCE) is not None
         return replace(mode, can_skip_audio=self.can_skip_audio and not reads_clip, derived_can_skip_audio=True)
 
+    def _with_lora_audio(self, mode: VideoMode) -> VideoMode:
+        if mode.loras_with_audio is not None and not mode.derived_loras_with_audio:
+            return mode
+        return replace(mode, loras_with_audio=self.loras_with_audio, derived_loras_with_audio=True)
+
     def _with_references(self, mode: VideoMode) -> VideoMode:
         """The mode's reference contract, and the fields a client and the controller read
         from it. A declared contract wins; otherwise the fields above derive one."""
         if mode.references and not mode.derived_references:
             keyframe = mode.kind(KEYFRAME)
             picture = mode.kind(PICTURE)
-            track = mode.kind(AUDIO)
+            role = _default_audio_role(mode)
             return replace(
                 mode,
                 min_references=keyframe.minimum if keyframe else 0,
                 max_references=keyframe.maximum if keyframe else 0,
                 max_pictures=picture.maximum if picture else 0,
                 keyframes_at_ends=bool(keyframe and keyframe.positions == (0, -1)),
-                accepts_audio=track is not None,
-                reference_audio=bool(track and track.role == REFERENCE),
+                accepts_audio=bool(role),
+                reference_audio=role == REFERENCE,
+                default_audio_role=role,
+                derived_default_audio_role=not _named_role(mode),
             )
-        return replace(mode, references=self._reference_kinds(mode), derived_references=True)
+        kinds = self._reference_kinds(mode)
+        return replace(
+            mode,
+            references=kinds,
+            derived_references=True,
+            default_audio_role=_default_audio_role(replace(mode, references=kinds)),
+            derived_default_audio_role=not _named_role(mode),
+        )
 
     def _reference_kinds(self, mode: VideoMode) -> tuple[ReferenceKind, ...]:
         kinds = []
@@ -507,6 +558,36 @@ class VideoCapabilities:
 
     def adapters_for(self, mode_id: str) -> tuple[VideoAdapter, ...]:
         return tuple(adapter for adapter in self.adapters if adapter.mode == mode_id)
+
+
+def _named_role(mode: VideoMode) -> str:
+    """The default role the mode itself names, or empty when it names none."""
+    return "" if mode.derived_default_audio_role else mode.default_audio_role
+
+
+def _default_audio_role(mode: VideoMode) -> str:
+    """The role of a track sent without one, from the mode's audio kinds. A mode without a track
+    has none, whatever it names, so a copy that drops its track stays valid."""
+    roles = {kind.role for kind in mode.references if kind.kind == AUDIO}
+    if not roles:
+        return ""
+    named = _named_role(mode)
+    if named:
+        if named not in roles:
+            raise ValueError(f"mode {mode.id!r} defaults its track to {named!r}, a role it lacks")
+        return named
+    if len(roles) > 1:
+        raise ValueError(f"mode {mode.id!r} takes a drive track and an audio reference, so it names default_audio_role")
+    return roles.pop()
+
+
+def _check_source_sound(mode: VideoMode) -> None:
+    if mode.source_sound_label not in SOURCE_SOUND_LABELS:
+        raise ValueError(
+            f"mode {mode.id!r} names its source's sound {mode.source_sound_label!r}, not one of {SOURCE_SOUND_LABELS}"
+        )
+    if mode.source_sound_label != SOURCE_SOUND_NEVER and not mode.source_label:
+        raise ValueError(f"mode {mode.id!r} names its source's sound, so it names the source too: set source_label")
 
 
 def _check_listing(mode: VideoMode) -> None:

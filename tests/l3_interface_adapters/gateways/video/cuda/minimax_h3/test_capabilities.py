@@ -8,6 +8,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
     CAPABILITIES,
     FLASH_CAPABILITIES,
     FLASH_ESTIMATE,
+    GENERATE,
     MAX_FRAMES,
     MAX_PICTURES,
     MIN_CLIP_FRAMES,
@@ -328,3 +329,10 @@ def test_the_source_modes_take_no_fast_mode(capabilities):
     for mode_id in ("edit", "extend", "video_to_audio"):
         assert "has no Fast mode" in _mode(capabilities, mode_id).no_fast
     assert not _mode(capabilities, "generate").no_fast
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_track_without_a_role_stays_a_reference_whatever_order_the_kinds_take(order):
+    declared = replace(GENERATE, references=GENERATE.references[::order])
+
+    assert replace(CAPABILITIES, modes=(declared,)).mode("generate").default_audio_role == REFERENCE

@@ -59,6 +59,8 @@ def plan_document(
         document["reference_labels"] = [
             {"kind": one.kind, "labels": list(one.labels)} for one in response.reference_labels
         ]
+        if response.notes:
+            document["notes"] = list(response.notes)
     return document
 
 
