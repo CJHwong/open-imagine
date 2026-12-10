@@ -205,11 +205,12 @@ SPARK_ROWS = {
 @pytest.mark.parametrize(
     ("estimate", "figures"),
     (
-        # C4 and C5 read the text figure of their pictures (the text line plus 3.5 GiB a picture),
-        # which sits above their own measured points, 72.3 and 84.1 on base: see the floor in
-        # `estimate_with`.
-        (estimate_peak_gib, {"C4": 75.3, "C1": 72.3, "C2": 76.8, "C5": 106.1}),
-        (flash_memory_estimate.estimate_peak_gib, {"C4": 54.0, "C1": 50.7, "C2": 60.6, "C5": 92.3}),
+        # C4 reads the measured text figure of its picture (the text line plus 3.5 GiB), above
+        # its own 72.3 on base: see the floor in `estimate_with`. C5 reads its own measurement:
+        # the text figure of nine pictures is past the large text run, an inference, and an
+        # inference never overrides a measured row.
+        (estimate_peak_gib, {"C4": 75.3, "C1": 72.3, "C2": 76.8, "C5": 84.1}),
+        (flash_memory_estimate.estimate_peak_gib, {"C4": 54.0, "C1": 50.7, "C2": 60.6, "C5": 68.6}),
     ),
     ids=("base", "flash"),
 )
@@ -407,3 +408,19 @@ def test_a_source_plan_never_reads_under_a_raw_source_of_any_common_size(plan):
 
 def test_a_source_too_small_for_the_run_is_priced_on_its_own_size():
     assert estimate_peak_gib({"mode": "extend", "num_frames": 73, "source_width": 100, "source_height": 100}) == 72.3
+
+
+@pytest.mark.parametrize(
+    ("estimate", "measured"),
+    ((estimate_peak_gib, 84.1), (flash_memory_estimate.estimate_peak_gib, 68.6)),
+    ids=("base", "flash"),
+)
+def test_c5_reads_its_own_measurement_over_the_inferred_text_figure(estimate, measured):
+    """Without its clip, C5's nine pictures read 106.1 on base and 92.3 on Flash, a Bounded
+    figure past the large text run. The run itself measured 84.1 and 68.6."""
+    width, height, references = SPARK_ROWS["C5"]
+    payload = {"mode": "generate", "width": width, "height": height, "num_frames": 124, "references": references}
+    pictures = {**payload, "references": [entry for entry in references if entry["kind"] == "picture"]}
+
+    assert isinstance(estimate(pictures), Bounded)
+    assert estimate(payload) == measured and not isinstance(estimate(payload), Bounded)

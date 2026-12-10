@@ -178,15 +178,19 @@ def estimate_with(fit: CudaFit, payload: Mapping[str, object], reference_edge: i
         # The text line's picture term is a cold-case allowance, so a small run with pictures
         # can read above the measured media line. Admission never reads less for a request that
         # holds more, so the figure is at least that of the same request without its clips and
-        # sounds.
+        # sounds. The one exception: an inferred text figure, such as nine pictures past the
+        # large text run, never overrides a measured media row.
         stills = replace(media, references=tuple(facts for facts in media.references if facts.kind == PICTURE))
         return _at_least(figure, _generate_peak(fit, width, height, frames, stills))
     return _generate_peak(fit, width, height, frames, media)
 
 
 def _at_least(figure: float | None, floor: float | None) -> float | None:
-    """`figure`, or `floor` when the figure reads under it; None stays None."""
+    """`figure`, or `floor` when the figure reads under it, except that an inferred (Bounded)
+    floor never overrides a measured figure. None stays None."""
     if figure is None or floor is None or figure >= floor:
+        return figure
+    if isinstance(floor, Bounded) and not isinstance(figure, Bounded):
         return figure
     return floor
 
