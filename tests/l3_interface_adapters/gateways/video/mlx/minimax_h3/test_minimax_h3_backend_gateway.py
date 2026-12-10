@@ -1886,3 +1886,29 @@ def test_a_mode_that_takes_loras_with_a_track_lets_them_through(offered):
     MinimaxH3BackendGateway(offered).run(driven)
 
     assert sent[0]["loras"][0]["scale"] == 1.0
+
+
+@pytest.mark.parametrize("error", [RuntimeError("probe"), subprocess.TimeoutExpired("ffprobe", 120)])
+def test_a_sound_probe_that_fails_or_hangs_names_no_file(ready, monkeypatch, error):
+    def fail(_data):
+        raise error
+
+    monkeypatch.setattr(h3_gateway, "has_sound", fail)
+    listed = job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"))
+
+    with pytest.raises(InvalidJob, match=r"^H3 could not read audio reference 1\. Choose another track\.$"):
+        MinimaxH3BackendGateway(with_reference_pack(ready)).run(listed)
+
+
+def test_a_flash_edit_without_its_reference_pack_names_the_pack_beside_pictures_and_a_clip(flash_ready):
+    edit = replace(
+        edit_job(frames=90),
+        mode="edit",
+        pictures=(picture(),),
+        clips=(reference_clip(),),
+        order=("picture", "video"),
+    )
+
+    with pytest.raises(InvalidJob, match=r"^The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete\."):
+        MinimaxH3FlashBackendGateway(flash_ready).run(edit)
+    flash_ready.run_process.assert_not_called()

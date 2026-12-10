@@ -1016,4 +1016,14 @@ def test_an_mlx_edit_with_keyframes_clips_and_sounds_names_each_as_the_worker_do
     shown = written(keyframes, [clip(True), object(), clip(True), Sound(np.zeros((2, 10), np.float32))])
 
     assert sorted(labels) == sorted(shown) and notes == ()
-    assert labels[:2] == ["<Audio 1>", "<Video 1>"]
+    # Each input keeps the label the encoder gives it: the source first, the keyframes from
+    # <Picture 1>, the picture after them, then the clip and the sound.
+    assert labels == [
+        "<Audio 1>",
+        "<Video 1>",
+        *[f"<Picture {n + 1}>" for n in range(keyframes)],
+        f"<Picture {keyframes + 1}>",
+        "<Audio 2>",
+        "<Video 2>",
+        "<Audio 3>",
+    ]

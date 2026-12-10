@@ -166,7 +166,11 @@ def _ordered_references(job, edge=None):
             entries.append(_clip_entry(item, clips, edge))
         else:
             sounds += 1
-            if not has_sound(item.data):
+            try:
+                readable = has_sound(item.data)
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+                readable = False
+            if not readable:
                 raise InvalidJob(f"H3 could not read audio reference {sounds}. Choose another track.")
             entries.append({"kind": "audio", "data": base64.b64encode(item.data).decode()})
     return entries
@@ -301,7 +305,9 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob("An H3 keyframe has no strength setting. Send a strength of 1.")
         if job.seed is not None and (type(job.seed) is not int or not 0 <= job.seed < 2**32):
             raise InvalidJob("Choose an H3 seed between 0 and 4294967295.")
-        max_pictures = self._capabilities.mode("generate").max_pictures
+        # The job's own mode: an edit takes pictures on a Flash record without the picture pack too,
+        # and its run names the pack it lacks.
+        max_pictures = self._capabilities.mode(job.mode).max_pictures
         # Pictures beside a clip or a sound run on the reference pack, which the check below names.
         picture_pack = self._variant.picture_pack if job.pictures and not listed else None
         if picture_pack and not max_pictures:
