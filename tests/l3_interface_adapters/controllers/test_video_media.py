@@ -1600,3 +1600,14 @@ def test_a_plan_with_has_audio_and_no_role_is_refused_on_a_mode_that_requires_on
         body(has_audio=True, audio_role="reference", picture_count=1), "video-fake", capabilities(ROLE_REQUIRED)
     )
     assert planned.mode == "generate"
+
+
+def test_a_plan_weighs_a_clip_beside_a_keyframe_it_is_not_sent():
+    """The held-media budget weighs what the plan was sent. A keyframe that names a result has no
+    bytes to weigh, so it is counted and never decoded."""
+    both = replace(WITH_KEYFRAMES, clips_with_keyframes=True)
+    keyframe = {"result_id": "earlier-image", "frame_index": 0, "strength": 1.0}
+
+    planned = plan_request(body(references=[keyframe, clip()]), "video-fake", capabilities(both))
+
+    assert planned.references == 1
