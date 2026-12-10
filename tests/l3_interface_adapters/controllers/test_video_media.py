@@ -1352,3 +1352,29 @@ def test_a_plan_weighs_the_media_it_holds_against_the_run_s_one_budget():
 
     assert outcomes(REFERENCE_GENERATE, fields, max_media_megabytes=limit) == (answer, answer)
     assert outcomes(REFERENCE_GENERATE, fields, max_media_megabytes=1.0) == ("accepted", "accepted")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"references": [{"kind": "picture", "name": "cast.png", "width": 32, "height": 24}]},
+        {"references": [{"kind": "picture", "result_id": "op-1"}]},
+        {"pictures": [{"name": "cast.png", "width": 32, "height": 24}]},
+        {"pictures": [{"result_id": "op-1"}]},
+    ],
+)
+def test_a_plan_counts_a_picture_it_is_not_sent_at_the_widest(fields):
+    # A picture with no image, or one that names an earlier result, counts as a 4:1 picture. Its
+    # declared 32 x 24 would take 336 rows; the budget never reads it.
+    planned = plan_request(body(**fields), "video-fake", capabilities(budgeted(1024)))
+
+    assert planned.pictures == 1
+    assert planned.notes[-1].startswith("The reference budget counted each picture sent without its image")
+    with pytest.raises(InvalidJob, match=over(1024, 1023)):
+        plan_request(body(**fields), "video-fake", capabilities(budgeted(1023)))
+
+
+def test_a_plan_sent_its_pictures_adds_no_budget_note():
+    planned = plan_request(body(references=[picture()]), "video-fake", capabilities(budgeted(1024)))
+
+    assert planned.notes == ()

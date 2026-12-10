@@ -49,6 +49,7 @@ from studio.l3_interface_adapters.controllers.video_media import (
     check_counts,
     check_track,
     decode_track,
+    is_declared,
     listed_media,
     source_clip,
     track_role,
@@ -304,8 +305,8 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     if loras and audio and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))
-    if mode.max_reference_rows is not None and counts.pictures and "picture_count" in payload:
-        notes = (*notes, BUDGET_NOTE)
+    if mode.max_reference_rows is not None and counts.pictures:
+        notes = (*notes, *_budget_notes(payload, mode))
     return PlanVideoRequest(
         backend=backend_id,
         mode=mode.id,
@@ -423,12 +424,14 @@ def _listed_rows(
 
 def _planned_rows(payload: Mapping, mode: VideoMode, counts: MediaCounts, target: tuple[int, int]) -> int:
     """The rows of a plan's references, as the run counts them. A picture sent with its image
-    counts at that image's size; a `picture_count` picture counts at the most it can take."""
+    counts at that image's size; a `picture_count` picture, and a picture the plan is not sent,
+    counts at the most it can take. A declared width and height never stand in for the image."""
     _, picture_entries, listed = _split_references(payload.get("references", []), mode)
     if "picture_count" in payload:
         pictures: Sequence[tuple[int, int] | None] = [None] * counts.pictures
     else:
-        pictures = [_png_size(picture.png) for picture in _pictures(_merged_pictures(payload, picture_entries), mode)]
+        merged = _pictures(_merged_pictures(payload, picture_entries), mode, plan=True)
+        pictures = [_png_size(picture.png) if picture.png else None for picture in merged]
     clip_sounds = [with_sound(entry) for entry in listed if entry.get("kind") == VIDEO]
     sounds = sum(entry.get("kind") == AUDIO for entry in listed) + counts.reference_track
     assert mode.max_reference_rows is not None  # the caller checks it
@@ -439,6 +442,23 @@ BUDGET_NOTE = (
     "The reference budget counted each picture of picture_count as a 4:1 picture, the most a picture "
     "takes. Send the pictures themselves to count them at their own size."
 )
+
+
+DESCRIBED_NOTE = (
+    "The reference budget counted each picture sent without its image as a 4:1 picture, the most a "
+    "picture takes. A declared width and height do not count. Send the pictures themselves to count "
+    "them at their own size."
+)
+
+
+def _budget_notes(payload: Mapping, mode: VideoMode) -> tuple[str, ...]:
+    """Why the plan counted a picture at the most it can take: a `picture_count`, or a picture
+    it describes without its image."""
+    if "picture_count" in payload:
+        return (BUDGET_NOTE,)
+    _, picture_entries, _ = _split_references(payload.get("references", []), mode)
+    described = any(is_declared(entry) for entry in _merged_pictures(payload, picture_entries))
+    return (DESCRIBED_NOTE,) if described else ()
 
 
 def _png_size(png: bytes) -> tuple[int, int]:
@@ -483,7 +503,9 @@ def _check_held_media(
         return
     sent_source = source_clip(source, mode, capabilities) if source is not None and not _names_result(source) else None
     references = _references(keyframes, num_frames, capabilities, mode) if keyframes else ()
-    pictures = () if "picture_count" in payload else _pictures(_merged_pictures(payload, picture_entries), mode)
+    pictures = (
+        () if "picture_count" in payload else _pictures(_merged_pictures(payload, picture_entries), mode, plan=True)
+    )
     audio = _audio(payload.get("audio"), mode, capabilities) if payload.get("audio") is not None else None
     check_budget(capabilities, _media_sizes(references, pictures, audio, held, sent_source))
 
@@ -569,7 +591,7 @@ def _picture_count(payload: Mapping, mode: VideoMode) -> int:
     _, picture_entries, _ = _split_references(payload.get("references", []), mode)
     merged = _merged_pictures(payload, picture_entries)
     if "picture_count" not in payload:
-        return len(_pictures(merged, mode))
+        return len(_pictures(merged, mode, plan=True))
     if merged:
         raise InvalidJob("Send pictures or picture_count, not both.")
     count = payload["picture_count"]
@@ -1030,17 +1052,21 @@ def _source_frames(mode: VideoMode, capabilities: VideoCapabilities) -> int:
     return round(limit * capabilities.frame_rate) if limit else MAX_SOURCE_FRAMES
 
 
-def _pictures(values, mode: VideoMode) -> tuple[VideoPicture, ...]:
+def _pictures(values, mode: VideoMode, plan: bool = False) -> tuple[VideoPicture, ...]:
     if len(values) > mode.max_pictures:
         if not mode.max_pictures:
             raise InvalidJob("This video model takes no pictures. Use keyframes instead.")
         raise InvalidJob(f"A video can use at most {mode.max_pictures} pictures")
-    return tuple(_picture(value) for value in values)
+    return tuple(_picture(value, plan) for value in values)
 
 
-def _picture(value) -> VideoPicture:
+def _picture(value, plan: bool = False) -> VideoPicture:
+    """A picture, decoded. A plan takes a picture it is not sent, such as one that names an
+    earlier result, without its bytes."""
     if not isinstance(value, Mapping):
         raise InvalidJob("Each picture must be an object")
+    if plan and is_declared(value):
+        return VideoPicture(str(value.get("name") or ""), b"")
     name = value.get("name")
     if not isinstance(name, str) or not name.strip():
         raise InvalidJob("Each picture needs a name")

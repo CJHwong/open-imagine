@@ -69,6 +69,16 @@ def check_clip_sound(entries: list, mode: VideoMode) -> None:
             raise InvalidJob(f"This video model reads reference clip {number} without its sound. Turn its sound off.")
 
 
+MEDIA_FIELDS = ("image", "data")
+"""The fields that carry a medium's bytes: a still's `image`, and every other medium's `data`."""
+
+
+def is_declared(value) -> bool:
+    """Whether a plan entry describes a medium without sending it: no `image` and no `data`. An
+    entry that names an earlier result is one, because a plan holds no key to read it."""
+    return isinstance(value, Mapping) and not any(field in value for field in MEDIA_FIELDS)
+
+
 def with_sound(entry: Mapping) -> bool:
     """Whether a reference clip brings its own sound. It has none unless the request says so."""
     value = entry.get("with_sound", False)
