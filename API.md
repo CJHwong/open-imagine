@@ -653,7 +653,7 @@ A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route 
 | `estimate.resident` | Whether the studio holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
 | `estimate.with_load_seconds` | The time with the model load. See "Load". |
 | `reference_labels` | Video only. The prompt's name for each reference, in the order the model reads them. See below. |
-| `label_notes` | Video only, and only when a label rests on what the plan could not read. See below. |
+| `notes` | Video only, and only when the plan assumed what it could not read: a source's sound for its labels, or a picture's size for the reference budget. See below. |
 | `estimate.may_add` | Costs that a first run may add, such as a compile for a new shape. No figure holds them. |
 
 ### Stages
@@ -694,22 +694,18 @@ A mode with `max_reference_rows` caps the packed rows its references take togeth
 - A picture keeps its shape, `picture_edge` on its short side, and takes one row per 32-pixel cell.
 - A sound, or a clip's sound, is cut to the clip's length and takes `sound_rows_per_second` rows a second.
 
-A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan counts the same way, from what it can read:
+A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan counts by the same rule, so a plan never accepts what the run refuses:
 
-- A picture entry sent with its `image` counts at that image's size.
-- A picture entry may declare `width` and `height` in its place, both positive integers.
-- A clip entry may declare `seconds`, `width` and `height`, and an audio entry `seconds`.
-- A picture of `picture_count`, or an entry with nothing declared, counts at the most it can take: a 4:1 picture, or a clip or a sound at the clip's full length.
-- A reference track, sent or stood in for by `has_audio` in the `reference` role, counts as a sound at the clip's full length.
-
-A run ignores the declared fields: it counts what it reads.
+- A picture sent with its `image`, in `pictures` or in `references`, counts at that image's size.
+- A picture of `picture_count` counts at the most a picture takes, a 4:1 picture. The plan then says so in `notes`.
+- A clip, a sound and a reference track, sent or stood in for by `has_audio` in the `reference` role, count as the run counts them, at the clip's full length.
 
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
 
 1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`. The mode's `source_sound_label` says when the source's sound takes `<Audio 1>` before it:
    - `never`: the source has no audio label.
    - `always`: the runtime hands the model the source's sound track, silent or not, so the source is `<Audio 1>` and `<Video 1>`.
-   - `when_present`: the source takes `<Audio 1>` only when the clip carries sound. Send `source_has_audio`, read off the clip, to plan the labels the run will use. Without it the plan assumes the sound and says so in `label_notes`. `source_has_audio` belongs to a plan only: a run that sends it gets `400`, and a mode without a source gets `400`.
+   - `when_present`: the source takes `<Audio 1>` only when the clip carries sound. Send `source_has_audio`, read off the clip, to plan the labels the run will use. Without it the plan assumes the sound and says so in `notes`. `source_has_audio` belongs to a plan only: a run that sends it gets `400`, and a mode without a source gets `400`.
 2. Keyframes, as `<Picture n>`, when the mode sets `numbered_keyframes`, or when a picked LoRA sets `keyframes_as_pictures`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
 3. The pictures of the `pictures` field, or `picture_count` of them.
 4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`. A video kind whose `with_sound` is false takes its clips without their sound, and refuses `with_sound: true` with `400`, naming the clip.

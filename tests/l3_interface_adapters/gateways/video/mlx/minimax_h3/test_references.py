@@ -875,7 +875,7 @@ def plan_labels(record, **fields):
     from studio.l3_interface_adapters.controllers.video_controller import plan_request
 
     planned = plan_request({**EDIT_BODY, "picture_count": 1, **fields}, record.backend_id, record)
-    return [label for item in planned.reference_labels for label in item.labels], planned.label_notes
+    return [label for item in planned.reference_labels for label in item.labels], planned.notes
 
 
 @pytest.mark.parametrize("sound", [True, False])
@@ -945,3 +945,49 @@ def test_a_remake_plan_checks_the_source_sound_it_is_sent_though_its_runtime_dro
     with pytest.raises(InvalidJob, match="source_has_audio must be a boolean"):
         plan_labels(record, source_has_audio="yes", **picks)
     assert plan_labels(record, source_has_audio=True, **picks) == (["<Video 1>", "<Picture 1>"], ())
+
+
+def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_runtime_writer():
+    # The same body goes to the plan and to the run. The run's references reach the child in the
+    # order clip_payload sends them, and the runtime's own writer labels that list.
+    import io
+
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request, video_job
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        clip_payload,
+    )
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 24)).save(buffer, format="PNG")
+    picture = {"kind": "picture", "name": "cast.png", "image": base64.b64encode(buffer.getvalue()).decode()}
+    mp4 = base64.b64encode(b"\x00\x00\x00\x18ftypmp42").decode()
+    wav = base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt ").decode()
+    body = {
+        "prompt": "p",
+        "width": 512,
+        "height": 288,
+        "num_frames": 73,
+        "frame_rate": 24,
+        "seed": 1,
+        "references": [
+            picture,
+            {"kind": "video", "name": "walk.mp4", "data": mp4, "with_sound": True},
+        ],
+        "audio": {"name": "voice.wav", "data": wav, "role": "reference"},
+    }
+    sent = clip_payload(video_job(body, CAPABILITIES))["references"]
+    shown = [
+        clip(entry["sound"])
+        if entry["kind"] == "video"
+        else Sound(np.zeros((2, 10), np.float32))
+        if entry["kind"] == "audio"
+        else object()
+        for entry in sent
+    ]
+    plan = plan_request(body, CAPABILITIES.backend_id, CAPABILITIES)
+
+    labels = [label for item in plan.reference_labels for label in item.labels]
+
+    assert labels == written(0, shown)
+    assert labels == ["<Picture 1>", "<Audio 1>", "<Video 1>", "<Audio 2>"]

@@ -1552,12 +1552,12 @@ def plan_schemas() -> dict[str, Any]:
                         },
                     },
                 },
-                "label_notes": {
+                "notes": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Video only, and present only when a label depends on what the plan could not "
-                    "read: an edit whose source sound the runtime names when the source carries one, planned "
-                    "without source_has_audio. The labels then assume the source carries sound",
+                    "description": "Video only, and present only when the plan assumed what it could not read: "
+                    "the sound of an edit's source, planned without source_has_audio, which the labels then "
+                    "assume; or the size of a picture_count picture, which the reference budget counts at 4:1",
                 },
             },
         },

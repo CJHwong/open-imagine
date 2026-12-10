@@ -157,7 +157,9 @@ def test_every_reference_together_stays_under_the_mode_total():
 def test_a_mode_built_from_flags_keeps_its_older_answers():
     older = VideoMode("generate", "Generate", accepts_audio=True, reference_audio=True, max_pictures=9)
 
-    with pytest.raises(InvalidJob, match="A audio reference travels in its own field"):
+    with pytest.raises(
+        InvalidJob, match=r"This mode takes its audio as a track\. Send it in audio, not in references\."
+    ):
         video_job(body(references=[picture(), sound()]), capabilities(older))
     with pytest.raises(InvalidJob, match="not 'video'"):
         video_job(body(references=[clip()]), capabilities(older))
@@ -170,10 +172,28 @@ def test_a_mode_that_declares_no_clip_refuses_one_as_before():
         video_job(body(references=[clip()]), capabilities(pictures_only))
 
 
-@pytest.mark.parametrize("kind", ["source", "clip", "image"])
-def test_a_kind_with_its_own_field_is_refused_in_the_array(kind):
-    with pytest.raises(InvalidJob, match=f"A {kind} reference travels in its own field"):
+@pytest.mark.parametrize(
+    ("kind", "answer"),
+    [
+        ("source", "The source clip goes in source, not in references. Move it there."),
+        ("clip", "The clip to edit goes in clip, not in references. Move it there."),
+        ("image", 'A video takes no image reference. Send the picture with kind "picture", or as a keyframe.'),
+    ],
+)
+def test_a_kind_with_its_own_field_is_refused_in_the_array(kind, answer):
+    with pytest.raises(InvalidJob) as refused:
         video_job(body(references=[{"kind": kind}]), capabilities())
+
+    assert str(refused.value) == answer
+
+
+def test_an_audio_reference_on_a_remake_says_to_remove_it():
+    edit_body = source_body("edit", loras=[{"id": "remake"}], references=[pinned(12), sound()])
+
+    with pytest.raises(InvalidJob) as refused:
+        video_job(edit_body, remake_offer())
+
+    assert str(refused.value) == "This mode takes no audio reference. Remove it from references."
 
 
 def test_a_track_role_says_drive_or_reference():
@@ -1067,7 +1087,7 @@ def test_a_source_sound_rule_other_than_when_present_ignores_what_the_plan_is_se
     mode = replace(SOUNDED_EDIT, source_sound_label=label)
     planned = plan_request(body(mode="edit", source_has_audio=sent), "video-fake", capabilities(mode))
 
-    assert (planned.reference_labels[0].labels[0], planned.label_notes) == (first, ())
+    assert (planned.reference_labels[0].labels[0], planned.notes) == (first, ())
 
 
 # A budget for the listed references. The body is 145 frames at 24 fps: a clip of unknown size and
@@ -1101,19 +1121,29 @@ def test_a_run_and_its_plan_count_the_listed_references_alike(fields, total):
     assert outcomes(budgeted(total - 1), fields) == (over(total, total - 1), over(total, total - 1))
 
 
-def test_a_plan_counts_a_clip_and_a_sound_from_the_size_and_length_it_declares():
-    declared = [
-        {**picture(), "width": 32, "height": 24},
-        clip(seconds=1.0, width=512, height=288),
-        {**sound(), "seconds": 2.0},
-    ]
-    planned = plan_request(
-        body(references=declared), "video-fake", capabilities(budgeted(TEST_PICTURE + 7 * 144 + 160))
-    )
+@pytest.mark.parametrize(
+    ("fields", "total"),
+    [
+        # A declared size and length do not change the count: the run cannot read them yet.
+        ({"references": [picture(), clip(width=1280, height=720)]}, TEST_PICTURE + WORST_CLIP),
+        ({"references": [picture(), clip(seconds=1.0)]}, TEST_PICTURE + WORST_CLIP),
+        ({"references": [picture(), {**sound(), "seconds": 0.5}]}, TEST_PICTURE + WORST_SOUND),
+        # The older pictures field counts each picture at its own size on both sides.
+        ({"pictures": [picture()], "references": [clip()]}, TEST_PICTURE + WORST_CLIP),
+    ],
+)
+def test_a_plan_counts_as_the_run_does_whatever_the_entries_declare(fields, total):
+    assert outcomes(budgeted(total), fields) == ("accepted", "accepted")
+    assert outcomes(budgeted(total - 1), fields) == (over(total, total - 1), over(total, total - 1))
 
-    assert planned.references == 0
-    with pytest.raises(InvalidJob, match=over(TEST_PICTURE + 7 * 144 + 160, TEST_PICTURE + 7 * 144 + 159)):
-        plan_request(body(references=declared), "video-fake", capabilities(budgeted(TEST_PICTURE + 7 * 144 + 159)))
+
+def test_a_plan_with_an_unreadable_picture_refuses_it_as_the_run_does():
+    from studio.l1_entities.errors import UnreadableImage
+
+    with pytest.raises(UnreadableImage):
+        plan_request(
+            body(references=[{**picture(), "image": "not a png"}]), "video-fake", capabilities(budgeted(100_000))
+        )
 
 
 def test_a_plan_counts_a_picture_it_cannot_measure_at_the_widest():
@@ -1121,26 +1151,10 @@ def test_a_plan_counts_a_picture_it_cannot_measure_at_the_widest():
     planned = plan_request(body(**fields), "video-fake", capabilities(budgeted(1024 * 2)))
 
     assert planned.pictures == 2
+    assert planned.notes[-1].startswith("The reference budget counted each picture of picture_count as a 4:1")
+    assert plan_request(body(**fields), "video-fake", capabilities()).notes == ()
     with pytest.raises(InvalidJob, match=over(2048, 2047)):
         plan_request(body(**fields), "video-fake", capabilities(budgeted(1024 * 2 - 1)))
-
-
-@pytest.mark.parametrize(
-    ("entry", "message"),
-    [
-        ({**picture(), "width": 32}, "width and height are positive integers"),
-        ({**picture(), "width": 0, "height": 24}, "width and height are positive integers"),
-        (clip(seconds="1"), "seconds is a positive number"),
-        (clip(seconds=float("inf")), "seconds is a positive number"),
-        ({**sound(), "seconds": -1}, "seconds is a positive number"),
-        ({**picture(), "image": "not a png"}, "Could not read"),
-    ],
-)
-def test_a_plan_refuses_a_size_or_a_length_it_cannot_count(entry, message):
-    from studio.l1_entities.errors import UnreadableImage
-
-    with pytest.raises((InvalidJob, UnreadableImage), match=message):
-        plan_request(body(references=[picture(), entry]), "video-fake", capabilities(budgeted(100_000)))
 
 
 def test_a_mode_without_a_budget_counts_nothing():

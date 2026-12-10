@@ -139,9 +139,9 @@ class VideoMode:
     """The packed rows the references of a run may take together: its clips, its pictures, its
     sounds and a track in the reference role. None sets no budget. It is not the whole
     conditioning: the source clip of an edit, the keyframes and a drive track keep their own
-    limits, and the memory estimate charges them. A plan counts each reference from its declared
-    size and length, or at the most it can take; a run counts the pictures it decodes and each
-    clip, sound and reference track at the target's length."""
+    limits, and the memory estimate charges them. A plan and a run count alike: each picture at
+    its own size, or at 4:1 when a plan has only `picture_count`, and each clip, sound and
+    reference track at the target's length."""
     source_sound_label: str = SOURCE_SOUND_NEVER
     """Whether the prompt names the source clip's sound as <Audio 1>, ahead of its <Video 1>: never,
     `when_present` when the source carries sound, or `always`. It follows what the runtime hands

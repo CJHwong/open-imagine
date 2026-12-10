@@ -1327,7 +1327,7 @@ def test_a_video_plan_is_the_video_controller_s_plan_as_a_document():
     assert document["estimate"]["excludes"] == ["queue wait"]
     assert document["estimate"]["total_seconds"] == 280.0
     assert document["reference_labels"] == []
-    assert "label_notes" not in document
+    assert "notes" not in document
 
 
 def test_a_video_plan_document_carries_the_notes_its_labels_rest_on():
@@ -1341,7 +1341,7 @@ def test_a_video_plan_document_carries_the_notes_its_labels_rest_on():
 
     document = api_for(FakeController(), video=PlanningVideo(response)).video_plan({"width": 960})
 
-    assert document["label_notes"] == ["assumed sound"]
+    assert document["notes"] == ["assumed sound"]
 
 
 def test_a_video_plan_document_lists_the_reference_labels():
@@ -2697,7 +2697,10 @@ def test_admission_plans_a_track_in_its_own_role_as_before():
     ("entry", "message"),
     [
         ({"kind": "video", "name": "walk.mp4", "data": "AAAA"}, "not 'video'"),
-        ({"kind": "audio", "name": "rain.wav", "data": "AAAA"}, "A audio reference travels in its own field"),
+        (
+            {"kind": "audio", "name": "rain.wav", "data": "AAAA"},
+            "This mode takes its audio as a track. Send it in audio",
+        ),
     ],
 )
 def test_admission_keeps_the_older_answer_for_a_kind_the_runtime_does_not_list(entry, message):
