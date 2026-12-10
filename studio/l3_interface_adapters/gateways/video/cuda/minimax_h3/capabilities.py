@@ -82,11 +82,16 @@ REFERENCE_EDGE = 288
 # 45.2 s against 43.3 s and 157 s.
 PICTURE_EDGE = 512
 # The studio holds only a clip's bytes, so it counts each clip on the widest canvas a clip takes at
-# REFERENCE_EDGE, 154 cells, cut to the target's length. The budget is the longest clip that ran:
-# L1 on the DGX Spark on 2026-12-11, one 345-frame clip at 3.3:1, which takes those 154 cells, 102
-# latent frames (5 x 20 + 2): 102 x 154 = 15,708 rows. Base took 353.9 s at a floor of 47.48 GiB,
-# Flash 276.2 s at 63.76 GiB. B3's three 73-frame clips count 3 x 22 x 154 = 10,164.
-REFERENCE_ROWS = 15_708
+# REFERENCE_EDGE, 154 cells, cut to the target's length, and a clip sent with its sound adds the
+# sound's rows. The budget is the longest clip that ran, with its sound: one 345-frame clip at
+# 3.3:1, which takes those 154 cells, 102 latent frames (5 x 20 + 2): 102 x 154 = 15,708 rows, and
+# its 14.375 s of sound, 575 latents on two channels: 1,150. 15,708 + 1,150 = 16,858.
+# On the DGX Spark on 2026-12-11, 512 x 288 x 345, without its sound (L1) Base took 353.9 s at a
+# floor of 47.48 GiB and Flash 276.2 s at 63.76 GiB; with its sound (L1s) Base took 375.3 s at
+# 47.41 GiB and Flash 283.2 s at 63.94 GiB. Three 107-frame clips (B3-107, 14,784 rows) took
+# 200.4 s at 51.81 GiB on Base and 159.0 s at 67.00 GiB on Flash.
+# B3's three 73-frame clips count 3 x 22 x 154 = 10,164.
+REFERENCE_ROWS = 16_858
 
 # Measured on the DGX Spark on 2026-11-21 through the Studio API: text, seed 7, sound on, Fast
 # mode (19 forwards), warm, one run at a time. A step is the gap between two step reports; the
