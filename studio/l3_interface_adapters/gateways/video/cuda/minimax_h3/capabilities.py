@@ -296,13 +296,25 @@ VIDEO_TO_AUDIO = VideoMode(
 # 28.1 s a step with its source on 288 against 58.0 s on 576, and followed the source's camera and
 # motion as closely. MiniMax's guide calls this a video editing task; the model may
 # resynthesize motion and cuts, which SGLang warns of. It takes no Fast mode this round.
+#
+# Pictures, a reference clip and an audio reference follow the source in the order sent, packed as
+# Generate packs them (edit_references), so the source stays <Video 1> and a clip after it is
+# <Video 2>. The source is a video reference in that packing, so an audio reference beside it
+# alone meets diffusers' rule. diffusers counts the source among its 3 videos and 12 references.
+# One clip and one sound until the Spark measures more: the source and the clip are two clips.
 EDIT = VideoMode(
     "edit",
     "Edit",
     references=(
         ReferenceKind(SOURCE, 1, 1, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
+        ReferenceKind(VIDEO, 0, MAX_CLIPS, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
+        ReferenceKind(AUDIO, 0, 1, role=REFERENCE),
     ),
+    lists_media=True,
+    max_media_references=UPSTREAM_REFERENCES - 1,
+    # As on Generate: a LoRA hook reads audio rows as it reads video rows.
+    loras_with_audio=True,
     sized_source=True,
     source_label=True,
     # The gateway always sends the source with its sound (edit_references), so diffusers names it

@@ -701,6 +701,51 @@ def test_an_edit_sends_its_source_with_its_sound_then_its_pictures_with_the_sour
     assert "pictures" not in payload
 
 
+def test_an_edit_lists_its_clips_and_sounds_after_its_source_in_the_order_sent():
+    """The source stays first and keeps its sound, so it is <Audio 1> and <Video 1>; the listed
+    media follow it as a Generate run lists them, and a reference track goes last."""
+    clip = VideoClipReference(name="walk.mp4", data=b"walk", with_sound=True)
+    payload = clip_payload(
+        edit_job(
+            pictures=(picture(b"cast"),),
+            clips=(clip,),
+            sounds=(sound(b"rain"),),
+            order=(AUDIO, VIDEO, PICTURE),
+            audio=sound(b"track"),
+            audio_role=REFERENCE,
+        )
+    )
+
+    assert payload["references"] == [
+        {"kind": "video", "data": encoded(b"take"), "sound": True},
+        {"kind": "audio", "data": encoded(b"rain")},
+        {"kind": "video", "data": encoded(b"walk"), "sound": True},
+        {"kind": "picture", "png": encoded(b"cast")},
+        {"kind": "audio", "data": encoded(b"track")},
+    ]
+    assert "audio" not in payload and "audio_drive" not in payload
+
+
+def test_an_edit_reference_clip_is_held_to_the_reference_clip_rule_and_its_source_to_the_source_rule():
+    clip = VideoClipReference(name="walk.mp4", data=b"walk")
+    child, probe = engine(), engine(False, {"frames": 124, "rate": 24}, {"frames": 21, "rate": 24})
+
+    with pytest.raises(InvalidJob, match=re.escape("takes a reference clip of at least 0.92 s. Use a longer clip.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(edit_job(clips=(clip,), order=(VIDEO,)))
+
+    asked = probe.request.call_args.args[0]["clips"]
+    assert [(entry["index"], entry["data"]) for entry in asked] == [(0, encoded(b"take")), (1, encoded(b"walk"))]
+    child.request.assert_not_called()
+
+
+def test_an_unreadable_edit_reference_clip_is_named_as_a_reference_clip():
+    clip = VideoClipReference(name="walk.mp4", data=b"walk")
+    child, probe = engine(), engine(False, {"frames": 124, "rate": 24}, {"error": "unreadable"})
+
+    with pytest.raises(InvalidJob, match=re.escape("MiniMax H3 could not read the reference clip.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(edit_job(clips=(clip,), order=(VIDEO,)))
+
+
 def test_an_edit_takes_the_configured_edge_and_never_puts_its_source_above_the_clip_it_makes():
     assert clip_payload(edit_job(), reference_edge=448)["reference_edge"] == 448
     assert clip_payload(edit_job(width=512, height=288), reference_edge=448)["reference_edge"] == 288

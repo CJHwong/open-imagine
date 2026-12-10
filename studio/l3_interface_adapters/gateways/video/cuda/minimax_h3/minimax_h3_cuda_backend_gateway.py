@@ -104,15 +104,15 @@ def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
 
 
 def edit_references(payload: dict, job: VideoJob, reference_edge: int) -> dict:
-    """An edit on `ref2va`: the source as <Video 1> with its own sound, then the pictures, and the
-    prompt names the edit once. The source goes on the reference edge, as a reference clip does,
+    """An edit on `ref2va`: the source as <Video 1> with its own sound, then the listed media in
+    the order sent, with a reference track last, and the prompt names the edit once. The source goes on the reference edge, as a reference clip does,
     and never above the short edge of the clip being made. Through the studio on Spark on
     2026-12-09, a 1024 x 576 x 124 edit took 28.1 s a step with its source on 288 against 58.0 s
     on 576, and followed the source's camera and motion as closely."""
     assert job.source is not None  # the controller refuses an edit without its source
     payload["prompt"] = edit_prompt(job.prompt)
     source = {"kind": "video", "data": _bytes(job.source.data), "sound": True}
-    payload["references"] = [source, *(_medium(picture) for picture in job.pictures)]
+    payload["references"] = [source, *(_medium(reference) for reference in job.reference_media())]
     payload["reference_edge"] = min(reference_edge, job.width, job.height)
     return payload
 
@@ -473,15 +473,21 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             raise InvalidJob(f"{self._capabilities.name} could not read the source clip. Send an MP4 or a MOV.")
         if not clips:
             return
-        # An edit's one clip is its source, held to the source's own rule.
-        record = self._capabilities.mode(mode)
-        kind = record.kind(SOURCE) or record.kind(VIDEO)
-        assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
-        what = "source clip" if kind.kind == SOURCE else "reference clip"
         for clip in readings[: len(clips)]:
+            kind = self._clip_kind(mode, clip["index"])
+            what = "source clip" if kind.kind == SOURCE else "reference clip"
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))
+
+    def _clip_kind(self, mode: str, index: int):
+        """The rule a clip at this place among the media is held to. A mode with a source sends
+        it first, so the clip there is the source and any clip after it a reference clip."""
+        record = self._capabilities.mode(mode)
+        source = record.kind(SOURCE)
+        kind = source if source is not None and index == 0 else record.kind(VIDEO)
+        assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
+        return kind
 
 
 def _clip_facts(reply: dict) -> ClipFacts | None:

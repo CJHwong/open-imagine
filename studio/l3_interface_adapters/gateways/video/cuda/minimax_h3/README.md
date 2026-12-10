@@ -65,7 +65,10 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   and 5. diffusers' own default is 50 points.
 
 - Edit, on base and Flash: a source clip of 22 to 345 frames as `<Video 1>`, with its own sound,
-  and up to 9 pictures after it, on `ref2va` with the released weights. The request names the
+  then up to 9 pictures, one reference clip and one audio reference in the order sent, on
+  `ref2va` with the released weights. The listed media count on after the source, so a clip with
+  its sound is `<Audio 2>` and `<Video 2>`. A reference clip there is held to the reference clip
+  rule, the source to the source rule. The extra clip and sound are not yet run on hardware. The request names the
   size and length of the clip it makes. The source goes on `reference_edge` on its short side,
   288 by default, and never above the output's short edge. On the Spark on 2026-12-09, a
   1024 x 576 edit of 124 frames took 28.1 s a step with the source on 288 against 58.0 s on 576,
@@ -336,9 +339,11 @@ What a job gets:
 - A file trained for clips without pictures does not run in a clip with pictures, and the
   reverse. A file in diffusers' own names, with no partition, is a file for clips without
   pictures.
-- A LoRA runs beside a drive or a reference track on Generate. A LoRA is a forward hook on the
-  transformer's layers, which read audio rows as they read video rows, and Remake already runs
-  its LoRA with a drive. No plain Generate has run one beside a track on hardware.
+- A LoRA runs beside a drive or a reference track on Generate and Edit. A LoRA is a forward
+  hook on the transformer's layers, which read audio rows as they read video rows, and Remake
+  already runs its LoRA with a drive. No plain Generate has run one beside a track on hardware.
+- A LoRA that declares a transformer, such as Remake, takes no pictures, clips or audio
+  references, whatever its table says: its run refuses them, and its plan does too.
 
 Some community LoRAs damage Base at the scale their card names. The table lists the LoRAs that
 were run. It is an example, not a default. Read each license before you use a LoRA.

@@ -512,14 +512,15 @@ class VideoCapabilities:
 
     def with_loras(self, mode: VideoMode, picks: tuple[LoraUse, ...]) -> VideoMode:
         """The mode with the inputs its picked LoRAs add or take away: the keyframes a LoRA adds,
-        and no plain pictures under a LoRA that takes none."""
+        and no listed media (plain pictures, reference clips, audio references) under a LoRA that
+        takes no plain pictures."""
         chosen = [lora for lora in self.loras if any(pick.id == lora.id for pick in picks)]
         added = [lora.keyframes for lora in chosen if lora.keyframes[1]]
         if not added and all(lora.pictures for lora in chosen):
             return mode
         kept = all(lora.pictures for lora in chosen)
         references = tuple(kind for kind in mode.references if kind.kind != KEYFRAME or not added)
-        references = tuple(kind for kind in references if kind.kind != PICTURE or kept)
+        references = tuple(kind for kind in references if kept or not _listed(kind, mode))
         if added:
             fewest = max(low for low, _ in added)
             most = min(high for _, high in added)
@@ -564,6 +565,16 @@ class VideoCapabilities:
 def _named_role(mode: VideoMode) -> str:
     """The default role the mode itself names, or empty when it names none."""
     return "" if mode.derived_default_audio_role else mode.default_audio_role
+
+
+def _listed(kind: ReferenceKind, mode: VideoMode) -> bool:
+    """Whether a kind is listed media that a LoRA without plain pictures takes away: a picture, a
+    reference clip, or an audio reference on a mode with no drive. On a mode with a drive the audio
+    reference stays, so a track sent without a role keeps its meaning, and what that reference
+    needs beside it refuses it once the pictures and clips are gone."""
+    if kind.kind in (PICTURE, VIDEO):
+        return True
+    return kind.kind == AUDIO and kind.role == REFERENCE and mode.kind(AUDIO, DRIVE) is None
 
 
 def _default_audio_role(mode: VideoMode) -> str:

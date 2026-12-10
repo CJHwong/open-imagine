@@ -219,7 +219,10 @@ def test_both_cuda_backends_edit_a_source_with_pictures_and_no_keyframe(capabili
     assert [(kind.kind, kind.minimum, kind.maximum) for kind in edit.references] == [
         (SOURCE, 1, 1),
         (PICTURE, 0, MAX_PICTURES),
+        (VIDEO, 0, 1),
+        (AUDIO, 0, 1),
     ]
+    assert edit.lists_media and edit.kind(AUDIO, REFERENCE).requires_any == ()
     source = edit.kind(SOURCE)
     assert (source.min_seconds, source.max_seconds) == (MIN_CLIP_FRAMES / 24, MAX_FRAMES / 24)
     # Edit takes LoRAs for Remake, whose table runs it on the FL2VA transformer.
@@ -358,3 +361,90 @@ def test_a_source_run_refuses_a_lora_it_would_not_apply(capabilities, mode):
     with pytest.raises(InvalidJob, match=r"^This mode takes no LoRAs\.$"):
         offered.parse_loras([{"id": "warm"}], mode)
     assert offered.parse_loras([{"id": "warm"}], "generate")[0].id == "warm"
+
+
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
+MP4 = b"\x00\x00\x00\x18ftypmp42"
+
+
+def _b64(data: bytes) -> str:
+    import base64
+
+    return base64.b64encode(data).decode("ascii")
+
+
+def _edit_body(*listed, **fields):
+    body = {"mode": "edit", "prompt": "make it snow", "width": 512, "height": 288, "num_frames": 124}
+    source = {"name": "source.mp4", "data": _b64(b"source")}
+    return {**body, "frame_rate": 24, "source": source, "references": list(listed), **fields}
+
+
+def _clip(name="walk.mp4", **fields):
+    return {"kind": "video", "name": name, "data": _b64(MP4), **fields}
+
+
+def _picture():
+    return {"kind": "picture", "name": "cast.png", "image": _b64(_png())}
+
+
+def _png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 24), (20, 40, 60)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _sound(name="rain.wav"):
+    return {"kind": "audio", "name": name, "data": _b64(WAV)}
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_an_edit_takes_a_reference_clip_and_an_audio_reference_after_its_source(capabilities):
+    """The source is a video reference in the packing, so an audio reference beside it alone has
+    the visual reference diffusers asks for."""
+    from studio.l3_interface_adapters.controllers.video_controller import video_job
+
+    job = video_job(_edit_body(_clip(with_sound=True), _sound()), capabilities)
+    assert (len(job.clips), len(job.sounds), job.order) == (1, 1, (VIDEO, AUDIO))
+    assert job.clips[0].with_sound and job.source is not None
+    alone = video_job(_edit_body(_sound()), capabilities)
+    assert len(alone.sounds) == 1 and not alone.clips
+
+
+def test_an_edit_takes_one_clip_and_one_audio_reference_beside_its_source_until_more_are_measured():
+    from studio.l3_interface_adapters.controllers.video_controller import video_job
+
+    with pytest.raises(InvalidJob, match="at most 1 reference clips"):
+        video_job(_edit_body(_clip(), _clip("run.mp4")), CAPABILITIES)
+    with pytest.raises(InvalidJob, match="at most 1 audio references"):
+        video_job(_edit_body(_sound(), _sound("wind.wav")), CAPABILITIES)
+
+
+def test_diffusers_total_of_twelve_references_holds_the_source_among_them():
+    """before_encoder.py:175 counts every reference, so an edit's source takes one of the 12."""
+    generate, edit = CAPABILITIES.mode("generate"), CAPABILITIES.mode("edit")
+    assert (generate.max_media_references, edit.max_media_references) == (12, 11)
+    edit_kinds = {(kind.kind, kind.role): kind.maximum for kind in edit.references}
+    assert edit_kinds[(PICTURE, "")] + edit_kinds[(VIDEO, "")] + edit_kinds[(AUDIO, REFERENCE)] <= 11
+
+
+def test_remake_takes_no_reference_clip_or_audio_reference_in_its_plan_as_its_run_refuses_them():
+    """remake_payload refuses everything but the source and its painted frames, so a Remake plan
+    refuses a listed clip, sound or picture too, even from a table that forgot `pictures = false`."""
+    from studio.l1_entities.lora import Lora
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction import offer
+
+    remake = Lora("remake", "Remake", modes=("edit",), keyframes=(1, 4))
+    offered = offer(
+        LoraFiles((LoraFile(remake, "remake.safetensors", transformer="fl2va"),), max_loras=1), CAPABILITIES
+    )
+    picks = {"loras": [{"id": "remake", "strength": 1.0}], "reference_count": 1}
+    for listed, message in ((_clip(), "not 'video'"), (_sound(), "audio reference"), (_picture(), "takes no pictures")):
+        with pytest.raises(InvalidJob, match=message):
+            plan_request(_edit_body(listed, **picks), CAPABILITIES.backend_id, offered)
+    assert plan_request(_edit_body(**picks), CAPABILITIES.backend_id, offered).mode == "edit"

@@ -34,7 +34,8 @@ class Lora:
 
     A LoRA can change what its modes take. `keyframes` is the (fewest, most) keyframes it adds
     to them, pinned on the clip's timeline; (0, 0) adds none. `pictures` False takes the mode's
-    plain pictures away, for a LoRA that was trained on its keyframes alone.
+    plain pictures away, with its reference clips, and its audio references on a mode with no
+    drive, for a LoRA that was trained on its keyframes alone.
 
     `forwards` is the transformer calls a run with this LoRA takes; 0 keeps the model's. A plan
     prices the clip at it, so a LoRA with its own schedule is not priced at the model's.

@@ -116,7 +116,7 @@ def discovery_schemas() -> dict[str, Any]:
                 },
                 "pictures": {
                     "type": "boolean",
-                    "description": "False when the LoRA takes its modes' plain pictures away.",
+                    "description": "False when the LoRA takes its modes' plain pictures away, with their reference clips, and their audio references on a mode with no drive.",
                 },
                 "forwards": {
                     "type": "integer",
