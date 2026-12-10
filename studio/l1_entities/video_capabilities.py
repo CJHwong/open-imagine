@@ -114,6 +114,12 @@ class VideoMode:
     derived_can_skip_audio: bool = False
     """True when the studio filled `can_skip_audio` from the model's rather than the mode
     declaring it, so a copy of the record with another model value fills it again."""
+    loras_with_audio: bool | None = None
+    """Whether a run in this mode that follows an audio track can also apply LoRAs. None takes the
+    model's `loras_with_audio`."""
+    derived_loras_with_audio: bool = False
+    """True when the studio filled `loras_with_audio` from the model's rather than the mode
+    declaring it, so a copy of the record with another model value fills it again."""
     source_label: bool = False
     """Whether the prompt names the source clip, as <Video 1>, ahead of the pictures. An engine
     that reads the source as a reference to edit sets it; one that continues or scores the
@@ -368,7 +374,8 @@ class VideoCapabilities:
     """How many LoRAs one clip takes. Each one costs memory for the whole run."""
     loras_with_audio: bool = False
     """Whether a clip that follows an audio track can also pick LoRAs. An engine whose audio
-    path cannot apply them says so here, and the form clears the picks when a track is set."""
+    path cannot apply them says so here, and the form clears the picks when a track is set. A
+    mode can say otherwise for itself."""
     estimate: VideoEstimate | None = None
     """The constants of the time that a clip costs. None means that a plan names no seconds."""
     load_seconds: float | None = None
@@ -403,14 +410,19 @@ class VideoCapabilities:
             _check_listing(mode)
             if mode.can_skip_audio and not mode.derived_can_skip_audio and not self.can_skip_audio:
                 raise ValueError(f"mode {mode.id!r} leaves its sound out, so the model declares can_skip_audio")
-        modes = tuple(self._with_references(mode) for mode in self.modes)
-        object.__setattr__(self, "modes", tuple(self._with_silence(mode) for mode in modes))
+        modes = tuple(self._with_silence(self._with_references(mode)) for mode in self.modes)
+        object.__setattr__(self, "modes", tuple(self._with_lora_audio(mode) for mode in modes))
 
     def _with_silence(self, mode: VideoMode) -> VideoMode:
         if mode.can_skip_audio is not None and not mode.derived_can_skip_audio:
             return mode
         reads_clip = mode.needs_clip or mode.kind(SOURCE) is not None
         return replace(mode, can_skip_audio=self.can_skip_audio and not reads_clip, derived_can_skip_audio=True)
+
+    def _with_lora_audio(self, mode: VideoMode) -> VideoMode:
+        if mode.loras_with_audio is not None and not mode.derived_loras_with_audio:
+            return mode
+        return replace(mode, loras_with_audio=self.loras_with_audio, derived_loras_with_audio=True)
 
     def _with_references(self, mode: VideoMode) -> VideoMode:
         """The mode's reference contract, and the fields a client and the controller read

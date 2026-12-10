@@ -396,6 +396,14 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when can_skip_audio was filled from the model's own can_skip_audio rather than declared by the mode.",
                 },
+                "loras_with_audio": {
+                    "type": "boolean",
+                    "description": "Whether a run in this mode that follows an audio track can also apply LoRAs. Filled from the model's loras_with_audio unless the mode declares its own.",
+                },
+                "derived_loras_with_audio": {
+                    "type": "boolean",
+                    "description": "True when loras_with_audio was filled from the model's own loras_with_audio rather than declared by the mode.",
+                },
                 "takes_loras": {
                     "type": "boolean",
                     "description": "False when a run in this mode applies no LoRA: the mode offers none and refuses a pick.",

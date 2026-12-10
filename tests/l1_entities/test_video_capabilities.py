@@ -382,3 +382,14 @@ def test_a_source_is_read_on_its_own_canvas_within_the_models_limits(source, can
         return
     assert capabilities.source_canvas(*source) == canvas
     assert replace(capabilities, most_pixels=1920 * 1088).source_canvas(1920, 1080) == (1280, 704)
+
+
+def test_a_mode_takes_the_models_lora_rule_for_a_driven_clip_until_it_declares_its_own():
+    own = VideoMode("edit", "Edit", needs_clip=True, loras_with_audio=True)
+    record = replace(capabilities(), modes=(VideoMode("generate", "Generate"), own), loras_with_audio=False)
+
+    copy = replace(record, loras_with_audio=True)
+
+    assert [mode.loras_with_audio for mode in record.modes] == [False, True]
+    assert [mode.loras_with_audio for mode in replace(copy, loras_with_audio=False).modes] == [False, True]
+    assert copy.mode("generate").loras_with_audio is True

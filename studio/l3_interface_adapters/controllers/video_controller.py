@@ -149,7 +149,7 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     check_counts(mode, counts)
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
-    if loras and audio is not None and not capabilities.loras_with_audio:
+    if loras and audio is not None and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return VideoJob(
         # No trigger words here: a video gateway enhances the prompt first, and an exact
@@ -270,7 +270,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     )
     counts = _media_counts(payload, mode, tracks)
     _check_mix(mode, counts)
-    if loras and audio and not capabilities.loras_with_audio:
+    if loras and audio and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return PlanVideoRequest(
         backend=backend_id,

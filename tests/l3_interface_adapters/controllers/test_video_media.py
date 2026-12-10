@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 
 from studio.l1_entities.errors import InvalidJob
+from studio.l1_entities.lora import Lora
 from studio.l1_entities.reference import AUDIO, KEYFRAME, PICTURE, SOURCE, VIDEO, ReferenceKind
 from studio.l1_entities.video_capabilities import VideoMode
 from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoPicture, VideoSource
@@ -901,7 +902,7 @@ def test_a_track_without_a_role_takes_the_named_default_whatever_order_the_kinds
     assert (run.audio_role, planned.audio_role, stand_in.audio_role) == (default, default, default)
 
 
-def outcomes(mode, fields):
+def outcomes(mode, fields, **record):
     """What the run and the plan of the same body answer: "accepted" or the refusal."""
 
     def outcome(call):
@@ -911,8 +912,8 @@ def outcomes(mode, fields):
             return str(error)
         return "accepted"
 
-    run = outcome(lambda: video_job(body(**fields), capabilities(mode)))
-    return run, outcome(lambda: plan_request(body(**fields), "video-fake", capabilities(mode)))
+    run = outcome(lambda: video_job(body(**fields), capabilities(mode, **record)))
+    return run, outcome(lambda: plan_request(body(**fields), "video-fake", capabilities(mode, **record)))
 
 
 TRACK_ALONE = "This video model needs a picture with an audio track. Add a picture of who or what to show."
@@ -985,3 +986,27 @@ def test_every_listed_kind_keeps_its_minimum_and_what_it_needs_beside_it(kinds, 
     mode = VideoMode("generate", "Generate", references=(ReferenceKind(KEYFRAME, 0, 2), *kinds), lists_media=True)
 
     assert outcomes(mode, fields) == (answer, answer)
+
+
+LORA_ON_TRACK = "This video model cannot apply LoRAs to a clip that follows an audio track."
+
+
+@pytest.mark.parametrize(
+    ("model", "mode", "answer"),
+    [
+        (False, None, LORA_ON_TRACK),
+        (True, None, "accepted"),
+        (False, True, "accepted"),
+        (True, False, LORA_ON_TRACK),
+    ],
+)
+def test_a_mode_can_say_for_itself_whether_a_driven_clip_takes_loras(model, mode, answer):
+    driven = VideoMode(
+        "generate", "Generate", references=(ReferenceKind(AUDIO, 0, 1, role="drive"),), loras_with_audio=mode
+    )
+    fields = {"loras": [{"id": "plain", "strength": 1.0}], "audio": track()}
+
+    assert outcomes(driven, fields, loras=(Lora("plain", "Plain"),), max_loras=1, loras_with_audio=model) == (
+        answer,
+        answer,
+    )
