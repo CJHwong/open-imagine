@@ -1,5 +1,6 @@
 import pytest
 
+from studio.l1_entities.errors import UnreadableImage
 from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, VIDEO
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import ReferenceFacts
 from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import request_media
@@ -83,6 +84,8 @@ def test_a_track_adds_rows_in_the_reference_role_only(payload, default, track):
 
 import base64  # noqa: E402
 import io  # noqa: E402
+import struct  # noqa: E402
+import zlib  # noqa: E402
 
 from PIL import Image  # noqa: E402
 
@@ -151,3 +154,23 @@ def test_a_picture_entry_without_an_image_or_of_another_shape_keeps_no_facts():
     payload = {"pictures": ["odd", {"name": "b"}], "references": [{"kind": "picture", "image": 7}]}
 
     assert with_decoded_facts(payload, lambda clips: []) == payload
+
+
+def png_header(width, height):
+    """A PNG that holds only its header: Pillow reads the size from it without the pixels."""
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    return base64.b64encode(b"\x89PNG\r\n\x1a\n" + header + chunk(b"IDAT", b"")).decode("ascii")
+
+
+@pytest.mark.parametrize("field", ("pictures", "references"))
+def test_a_picture_header_past_pillows_pixel_limit_is_refused_as_unreadable_not_a_crash(field):
+    """The controller answered this with a 400 before the recheck at Run read headers; a
+    DecompressionBombError that escaped here became a 500."""
+    entry = {"image": png_header(20_000, 20_000)} | ({"kind": "picture"} if field == "references" else {})
+
+    with pytest.raises(UnreadableImage, match=r"^Could not read that image\.$"):
+        with_decoded_facts({field: [entry]}, lambda clips: [])

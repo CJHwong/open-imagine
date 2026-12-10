@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from PIL import Image, UnidentifiedImageError
 
+from studio.l1_entities.errors import UnreadableImage
 from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, VIDEO
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import FPS, ReferenceFacts
 
@@ -150,11 +151,15 @@ def _kind(entry: object) -> object:
 
 
 def _picture_size(encoded: object) -> dict[str, int]:
-    """A picture's size from its header, read in memory, or nothing for bytes that are no image."""
+    """A picture's size from its header, read in memory, or nothing for bytes that are no image:
+    the controller refuses those itself. A header past Pillow's pixel limit is refused here, with
+    the controller's own answer, because Pillow raises it while it opens the header."""
     if not isinstance(encoded, str):
         return {}
     try:
         with Image.open(io.BytesIO(base64.b64decode(encoded))) as image:
             return {"width": image.width, "height": image.height}
+    except Image.DecompressionBombError:
+        raise UnreadableImage("Could not read that image.") from None
     except (ValueError, OSError, UnidentifiedImageError):
         return {}
