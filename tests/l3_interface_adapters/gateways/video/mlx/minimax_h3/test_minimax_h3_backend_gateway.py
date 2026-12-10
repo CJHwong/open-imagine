@@ -1139,9 +1139,11 @@ def test_a_source_clip_is_read_on_its_size_on_the_32_pixel_grid(ready):
     assert (sent[0]["width"], sent[0]["height"]) == (512, 288)
 
 
-def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, capsys, caplog):
+@pytest.mark.parametrize("added", (73, 0), ids=("extend", "video_to_audio"))
+def test_an_unreadable_source_is_refused_without_a_path_or_a_log_line(ready, capsys, caplog, added):
+    """The refusal comes before the worker starts, so an unreadable source loads no weights."""
     ready.run_process = Mock()
-    broken = replace(source_job(), source=VideoSource("/private/folder/private-source.mp4", b"not a clip"))
+    broken = replace(source_job(added), source=VideoSource("/private/folder/private-source.mp4", b"not a clip"))
 
     with pytest.raises(InvalidJob) as refusal:
         MinimaxH3BackendGateway(ready).run(broken)

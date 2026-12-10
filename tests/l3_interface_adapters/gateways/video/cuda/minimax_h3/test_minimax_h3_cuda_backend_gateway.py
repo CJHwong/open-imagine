@@ -568,8 +568,9 @@ def test_a_video_to_audio_clip_reports_the_sources_own_size_length_and_rate():
         "frames": 120,
         "frame_rate": 29.97,
     }
+    child.running.return_value = False
 
-    result = MinimaxH3CudaBackendGateway(child).run(scoring())
+    result = MinimaxH3CudaBackendGateway(child, probe=engine(False, READ)).run(scoring())
 
     assert (result.width, result.height, result.num_frames, result.frame_rate) == (1920, 1080, 120, 30)
 
@@ -941,3 +942,34 @@ def test_a_runs_sounds_are_read_in_the_same_probe_as_its_clips_and_kept_nowhere(
     # A track without a role is a reference on CUDA: it adds rows, so it is read too.
     assert decoded["audio"]["seconds"] == 20.0
     assert list(gateway._probed) == [hashlib.sha256(b"walk.mp4").hexdigest()]
+
+
+@pytest.mark.parametrize("source_job", (scoring(), scoring(mode="extend", num_frames=48)), ids=("v2a", "extend"))
+def test_a_source_the_child_cannot_read_is_refused_before_the_run_loads_weights(source_job):
+    """A refusal here comes from the probe child, which loads no weights; the run's child, which
+    loads them on its start, is never asked."""
+    child = Mock()
+    child.running.return_value = False
+    gateway = MinimaxH3CudaBackendGateway(child, probe=engine(False, {"error": "unreadable"}))
+
+    with pytest.raises(InvalidJob, match=r"^MiniMax H3 could not read the source clip\. Send an MP4 or a MOV\.$"):
+        gateway.run(source_job)
+
+    child.request.assert_not_called()
+    assert gateway._probed == {}
+
+
+def test_a_source_the_memory_check_read_starts_no_probe_at_run():
+    child = Mock()
+    child.running.return_value = False
+    child.request.return_value = {"mp4": encoded(b"mp4"), "width": 512, "height": 288, "frames": 73, "frame_rate": 24}
+    probe = engine(False, READ)
+    gateway = MinimaxH3CudaBackendGateway(child, probe=probe)
+    gateway.media_facts({"mode": "video_to_audio", "source": {"data": encoded(b"clip")}})
+    probe.request.reset_mock()
+
+    gateway.run(scoring())
+
+    probe.request.assert_not_called()
+    assert [call.args[0].get("type") for call in child.request.call_args_list] == [None]
+    assert gateway._probed == {}

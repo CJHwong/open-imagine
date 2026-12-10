@@ -438,33 +438,39 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             self._probe.stop()
 
     def _check_clips(self, payload: dict, mode: str = "generate") -> None:
-        """Refuse a reference clip of a length the model does not take, before the run, from the
-        frames the child decodes on the model's clock. Only the child can read a clip here. A
-        loaded child answers between runs; otherwise a child that loads no weights answers, so a
-        refusal never costs a model load."""
+        """Refuse a reference clip of a length the model does not take, and a source clip the
+        child cannot read, before the run, from what the child decodes on the model's clock. Only
+        the child can read a clip here. A loaded child answers between runs; otherwise a child
+        that loads no weights answers, so a refusal never costs a model load. A clip the memory
+        check read starts no probe at all."""
         clips = [
             {"index": index, "kind": "video", "data": entry["data"]}
             for index, entry in enumerate(payload.get("references", ()))
             if entry["kind"] == "video"
         ]
-        # The run takes out what the memory check read of its media: its clips, and the source of
-        # an extend or a video to audio, which the run reads no facts of here.
-        read = [str(clip["data"]) for clip in clips]
-        if isinstance(payload.get("source"), str):
-            read.append(payload["source"])
+        # The source of an extend or a video to audio is read for its readability only: the
+        # child holds its length to the mode's limit itself.
+        source = payload.get("source")
+        sources = [{"index": len(clips), "kind": "video", "data": source}] if isinstance(source, str) else []
+        # The run takes out what the memory check read of its media, on every path.
+        read = [str(clip["data"]) for clip in (*clips, *sources)]
         try:
-            if not clips:
+            if not read:
                 return
-            reply = self._probe_clips(clips)
+            readings = self._probe_clips([*clips, *sources])["clips"]
         finally:
             for encoded in read:
                 self._probed.pop(_digest(encoded), None)
+        if sources and "error" in readings[-1]:
+            raise InvalidJob(f"{self._capabilities.name} could not read the source clip. Send an MP4 or a MOV.")
+        if not clips:
+            return
         # An edit's one clip is its source, held to the source's own rule.
         record = self._capabilities.mode(mode)
         kind = record.kind(SOURCE) or record.kind(VIDEO)
         assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
         what = "source clip" if kind.kind == SOURCE else "reference clip"
-        for clip in reply["clips"]:
+        for clip in readings[: len(clips)]:
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))

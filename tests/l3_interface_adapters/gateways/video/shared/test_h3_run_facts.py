@@ -168,7 +168,9 @@ SWEEP = [
     for seconds in (0.5, 3.0, 124 / 24, 10.0, 600.0)
 ]
 # CUDA's video to audio line has no measured row past 33,854 rows, and the largest canvas at the
-# longest source is past it, so an unreadable source has no figure there until that row lands.
+# longest source is past it, so an unreadable source has no figure there. That None admits nothing:
+# the CUDA gateway refuses an unreadable source before the run's child loads its weights
+# (test_a_source_the_child_cannot_read_is_refused_before_the_run_loads_weights).
 CUDA_SCORE_UNMEASURED = pytest.mark.xfail(strict=True, reason="no measured CUDA score row that far")
 
 
