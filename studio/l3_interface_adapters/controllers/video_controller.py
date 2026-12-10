@@ -331,6 +331,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))
     if mode.max_reference_rows is not None and counts.pictures:
         notes = (*notes, *_budget_notes(payload, mode))
+    notes = (*notes, *_source_notes(payload, bool(source_size)))
     return PlanVideoRequest(
         backend=backend_id,
         mode=mode.id,
@@ -372,9 +373,22 @@ def _check_declared_entries(payload: Mapping, mode: VideoMode, capabilities: Vid
 
 
 def _names_result(source) -> bool:
-    """A source that names an earlier result. The run reads it with the caller's key; a plan
-    holds no key, so it leaves the clip to the run."""
-    return isinstance(source, Mapping) and "result_id" in source
+    """A plan's source sent without its bytes: one that names an earlier result, which the run
+    reads with the caller's key, or one the client only describes. A plan reads its size from
+    `source_width`, `source_height` and `source_frames`, and leaves the clip to the run."""
+    return isinstance(source, Mapping) and is_declared(source)
+
+
+SOURCE_SIZE_NOTE = (
+    "The plan read no size for the source clip, so its memory figure takes the largest canvas the "
+    "model makes and its time leaves the source out. Send source_width, source_height and "
+    "source_frames, read off the clip, to price it."
+)
+
+
+def _source_notes(payload: Mapping, source_sized: bool) -> tuple[str, ...]:
+    """A note when the plan was sent a source without its bytes and without its size."""
+    return () if source_sized or not _names_result(payload.get("source")) else (SOURCE_SIZE_NOTE,)
 
 
 def _labels(

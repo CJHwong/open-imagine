@@ -632,8 +632,42 @@ def test_a_plan_counts_listed_media_like_a_run():
 
 
 def test_a_plan_checks_a_source_it_is_sent():
+    unreadable = source_body("video_to_audio", source={"name": "take.mp4", "data": "not base64!"})
+
     with pytest.raises(InvalidJob, match="Could not read that source clip"):
-        plan_request(source_body("video_to_audio", source={"name": "take.mp4"}), "video-fake", capabilities(SCORE_MODE))
+        plan_request(unreadable, "video-fake", capabilities(SCORE_MODE))
+
+
+def test_a_plan_takes_a_source_it_is_not_sent_at_its_worst_case_with_a_note():
+    """A source the plan is only told about plans as a described picture does: the plan leaves
+    it out of the time and says so, and the memory figure takes the largest canvas."""
+    described = source_body("video_to_audio", source={"name": "take.mp4"})
+
+    planned = plan_request(described, "video-fake", capabilities(SCORE_MODE))
+
+    assert planned.unpriced == ("Source clip",)
+    assert planned.notes[-1].startswith("The plan read no size for the source clip")
+
+
+def test_a_plan_reads_a_described_source_s_size_from_the_source_fields():
+    sized = source_body(
+        "video_to_audio",
+        source={"name": "take.mp4", "bytes": 1000},
+        source_width=960,
+        source_height=544,
+        source_frames=48,
+        source_has_audio=True,
+    )
+
+    planned = plan_request(sized, "video-fake", capabilities(SCORE_MODE))
+
+    assert (planned.width, planned.height, planned.num_frames, planned.unpriced) == (960, 544, 48, ())
+    assert not any("source clip" in note for note in planned.notes)
+
+
+def test_a_run_refuses_a_source_it_is_not_sent():
+    with pytest.raises(InvalidJob, match="Could not read that source clip"):
+        video_job(source_body("video_to_audio", source={"name": "take.mp4"}), capabilities(SCORE_MODE))
 
 
 def test_an_audio_reference_that_requires_a_keyframe_finds_it():
@@ -819,7 +853,9 @@ def test_a_plan_counts_a_reference_track_it_stands_in_for():
 def test_a_plan_leaves_a_result_source_to_the_run():
     named = source_body("video_to_audio", source={"result_id": "earlier"})
 
-    assert plan_request(named, "video-fake", capabilities(SCORE_MODE)).unpriced == ("Source clip",)
+    planned = plan_request(named, "video-fake", capabilities(SCORE_MODE))
+    assert planned.unpriced == ("Source clip",)
+    assert planned.notes[-1].startswith("The plan read no size for the source clip")
     with pytest.raises(InvalidJob, match="belongs to an extend or a video-to-audio run"):
         plan_request(body(source={"result_id": "earlier"}), "video-fake", capabilities())
 
