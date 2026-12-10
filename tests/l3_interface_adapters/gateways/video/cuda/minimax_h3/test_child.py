@@ -1689,6 +1689,40 @@ def test_pins_beside_listed_references_go_in_fitted_on_their_frames(world, monke
     assert "reference_keyframes" not in pipe.calls[-1]
 
 
+def test_a_gateway_job_with_keyframes_and_a_clip_reaches_the_pipeline_with_each_keyframe_on_its_frame(
+    world, monkeypatch
+):
+    """The gateway's own payload, through the child's run: the listed media go to diffusers as
+    references in order, and the keyframes as (image, frame) pairs, fitted to the canvas."""
+    from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoJob, VideoReference
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        clip_payload,
+    )
+
+    pipe = child.load("m", "/local")
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: [entry["kind"] for entry in listed])
+    stills = tuple(VideoReference("k.png", base64.b64decode(png(size=(40, 30))), frame, 1.0) for frame in (72, 0))
+    job = VideoJob(
+        "p",
+        32,
+        18,
+        73,
+        24,
+        7,
+        stills,
+        clips=(VideoClipReference("c.mp4", b"clip", with_sound=True),),
+        sounds=(VideoAudio(b"wav", "a.wav"),),
+        order=("video", "audio"),
+    )
+
+    child.run(pipe, clip_payload(job))
+
+    arguments = pipe.calls[-1]
+    assert arguments["references"] == ["video", "audio"]
+    assert [(image.size, frame) for image, frame in arguments["reference_keyframes"]] == [((32, 18), 0), ((32, 18), 72)]
+    assert "image" not in arguments and "timed_keyframes" not in arguments
+
+
 def test_a_square_grid_spans_zero_to_thirty_two_and_a_wide_one_is_centred_on_its_own_area():
     square, width = child.spatial_grid(4, 4, 2, 2)
     assert list(width) == [0, 16] and square.tolist() == [[0, 0], [0, 16], [16, 0], [16, 16]]
@@ -1771,6 +1805,26 @@ def test_a_keyframe_block_goes_in_at_the_first_target_audio_row_on_the_targets_c
     assert list(tags[7:11]) == [0] * 4 and list(tags[11:13]) == [2, 2]
     assert list(video) == [3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16] and list(audio) == [11, 12]
     assert (text, video_rows, audio_rows) == ("text", 8, 0)
+
+
+def test_a_keyframe_block_goes_in_after_a_clips_own_sound_and_leaves_that_sound_where_it_was(monkeypatch):
+    """2 text rows, a clip with its sound (2 audio rows, then 4 video rows), then 2 target audio
+    rows from time 9 and 4 target video rows. The keyframe goes in at row 8, the first target
+    audio row, and the clip's sound keeps rows 2 and 3."""
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(from_numpy=lambda array: array))
+    positions = np.zeros((14, 3))
+    positions[8:10, 0] = 9
+    tags = np.array([1, 1, 2, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0])
+    video, audio = np.array([4, 5, 6, 7, 10, 11, 12, 13]), np.array([2, 3, 8, 9])
+    packed = tuple(array.view(Arrays) for array in (positions, tags, video, audio))
+
+    spliced = child.splice_keyframes((*packed, "text", 4, 2), (3,), 2, 4, 4, (1, 2, 2), 0)
+
+    positions, tags, video, audio, _, video_rows, audio_rows = spliced
+    assert list(positions[8:12, 0]) == [9 + 3 * child.ROPE_FRAME_RESCALE] * 4
+    assert list(video) == [4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17] and list(audio) == [2, 3, 12, 13]
+    assert list(tags[2:4]) == [2, 2] and list(tags[12:14]) == [2, 2]
+    assert (video_rows, audio_rows) == (8, 2)
 
 
 def test_a_tree_without_one_reference_encoder_and_one_reference_layout_is_refused(world):

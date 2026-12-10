@@ -39,11 +39,18 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   the track and carries it as its sound, from `start_seconds` in, padded with silence to the
   clip's length. A track sent without a role is still the reference track above.
 - One reference clip, 22 to 345 frames on the model's 24 fps clock, beside pictures and audio
-  references in the order the request lists them, with a reference track last. No stills beside
-  it. The clip goes on a canvas of `reference_edge` on its short side, 288 by default. Before a
-  run the gateway asks the child for the clip's frame count after the resample to 24 fps, and
-  refuses a clip outside those lengths before any weight loads. `ref2va` takes three clips;
-  three ran the Spark out of memory at 288p on 2026-11-24.
+  references in the order the request lists them, with a reference track last. The clip goes on
+  a canvas of `reference_edge` on its short side, 288 by default. Before a run the gateway asks
+  the child for the clip's frame count after the resample to 24 fps, and refuses a clip outside
+  those lengths before any weight loads. `ref2va` takes three clips;
+  three ran the Spark out of memory at 288p on 2026-11-24. diffusers takes 12 references in all.
+- Stills beside a reference clip or an audio reference keep their frames, as stills beside
+  pictures do: each is spliced in at the first target audio row, after every reference's own
+  rows, at its frame's time. They take no label, so the prompt names only the listed media.
+  Not yet run on hardware.
+- An audio reference needs a picture or a clip beside it. diffusers 0.43.0 refuses one alone
+  (`before_encoder.py:417-421`), and its packing has no visual reference to build the
+  conditioning rows from (`before_denoise.py:965-974`). A still is no such reference.
 - A source clip to extend, up to 145 frames at 24 fps, with an optional ending frame on the last
   new frame. The source's last frame anchors the window's first frame, and the 17 frames before
   it ride with their sound as carried rows before the window, as the MLX engine extends. diffusers

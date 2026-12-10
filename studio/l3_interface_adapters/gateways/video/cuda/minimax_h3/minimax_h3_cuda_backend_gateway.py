@@ -86,14 +86,20 @@ def stills_by_frame(job: VideoJob, name: str) -> dict[int, VideoReference]:
     return {reference.frame_index: reference for reference in job.references}
 
 
+def timed_keyframes(job: VideoJob, name: str) -> list[dict]:
+    """Every keyframe on its frame, in frame order, for the child to splice into the `ref2va`
+    layout on that frame. None of them joins the references: a picture has no frame."""
+    by_frame = stills_by_frame(job, name)
+    return [{"png": _png(by_frame[frame]), "frame": frame} for frame in sorted(by_frame)]
+
+
 def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
     """Pictures, an optional reference track, and every keyframe by its frame, on `ref2va`, as
     Viggle Remake runs them."""
-    by_frame = stills_by_frame(job, name)
     payload["pictures"] = [_png(picture) for picture in job.pictures]
     if track is not None:
         payload["audio"] = base64.b64encode(track.data).decode("ascii")
-    payload["reference_keyframes"] = [{"png": _png(by_frame[frame]), "frame": frame} for frame in sorted(by_frame)]
+    payload["reference_keyframes"] = timed_keyframes(job, name)
     return payload
 
 
@@ -179,14 +185,12 @@ def clip_payload(
         return edit_references(payload, job, reference_edge)
     if job.clips or job.sounds:
         # Every listed reference in the model's order, with a reference track last. The clips
-        # go on a canvas of `reference_edge` on its short side.
-        if job.references:
-            raise InvalidJob(
-                f"{name} on CUDA does not take keyframes with a reference clip or an audio reference. "
-                "Remove the keyframes, or the clips and audio references."
-            )
+        # go on a canvas of `reference_edge` on its short side. Keyframes ride beside them on
+        # their own frames, as Remake runs them.
         payload["references"] = [_medium(reference) for reference in job.reference_media()]
         payload["reference_edge"] = reference_edge
+        if job.references:
+            payload["reference_keyframes"] = timed_keyframes(job, name)
         return payload
     if job.references and job.pictures:
         return reference_keyframes(payload, job, name, track)

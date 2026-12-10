@@ -54,6 +54,7 @@ MAX_STILLS = 3
 # which `[minimax_h3] reference_edge` overrides.
 MAX_PICTURES = 9
 MAX_CLIPS = 1
+UPSTREAM_REFERENCES = 12
 # The shortest reference clip, the same on the Mac: 22 frames on the model's 24 fps clock.
 MIN_CLIP_FRAMES = 22
 REFERENCE_EDGE = 288
@@ -241,16 +242,26 @@ GENERATE = VideoMode(
         ReferenceKind(KEYFRAME, 0, MAX_STILLS, strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0)),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
         ReferenceKind(VIDEO, 0, MAX_CLIPS, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
+        # An audio reference needs a picture or a clip beside it. diffusers 0.43.0 refuses one
+        # alone (modular_pipelines/minimax_h3/before_encoder.py:417-421): "An audio reference has
+        # to be paired with at least one image or video reference and cannot be used on its
+        # own." Its `ref2va` packing could not run one either: before_denoise.py:965-974 builds
+        # the conditioning rows with torch.cat over the visual references, an empty list there.
+        # A keyframe is no such reference: it rides the video rows, not the `references` list.
         ReferenceKind(AUDIO, 0, 1, requires_any=(PICTURE, VIDEO), role=REFERENCE),
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
     ),
     lists_media=True,
+    # diffusers' own total (before_encoder.py:175): 12 references of any kind in one request.
+    max_media_references=UPSTREAM_REFERENCES,
     default_audio_role=REFERENCE,
-    # Pictures beside keyframes run the keyframe workflow, numbered after the keyframes.
+    # Keyframes beside pictures, reference clips or audio references ride the `ref2va` layout,
+    # each spliced in on its own frame (the child's `splice_keyframes`), as Remake runs them.
     pictures_with_keyframes=True,
+    clips_with_keyframes=True,
     numbered_keyframes=True,
-    # Beside pictures, keyframes ride the video rows, which the vision tower never sees, so only
-    # the pictures take a number there.
+    # Beside listed media, keyframes ride the video rows, which the vision tower never sees, so
+    # only the listed media take a label there.
     numbered_keyframes_beside_pictures=False,
     placeholder="Describe the scene, the motion and the sound.",
 )

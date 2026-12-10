@@ -365,10 +365,46 @@ def test_a_run_without_a_clip_or_an_audio_reference_keeps_the_picture_form():
     assert "references" not in payload and "reference_edge" not in payload
 
 
-def test_keyframes_beside_a_reference_clip_are_refused_by_name():
+@pytest.mark.parametrize(
+    ("listed", "order"),
+    [
+        ({"clips": (VideoClipReference(name="walk.mp4", data=b"mp4", with_sound=True),)}, (VIDEO,)),
+        (
+            {
+                "pictures": (picture(b"a"),),
+                "clips": (VideoClipReference(name="walk.mp4", data=b"mp4"),),
+                "sounds": (sound(b"voice"),),
+            },
+            (PICTURE, VIDEO, AUDIO),
+        ),
+        ({"pictures": (picture(b"a"),), "sounds": (sound(b"voice"),)}, (AUDIO, PICTURE)),
+    ],
+)
+def test_keyframes_beside_listed_media_keep_their_frames_and_never_join_the_references(listed, order):
+    """Each keyframe goes to the child on its own frame, in frame order, and the references stay
+    the listed media: a keyframe sent as a picture would lose its frame."""
+    payload = clip_payload(job(**listed, order=order, references=(still(100, b"late"), still(0, b"first"))))
+
+    assert payload["reference_keyframes"] == [
+        {"png": encoded(b"first"), "frame": 0},
+        {"png": encoded(b"late"), "frame": 100},
+    ]
+    assert len(payload["references"]) == len(order)
+    assert all(entry.get("png") not in (encoded(b"first"), encoded(b"late")) for entry in payload["references"])
+    assert "pictures" not in payload and "first" not in payload and "keyframes" not in payload
+
+
+def test_keyframes_beside_listed_media_follow_the_one_still_per_frame_rule():
     clip = VideoClipReference(name="walk.mp4", data=b"mp4")
-    with pytest.raises(InvalidJob, match="does not take keyframes with a reference clip or an audio reference"):
-        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(0),)))
+    with pytest.raises(InvalidJob, match="takes one still per frame"):
+        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(5), still(5))))
+    with pytest.raises(InvalidJob, match="places a still on frame 0 to 123"):
+        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(124),)))
+
+
+def test_listed_media_without_keyframes_send_no_keyframe_field():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    assert "reference_keyframes" not in clip_payload(job(clips=(clip,), order=(VIDEO,)))
 
 
 def test_a_drive_rides_beside_listed_media_and_a_clip_brings_no_sound_unless_asked():

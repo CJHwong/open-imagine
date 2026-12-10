@@ -363,13 +363,12 @@ def _labels(
     _, picture_entries, listed = _split_references(payload.get("references", []), mode)
     leading = ((PICTURE, False),) * (counts.pictures - len(picture_entries))
     media = tuple((entry.get("kind"), entry.get("kind") == VIDEO and with_sound(entry)) for entry in listed)
-    pictures = sum(kind == PICTURE for kind, _ in leading + media)
     sent = _sent_source_sound(payload, mode)
     sound, notes = (False, ()) if keyframe_pictures else _source_sound(sent, mode)
     labelled = reference_labels(
         leading + media,
         counts.keyframes,
-        keyframe_pictures or mode.numbers_keyframes(pictures),
+        keyframe_pictures or mode.numbers_keyframes(len(leading + media)),
         counts.reference_track,
         mode.source_label,
         sound,

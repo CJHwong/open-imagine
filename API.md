@@ -217,7 +217,8 @@ Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
 A track sent without a `role` takes the mode's `default_audio_role`: `drive` on MiniMax H3 on MLX, `reference` on MiniMax H3 on CUDA. The order of the mode's `references` does not decide it.
 Read the mode's `clips_with_keyframes` as you read `pictures_with_keyframes`: when it is false, a request with reference clips and keyframes gets `400`.
-A track beside keyframes needs a picture as well. Without one, MiniMax H3 on CUDA answers `400`: "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. Add a picture of who or what to show, or send the track with role drive."
+MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take keyframes beside reference clips and audio references. Each keyframe keeps its frame and takes no label, so the prompt names only the listed media.
+A track beside keyframes needs a picture or a reference clip as well. Without one, MiniMax H3 on CUDA answers `400`: "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. Add a picture of who or what to show, or send the track with role drive."
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.
 Audio uses `audio: {"name":"voice.wav","data":"<base64>"}`.
 An effect edit uses `kind: "video"`, `mode: "edit"`, `adapter`, `adapter_strength`, and `clip`.
@@ -706,7 +707,7 @@ A video plan lists `reference_labels`, one entry per reference, as `{"kind", "la
    - `never`: the source has no audio label.
    - `always`: the runtime hands the model the source's sound track, silent or not, so the source is `<Audio 1>` and `<Video 1>`.
    - `when_present`: the source takes `<Audio 1>` only when the clip carries sound. Send `source_has_audio`, read off the clip, to plan the labels the run will use. Without it the plan assumes the sound and says so in `notes`. `source_has_audio` belongs to a plan only: a run that sends it gets `400`, and a mode without a source gets `400`.
-2. Keyframes, as `<Picture n>`, when the mode sets `numbered_keyframes`, or when a picked LoRA sets `keyframes_as_pictures`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no picture. Beside a picture, its keyframes take no label, and only the pictures are `<Picture n>`.
+2. Keyframes, as `<Picture n>`, when the mode sets `numbered_keyframes`, or when a picked LoRA sets `keyframes_as_pictures`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no listed media. Beside a picture, a reference clip or an audio reference, its keyframes take no label, and only the listed media is named.
 3. The pictures of the `pictures` field, or `picture_count` of them.
 4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`. A video kind whose `with_sound` is false takes its clips without their sound, and refuses `with_sound: true` with `400`, naming the clip.
 5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.

@@ -82,9 +82,9 @@ class VideoMode:
     """Whether the engine packs keyframes as pictures, so the prompt names them first as
     <Picture n> and the pictures after them."""
     numbered_keyframes_beside_pictures: bool = True
-    """Whether numbered keyframes keep their numbers when the run also takes pictures. An
-    engine that puts keyframes into the video rows when pictures are present shows only the
-    pictures to its vision tower, so there only the pictures are numbered."""
+    """Whether numbered keyframes keep their numbers when the run also takes pictures, reference
+    clips or audio references. An engine that puts keyframes into the video rows beside listed
+    media shows only that media to its vision tower, so there only the media is numbered."""
     reference_audio: bool = False
     """Whether an audio track is a reference like the pictures rather than a soundtrack. Such a
     track needs a picture beside it, the prompt names it as <Audio 1>, and it follows the
@@ -168,9 +168,10 @@ class VideoMode:
     """Why a run in this mode has no Fast mode, in the words its refusal uses. Empty when the
     mode takes Fast mode wherever the model does."""
 
-    def numbers_keyframes(self, pictures: int) -> bool:
-        """Whether a run with this many pictures names its keyframes as <Picture n>."""
-        return self.numbered_keyframes and (self.numbered_keyframes_beside_pictures or not pictures)
+    def numbers_keyframes(self, listed: int) -> bool:
+        """Whether a run with this many pictures, reference clips and audio references names its
+        keyframes as <Picture n>."""
+        return self.numbered_keyframes and (self.numbered_keyframes_beside_pictures or not listed)
 
     def kind(self, name: str, role: str = "") -> ReferenceKind | None:
         """The kind this mode takes by that name, and for audio by that role, or None."""
