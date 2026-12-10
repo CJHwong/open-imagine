@@ -1173,9 +1173,9 @@ def test_a_clip_kind_without_its_sound_refuses_a_clip_sent_with_it():
             replace(kind, with_sound=False) if kind.kind == VIDEO else kind for kind in REFERENCE_GENERATE.references
         ),
     )
-    answer = "This video model reads the reference clip 'walk.mp4' without its sound. Turn its sound off."
+    answer = "This video model reads reference clip 2 without its sound. Turn its sound off."
 
-    assert outcomes(silent, {"references": [picture(), clip(with_sound=True)]}) == (answer, answer)
+    assert outcomes(silent, {"references": [picture(), clip(), clip(with_sound=True)]}) == (answer, answer)
     assert outcomes(silent, {"references": [picture(), clip()]}) == ("accepted", "accepted")
     assert outcomes(REFERENCE_GENERATE, {"references": [picture(), clip(with_sound=True)]}) == ("accepted", "accepted")
 
@@ -1186,3 +1186,70 @@ def test_only_a_video_kind_can_take_its_clips_without_their_sound():
     assert ReferenceKind(VIDEO, 0, 3).with_sound is True
     with pytest.raises(ValueError, match="only a video kind sets with_sound"):
         ReferenceKind(AUDIO, 0, 3, role="reference", with_sound=False)
+
+
+SECRET = "private-subject"
+
+
+def named(entry):
+    return {**entry, "name": f"{SECRET}.{entry['name'].rsplit('.', 1)[-1]}"}
+
+
+@pytest.mark.parametrize(
+    ("mode", "fields"),
+    [
+        # with_sound on a kind that takes clips without it
+        (
+            replace(
+                REFERENCE_GENERATE,
+                references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3, with_sound=False)),
+            ),
+            {"references": [named(picture()), named(clip(with_sound=True))]},
+        ),
+        # the reference row budget
+        (budgeted(1), {"references": [named(picture()), named(clip())]}),
+        (budgeted(1), {"references": [named(picture())], "audio": named(track(role="reference"))}),
+        # a kind's minimum and what it needs beside it
+        (
+            VideoMode(
+                "generate",
+                "Generate",
+                references=(ReferenceKind(KEYFRAME, 0, 2), ReferenceKind(VIDEO, 2, 3)),
+                lists_media=True,
+            ),
+            {"references": [named(clip())]},
+        ),
+        (
+            VideoMode(
+                "generate",
+                "Generate",
+                references=(
+                    ReferenceKind(KEYFRAME, 0, 2),
+                    ReferenceKind(PICTURE, 0, 9),
+                    ReferenceKind(VIDEO, 0, 3, requires=(PICTURE,)),
+                ),
+                lists_media=True,
+            ),
+            {"references": [named(clip())]},
+        ),
+        # a reference track with nothing it needs beside it
+        (
+            VideoMode(
+                "generate",
+                "Generate",
+                references=(
+                    ReferenceKind(KEYFRAME, 0, 2),
+                    ReferenceKind(PICTURE, 0, 9),
+                    ReferenceKind(AUDIO, 0, 1, role="reference", requires=(PICTURE,)),
+                ),
+                default_audio_role="reference",
+            ),
+            {"audio": named(track(role="reference"))},
+        ),
+    ],
+)
+def test_no_refusal_names_a_file_the_request_sent(mode, fields):
+    run, plan = outcomes(mode, fields)
+
+    assert run != "accepted" and plan != "accepted"
+    assert SECRET not in run and SECRET not in plan, (run, plan)

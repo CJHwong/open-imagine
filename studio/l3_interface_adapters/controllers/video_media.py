@@ -57,16 +57,16 @@ def _clip_reference(entry: Mapping, capabilities: VideoCapabilities) -> VideoCli
 
 
 def check_clip_sound(entries: list, mode: VideoMode) -> None:
-    """A reference clip sent `with_sound: true` on a video kind that takes clips without it."""
+    """A reference clip sent `with_sound: true` on a video kind that takes clips without it. The
+    refusal names the clip by its place among the clips, never by its file name: a name can say
+    what a private operation holds."""
     kind = mode.kind(VIDEO)
     if kind is None or kind.with_sound:
         return
-    for entry in entries:
-        if entry.get("kind") == VIDEO and with_sound(entry):
-            raise InvalidJob(
-                f"This video model reads the reference clip {entry.get('name')!r} without its sound. "
-                "Turn its sound off."
-            )
+    clips = [entry for entry in entries if entry.get("kind") == VIDEO]
+    for number, entry in enumerate(clips, start=1):
+        if with_sound(entry):
+            raise InvalidJob(f"This video model reads reference clip {number} without its sound. Turn its sound off.")
 
 
 def with_sound(entry: Mapping) -> bool:
