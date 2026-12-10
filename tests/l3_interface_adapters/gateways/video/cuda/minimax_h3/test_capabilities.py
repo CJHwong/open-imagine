@@ -481,23 +481,40 @@ def test_generate_takes_the_three_clips_and_three_sounds_the_spark_ran(capabilit
 
 
 @pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
-def test_generate_budgets_the_rows_of_the_largest_mix_the_spark_ran(capabilities):
-    """B3's three clips cut to its 73 frames: 22 latent frames each (5 x 4 + 2). The studio has
-    only their bytes, so it counts each on the widest canvas a clip takes at 288, 154 cells:
-    3 x 22 x 154 = 10,164 rows. Three clips on a 90-frame clip take 27 latent frames each,
-    12,474 rows, and ran nowhere, so the plan refuses them."""
+def test_generate_budgets_the_rows_of_the_longest_clip_the_spark_ran(capabilities):
+    """L1 on 2026-12-11: one 345-frame clip at 3.3:1, the widest canvas a clip takes at 288, ran
+    on Base (floor 47.48 GiB) and Flash (63.76 GiB). It is 102 latent frames (5 x 20 + 2) of 154
+    cells: 15,708 rows, the budget. One more row is refused, and so is a picture beside it: its
+    32 x 24 image takes 336 rows on the 512 edge, 16,044 in all."""
     from studio.l3_interface_adapters.controllers.video_controller import video_job
 
     budget = capabilities.mode("generate").max_reference_rows
     assert budget is not None
-    assert (budget.rows, budget.clip_edge, budget.picture_edge) == (10_164, 288, 512)
-    assert budget.clip(73, 73) == 22 * 154
-    with pytest.raises(InvalidJob, match=r"^These references take 12474 rows, and this model takes at most 10164\."):
-        video_job(_generate_body(_clip("a.mp4"), _clip("b.mp4"), _clip("c.mp4"), frames=90), capabilities)
+    assert (budget.rows, budget.clip_edge, budget.picture_edge) == (15_708, 288, 512)
+    assert budget.clip(345, 345) == 102 * 154 == budget.rows
+    budget.check(budget.rows)
+    with pytest.raises(InvalidJob, match=r"^These references take 15709 rows, and this model takes at most 15708\."):
+        budget.check(budget.rows + 1)
+    assert len(video_job(_generate_body(_clip(), frames=345), capabilities).clips) == 1
+    with pytest.raises(InvalidJob, match=r"^These references take 16044 rows, and this model takes at most 15708\."):
+        video_job(_generate_body(_clip(), _picture(), frames=345), capabilities)
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_three_clips_fit_the_budget_up_to_107_frames_and_not_at_124(capabilities):
+    """B3's three 73-frame clips take 10,164 rows. Three clips at 107 frames take 3 x 32 x 154 =
+    14,784; at 124 frames 3 x 37 x 154 = 17,094, past the budget."""
+    from studio.l3_interface_adapters.controllers.video_controller import video_job
+
+    clips = (_clip("a.mp4"), _clip("b.mp4"), _clip("c.mp4"))
+    assert len(video_job(_generate_body(*clips), capabilities).clips) == 3
+    assert len(video_job(_generate_body(*clips, frames=107), capabilities).clips) == 3
+    with pytest.raises(InvalidJob, match=r"^These references take 17094 rows, and this model takes at most 15708\."):
+        video_job(_generate_body(*clips, frames=124), capabilities)
 
 
 def test_the_budget_counts_a_clip_on_the_edge_the_run_reads_it_on():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction import on_edge
 
     budget = on_edge(CAPABILITIES, 576).mode("generate").max_reference_rows
-    assert budget is not None and budget.clip_edge == 576 and budget.rows == 10_164
+    assert budget is not None and budget.clip_edge == 576 and budget.rows == 15_708

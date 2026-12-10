@@ -46,9 +46,10 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   stream: a clip sent `with_sound: true` that holds none is refused by its label, "<Video n> has no
   sound track. Turn off its soundtrack." Three clips on diffusers' own 768 edge ran the Spark out
   of memory on 2026-11-24. On 288, on 2026-12-11, three 73-frame clips ran on Base at a floor of
-  51.4 GiB and on Flash at 68.3 GiB. The clips, pictures and sounds take at most 10,164 reference
-  rows together, the rows of those three clips; a request past it gets `400`. diffusers takes 12
-  references in all.
+  51.4 GiB and on Flash at 68.3 GiB. The clips, pictures and sounds take at most 15,708 reference
+  rows together, the rows of one 345-frame clip on the widest canvas, which ran on Base at a floor
+  of 47.5 GiB and on Flash at 63.8 GiB. Three clips fit up to 107 frames; a request past the
+  budget gets `400`. diffusers takes 12 references in all.
 - Stills beside a reference clip or an audio reference keep their frames, as stills beside
   pictures do: each is spliced in at the first target audio row, after every reference's own
   rows, at its frame's time. They take no label, so the prompt names only the listed media.
