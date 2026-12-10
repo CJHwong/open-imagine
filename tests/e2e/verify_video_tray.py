@@ -373,6 +373,35 @@ def check_hidden_keyframes(browser, files):
     page.close()
 
 
+def check_edit_extras(browser, files):
+    """MiniMax H3 on MLX Edit as the stub serves it: the first clip is the source, in the Source
+    panel; a second clip and a picture join the tray as references, and never the source."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page, sent, errors = open_page(browser)
+    page.locator('label[for="video-mode-edit"]').click()
+    page.wait_for_timeout(300)
+    page.locator("#video-media-upload").set_input_files([files["walk.mp4"]])
+    page.wait_for_function("() => videoStudio.editTargetId !== null && videoStudio.editTargetId !== ''")
+    page.locator("#video-media-upload").set_input_files([files["silent.mp4"]])
+    page.wait_for_function("() => videoStudio.trayEntries.length === 1", timeout=10000)
+    page.locator("#video-media-upload").set_input_files([files["a.png"]])
+    page.wait_for_function("() => videoStudio.trayEntries.length === 2", timeout=10000)
+    kinds = page.evaluate("() => videoStudio.trayEntries.map(e => e.kind)")
+    check("an Edit's extra clip and picture join the tray", kinds == ["video", "picture"], str(kinds))
+    source_labels(page, ["<Audio 1>", "<Video 1>"], "the source keeps the first labels")
+    wait_labels(page, [["<Video 2>"], ["<Picture 1>"]], "the extras number after the source")
+    page.fill("#video-prompt", "Put <Picture 1> into <Video 1> as in <Video 2>.")
+    body = submit(page, sent) or {}
+    listed = [e.get("kind") for e in body.get("references") or [] if e.get("kind")]
+    check(
+        "the run sends the source apart and the extras in order",
+        bool(body.get("source")) and listed == ["video", "picture"],
+        str({"source": bool(body.get("source")), "listed": listed}),
+    )
+    check("no page error (edit)", not errors, str(errors))
+    page.close()
+
+
 def check_gallery_doors(browser, files):
     """The Gallery's doors into the tray, on MiniMax H3 on MLX as the stub serves it: a finished
     clip goes in as a reference clip by its operation id, a voice take as the role its Generate
@@ -523,6 +552,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_model_switch(browser, files)
     check_source_sound(browser, files)
     check_hidden_keyframes(browser, files)
+    check_edit_extras(browser, files)
     check_gallery_doors(browser, files)
     browser.close()
 
