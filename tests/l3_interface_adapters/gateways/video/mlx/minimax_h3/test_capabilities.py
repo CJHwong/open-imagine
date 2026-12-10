@@ -89,6 +89,43 @@ def test_every_measured_mac_source_run_reads_at_or_above_its_time(backend, mode_
         assert plan is not None and seconds <= plan <= seconds * 1.3, (width, height, source)
 
 
+# The office calibration of 2026-12-10 (mac-ref, group 1): (mode, width, height, source frames,
+# new frames, pictures, seconds). A bare edit at 512 x 288 reads 40% over its run; no constant and
+# slope fix that without reading a larger edit under its run, so the bound here is looser.
+MAC_CALIBRATION = (
+    ("extend", 512, 288, 73, 73, 0, 133.32),
+    ("extend", 512, 288, 145, 73, 0, 125.2),
+    ("extend", 1280, 704, 73, 73, 0, 1195.33),
+    ("extend", 1280, 704, 145, 73, 0, 1164.81),
+    ("extend", 704, 1280, 73, 73, 0, 1148.74),
+    ("video_to_audio", 512, 288, 73, 0, 0, 108.43),
+    ("video_to_audio", 512, 288, 124, 0, 0, 172.91),
+    ("video_to_audio", 1280, 704, 73, 0, 0, 763.79),
+    ("video_to_audio", 1280, 704, 124, 0, 0, 1737.33),
+    ("edit", 512, 288, 73, 73, 0, 206.76),
+    ("edit", 512, 288, 73, 73, 1, 214.09),
+    ("edit", 512, 288, 73, 73, 9, 494.49),
+)
+
+
+@pytest.mark.parametrize(("mode_id", "width", "height", "source", "new", "pictures", "seconds"), MAC_CALIBRATION)
+def test_every_calibration_run_reads_at_or_above_its_time(mode_id, width, height, source, new, pictures, seconds):
+    estimate = _mode(CAPABILITIES, mode_id).estimate
+    frames, kept = (source, 0) if mode_id == "video_to_audio" else (new, source)
+
+    clip = estimate_clip(estimate, width, height, frames, source=True, source_frames=kept, pictures=pictures)
+
+    assert clip.total_seconds is not None and seconds <= clip.total_seconds <= seconds * 1.5
+    assert "Pictures" not in clip.excludes
+
+
+def test_a_picture_is_priced_on_a_base_edit_and_stays_unpriced_on_flash():
+    base = estimate_clip(_mode(CAPABILITIES, "edit").estimate, 512, 288, 73, source=True, pictures=1)
+    flash = estimate_clip(_mode(FLASH_CAPABILITIES, "edit").estimate, 512, 288, 73, source=True, pictures=1)
+
+    assert "Pictures" not in base.excludes and "Pictures" in flash.excludes
+
+
 def test_mac_remake_reads_at_or_above_its_run():
     estimate = _mode(CAPABILITIES, "edit").lora_estimate
 

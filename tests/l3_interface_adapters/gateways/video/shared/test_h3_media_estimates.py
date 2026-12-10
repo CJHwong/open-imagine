@@ -1,0 +1,39 @@
+"""Every H3 memory estimate, on both platforms and both models: a request with a reference clip or
+a sound never gets the figure of the same request without it."""
+
+import itertools
+
+import pytest
+
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import flash_memory_estimate as cuda_flash
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import memory_estimate as cuda_base
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import memory_estimate as mlx
+
+ESTIMATES = {
+    "mlx": mlx.estimate_peak_gib,
+    "mlx_flash": mlx.flash_estimate_peak_gib,
+    "cuda": cuda_base.estimate_peak_gib,
+    "cuda_flash": cuda_flash.estimate_peak_gib,
+}
+MEDIA = (
+    [{"kind": "video", "data": "c"}],
+    [{"kind": "video", "data": "c", "width": 64, "height": 64, "seconds": 0.5}],
+    [{"kind": "video", "data": "c", "with_sound": True}],
+    [{"kind": "audio", "data": "s"}],
+    [{"kind": "audio", "data": "s", "seconds": 0.1}],
+)
+BASES = [
+    ({"mode": "generate", "width": width, "height": height, "num_frames": frames}, stills)
+    for (width, height), frames, stills in itertools.product(
+        ((512, 288), (1024, 576), (1280, 704)), (73, 124, 175), ([], [{"frame_index": 0}], [{"kind": "picture"}])
+    )
+]
+
+
+@pytest.mark.parametrize("name", ESTIMATES)
+def test_a_clip_or_a_sound_never_gets_the_figure_of_the_request_without_it(name):
+    estimate = ESTIMATES[name]
+    for (base, stills), media in itertools.product(BASES, MEDIA):
+        text = estimate({**base, "references": stills})
+        with_media = estimate({**base, "references": [*stills, *media]})
+        assert with_media is None or text is None or with_media > text, (base, stills, media)

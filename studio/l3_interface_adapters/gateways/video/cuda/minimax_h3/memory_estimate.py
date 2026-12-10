@@ -11,13 +11,76 @@ transient do not overlap, so they are taken apart. The line between the two size
 H3 rows, the latent tokens the transformer sees, and the top segment continues past the largest
 measured clip. Each picture adds 3.5 GiB, round up from the 3.3 that the two-picture run shows
 above a text run of its size, and a track adds 1.0.
+
+The Generate figure counts a picture as a still on the target's canvas, as the runs above were
+fitted. The other modes and a Generate with a clip or a sound read their own lines over every row
+of the run (`h3_layout.H3Cost`): measured at a measured run's rows, Bounded between and under
+them, None past them. Until a run sets a line, it is None and the run is unmeasured.
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
+from studio.l1_entities.errors import InvalidJob
+from studio.l1_entities.reference import REFERENCE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
-from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_rows
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
+    CAPABILITIES,
+    MAX_FRAMES,
+    MIN_FRAMES,
+    MOST_PIXELS,
+    PICTURE_EDGE,
+    REFERENCE_EDGE,
+    SCORE_SOURCE_SECONDS,
+)
+from studio.l3_interface_adapters.gateways.video.shared.h3_layout import (
+    CELL,
+    FPS,
+    H3Cost,
+    ReferenceFacts,
+    h3_rows,
+    reference_cost,
+    source_window,
+    target_cost,
+)
+from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import RequestMedia, request_media
+
+MAX_DIMENSION = 1280
+
+
+def _largest_source_canvas() -> tuple[int, int]:
+    """The source canvas with the most cells that the child takes: each side on the grid and at
+    most the longest side, and at most MOST_PIXELS (`source_canvas` in the child). It is 1152 x
+    896, 1,008 cells, over 1280 x 800's 1,000 and 1280 x 704's 880."""
+    step = CAPABILITIES.dimension_step
+    sides = range(CAPABILITIES.min_dimension, CAPABILITIES.max_dimension + 1, step)
+    fitting = ((wide, tall) for wide in sides for tall in sides if wide >= tall and wide * tall <= MOST_PIXELS)
+    return max(fitting, key=lambda canvas: (canvas[0] // CELL) * (canvas[1] // CELL))
+
+
+# The largest canvas a source run of unknown size can take, so a plan never reads under the run.
+LARGEST = _largest_source_canvas()
+
+
+@dataclass(frozen=True)
+class CudaFit:
+    """One model's measured figures on the Spark. `small_rows` and `large_rows` are the text runs'
+    rows; the lines are None until a run of that kind sets them."""
+
+    small_peak: float
+    large_peak: float
+    picture_gib: float
+    audio_gib: float
+    measured_pictures: int
+    max_pictures: int
+    max_stills: int
+    edit: PeakLine | None = None
+    extend: PeakLine | None = None
+    score: PeakLine | None = None
+    media: PeakLine | None = None
+
 
 MINIMAX_H3_CUDA_RESIDENT_GIB = 62.3
 MINIMAX_H3_CUDA_SMALL_ROWS = h3_rows(512, 288, 124, 0)
@@ -29,57 +92,189 @@ MINIMAX_H3_CUDA_AUDIO_GIB = 1.0
 MINIMAX_H3_CUDA_MAX_PICTURES = 9
 MINIMAX_H3_CUDA_MEASURED_PICTURES = 2
 MINIMAX_H3_CUDA_MAX_STILLS = 2
-MINIMAX_H3_CUDA_MAX_DIMENSION = 1280
+MINIMAX_H3_CUDA_MAX_DIMENSION = MAX_DIMENSION
+# Extend and video to audio on base H3: the Spark calibration through the studio API on
+# 2026-12-10, DGX Spark GB10, 121.7 GiB unified, NVFP4, seed 42, one job at a time. The reading is
+# how far MemAvailable fell below the baseline the studio started from, so it holds the resident
+# weights. Only the first run was cold; its 70.73 holds the load, which the warm transients never
+# overlap, so each point takes the larger of 70.73 and its own reading, keeps 1.5 GiB above it as
+# the Generate figures do, and rounds up to the next 0.1 GiB. Rows are `H3Cost.rows`: an extend
+# runs a window of its new frames plus one, with its history; video to audio runs the source.
+#
+#   mode     canvas       source  new   rows    reading   point
+#   extend   512 x 288       49   124    7442    70.73 *   72.3
+#   extend   512 x 288      145   124    7442    65.88     72.3
+#   extend   1280 x 704      49   124   42770    75.93     78.3
+#   extend   1280 x 704     145   124   42770    76.74     78.3
+#   extend   1280 x 704     145   328   96250   100.71    102.3
+#   V2A      512 x 288      124     -    5886    68.20     72.3
+#   V2A      512 x 288      345     -   15982    69.61     72.3
+#   V2A      1280 x 704     124     -   33854    73.31 **  74.9
+#
+# * cold, the load inside the run. ** its last minute ran beside a disk walk on the same machine,
+# which can only lower MemAvailable, so the reading may sit high: kept, as the safe side.
+# An extend's source length adds no rows, and the two lengths read within 0.9 GiB of each other.
+# No edit ran yet, and no video to audio of 1280 x 704 past 124 frames, so past 33854 rows a
+# video to audio names no figure.
+BASE_EDIT_LINE: PeakLine | None = None
+BASE_EXTEND_LINE = PeakLine(((7442, 72.3), (42770, 78.3), (96250, 102.3)))
+BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
+# A Generate with a reference clip or a sound: no run yet; gpu-requests-est.md names the rows.
+BASE_MEDIA_LINE: PeakLine | None = None
+
+BASE_FIT = CudaFit(
+    MINIMAX_H3_CUDA_SMALL_PEAK_GIB,
+    MINIMAX_H3_CUDA_LARGE_PEAK_GIB,
+    MINIMAX_H3_CUDA_PICTURE_GIB,
+    MINIMAX_H3_CUDA_AUDIO_GIB,
+    MINIMAX_H3_CUDA_MEASURED_PICTURES,
+    MINIMAX_H3_CUDA_MAX_PICTURES,
+    MINIMAX_H3_CUDA_MAX_STILLS,
+    edit=BASE_EDIT_LINE,
+    extend=BASE_EXTEND_LINE,
+    score=BASE_SCORE_LINE,
+    media=BASE_MEDIA_LINE,
+)
 
 
-def reference_track(payload: Mapping[str, object]) -> bool:
-    """Whether the request carries a track the model reads as a reference. A drive track takes
-    the target audio rows and holds them, so it costs nothing a text clip does not."""
-    track = payload.get("audio")
-    if isinstance(track, Mapping) and track.get("role") == "drive":
-        return False
-    if payload.get("has_audio") is True:
-        return payload.get("audio_role") != "drive"
-    return bool(track)
+def estimate_peak_gib(payload: Mapping[str, object], reference_edge: int = REFERENCE_EDGE) -> float | None:
+    return estimate_with(BASE_FIT, payload, reference_edge)
 
 
-def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
+def estimate_with(fit: CudaFit, payload: Mapping[str, object], reference_edge: int) -> float | None:
+    """The peak of `payload` on `fit`'s model, or None for a setup no run measured."""
     mode = str(payload.get("mode") or "generate")
-    if mode != "generate":
+    media = request_media(payload, REFERENCE)
+    if media is None:
         return None
+    if mode in ("extend", "video_to_audio"):
+        return _source_peak(fit, payload, mode)
     width = _positive_integer(payload.get("width", 512))
     height = _positive_integer(payload.get("height", 288))
     frames = _positive_integer(payload.get("num_frames", 124))
     if width is None or height is None or frames is None or frames < 5:
         return None
-    if max(width, height) > MINIMAX_H3_CUDA_MAX_DIMENSION:
+    if max(width, height) > MAX_DIMENSION:
         return None
-    pictures = payload.get("pictures") or []
-    references = payload.get("references") or []
-    if not isinstance(pictures, list) or not isinstance(references, list):
+    if mode == "edit":
+        return _edit_peak(fit, payload, width, height, frames, media, reference_edge)
+    if mode != "generate":
         return None
-    if len(pictures) > MINIMAX_H3_CUDA_MAX_PICTURES or len(references) > MINIMAX_H3_CUDA_MAX_STILLS:
+    if media.clips or media.sounds:
+        return _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
+    return _generate_peak(fit, width, height, frames, media)
+
+
+def _generate_peak(fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia) -> float | None:
+    """A Generate from text, keyframes, pictures and a track, on the measured text line."""
+    if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
         return None
-    has_audio = reference_track(payload)
+    has_audio = media.sound_track is not None
     # With a reference track the child runs the reference workflow, and a keyframe stands as a
     # picture. A drive track fills rows the clip has anyway, so it adds neither.
-    effective = len(pictures) or (len(references) if has_audio else 0)
-    stills = len(pictures) + len(references)
-    rows = h3_rows(width, height, frames, stills)
+    effective = media.pictures or (media.keyframes if has_audio else 0)
+    rows = h3_rows(width, height, frames, media.pictures + media.keyframes)
     if rows <= MINIMAX_H3_CUDA_SMALL_ROWS:
-        peak = MINIMAX_H3_CUDA_SMALL_PEAK_GIB
+        peak = fit.small_peak
     else:
         fraction = (rows - MINIMAX_H3_CUDA_SMALL_ROWS) / (MINIMAX_H3_CUDA_LARGE_ROWS - MINIMAX_H3_CUDA_SMALL_ROWS)
-        peak = (
-            MINIMAX_H3_CUDA_SMALL_PEAK_GIB
-            + (MINIMAX_H3_CUDA_LARGE_PEAK_GIB - MINIMAX_H3_CUDA_SMALL_PEAK_GIB) * fraction
-        )
-    peak += effective * MINIMAX_H3_CUDA_PICTURE_GIB
+        peak = fit.small_peak + (fit.large_peak - fit.small_peak) * fraction
+    peak += effective * fit.picture_gib
     if has_audio:
-        peak += MINIMAX_H3_CUDA_AUDIO_GIB
+        peak += fit.audio_gib
     figure = round(peak, 1)
     # No run measured more rows than the large clip or more than two pictures, so a figure
     # past either is a bound the line and the picture term infer.
-    if rows > MINIMAX_H3_CUDA_LARGE_ROWS or effective > MINIMAX_H3_CUDA_MEASURED_PICTURES:
+    if rows > MINIMAX_H3_CUDA_LARGE_ROWS or effective > fit.measured_pictures:
         return Bounded(figure)
     return figure
+
+
+def generate_cost(width: int, height: int, frames: int, media: RequestMedia, reference_edge: int) -> H3Cost:
+    """Every row of a Generate on the child: the target, its keyframes, and each reference in
+    order, a clip on `reference_edge` and a picture on PICTURE_EDGE."""
+    cost = target_cost(width, height, frames, media.keyframes)
+    for facts in (*media.references, *((media.sound_track,) if media.sound_track else ())):
+        cost += reference_cost(facts, frames, reference_edge, PICTURE_EDGE)
+    return cost
+
+
+def _edit_peak(
+    fit: CudaFit,
+    payload: Mapping[str, object],
+    width: int,
+    height: int,
+    frames: int,
+    media: RequestMedia,
+    reference_edge: int,
+) -> float | None:
+    """An edit: the source rides as a clip on `reference_edge`, never above the clip's own short
+    edge, and the child always hands over its sound."""
+    if fit.edit is None or payload.get("loras"):
+        return None
+    edge = min(reference_edge, width, height)
+    source = _source_facts(payload)
+    cost = generate_cost(width, height, frames, media, reference_edge) + reference_cost(
+        source, frames, edge, PICTURE_EDGE
+    )
+    return _on_line(fit.edit, cost)
+
+
+def _source_facts(payload: Mapping[str, object]) -> ReferenceFacts:
+    """The source clip as the request knows it: its size and length from a plan, or the most it
+    can be."""
+    width = _positive_integer(payload.get("source_width"))
+    height = _positive_integer(payload.get("source_height"))
+    frames = _positive_integer(payload.get("source_frames"))
+    known = width is not None and height is not None
+    return ReferenceFacts(
+        VIDEO,
+        width if known else None,
+        height if known else None,
+        seconds=frames / FPS if frames is not None else None,
+        sound=True,
+    )
+
+
+def _source_peak(fit: CudaFit, payload: Mapping[str, object], mode: str) -> float | None:
+    """An extend or a video to audio. The run's request names no size, so without the plan's
+    source size the cost takes the largest canvas, and the figure is a bound."""
+    canvas, known = _source_canvas(payload)
+    if mode == "extend":
+        added = _positive_integer(payload.get("num_frames"))
+        if added is None:
+            return None
+        window = source_window(added + 1, MIN_FRAMES, MAX_FRAMES)
+        cost = target_cost(*canvas, window, 1, history=True)
+        line = fit.extend
+    else:
+        frames = _positive_integer(payload.get("source_frames")) or round(SCORE_SOURCE_SECONDS * FPS)
+        cost = target_cost(*canvas, source_window(frames, MIN_FRAMES, MAX_FRAMES), 1)
+        line = fit.score
+    figure = _on_line(line, cost)
+    return Bounded(figure) if figure is not None and not known else figure
+
+
+def _source_canvas(payload: Mapping[str, object]) -> tuple[tuple[int, int], bool]:
+    """The canvas the child reads the source on, and whether the source's size was known. The
+    plan and the decoded facts carry the source's own size; the child scales a large one down onto
+    the grid first, so a 1920 x 1080 source runs on 1280 x 720. The declared rule never reads a
+    canvas smaller than the child's. A source too small for the run keeps its own size: the run
+    refuses it anyway."""
+    width = _positive_integer(payload.get("source_width"))
+    height = _positive_integer(payload.get("source_height"))
+    if width is None or height is None:
+        return LARGEST, False
+    try:
+        return CAPABILITIES.source_canvas(width, height), True
+    except InvalidJob:
+        return (width, height), True
+
+
+def _on_line(line: PeakLine | None, cost: H3Cost) -> float | None:
+    if line is None:
+        return None
+    figure = line.at(cost.rows)
+    if figure is None:
+        return None
+    return figure if cost.exact else Bounded(figure)

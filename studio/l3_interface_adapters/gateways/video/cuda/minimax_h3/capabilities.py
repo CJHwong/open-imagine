@@ -164,16 +164,17 @@ ESTIMATE = VideoEstimate(
 # megapixels of the frames it decodes: the source's for video to audio, the new frames' for an
 # extend. An extend's forward also reads the 17 frames of source before its first new frame, 1.45
 # rows per row of them, from the step gaps of the rows below. Each constant and slope is the pair
-# whose worst row reads lowest while every row reads at least 5 s over its run, so the plan's
-# rounding to 10 s never reads under it. Spark, through the studio, warm, seed 42, timed from the
+# whose worst row reads lowest while the plan, as shown rounded to 10 s, reads every row at or
+# above its run. Three Flash rows at 512 x 288 sit under 5 s over: 2.5, 3.9 and 4.7 s. Spark,
+# through the studio, warm, seed 42, timed from the
 # end of the first load (h3-spark S4, S5b and S5c, 2026-12-09):
 #
 #   mode    model  source           new  measured  plan
 #   V2A     Base   512 x 288 x 73     -     33.5 s    40 s  +19.4%
-#   V2A     Base   1024 x 576 x 73    -    120.8 s   140 s  +15.9%
-#   V2A     Base   1280 x 704 x 73    -    219.0 s   230 s   +5.0%
-#   V2A     Base   512 x 288 x 124    -     54.5 s    60 s  +10.0%
-#   V2A     Base   1280 x 800 x 345   -   2179.3 s  2230 s   +2.3%
+#   V2A     Base   1024 x 576 x 73    -    120.8 s   150 s  +24.2%
+#   V2A     Base   1280 x 704 x 73    -    219.0 s   250 s  +14.2%
+#   V2A     Base   512 x 288 x 124    -     54.5 s    70 s  +28.4%
+#   V2A     Base   1280 x 800 x 345   -   2179.3 s  2330 s   +6.9%
 #   V2A     Flash  512 x 288 x 73     -     27.5 s    30 s   +9.1%
 #   V2A     Flash  1024 x 576 x 73    -     95.0 s   120 s  +26.3%
 #   V2A     Flash  1280 x 704 x 73    -    173.7 s   190 s   +9.4%
@@ -192,7 +193,24 @@ ESTIMATE = VideoEstimate(
 # On Flash, a video-to-audio forward past 1280 x 704 costs more than the curve says: 270.8 s at
 # 1280 x 800 x 345 (44.0 thousand tokens) against the curve's 219.4 s, 1.234 times. A Generate
 # forward at 1280 x 704 x 345 sits on the curve, so the step is in the canvas, not the tokens, and
-# only this mode takes it. No extend ran a source longer than 124 frames or more than 73 new frames.
+# only this mode takes it.
+#
+# The Spark calibration of 2026-12-10 (spark-ops), Base, warm, seed 42, the same path. Its first
+# run was cold, and its total less the load, which reached the first step at 146.7 s, is under 50 s.
+#
+#   mode    model  source           new  measured  plan
+#   Extend  Base   512 x 288 x 145   124    53.0 s    60 s  +13.2%
+#   Extend  Base   1280 x 704 x 49   124   491.1 s   530 s   +7.9%
+#   Extend  Base   1280 x 704 x 145  124   492.1 s   530 s   +7.7%
+#   Extend  Base   1280 x 704 x 145  328  1790.3 s  1850 s   +3.3%
+#   V2A     Base   512 x 288 x 124    -     55.3 s    70 s  +26.7%
+#   V2A     Base   512 x 288 x 345    -    166.1 s   180 s   +8.4%
+#   V2A     Base   1280 x 704 x 124   -    416.4 s   450 s   +8.1%
+#
+# The 345-frame row at 512 x 288 read 160 s, under its run, so the Base video-to-audio pair was
+# fitted again by the same rule over all eight rows: 11.2 s and 1.262 became 11.7 s and 1.528. The
+# last row's final minute ran beside a disk walk on the Spark, so it may read high; it only had to
+# read at or above its run, and the pair the other rows set reads 34 s above it anyway.
 SOURCE_CANVAS = {
     "source_edge": MAX_DIMENSION,
     "source_area": 0.0,
@@ -202,7 +220,7 @@ SOURCE_CANVAS = {
     "mux_seconds": 0.0,
 }
 EXTEND_ROWS = {"source_rows": (0.0, 1.45), "source_frames": 17}
-V2A_ESTIMATE = replace(ESTIMATE, fixed_seconds=11.2, decode=(0.0, 1.262), **SOURCE_CANVAS)
+V2A_ESTIMATE = replace(ESTIMATE, fixed_seconds=11.7, decode=(0.0, 1.528), **SOURCE_CANVAS)
 EXTEND_ESTIMATE = replace(ESTIMATE, fixed_seconds=1.5, decode=(0.0, 1.182), **(SOURCE_CANVAS | EXTEND_ROWS))
 # Remake keeps its source on the canvas of the clip being made, so the edit's source terms read the
 # clip's own tokens, and the LoRA's 6 forwards replace the model's. Main's NVFP4 Remake through the

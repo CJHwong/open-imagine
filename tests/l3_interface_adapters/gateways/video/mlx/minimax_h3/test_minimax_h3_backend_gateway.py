@@ -2,6 +2,7 @@ import base64
 import json
 import shutil
 import subprocess
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +32,10 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction imp
     PROVIDER,
     minimax_h3_backend,
     minimax_h3_flash_backend,
+)
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.memory_estimate import (
+    estimate_peak_gib,
+    flash_estimate_peak_gib,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import (
     MinimaxH3BackendGateway,
@@ -766,7 +771,9 @@ def test_flash_is_a_second_model_on_the_h3_settings_with_its_own_record():
     assert (FLASH_CAPABILITIES.min_frames, FLASH_CAPABILITIES.max_frames) == (73, 175)
     assert FLASH_CAPABILITIES.estimate is not None and FLASH_CAPABILITIES.estimate.forwards == FLASH_FORWARDS == 6
     assert FLASH_PROVIDER.estimator is not None and PROVIDER.estimator is not None
-    assert FLASH_PROVIDER.estimator(config) is PROVIDER.estimator(config)
+    # Flash charges base H3's figure as a bound: no run sampled a large Flash clip.
+    assert FLASH_PROVIDER.estimator(config) is flash_estimate_peak_gib
+    assert PROVIDER.estimator(config) is estimate_peak_gib
     # Flash owns only its transformers, inside the model folder of base H3.
     assert [(asset.location, asset.kind) for asset in flash_storage_assets(config)] == [
         ("/weights/h3/h3-flash-dit-q8", "weights"),
@@ -1500,3 +1507,41 @@ def test_a_lora_table_that_names_an_unknown_transformer_stops_the_start(tmp_path
     for factory in (minimax_h3_backend, minimax_h3_flash_backend):
         with pytest.raises(ModelConfigurationError, match=refusal):
             factory(config, execute_process=Mock())
+
+
+def stand_in_clip(frames=48, fps=24, width=1920, height=1080, channels=2):
+    """A clip as the stand-in ffprobe reads it from its standard input."""
+    facts = {"frames": frames, "fps": fps, "width": width, "height": height, "channels": channels, "rate": 44100}
+    return base64.b64encode(b"\0\0\0\x18ftypfake" + json.dumps(facts).encode()).decode("ascii")
+
+
+def test_a_private_runs_media_facts_are_read_from_a_pipe_and_write_no_file(media_tools, tmp_path, monkeypatch):
+    """The memory check at Run reads a private run's clips too, so not one byte may reach disk."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.chdir(scratch)
+    # tempfile caches its folder at the first call, so the environment alone would not move it.
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    payload = {
+        "mode": "edit",
+        "references": [{"kind": "video", "data": stand_in_clip(), "with_sound": True}],
+        "source": {"name": "s.mp4", "data": stand_in_clip(73, 24, 512, 288, 0)},
+    }
+
+    decoded = MinimaxH3BackendGateway(Mock(capabilities=None)).media_facts(payload)
+
+    [clip] = decoded["references"]
+    assert (clip["width"], clip["height"], clip["seconds"], clip["has_audio"]) == (1920, 1080, 2.0, True)
+    assert (decoded["source_width"], decoded["source_height"], decoded["source_frames"]) == (512, 288, 73)
+    assert decoded["source_has_audio"] is False
+    assert not list(scratch.iterdir())
+
+
+@pytest.mark.parametrize("data", ("bm90IGEgY2xpcA==", stand_in_clip(frames=0)))
+def test_a_clip_ffprobe_cannot_read_keeps_no_facts(media_tools, data):
+    decoded = MinimaxH3BackendGateway(Mock(capabilities=None)).media_facts(
+        {"references": [{"kind": "video", "data": data}]}
+    )
+
+    assert "width" not in decoded["references"][0]

@@ -424,10 +424,21 @@ class JsonApi:
             resource_payload["items"] = self._batches.execute(
                 {**payload, "kind": operation["kind"], "backend": operation["backend"]}
             )
+        elif operation["kind"] == "video" and self._video is not None:
+            resource_payload = self._recheck_decoded(resource_payload)
         self._resource_admission.prepare(
             resource_payload,
             should_stop=lambda: self._operations.get(operation["id"])["status"] == "stopping",
         )
+
+    def _recheck_decoded(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Check a video run again on what its model decodes of the media, in memory: the request
+        names no clip's size or length, so the check before held it at the most it can be."""
+        assert self._resource_admission is not None and self._video is not None
+        decoded = {**self._video.media_facts(payload)}
+        if decoded != payload:
+            self._resource_admission.check(decoded)
+        return decoded
 
     def _validate_resource_requests(self, kind: str, payload: Mapping[str, object]) -> None:
         requests = payload.get("items")

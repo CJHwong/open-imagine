@@ -191,8 +191,9 @@ BASE_ESTIMATE = VideoEstimate(
 # extend and an edit. An extend's forward also reads the 17 frames of source before its first new
 # frame, 1.45 rows per row of them, as on CUDA. An edit's forward reads the source at 0.833 rows per
 # row of the clip and 0.137 thousand rows per latent frame, from the step gaps of the three Base
-# edits below. Each constant and slope is the pair whose worst row reads lowest while every row
-# reads at least 5 s over its run, so the plan's rounding to 10 s never reads under it. Office M5
+# edits below. Each constant and slope is the pair whose worst row reads lowest while the plan, as
+# shown rounded to 10 s, reads every row at or above its run. Some rows sit under 5 s over: 1.4 s
+# for video to audio at 768 x 448, 1.6 s at 512 x 288 x 73, 3.0 s for the Flash edit. Office M5
 # Pro 64 GiB, through the studio, seed 42; the child loads per call, so the load is inside each
 # figure. Rows: h3-mac O2, api-7 a3, mac-ref O5, 2026-12-08 and 09, and h3-api F12, 2026-12-10.
 #
@@ -201,12 +202,12 @@ BASE_ESTIMATE = VideoEstimate(
 #   V2A     Base   1024 x 576 x 73    -    479.6 s   570 s  +18.9%
 #   V2A     Base   512 x 288 x 90     -    110.3 s   140 s  +26.9%
 #   V2A     Flash  512 x 288 x 73     -     91.3 s   100 s   +9.6%  single row
-#   Extend  Base   1024 x 576 x 73   73    635.0 s   640 s   +0.8%
-#   Extend  Base   512 x 288 x 90    73    122.6 s   130 s   +6.0%
-#   Extend  Base   512 x 288 x 103   73    119.4 s   130 s   +8.9%
-#   Extend  Base   512 x 288 x 98    73    120.5 s   130 s   +7.9%
-#   Extend  Base   1280 x 704 x 73   73   1123.0 s  1210 s   +7.7%
-#   Extend  Flash  512 x 288 x 73    73     99.5 s   100 s   +0.5%  single row
+#   Extend  Base   1024 x 576 x 73   73    635.0 s   660 s   +3.9%
+#   Extend  Base   512 x 288 x 90    73    122.6 s   140 s  +14.2%
+#   Extend  Base   512 x 288 x 103   73    119.4 s   140 s  +17.3%
+#   Extend  Base   512 x 288 x 98    73    120.5 s   140 s  +16.2%
+#   Extend  Base   1280 x 704 x 73   73   1123.0 s  1240 s  +10.4%
+#   Extend  Flash  512 x 288 x 73    73     99.5 s   110 s  +10.6%  single row
 #   Edit    Base   672 x 384         73    463.5 s   470 s   +1.4%
 #   Edit    Base   1024 x 576        73   1159.9 s  1210 s   +4.3%
 #   Edit    Base   1280 x 704        73   2193.2 s  2200 s   +0.3%
@@ -216,7 +217,30 @@ BASE_ESTIMATE = VideoEstimate(
 # of the fit: a video to audio of a 1248 x 704 source took 750.6 s (the plan reads 950 s), and at
 # 512 x 288 x 73 a video to audio took 109.8 s (110 s) and an extend by 72 frames 105.8 s (120 s).
 # No source mode ran past 73 new frames. Each Flash mode rests on a single row, with Base's slope
-# past it. The Flash rows peaked at 39.62 GiB (extend) and 40.12 GiB (video to audio), with 7.31 and
+# past it.
+#
+# The office calibration of 2026-12-10 (mac-ref, group 1, tree 269f72e1), Base, the same path:
+#
+#   mode    model  source           new  pictures  measured  plan
+#   Extend  Base   512 x 288 x 73    73      -      133.3 s   140 s   +5.0%
+#   Extend  Base   512 x 288 x 145   73      -      125.2 s   140 s  +11.8%
+#   Extend  Base   1280 x 704 x 73   73      -     1195.3 s  1240 s   +3.7%
+#   Extend  Base   1280 x 704 x 145  73      -     1164.8 s  1240 s   +6.5%
+#   Extend  Base   704 x 1280 x 73   73      -     1148.7 s  1240 s   +7.9%
+#   V2A     Base   512 x 288 x 73     -      -      108.4 s   110 s   +1.4%
+#   V2A     Base   512 x 288 x 124    -      -      172.9 s   200 s  +15.7%
+#   V2A     Base   1280 x 704 x 73    -      -      763.8 s   990 s  +29.6%
+#   V2A     Base   1280 x 704 x 124   -      -     1737.3 s  1950 s  +12.2%
+#   Edit    Base   512 x 288 x 73    73      0      206.8 s   290 s  +40.3%
+#   Edit    Base   512 x 288 x 73    73      1      214.1 s   310 s  +44.8%
+#   Edit    Base   512 x 288 x 73    73      9      494.5 s   510 s   +3.1%
+#
+# The first extend read 130 s, under its run, so the extend pair was fitted again by the same rule
+# over all ten Base rows: 35.4 s and 0.794 became 37.5 s and 1.196. Flash keeps its own constant
+# on Base's slope, so its plan only rises. An edit's pictures were unpriced; nine cost 288 s over
+# the bare edit and one cost 7 s, so a Base edit's picture adds 0.3 thousand rows to each step, the
+# least that reads the nine-picture run at or above it. One size and two counts set it, so a picture
+# on Flash stays unpriced. The Flash rows peaked at 39.62 GiB (extend) and 40.12 GiB (video to audio), with 7.31 and
 # 6.93 GiB free at their lowest.
 SOURCE_CANVAS = {
     "source_edge": MAX_DIMENSION,
@@ -227,6 +251,8 @@ SOURCE_CANVAS = {
 }
 EXTEND_ROWS = {"source_rows": (0.0, 1.45), "source_frames": 17}
 EDIT_ROWS = {"source_rows": (0.137, 0.833)}
+# What a picture adds to each step of a Base edit, in thousands of rows: see the calibration above.
+EDIT_PICTURE_TOKENS = 0.3
 # Remake reads its source as an edit does, and the LoRA's 6 forwards replace the model's. mac-ref O6,
 # 2026-12-09, through the studio: 1024 x 576 x 73, 1 painted frame, 974.9 s, the load inside it. The
 # edit's terms read 960 s; the constant here takes the painted frame's rows, and reads 980 s (+0.5%).
@@ -242,15 +268,19 @@ def source_modes(model: VideoEstimate, extend: float, score: float, edit: float)
     edit. The slopes are Base's."""
     return (
         replace(
-            EXTEND, estimate=replace(model, fixed_seconds=extend, decode=(0.0, 0.794), **(SOURCE_CANVAS | EXTEND_ROWS))
+            EXTEND, estimate=replace(model, fixed_seconds=extend, decode=(0.0, 1.196), **(SOURCE_CANVAS | EXTEND_ROWS))
         ),
         replace(VIDEO_TO_AUDIO, estimate=replace(model, fixed_seconds=score, decode=(0.0, 5.429), **SOURCE_CANVAS)),
         replace(EDIT, estimate=edit_estimate(model, edit)),
     )
 
 
-BASE_EXTEND, BASE_VIDEO_TO_AUDIO, BASE_EDIT = source_modes(BASE_ESTIMATE, extend=35.4, score=0.0, edit=60.1)
-BASE_EDIT = replace(BASE_EDIT, lora_estimate=edit_estimate(BASE_ESTIMATE, 80.0))
+BASE_EXTEND, BASE_VIDEO_TO_AUDIO, BASE_EDIT = source_modes(BASE_ESTIMATE, extend=37.5, score=0.0, edit=60.1)
+BASE_EDIT = replace(
+    BASE_EDIT,
+    estimate=replace(edit_estimate(BASE_ESTIMATE, 60.1), picture_tokens=EDIT_PICTURE_TOKENS),
+    lora_estimate=edit_estimate(BASE_ESTIMATE, 80.0),
+)
 
 
 AUDIO_TRACK_NOTE = (

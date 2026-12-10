@@ -1575,7 +1575,7 @@ def fake_clip_av(monkeypatch, count, rotation=0.0, rate=30, video=True, sound=No
         def __init__(self, source):
             self.read = 0
             stream = SimpleNamespace(average_rate=rate, guessed_rate=None)
-            self.streams = SimpleNamespace(video=[stream] if video else [])
+            self.streams = SimpleNamespace(video=[stream] if video else [], audio=[] if sound is None else [sound])
 
         def __enter__(self):
             return self
@@ -1820,8 +1820,17 @@ def test_a_probe_counts_a_clips_frames_on_the_models_clock_without_cutting_it(wo
     are 8 at 24, and 11 at 12 fps are 22. A probe counts every frame, past the clip's window."""
     decoded = fake_clip_av(monkeypatch, count, rate=rate)
     reply = child.probe_clips({"type": "probe", "clips": [{"index": 3, "kind": "video", "data": "AA=="}], "rate": 24})
-    assert reply == {"clips": [{"index": 3, "frames": frames, "rate": 24.0}]}
+    assert reply == {
+        "clips": [{"index": 3, "frames": frames, "rate": 24.0, "width": 6, "height": 4, "has_audio": False}]
+    }
     assert len(decoded) == count
+
+
+@pytest.mark.parametrize(("rotation", "size"), [(0.0, (6, 4)), (90.0, (4, 6)), (-90.0, (4, 6)), (180.0, (6, 4))])
+def test_a_probe_names_a_clips_upright_size_and_its_sound(world, monkeypatch, rotation, size):
+    fake_clip_av(monkeypatch, 3, rotation=rotation, rate=24, sound=object())
+    [clip] = child.probe_clips({"clips": [{"index": 0, "data": "AA=="}], "rate": 24})["clips"]
+    assert ((clip["width"], clip["height"]), clip["has_audio"]) == (size, True)
 
 
 @pytest.mark.parametrize("settings", [{"video": False}, {"rate": 0}, {"count": 0}])
@@ -1856,7 +1865,10 @@ def test_a_loaded_child_answers_a_probe_between_runs(world, monkeypatch, capsys)
     assert child.main() == 0
 
     [reply] = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert reply == {"clips": [{"index": 0, "frames": 5, "rate": 24.0}], "request_id": "p"}
+    assert reply == {
+        "clips": [{"index": 0, "frames": 5, "rate": 24.0, "width": 6, "height": 4, "has_audio": False}],
+        "request_id": "p",
+    }
 
 
 def test_a_probe_child_loads_nothing_needs_no_gpu_and_refuses_a_run(world, monkeypatch, capsys):
@@ -1873,7 +1885,7 @@ def test_a_probe_child_loads_nothing_needs_no_gpu_and_refuses_a_run(world, monke
     assert child.main() == 0
 
     replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert replies[0]["clips"] == [{"index": 0, "frames": 5, "rate": 24.0}]
+    assert replies[0]["clips"] == [{"index": 0, "frames": 5, "rate": 24.0, "width": 6, "height": 4, "has_audio": False}]
     assert replies[1] == {
         "error": "RuntimeError: This child was started with --probe and runs no clip.",
         "request_id": "r",

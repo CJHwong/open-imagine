@@ -138,3 +138,221 @@ def test_three_to_nine_pictures_are_a_bound():
     for count in (3, 9):
         payload = {"width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}] * count}
         assert isinstance(estimate_peak_gib(payload), Bounded)
+
+
+# -- typed references and the modes with a source ---------------------------------------------
+
+from dataclasses import replace  # noqa: E402
+
+import pytest  # noqa: E402
+
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import (  # noqa: E402
+    flash_memory_estimate,
+)
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (  # noqa: E402
+    BASE_FIT,
+    estimate_with,
+    generate_cost,
+)
+from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine  # noqa: E402
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import request_media  # noqa: E402
+
+
+class EveryRowMeasured(PeakLine):
+    """A line that reads every row it covers as measured, so a test sees only the estimator's
+    own bound: the one an unknown size or length adds."""
+
+    def at(self, rows):
+        figure = super().at(rows)
+        return None if figure is None else float(figure)
+
+
+CLIP = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
+LINE = EveryRowMeasured(((1, 70.0), (200_000, 90.0)))
+
+
+@pytest.mark.parametrize("count", (1, 2, 3, 9))
+def test_a_typed_picture_costs_what_a_picture_in_the_older_field_costs(count):
+    typed = estimate_peak_gib({**CLIP, "references": [{"kind": "picture", "data": "a"}] * count})
+    legacy = estimate_peak_gib({**CLIP, "pictures": [{"image": "a"}] * count})
+
+    assert typed == legacy and type(typed) is type(legacy)
+
+
+def test_keyframes_beside_typed_pictures_count_apart():
+    # Two keyframes and one picture: the line's rows hold three stills, and the picture adds its term.
+    payload = {**CLIP, "references": [{"frame_index": 0}, {"frame_index": 9}, {"kind": "picture", "data": "a"}]}
+
+    assert estimate_peak_gib(payload) == 75.3
+
+
+@pytest.mark.parametrize("estimate", (estimate_peak_gib, flash_memory_estimate.estimate_peak_gib))
+@pytest.mark.parametrize(
+    "media",
+    (
+        {"references": [{"kind": "video", "data": "c"}]},
+        {"references": [{"kind": "picture", "data": "a"}, {"kind": "audio", "data": "s"}]},
+    ),
+    ids=("clip", "sound"),
+)
+def test_a_clip_or_a_sound_is_never_charged_the_text_figure(estimate, media):
+    assert estimate(CLIP) is not None
+    assert estimate({**CLIP, **media}) is None
+
+
+def test_a_clip_reads_its_own_line_once_one_is_measured_on_the_configured_edge():
+    fit = replace(BASE_FIT, media=LINE)
+    sized = {"kind": "video", "data": "c", "width": 1920, "height": 1080, "seconds": 3.0, "with_sound": True}
+
+    unknown = estimate_with(fit, {**CLIP, "references": [{"kind": "video", "data": "c"}]}, 288)
+    known = estimate_with(fit, {**CLIP, "references": [sized]}, 288)
+    wider = estimate_with(fit, {**CLIP, "references": [sized]}, 448)
+    media = request_media({"references": [sized]}, "reference")
+    assert media is not None
+
+    assert isinstance(unknown, Bounded) and not isinstance(known, Bounded)
+    assert known == pytest.approx(LINE.at(generate_cost(512, 288, 124, media, 288).rows))
+    assert known is not None and wider is not None and known < wider
+
+
+@pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio"))
+def test_a_source_mode_is_unmeasured_until_its_line_is_set(mode):
+    payload = {**CLIP, "mode": mode, "source": {"data": "AAAA"}}
+
+    assert flash_memory_estimate.estimate_peak_gib(payload) is None
+    if mode == "edit":
+        assert estimate_peak_gib(payload) is None
+
+
+# The Spark calibration of 2026-12-10, as the plan's decoded facts name each run.
+CALIBRATION = (
+    ({"mode": "extend", "num_frames": 124}, (512, 288, 49), 72.3),
+    ({"mode": "extend", "num_frames": 124}, (512, 288, 145), 72.3),
+    ({"mode": "extend", "num_frames": 124}, (1280, 704, 49), 78.3),
+    ({"mode": "extend", "num_frames": 124}, (1280, 704, 145), 78.3),
+    ({"mode": "extend", "num_frames": 328}, (1280, 704, 145), 102.3),
+    ({"mode": "video_to_audio"}, (512, 288, 124), 72.3),
+    ({"mode": "video_to_audio"}, (512, 288, 345), 72.3),
+    ({"mode": "video_to_audio"}, (1280, 704, 124), 74.9),
+)
+
+
+def source(width, height, frames):
+    return {"source_width": width, "source_height": height, "source_frames": frames}
+
+
+@pytest.mark.parametrize(("request_", "clip", "point"), CALIBRATION)
+def test_each_calibration_run_reads_its_own_point_as_measured(request_, clip, point):
+    figure = estimate_peak_gib({**request_, **source(*clip)})
+
+    assert figure == point and type(figure) is float
+
+
+def test_a_source_run_between_calibration_runs_is_a_bound_and_past_them_names_none():
+    between = estimate_peak_gib({"mode": "extend", "num_frames": 200, **source(1024, 576, 145)})
+    under = estimate_peak_gib({"mode": "video_to_audio", **source(256, 256, 73)})
+    past = estimate_peak_gib({"mode": "video_to_audio", **source(1280, 704, 345)})
+    unknown = estimate_peak_gib({"mode": "extend", "num_frames": 124})
+
+    assert isinstance(between, Bounded) and 72.3 < between < 102.3
+    assert isinstance(under, Bounded) and under == 72.3
+    assert past is None
+    # Without the source's size the run takes the largest canvas, 1152 x 896, and is a bound.
+    largest = estimate_peak_gib({"mode": "extend", "num_frames": 124, **source(1152, 896, 145)})
+    assert isinstance(unknown, Bounded) and unknown == largest and unknown > 78.3
+
+
+@pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio"))
+def test_a_source_mode_reads_its_line_and_is_a_bound_without_the_sources_size(mode):
+    fit = replace(BASE_FIT, edit=LINE, extend=LINE, score=LINE)
+    payload = {**CLIP, "mode": mode, "source": {"data": "AAAA"}}
+    sized = {**payload, "source_width": 512, "source_height": 288, "source_frames": 124}
+
+    unknown = estimate_with(fit, payload, 288)
+    known = estimate_with(fit, sized, 288)
+    assert isinstance(unknown, Bounded) and not isinstance(known, Bounded)
+    assert known is not None and known < unknown
+
+
+def test_an_edit_with_a_lora_or_an_extend_without_a_length_names_no_figure():
+    fit = replace(BASE_FIT, edit=LINE, extend=LINE)
+
+    assert estimate_with(fit, {**CLIP, "mode": "edit", "loras": [{"id": "remake"}]}, 288) is None
+    assert estimate_with(fit, {"mode": "extend"}, 288) is None
+    assert estimate_with(fit, {**CLIP, "mode": "remix"}, 288) is None
+    assert estimate_with(fit, {**CLIP, "references": [{"kind": "smell"}]}, 288) is None
+
+
+def test_a_source_run_past_its_line_names_no_figure():
+    fit = replace(BASE_FIT, score=PeakLine(((1, 70.0),)))
+
+    assert estimate_with(fit, {"mode": "video_to_audio"}, 288) is None
+
+
+def accepted_canvases():
+    """Every source canvas the child reads a source on: `source_canvas` keeps a source on the grid
+    within the longest side and MOST_PIXELS, either way round."""
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES, MOST_PIXELS
+
+    sides = range(CAPABILITIES.min_dimension, CAPABILITIES.max_dimension + 1, CAPABILITIES.dimension_step)
+    return [(wide, tall) for wide in sides for tall in sides if wide * tall <= MOST_PIXELS]
+
+
+SOURCE_PLANS = (
+    *({"mode": "extend", "num_frames": frames} for frames in (73, 124, 200, 328)),
+    *({"mode": "video_to_audio", "source_frames": frames} for frames in (73, 124, 200, 345)),
+    {"mode": "video_to_audio"},
+)
+
+
+@pytest.mark.parametrize("plan", SOURCE_PLANS, ids=lambda plan: "-".join(str(value) for value in plan.values()))
+def test_a_source_plan_without_the_sources_size_never_reads_under_any_size_it_may_have(plan):
+    """A plan that admits a run the decoded size then refuses is a lie the user pays for: the plan
+    reads None where any size reads None, and otherwise at least what every size reads."""
+    planned = estimate_peak_gib(plan)
+
+    for width, height in accepted_canvases():
+        decoded = estimate_peak_gib({**plan, "source_width": width, "source_height": height})
+        if decoded is None:
+            assert planned is None, (width, height)
+        else:
+            assert planned is None or planned >= decoded, (width, height)
+
+
+def test_the_largest_source_canvas_is_the_one_with_the_most_cells_not_the_widest():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import LARGEST
+
+    assert LARGEST == (1152, 896)
+    assert max((wide // 32) * (tall // 32) for wide, tall in accepted_canvases()) == 36 * 28
+
+
+RAW_SOURCES = ((1920, 1080), (3840, 2160), (1080, 1920), (2560, 1440), (1280, 800), (2000, 500))
+
+
+@pytest.mark.parametrize("plan", SOURCE_PLANS[:2] + SOURCE_PLANS[4:6], ids=("ext73", "ext124", "v2a73", "v2a124"))
+@pytest.mark.parametrize("size", ((1920, 1080), (3840, 2160)))
+def test_a_large_source_reads_the_canvas_the_child_reads_it_on_not_none(plan, size):
+    """The decoded facts carry the source's own size, and the child scales a 1080p or a 4K source
+    onto 1280 x 720 before it encodes. Read as its own size, the run named no figure and went
+    unchecked at Run."""
+    decoded = estimate_peak_gib({**plan, "source_width": size[0], "source_height": size[1]})
+    canvas = estimate_peak_gib({**plan, "source_width": 1280, "source_height": 720})
+
+    assert canvas is not None and decoded is not None and decoded == canvas
+    planned = estimate_peak_gib(plan)
+    assert planned is None or planned >= decoded
+
+
+@pytest.mark.parametrize("plan", SOURCE_PLANS, ids=lambda plan: "-".join(str(value) for value in plan.values()))
+def test_a_source_plan_never_reads_under_a_raw_source_of_any_common_size(plan):
+    planned = estimate_peak_gib(plan)
+    for width, height in RAW_SOURCES:
+        decoded = estimate_peak_gib({**plan, "source_width": width, "source_height": height})
+        if decoded is None:
+            assert planned is None, (width, height)
+        else:
+            assert planned is None or planned >= decoded, (width, height)
+
+
+def test_a_source_too_small_for_the_run_is_priced_on_its_own_size():
+    assert estimate_peak_gib({"mode": "extend", "num_frames": 73, "source_width": 100, "source_height": 100}) == 72.3

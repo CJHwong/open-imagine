@@ -3,6 +3,7 @@
 import os
 import shutil
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
@@ -147,8 +148,11 @@ def probe_child(config: ModelConfigurationGateway) -> StdioChild:
 
 
 def base_memory_estimator(config):
-    """The base figure holds for the measured model only, as the footprint beside it does."""
-    return base_estimate_peak_gib if _shared_model_is_measured(config) else _unmeasured
+    """The base figure holds for the measured model only, as the footprint beside it does. A clip
+    reference's rows follow the configured edge."""
+    if not _shared_model_is_measured(config):
+        return _unmeasured
+    return partial(base_estimate_peak_gib, reference_edge=reference_edge(config))
 
 
 def _unmeasured(payload) -> None:
@@ -201,7 +205,9 @@ FLASH_RESIDENT_GIB = 43.8
 
 
 def flash_memory_estimator(config):
-    return estimate_peak_gib if _shared_model_is_measured(config) else _unmeasured
+    if not _shared_model_is_measured(config):
+        return _unmeasured
+    return partial(estimate_peak_gib, reference_edge=reference_edge(config))
 
 
 def flash_footprint_for_config(config: ModelConfigurationGateway) -> float | None:
