@@ -343,7 +343,9 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
             payload = self._payload(job)
         except InvalidJob as error:
             # Nothing before the request reaches the model child but a probe, so the engine is as
-            # it was, and the run use case keeps a model loaded only for a RejectedInput.
+            # it was, and the run use case keeps a model loaded only for a RejectedInput. A LoRA
+            # file gone from disk is a StudioError, the server's fault: it is not refused here, the
+            # sync route answers 503 for it, and the model is released, as on main.
             raise RejectedInput(str(error)) from None
 
         def on_step(step: int, total: int) -> None:
