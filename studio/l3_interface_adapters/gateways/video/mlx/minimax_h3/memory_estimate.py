@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 
+from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.reference import DRIVE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
@@ -216,23 +217,36 @@ def _source_peak(payload: Mapping[str, object], mode: str) -> float | None:
     no size, because the studio reads it from the source clip; without it the cost takes the
     largest canvas H3 makes, a bound. A video to audio's window is the source's own length, so an
     unknown source takes the longest the mode accepts."""
-    width = _positive_integer(payload.get("source_width"))
-    height = _positive_integer(payload.get("source_height"))
-    known = width is not None and height is not None
+    canvas, known = _source_canvas(payload)
     if mode == "extend":
         added = _positive_integer(payload.get("num_frames"))
         if added is None:
             return None
         window = source_window(added + 1, CAPABILITIES.min_frames, CAPABILITIES.max_frames)
-        cost = target_cost(width or LARGEST.width, height or LARGEST.height, window, 1, history=True)
+        cost = target_cost(*canvas, window, 1, history=True)
         line = EXTEND_LINE
     else:
         frames = _positive_integer(payload.get("source_frames")) or round(SCORE_SOURCE_SECONDS * FPS)
         window = source_window(frames, CAPABILITIES.min_frames, CAPABILITIES.max_frames)
-        cost = target_cost(width or LARGEST.width, height or LARGEST.height, window, 1)
+        cost = target_cost(*canvas, window, 1)
         line = SCORE_LINE
     figure = _on_line(line, cost)
     return Bounded(figure) if figure is not None and not known else figure
+
+
+def _source_canvas(payload: Mapping[str, object]) -> tuple[tuple[int, int], bool]:
+    """The canvas the engine reads the source on, and whether the source's size was known. The
+    plan and the decoded facts carry the source's own size; the engine scales a large one down
+    onto the grid first, so a 1920 x 1080 source runs on 1280 x 720. A source too small for the
+    run keeps its own size: the run refuses it anyway."""
+    width = _positive_integer(payload.get("source_width"))
+    height = _positive_integer(payload.get("source_height"))
+    if width is None or height is None:
+        return (LARGEST.width, LARGEST.height), False
+    try:
+        return CAPABILITIES.source_canvas(width, height), True
+    except InvalidJob:
+        return (width, height), True
 
 
 def _on_line(line: PeakLine, cost: H3Cost) -> float | None:

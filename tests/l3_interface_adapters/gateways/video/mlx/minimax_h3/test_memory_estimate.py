@@ -304,3 +304,45 @@ def test_h3_flash_charges_the_base_figure_as_a_bound():
         flash = estimate("video", "minimax_h3_flash", **request)
         assert isinstance(flash, Bounded) and flash == base
     assert estimate("video", "minimax_h3_flash", mode="edit") is None
+
+
+SOURCE_REQUESTS = (
+    {"mode": "extend", "num_frames": 73},
+    {"mode": "video_to_audio", "source_frames": 73},
+    {"mode": "video_to_audio", "source_frames": 124},
+)
+
+
+@pytest.mark.parametrize("request_", SOURCE_REQUESTS, ids=("extend", "v2a73", "v2a124"))
+@pytest.mark.parametrize("size", ((1920, 1080), (3840, 2160), (1080, 1920)))
+def test_h3_reads_a_large_source_on_the_canvas_the_engine_reads_it_on_not_none(request_, size):
+    """A 1080p or a 4K source runs scaled onto the grid within the largest shape's pixels: 1248 x
+    704 for 16:9. Read as its own size, the run named no figure and went unchecked at Run."""
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    canvas = CAPABILITIES.source_canvas(*size)
+    decoded = h3(**request_, source_width=size[0], source_height=size[1])
+    on_canvas = h3(**request_, source_width=canvas[0], source_height=canvas[1])
+
+    assert on_canvas is not None and decoded is not None and decoded == on_canvas
+    planned = h3(**request_)
+    assert planned is None or planned >= decoded
+
+
+def test_h3_a_source_plan_never_reads_under_any_canvas_the_engine_takes():
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    sides = range(CAPABILITIES.min_dimension, CAPABILITIES.max_dimension + 1, CAPABILITIES.dimension_step)
+    most = max(shape.width * shape.height for shape in CAPABILITIES.shapes)
+    for request_ in SOURCE_REQUESTS:
+        planned = h3(**request_)
+        for width, height in ((wide, tall) for wide in sides for tall in sides if wide * tall <= most):
+            decoded = h3(**request_, source_width=width, source_height=height)
+            if decoded is None:
+                assert planned is None, (request_, width, height)
+            else:
+                assert planned is None or planned >= decoded, (request_, width, height)
+
+
+def test_h3_a_source_too_small_for_the_run_is_priced_on_its_own_size():
+    assert h3(mode="extend", num_frames=73, source_width=100, source_height=100) == 40.7

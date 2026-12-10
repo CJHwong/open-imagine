@@ -21,6 +21,7 @@ them, None past them. Until a run sets a line, it is None and the run is unmeasu
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.reference import REFERENCE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
@@ -238,10 +239,7 @@ def _source_facts(payload: Mapping[str, object]) -> ReferenceFacts:
 def _source_peak(fit: CudaFit, payload: Mapping[str, object], mode: str) -> float | None:
     """An extend or a video to audio. The run's request names no size, so without the plan's
     source size the cost takes the largest canvas, and the figure is a bound."""
-    width = _positive_integer(payload.get("source_width"))
-    height = _positive_integer(payload.get("source_height"))
-    known = width is not None and height is not None
-    canvas = (width, height) if width is not None and height is not None else LARGEST
+    canvas, known = _source_canvas(payload)
     if mode == "extend":
         added = _positive_integer(payload.get("num_frames"))
         if added is None:
@@ -255,6 +253,22 @@ def _source_peak(fit: CudaFit, payload: Mapping[str, object], mode: str) -> floa
         line = fit.score
     figure = _on_line(line, cost)
     return Bounded(figure) if figure is not None and not known else figure
+
+
+def _source_canvas(payload: Mapping[str, object]) -> tuple[tuple[int, int], bool]:
+    """The canvas the child reads the source on, and whether the source's size was known. The
+    plan and the decoded facts carry the source's own size; the child scales a large one down onto
+    the grid first, so a 1920 x 1080 source runs on 1280 x 720. The declared rule never reads a
+    canvas smaller than the child's. A source too small for the run keeps its own size: the run
+    refuses it anyway."""
+    width = _positive_integer(payload.get("source_width"))
+    height = _positive_integer(payload.get("source_height"))
+    if width is None or height is None:
+        return LARGEST, False
+    try:
+        return CAPABILITIES.source_canvas(width, height), True
+    except InvalidJob:
+        return (width, height), True
 
 
 def _on_line(line: PeakLine | None, cost: H3Cost) -> float | None:

@@ -324,3 +324,35 @@ def test_the_largest_source_canvas_is_the_one_with_the_most_cells_not_the_widest
 
     assert LARGEST == (1152, 896)
     assert max((wide // 32) * (tall // 32) for wide, tall in accepted_canvases()) == 36 * 28
+
+
+RAW_SOURCES = ((1920, 1080), (3840, 2160), (1080, 1920), (2560, 1440), (1280, 800), (2000, 500))
+
+
+@pytest.mark.parametrize("plan", SOURCE_PLANS[:2] + SOURCE_PLANS[4:6], ids=("ext73", "ext124", "v2a73", "v2a124"))
+@pytest.mark.parametrize("size", ((1920, 1080), (3840, 2160)))
+def test_a_large_source_reads_the_canvas_the_child_reads_it_on_not_none(plan, size):
+    """The decoded facts carry the source's own size, and the child scales a 1080p or a 4K source
+    onto 1280 x 720 before it encodes. Read as its own size, the run named no figure and went
+    unchecked at Run."""
+    decoded = estimate_peak_gib({**plan, "source_width": size[0], "source_height": size[1]})
+    canvas = estimate_peak_gib({**plan, "source_width": 1280, "source_height": 720})
+
+    assert canvas is not None and decoded is not None and decoded == canvas
+    planned = estimate_peak_gib(plan)
+    assert planned is None or planned >= decoded
+
+
+@pytest.mark.parametrize("plan", SOURCE_PLANS, ids=lambda plan: "-".join(str(value) for value in plan.values()))
+def test_a_source_plan_never_reads_under_a_raw_source_of_any_common_size(plan):
+    planned = estimate_peak_gib(plan)
+    for width, height in RAW_SOURCES:
+        decoded = estimate_peak_gib({**plan, "source_width": width, "source_height": height})
+        if decoded is None:
+            assert planned is None, (width, height)
+        else:
+            assert planned is None or planned >= decoded, (width, height)
+
+
+def test_a_source_too_small_for_the_run_is_priced_on_its_own_size():
+    assert estimate_peak_gib({"mode": "extend", "num_frames": 73, "source_width": 100, "source_height": 100}) == 72.3
