@@ -169,13 +169,15 @@ def check_counts(mode: VideoMode, counts: MediaCounts) -> None:
 def check_track(mode: VideoMode, counts: MediaCounts) -> None:
     """A reference track against what its kind needs beside it. A track sent with keyframes and
     no pictures is the older form of a reference run, in which every keyframe stands for a
-    picture, so a keyframe counts as one here."""
+    picture, so a keyframe counts as one here. When a picture would complete the run, the
+    refusal asks for one in the words it always has."""
     kind = mode.kind(AUDIO, REFERENCE)
     if not counts.reference_track or kind is None:
         return
     present = {KEYFRAME: counts.keyframes, PICTURE: counts.pictures + counts.keyframes, VIDEO: counts.clips}
-    if _required(kind, present):
+    if _required(kind, present) and not _required(kind, {**present, PICTURE: 1}):
         raise InvalidJob("This video model needs a picture with an audio track. Add a picture of who or what to show.")
+    _check_requires(kind, present)
 
 
 def _kind_counts(kind: ReferenceKind, counts: MediaCounts) -> tuple[int, int] | None:

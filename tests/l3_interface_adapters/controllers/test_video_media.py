@@ -926,7 +926,17 @@ TRACK_ALONE = "This video model needs a picture with an audio track. Add a pictu
         ({"requires": (PICTURE,)}, {}, TRACK_ALONE),
         ({"requires": (PICTURE,)}, {"references": [picture()]}, "accepted"),
         ({"requires": (PICTURE,)}, {"references": [KEYFRAME_ENTRY]}, "accepted"),
-        ({"requires_any": (VIDEO,)}, {"references": [picture()]}, TRACK_ALONE),
+        (
+            {"requires_any": (VIDEO,)},
+            {"references": [picture()]},
+            "An audio reference needs a reference clip beside it.",
+        ),
+        (
+            {"requires": (PICTURE, VIDEO)},
+            {"references": [picture()]},
+            "An audio reference needs a reference clip beside it.",
+        ),
+        ({"requires": (PICTURE, VIDEO)}, {"references": [clip()]}, TRACK_ALONE),
         ({"requires_any": (VIDEO,)}, {"references": [clip()]}, "accepted"),
     ],
 )
