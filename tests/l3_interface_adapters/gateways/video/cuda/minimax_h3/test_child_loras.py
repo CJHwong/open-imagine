@@ -330,7 +330,7 @@ class RunPipe(Pipe):
     def __call__(self, **arguments):
         from PIL import Image
 
-        self.hooks_at_run.append(hooks_on(self))
+        self.hooks_at_run.append(("pipe", hooks_on(self)))
         return {"videos": [[Image.new("RGB", (8, 8))]], "audio": [None], "sampling_rate": 48000}
 
 
@@ -381,13 +381,14 @@ def runnable(files, monkeypatch):
 def test_a_job_without_loras_runs_with_none_of_the_last_jobs_hooks(runnable, monkeypatch, lora_job, entry, follow):
     pipe = runnable
     for name in ("extend", "score"):
-        monkeypatch.setattr(child, name, lambda pipe, job: pipe.hooks_at_run.append(hooks_on(pipe)) or {})
+        # Each entry names itself, so a case shows the follow-up reached the run it names.
+        monkeypatch.setattr(child, name, lambda pipe, job, name=name: pipe.hooks_at_run.append((name, hooks_on(pipe))))
     child.run(pipe, lora_job)
-    assert pipe.hooks_at_run == [4] and pipe.transformer_ref is not pipe.transformer
+    assert pipe.hooks_at_run == [("pipe", 4)] and pipe.transformer_ref is not pipe.transformer
 
     child.run(pipe, follow)
 
-    assert pipe.hooks_at_run == [4, 0] and child.ADAPTERS["handles"] == []
+    assert pipe.hooks_at_run == [("pipe", 4), (entry, 0)] and child.ADAPTERS["handles"] == []
 
 
 def test_a_source_run_refuses_a_lora_before_it_touches_the_hooks(runnable):
