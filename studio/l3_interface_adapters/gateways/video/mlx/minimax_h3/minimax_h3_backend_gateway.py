@@ -13,8 +13,8 @@ from PIL import Image
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.lora import with_triggers
-from studio.l1_entities.reference import DRIVE, REFERENCE, SOURCE, format_seconds
-from studio.l1_entities.video_job import VideoResult
+from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE, SOURCE, VIDEO, format_seconds
+from studio.l1_entities.video_job import VideoClipReference, VideoPicture, VideoResult
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
@@ -27,11 +27,13 @@ from .capabilities import (
     EXTEND,
     FAST_FORWARDS,
     PICTURE_SIZE,
+    REFERENCE_CLIPS,
     REMAKE_FORWARDS,
     VIDEO_TO_AUDIO,
 )
 from .launcher import uv_launcher
-from .media import probe_media, probe_sound
+from .media import has_sound, probe_media, probe_sound
+from .references import REFERENCE_EDGE
 from .runtime import (
     DEFAULT_ENGINE,
     DEFAULT_MODELS,
@@ -143,10 +145,68 @@ def _scaled_canvas(width, height):
     return tuple(max(step, int(side * scale) // step * step) for side in (width, height))
 
 
+def _lists_media(job):
+    """Whether the job holds a reference clip or an audio reference. Only then do its pictures go in
+    the ordered references, on the reference transformer. Text, keyframes and pictures alone keep
+    the `pictures` field and the transformer they always ran on."""
+    return bool(job.clips or job.sounds or (job.audio is not None and job.audio_role == REFERENCE))
+
+
+def _ordered_references(job, edge=None):
+    """The job's pictures, clips and audio references as the worker reads them, in the order the
+    prompt numbers them. Each clip and sound is checked here, before the worker starts, and a
+    refusal names it by its number, never by its file. `edge` is the short side a clip is read at
+    when it is not the worker's default."""
+    entries, clips, sounds = [], 0, 0
+    for item in job.reference_media():
+        if isinstance(item, VideoPicture):
+            entries.append({"kind": "picture", "data": base64.b64encode(item.png).decode()})
+        elif isinstance(item, VideoClipReference):
+            clips += 1
+            entries.append(_clip_entry(item, clips, edge))
+        else:
+            sounds += 1
+            if not has_sound(item.data):
+                raise InvalidJob(f"H3 could not read audio reference {sounds}. Choose another track.")
+            entries.append({"kind": "audio", "data": base64.b64encode(item.data).decode()})
+    return entries
+
+
+def _generate_references(job):
+    """A Generate run's ordered references. The engine reads a sound only beside a picture or a
+    clip. The controller lets a keyframe stand for a picture beside an older reference track, and
+    the worker would refuse that run only once its child started, so it is refused here."""
+    if not (job.pictures or job.clips):
+        raise InvalidJob(
+            "H3 reads an audio reference beside a picture or a reference clip, and a keyframe is neither. "
+            'Add a picture or a clip, or send the track with "role": "drive".'
+        )
+    return _ordered_references(job)
+
+
+def _clip_entry(clip, number, edge):
+    """One reference clip, once its length, its shape and its sound pass what the worker needs."""
+    try:
+        facts = probe_media(clip.data)
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        raise InvalidJob(f"H3 could not read reference clip {number}.") from None
+    if not (facts["frames"] and facts["fps"] and facts["width"] and facts["height"]):
+        raise InvalidJob(f"H3 could not read reference clip {number}.")
+    rate = CAPABILITIES.frame_rate
+    REFERENCE_CLIPS.check_length(round(facts["frames"] * rate / facts["fps"]), rate)
+    if not 0.25 <= facts["width"] / facts["height"] <= 4:
+        raise InvalidJob(f"Reference clip {number} is wider than 4:1 or taller than 1:4. Crop it, or choose another.")
+    if clip.with_sound and not facts["has_audio"]:
+        raise InvalidJob(f"Reference clip {number} has no sound. Send it without its sound, or choose another.")
+    entry = {"kind": "clip", "data": base64.b64encode(clip.data).decode(), "with_sound": clip.with_sound}
+    return {**entry, "edge": edge} if edge else entry
+
+
 def _edit_references(job):
     """What an edit sends the worker: the source as the first reference clip, then the pictures,
-    in the order the prompt numbers them. The worker reads the clip at the output's short edge and
-    cuts it to the output's length, so a source shorter than the output is refused here."""
+    clips and audio references, in the order the prompt numbers them. The worker reads the source
+    at the output's short edge and cuts it to the output's length, so a source shorter than the
+    output is refused here. A further clip is read at the reference edge, as on Generate."""
     if job.fast_mode:
         raise InvalidJob("An H3 edit has no Fast mode. Turn Fast mode off.")
     facts, frames = _probe_source(job.source, EDIT.kind(SOURCE))
@@ -160,8 +220,8 @@ def _edit_references(job):
             f"{format_seconds(job.num_frames / rate)} s clip to make. Choose a shorter clip, or a longer source."
         )
     clip = {"kind": "clip", "data": base64.b64encode(job.source.data).decode(), "with_sound": facts["has_audio"]}
-    pictures = [{"kind": "picture", "data": base64.b64encode(picture.png).decode()} for picture in job.pictures]
-    return {"references": [clip, *pictures], "reference_edge": min(job.width, job.height)}
+    others = _ordered_references(job, REFERENCE_EDGE) if job.reference_media() else []
+    return {"references": [clip, *others], "reference_edge": min(job.width, job.height)}
 
 
 def _drive_refusal(reason, start):
@@ -209,20 +269,25 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise Cancelled("H3 generation was cancelled.")
         if job.edit is not None:
             raise InvalidJob("H3 draws a new clip. It takes no clip to change.")
-        if job.clips or job.sounds or (job.audio is not None and job.audio_role == REFERENCE):
-            raise InvalidJob('H3 on MLX takes no reference clip or audio reference. Send a track with "role": "drive".')
+        listed = _lists_media(job)
+        if listed:
+            self._check_listed_kinds(job)
         if job.fast_mode and not self._variant.capabilities.fast_mode:
             raise InvalidJob(f"{self._variant.name} has no Fast mode. Turn Fast mode off.")
         if any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe")):
             raise InvalidJob("Install ffmpeg and ffprobe before generating an H3 clip.")
         edit = job.mode == EDIT.id
         transformer = self._transformer(job)
+        if listed and transformer:
+            raise InvalidJob("H3 remakes a clip from its painted frames only. Remove the reference clips and sounds.")
         if edit:
             geometry = {**self._geometry(job), **_edit_references(job)}
         elif job.source is not None:
             geometry = self._source_geometry(job)
         else:
             geometry = self._geometry(job)
+        if listed and not edit:
+            geometry["references"] = _generate_references(job)
         frames = [reference.frame_index for reference in job.references]
         if (
             len(frames) > CAPABILITIES.max_references
@@ -237,7 +302,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         if job.seed is not None and (type(job.seed) is not int or not 0 <= job.seed < 2**32):
             raise InvalidJob("Choose an H3 seed between 0 and 4294967295.")
         max_pictures = self._capabilities.mode("generate").max_pictures
-        picture_pack = self._variant.picture_pack if job.pictures else None
+        # Pictures beside a clip or a sound run on the reference pack, which the check below names.
+        picture_pack = self._variant.picture_pack if job.pictures and not listed else None
         if picture_pack and not max_pictures:
             raise InvalidJob(
                 f"{self._variant.name} takes pictures only with its picture pack, {picture_pack}. "
@@ -267,7 +333,7 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         if picture_pack and (refusal := missing_pack(models, picture_pack)):
             raise InvalidJob(f"{refusal} Or remove the pictures.")
         # Remake runs on the first pack, which the check above found whole.
-        if edit and not transformer:
+        if (edit or listed) and not transformer:
             self._check_reference_pack(models)
         seed = job.seed if job.seed is not None else secrets.randbelow(2**32)
         # On an extend, the one keyframe ends the clip, and the worker reads -1 as that frame.
@@ -283,11 +349,16 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
                     {"frame": -1 if ending else reference.frame_index, "png": base64.b64encode(reference.png).decode()}
                     for reference in sorted(job.references, key=lambda reference: reference.frame_index)
                 ],
-                # In the order the prompt numbers them, after the keyframes.
-                # An edit sends its pictures in its ordered references, after the source.
-                "pictures": [] if edit else [base64.b64encode(picture.png).decode() for picture in job.pictures],
+                # In the order the prompt numbers them, after the keyframes. An edit, and a clip
+                # with a reference clip or sound, sends its pictures in its ordered references.
+                "pictures": []
+                if edit or listed
+                else [base64.b64encode(picture.png).decode() for picture in job.pictures],
                 "picture_size": PICTURE_SIZE,
-                "audio": base64.b64encode(job.audio.data).decode() if job.audio is not None else None,
+                # A track to follow. A track that is an audio reference goes in the references.
+                "audio": base64.b64encode(job.audio.data).decode()
+                if job.audio is not None and job.audio_role == DRIVE
+                else None,
                 "audio_start": job.audio_start_seconds,
                 "include_audio": job.include_audio,
                 # The clip an extend or a video-to-audio run continues. An edit's goes in its references.
@@ -414,10 +485,27 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
             raise InvalidJob(f"LoRA {lora_id} runs on H3 Base only. Switch the model to H3 Base or remove the LoRA.")
         return transformer
 
+    def _check_listed_kinds(self, job):
+        """A record without the reference pack lists no clip or audio reference, and the controller
+        refuses them first. A run that reaches here without the kind is refused the same way."""
+        mode = self._capabilities.mode(job.mode)
+        sounds = job.sounds or job.audio_role == REFERENCE
+        if not (job.clips and mode.kind(VIDEO) is None) and not (sounds and mode.kind(AUDIO, REFERENCE) is None):
+            return
+        if self._variant.flash and mode.id == "generate":
+            raise InvalidJob(
+                f"{self._variant.name} takes reference clips and audio references only with its reference pack, "
+                f"{self._reference_pack()}. Install the pack and restart the server."
+            )
+        raise InvalidJob(f"An H3 {mode.label.lower()} run takes no reference clip or audio reference.")
+
+    def _reference_pack(self):
+        return FLASH_PICTURE_PACK if self._variant.flash else REFERENCE_PACK
+
     def _check_reference_pack(self, models):
-        """An edit reads its source on the Ref2VA transformer, a second download for either model."""
-        pack = FLASH_PICTURE_PACK if self._variant.flash else REFERENCE_PACK
-        if refusal := missing_pack(models, pack):
+        """An edit reads its source on the Ref2VA transformer, a second download for either model.
+        A clip with a reference clip or sound runs on it too."""
+        if refusal := missing_pack(models, self._reference_pack()):
             raise InvalidJob(refusal)
 
     def _lora_files(self, job):
@@ -426,7 +514,7 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         A missing file is refused by its id. Nothing goes to the log, because the pick of a
         private operation is part of its settings.
         """
-        if job.loras and job.audio is not None and not self._capabilities.loras_with_audio:
+        if job.loras and job.audio is not None and not self._capabilities.mode(job.mode).loras_with_audio:
             raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
         loras = []
         for pick in job.loras:

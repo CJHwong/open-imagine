@@ -187,6 +187,20 @@ def probe_sound(data, longest=None):
     return samples / rate
 
 
+def has_sound(data):
+    """Whether a track held in memory carries a sound stream ffprobe reads packets from. The gateway
+    asks before the worker starts, so an audio reference that holds no sound fails by its number."""
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        raise RuntimeError("Install ffprobe for H3 audio references.")
+    command = [ffprobe, "-v", "error", "-show_streams", "-count_packets", "-of", "json", "pipe:0"]
+    result = subprocess.run(command, input=faststart(data), capture_output=True, timeout=120)
+    if result.returncode:
+        return False
+    streams = json.loads(result.stdout or b"{}").get("streams") or []
+    return any(stream.get("codec_type") == "audio" and int(stream.get("nb_read_packets") or 0) for stream in streams)
+
+
 def decode_video(data, width, height, fps=24.0, max_frames=None):
     """Decode a clip held in memory as the engine's `read_video_frames` decodes a file:
     `(frames, height, width, 3)` uint8 at `fps`, cover-scaled onto the canvas. The `fps` filter

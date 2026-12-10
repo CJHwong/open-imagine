@@ -2,7 +2,17 @@
 
 from dataclasses import dataclass, replace
 
-from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, SOURCE, ReferenceKind, ReferenceStrength
+from studio.l1_entities.reference import (
+    AUDIO,
+    DRIVE,
+    KEYFRAME,
+    PICTURE,
+    REFERENCE,
+    SOURCE,
+    VIDEO,
+    ReferenceKind,
+    ReferenceStrength,
+)
 from studio.l1_entities.video_capabilities import (
     SOURCE_SOUND_WHEN_PRESENT,
     VideoCapabilities,
@@ -11,6 +21,8 @@ from studio.l1_entities.video_capabilities import (
     VideoShape,
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_latent_frames
+
+from .references import MAX_CLIPS, MAX_REFERENCES, MAX_SOUNDS, MIN_CLIP_FRAMES
 
 # A still at frame 0 is the first frame, and a still on any later frame is a keyframe there.
 # Three were measured on 2026-11-07 on an M5 Pro with 64 GiB, at 512 x 288 and 73 frames.
@@ -36,15 +48,29 @@ KEYFRAMES = ReferenceKind(KEYFRAME, 0, MAX_KEYFRAMES, strength=ReferenceStrength
 # A track drives the clip and is its sound. The engine reads it from `start_seconds` in, for the
 # picture and for the delivered sound alike, and pads it with silence to the clip's length.
 DRIVE_TRACK = ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True)
+# Clips and sounds to follow, in the order the request lists them beside the pictures. The worker
+# packs them on the reference transformer, h3-ref-dit-q8 or h3-flash-ref-dit-q8, and reads each clip
+# at references.REFERENCE_EDGE on its short side, cut to the clip being made. The counts are the
+# engine's own limits, MiniMax's ref2va release: 3 clips, 3 sounds, 12 references together. No run
+# has measured more than one clip or one sound yet, so the counts are what the model takes, not a
+# measured envelope. An audio reference needs a picture or a clip beside it: diffusers refuses a
+# sound alone, and the packing has no layout for one.
+REFERENCE_CLIPS = ReferenceKind(VIDEO, 0, MAX_CLIPS, min_seconds=MIN_CLIP_FRAMES / 24)
+REFERENCE_SOUNDS = ReferenceKind(AUDIO, 0, MAX_SOUNDS, requires_any=(PICTURE, VIDEO), role=REFERENCE)
 
 GENERATE = VideoMode(
     "generate",
     "Generate",
-    references=(KEYFRAMES, ReferenceKind(PICTURE, 0, MAX_PICTURES), DRIVE_TRACK),
+    references=(KEYFRAMES, ReferenceKind(PICTURE, 0, MAX_PICTURES), REFERENCE_CLIPS, REFERENCE_SOUNDS, DRIVE_TRACK),
+    lists_media=True,
+    max_media_references=MAX_REFERENCES,
     # A track sent without a role drives the clip, as it always has here, even once the mode takes
     # audio references too.
     default_audio_role=DRIVE,
     pictures_with_keyframes=True,
+    # The keyframes ride the target's own rows after the references, in the layout
+    # references.build_layout draws, so a clip can sit beside them.
+    clips_with_keyframes=True,
     # The gateway sends the pictures after the keyframes, which the prompt numbers first.
     numbered_keyframes=True,
     placeholder="Describe the scene, the motion and the sound.",
@@ -98,9 +124,22 @@ EDIT = VideoMode(
     source_sound_label=SOURCE_SOUND_WHEN_PRESENT,
     sized_source=True,
     references=(
-        ReferenceKind(SOURCE, 1, 1, min_seconds=22 / 24, max_seconds=EDIT_SOURCE_SECONDS),
+        ReferenceKind(SOURCE, 1, 1, min_seconds=MIN_CLIP_FRAMES / 24, max_seconds=EDIT_SOURCE_SECONDS),
+        KEYFRAMES,
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
+        # The source is the first of the engine's clips, so an edit takes one clip fewer.
+        replace(REFERENCE_CLIPS, maximum=MAX_CLIPS - 1),
+        REFERENCE_SOUNDS,
     ),
+    lists_media=True,
+    max_media_references=MAX_REFERENCES - 1,
+    # An edit runs Generate's layout with the source as its first reference, so the keyframes,
+    # the pictures and the clips go together as they do there, and the prompt names the keyframes
+    # <Picture 1> on, before the pictures. A keyframe pins a frame of the clip being made; it does
+    # not align that frame with the source's own frame.
+    pictures_with_keyframes=True,
+    clips_with_keyframes=True,
+    numbered_keyframes=True,
     no_fast="An H3 edit has no Fast mode. Turn Fast mode off.",
 )
 
@@ -396,7 +435,15 @@ FLASH_CAPABILITIES = replace(
     # Flash offers an edit without its picture pack too, and the run names the pack it lacks. The
     # [minimax_h3] LoRA tables serve both models, so a table scoped to edit must find the mode here.
     modes=(
-        replace(GENERATE, references=(KEYFRAMES, DRIVE_TRACK), pictures_with_keyframes=False),
+        # Pictures, clips and sounds all run on the picture pack, so without it Generate takes none.
+        replace(
+            GENERATE,
+            references=(KEYFRAMES, DRIVE_TRACK),
+            pictures_with_keyframes=False,
+            clips_with_keyframes=False,
+            lists_media=False,
+            max_media_references=None,
+        ),
         *FLASH_SOURCE_MODES,
     ),
     backend_id="minimax_h3_flash",

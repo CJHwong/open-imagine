@@ -1003,3 +1003,17 @@ def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_runtime_wri
 
     assert labels == written(0, shown)
     assert labels == ["<Picture 1>", "<Audio 1>", "<Video 1>", "<Audio 2>"]
+
+
+@pytest.mark.parametrize("keyframes", [0, 2])
+def test_an_mlx_edit_with_keyframes_clips_and_sounds_names_each_as_the_worker_does(keyframes):
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    listed = [{"kind": "video", "name": "c.mp4", "with_sound": True}, {"kind": "audio", "name": "s.wav"}]
+    labels, notes = plan_labels(CAPABILITIES, source_has_audio=True, reference_count=keyframes, references=listed)
+    # The worker sends the source first, then the picture, the clip and the sound, and the encoder
+    # shows the keyframes before them all. Each kind counts on its own, so every input keeps its label.
+    shown = written(keyframes, [clip(True), object(), clip(True), Sound(np.zeros((2, 10), np.float32))])
+
+    assert sorted(labels) == sorted(shown) and notes == ()
+    assert labels[:2] == ["<Audio 1>", "<Video 1>"]

@@ -146,3 +146,55 @@ def test_a_track_without_a_role_stays_a_drive_once_the_mode_takes_audio_referenc
     for references in ((sound, *GENERATE.references), (*GENERATE.references, sound)):
         declared = replace(GENERATE, references=references, lists_media=True)
         assert replace(CAPABILITIES, modes=(declared,)).mode("generate").default_audio_role == DRIVE
+
+
+def _kinds(mode):
+    return [(kind.kind, kind.role, kind.minimum, kind.maximum) for kind in mode.references]
+
+
+def test_generate_takes_clips_and_sounds_up_to_the_engine_s_limits_beside_its_keyframes_and_drive():
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import references
+
+    generate = CAPABILITIES.mode("generate")
+
+    assert _kinds(generate) == [
+        ("keyframe", "", 0, 3),
+        ("picture", "", 0, references.MAX_PICTURES),
+        ("video", "", 0, references.MAX_CLIPS),
+        ("audio", REFERENCE, 0, references.MAX_SOUNDS),
+        ("audio", DRIVE, 0, 1),
+    ]
+    assert generate.max_media_references == references.MAX_REFERENCES and generate.lists_media
+    assert generate.clips_with_keyframes and generate.default_audio_role == DRIVE
+    # diffusers refuses a sound alone, so a sound needs a picture or a clip.
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
+        REFERENCE_CLIPS,
+        REFERENCE_SOUNDS,
+    )
+
+    assert generate.kind(AUDIO, REFERENCE) is REFERENCE_SOUNDS and generate.kind("video") is REFERENCE_CLIPS
+    assert REFERENCE_SOUNDS.requires_any == ("picture", "video")
+    # The worker refuses a clip with no 17 n + 5 length in it.
+    assert REFERENCE_CLIPS.min_seconds == references.MIN_CLIP_FRAMES / 24 == 22 / 24
+
+
+def test_an_edit_takes_one_clip_fewer_than_generate_because_its_source_is_the_first():
+    edit = CAPABILITIES.mode("edit")
+
+    assert _kinds(edit)[1:] == [
+        ("keyframe", "", 0, 3),
+        ("picture", "", 0, 9),
+        ("video", "", 0, 2),
+        ("audio", REFERENCE, 0, 3),
+    ]
+    assert edit.max_media_references == 11 and edit.lists_media
+    assert edit.clips_with_keyframes and edit.pictures_with_keyframes and edit.numbered_keyframes
+
+
+def test_flash_without_its_reference_pack_lists_no_clip_or_sound_and_with_it_lists_both():
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import flash_capabilities
+
+    plain = FLASH_CAPABILITIES.mode("generate")
+    assert _kinds(plain) == [("keyframe", "", 0, 3), ("audio", DRIVE, 0, 1)]
+    assert not plain.lists_media and not plain.clips_with_keyframes and plain.max_media_references is None
+    assert flash_capabilities(True).mode("generate") == CAPABILITIES.mode("generate")
