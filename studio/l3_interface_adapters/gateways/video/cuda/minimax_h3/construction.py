@@ -112,9 +112,16 @@ def base_only_left_out(capabilities: VideoCapabilities, loras: LoraFiles) -> Vid
 
 
 def on_edge(capabilities: VideoCapabilities, edge: int) -> VideoCapabilities:
-    """The model whose plan prices an edit's source on the edge its run sends."""
+    """The model whose plan prices an edit's source, and counts a reference clip's rows, on the
+    edge its run sends them on."""
     assert capabilities.estimate is not None  # both CUDA models carry a measured estimate
-    return replace(capabilities, estimate=replace(capabilities.estimate, source_edge=edge))
+    modes = tuple(
+        replace(mode, max_reference_rows=replace(mode.max_reference_rows, clip_edge=edge))
+        if mode.max_reference_rows is not None
+        else mode
+        for mode in capabilities.modes
+    )
+    return replace(capabilities, modes=modes, estimate=replace(capabilities.estimate, source_edge=edge))
 
 
 def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):

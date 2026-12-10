@@ -38,18 +38,20 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
 - A drive track, sent with `"role": "drive"`, on text, keyframes or pictures. The clip follows
   the track and carries it as its sound, from `start_seconds` in, padded with silence to the
   clip's length. A track sent without a role is still the reference track above.
-- One reference clip, 22 to 345 frames on the model's 24 fps clock, beside pictures and audio
-  references in the order the request lists them, with a reference track last. The clip goes on
+- Up to three reference clips, each 22 to 345 frames on the model's 24 fps clock, and up to three
+  audio references, beside pictures in the order the request lists them, with a reference track last. The clip goes on
   a canvas of `reference_edge` on its short side, 288 by default. Before a run the gateway asks
   the child for the clip's frame count after the resample to 24 fps, and refuses a clip outside
   those lengths before any weight loads. The same probe finds whether the clip holds a sound
   stream: a clip sent `with_sound: true` that holds none is refused by its label, "<Video n> has no
-  sound track. Turn off its soundtrack." `ref2va` takes three clips;
-  three ran the Spark out of memory at 288p on 2026-11-24. diffusers takes 12 references in all.
+  sound track. Turn off its soundtrack." Three clips on diffusers' own 768 edge ran the Spark out
+  of memory on 2026-11-24. On 288, on 2026-12-11, three 73-frame clips ran on Base at a floor of
+  51.4 GiB and on Flash at 68.3 GiB. The clips, pictures and sounds take at most 10,164 reference
+  rows together, the rows of those three clips; a request past it gets `400`. diffusers takes 12
+  references in all.
 - Stills beside a reference clip or an audio reference keep their frames, as stills beside
   pictures do: each is spliced in at the first target audio row, after every reference's own
   rows, at its frame's time. They take no label, so the prompt names only the listed media.
-  Not yet run on hardware.
 - An audio reference needs a picture or a clip beside it. diffusers 0.43.0 refuses one alone
   (`before_encoder.py:417-421`), and its packing has no visual reference to build the
   conditioning rows from (`before_denoise.py:965-974`). A still is no such reference.

@@ -21,6 +21,7 @@ from studio.l1_entities.reference import (
     ReferenceKind,
     ReferenceStrength,
 )
+from studio.l1_entities.reference_rows import ReferenceRows
 from studio.l1_entities.video_capabilities import (
     SOURCE_SOUND_WHEN_PRESENT,
     VideoCapabilities,
@@ -53,7 +54,22 @@ MAX_STILLS = 3
 # rows of a 512 x 288 target of the same length. The child puts a clip on REFERENCE_EDGE instead,
 # which `[minimax_h3] reference_edge` overrides.
 MAX_PICTURES = 9
-MAX_CLIPS = 1
+# Block B on the DGX Spark on 2026-12-11, 512 x 288, seed 42, every row on Base and on Flash, none
+# out of memory (seconds, then the floor in GiB, Base then Flash):
+#   B1 one 73-frame clip                          49.2  52.78    39.2  70.13
+#   B2 two 73-frame clips                         78.9  52.70    64.6  70.09
+#   B3 three 73-frame clips                      110.5  51.43    90.2  68.27
+#   B4 a picture and two sounds, 124 frames       43.9  55.46    33.3  72.72
+#   B5 a picture and three sounds, 124 frames     45.5  55.41    34.8  72.35
+#   B6 a clip with its sound, two sounds and a
+#      picture, 124 frames                        77.5  52.48    61.2  69.60
+# So Generate takes diffusers' own 3 clips and 3 sounds, within REFERENCE_ROWS. An edit's source is
+# one of diffusers' 3 videos, and no edit with more than one clip or one sound has run, so an edit
+# keeps one of each.
+MAX_CLIPS = 3
+MAX_SOUNDS = 3
+EDIT_CLIPS = 1
+EDIT_SOUNDS = 1
 UPSTREAM_REFERENCES = 12
 # The shortest reference clip, the same on the Mac: 22 frames on the model's 24 fps clock.
 MIN_CLIP_FRAMES = 22
@@ -65,6 +81,11 @@ REFERENCE_EDGE = 288
 # three. Warm, Flash took 17.6 s at 512 against 16.7 s at 288 and 57 s at 2048; base in Fast mode
 # 45.2 s against 43.3 s and 157 s.
 PICTURE_EDGE = 512
+# The rows B3 took as the studio counts them: it holds only a clip's bytes, so it counts each clip
+# on the widest canvas a clip takes at REFERENCE_EDGE, 154 cells, cut to the target's 73 frames,
+# 22 latent frames (5 x 4 + 2). Three clips: 3 x 22 x 154 = 10,164. Longer clips have not run in
+# threes, so the budget stops at what ran.
+REFERENCE_ROWS = 10_164
 
 # Measured on the DGX Spark on 2026-11-21 through the Studio API: text, seed 7, sound on, Fast
 # mode (19 forwards), warm, one run at a time. A step is the gap between two step reports; the
@@ -248,12 +269,13 @@ GENERATE = VideoMode(
         # own." Its `ref2va` packing could not run one either: before_denoise.py:965-974 builds
         # the conditioning rows with torch.cat over the visual references, an empty list there.
         # A keyframe is no such reference: it rides the video rows, not the `references` list.
-        ReferenceKind(AUDIO, 0, 1, requires_any=(PICTURE, VIDEO), role=REFERENCE),
+        ReferenceKind(AUDIO, 0, MAX_SOUNDS, requires_any=(PICTURE, VIDEO), role=REFERENCE),
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
     ),
     lists_media=True,
     # diffusers' own total (before_encoder.py:175): 12 references of any kind in one request.
     max_media_references=UPSTREAM_REFERENCES,
+    max_reference_rows=ReferenceRows(REFERENCE_ROWS, REFERENCE_EDGE, PICTURE_EDGE),
     default_audio_role=REFERENCE,
     # A LoRA is a forward hook on the transformer's linear layers (the child's `attach_lora`),
     # which read audio rows as they read video rows. A drive only holds its rows between steps,
@@ -301,15 +323,16 @@ VIDEO_TO_AUDIO = VideoMode(
 # Generate packs them (edit_references), so the source stays <Video 1> and a clip after it is
 # <Video 2>. The source is a video reference in that packing, so an audio reference beside it
 # alone meets diffusers' rule. diffusers counts the source among its 3 videos and 12 references.
-# One clip and one sound until the Spark measures more: the source and the clip are two clips.
+# One clip and one sound until the Spark measures an edit with more: the source and the clip are
+# two of diffusers' three videos.
 EDIT = VideoMode(
     "edit",
     "Edit",
     references=(
         ReferenceKind(SOURCE, 1, 1, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
-        ReferenceKind(VIDEO, 0, MAX_CLIPS, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
-        ReferenceKind(AUDIO, 0, 1, role=REFERENCE),
+        ReferenceKind(VIDEO, 0, EDIT_CLIPS, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
+        ReferenceKind(AUDIO, 0, EDIT_SOUNDS, role=REFERENCE),
     ),
     lists_media=True,
     max_media_references=UPSTREAM_REFERENCES - 1,

@@ -176,7 +176,7 @@ def test_a_reference_clip_is_listed_media_and_an_audio_reference_takes_a_picture
     mode = capabilities.mode("generate")
     clip, sound = mode.kind(VIDEO), mode.kind(AUDIO, REFERENCE)
     assert clip is not None and sound is not None
-    assert (clip.maximum, clip.max_seconds, clip.min_seconds) == (1, 345 / 24, 22 / 24)
+    assert (clip.maximum, clip.max_seconds, clip.min_seconds, sound.maximum) == (3, 345 / 24, 22 / 24, 3)
     assert sound.requires_any == (PICTURE, VIDEO) and sound.requires == ()
 
 
@@ -455,3 +455,49 @@ def test_both_cuda_backends_take_private_clips_sounds_and_sources_after_the_revi
     """The child decodes every medium from memory and writes only the finished clip, inside the
     scratch folder StdioChild removes (test_child_privacy.py, test_child.py)."""
     assert capabilities.private_media_reviewed
+
+
+def _generate_body(*listed, frames=73):
+    body = {"mode": "generate", "prompt": "a fox", "width": 512, "height": 288, "num_frames": frames}
+    return {**body, "frame_rate": 24, "references": list(listed)}
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_generate_takes_the_three_clips_and_three_sounds_the_spark_ran(capabilities):
+    """Block B on 2026-12-11 ran every mix on Base and Flash: three 73-frame clips (B3), a
+    picture with three sounds (B5) and a clip with its sound beside two sounds and a picture (B6)."""
+    from studio.l3_interface_adapters.controllers.video_controller import video_job
+
+    three = video_job(_generate_body(_clip("a.mp4"), _clip("b.mp4"), _clip("c.mp4")), capabilities)
+    assert len(three.clips) == 3
+    sounds = video_job(
+        _generate_body(_picture(), _sound("a.wav"), _sound("b.wav"), _sound("c.wav"), frames=124), capabilities
+    )
+    assert len(sounds.sounds) == 3
+    mixed = (_clip(with_sound=True), _sound("a.wav"), _sound("b.wav"), _picture())
+    assert video_job(_generate_body(*mixed, frames=124), capabilities).order == (VIDEO, AUDIO, AUDIO, PICTURE)
+    with pytest.raises(InvalidJob, match="at most 3 reference clips"):
+        video_job(_generate_body(*(_clip(f"{name}.mp4") for name in "abcd")), capabilities)
+
+
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+def test_generate_budgets_the_rows_of_the_largest_mix_the_spark_ran(capabilities):
+    """B3's three clips cut to its 73 frames: 22 latent frames each (5 x 4 + 2). The studio has
+    only their bytes, so it counts each on the widest canvas a clip takes at 288, 154 cells:
+    3 x 22 x 154 = 10,164 rows. Three clips on a 90-frame clip take 27 latent frames each,
+    12,474 rows, and ran nowhere, so the plan refuses them."""
+    from studio.l3_interface_adapters.controllers.video_controller import video_job
+
+    budget = capabilities.mode("generate").max_reference_rows
+    assert budget is not None
+    assert (budget.rows, budget.clip_edge, budget.picture_edge) == (10_164, 288, 512)
+    assert budget.clip(73, 73) == 22 * 154
+    with pytest.raises(InvalidJob, match=r"^These references take 12474 rows, and this model takes at most 10164\."):
+        video_job(_generate_body(_clip("a.mp4"), _clip("b.mp4"), _clip("c.mp4"), frames=90), capabilities)
+
+
+def test_the_budget_counts_a_clip_on_the_edge_the_run_reads_it_on():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction import on_edge
+
+    budget = on_edge(CAPABILITIES, 576).mode("generate").max_reference_rows
+    assert budget is not None and budget.clip_edge == 576 and budget.rows == 10_164
