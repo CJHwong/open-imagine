@@ -1170,3 +1170,53 @@ def test_a_clip_refused_before_the_run_keeps_the_loaded_model(reading, make):
         MinimaxH3CudaBackendGateway(child).run(make())
 
     assert [call.args[0]["type"] for call in child.request.call_args_list] == ["probe"]
+
+
+def _run_through_the_use_case(child):
+    import threading
+
+    from studio.l2_use_cases.run_video_use_case import RunVideoUseCase
+    from studio.l3_interface_adapters.gateways.in_memory.model_residency_gateway import (
+        InMemoryModelResidencyGateway,
+    )
+    from studio.l3_interface_adapters.gateways.in_memory.progress_gateway import InMemoryProgressGateway
+    from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gateway import (
+        InMemoryVideoBackendCatalogGateway,
+    )
+
+    gateway = MinimaxH3CudaBackendGateway(child)
+    residency = InMemoryModelResidencyGateway({"minimax_h3": gateway})
+    catalog = InMemoryVideoBackendCatalogGateway({"minimax_h3": gateway}, "minimax_h3", ("minimax_h3",))
+    use_case = RunVideoUseCase(catalog, InMemoryProgressGateway(), threading.Lock(), residency)
+    clip = VideoClipReference("talk.mp4", b"talk", with_sound=True)
+    return use_case, residency, job(clips=(clip,), order=(VIDEO,))
+
+
+def test_a_run_refused_before_the_request_leaves_the_warm_model_child_running():
+    """On Spark on 2026-12-11 the no-soundtrack refusal freed 44 GiB (Flash) and 63 GiB (Base) in
+    about 1 s, and the next run paid a 78 s reload: the use case stops the child for any failure
+    but a RejectedInput."""
+    child = engine(True, SILENT)
+    use_case, residency, refused = _run_through_the_use_case(child)
+
+    with pytest.raises(InvalidJob, match=r"^<Video 1> has no sound track\. Turn off its soundtrack\.$"):
+        use_case.execute(refused, "minimax_h3", "run")
+
+    child.stop.assert_not_called()
+    assert residency.resident_ids() == ("minimax_h3",)
+
+
+def test_a_run_that_fails_in_the_child_still_frees_the_model():
+    """A failure after the job reached the child may have left the engine broken, so it frees it."""
+    child = engine(True, {"frames": 124, "rate": 24, "has_audio": True})
+    probe = child.request.side_effect
+    child.request.side_effect = lambda payload, *rest: (
+        probe(payload, *rest) if payload.get("type") == "probe" else (_ for _ in ()).throw(RuntimeError("CUDA error"))
+    )
+    use_case, residency, run = _run_through_the_use_case(child)
+
+    with pytest.raises(RuntimeError, match="CUDA error"):
+        use_case.execute(run, "minimax_h3", "run")
+
+    child.stop.assert_called_once()
+    assert residency.resident_ids() == ()
