@@ -2921,3 +2921,31 @@ def test_a_sound_probe_stops_one_second_past_the_clip_being_made(world, monkeypa
 
     assert child.probe_clips({"clips": [entry]}) == {"clips": [{"index": 0, "seconds": 2.5}]}
     assert len(decoded) == 5
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_encode_writes_the_clip_inside_the_folder_the_studio_removes_on_cancel(monkeypatch, tmp_path, failure):
+    # A cancel kills the child with SIGKILL, so its own cleanup never runs. The clip is safe only
+    # because it sits in SPEECH_GEN_SCRATCH, which StdioChild removes after the kill.
+    written = []
+
+    def encode_video(frames, fps, output_path, audio, audio_sample_rate):
+        target = Path(output_path)
+        target.write_bytes(b"mp4")
+        written.append(target)
+        if failure:
+            raise RuntimeError("encoder failed")
+
+    exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
+    monkeypatch.setitem(sys.modules, "diffusers.utils", types.ModuleType("diffusers.utils"))
+    monkeypatch.setitem(sys.modules, "diffusers.utils.export_utils", exporter)
+    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
+
+    if failure:
+        with pytest.raises(RuntimeError, match="encoder failed"):
+            child.encode([np.zeros((2, 2, 3))], None, None)
+    else:
+        assert child.encode([np.zeros((2, 2, 3))], None, None) == b"mp4"
+
+    assert tmp_path in written[0].parents
+    assert list(tmp_path.iterdir()) == []
