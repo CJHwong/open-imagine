@@ -120,17 +120,18 @@ def test_a_plan_with_unpriced_media_gives_no_seconds_and_names_them():
     assert plan.estimate.excludes == (*priced.estimate.excludes, "Reference clips", "Source clip")
 
 
-def drive_catalog(**estimate):
+def drive_catalog(drive_first=False, **estimate):
     from studio.l1_entities.reference import AUDIO, PICTURE, ReferenceKind
 
+    tracks = (
+        ReferenceKind(AUDIO, 0, 1, role="reference", requires=(PICTURE,)),
+        ReferenceKind(AUDIO, 0, 1, role="drive"),
+    )
     mode = VideoMode(
         "generate",
         "Generate",
-        references=(
-            ReferenceKind(PICTURE, 0, 9),
-            ReferenceKind(AUDIO, 0, 1, role="reference", requires=(PICTURE,)),
-            ReferenceKind(AUDIO, 0, 1, role="drive"),
-        ),
+        references=(ReferenceKind(PICTURE, 0, 9), *(tracks[::-1] if drive_first else tracks)),
+        default_audio_role="reference",
     )
     model = replace(MODEL, guided_factor=4.0, **estimate)
     capabilities = replace(fake_video_capabilities(), modes=(mode,), estimate=model)
@@ -164,8 +165,9 @@ def test_a_track_that_adds_no_time_prices_the_pictures_as_the_clip_without_it():
         assert "Track role" not in tracked.estimate.excludes
 
 
-def test_an_undeclared_drive_on_a_reference_first_model_is_unpriced():
-    plan = PlanVideoUseCase(drive_catalog()).execute(request(audio=True, audio_role="drive"))
+@pytest.mark.parametrize("drive_first", [False, True])
+def test_a_drive_on_a_model_whose_fit_prices_a_reference_is_unpriced(drive_first):
+    plan = PlanVideoUseCase(drive_catalog(drive_first)).execute(request(audio=True, audio_role="drive"))
 
     assert (plan.estimate.total_seconds, plan.estimate.excludes[-1]) == (None, "Track role")
 

@@ -78,11 +78,15 @@ class VideoMode:
     """Whether an audio track is a reference like the pictures rather than a soundtrack. Such a
     track needs a picture beside it, the prompt names it as <Audio 1>, and it follows the
     pictures' rule for keyframes."""
+    default_audio_role: str = ""
+    """What a track sent without a role does: `drive` or `reference`, and empty on a mode that
+    takes no track. A mode that declares both roles names it, so the order of its kinds never
+    decides it. A mode with one role takes that one."""
 
     references: tuple[ReferenceKind, ...] = ()
     """The reference contract this mode exposes to the API and the page. Filled from the
     fields above when a model does not declare it. A declared contract fills those fields in
-    turn, and its first audio kind decides what a track sent without a role does."""
+    turn, and `default_audio_role` decides what a track sent without a role does."""
     lists_media: bool = False
     """Whether the `references` array takes this mode's reference clips and audio references,
     in the order the model reads them. A mode says so itself: a mode without it takes
@@ -411,17 +415,19 @@ class VideoCapabilities:
         if mode.references and not mode.derived_references:
             keyframe = mode.kind(KEYFRAME)
             picture = mode.kind(PICTURE)
-            track = mode.kind(AUDIO)
+            role = _default_audio_role(mode)
             return replace(
                 mode,
                 min_references=keyframe.minimum if keyframe else 0,
                 max_references=keyframe.maximum if keyframe else 0,
                 max_pictures=picture.maximum if picture else 0,
                 keyframes_at_ends=bool(keyframe and keyframe.positions == (0, -1)),
-                accepts_audio=track is not None,
-                reference_audio=bool(track and track.role == REFERENCE),
+                accepts_audio=bool(role),
+                reference_audio=role == REFERENCE,
+                default_audio_role=role,
             )
-        return replace(mode, references=self._reference_kinds(mode), derived_references=True)
+        role = (REFERENCE if mode.reference_audio else DRIVE) if mode.accepts_audio else ""
+        return replace(mode, references=self._reference_kinds(mode), derived_references=True, default_audio_role=role)
 
     def _reference_kinds(self, mode: VideoMode) -> tuple[ReferenceKind, ...]:
         kinds = []
@@ -507,6 +513,21 @@ class VideoCapabilities:
 
     def adapters_for(self, mode_id: str) -> tuple[VideoAdapter, ...]:
         return tuple(adapter for adapter in self.adapters if adapter.mode == mode_id)
+
+
+def _default_audio_role(mode: VideoMode) -> str:
+    """The role of a track sent without one, on a mode that declares its kinds. A mode without a
+    track has none, whatever it names, so a copy that drops its track stays valid."""
+    roles = {kind.role for kind in mode.references if kind.kind == AUDIO}
+    if not roles:
+        return ""
+    if mode.default_audio_role:
+        if mode.default_audio_role not in roles:
+            raise ValueError(f"mode {mode.id!r} defaults its track to {mode.default_audio_role!r}, a role it lacks")
+        return mode.default_audio_role
+    if len(roles) > 1:
+        raise ValueError(f"mode {mode.id!r} takes a drive track and an audio reference, so it names default_audio_role")
+    return roles.pop()
 
 
 def _check_listing(mode: VideoMode) -> None:

@@ -35,6 +35,9 @@ GENERATE = VideoMode(
     "generate",
     "Generate",
     references=(KEYFRAMES, ReferenceKind(PICTURE, 0, MAX_PICTURES), DRIVE_TRACK),
+    # A track sent without a role drives the clip, as it always has here, even once the mode takes
+    # audio references too.
+    default_audio_role=DRIVE,
     pictures_with_keyframes=True,
     # The gateway sends the pictures after the keyframes, which the prompt numbers first.
     numbered_keyframes=True,

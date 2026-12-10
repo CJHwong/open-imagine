@@ -363,6 +363,11 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when an audio track is a reference: it needs a picture, the prompt names it as <Audio 1>, and it follows the pictures' rule for keyframes.",
                 },
+                "default_audio_role": {
+                    "type": "string",
+                    "enum": ["", "drive", "reference"],
+                    "description": "The role of a track sent without one. Empty when the mode takes no track. A mode that takes both roles names it; the order of `references` never decides it.",
+                },
                 "lists_media": {
                     "type": "boolean",
                     "description": "True when `references` takes this mode's reference clips (kind video) and audio references (kind audio), in the order the model reads them.",

@@ -1,11 +1,15 @@
+from dataclasses import replace
+
 import pytest
 
+from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE, ReferenceKind
 from studio.l1_entities.video_estimate import estimate_clip
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
     BASE_FORWARDS,
     CAPABILITIES,
     FAST_FORWARDS,
     FLASH_CAPABILITIES,
+    GENERATE,
     REMAKE_FORWARDS,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import _scaled_canvas
@@ -98,3 +102,10 @@ def test_mac_remake_reads_at_or_above_its_run():
 @pytest.mark.parametrize("source", [(512, 288), (1920, 1080), (1080, 1920), (1300, 300), (640, 360)])
 def test_a_plan_reads_a_source_on_the_canvas_the_gateway_reads_it_on(source):
     assert CAPABILITIES.source_canvas(*source) == _scaled_canvas(*source)
+
+
+def test_a_track_without_a_role_stays_a_drive_once_the_mode_takes_audio_references_in_any_order():
+    sound = ReferenceKind(AUDIO, 0, 3, role=REFERENCE)
+    for references in ((sound, *GENERATE.references), (*GENERATE.references, sound)):
+        declared = replace(GENERATE, references=references, lists_media=True)
+        assert replace(CAPABILITIES, modes=(declared,)).mode("generate").default_audio_role == DRIVE

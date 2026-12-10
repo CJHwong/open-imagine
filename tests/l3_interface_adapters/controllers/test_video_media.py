@@ -53,6 +53,7 @@ REFERENCE_GENERATE = VideoMode(
     ),
     max_media_references=12,
     lists_media=True,
+    default_audio_role="reference",
 )
 EXTEND_MODE = VideoMode(
     "extend",
@@ -518,6 +519,7 @@ DRIVE_FIRST = VideoMode(
         ReferenceKind(AUDIO, 0, 1, role="drive"),
         ReferenceKind(AUDIO, 0, 1, role="reference"),
     ),
+    default_audio_role="drive",
 )
 WITH_KEYFRAMES = replace(REFERENCE_GENERATE, references=(*REFERENCE_GENERATE.references, ReferenceKind(KEYFRAME, 0, 2)))
 KEYFRAME_ENTRY = {"name": "first.png", "image": png(), "frame_index": 0, "strength": 1.0}
@@ -871,3 +873,19 @@ def test_a_mode_without_fast_mode_refuses_it_before_the_gateway():
         with pytest.raises(InvalidJob, match="This mode has no Fast mode"):
             check(source_body("video_to_audio", fast_mode=True), offered)
     assert plan_request(source_body("video_to_audio"), "video-fake", offered).fast_mode is False
+
+
+@pytest.mark.parametrize("default", ["drive", "reference"])
+@pytest.mark.parametrize("roles", [("drive", "reference"), ("reference", "drive")])
+def test_a_track_without_a_role_takes_the_named_default_whatever_order_the_kinds_take(default, roles):
+    tracks = tuple(ReferenceKind(AUDIO, 0, 1, role=role) for role in roles)
+    mode = VideoMode(
+        "generate", "Generate", references=(ReferenceKind(PICTURE, 0, 9), *tracks), default_audio_role=default
+    )
+    record = capabilities(mode)
+
+    run = video_job(body(references=[picture()], audio=track()), record)
+    planned = plan_request(body(references=[picture()], audio=track()), "video-fake", record)
+    stand_in = plan_request(body(picture_count=1, has_audio=True), "video-fake", record)
+
+    assert (run.audio_role, planned.audio_role, stand_in.audio_role) == (default, default, default)

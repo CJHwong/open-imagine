@@ -206,8 +206,8 @@ EXTEND_ESTIMATE = replace(ESTIMATE, fixed_seconds=1.5, decode=(0.0, 1.182), **(S
 EDIT_ESTIMATE = replace(ESTIMATE, source_seconds=(22.5, SOURCE_SECONDS[1]))
 REMAKE_ESTIMATE = replace(ESTIMATE, fixed_seconds=20.0, source_edge=MAX_DIMENSION, source_area=0.0, fast_forwards=0)
 
-# A reference track is what a track without a role has always been here, so it stays the first
-# audio kind. A drive track rides on text, keyframes or pictures, and adds no rows: it fills the
+# A reference track is what a track without a role has always been here, so it stays the default
+# role, whatever order the kinds take. A drive track rides on text, keyframes or pictures, and adds no rows: it fills the
 # target audio rows at t = 1, where the noise would be. On the DGX Spark on 2026-12-08 through the
 # child, a driven first-frame clip at 512 x 288 and 73 frames took 100.7 s against 98.0 s for text.
 GENERATE = VideoMode(
@@ -221,6 +221,7 @@ GENERATE = VideoMode(
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
     ),
     lists_media=True,
+    default_audio_role=REFERENCE,
     # Pictures beside keyframes run the keyframe workflow, numbered after the keyframes.
     pictures_with_keyframes=True,
     numbered_keyframes=True,
