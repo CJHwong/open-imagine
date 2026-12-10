@@ -1062,7 +1062,7 @@ def test_a_unified_reference_array_splits_pictures_from_keyframes():
     ("kind", "answer"),
     [
         ("audio", "Send it in audio, not in references"),
-        ("clip", "goes in clip, not in references"),
+        ("clip", "This mode takes no clip to edit"),
         ("image", 'kind "picture"'),
     ],
 )

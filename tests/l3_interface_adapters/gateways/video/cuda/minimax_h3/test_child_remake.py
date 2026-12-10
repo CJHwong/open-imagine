@@ -339,3 +339,31 @@ def test_a_remake_plan_names_its_references_as_the_child_presents_them(monkeypat
 
     labels = [label for item in planned.reference_labels for label in item.labels]
     assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == labels
+
+
+def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_cuda_writer(monkeypatch):
+    # The body test_references sends to the MLX writer: the run's references, as clip_payload
+    # sends them, go through the child's own text presentation.
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request, video_job
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        clip_payload,
+    )
+    from tests.l3_interface_adapters.gateways.video.mlx.minimax_h3.test_references import one_request_body
+
+    body = one_request_body()
+    sent = clip_payload(video_job(body, CAPABILITIES))["references"]
+    kinds = {"picture": "image", "video": "video", "audio": "audio"}
+    shown = [
+        reference(
+            kinds[entry["kind"]], 2 if entry["kind"] == "video" else 0, entry.get("sound", entry["kind"] == "audio")
+        )
+        for entry in sent
+    ]
+    embedded = fake_encoders(monkeypatch, TextEncoderStep)
+    child.present_text(TextEncoderStep(shown), components(), None)
+    plan = plan_request(body, CAPABILITIES.backend_id, CAPABILITIES)
+
+    assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == [
+        label for item in plan.reference_labels for label in item.labels
+    ]

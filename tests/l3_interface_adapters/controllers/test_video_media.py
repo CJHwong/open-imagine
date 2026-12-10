@@ -172,19 +172,47 @@ def test_a_mode_that_declares_no_clip_refuses_one_as_before():
         video_job(body(references=[clip()]), capabilities(pictures_only))
 
 
+NO_PICTURES = VideoMode("generate", "Generate", references=(ReferenceKind(KEYFRAME, 0, 2),))
+CLIP_EDIT = VideoMode("edit", "Edit", needs_clip=True)
+
+
 @pytest.mark.parametrize(
-    ("kind", "answer"),
+    ("mode", "kind", "answer"),
     [
-        ("source", "The source clip goes in source, not in references. Move it there."),
-        ("clip", "The clip to edit goes in clip, not in references. Move it there."),
-        ("image", 'A video takes no image reference. Send the picture with kind "picture", or as a keyframe.'),
+        (SIZED_EDIT_MODE, "source", "The source clip goes in source, not in references. Move it there."),
+        (REFERENCE_GENERATE, "source", "This mode takes no source clip. Remove it from references."),
+        (CLIP_EDIT, "clip", "The clip to edit goes in clip, not in references. Move it there."),
+        (REFERENCE_GENERATE, "clip", "This mode takes no clip to edit. Remove it from references."),
+        (
+            REFERENCE_GENERATE,
+            "image",
+            'A video takes no image reference. Send the picture with kind "picture", or as a keyframe.',
+        ),
+        (
+            NO_PICTURES,
+            "image",
+            "A video takes no image reference. Send it as a keyframe, or remove it from references.",
+        ),
     ],
 )
-def test_a_kind_with_its_own_field_is_refused_in_the_array(kind, answer):
+def test_a_kind_with_its_own_field_says_where_it_goes_or_that_the_mode_takes_none(mode, kind, answer):
+    # The refusal never points at a field that would refuse the reference again, or drop it.
+    from studio.l3_interface_adapters.controllers.video_controller import _split_references
+
     with pytest.raises(InvalidJob) as refused:
-        video_job(body(references=[{"kind": kind}]), capabilities())
+        _split_references([{"kind": kind}], mode)
 
     assert str(refused.value) == answer
+
+
+@pytest.mark.parametrize("kind", [["x"], {"x": 1}, 3])
+def test_a_kind_that_is_not_a_word_is_refused_as_a_bad_request(kind):
+    fields = {"references": [{"kind": kind}]}
+
+    assert outcomes(REFERENCE_GENERATE, fields) == (
+        f"references kind must be keyframe or picture, not {kind!r}.",
+        f"references kind must be keyframe or picture, not {kind!r}.",
+    )
 
 
 def test_an_audio_reference_on_a_remake_says_to_remove_it():
@@ -1137,13 +1165,26 @@ def test_a_plan_counts_as_the_run_does_whatever_the_entries_declare(fields, tota
     assert outcomes(budgeted(total - 1), fields) == (over(total, total - 1), over(total, total - 1))
 
 
-def test_a_plan_with_an_unreadable_picture_refuses_it_as_the_run_does():
-    from studio.l1_entities.errors import UnreadableImage
+def wide_png() -> str:
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 16), (20, 40, 60)).save(buffer, format="PNG")
+    return encoded(buffer.getvalue())
 
-    with pytest.raises(UnreadableImage):
-        plan_request(
-            body(references=[{**picture(), "image": "not a png"}]), "video-fake", capabilities(budgeted(100_000))
-        )
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"references": [picture(), {**picture(), "image": wide_png()}]},
+        {"pictures": [{"name": "a.png", "image": png()}, {"name": "b.png", "image": wide_png()}]},
+    ],
+)
+def test_a_plan_counts_each_picture_it_is_sent_at_that_picture_s_size(fields):
+    # 32 x 24 takes 336 rows at 512 and 64 x 16 takes 1024: 1360 together, where two pictures
+    # counted at their most would take 2048.
+    total = TEST_PICTURE + 1024
+
+    assert outcomes(budgeted(total), fields) == ("accepted", "accepted")
+    assert outcomes(budgeted(total - 1), fields) == (over(total, total - 1), over(total, total - 1))
 
 
 def test_a_plan_counts_a_picture_it_cannot_measure_at_the_widest():
@@ -1209,61 +1250,86 @@ def named(entry):
     return {**entry, "name": f"{SECRET}.{entry['name'].rsplit('.', 1)[-1]}"}
 
 
+TRACK_NEEDS_PICTURE = VideoMode(
+    "generate",
+    "Generate",
+    references=(
+        ReferenceKind(KEYFRAME, 0, 2),
+        ReferenceKind(PICTURE, 0, 9),
+        ReferenceKind(AUDIO, 0, 1, role="reference", requires=(PICTURE,)),
+    ),
+    default_audio_role="reference",
+)
+SILENT_CLIPS = replace(
+    REFERENCE_GENERATE, references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3, with_sound=False))
+)
+TWO_CLIPS = VideoMode(
+    "generate", "Generate", references=(ReferenceKind(KEYFRAME, 0, 2), ReferenceKind(VIDEO, 2, 3)), lists_media=True
+)
+CLIP_NEEDS_PICTURE = VideoMode(
+    "generate",
+    "Generate",
+    references=(
+        ReferenceKind(KEYFRAME, 0, 2),
+        ReferenceKind(PICTURE, 0, 9),
+        ReferenceKind(VIDEO, 0, 3, requires=(PICTURE,)),
+    ),
+    lists_media=True,
+)
+
+
 @pytest.mark.parametrize(
-    ("mode", "fields"),
+    ("mode", "fields", "answer"),
     [
-        # with_sound on a kind that takes clips without it
         (
-            replace(
-                REFERENCE_GENERATE,
-                references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3, with_sound=False)),
-            ),
-            {"references": [named(picture()), named(clip(with_sound=True))]},
+            SILENT_CLIPS,
+            {"references": [named(picture()), named(clip()), named(clip(with_sound=True))]},
+            "This video model reads reference clip 2 without its sound. Turn its sound off.",
         ),
-        # the reference row budget
-        (budgeted(1), {"references": [named(picture()), named(clip())]}),
-        (budgeted(1), {"references": [named(picture())], "audio": named(track(role="reference"))}),
-        # a kind's minimum and what it needs beside it
+        (budgeted(1), {"references": [named(picture()), named(clip())]}, over(TEST_PICTURE + WORST_CLIP, 1)),
         (
-            VideoMode(
-                "generate",
-                "Generate",
-                references=(ReferenceKind(KEYFRAME, 0, 2), ReferenceKind(VIDEO, 2, 3)),
-                lists_media=True,
-            ),
-            {"references": [named(clip())]},
+            budgeted(1),
+            {"references": [named(picture())], "audio": named(track(role="reference"))},
+            over(TEST_PICTURE + WORST_SOUND, 1),
         ),
-        (
-            VideoMode(
-                "generate",
-                "Generate",
-                references=(
-                    ReferenceKind(KEYFRAME, 0, 2),
-                    ReferenceKind(PICTURE, 0, 9),
-                    ReferenceKind(VIDEO, 0, 3, requires=(PICTURE,)),
-                ),
-                lists_media=True,
-            ),
-            {"references": [named(clip())]},
-        ),
-        # a reference track with nothing it needs beside it
-        (
-            VideoMode(
-                "generate",
-                "Generate",
-                references=(
-                    ReferenceKind(KEYFRAME, 0, 2),
-                    ReferenceKind(PICTURE, 0, 9),
-                    ReferenceKind(AUDIO, 0, 1, role="reference", requires=(PICTURE,)),
-                ),
-                default_audio_role="reference",
-            ),
-            {"audio": named(track(role="reference"))},
-        ),
+        (TWO_CLIPS, {"references": [named(clip())]}, "This run needs at least 2 reference clips."),
+        (CLIP_NEEDS_PICTURE, {"references": [named(clip())]}, "A reference clip needs a picture beside it."),
+        (TRACK_NEEDS_PICTURE, {"audio": named(track(role="reference"))}, TRACK_ALONE),
     ],
 )
-def test_no_refusal_names_a_file_the_request_sent(mode, fields):
-    run, plan = outcomes(mode, fields)
+def test_no_refusal_names_a_file_the_request_sent(mode, fields, answer):
+    # Each refusal is the exact text: where it names a reference, it names it by number.
+    assert outcomes(mode, fields) == (answer, answer)
+    assert SECRET not in answer
 
-    assert run != "accepted" and plan != "accepted"
-    assert SECRET not in run and SECRET not in plan, (run, plan)
+
+def test_a_plan_reads_a_clip_and_a_sound_it_is_sent_as_the_run_does():
+    junk = {**sound(), "data": encoded(b"AAAA")}
+    refused = outcomes(REFERENCE_GENERATE, {"references": [picture(), junk]})
+
+    assert refused[0] == refused[1] != "accepted"
+    small = outcomes(REFERENCE_GENERATE, {"references": [picture(), clip()]}, max_clip_megabytes=0.00001)
+    assert small == ("The reference clip is larger than 1e-05 MB.",) * 2
+
+
+def test_a_source_mode_cuts_references_to_the_frames_the_run_knows():
+    # The run reads no source length, so it cuts a clip to the model's longest 361 frames; a plan
+    # that knows the source is 73 frames long counts as the run does.
+    from studio.l1_entities.reference_rows import ReferenceRows
+
+    rows = (5 * ((361 - 5) // 17) + 2) * 154
+    scored = VideoMode(
+        "video_to_audio",
+        "Score",
+        references=(ReferenceKind(SOURCE, 1, 1), ReferenceKind(PICTURE, 0, 9), ReferenceKind(VIDEO, 0, 3)),
+        lists_media=True,
+        max_reference_rows=ReferenceRows(TEST_PICTURE + rows - 1, clip_edge=288, picture_edge=512),
+    )
+    fields = {"references": [picture(), clip()]}
+    plan = {**fields, "source": None, "source_width": 512, "source_height": 288, "source_frames": 73}
+    with pytest.raises(InvalidJob) as run:
+        video_job(source_body("video_to_audio", **fields), capabilities(scored))
+    with pytest.raises(InvalidJob) as planned:
+        plan_request(source_body("video_to_audio", **plan), "video-fake", capabilities(scored))
+
+    assert str(planned.value) == str(run.value) == over(TEST_PICTURE + rows, TEST_PICTURE + rows - 1)
