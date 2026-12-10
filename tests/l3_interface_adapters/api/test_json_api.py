@@ -3106,3 +3106,196 @@ def test_an_image_operation_asks_the_video_model_to_forget_nothing():
     api.execute_operation(operation, {"kind": "image"})
 
     assert video.forgotten == []
+
+
+def finished_image(api, owner=""):
+    import base64
+
+    operation = api.reserve({"kind": "rewrite", "workspace": "image"}, owner=owner)
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\nstill").decode("ascii")
+    api.complete(operation["id"], lambda: {"images": [{"png_base64": png, "width": 8, "height": 8}]})
+    return operation["id"], png
+
+
+@pytest.mark.parametrize("viewer", ["", "b" * 64])
+@pytest.mark.parametrize(
+    "named",
+    [
+        lambda clip: {"references": [{"kind": "video", "result_id": clip}]},
+        lambda clip: {"pictures": [{"result_id": clip}]},
+        lambda clip: {"audio": {"result_id": clip}},
+        lambda clip: {"items": [{"prompt": "b", "references": [{"kind": "video", "result_id": clip}]}]},
+    ],
+)
+def test_a_private_reference_result_answers_another_caller_as_missing(viewer, named):
+    """Each field that can name a result reads it as the source does: a caller without the key
+    gets the very answer an id that never existed gets."""
+    from studio.l1_entities.errors import OperationMissing
+
+    api = source_api([1000.0])
+    clip = finished_clip(api, owner=OWNER)
+    answers = []
+    for operation_id in (clip, "no-such-operation"):
+        with pytest.raises(OperationMissing) as raised:
+            api.resolve_sources({"prompt": "a", **named(operation_id)}, viewer)
+        answers.append((type(raised.value), str(raised.value)))
+
+    assert answers[0] == answers[1] == (OperationMissing, "The operation expired or does not exist.")
+    # The owner reads past the missing answer: to the clip, or to the kind's own refusal.
+    try:
+        api.resolve_sources({"prompt": "a", **named(clip)}, OWNER)
+    except InvalidJob as error:
+        assert "holds no" in str(error)
+
+
+def test_a_public_run_records_the_media_it_reads_without_their_bytes():
+    import json
+
+    api = source_api([1000.0])
+    image, png = finished_image(api)
+    upload = {"name": "cast.png", "image": png}
+    payload = api.resolve_sources({"kind": "video", "prompt": "a", "pictures": [{"result_id": image}, upload]})
+
+    operation = api.reserve(payload)
+
+    assert operation["references"] == [
+        {"field": "pictures", "position": 0, "kind": "picture", "origin": "result", "id": image},
+        {
+            "field": "pictures",
+            "position": 1,
+            "kind": "picture",
+            "origin": "upload",
+            "id": operation["references"][1]["id"],
+        },
+    ]
+    assert len(operation["references"][1]["id"]) == 16
+    assert "_reference_origins" not in operation["settings"]
+    state = json.dumps(api.state())
+    assert png not in state and "cast.png" not in state
+    status = api._operation_document(api._operations.get(operation["id"]), "")
+    assert status["references"] == operation["references"]
+
+
+def test_a_run_without_media_keeps_the_record_it_always_had():
+    api = source_api([1000.0])
+
+    assert "references" not in api.reserve({"kind": "video", "prompt": "a"})
+
+
+def test_a_private_run_records_no_reference_and_no_digest():
+    import json
+
+    api = source_api([1000.0], reviewed=True)
+    image, png = finished_image(api, owner=OWNER)
+    payload = api.resolve_sources({"kind": "video", "prompt": "a", "pictures": [{"result_id": image}]}, OWNER)
+
+    operation = api.reserve(payload, owner=OWNER)
+
+    assert "references" not in operation
+    record = api._operations.get(operation["id"])
+    assert "references" not in record and image not in json.dumps(record) and png not in json.dumps(record)
+
+
+def test_a_client_cannot_forge_where_its_media_came_from():
+    api = source_api([1000.0])
+    _, png = finished_image(api)
+    forged = {"_reference_origins": {"pictures": [{"result_id": "someone-elses"}]}}
+    payload = api.resolve_sources(
+        {"kind": "video", "prompt": "a", "pictures": [{"name": "a.png", "image": png}], **forged}
+    )
+
+    operation = api.reserve(payload)
+
+    assert operation["references"][0]["origin"] == "upload"
+    assert "someone-elses" not in str(operation)
+
+
+def test_a_batch_item_records_its_references_and_inherits_the_body_origins(monkeypatch):
+    video = FakeVideoWithMedia()
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = source_api([1000.0])
+    api._video = video
+    image, png = finished_image(api)
+    body = {
+        "kind": "video",
+        "pictures": [{"result_id": image}],
+        "items": [{"prompt": "a"}, {"prompt": "b", "pictures": [{"name": "own.png", "image": png}]}],
+    }
+    payload = api.resolve_sources(body)
+
+    manifest = api.execute_operation(api.reserve(payload), payload)
+
+    first, second = (item["references"] for item in manifest["items"])
+    assert first == [{"field": "pictures", "position": 0, "kind": "picture", "origin": "result", "id": image}]
+    assert second[0]["origin"] == "upload"
+    assert "_reference_origins" not in manifest["items"][0]["settings"]
+    assert png not in str(manifest)
+
+
+def test_a_private_batch_item_records_no_references(monkeypatch):
+    video = FakeVideoWithMedia(reviewed=True)
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = source_api([1000.0], reviewed=True)
+    api._video = video
+    image, _ = finished_image(api, owner=OWNER)
+    payload = api.resolve_sources(
+        {"kind": "video", "items": [{"prompt": "a", "pictures": [{"result_id": image}]}]}, OWNER
+    )
+
+    manifest = api.execute_operation(api.reserve(payload, owner=OWNER), payload)
+
+    assert "references" not in manifest["items"][0] and image not in str(manifest)
+
+
+def test_the_record_names_the_role_the_mode_gives_a_track():
+    import base64
+
+    api = source_api([1000.0])
+    wav = base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt ").decode("ascii")
+
+    operation = api.reserve({"kind": "video", "prompt": "a", "audio": {"name": "a.wav", "data": wav}})
+    absent = source_api([1000.0]).reserve(
+        {"kind": "video", "backend": "absent", "prompt": "a", "audio": {"name": "a.wav", "data": wav}}
+    )
+
+    assert operation["references"][0]["role"] == "drive"
+    assert absent["references"][0]["role"] == ""
+
+
+@pytest.mark.parametrize("owner", ["", OWNER])
+def test_a_batch_item_is_read_with_the_same_key_rule(monkeypatch, owner):
+    from studio.l1_entities.errors import OperationMissing
+
+    video = FakeVideoWithMedia(reviewed=True)
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = source_api([1000.0], reviewed=True)
+    api._video = video
+    body = {"kind": "video", "items": [{"prompt": "a"}, {"prompt": "b"}]}
+    batch = api.reserve(body, owner=owner)
+    api.execute_operation(batch, body)
+    named = {"prompt": "c", "references": [{"kind": "video", "result_id": batch["id"], "item": 2}]}
+
+    resolved = api.resolve_sources(named, owner)
+
+    assert resolved["references"][0]["name"] == f"{batch['id']}.mp4"
+    if owner:
+        with pytest.raises(OperationMissing, match="expired or does not exist"):
+            api.resolve_sources(named, "b" * 64)

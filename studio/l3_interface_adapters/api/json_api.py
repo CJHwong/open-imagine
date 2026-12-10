@@ -15,7 +15,6 @@ stays encrypted on disk for one hour and supports repeated downloads. The run it
 API.md lists the copies that a run makes.
 """
 
-import base64
 import hashlib
 import json
 import time
@@ -38,7 +37,6 @@ from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.operation import OperationOutput
 from studio.l1_entities.rewrite_progress import RewriteProgress
 from studio.l1_entities.run_progress import RunProgress
-from studio.l1_entities.video_capabilities import MAX_CLIP_MEGABYTES
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
 from studio.l2_use_cases.boundaries.model_readiness_gateway import ModelReadinessGateway
@@ -54,9 +52,10 @@ from studio.l3_interface_adapters.api.openapi import openapi_document
 from studio.l3_interface_adapters.api.prompt_builder import prepare_prompt
 from studio.l3_interface_adapters.api.request_mapper import image_form, next_form, rewrite_form
 from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+from studio.l3_interface_adapters.api.result_media import ORIGINS, reference_record, resolve_request
 from studio.l3_interface_adapters.controllers.form_controller import FormController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController, run_video_mode, video_mode
-from studio.l3_interface_adapters.controllers.video_media import carries_new_media
+from studio.l3_interface_adapters.controllers.video_media import carries_new_media, track_role
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
 from studio.l3_interface_adapters.presenters.json_presenter import (
     image_document,
@@ -345,6 +344,7 @@ class JsonApi:
             "reference_audio",
             "reference_token",
             "items",
+            ORIGINS,
         }
         settings = {key: value for key, value in payload.items() if key not in excluded}
         # A queued request holds its media until its turn. The gateway counts that against
@@ -371,6 +371,7 @@ class JsonApi:
                     "client_id": payload.get("client_id", ""),
                     "library_id": "" if owner else payload.get("library_id", ""),
                     "owner": owner_digest(owner),
+                    **self._reference_metadata(kind, payload, owner),
                 },
                 private_key=owner,
                 queued=queued,
@@ -584,6 +585,25 @@ class JsonApi:
     def operation(self, operation_id: str, viewer: str = "") -> dict[str, Any]:
         return self._operation_document(self._readable(operation_id, viewer), viewer)
 
+    def _reference_metadata(self, kind, request: Mapping[str, Any], owner: str) -> dict[str, Any]:
+        """The record of the media a video run reads, under `references`, or nothing. A private
+        operation keeps none: not its media, not a digest of them. A batch keeps one per item."""
+        if kind != "video" or owner or "items" in request:
+            return {}
+        record = reference_record(request, self._audio_role(request))
+        return {"references": record} if record else {}
+
+    def _audio_role(self, request: Mapping[str, Any]) -> str:
+        """The role the run gives its audio track: the one it names, or its mode's default."""
+        audio = request.get("audio")
+        if not isinstance(audio, Mapping):
+            return ""
+        try:
+            capabilities = self._video_backend().capabilities(str(request.get("backend") or ""))
+            return track_role(audio, capabilities.mode(video_mode(request)))
+        except StudioError:
+            return ""
+
     def _readable(self, operation_id: str, viewer: str) -> dict[str, Any]:
         """A private record answers only its owner. Anyone else gets the answer for an
         operation that does not exist, so the record's existence does not leak."""
@@ -708,8 +728,9 @@ class JsonApi:
         return entry
 
     def resolve_sources(self, payload: Mapping[str, object], viewer: str = "") -> dict[str, Any]:
-        """The run body with each source that names an earlier result replaced by that
-        result's clip, for the request and for each batch item. The input is left as it was.
+        """The run body with each medium that names an earlier result replaced by that
+        result's bytes, for the request and for each batch item. The input is left as it was.
+        A source, a listed reference, a picture, a keyframe and the audio track can each name one.
 
         A result is read as `operation_result` reads it for this caller: a private result
         answers only the key that owns it, and anyone else, like an expired or unknown id,
@@ -725,29 +746,28 @@ class JsonApi:
         items = payload.get("items")
         if isinstance(items, list) and len(items) <= BATCH_LIMIT:
             resolved["items"] = [
-                self._with_source(item, viewer) if isinstance(item, Mapping) else item for item in items
+                self._with_item_source(item, resolved, viewer) if isinstance(item, Mapping) else item for item in items
             ]
         return resolved
 
-    def _with_source(self, request: Mapping[str, object], viewer: str) -> dict[str, Any]:
-        resolved = dict(request)
-        source = request.get("source")
-        if isinstance(source, Mapping) and "result_id" in source:
-            resolved["source"] = self._result_source(source, viewer)
+    def _with_item_source(self, item: Mapping[str, object], body: Mapping[str, Any], viewer: str) -> dict[str, Any]:
+        """A batch item resolved, with the origins of the body's own media that it inherits. An
+        item takes each field it leaves out from the body, so it takes that field's origin too."""
+        resolved = self._with_source(item, viewer)
+        if ORIGINS in body:
+            # Set even when empty: the batch merges the body into each item, and an item that
+            # replaces a field must not take the body's origin for it.
+            inherited = {field: origin for field, origin in body[ORIGINS].items() if field not in item}
+            resolved[ORIGINS] = {**inherited, **resolved.get(ORIGINS, {})}
         return resolved
 
-    def _result_source(self, source: Mapping[str, object], viewer: str) -> dict[str, str]:
-        if set(source) != {"result_id"}:
-            raise InvalidJob("A source names a result or carries data, not both.")
-        operation_id = source["result_id"]
-        if not isinstance(operation_id, str) or not operation_id:
-            raise InvalidJob("result_id must be an operation id")
-        result = self.operation_result(operation_id, viewer)
-        if not isinstance(result, VideoResult) or not result.mp4:
-            raise InvalidJob("That result holds no video clip. Name a finished video operation.")
-        if len(result.mp4) > MAX_CLIP_MEGABYTES * 1024 * 1024:
-            raise InvalidJob(f"The source clip is larger than {MAX_CLIP_MEGABYTES:g} MB.")
-        return {"name": f"{operation_id}.mp4", "data": base64.b64encode(result.mp4).decode("ascii")}
+    def _with_source(self, request: Mapping[str, object], viewer: str) -> dict[str, Any]:
+        def read(operation_id: str, item: int | None):
+            if item is None:
+                return self.operation_result(operation_id, viewer)
+            return self.item_result(operation_id, item, viewer)
+
+        return resolve_request(request, read)
 
     def operation_result(self, operation_id: str, viewer: str = ""):
         self._readable(operation_id, viewer)
@@ -937,12 +957,24 @@ class JsonApi:
                 "settings": {
                     key: value
                     for key, value in item.items()
-                    if key not in ("references", "reference", "pictures", "audio", "reference_audio", "clip", "source")
+                    if key
+                    not in (
+                        "references",
+                        "reference",
+                        "pictures",
+                        "audio",
+                        "reference_audio",
+                        "clip",
+                        "source",
+                        ORIGINS,
+                    )
                 },
                 "completed_at": time.time(),
+                **self._reference_metadata(operation["kind"], item, ""),
             }
             if operation.get("private"):
                 del metadata["prompt"], metadata["settings"]
+                metadata.pop("references", None)
             if isinstance(result, VideoResult):
                 metadata.update(
                     width=result.width,

@@ -2901,3 +2901,35 @@ def test_a_source_result_answers_only_the_key_that_owns_it(served):
     for path in ("/api/v1/videos/generate", "/video/generate"):
         status, _, body = post_json(server, path, {"prompt": "b", "source": {"result_id": clip}})
         assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")
+
+
+def test_a_reference_result_answers_another_caller_exactly_as_a_missing_one(served):
+    """A listed reference, a picture and the track read a result as the source does. The answer
+    for a result the caller cannot read is byte for byte the answer for one that never existed."""
+    server = served[1]
+    clip_body = {"kind": "video", "prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "frame_rate": 24}
+    status, _, body = post_private(server, "/api/v1/operations", clip_body)
+    assert status == 202
+    clip = wait_for(server, json.loads(body)["id"], PRIVATE)["id"]
+    other = {"Content-Type": "application/json", "X-Studio-Private-Key": "o" * 40}
+
+    def answer(path, operation_id, field, **headers):
+        named = {
+            "references": [{"kind": "video", "result_id": operation_id}],
+            "pictures": [{"result_id": operation_id}],
+            "audio": {"result_id": operation_id},
+        }[field]
+        run = {"kind": "video", "prompt": "b", field: named}
+        status, _, body = call(server, path, json.dumps(run).encode(), **headers)
+        return status, body
+
+    for field in ("references", "pictures", "audio"):
+        for headers in ({"Content-Type": "application/json"}, other):
+            assert answer("/api/v1/operations", clip, field, **headers) == answer(
+                "/api/v1/operations", "no-such-operation", field, **headers
+            )
+        assert answer("/api/v1/operations", clip, field, **other)[0] == 404
+        for path in ("/api/v1/videos/generate", "/video/generate"):
+            plain = {"Content-Type": "application/json"}
+            assert answer(path, clip, field, **plain) == answer(path, "no-such-operation", field, **plain)
+            assert answer(path, clip, field, **plain)[0] == 404
