@@ -1220,3 +1220,22 @@ def test_a_run_that_fails_in_the_child_still_frees_the_model():
 
     child.stop.assert_called_once()
     assert residency.resident_ids() == ()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: job(references=(still(0, b"a"), still(0, b"b"))),
+        lambda: job(loras=(LoraUse("warm", 1.0),), audio=VideoAudio(b"wav", "a.wav"), mode="video_to_audio"),
+    ],
+    ids=("payload", "lora-gate"),
+)
+def test_any_refusal_before_the_request_keeps_the_loaded_model(make):
+    """The payload and the LoRA gate refuse before the child hears of the job, as the clip checks
+    do, so their refusals keep the model loaded too."""
+    child = engine(True)
+
+    with pytest.raises(RejectedInput):
+        MinimaxH3CudaBackendGateway(child).run(make())
+
+    child.request.assert_not_called()

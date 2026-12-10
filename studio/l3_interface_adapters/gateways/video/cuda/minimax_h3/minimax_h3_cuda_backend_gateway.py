@@ -339,29 +339,12 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     ) -> VideoResult:
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
-        if job.loras and job.audio is not None and not self._capabilities.mode(job.mode).loras_with_audio:
-            raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
-        remake = transformer_run(job, self._transformers, self._capabilities.name)
-        if remake:
-            payload = remake_payload(job, self._capabilities.name, self._schedule)
-        else:
-            payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
         try:
-            found = self._check_clips(payload, job.mode)
-            self._sound_as_found(payload, found, job.mode)
+            payload = self._payload(job)
         except InvalidJob as error:
-            # The checks send a loaded child a probe and nothing else, so the model is as it was,
-            # and the run use case keeps it loaded only for a RejectedInput.
+            # Nothing before the request reaches the model child but a probe, so the engine is as
+            # it was, and the run use case keeps a model loaded only for a RejectedInput.
             raise RejectedInput(str(error)) from None
-        payload.update(remake)
-        if job.loras:
-            # The child loads each file itself. The path goes to it on stdin and nowhere else.
-            files = self._loras.paths(job.loras)
-            payload["prompt"] = self._loras.with_triggers(payload["prompt"], job.loras)
-            payload["loras"] = [
-                {"id": pick.id, "path": path, "scale": scale}
-                for pick, (path, scale) in zip(job.loras, files, strict=True)
-            ]
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:
@@ -388,6 +371,28 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
                 if report["skipped"]
             ),
         )
+
+    def _payload(self, job: VideoJob) -> dict:
+        """The job as the child reads it, refused here when the model cannot take it."""
+        if job.loras and job.audio is not None and not self._capabilities.mode(job.mode).loras_with_audio:
+            raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
+        remake = transformer_run(job, self._transformers, self._capabilities.name)
+        if remake:
+            payload = remake_payload(job, self._capabilities.name, self._schedule)
+        else:
+            payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
+        found = self._check_clips(payload, job.mode)
+        self._sound_as_found(payload, found, job.mode)
+        payload.update(remake)
+        if job.loras:
+            # The child loads each file itself. The path goes to it on stdin and nowhere else.
+            files = self._loras.paths(job.loras)
+            payload["prompt"] = self._loras.with_triggers(payload["prompt"], job.loras)
+            payload["loras"] = [
+                {"id": pick.id, "path": path, "scale": scale}
+                for pick, (path, scale) in zip(job.loras, files, strict=True)
+            ]
+        return payload
 
     def release(self) -> None:
         self._child.stop()
