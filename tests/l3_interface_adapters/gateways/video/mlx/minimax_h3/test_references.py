@@ -7,6 +7,7 @@ runs against a stand-in for the runner module.
 
 import base64
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -16,7 +17,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from studio.l1_entities.reference import AUDIO, PICTURE, VIDEO, reference_labels
+from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import GENERATE as CUDA_GENERATE
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import references
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import GENERATE as MLX_GENERATE
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.references import Clip, Sound
 
 GOLDEN = json.loads((Path(__file__).with_name("ref2va_golden.json")).read_text())
@@ -771,3 +775,103 @@ def test_remake_encodes_its_segments_as_text_alone(conditioner):
     assert tags.tolist() == [references.TAG_TEXT] * len("".join(words)) and hidden.shape[1] == len(tags)
     assert conditioner == [(None, None)]
     assert encoder.vision.calls == []
+
+
+# -- the prompt's names, as the plan gives them and as the runtime writes them -------------------
+#
+# `reference_labels` feeds the plan. The worker writes its own labels in `presentation`, which the
+# golden test above checks against the presentation diffusers tokenizes for the CUDA child. So one
+# comparison with `presentation` covers both runtimes for one order of references; the CUDA cases
+# take the CUDA mode's own keyframe rule.
+
+LABEL = re.compile(r"<(Picture|Video|Audio) \d+>")
+
+
+class Words:
+    """A tokenizer that keeps each piece whole, so the labels read back as written."""
+
+    def __call__(self, value, add_special_tokens=False):
+        return {"input_ids": [value]}
+
+    def convert_tokens_to_ids(self, token):
+        return token
+
+
+def clip(sound):
+    return Clip(np.zeros((22, 32, 32, 3), np.uint8), np.zeros((2, 10), np.float32) if sound else None)
+
+
+ENTRIES = {
+    "picture": lambda: object(),
+    "clip": lambda: clip(False),
+    "clip+sound": lambda: clip(True),
+    "sound": lambda: Sound(np.zeros((2, 10), np.float32)),
+}
+MEDIA = {"picture": (PICTURE, False), "clip": (VIDEO, False), "clip+sound": (VIDEO, True), "sound": (AUDIO, False)}
+
+
+def written(keyframes, entries):
+    """The labels the runtime writes, in the order of its text."""
+    clips = sum(isinstance(entry, Clip) for entry in entries)
+    ids, _ = references.presentation(
+        Words(), "prompt", keyframes, entries, [1] * (keyframes + len(entries)), [[1]] * clips, [[0.25]] * clips
+    )
+    return [piece.rstrip(": ") for piece in ids if isinstance(piece, str) and LABEL.fullmatch(piece.rstrip(": "))]
+
+
+def planned(kinds, keyframes, mode, reference_track=False, source=False):
+    media = tuple(MEDIA[kind] for kind in kinds)
+    pictures = sum(kind == PICTURE for kind, _ in media)
+    labelled = reference_labels(media, keyframes, mode.numbers_keyframes(pictures), reference_track, source)
+    return [label for item in labelled for label in item.labels]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "keyframes"),
+    [
+        (["picture", "picture"], 0),
+        (["picture"], 2),
+        (["clip"], 0),
+        (["clip+sound"], 0),
+        (["sound"], 0),
+        (["picture", "clip+sound", "sound", "clip", "picture"], 0),
+        (["picture", "clip+sound", "sound", "clip", "picture"], 2),
+        (["sound", "clip+sound", "sound", "clip+sound"], 1),
+    ],
+)
+def test_the_mlx_plan_names_each_reference_as_the_runtime_writes_it(kinds, keyframes):
+    assert planned(kinds, keyframes, MLX_GENERATE) == written(keyframes, [ENTRIES[kind]() for kind in kinds])
+
+
+def test_a_clip_with_its_own_sound_takes_the_audio_label_before_the_video_label():
+    assert written(0, [clip(True), clip(True)]) == ["<Audio 1>", "<Video 1>", "<Audio 2>", "<Video 2>"]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "keyframes", "track", "shown"),
+    [
+        # Keyframes alone run diffusers' keyframe workflow, which names each as <Picture i>.
+        ([], 2, False, 2),
+        # Beside pictures they ride the video rows, and only the pictures reach the text, the
+        # reference track last.
+        (["picture", "picture"], 2, True, 0),
+        (["picture", "clip+sound", "sound"], 0, True, 0),
+    ],
+)
+def test_the_cuda_plan_names_each_reference_as_the_runtime_writes_it(kinds, keyframes, track, shown):
+    entries = [ENTRIES[kind]() for kind in kinds] + ([Sound(np.zeros((2, 10), np.float32))] if track else [])
+
+    assert planned(kinds, keyframes, CUDA_GENERATE, reference_track=track) == written(shown, entries)
+
+
+def test_an_edit_of_a_silent_source_names_it_as_the_runtime_does():
+    assert planned(["picture"], 0, MLX_GENERATE, source=True) == written(0, [clip(False), object()])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="An edit's source with its sound takes <Audio 1> in both runtimes and not in the plan; "
+    "reported to the lead on 2026-12-10, open.",
+)
+def test_an_edit_of_a_source_with_sound_names_it_as_the_runtime_does():
+    assert planned(["picture"], 0, MLX_GENERATE, source=True) == written(0, [clip(True), object()])
