@@ -735,6 +735,36 @@ def test_the_remake_ceiling_reads_only_an_edit_that_picks_a_remake_table(payload
     assert remake_ceiling(frozenset({"remake"}))(payload) is None
 
 
+def unsized(width: int, height: int, frames: int, count: int) -> dict:
+    """A Remake as it is sent: no source size, and painted frames without their size."""
+    references = [{"kind": "keyframe", "frame_index": frame} for frame in range(count)]
+    return {**REMAKE, "width": width, "height": height, "num_frames": frames, "references": references}
+
+
+def test_the_remake_floor_reads_what_a_request_does_not_name_at_its_fewest_rows():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (
+        remake_floor_gib,
+        remake_peak_gib,
+    )
+
+    request = {key: value for key, value in unsized(1280, 704, 243, 0).items() if key not in SOURCE}
+    # 72 latent frames of 880 cells and 810 sound rows, then a 22 x 22 source cut to 22 frames:
+    # 7 latent frames and 1 vision block.
+    square = {**request, "source_width": 704, "source_height": 704, "source_frames": 2}
+    assert remake_rows(square) == 72 * 880 + 810 + 7 * 484 + 484
+    assert remake_floor_gib(request) == remake_peak_gib(square) == 115.5
+    # A painted frame without its size is a square on the short edge; a sized one keeps its size.
+    painted_square = {**square, "references": painted(12, width=704, height=704)}
+    assert remake_floor_gib({**request, "references": [{"kind": "keyframe", "frame_index": 12}]}) == remake_peak_gib(
+        painted_square
+    )
+    # What the request names stays: R12 named in full reads its own point.
+    assert remake_floor_gib(REMAKE) == remake_peak_gib(REMAKE) == 111.4
+    assert remake_floor_gib({**REMAKE, "width": "wide"}) is None
+    assert remake_floor_gib({**REMAKE, "references": ["a"]}) is None
+    assert remake_floor_gib({**REMAKE, "references": "a"}) is None
+
+
 def test_the_remake_ceiling_is_the_remake_figure():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_ceiling
 

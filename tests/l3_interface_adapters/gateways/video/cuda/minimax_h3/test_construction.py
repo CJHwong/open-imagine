@@ -375,6 +375,49 @@ def test_the_measured_remake_and_a_plain_edit_of_r14_size_pass_the_ceiling(tmp_p
     assert admission.check({**R14_REMAKE, "loras": []}) is None
 
 
+def sent(width: int, height: int, frames: int, count: int) -> dict:
+    """A Remake as a client sends it: no source size, and painted frames without their size."""
+    references = [{"kind": "keyframe", "frame_index": frame} for frame in range(count)]
+    payload = {key: value for key, value in R12_REMAKE.items() if not key.startswith("source_")}
+    return {**payload, "width": width, "height": height, "num_frames": frames, "references": references}
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_a_remake_that_fits_at_its_fewest_rows_passes_the_ceiling_before_it_runs(tmp_path, enabled):
+    """At its widest sizes this request reads 114.1 GiB; with square sources it reads 111.4."""
+    admission = spark_admission(remake_config(tmp_path), enabled, "")
+
+    assert admission.refuse_never_fits(sent(832, 480, 226, 3)) is None
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_a_remake_whose_decoded_sizes_pass_the_spark_is_refused_at_run(tmp_path, enabled):
+    """The Run check reads the decoded sizes: a 1408 x 480 source and 1920 x 480 painted frames."""
+    from studio.l1_entities.errors import InvalidJob
+
+    admission = spark_admission(remake_config(tmp_path), enabled, "")
+    decoded = {
+        **sent(832, 480, 226, 3),
+        "source_width": 1408,
+        "source_height": 480,
+        "source_frames": 226,
+        "references": [{**entry, "width": 1920, "height": 480} for entry in sent(832, 480, 226, 3)["references"]],
+    }
+
+    with pytest.raises(InvalidJob, match=r"needs about 114\.1 GiB"):
+        admission.check(decoded)
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_a_remake_past_the_spark_at_its_fewest_rows_is_refused_before_it_runs(tmp_path, enabled):
+    from studio.l1_entities.errors import InvalidJob
+
+    admission = spark_admission(remake_config(tmp_path), enabled, "")
+
+    with pytest.raises(InvalidJob, match=r"needs about 115\.5 GiB"):
+        admission.refuse_never_fits(sent(1280, 704, 243, 0))
+
+
 def test_the_remake_ceiling_holds_on_the_calibrated_host_only(tmp_path):
     admission = spark_admission(remake_config(tmp_path), False, "a discrete CUDA device")
 

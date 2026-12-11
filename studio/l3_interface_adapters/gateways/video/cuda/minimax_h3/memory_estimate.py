@@ -473,15 +473,52 @@ def estimator_with_remake(remake_ids: frozenset[str], reference_edge: int = REFE
 
 
 def remake_ceiling(remake_ids: frozenset[str]):
-    """The Remake figure for an edit that picks a LoRA on bf16 FL2VA, and None for every other run.
-    Admission refuses a Remake whose figure and the reserve pass the machine, with the check on or
-    off. R14 (1280 x 704 x 124) completed with 3.38 GiB free, inside the 8 GiB reserve; main runs
-    that size on NVFP4 FL2VA, unchecked."""
+    """The fewest-rows Remake figure for an edit that picks a LoRA on bf16 FL2VA, and None for every
+    other run. Admission refuses a Remake whose figure and the reserve pass the machine, with the
+    check on or off. R14 (1280 x 704 x 124) completed with 3.38 GiB free, inside the 8 GiB reserve;
+    main runs that size on NVFP4 FL2VA, unchecked."""
 
     def ceiling(payload: Mapping[str, object]) -> float | None:
         if payload.get("mode") != "edit":
             return None
         picked = picked_lora_ids(payload.get("loras"))
-        return remake_peak_gib(payload) if picked and picked & remake_ids else None
+        return remake_floor_gib(payload) if picked and picked & remake_ids else None
 
     return ceiling
+
+
+# The child refuses a source of fewer than two frames.
+SHORTEST_SOURCE_FRAMES = 2
+
+
+def remake_floor_gib(payload: Mapping[str, object]) -> float | None:
+    """The Remake figure with each size and length the payload does not name at its fewest rows: a
+    square source on the short edge, two frames long, and square painted frames. A request names
+    neither before its run, so the ceiling refuses it then only when no source and no painted
+    frame could fit. At Run the decoded sizes are named, and the ceiling reads the full figure."""
+    width = _positive_integer(payload.get("width", 832))
+    height = _positive_integer(payload.get("height", 480))
+    if width is None or height is None:
+        return None
+    edge = min(width, height)
+    filled = dict(payload)
+    if (
+        _positive_integer(payload.get("source_width")) is None
+        or _positive_integer(payload.get("source_height")) is None
+    ):
+        filled.update(source_width=edge, source_height=edge)
+    if _positive_integer(payload.get("source_frames")) is None:
+        filled["source_frames"] = SHORTEST_SOURCE_FRAMES
+    references = payload.get("references")
+    if isinstance(references, list):
+        filled["references"] = [_sized_keyframe(entry, edge) for entry in references]
+    return remake_peak_gib(filled)
+
+
+def _sized_keyframe(entry: object, edge: int) -> object:
+    """A keyframe without a size as a square on `edge`; any other entry as it is."""
+    if not isinstance(entry, Mapping) or entry.get("kind") not in (None, KEYFRAME):
+        return entry
+    if _positive_integer(entry.get("width")) is not None and _positive_integer(entry.get("height")) is not None:
+        return entry
+    return {**entry, "width": edge, "height": edge}
