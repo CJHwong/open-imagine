@@ -711,7 +711,8 @@ def check_keyframe_labels(browser, base, stills, failures):
     tray = page.locator(
         ".video-keyframe-labels:visible .video-picture-label, #video-pictures .video-picture-label"
     ).all_inner_texts()
-    labels = json.loads(post(base, "/api/v1/videos/plan", {**last(sent, "/videos/plan"), "picture_count": 1}))
+    # The page's own plan body, which describes the one picture left beside the keyframes.
+    labels = json.loads(post(base, "/api/v1/videos/plan", last(sent, "/videos/plan")))
     named = [label for group in labels.get("reference_labels", []) for label in group["labels"]]
     record(failures, tray == named == expected, "keyframe-labels-match-plan", {"tray": tray, "plan": named})
     # The other branch, a record that hides its keyframes beside pictures, is the plan's own

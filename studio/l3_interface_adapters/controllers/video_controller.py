@@ -40,7 +40,11 @@ from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBa
 from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoResponse, PlanVideoUseCase
 from studio.l2_use_cases.run_video_use_case import RunVideoUseCase
 from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackendUseCase
-from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
+from studio.l3_interface_adapters.controllers.image_import_controller import (
+    MAX_IMAGE_IMPORT_PIXELS,
+    ImageImportController,
+    decode_image_base64,
+)
 from studio.l3_interface_adapters.controllers.video_media import (
     TRACK_ON_EDIT,
     ListedMedia,
@@ -473,15 +477,19 @@ def _listed_rows(
 
 
 def _planned_rows(payload: Mapping, mode: VideoMode, counts: MediaCounts, target: tuple[int, int]) -> int:
-    """The rows of a plan's references, as the run counts them. A picture sent with its image
-    counts at that image's size; a `picture_count` picture, and a picture the plan is not sent,
-    counts at the most it can take. A declared width and height never stand in for the image."""
+    """The rows of a plan's references. A picture sent with its image counts at that image's size.
+    A picture described with its width and height counts at that size: a plan judges what the
+    request declares, as it does a source's size, and the run reads the bytes and refuses a
+    picture past the limit, so a wrong size can only make the plan hopeful, never let a run
+    through. A `picture_count` picture, and a picture described without a size, counts at the
+    most it can take."""
     _, picture_entries, listed = _split_references(payload.get("references", []), mode)
     if "picture_count" in payload:
         pictures: Sequence[tuple[int, int] | None] = [None] * counts.pictures
     else:
-        merged = _pictures(_merged_pictures(payload, picture_entries), mode, plan=True)
-        pictures = [_png_size(picture.png) if picture.png else None for picture in merged]
+        entries = _merged_pictures(payload, picture_entries)
+        merged = _pictures(entries, mode, plan=True)
+        pictures = [_planned_size(entry, picture) for entry, picture in zip(entries, merged, strict=True)]
     clip_sounds = [with_sound(entry) for entry in listed if entry.get("kind") == VIDEO]
     sounds = sum(entry.get("kind") == AUDIO for entry in listed) + counts.reference_track
     assert mode.max_reference_rows is not None  # the caller checks it
@@ -495,20 +503,42 @@ BUDGET_NOTE = (
 
 
 DESCRIBED_NOTE = (
-    "The reference budget counted each picture sent without its image as a 4:1 picture, the most a "
-    "picture takes. A declared width and height do not count. Send the pictures themselves to count "
-    "them at their own size."
+    "The reference budget counted each picture sent without its image or its size as a 4:1 picture, "
+    "the most a picture takes. Send each picture, or its width and height, to count it at its own size."
 )
 
 
 def _budget_notes(payload: Mapping, mode: VideoMode) -> tuple[str, ...]:
     """Why the plan counted a picture at the most it can take: a `picture_count`, or a picture
-    it describes without its image."""
+    it describes with neither its image nor its size."""
     if "picture_count" in payload:
         return (BUDGET_NOTE,)
     _, picture_entries, _ = _split_references(payload.get("references", []), mode)
-    described = any(is_declared(entry) for entry in _merged_pictures(payload, picture_entries))
-    return (DESCRIBED_NOTE,) if described else ()
+    unsized = any(
+        is_declared(entry) and _declared_size(entry) is None for entry in _merged_pictures(payload, picture_entries)
+    )
+    return (DESCRIBED_NOTE,) if unsized else ()
+
+
+def _planned_size(entry: Mapping, picture: VideoPicture) -> tuple[int, int] | None:
+    """The size a plan counts a picture at: its image's, or the width and height it declares,
+    or None when it has neither."""
+    if picture.png:
+        return _png_size(picture.png)
+    return _declared_size(entry)
+
+
+def _declared_size(entry: Mapping) -> tuple[int, int] | None:
+    """A described picture's declared width and height, both whole and above 0, or None. The
+    callers pass only an entry `_picture` or `is_declared` already took as an object. A size past
+    the most pixels the run decodes is refused as the run refuses the image: a larger number
+    cannot be a picture, and one past a float's range would break the row count."""
+    width, height = entry.get("width"), entry.get("height")
+    if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
+        return None
+    if width * height > MAX_IMAGE_IMPORT_PIXELS:
+        raise InvalidJob("Choose an image with at most 64 megapixels.")
+    return width, height
 
 
 def _png_size(png: bytes) -> tuple[int, int]:

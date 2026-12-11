@@ -1589,24 +1589,93 @@ def test_a_plan_weighs_the_media_it_holds_against_the_run_s_one_budget():
     assert outcomes(REFERENCE_GENERATE, fields, max_media_megabytes=1.0) == ("accepted", "accepted")
 
 
+def wide_png(width=910, height=512) -> str:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (20, 40, 60)).save(buffer, format="PNG")
+    return encoded(buffer.getvalue())
+
+
 @pytest.mark.parametrize(
     "fields",
     [
-        {"references": [{"kind": "picture", "name": "cast.png", "width": 32, "height": 24}]},
-        {"references": [{"kind": "picture", "result_id": "op-1"}]},
-        {"pictures": [{"name": "cast.png", "width": 32, "height": 24}]},
-        {"pictures": [{"result_id": "op-1"}]},
+        {"references": [{"kind": "picture", "name": "cast.png", "width": 910, "height": 512}]},
+        {"references": [{"kind": "picture", "result_id": "op-1", "width": 910, "height": 512}]},
+        {"pictures": [{"name": "cast.png", "width": 910, "height": 512}]},
     ],
 )
-def test_a_plan_counts_a_picture_it_is_not_sent_at_the_widest(fields):
-    # A picture with no image, or one that names an earlier result, counts as a 4:1 picture. Its
-    # declared 32 x 24 would take 336 rows; the budget never reads it.
+def test_a_plan_counts_a_described_picture_at_its_declared_size(fields):
+    # A plan judges what the request declares, as it does a source's size: 910 x 512 takes 448
+    # rows, not the 1,024 of a 4:1 picture, and the plan adds no note.
+    planned = plan_request(body(**fields), "video-fake", capabilities(budgeted(448)))
+
+    assert planned.pictures == 1
+    assert planned.notes == ()
+    with pytest.raises(InvalidJob, match=over(448, 447)):
+        plan_request(body(**fields), "video-fake", capabilities(budgeted(447)))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"references": [{"kind": "picture", "result_id": "op-1"}]},
+        {"pictures": [{"result_id": "op-1"}]},
+        {"references": [{"kind": "picture", "result_id": "op-1", "width": 0, "height": 512}]},
+    ],
+)
+def test_a_plan_counts_a_picture_with_no_size_at_the_widest(fields):
+    # A picture with neither its image nor a size counts as a 4:1 picture, and the plan says so.
     planned = plan_request(body(**fields), "video-fake", capabilities(budgeted(1024)))
 
     assert planned.pictures == 1
-    assert planned.notes[-1].startswith("The reference budget counted each picture sent without its image")
+    assert planned.notes[-1].startswith("The reference budget counted each picture sent without its image or its size")
     with pytest.raises(InvalidJob, match=over(1024, 1023)):
         plan_request(body(**fields), "video-fake", capabilities(budgeted(1023)))
+
+
+def test_a_plan_counts_a_bare_picture_count_at_the_widest():
+    # A caller that sends only a count keeps the worst case and its note.
+    keyed = replace(budgeted(1024), max_pictures=9)
+    planned = plan_request(body(picture_count=1), "video-fake", capabilities(keyed))
+
+    assert planned.notes[-1].startswith("The reference budget counted each picture of picture_count")
+    with pytest.raises(InvalidJob, match=over(1024, 1023)):
+        plan_request(body(picture_count=1), "video-fake", capabilities(replace(budgeted(1023), max_pictures=9)))
+
+
+def test_a_run_reads_the_picture_and_refuses_one_larger_than_its_plan_declared():
+    # The plan takes a 32 x 24 description at 336 rows. The run reads the 910 x 512 image, which
+    # takes 448, and refuses it: a wrong size only makes the plan hopeful.
+    declared = body(references=[{"kind": "picture", "name": "cast.png", "width": 32, "height": 24}])
+    assert plan_request(declared, "video-fake", capabilities(budgeted(336))).pictures == 1
+
+    # The run's entry keeps the declared 32 x 24 beside the image, so a run that trusted the
+    # declaration would take 336 rows and pass. A plan sent the image reads it the same way.
+    sent = body(references=[{"kind": "picture", "name": "cast.png", "image": wide_png(), "width": 32, "height": 24}])
+    with pytest.raises(InvalidJob, match=over(448, 336)):
+        video_job(sent, capabilities(budgeted(336)))
+    with pytest.raises(InvalidJob, match=over(448, 336)):
+        plan_request(sent, "video-fake", capabilities(budgeted(336)))
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(10**309, 512), (512, 10**309), (64_000_001, 1), (8_001, 8_000)],
+)
+def test_a_plan_refuses_a_declared_size_past_the_pixels_a_run_decodes(width, height):
+    # 64,000,000 pixels is the most the run decodes (MAX_IMAGE_IMPORT_PIXELS). One past it is
+    # refused with the run's own words; 10**309 would otherwise overflow the row count.
+    described = body(references=[{"kind": "picture", "name": "cast.png", "width": width, "height": height}])
+    with pytest.raises(InvalidJob, match="at most 64 megapixels"):
+        plan_request(described, "video-fake", capabilities(budgeted(1024)))
+
+
+def test_a_plan_takes_a_declared_size_at_the_pixel_bound():
+    # Exactly 64,000,000 pixels is a picture the run decodes, so the plan counts it: a square
+    # read at 512 on its short side, 16 x 16 cells, 256 rows.
+    described = body(references=[{"kind": "picture", "name": "cast.png", "width": 8_000, "height": 8_000}])
+    assert plan_request(described, "video-fake", capabilities(budgeted(256))).notes == ()
+    with pytest.raises(InvalidJob, match=over(256, 255)):
+        plan_request(described, "video-fake", capabilities(budgeted(255)))
 
 
 def test_a_plan_sent_its_pictures_adds_no_budget_note():

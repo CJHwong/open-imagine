@@ -2455,20 +2455,29 @@
     };
   }
 
-  // The tray as a plan reads it: a picture count while the tray holds pictures alone, else every
-  // entry in the run's order with what the page knows of it and no bytes; and the track the run
-  // sends in its own field, with its role where the model takes both.
+  // The tray as a plan reads it: while the tray holds pictures alone, each picture described in
+  // the run's `pictures` field by the width and height the page decoded, so the plan counts it
+  // at that size; else every entry in the run's order with what the page knows of it and no
+  // bytes; and the track the run sends in its own field, with its role where the model takes
+  // both. A mode that takes no pictures sends a count of none, as it always has.
   function videoTrayPlanFields() {
     const listed = videoStudio.plannedReferences ? videoStudio.plannedReferences() : [];
     const sent = videoStudio.sentEntries ? videoStudio.sentEntries() : [];
     const sound = videoStudio.slotSound ? videoStudio.slotSound() : null;
     const drive = Boolean(videoStudio.audio) && !(videoStudio.driveUnused && videoStudio.driveUnused());
-    const pictures = sent.filter(function (entry) { return entry.kind === 'picture'; }).length;
+    const takesPictures = Boolean(videoModeInForce().max_pictures);
     const fields = {
-      picture_count: listed.length ? undefined : (videoModeInForce().max_pictures ? pictures : 0),
+      picture_count: listed.length || takesPictures ? undefined : 0,
       has_audio: Boolean(sound) || drive,
     };
     if (listed.length) fields.references = listed;
+    else if (takesPictures) {
+      fields.pictures = sent.filter(function (entry) { return entry.kind === 'picture'; }).map(function (picture) {
+        const described = {name: picture.name};
+        if (picture.width && picture.height) Object.assign(described, {width: picture.width, height: picture.height});
+        return described;
+      });
+    }
     if ((sound || drive) && videoStudio.audioRoles.length > 1) fields.audio_role = sound ? 'reference' : 'drive';
     return fields;
   }
