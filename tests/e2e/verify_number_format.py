@@ -174,6 +174,22 @@ def check_storage_rounding(page):
     check("a size rounds before it picks its unit, so 999,950,000 bytes is 1 GB", total == "1 GB", total)
 
 
+def check_took(page):
+    # The server writes the run time into the page as text ("12"), so a fact that tests for a
+    # number dropped Took from every fresh image.
+    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    # The page reopens the Settings dialog the storage check left open.
+    if page.get_attribute("#theme-toggle", "aria-expanded") == "true":
+        page.keyboard.press("Escape")
+    page.locator("label[for=mode-generate]").click()
+    page.locator("#prompt").fill("a red bicycle")
+    page.locator("#go").click()
+    page.wait_for_selector("button.danger.preview-secondary-action", timeout=120000)
+    facts = page.locator(".facts").first.inner_text()
+    check("a fresh run shows how long it took", "Took " in facts, facts.replace("\n", " "))
+
+
 def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -186,6 +202,7 @@ def main():
         check_megapixels(page)
         check_storage(page)
         check_storage_rounding(page)
+        check_took(page)
         check("no page errors", not errors, json.dumps(errors)[:400])
         browser.close()
     print(f"{sum(results)}/{len(results)} checks passed")

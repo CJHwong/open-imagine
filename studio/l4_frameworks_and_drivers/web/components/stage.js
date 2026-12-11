@@ -185,11 +185,14 @@ function renderStageBar(entry) {
   const facts = document.createElement('div');
   facts.className = 'facts num';
   facts.append(madeBadge(entry));
+  // The server writes the run time as text ("12"), a stored entry keeps whatever it was given,
+  // and a voice take passes a number or null. Convert once; no timing means no Took fact.
+  const elapsed = entry.elapsed === '' || entry.elapsed == null ? NaN : Number(entry.elapsed);
   // Two groups: which image, then how it was made. A phone puts each on its own line.
   [[entry.position === '1 image' ? '' : t('stage.fact.position', {position: entry.position}),
     t('stage.fact.seed', {seed: entry.seed})],
    [entry.width + ' × ' + entry.height, t('stage.fact.steps', {count: entry.steps}),
-    Number.isFinite(entry.elapsed) ? t('stage.fact.took', {time: seconds(entry.elapsed)}) : '']
+    Number.isFinite(elapsed) ? t('stage.fact.took', {time: seconds(elapsed)}) : '']
   ].forEach(function (group, index) {
     if (index) {
       const lineBreak = document.createElement('span');
