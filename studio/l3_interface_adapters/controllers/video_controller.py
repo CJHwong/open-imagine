@@ -45,14 +45,17 @@ from studio.l3_interface_adapters.controllers.video_media import (
     TRACK_ON_EDIT,
     ListedMedia,
     MediaCounts,
+    budgets_media,
     check_budget,
     check_clip_sound,
     check_counts,
+    check_declared,
     check_role_named,
     check_track,
     decode_track,
     is_declared,
     listed_media,
+    sent_sizes,
     source_clip,
     track_role,
     track_start,
@@ -187,6 +190,8 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         sounds = len(listed.sounds) + counts.reference_track
         total = _listed_rows(mode.max_reference_rows, target, sizes, clip_sounds, sounds)
         mode.max_reference_rows.check(total)
+    if budgets_media(mode):
+        check_budget(capabilities, sent_sizes(payload))
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
     # An audio reference of the list follows the same rule as a track in either role.
@@ -315,14 +320,18 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     )
     counts, held = _media_counts(payload, mode, tracks, capabilities)
     _check_mix(mode, counts)
+    _check_declared_entries(payload, mode, capabilities)
     if mode.max_reference_rows is not None:
         mode.max_reference_rows.check(_planned_rows(payload, mode, counts, run_target))
     _check_held_media(payload, mode, capabilities, num_frames, held)
+    if budgets_media(mode):
+        check_budget(capabilities, sent_sizes(payload, declared=True))
     if loras and (audio or counts.sounds) and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))
     if mode.max_reference_rows is not None and counts.pictures:
         notes = (*notes, *_budget_notes(payload, mode))
+    notes = (*notes, *_source_notes(payload, bool(source_size)))
     return PlanVideoRequest(
         backend=backend_id,
         mode=mode.id,
@@ -350,10 +359,36 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     )
 
 
+def _check_declared_entries(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> None:
+    """The facts of each medium a plan describes without sending it. A run reads them off the
+    medium itself, so it never reads these."""
+    for field in ("references", "pictures"):
+        values = payload.get(field)
+        for entry in values if isinstance(values, list) else ():
+            if isinstance(entry, Mapping) and is_declared(entry):
+                check_declared(entry, mode, capabilities.frame_rate)
+    audio = payload.get("audio")
+    if isinstance(audio, Mapping) and is_declared(audio):
+        check_declared(audio, mode, capabilities.frame_rate, track_role=_plan_role(payload, mode))
+
+
 def _names_result(source) -> bool:
-    """A source that names an earlier result. The run reads it with the caller's key; a plan
-    holds no key, so it leaves the clip to the run."""
-    return isinstance(source, Mapping) and "result_id" in source
+    """A plan's source sent without its bytes: one that names an earlier result, which the run
+    reads with the caller's key, or one the client only describes. A plan reads its size from
+    `source_width`, `source_height` and `source_frames`, and leaves the clip to the run."""
+    return isinstance(source, Mapping) and is_declared(source)
+
+
+SOURCE_SIZE_NOTE = (
+    "The plan read no size for the source clip, so its memory figure takes the largest canvas the "
+    "model makes and its time leaves the source out. Send source_width, source_height and "
+    "source_frames, read off the clip, to price it."
+)
+
+
+def _source_notes(payload: Mapping, source_sized: bool) -> tuple[str, ...]:
+    """A note when the plan was sent a source without its bytes and without its size."""
+    return () if source_sized or not _names_result(payload.get("source")) else (SOURCE_SIZE_NOTE,)
 
 
 def _labels(
@@ -517,7 +552,7 @@ def _check_held_media(
     if not any(entry.get("kind") in (VIDEO, AUDIO) for entry in listed) and source is None:
         return
     sent_source = source_clip(source, mode, capabilities) if source is not None and not _names_result(source) else None
-    references = _references(keyframes, num_frames, capabilities, mode) if keyframes else ()
+    references = _references(keyframes, num_frames, capabilities, mode, plan=True) if keyframes else ()
     pictures = (
         () if "picture_count" in payload else _pictures(_merged_pictures(payload, picture_entries), mode, plan=True)
     )
@@ -591,7 +626,7 @@ def _reference_count(
     stand_in = payload.get("reference_count")
     _refuse_keyframes(len(keyframes) or (stand_in if type(stand_in) is int else 0), mode, adapter)
     if "reference_count" not in payload:
-        references = _references(keyframes, num_frames, capabilities, mode)
+        references = _references(keyframes, num_frames, capabilities, mode, plan=True)
         _check_frames(references, num_frames, mode, adapter)
         return len(references)
     if keyframes:
@@ -669,7 +704,10 @@ def _check_positions(references: tuple[VideoReference, ...], num_frames: int, po
 def _has_audio(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities) -> bool:
     """Whether a track drives the clip: the track itself, or `has_audio` in its place."""
     if "has_audio" not in payload:
-        return _audio(payload.get("audio"), mode, capabilities) is not None
+        audio = payload.get("audio")
+        if is_declared(audio) and mode.accepts_audio:
+            return True
+        return _audio(audio, mode, capabilities) is not None
     if payload.get("audio") is not None:
         raise InvalidJob("Send audio or has_audio, not both.")
     if type(payload["has_audio"]) is not bool:
@@ -1041,7 +1079,7 @@ def _refuse_keyframes(count: int, mode: VideoMode, adapter: VideoAdapter | None)
 
 
 def _references(
-    values, num_frames: int, capabilities: VideoCapabilities, mode: VideoMode
+    values, num_frames: int, capabilities: VideoCapabilities, mode: VideoMode, *, plan: bool = False
 ) -> tuple[VideoReference, ...]:
     most = _most_keyframes(mode, capabilities)
     if len(values) > most:
@@ -1049,7 +1087,7 @@ def _references(
     # A mode that keeps its source's length pins its keyframes on the source's timeline. Only
     # the source's own limit bounds them here; the gateway checks them against the decoded clip.
     frames = num_frames or _source_frames(mode, capabilities)
-    return tuple(_reference(value, frames, capabilities) for value in values)
+    return tuple(_reference(value, frames, capabilities, plan) for value in values)
 
 
 def _most_keyframes(mode: VideoMode, capabilities: VideoCapabilities) -> int:
@@ -1092,16 +1130,21 @@ def _picture(value, plan: bool = False) -> VideoPicture:
     return VideoPicture(name.strip(), png)
 
 
-def _reference(value, num_frames: int, capabilities: VideoCapabilities) -> VideoReference:
+def _reference(value, num_frames: int, capabilities: VideoCapabilities, plan: bool = False) -> VideoReference:
+    """A keyframe, decoded. A plan checks the place and the strength of a keyframe it is not
+    sent, such as one that names an earlier result, and takes it without its bytes."""
     if not isinstance(value, Mapping):
         raise InvalidJob("Each video reference must be an object")
+    declared = plan and is_declared(value)
     name = value.get("name")
-    if not isinstance(name, str) or not name.strip():
+    if not declared and (not isinstance(name, str) or not name.strip()):
         raise InvalidJob("Each video reference needs a name")
     frame_index = value.get("frame_index")
     if type(frame_index) is not int or not 0 <= frame_index < num_frames:
         raise InvalidJob(f"frame_index must be between 0 and {num_frames - 1}")
     strength = _strength(value.get("strength"), capabilities)
+    if declared:
+        return VideoReference(str(name or ""), b"", frame_index, strength)
     png, _, _ = _decode_png(value.get("image"))
     return VideoReference(name.strip(), png, frame_index, strength)
 

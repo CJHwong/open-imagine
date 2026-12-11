@@ -122,6 +122,7 @@ MiniMax H3-Image refuses it, because its engine reads the prompt and the referen
 | What | A private operation |
 |---|---|
 | Prompt, settings, library | Not in the record. The record shows `""` and `{}`, and `private: true` |
+| Video media record | None. The record has no `references` field, and no digest of the media |
 | Batch item list | Lists each item without its prompt or settings |
 | Status, result, cancel | Answer only the same key. Any other caller gets `404` |
 | `/api/v1/state` | Lists the operation only for the same key. Other callers see `busy: true` |
@@ -231,6 +232,66 @@ Read available adapter IDs and geometry from the selected video capabilities.
 
 Browser tools prepare media inputs: region masks, trimmed clips, and captured frames.
 The API accepts those prepared inputs. Theme and Keep preferences remain in the browser.
+
+## Reuse a result as video media
+
+A video run can name an earlier result in place of the bytes of a medium.
+Send `{"result_id": "<operation id>"}` with no `name`, `data` or `image`. The other fields of the entry stay.
+An entry that names a result takes only the keys in its example below, and `item`. Any other key gets `400`.
+
+| Where | Example | The result must hold |
+|---|---|---|
+| `source` | `{"result_id": "op-1"}` | A video |
+| `references`, kind `video` | `{"kind": "video", "result_id": "op-1", "with_sound": true}` | A video |
+| `references`, kind `picture` | `{"kind": "picture", "result_id": "op-2"}` | An image |
+| `references`, a keyframe | `{"result_id": "op-2", "frame_index": 0, "strength": 1.0}` | An image |
+| `references`, kind `audio` | `{"kind": "audio", "result_id": "op-3"}` | A voice or music track |
+| `pictures` | `[{"result_id": "op-2"}]` | An image |
+| `audio` | `{"result_id": "op-3", "role": "drive", "start_seconds": 1.5}` | A voice or music track |
+
+A result that holds several media, such as a batch or a chain of images, needs `item`, from 1.
+`{"result_id": "op-4", "item": 2}` reads the second one.
+
+Open Imagine reads the result when the request arrives, with the key of that request.
+1. A private result answers only the key that owns it.
+2. Any other caller gets `404`, "The operation expired or does not exist.", byte for byte the answer for an id that never existed.
+3. An expired result also gets that `404`.
+4. A result of the wrong kind gets `400`, for example "A reference clip names a video result. That result holds no video clip."
+
+Limits, checked before the run is reserved:
+1. One body, or one batch item, names at most 24 results. Open Imagine counts them before it reads one.
+2. Each result is at most 64 MB.
+3. The results of one body, or one batch item, add up to at most 64 MB. A result named twice counts
+   once. Open Imagine reads each result once per body, however many entries or items name it.
+4. On a mode that lists media or takes a source, the run then checks every medium against the model's `max_media_megabytes`, as for uploaded bytes.
+
+A public video operation then carries `references`: one entry for each medium the run reads.
+It holds no bytes, no file names and no paths. A run with no media has no `references` field.
+A private operation never has one. A batch item carries its own `references` in the batch manifest.
+
+```json
+"references": [
+  {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload"},
+  {"field": "references", "position": 0, "kind": "keyframe", "frame_index": 0, "strength": 1.0,
+   "origin": "result", "id": "op-2"},
+  {"field": "references", "position": 1, "kind": "video", "with_sound": true, "origin": "result", "id": "op-1"},
+  {"field": "audio", "kind": "audio", "role": "drive", "start_seconds": 1.5, "origin": "result", "id": "op-3"},
+  {"field": "source", "kind": "source", "origin": "result", "id": "op-1", "item": 2}
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `field`, `position` | Where the medium was in the request: the field, and its index in that field's array |
+| `kind` | `picture`, `keyframe`, `video`, `audio`, `source`, or `clip` for an effect edit's clip |
+| `origin` | `result` when the request named a result, `upload` when it carried the bytes |
+| `id` | The `result_id`, for a medium from a result. An upload has no `id`: the record keeps nothing that identifies its bytes |
+| `item` | The `item` the request named, when it named one |
+| `frame_index`, `strength` | A keyframe's place and strength, as sent |
+| `with_sound` | Whether a reference clip brings its own sound |
+| `role`, `start_seconds` | The track's role, filled with the mode's default when the request named none, and its start as sent |
+
+The operation's `model` and `mode` fields name the model and the mode. Read the record from `GET /api/v1/operations/{id}` or `GET /api/v1/state`.
 
 ## Tabs and retained results
 
@@ -645,6 +706,37 @@ A model that Open Imagine does not offer also gets `400`.
 An image plan for more than 16 images gets `400`, because a JSON run stops at 16.
 A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route except `POST /api/v1/operations`.
 
+A video plan can describe a medium instead of sending it.
+An entry of `references` or `pictures`, or the `audio` track, with no `image` and no `data` is a described medium.
+The plan counts it by its kind and checks the facts it declares. The run never takes one: it reads the medium itself.
+
+| Field | Check |
+|---|---|
+| `kind` | As in a run: `keyframe` (the default), `picture`, `video` or `audio` |
+| `seconds` | A number at or above 0. A clip or an audio reference is checked against its kind's `min_seconds` and `max_seconds` |
+| `width`, `height` | Whole numbers at or above 0 |
+| `bytes` | A whole number at or above 0, counted against `max_media_megabytes` |
+| `with_sound`, `has_audio` | Booleans. `with_sound: true` with `has_audio: false` gets `400` |
+| `frame_index`, `strength` | A keyframe's place and strength, checked as in a run |
+| `result_id` | An earlier result. The plan holds no key, so it counts the result and does not read it |
+
+```json
+{"references": [
+  {"kind": "picture", "width": 512, "height": 512, "bytes": 81234},
+  {"kind": "video", "seconds": 4.5, "width": 512, "height": 288, "with_sound": true, "has_audio": true,
+   "bytes": 2400000},
+  {"kind": "audio", "result_id": "op-3", "seconds": 3}
+]}
+```
+
+On a mode that sets `lists_media` or takes a source, the plan and the run check one media budget.
+The budget is the model's `max_media_megabytes`, 64 MB on every shipped model.
+They add the bytes of every medium sent: `references`, `pictures`, `audio` and `source`.
+The plan also adds the `bytes` of each described medium. A plan cannot read a `result_id`, so it counts no bytes for one.
+A run that carries a reference clip, an audio reference or a source also checks its stills as decoded, because a still can grow when it is decoded.
+Any other mode, such as LTX Generate or an effect edit with its `clip`, has no media budget. The body cap is its only bound.
+The JSON body itself is at most 93 MB: 64 MB of media is 85.3 MB of base64, and the body keeps 8 MB for the rest.
+
 | Field | Meaning |
 |---|---|
 | `count` | The images, clips or sounds that the request makes. One result for each reference multiplies it. |
@@ -691,6 +783,10 @@ For an image, send `reference_sizes` as `[width, height]` pairs in place of `ref
 For a video, send `reference_count` in place of `references`, which the plan checks as the run checks the keyframes: a Remake LoRA that needs at least one keyframe gets `400`, "This run needs at least 1 keyframe.", with none. Send `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model, the mode's `default_audio_role`. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track. If the estimate sets `track_adds_no_time`, a track of either role is priced as the clip without a track, pictures included.
 An edit plan needs no clip.
 An extend or video-to-audio plan needs no clip either. Without one it names "Source clip" in `excludes` and gives no seconds, because the run takes the source's size. To price it, send `source_width`, `source_height` and `source_frames`, read off the clip: its pixels and its frames at the model's `frame_rate`. Send all three. The plan checks them as the run checks the clip: a source too long, or too small once fitted on the model's canvas, gets `400`. It prices the source on that canvas. These three fields belong to a plan only: a run that sends one gets `400`, "source_width only plans a run; send the source".
+A plan may also send a source without its bytes: `{"name": "take.mp4"}`, or `{"result_id": "op-1"}`. It plans as a described picture does.
+1. If the body sends `source_width`, `source_height` and `source_frames`, the plan prices the source at that size.
+2. If it does not, the memory figure takes the largest canvas, the time leaves the source out, and `notes` says so.
+3. A run refuses a source without bytes or a `result_id`: "Could not read that source clip."
 
 A mode with `max_reference_rows` caps the packed rows its references take together: its clips, its pictures, its sounds, and a track in the `reference` role. The role decides, not the field: a reference track sent as `audio` is a sound the model reads, so it counts. The budget is not the whole conditioning. The source clip of an edit, the keyframes and a `drive` track keep their own limits, and the memory estimate charges them, so the budget leaves them out. A drive track fills the clip's own audio rows and adds none. A run or a plan past it gets `400`, "These references take 9000 rows, and this model takes at most 8000. Remove a reference, or use a shorter or smaller one."
 

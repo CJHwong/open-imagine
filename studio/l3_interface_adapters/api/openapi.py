@@ -378,15 +378,25 @@ def openapi_document() -> dict[str, Any]:
                         "seed": {"type": "integer"},
                         "references": {
                             "type": "array",
-                            "description": "Stills placed at a frame of the clip",
+                            "description": "Stills placed at a frame of the clip (kind keyframe, the default), and, on a "
+                            "mode that lists media, pictures, reference clips and audio references in the order the "
+                            "model reads them. Each entry carries its bytes, or names an earlier result with result_id",
                             "items": {
                                 "type": "object",
-                                "required": ["name", "image", "frame_index", "strength"],
+                                "anyOf": [
+                                    {"required": ["name", "image"]},
+                                    {"required": ["name", "data"]},
+                                    {"required": ["result_id"]},
+                                ],
                                 "properties": {
+                                    "kind": {"enum": ["keyframe", "picture", "video", "audio"], "default": "keyframe"},
                                     "name": {"type": "string"},
                                     "image": {"type": "string", "contentEncoding": "base64"},
+                                    "data": {"type": "string", "contentEncoding": "base64"},
                                     "frame_index": {"type": "integer"},
                                     "strength": {"type": "number"},
+                                    "with_sound": {"type": "boolean", "default": False},
+                                    **RESULT_MEDIA,
                                 },
                             },
                         },
@@ -395,20 +405,35 @@ def openapi_document() -> dict[str, Any]:
                             "description": "Pictures of who or what to show, on no frame. The prompt names each as <Picture n>, in this order. Read the mode's max_pictures and pictures_with_keyframes from discovery.",
                             "items": {
                                 "type": "object",
-                                "required": ["name", "image"],
+                                "anyOf": [{"required": ["name", "image"]}, {"required": ["result_id"]}],
                                 "properties": {
                                     "name": {"type": "string"},
                                     "image": {"type": "string", "contentEncoding": "base64"},
+                                    **RESULT_MEDIA,
                                 },
                             },
                         },
                         "audio": {
                             "type": "object",
                             "description": "A track the clip follows. Open Imagine pads a shorter track with silence and limits it to the output duration.",
-                            "required": ["name", "data"],
+                            "anyOf": [{"required": ["name", "data"]}, {"required": ["result_id"]}],
                             "properties": {
                                 "name": {"type": "string"},
                                 "data": {"type": "string", "contentEncoding": "base64"},
+                                "role": {"enum": ["drive", "reference"]},
+                                "start_seconds": {"type": "number", "minimum": 0},
+                                **RESULT_MEDIA,
+                            },
+                        },
+                        "source": {
+                            "type": "object",
+                            "description": "The clip an extend, a video-to-audio run or an H3 edit keeps. It carries its "
+                            "bytes, or names an earlier video result",
+                            "anyOf": [{"required": ["name", "data"]}, {"required": ["result_id"]}],
+                            "properties": {
+                                "name": {"type": "string"},
+                                "data": {"type": "string", "contentEncoding": "base64"},
+                                **RESULT_MEDIA,
                             },
                         },
                         "fast_mode": {
@@ -923,6 +948,12 @@ def operation_schemas() -> dict[str, Any]:
                 "type": ["number", "null"],
                 "description": "A finished video's length in seconds, as the studio measured it. Read it rather than dividing num_frames by frame_rate.",
             },
+            "references": {
+                "type": "array",
+                "description": "The media a video run reads, so a client can build the request again. Absent "
+                "on a run with none, and on every private operation. It holds no bytes, names or paths.",
+                "items": {"$ref": "#/components/schemas/ReferenceRecord"},
+            },
             "lora_skips": {
                 "type": "array",
                 "description": "The LoRAs a finished video applied only in part, because the model removed blocks they reach. skipped and total count layers as this engine loads them, so do not compare them across platforms. A layer that fails for any other reason refuses the run instead.",
@@ -966,6 +997,7 @@ def operation_schemas() -> dict[str, Any]:
     }
     return {
         "Operation": operation,
+        "ReferenceRecord": REFERENCE_RECORD,
         "OperationRequest": {
             "type": "object",
             "required": ["kind"],
@@ -1028,6 +1060,61 @@ LORAS_USED: dict[str, Any] = {
     },
 }
 
+
+RESULT_MEDIA = {
+    "result_id": {
+        "type": "string",
+        "description": "An earlier operation whose result is this medium, read with the caller's key: a video result "
+        "for a clip, an image result for a still, a voice or music result for audio. A private result answers "
+        "only its owner; any other caller gets 404, as for an id that never existed. Send no name or bytes with it. "
+        "One body names at most 24 results, which add up to at most 64 MB.",
+    },
+    "item": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Which medium of a result that holds several, such as a batch or a chain of images",
+    },
+}
+REFERENCE_RECORD = {
+    "type": "object",
+    "required": ["field", "kind", "origin"],
+    "properties": {
+        "field": {"enum": ["pictures", "references", "audio", "source", "clip"]},
+        "position": {"type": "integer", "minimum": 0, "description": "The entry's place in its field's array"},
+        "kind": {"enum": ["keyframe", "picture", "video", "audio", "source", "clip"]},
+        "origin": {"enum": ["result", "upload"]},
+        "id": {
+            "type": "string",
+            "description": "The result_id the run named. An upload has no id.",
+        },
+        "item": {"type": "integer", "minimum": 1},
+        "frame_index": {"type": "integer"},
+        "strength": {"type": "number"},
+        "with_sound": {"type": "boolean"},
+        "role": {"enum": ["drive", "reference", ""]},
+        "start_seconds": {"type": "number"},
+    },
+}
+DECLARED_MEDIUM = {
+    "type": "object",
+    "description": "A medium a plan counts and checks without its bytes. A run refuses it.",
+    "properties": {
+        "kind": {"enum": ["keyframe", "picture", "video", "audio"], "default": "keyframe"},
+        "seconds": {"type": "number", "minimum": 0, "description": "Checked against the kind's lengths"},
+        "width": {"type": "integer", "minimum": 0},
+        "height": {"type": "integer", "minimum": 0},
+        "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Counted against max_media_megabytes on a mode that lists media or takes a source",
+        },
+        "with_sound": {"type": "boolean"},
+        "has_audio": {"type": "boolean", "description": "Whether the clip carries sound. False refuses with_sound"},
+        "frame_index": {"type": "integer"},
+        "strength": {"type": "number"},
+        "result_id": {"type": "string"},
+    },
+}
 
 LORA_PICKS: dict[str, Any] = {
     "type": "array",
@@ -1469,7 +1556,10 @@ def plan_schemas() -> dict[str, Any]:
             "type": "object",
             "description": "The body of a video run, with its mode. No prompt, request id or media is needed: "
             "reference_count stands in for references, picture_count for pictures, has_audio for audio, and an edit "
-            "needs no clip. A run refuses has_audio with 400: send the audio itself.",
+            "needs no clip. A run refuses has_audio with 400: send the audio itself. An entry of references or "
+            "pictures, or the audio track, may describe a medium instead of carrying it: an entry with no image and "
+            "no data counts by its kind, and the plan checks the facts it declares. A result_id is counted, not read. "
+            "A run never takes a described medium.",
             "required": ["width", "height", "num_frames", "frame_rate"],
             "properties": {
                 "mode": {
@@ -1488,6 +1578,11 @@ def plan_schemas() -> dict[str, Any]:
                 "reference_count": {"type": "integer", "minimum": 0},
                 "picture_count": {"type": "integer", "minimum": 0},
                 "has_audio": {"type": "boolean"},
+                "references": {
+                    "type": "array",
+                    "description": "As in a run, or entries that describe a medium without its bytes",
+                    "items": {"$ref": "#/components/schemas/DeclaredMedium"},
+                },
                 "source_width": {
                     "type": "integer",
                     "minimum": 1,
@@ -1525,6 +1620,7 @@ def plan_schemas() -> dict[str, Any]:
             },
             "additionalProperties": True,
         },
+        "DeclaredMedium": DECLARED_MEDIUM,
         "Plan": {
             "type": "object",
             "required": ["backend", "mode", "count", "effective_options", "estimate"],

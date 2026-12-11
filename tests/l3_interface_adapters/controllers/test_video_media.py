@@ -312,10 +312,187 @@ def test_media_past_the_run_budget_are_refused():
         video_job(body(references=[picture(), clip()]), capabilities(max_media_megabytes=0.0001))
 
 
-def test_a_run_without_new_media_keeps_its_older_limits():
-    job = video_job(body(references=[picture()]), capabilities(max_media_megabytes=0.0001))
+def megabytes(size: int) -> float:
+    return size / (1024 * 1024)
 
-    assert len(job.pictures) == 1
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"pictures": [{"name": "cast.png", "image": png()}]},
+        {"references": [{"name": "first.png", "image": png(), "frame_index": 0, "strength": 1.0}]},
+        {"references": [picture()]},
+        {"audio": track(role="drive")},
+    ],
+)
+def test_a_run_budgets_the_bytes_sent_in_every_field(fields):
+    """The older fields count too: a still in `pictures`, a keyframe, and the audio track."""
+    medium = next(iter(fields.values()))
+    entry = medium[0] if isinstance(medium, list) else medium
+    sent = len(base64.b64decode(entry.get("image") or entry.get("data")))
+
+    keyed = replace(REFERENCE_GENERATE, references=(*REFERENCE_GENERATE.references, ReferenceKind(KEYFRAME, 0, 2)))
+
+    with pytest.raises(InvalidJob, match="add up to more than"):
+        video_job(body(**fields), capabilities(keyed, max_media_megabytes=megabytes(sent - 1)))
+    video_job(body(**fields), capabilities(keyed, max_media_megabytes=megabytes(sent)))
+
+
+def test_a_mode_without_listed_media_or_a_source_keeps_its_older_bound():
+    """LTX and the checkpoint models list no media and take no source. Their run and their plan
+    keep the request body cap as the only bound, as before the one media budget."""
+    plain = VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9)
+    caps = capabilities(plain, max_media_megabytes=0.0001)
+    request = body(pictures=[{"name": "cast.png", "image": png()}], audio=track())
+
+    assert len(video_job(request, caps).pictures) == 1
+    assert plan_request({**request, "references": [{"kind": "picture", "bytes": 10**9}]}, "video-fake", caps)
+
+
+def test_a_source_mode_budgets_every_field_it_is_sent():
+    keyframe = {"name": "last.png", "image": png(), "frame_index": 72, "strength": 1.0}
+    request = source_body("extend", num_frames=73, references=[keyframe])
+
+    with pytest.raises(InvalidJob, match="add up to more than"):
+        video_job(request, capabilities(EXTEND_MODE, max_media_megabytes=megabytes(len(MP4))))
+
+
+def test_the_base64_size_is_the_decoded_size():
+    from studio.l3_interface_adapters.controllers.video_media import base64_size
+
+    for data in (b"", b"a", b"ab", b"abc", b"abcd", WAV, MP4):
+        assert base64_size(encoded(data)) == len(data)
+
+
+def test_a_plan_budgets_what_the_run_budgets():
+    sent = len(MP4) + len(WAV) * 2
+    request = body(references=[clip(), sound()], audio=track())
+
+    for budget, refused in ((sent - 1, True), (sent, False)):
+        caps = capabilities(max_media_megabytes=megabytes(budget))
+        assert [refuses(video_job, request, caps), refuses(plan_request, request, "video-fake", caps)] == [
+            refused,
+            refused,
+        ]
+
+
+def refuses(check, *arguments) -> bool:
+    try:
+        check(*arguments)
+    except InvalidJob as error:
+        assert "add up to more than" in str(error)
+        return True
+    return False
+
+
+def test_a_plan_budgets_the_bytes_a_client_declares():
+    declared = [{"kind": "video", "bytes": 600}, {"kind": "picture", "bytes": 400}]
+    caps = capabilities(max_media_megabytes=megabytes(999))
+
+    with pytest.raises(InvalidJob, match="add up to more than"):
+        plan_request(body(references=declared), "video-fake", caps)
+    assert plan_request(body(references=declared[:1]), "video-fake", caps).pictures == 0
+
+
+def test_a_plan_counts_media_it_is_not_sent():
+    references = [
+        {"kind": "picture", "width": 512, "height": 512},
+        {"kind": "picture", "result_id": "earlier-image"},
+        {"kind": "video", "seconds": 4.5, "width": 512, "height": 288, "with_sound": True, "has_audio": True},
+        {"kind": "audio", "result_id": "earlier-voice", "seconds": 3},
+    ]
+
+    planned = plan_request(body(references=references), "video-fake", capabilities())
+
+    assert planned.pictures == 2
+    assert [one.labels for one in planned.reference_labels] == [
+        ("<Picture 1>",),
+        ("<Picture 2>",),
+        ("<Audio 1>", "<Video 1>"),
+        ("<Audio 2>",),
+    ]
+
+
+def test_a_plan_takes_a_track_it_is_not_sent():
+    planned = plan_request(body(audio={"result_id": "earlier-voice", "role": "drive"}), "video-fake", capabilities())
+
+    assert (planned.audio, planned.audio_role) == (True, "drive")
+
+
+def test_a_plan_checks_a_keyframe_it_is_not_sent():
+    keyed = replace(REFERENCE_GENERATE, references=(ReferenceKind(KEYFRAME, 0, 2),))
+    keyframe = {"result_id": "earlier-image", "frame_index": 0, "strength": 1.0}
+
+    assert plan_request(body(references=[keyframe]), "video-fake", capabilities(keyed)).references == 1
+    with pytest.raises(InvalidJob, match="frame_index must be between 0 and 144"):
+        plan_request(body(references=[{**keyframe, "frame_index": 145}]), "video-fake", capabilities(keyed))
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"kind": "video", "seconds": 10.5}, "at most 10 s"),
+        ({"kind": "video", "seconds": -1}, "seconds must be a number at or above 0"),
+        ({"kind": "video", "seconds": True}, "seconds must be a number at or above 0"),
+        ({"kind": "video", "width": 1.5}, "width must be a whole number at or above 0"),
+        ({"kind": "picture", "height": "tall"}, "height must be a whole number at or above 0"),
+        ({"kind": "video", "bytes": -1}, "bytes must be a whole number at or above 0"),
+        ({"kind": "video", "has_audio": "yes"}, "has_audio must be a boolean"),
+        ({"kind": "video", "with_sound": True, "has_audio": False}, "That reference clip has no sound"),
+        ({"kind": "video", "result_id": ""}, "result_id must be an operation id"),
+        ({"kind": "picture", "seconds": "long"}, "seconds must be a number at or above 0"),
+    ],
+)
+def test_a_plan_checks_what_a_client_declares(entry, message):
+    with pytest.raises(InvalidJob, match=message):
+        plan_request(body(references=[entry]), "video-fake", capabilities())
+
+
+def test_a_still_has_no_length_to_check():
+    planned = plan_request(body(references=[{"kind": "picture", "seconds": 99}]), "video-fake", capabilities())
+
+    assert planned.pictures == 1
+
+
+def test_a_plan_checks_a_described_drive_track_against_the_drive_kind():
+    capped = replace(
+        REFERENCE_GENERATE,
+        references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 1, role="drive", max_seconds=5.0)),
+        default_audio_role="drive",
+    )
+    track = {"result_id": "earlier-voice", "role": "drive"}
+
+    assert plan_request(body(audio={**track, "seconds": 5}), "video-fake", capabilities(capped)).audio
+    with pytest.raises(InvalidJob, match="track of at most 5 s"):
+        plan_request(body(audio={**track, "seconds": 5.5}), "video-fake", capabilities(capped))
+
+
+def test_a_plan_checks_a_declared_track_length():
+    capped = replace(
+        REFERENCE_GENERATE,
+        references=(ReferenceKind(PICTURE, 0, 9), ReferenceKind(AUDIO, 0, 3, role="reference", max_seconds=5.0)),
+    )
+    request = body(references=[picture(), {"kind": "audio", "seconds": 5.5}])
+
+    with pytest.raises(InvalidJob, match="track of at most 5 s"):
+        plan_request(request, "video-fake", capabilities(capped))
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"references": [{"kind": "picture", "result_id": "earlier-image"}]}, "Each picture needs a name"),
+        ({"references": [{"kind": "video", "seconds": 2, "bytes": 10}]}, "reference clip needs a name"),
+        ({"references": [{"result_id": "earlier-image", "frame_index": 0, "strength": 1.0}]}, "needs a name"),
+        ({"audio": {"result_id": "earlier-voice"}}, "audio track needs a name"),
+    ],
+)
+def test_a_run_never_takes_a_medium_it_is_not_sent(fields, message):
+    """A plan may describe a medium; a run reads the medium itself, and the declared facts
+    never stand in for it."""
+    keyed = replace(REFERENCE_GENERATE, references=(*REFERENCE_GENERATE.references, ReferenceKind(KEYFRAME, 0, 2)))
+    with pytest.raises(Exception, match=message):
+        video_job(body(**fields), capabilities(keyed))
 
 
 def test_an_extend_keeps_its_source_and_counts_only_new_frames():
@@ -460,8 +637,42 @@ def test_a_plan_counts_listed_media_like_a_run():
 
 
 def test_a_plan_checks_a_source_it_is_sent():
+    unreadable = source_body("video_to_audio", source={"name": "take.mp4", "data": "not base64!"})
+
     with pytest.raises(InvalidJob, match="Could not read that source clip"):
-        plan_request(source_body("video_to_audio", source={"name": "take.mp4"}), "video-fake", capabilities(SCORE_MODE))
+        plan_request(unreadable, "video-fake", capabilities(SCORE_MODE))
+
+
+def test_a_plan_takes_a_source_it_is_not_sent_at_its_worst_case_with_a_note():
+    """A source the plan is only told about plans as a described picture does: the plan leaves
+    it out of the time and says so, and the memory figure takes the largest canvas."""
+    described = source_body("video_to_audio", source={"name": "take.mp4"})
+
+    planned = plan_request(described, "video-fake", capabilities(SCORE_MODE))
+
+    assert planned.unpriced == ("Source clip",)
+    assert planned.notes[-1].startswith("The plan read no size for the source clip")
+
+
+def test_a_plan_reads_a_described_source_s_size_from_the_source_fields():
+    sized = source_body(
+        "video_to_audio",
+        source={"name": "take.mp4", "bytes": 1000},
+        source_width=960,
+        source_height=544,
+        source_frames=48,
+        source_has_audio=True,
+    )
+
+    planned = plan_request(sized, "video-fake", capabilities(SCORE_MODE))
+
+    assert (planned.width, planned.height, planned.num_frames, planned.unpriced) == (960, 544, 48, ())
+    assert not any("source clip" in note for note in planned.notes)
+
+
+def test_a_run_refuses_a_source_it_is_not_sent():
+    with pytest.raises(InvalidJob, match="Could not read that source clip"):
+        video_job(source_body("video_to_audio", source={"name": "take.mp4"}), capabilities(SCORE_MODE))
 
 
 def test_an_audio_reference_that_requires_a_keyframe_finds_it():
@@ -647,7 +858,9 @@ def test_a_plan_counts_a_reference_track_it_stands_in_for():
 def test_a_plan_leaves_a_result_source_to_the_run():
     named = source_body("video_to_audio", source={"result_id": "earlier"})
 
-    assert plan_request(named, "video-fake", capabilities(SCORE_MODE)).unpriced == ("Source clip",)
+    planned = plan_request(named, "video-fake", capabilities(SCORE_MODE))
+    assert planned.unpriced == ("Source clip",)
+    assert planned.notes[-1].startswith("The plan read no size for the source clip")
     with pytest.raises(InvalidJob, match="belongs to an extend or a video-to-audio run"):
         plan_request(body(source={"result_id": "earlier"}), "video-fake", capabilities())
 
@@ -1444,3 +1657,14 @@ def test_a_plan_with_has_audio_and_no_role_is_refused_on_a_mode_that_requires_on
         body(has_audio=True, audio_role="reference", picture_count=1), "video-fake", capabilities(ROLE_REQUIRED)
     )
     assert planned.mode == "generate"
+
+
+def test_a_plan_weighs_a_clip_beside_a_keyframe_it_is_not_sent():
+    """The held-media budget weighs what the plan was sent. A keyframe that names a result has no
+    bytes to weigh, so it is counted and never decoded."""
+    both = replace(WITH_KEYFRAMES, clips_with_keyframes=True)
+    keyframe = {"result_id": "earlier-image", "frame_index": 0, "strength": 1.0}
+
+    planned = plan_request(body(references=[keyframe, clip()]), "video-fake", capabilities(both))
+
+    assert planned.references == 1

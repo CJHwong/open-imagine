@@ -2901,3 +2901,85 @@ def test_a_source_result_answers_only_the_key_that_owns_it(served):
     for path in ("/api/v1/videos/generate", "/video/generate"):
         status, _, body = post_json(server, path, {"prompt": "b", "source": {"result_id": clip}})
         assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")
+
+
+def test_a_reference_result_answers_another_caller_exactly_as_a_missing_one(served):
+    """A listed reference, a picture and the track read a result as the source does. The answer
+    for a result the caller cannot read is byte for byte the answer for one that never existed."""
+    server = served[1]
+    clip_body = {"kind": "video", "prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "frame_rate": 24}
+    status, _, body = post_private(server, "/api/v1/operations", clip_body)
+    assert status == 202
+    clip = wait_for(server, json.loads(body)["id"], PRIVATE)["id"]
+    other = {"Content-Type": "application/json", "X-Studio-Private-Key": "o" * 40}
+
+    def answer(path, operation_id, field, **headers):
+        named = {
+            "references": [{"kind": "video", "result_id": operation_id}],
+            "pictures": [{"result_id": operation_id}],
+            "audio": {"result_id": operation_id},
+        }[field]
+        run = {"kind": "video", "prompt": "b", field: named}
+        status, _, body = call(server, path, json.dumps(run).encode(), **headers)
+        return status, body
+
+    for field in ("references", "pictures", "audio"):
+        for headers in ({"Content-Type": "application/json"}, other):
+            assert answer("/api/v1/operations", clip, field, **headers) == answer(
+                "/api/v1/operations", "no-such-operation", field, **headers
+            )
+        assert answer("/api/v1/operations", clip, field, **other)[0] == 404
+        for path in ("/api/v1/videos/generate", "/video/generate"):
+            plain = {"Content-Type": "application/json"}
+            assert answer(path, clip, field, **plain) == answer(path, "no-such-operation", field, **plain)
+            assert answer(path, clip, field, **plain)[0] == 404
+
+
+def test_a_page_route_body_cannot_forge_where_its_media_came_from(served):
+    """The page route runs a body as a video whatever kind it names. Origins a client wrote
+    never reach the record, so a malformed one cannot break the run with a 500."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    server = served[1]
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 16), (20, 40, 60)).save(buffer, format="PNG")
+    still = {"name": "a.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    run = {
+        "kind": "image",
+        "prompt": "a pear",
+        "width": 960,
+        "height": 544,
+        "num_frames": 121,
+        "frame_rate": 24,
+        "references": [{**still, "frame_index": 0, "strength": 1.0}],
+        "_reference_origins": {"references": [{}]},
+    }
+
+    status, _, body = post_json(server, "/api/v1/videos/generate", run)
+
+    assert status == 200, body
+    state = json.loads(call(server, "/api/v1/state")[2])
+    record = next(one for one in state["operations"] if one["kind"] == "video")
+    assert record["references"][0]["origin"] == "upload"
+
+
+@pytest.mark.parametrize("path", ["/api/v1/videos/generate", "/api/v1/videos/plan", "/video/generate"])
+@pytest.mark.parametrize(
+    "reference",
+    [
+        {"kind": ["video"], "result_id": "x"},
+        {"kind": {"video": 1}, "result_id": "x"},
+        {"kind": ["video"], "name": "a.mp4", "data": "AAAA"},
+        {"kind": ["video"], "seconds": 2},
+    ],
+)
+def test_a_reference_kind_that_is_no_string_is_refused_not_a_server_fault(served, path, reference):
+    server = served[1]
+    run = {"prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "references": [reference]}
+
+    status, _, body = post_json(server, path, run)
+
+    assert status == 400, body
