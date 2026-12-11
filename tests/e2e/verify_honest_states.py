@@ -438,6 +438,35 @@ def video_prompt_case(browser):
     page.close()
 
 
+def run_words_reload_case(browser):
+    """D1: with Keep on, the words typed during a run are saved as they are typed, so a reload
+    during the run brings them back. No input may be lost on a reload."""
+    use(browser, "image", "qwen_image_2_1")
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'on')")
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(f"run words reload: {error}"))
+    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.evaluate("document.getElementById('steps').value = '40'")
+    page.fill("#prompt", "A red kite.")
+    page.click("#go")
+    page.wait_for_selector("#shared-operation:not([hidden])", timeout=15000)
+    page.click("#prompt")
+    page.keyboard.press("End")
+    page.keyboard.type(" Over the sea.")
+    page.wait_for_timeout(1000)
+    page.reload()
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.wait_for_timeout(1500)
+    kept = page.input_value("#prompt")
+    check("D1 keep on: words typed during a run come back after a reload", kept == "A red kite. Over the sea.", kept)
+    if page.locator("#shared-operation-cancel").is_visible():
+        page.click("#shared-operation-cancel")
+    page.wait_for_function("!busy() && !sharedOperation", timeout=30000)
+    context.close()
+
+
 def main():
     with sync_playwright() as tool:
         browser = tool.chromium.launch()
@@ -455,6 +484,7 @@ def main():
             run_lock_case,
             lambda browser: prompt_case(browser, True),
             lambda browser: prompt_case(browser, False),
+            run_words_reload_case,
             video_prompt_case,
         ):
             try:

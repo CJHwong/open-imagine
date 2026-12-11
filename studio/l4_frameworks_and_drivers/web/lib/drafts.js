@@ -27,12 +27,27 @@ function createDrafts(page) {
   }
   function changed(workspace, force = false) {
     if (applying || stateDepth || !page.keeping()) return;
-    if (!force && (paused.has(workspace) || page.blocked())) return;
+    if (!force && paused.has(workspace)) return;
+    if (!force && page.blocked()) return keepRunPrompt(workspace);
     const name = key(workspace);
     const next = record(page.snapshot(workspace));
     records[name] = next;
     const version = epoch;
     queue(() => version === epoch && page.keeping() ? saveDraft(name, next) : undefined);
+  }
+  // During a run the record holds the submitted form, which a failed run gives back. The
+  // prompt stays editable, so its live words go into that record, and a reload keeps them.
+  // The id stays, so the run's finish still finds the record it submitted.
+  function keepRunPrompt(workspace) {
+    const name = key(workspace);
+    const current = records[name];
+    if (!current?.submitted) return;
+    const prompt = page.snapshot(workspace).prompt;
+    if (current.inputs.prompt === prompt) return;
+    const next = {...current, updatedAt: stamp(), inputs: {...current.inputs, prompt}};
+    records[name] = next;
+    const version = epoch;
+    queue(() => version === epoch && page.keeping() ? saveDraft(name, next, current.id) : undefined);
   }
   async function restore(workspace) {
     const name = key(workspace);
