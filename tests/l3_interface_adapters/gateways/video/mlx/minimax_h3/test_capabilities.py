@@ -1,16 +1,24 @@
+import base64
+import io
 from dataclasses import replace
 
 import pytest
+from PIL import Image
 
+from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE, ReferenceKind
 from studio.l1_entities.video_estimate import estimate_clip
+from studio.l3_interface_adapters.controllers.video_controller import plan_request, video_job
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
     BASE_FORWARDS,
+    BASE_REFERENCE_ROWS,
     CAPABILITIES,
     FAST_FORWARDS,
     FLASH_CAPABILITIES,
+    FLASH_REFERENCE_ROWS,
     GENERATE,
     REMAKE_FORWARDS,
+    flash_capabilities,
 )
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.minimax_h3_backend_gateway import _scaled_canvas
 
@@ -197,7 +205,10 @@ def test_flash_without_its_reference_pack_lists_no_clip_or_sound_and_with_it_lis
     plain = FLASH_CAPABILITIES.mode("generate")
     assert _kinds(plain) == [("keyframe", "", 0, 3), ("audio", DRIVE, 0, 1)]
     assert not plain.lists_media and not plain.clips_with_keyframes and plain.max_media_references is None
-    assert flash_capabilities(True).mode("generate") == CAPABILITIES.mode("generate")
+    assert plain.max_reference_rows is None
+    # With the pack, Flash takes what Base takes, within its own rows.
+    packed = flash_capabilities(True).mode("generate")
+    assert replace(packed, max_reference_rows=None) == replace(CAPABILITIES.mode("generate"), max_reference_rows=None)
 
 
 def test_an_mlx_edit_refuses_a_track_without_a_role_because_on_mlx_that_means_a_drive():
@@ -206,3 +217,55 @@ def test_an_mlx_edit_refuses_a_track_without_a_role_because_on_mlx_that_means_a_
     # The edit's only role is a reference, but it never reads a role-less track as one.
     assert edit.audio_role_required and edit.default_audio_role == REFERENCE
     assert not CAPABILITIES.mode("generate").audio_role_required
+
+
+# The largest mix each model ran to completion, in the order the run listed it, at 512 x 288 x 124.
+def row_18_mix(pictures, clips, sounds):
+    buffer = io.BytesIO()
+    Image.new("RGB", (910, 512), (20, 40, 60)).save(buffer, format="PNG")
+    picture = {"kind": "picture", "name": "cast.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    clip = base64.b64encode(b"\0\0\0\x18ftypmp42").decode("ascii")
+    sound = {"kind": "audio", "name": "rain.wav", "data": base64.b64encode(b"RIFF\x24\0\0\0WAVEfmt ").decode("ascii")}
+    listed = []
+    for number in range(max(clips, sounds)):
+        listed.append(picture)
+        if number < clips:
+            listed.append({"kind": "video", "name": "walk.mp4", "data": clip, "with_sound": number == 0})
+        if number < sounds:
+            listed.append(sound)
+    listed += [picture] * (pictures - max(clips, sounds))
+    return {"prompt": "A kite", "width": 512, "height": 288, "num_frames": 124, "frame_rate": 24, "references": listed}
+
+
+def run_and_plan(capabilities, backend_id, body):
+    def outcome(call):
+        try:
+            call()
+        except InvalidJob as error:
+            return str(error)
+        return "accepted"
+
+    return outcome(lambda: video_job(body, capabilities)), outcome(lambda: plan_request(body, backend_id, capabilities))
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "backend_id", "mix", "rows"),
+    [
+        (CAPABILITIES, "minimax_h3", (6, 3, 3), BASE_REFERENCE_ROWS),
+        (flash_capabilities(True), "minimax_h3_flash", (4, 2, 2), FLASH_REFERENCE_ROWS),
+    ],
+    ids=("base", "flash"),
+)
+def test_the_largest_mix_that_ran_is_the_limit_and_one_more_row_is_refused(capabilities, backend_id, mix, rows):
+    body = row_18_mix(*mix)
+    generate = capabilities.mode("generate")
+    assert generate.max_reference_rows.rows == rows
+    assert run_and_plan(capabilities, backend_id, body) == ("accepted", "accepted")
+
+    # One row fewer is the same as one more row on the mix: both sides refuse it.
+    tighter = replace(generate, max_reference_rows=replace(generate.max_reference_rows, rows=rows - 1))
+    refusal = (
+        f"These references take {rows} rows, and this model takes at most {rows - 1}. "
+        "Remove a reference, or use a shorter or smaller one."
+    )
+    assert run_and_plan(replace(capabilities, modes=(tighter,)), backend_id, body) == (refusal, refusal)

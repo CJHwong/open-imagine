@@ -13,6 +13,7 @@ from studio.l1_entities.reference import (
     ReferenceKind,
     ReferenceStrength,
 )
+from studio.l1_entities.reference_rows import ReferenceRows
 from studio.l1_entities.video_capabilities import (
     SOURCE_SOUND_WHEN_PRESENT,
     VideoCapabilities,
@@ -22,7 +23,7 @@ from studio.l1_entities.video_capabilities import (
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import h3_latent_frames
 
-from .references import MAX_CLIPS, MAX_REFERENCES, MAX_SOUNDS, MIN_CLIP_FRAMES
+from .references import MAX_CLIPS, MAX_REFERENCES, MAX_SOUNDS, MIN_CLIP_FRAMES, REFERENCE_EDGE
 
 # A still at frame 0 is the first frame, and a still on any later frame is a keyframe there.
 # Three were measured on 2026-11-07 on an M5 Pro with 64 GiB, at 512 x 288 and 73 frames.
@@ -57,6 +58,23 @@ DRIVE_TRACK = ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True)
 # sound alone, and the packing has no layout for one.
 REFERENCE_CLIPS = ReferenceKind(VIDEO, 0, MAX_CLIPS, min_seconds=MIN_CLIP_FRAMES / 24)
 REFERENCE_SOUNDS = ReferenceKind(AUDIO, 0, MAX_SOUNDS, requires_any=(PICTURE, VIDEO), role=REFERENCE)
+# The rows Generate's pictures, clips and sounds may take together: the largest mix each model ran
+# to completion, counted as the controller counts a request. The limit is the model's; whether a
+# machine fits a run is the memory admission's answer. On the M5 Pro with 64 GiB on 2026-12-11, at
+# 512 x 288 x 124, tree 8273a307, 910 x 512 pictures, 3 s and 5 s clips at 288, 8 s sounds:
+#
+#   model  mix                                           rows     footprint  floor     wall
+#   Base   6 pictures, 3 clips (1 with sound), 3 sounds  21,438   46.57 GiB  2.94 GiB  1002 s
+#   Flash  4 pictures, 2 clips (1 with sound), 2 sounds  14,430   46.38 GiB  3.59 GiB   513 s
+#
+# A 910 x 512 picture is 28 x 16 cells at 512, 448 rows. The controller holds a clip's bytes only,
+# so a clip counts 124 frames, 37 latent frames, on the widest canvas at 288, 154 cells: 5,698. A
+# sound counts the clip's 5.17 s at 40 latents a channel, 207 x 2 = 414 rows, and a clip's own
+# sound counts as one more. Base: 6 x 448 + 3 x 5,698 + 4 x 414. Flash: 4 x 448 + 2 x 5,698 + 3 x 414.
+# Flash's 12-reference mix stopped twice before its first step, at about 3 GiB free, so it is
+# unproven, and Flash keeps the 8-reference mix's rows.
+BASE_REFERENCE_ROWS = 21_438
+FLASH_REFERENCE_ROWS = 14_430
 
 GENERATE = VideoMode(
     "generate",
@@ -74,6 +92,7 @@ GENERATE = VideoMode(
     # The gateway sends the pictures after the keyframes, which the prompt numbers first.
     numbered_keyframes=True,
     placeholder="Describe the scene, the motion and the sound.",
+    max_reference_rows=ReferenceRows(BASE_REFERENCE_ROWS, REFERENCE_EDGE, PICTURE_SIZE),
 )
 
 # The longest source clips measured on 2026-12-08, both at 24 fps: an extend of a 145-frame source,
@@ -397,7 +416,9 @@ FLASH_FORWARDS = 6
 # The picture pack kept the subject's clothes in all four scenes, and the pack for text changed
 # them in three. Every 768 x 448 run peaked at 28.1 to 28.6 GiB in the worker, and macOS free
 # memory fell by 26.4 to 27.8 GiB. More than one picture was not run.
-FLASH_PICTURE_MODE = GENERATE
+FLASH_PICTURE_MODE = replace(
+    GENERATE, max_reference_rows=ReferenceRows(FLASH_REFERENCE_ROWS, REFERENCE_EDGE, PICTURE_SIZE)
+)
 
 # Fitted to five text runs through the Studio API on 2026-11-11: M5 Pro 64 GiB, Q8, seed 42, six
 # steps, sound on, one run at a time. The seconds are the wall time of the request.
@@ -446,6 +467,7 @@ FLASH_CAPABILITIES = replace(
             clips_with_keyframes=False,
             lists_media=False,
             max_media_references=None,
+            max_reference_rows=None,
         ),
         *FLASH_SOURCE_MODES,
     ),
