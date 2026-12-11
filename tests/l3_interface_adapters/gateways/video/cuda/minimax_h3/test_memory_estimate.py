@@ -350,6 +350,23 @@ EST_ROWS = {
 }
 
 
+@pytest.mark.parametrize(
+    ("estimate", "floor"),
+    ((estimate_peak_gib, 103.4), (flash_memory_estimate.estimate_peak_gib, 82.4)),
+    ids=("base", "flash"),
+)
+def test_an_edit_never_reads_under_the_generate_of_its_pictures(estimate, floor):
+    """The edit line's first point is a 1280 x 704 edit with one picture, so a 512 x 288 edit with
+    nine read that point, 77.2 on base, under the 103.4 the same nine pictures read in a Generate."""
+    picture = {"kind": "picture", "image": "p", "width": 1280, "height": 704}
+    edit = {"mode": "edit", "width": 512, "height": 288, "num_frames": 124, "references": [picture] * 9}
+    generate = {**edit, "mode": "generate"}
+
+    figure = estimate({**edit, **source(512, 288, 124)})
+
+    assert figure == floor == estimate(generate) and isinstance(figure, Bounded)
+
+
 @pytest.mark.parametrize("name", EST_ROWS)
 def test_each_est_row_reads_its_own_point_as_measured(name):
     request_, base, flash = EST_ROWS[name]

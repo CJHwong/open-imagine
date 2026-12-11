@@ -214,20 +214,26 @@ def estimate_with(fit: CudaFit, payload: Mapping[str, object], reference_edge: i
         return _edit_peak(fit, payload, width, height, frames, media, reference_edge)
     if mode != "generate":
         return None
-    if media.clips or media.sounds:
-        if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
-            return None
-        figure = _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
-        # The text line's picture term is a cold-case allowance, so a small run with pictures
-        # can read above the measured media line. Admission never reads less for a request that
-        # holds more, so the figure is at least that of the same request without its clips and
-        # sounds and its track: its pictures and keyframes alone. The one exception: an inferred
-        # text figure, such as nine pictures past the large text run, never overrides a measured
-        # media row.
-        pictures = tuple(facts for facts in media.references if facts.kind == PICTURE)
-        stills = replace(media, references=pictures, sound_track=None)
-        return _at_least(figure, _generate_peak(fit, width, height, frames, stills))
-    return _generate_peak(fit, width, height, frames, media)
+    return _generate_figure(fit, width, height, frames, media, reference_edge)
+
+
+def _generate_figure(
+    fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia, reference_edge: int
+) -> float | None:
+    """A Generate: on the media line with a clip or a sound, on the text line otherwise."""
+    if not (media.clips or media.sounds):
+        return _generate_peak(fit, width, height, frames, media)
+    if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
+        return None
+    figure = _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
+    # The text line's picture term is a cold-case allowance, so a small run with pictures can
+    # read above the measured media line. Admission never reads less for a request that holds
+    # more, so the figure is at least that of the same request without its clips and sounds and
+    # its track: its pictures and keyframes alone. The one exception: an inferred text figure,
+    # such as nine pictures past the large text run, never overrides a measured media row.
+    pictures = tuple(facts for facts in media.references if facts.kind == PICTURE)
+    stills = replace(media, references=pictures, sound_track=None)
+    return _at_least(figure, _generate_peak(fit, width, height, frames, stills))
 
 
 def _at_least(figure: float | None, floor: float | None) -> float | None:
@@ -293,7 +299,11 @@ def _edit_peak(
     cost = generate_cost(width, height, frames, media, reference_edge) + reference_cost(
         source, frames, edge, PICTURE_EDGE
     )
-    return _on_line(fit.edit, cost)
+    # The edit line was measured at 1280 x 704, where nine pictures cost 6.3 GiB over one. A small
+    # edit with many pictures reads the line's first point, under what those pictures cost a
+    # Generate, so an edit reads at least the Generate of the same request without its source,
+    # by the rule a Generate with media keeps.
+    return _at_least(_on_line(fit.edit, cost), _generate_figure(fit, width, height, frames, media, reference_edge))
 
 
 def _source_facts(payload: Mapping[str, object]) -> ReferenceFacts:
