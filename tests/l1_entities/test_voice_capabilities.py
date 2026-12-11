@@ -87,6 +87,21 @@ def test_a_limit_note_follows_only_a_value_past_the_maximum():
     assert str(one_side.value) == "gain must be at most 4. Try the other one."
 
 
+def test_a_refusal_past_the_maximum_carries_the_note_for_the_page():
+    capped = ParamSpec(id="seconds", kind="number", default=0, minimum=0, maximum=60, limit_note="Try the other one.")
+    one_sided = ParamSpec(id="gain", kind="number", default=1, maximum=4, limit_note="Try the other one.")
+
+    with pytest.raises(InvalidSetting) as past:
+        capped.parse("61")
+    assert past.value.values == {"setting": "seconds", "low": "0", "high": "60", "note": "Try the other one."}
+    with pytest.raises(InvalidSetting) as below:
+        capped.parse("-1")
+    assert "note" not in below.value.values
+    with pytest.raises(InvalidSetting) as one_side:
+        one_sided.parse("5")
+    assert one_side.value.values == {"setting": "gain", "high": "4", "note": "Try the other one."}
+
+
 def test_reference_count_follows_the_mode():
     CLONE.check_references(1)
     DESIGN.check_references(0)

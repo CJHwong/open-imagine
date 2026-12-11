@@ -75,6 +75,7 @@ class ParamSpec:
                 setting=self.id,
                 low=_plain(low),
                 high=_plain(high),
+                **self._note(number),
             )
         if low is not None and number < low:
             raise InvalidSetting(
@@ -86,13 +87,19 @@ class ParamSpec:
                 "setting.max",
                 setting=self.id,
                 high=_plain(high),
+                **self._note(number),
             )
 
     def _past(self, rule: str, number: float) -> str:
         """The range rule, and the limit note when the value passes the maximum."""
+        note = self._note(number)
+        return f"{rule}. {note['note']}" if note else rule
+
+    def _note(self, number: float) -> dict[str, str]:
+        """The limit note as a refusal value, so the page can write it in its own language."""
         if self.limit_note and self.maximum is not None and number > self.maximum:
-            return f"{rule}. {self.limit_note}"
-        return rule
+            return {"note": self.limit_note}
+        return {}
 
 
 @dataclass(frozen=True)

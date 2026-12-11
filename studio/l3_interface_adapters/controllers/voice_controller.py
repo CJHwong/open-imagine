@@ -11,7 +11,7 @@ from dataclasses import asdict
 import numpy as np
 import soundfile
 
-from studio.l1_entities.errors import InvalidJob, UnknownBackend
+from studio.l1_entities.errors import InvalidJob, InvalidSetting, UnknownBackend
 from studio.l1_entities.voice_job import ReferenceAudio, SpeechJob
 from studio.l2_use_cases.plan_audio_use_case import PlanAudioResponse, plan_speech
 from studio.l2_use_cases.run_voice_use_case import RunVoiceUseCase
@@ -110,7 +110,7 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     for param in mode.params:
         if param.kind == "text" and param.id in payload and not isinstance(payload[param.id], str):
             raise InvalidJob(f"{param.id} must contain text")
-    options = mode.parse_options({key: str(value) for key, value in payload.items() if value is not None})
+    options = _options(mode, payload, capabilities)
     if template is not None and template.target == "voice":
         options["voice"] = text_template
     if mode.id == "design" and not str(options.get("voice", "")).strip():
@@ -129,6 +129,17 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**32:
         raise InvalidJob("seed must be a whole number between 0 and 4294967295")
     return SpeechJob(mode.id, text.strip(), seed, options, references)
+
+
+def _options(mode, payload, capabilities):
+    """The mode's settings. A refusal past a noted maximum names the note by a key a client's
+    table holds, the backend and the setting, so the note can be written in another language."""
+    try:
+        return mode.parse_options({key: str(value) for key, value in payload.items() if value is not None})
+    except InvalidSetting as error:
+        if "note" in error.values:
+            error.values["note_key"] = f"{capabilities.backend_id}.{error.values['setting']}"
+        raise
 
 
 def _template_seconds(template, fields, reference_seconds, mode, capabilities):

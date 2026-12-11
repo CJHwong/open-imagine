@@ -64,6 +64,123 @@ def check_refusals(page):
     )
 
 
+REFUSAL = """async ([code, values]) => {
+  const {refusal} = await import('/page/lib/i18n.js');
+  return refusal(code, values, 'ENGLISH');
+}"""
+
+
+def server_refusal():
+    """The refusal the server sends for a 61 second clone on AuK Base for CUDA. A Mac stub never
+    offers that build, so this runs the server's own controller on its capability record."""
+    import base64
+    import io
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(16000)
+        clip.writeframes(b"\0\0" * 8000)
+    reference = {"wav_base64": base64.b64encode(buffer.getvalue()).decode()}
+    from studio.l1_entities.errors import InvalidSetting
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    try:
+        voice_job({"mode": "clone", "text": "Hi", "reference": reference, "seconds": 61}, auk_cuda_capabilities("base"))
+    except InvalidSetting as error:
+        return error.code, error.values
+    raise AssertionError("a 61 second clone on AuK Base for CUDA was not refused")
+
+
+FIELDS = [
+    "convert",
+    "speed",
+    "semitones",
+    "decibels",
+    "defect",
+    "emotion",
+    "position",
+    "sound",
+    "sounds",
+    "content",
+    "cfg",
+]
+
+
+def check_refusal_words(page):
+    open_workspace(page, "image", "zh-TW")
+    names = {field: page.evaluate(REFUSAL, ["setting.number", {"setting": field}]) for field in FIELDS}
+    raw = [field for field, text in names.items() if field in text]
+    check("zh-TW refusals name each setting by its word, not its id", not raw, names)
+    check("a cfg refusal names guidance", "引導強度" in names["cfg"], names["cfg"])
+    code, values = server_refusal()
+    past = page.evaluate(REFUSAL, [code, values])
+    check(
+        "a zh-TW refusal past the maximum keeps the model's note, translated", "AuK Flash 最長可到 120 秒" in past, past
+    )
+    edited = page.evaluate(REFUSAL, [code, {**values, "note": values["note"].rstrip(".")}])
+    check("the note is found by its key, not by its English words", edited == past, edited)
+    below = page.evaluate(REFUSAL, ["setting.min", {**values, "low": "0"}])
+    check("a note follows only a refusal past the maximum", "AuK" not in below, below)
+    inherited = page.evaluate(REFUSAL, ["setting.number", {"setting": "constructor"}])
+    check("a setting id is not looked up on the object's prototype", "constructor" in inherited, inherited)
+    keys = page.evaluate(
+        "() => ['label.templatefield.content', 'music.score.playback'].map(key => window.studioI18n.t(key) !== key)"
+    )
+    check("zh-TW names the content blank and the score player", keys == [True, True], keys)
+    open_workspace(page, "image")
+    past = page.evaluate(REFUSAL, list(server_refusal()))
+    check(
+        "an English refusal past the maximum keeps the model's note",
+        past.endswith("AuK Flash takes calls up to 120 seconds and runs much faster."),
+        past,
+    )
+
+
+def voice_refusal(page):
+    """Run AuK Flash Design with a convert value no form offers, and read the panel."""
+    switch(page, "voice", "AuK Flash", "zh-TW")
+    voice_mode(page, "design")
+
+    def stale(route):
+        body = json.loads(route.request.post_data)
+        body["convert"] = "s2t"
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/voice/operations", stale)
+    page.locator("#voice-description").fill("一位三十多歲的女性 語氣平穩")
+    page.locator("#voice-text").fill("你好")
+    page.locator("#voice-generate").click()
+    page.wait_for_selector(".voice-error", timeout=20000)
+    page.unroute("**/voice/operations")
+    return page.locator(".voice-error").inner_text().strip()
+
+
+def music_refusal(page):
+    """A coded music refusal, as the API would answer one, read from the toast."""
+    open_workspace(page, "music", "zh-TW")
+    answer = {"error": "temperature must be between 0 and 5", "error_code": "setting.range",
+              "error_values": {"setting": "temperature", "low": "0", "high": "5"}}  # fmt: skip
+    page.route("**/music/operations", lambda route: route.fulfill(status=400, json=answer))
+    page.locator("#music-style").fill("輕快的吉他流行樂")
+    page.locator("#music-generate").click()
+    page.wait_for_function("document.querySelector('#toasts')?.innerText.trim()", timeout=20000)
+    page.unroute("**/music/operations")
+    return page.locator("#toasts").inner_text().strip()
+
+
+def check_panel_refusals(page):
+    voice = voice_refusal(page)
+    check(
+        "a coded voice refusal reads in zh-TW on the panel", "中文發音處理" in voice and "must be" not in voice, voice
+    )
+    music = music_refusal(page)
+    check("a coded music refusal reads in zh-TW", "溫度" in music and "must be" not in music, music)
+
+
 def latin(text):
     """A run of three Latin letters, the mark of English left on a zh-TW page."""
     return any(len(word) >= 3 for word in "".join(c if c.isascii() and c.isalpha() else " " for c in text).split())
@@ -221,7 +338,16 @@ def main():
     sys.exit(0 if all(results) else 1)
 
 
-STEPS = [check_refusals, check_voice, check_music, check_video, check_image, check_finished_run]
+STEPS = [
+    check_refusals,
+    check_refusal_words,
+    check_panel_refusals,
+    check_voice,
+    check_music,
+    check_video,
+    check_image,
+    check_finished_run,
+]
 BASE = f"http://127.0.0.1:{int(sys.argv[1])}"
 
 if __name__ == "__main__":

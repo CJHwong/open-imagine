@@ -941,7 +941,9 @@ def operation_schemas() -> dict[str, Any]:
             },
             "error_values": {
                 "type": "object",
-                "description": "The setting and its limits that error_code names, as strings.",
+                "description": "The setting and its limits that error_code names, as strings. A value past "
+                "a voice model's noted maximum adds note, the model's English limit note, and note_key, "
+                "its stable key: the backend and the setting, such as auk_base.seconds.",
                 "additionalProperties": {"type": "string"},
             },
             "backend": {"type": "string"},

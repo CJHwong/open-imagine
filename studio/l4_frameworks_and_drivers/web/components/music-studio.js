@@ -20,7 +20,7 @@ import './gallery-browser.js';
 import './gallery-tile.js';
 import './run-button.js';
 import {configureLookRows} from './look-rows.js';
-import {t, plural} from '../lib/i18n.js';
+import {t, plural, refusal} from '../lib/i18n.js';
 import {clock, seconds, spell} from '../lib/time-format.js';
 
 // What a run emptied, kept for this tab so a reload can still put it back. The reference
@@ -1547,7 +1547,7 @@ class MusicStudio extends HTMLElement {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
       });
       const operation = await answer.json();
-      if (!answer.ok) throw new Error(operation.error || t('music.error.start_failed'));
+      if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.error.start_failed'));
       if (sent?.sourceId) {
         const ids = Array.from({length: count}, (_, index) => count > 1 ? operation.id + ':' + index : operation.id);
         for (const id of ids) this.submittedSources.set(id, sent);
