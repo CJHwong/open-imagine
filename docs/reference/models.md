@@ -32,7 +32,7 @@ MiniMax H3 keeps its experimental warning in both languages of the model picker.
 | Image | MiniMax H3-Image | `minimax_h3_image` | MLX and CUDA | Generate up to 4 MP, and Edit with up to four references at about 4 MP | Eight-bit MLX; FP8 CUDA; six steps without guidance |
 | Video | **LTX-2.5 (default)** | `ltx_2_5` | MLX and CUDA | Generate and model-specific Edit effects | Eight-bit MLX; bf16 CUDA |
 | Video | LTX-2.3 | `ltx_2_3` | MLX | Generate and supported Edit effects | Optional eight-bit MLX pack |
-| Video | [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), experimental | `minimax_h3` | MLX and CUDA | Clips with native sound from text, keyframes, pictures or an audio track | Q8 on MLX; NVFP4 on CUDA. 3 to 7 s on MLX, 5 to 14 s on CUDA |
+| Video | [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), experimental | `minimax_h3` | MLX and CUDA | Clips with native sound from text, keyframes, pictures, reference clips and sounds, or an audio track | Q8 on MLX; NVFP4 on CUDA. 3 to 7 s on MLX, 3 to 14.4 s on CUDA |
 | Video | [HyperFlow H3 Flash](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#h3-flash), experimental | `minimax_h3_flash` | MLX and CUDA | The inputs of MiniMax H3, in six steps | Q8 on MLX; NVFP4 on CUDA; low-rank layers in bf16 on CUDA |
 | Voice | **AuK Flash (default)** | `auk_flash` | MLX and CUDA | Design, Clone, Edit | Eight-bit MLX; bf16 CUDA; four steps |
 | Voice | Drama-3 | `drama_3` | MLX and CUDA | Generate and Clone | Eight-bit MLX; FP8 CUDA |

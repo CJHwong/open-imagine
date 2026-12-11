@@ -164,7 +164,7 @@ These copies stay on the machine that runs Open Imagine. No HTTP answer to anoth
 | Prompt and inputs in the engine's memory | Until the run ends |
 | Scratch files in the system temp folder, from FLUX3, Qwen edit, MiniMax H3-Image, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3-Image writes the prompt and settings in `request.json`, and one `reference-N.png` per reference. MiniMax H3 on CUDA writes a drive track into the scratch MP4 it encodes, as the clip's sound |
 | The prompt on the command line of an LTX video child | Until the clip is done. The process list shows it |
-| The source clip's duration, frame rate, frame count, size and crop on the command line of an MLX H3 ffmpeg child | Until the run ends. The process list shows them |
+| The duration, frame rate, frame count, size and crop of the source clip and of each reference clip, on the command line of an MLX H3 ffmpeg child. The length of the clip being made, plus 1 s, on the command line of the ffprobe child that reads each audio reference | Until the run ends. The process list shows them |
 | Music reference transcription score and exports in worker memory | Until another reference/task replaces them or the worker unloads |
 | The encoding of each prompt in the Qwen engines' `prompt_cache`, with the prompt text as its key | Until the model unloads |
 | The last lines an engine child wrote on stderr or stdout during the run, kept in server memory for a failure message. An engine library can log prompt text there | Until the next run on that child begins. A failure message holds only lines the child wrote during that run |
@@ -833,6 +833,8 @@ The figure counts Fast mode at the default speed and adds `Fast mode speedup` to
 No run measured the time that Fast mode saves.
 If a video has pictures and the time estimate has no cost for them, the plan adds
 `Pictures` to `excludes`. This applies to a HyperFlow H3 Flash Generate on MLX. A Flash edit prices its pictures.
+A plan with a reference clip or an audio reference gives no seconds: its `basis` is `unavailable`,
+and `excludes` names "Reference clips" or "Audio references". No time estimate has a cost for them yet.
 The constants are in the `estimate` field of each video model's capabilities.
 
 A voice or music figure is the figure that the voice or music form shows beside its run button.
@@ -1120,10 +1122,10 @@ its Fast mode does. The page shows that sentence in place of its own. An empty `
 means the LTX-2.5 path.
 
 MiniMax H3 on CUDA (`minimax_h3`) runs 4 steps in Fast mode instead of 8, as on the Mac,
-at any size. It takes a still only at `frame_index` 0 or the last frame. With an `audio` track
-it needs one or two stills, which it reads as pictures of what to show wherever they sit. The
-track steers the sound the model generates, as a voice or a sound to follow; the clip is not
-timed to it and does not carry it. A track with no still fails with an error that asks for one.
+at any size. It takes up to three stills on any frame. An `audio` track with no `role` is a
+reference: it needs a picture or a reference clip, and it steers the sound the model generates,
+as a voice or a sound to follow. The clip is not timed to it and does not carry it. A track with
+`"role": "drive"` needs neither: the clip follows it and keeps it as its sound.
 An extend on either H3 backend on CUDA takes a source of up to 145 frames at 24 fps, adds at most
 328 frames, and takes one keyframe, on the last new frame.
 HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) takes the same inputs in six steps and has no
@@ -1171,8 +1173,9 @@ shows no switch, so it reads "This video model always makes its sound. Send incl
 or leave it out." A run that takes audio, a track or an audio
 reference, keeps its sound too, so the pair is refused. A backend that sends
 `audio_track_note` in its capabilities treats the track another way, and the note says how; the
-page shows it under the switch. MiniMax H3 on CUDA reads the track as a voice or a sound to
-follow and returns the sound it generated, not timed to the track. A batch may set it per item.
+page shows it under the switch. MiniMax H3 on CUDA reads a reference track as a voice or a sound to
+follow and returns the sound it generated, not timed to the track; a drive track it keeps. A batch
+may set it per item.
 The UI names the option Audio track and offers it in Advanced on a Generate run.
 
 ## LoRAs
@@ -1222,7 +1225,8 @@ other reason refuses the run: "LoRA {id} has parts this model cannot take ({n} o
 was made."
 
 Every item of a video batch must pick the same LoRAs. Set `loras` once at the top level. A
-video mode with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`. A mode takes the
+video mode with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`, or a sound in
+`references`, in any role. The plan refuses them the same way. A mode takes the
 model's `loras_with_audio` unless it declares its own.
 
 ## Installed model plugins
@@ -1550,6 +1554,24 @@ that the run unloads first as free. The operation carries `memory_check` with on
   variant never run in this combination or a build that borrows a larger build's figure. Open Imagine
   checks it like a measured one.
 - `"unmeasured"`: no figure exists. The request runs unchecked.
+
+On MiniMax H3 and HyperFlow H3 Flash on MLX, a Generate with a reference clip or an audio reference
+is `unmeasured`: no row covers one yet.
+
+On MiniMax H3 and HyperFlow H3 Flash on CUDA, measured rows cover a Generate with reference clips
+and sounds up to 108,908 packed rows: a 1280 × 704 clip of 345 frames from a 14.40 s reference
+clip with its sound. There the figure is 107.4 GiB on MiniMax H3 and 88.6 GiB on HyperFlow H3
+Flash. An Edit has measured rows up to 47,932: a 1280 × 704 clip of
+124 frames from a 124-frame source with nine pictures. An Edit reads at least what the same
+request reads as a Generate without its source, except that a Generate figure that is only a bound
+never replaces a measured Edit row. An Extend has them up to 96,250: 328 new
+frames at 1280 × 704. Video to audio has them up to 104,974 on MiniMax H3, a 345-frame 1152 × 896
+source, and up to 91,790 on HyperFlow H3 Flash, a 345-frame 1280 × 704 source. Video to audio from a source
+of unknown size counts as the largest one, so it reads 97.2 GiB on MiniMax H3 and is `unmeasured` on HyperFlow H3 Flash. A
+larger request, and an Edit with a LoRA, is `unmeasured`. Before a video run starts, Open
+Imagine reads the size, length and sound of each clip, sound and source from its bytes, and checks
+the memory again with them, for each batch item too. A size, length or sound fact that the request
+sent does not count at that check.
 
 In a batch, the items with a figure decide the check. One unmeasured item marks the batch
 `unmeasured`; otherwise one bounded item marks it `bounded`. With `false`,
