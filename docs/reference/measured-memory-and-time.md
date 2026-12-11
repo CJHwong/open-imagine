@@ -603,7 +603,8 @@ the first row. A sound is 8.0 s, and the run reads it up to the clip's length.
 | edit a 5.17 s source, 124 frames, a picture, a clip and a sound | 46.64 | 3.04 | 43.87 | 657.8 | Decoded |
 
 HyperFlow H3 Flash (`minimax_h3_flash`) ran the same requests on the same day and tree. With a
-clip its footprint matches Base's within 0.1 GiB. Without a clip it peaks 5 to 7 GiB lower.
+clip its footprint matches Base's within 0.1 GiB, and so does a picture with sounds. Text alone
+peaks 7.1 GiB under Base, and one picture alone 5.0 GiB under.
 
 | Request | Peak footprint (GiB) | Floor (GiB) | Free before (GiB) | Time (s) | Result |
 | --- | --- | --- | --- | --- | --- |
