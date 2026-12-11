@@ -5,6 +5,8 @@ the finished clip, inside SPEECH_GEN_SCRATCH (test_child.py pins where)."""
 import ast
 import inspect
 
+import pytest
+
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3 import minimax_h3_cuda_child as child
 
 
@@ -64,6 +66,9 @@ def test_every_media_open_in_the_child_reads_or_writes_a_memory_buffer_never_a_p
 def test_a_run_prints_its_steps_and_never_its_prompt_or_its_media(monkeypatch, capsys):
     """The child's stderr is the studio's failure message for a run. It holds step counts and a
     fixed sentence, so a private prompt or a private clip never reaches it."""
+    # The child's run() imports torch, which lives in the child's environment, so the CUDA
+    # host's studio environment skips this, as test_child_remake.py does; the Mac suite runs it.
+    pytest.importorskip("torch")
     secret = "a heron named Quillon-7731 over the marsh"
 
     class Frame:
