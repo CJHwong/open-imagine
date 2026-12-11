@@ -11,6 +11,9 @@ import 'package:open_imagine_phone/pipe.dart';
 import 'package:open_imagine_phone/studio_page.dart';
 
 class PendingPipe implements PipeTransport {
+  @override
+  Future<String> deviceKey() async => 'a' * 64;
+
   final starts = <Completer<void>>[];
   int stops = 0;
 

@@ -500,10 +500,17 @@ owner-only identity file. The binary is precompiled, one build per platform, and
 in `l4_frameworks_and_drivers/bin` under a name that names the platform;
 `connect.dumbpipe_path` overrides it. The ticket is a
 bearer credential, so the server logs neither it nor the identity. The terminal prints
-the pairing QR, the page's Phone button shows it, and New code rotates the identity and
-restarts the listener. A preflight failure stops the studio when the feature is enabled,
+the pairing QR on automatic start. Settings can start or stop the listener during a run,
+and New code rotates the identity only while the listener runs. A preflight failure stops the studio on automatic start,
 so it cannot stay on in a broken state. A Tailcat adapter can implement the same port
 without moving the app.
+
+The desktop's pairing controls are limited to the loopback operator while phone access
+is stopped. `enrollment.py` opens a short-lived TLS listener on the local network.
+The phone pins its certificate from the QR code. Only the first claim gets a receipt.
+Approval binds the scanned device key to the listener and records the public key beside
+the host identity. The phone presents its receipt to fetch its existing-format connection
+details. The pairing listener never forwards studio traffic.
 
 ### Download ownership and cleanup
 

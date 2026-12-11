@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import ipaddress
 import json
 import logging
 import socketserver
@@ -265,6 +266,14 @@ def make_handler(
                 self._send("forbidden", status=403, content_type="text/plain")
                 return
             path = urlsplit(self.path).path
+            if path == "/connect/status":
+                if not self._refused_private_key():
+                    self._connect_status()
+                return
+            if path in ("/connect/pair/status", "/connect/pair/qr.svg"):
+                if not self._refused_private_key():
+                    self._pair_phone(path.rsplit("/", 1)[-1])
+                return
             if path == "/connect/qr.svg":
                 self._connect_qr()
                 return
@@ -346,12 +355,13 @@ def make_handler(
             if path.startswith("/api/v1/"):
                 self._api_post(path)
                 return
-            if path == "/connect/refresh":
-                if self._refused_private_key():
-                    return
-                self._refresh_connect()
-                return
             if self._refused_private_key():
+                return
+            if path in ("/connect/pair/start", "/connect/pair/approve", "/connect/pair/cancel"):
+                self._pair_phone(path.rsplit("/", 1)[-1])
+                return
+            if path in ("/connect/start", "/connect/stop", "/connect/refresh"):
+                self._change_connect(path)
                 return
             if path == "/image/normalize":
                 self._normalize_image()
@@ -433,10 +443,59 @@ def make_handler(
             else:
                 self._send("not found", status=404, content_type="text/plain")
 
+        def _connect_status(self) -> None:
+            try:
+                self._send_json(
+                    {
+                        "available": connect is not None,
+                        "running": connect is not None and connect.status().running,
+                        "hasDevices": connect is not None and connect.has_devices(),
+                    }
+                )
+            except StudioError as error:
+                self._send_json({"error": str(error)}, status=503)
+
+        def _local_operator(self) -> bool:
+            host = self.headers.get("Host", "")
+            port = self.connection.getsockname()[1]
+            return (
+                ipaddress.ip_address(self.client_address[0]).is_loopback
+                and host in {f"localhost:{port}", f"127.0.0.1:{port}", f"[::1]:{port}"}
+                and self.headers.get_all("Origin", []) in ([], [f"http://{host}"])
+                and self.headers.get("Sec-Fetch-Site") != "cross-site"
+                and not any(name in self.headers for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host"))
+            )
+
+        def _pair_phone(self, action: str) -> None:
+            if connect is None:
+                self._send_json({"error": "Phone access is disabled."}, status=404)
+                return
+            if not self._local_operator() or connect.status().running:
+                self._send_json({"error": "Pair on this computer with phone access stopped."}, status=403)
+                return
+            try:
+                if action == "qr.svg":
+                    self._send(qr_svg(connect.pairing_uri()), content_type="image/svg+xml")
+                    return
+                if action == "approve":
+                    request_id = self._read_json(include_identity=False).get("requestId")
+                    if not isinstance(request_id, str) or not request_id:
+                        raise InvalidJob("A phone request ID is required.")
+                    connect.pairing_approve(request_id)
+                elif action == "start":
+                    connect.pairing_start()
+                elif action == "cancel":
+                    connect.pairing_cancel()
+                self._send_json(connect.pairing_status())
+            except InvalidJob as error:
+                self._send_json({"error": str(error)}, status=400)
+            except StudioError as error:
+                self._send_json({"error": str(error)}, status=409)
+
         def _connect_qr(self) -> None:
             if connect is None or not connect.status().running:
                 self._send(
-                    "Phone access is off. Add a device key to connect.allow and restart with --connect.",
+                    "Phone access is off.",
                     status=404,
                     content_type="text/plain",
                 )
@@ -453,12 +512,16 @@ def make_handler(
                 }
             )
 
-        def _refresh_connect(self) -> None:
+        def _change_connect(self, path: str) -> None:
             if connect is None:
                 self._send("The phone connection is off.", status=404, content_type="text/plain")
                 return
             try:
-                status = connect.refresh()
+                if path == "/connect/stop":
+                    connect.stop()
+                    self._send("", status=204, content_type="text/plain")
+                    return
+                status = connect.start() if path == "/connect/start" else connect.refresh()
             except StudioError as error:
                 self._send(str(error), status=503, content_type="text/plain")
                 return

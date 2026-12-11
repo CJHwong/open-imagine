@@ -2195,7 +2195,7 @@
 .connect-body { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px; text-align: center; }
 .connect-body img { width: 256px; height: 256px; padding: 10px; border-radius: 8px; background: #fff; }
 .connect-body p { margin: 0; color: var(--text-2); font-size: .9rem; }
-.connect-actions { display: flex; gap: 8px; }
+.connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .connect-actions button {
   padding: 8px 14px;
   border: 1px solid var(--line-strong);
@@ -2204,7 +2204,7 @@
   color: var(--text);
   cursor: pointer;
 }
-.connect-actions #connect-refresh { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
+.connect-actions :is(#connect-start, #connect-pair, #connect-approve) { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
 
 
 .connect-devices { width: 100%; margin-top: 4px; text-align: left; }

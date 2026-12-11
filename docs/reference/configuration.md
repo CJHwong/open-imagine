@@ -16,7 +16,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `--allow-origin` | None | Let a page at this origin post, such as a Tailscale serve URL. Repeat it for each origin. See [Open from another device](../how-to/open-from-another-device.md). |
 | `--prepare` | Off | Load each configured model and its prompt rewriter once, building any pack, then exit. A model with a declared file missing refuses to run, and only a prepare builds a pack. |
 | `--stub` | Off | Simulated engines: placeholder images, a Voice test tone, and Video metadata. No model loading. |
-| `--connect[=on|off]` | Off | Start the phone connection and print its QR code for enrolled devices. |
+| `--connect[=on|off]` | Off at startup | Use `--connect` to start the phone listener and print its QR code. `--connect=off` also disables the page controls. |
 
 ## Settings
 
@@ -36,7 +36,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[queue].max_in_flight_megabytes` | `128`. The request bodies read at one time, in total. A 64 MB clip is about 93 MB of base64 while it arrives, which the queue's byte cap counts only after parsing. A body that finds no room answers `429`. `0` removes the budget. |
 | `[private].max_megabytes` | `512`. The encrypted bytes private results may hold on disk. The oldest goes first, and a caller whose result went reads "no retained result". `0` removes the budget. |
 | `[connect].enabled` | `false`. Start the phone listener and print a QR code at startup when enabled. |
-| `[connect].allow` | A list of device public keys. The listener needs at least one key to start. |
+| `[connect].allow` | Optional device public keys enrolled by the operator. The listener accepts these keys and keys approved in Settings. |
 | `[connect].transport` | `dumbpipe`. The Tailcat adapter is not built yet. |
 | `[connect].studio_port` | `8765`. The port the phone binds on its own loopback. Keep it equal to the studio's `--port`. |
 | `[connect].dumbpipe_path` | Blank runs the precompiled `openimagine-pipe` build for this platform in `studio/l4_frameworks_and_drivers/bin`. Set a path to use another build. |
@@ -216,15 +216,26 @@ the preferences file to return to the configured default.
 
 ## Phone connection
 
-1. In the phone app, open **Device public key** and copy the key.
-2. Add the key to the `[connect].allow` list in `studio.toml`.
-3. Start the studio with `--connect`, or set `[connect].enabled = true`.
-4. Scan the QR code the studio prints.
+1. Connect the computer and phone to the same local network.
+2. On the computer, open Studio at its loopback address. Open **Settings → Phone → Manage phone access → Pair a phone**.
+3. Scan the code in the Open Imagine phone app within two minutes.
+4. Compare the fingerprint shown on both screens. Select **Allow this phone** on the computer.
 
-The QR carries the studio address and the phone's loopback port. The listener
-only forwards traffic for devices in the allowlist. To remove a device, remove
-its key and restart Studio. **New code** rotates the studio address and requires
-each enrolled phone to scan again. Studio stores its identity with mode `0600`.
+Approval saves the phone's public key and starts phone access. The phone collects its
+connection details over the pinned pairing connection. The temporary listener serves only
+pairing requests. Stop phone access before pairing a second phone.
+
+**Stop phone access** disconnects phones. Starting access again keeps their pairing.
+Use `--connect` or set `[connect].enabled = true` for automatic startup with enrolled devices.
+Pass `--connect=off` to disable phone access and pairing for the entire run.
+
+Studio stores each approved public key as an empty file in `<identity_path>.phones`.
+The directory belongs to the current user and has mode `0700`. To revoke access, stop
+phone access and remove that public key from the directory and any matching entry in
+`[connect].allow`. Restart Studio if you changed the configuration file.
+
+**New code** rotates the studio address. Each enrolled phone must scan the new code.
+The listener still checks its device public key. Studio stores its identity with mode `0600`.
 
 A custom transport binary must support device authorization. The studio reports
 an error when the listener cannot start.

@@ -2120,7 +2120,7 @@ def test_a_full_queue_failure_answers_429():
 def _connect_stub(connect):
     from studio.l4_frameworks_and_drivers import http_server
 
-    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=connect)
+    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=cast(Any, connect))
 
     class Stub(handler):  # ty: ignore[unsupported-base]
         def __init__(self):
@@ -2184,21 +2184,31 @@ def test_the_page_refresh_route_reports_each_failure():
             return self._status
 
     stub = _connect_stub(None)
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 404
 
     stub = _connect_stub(Fake(error=StudioError("no identity")))
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 503
 
     dead = ConnectStatus(True, False, "dumbpipe", "", 8765, "listener died")
     stub = _connect_stub(Fake(status=dead))
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 503
 
     stub = _connect_stub(Fake(status=running))
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 204
+
+
+def test_disabled_phone_access_reports_status_and_refuses_management(served):
+    server = served[1]
+    code, _, body = call(server, "/connect/status")
+    assert code == 200 and json.loads(body) == {"available": False, "running": False, "hasDevices": False}
+    assert call(server, "/connect/status", **{"X-Studio-Private-Key": "k" * 32})[0] == 400
+    assert call(server, "/connect/pair/status")[0] == 404
+    for action in ("start", "stop", "refresh"):
+        assert call(server, "/connect/" + action, b"")[0] == 404
 
 
 def test_the_page_connect_routes_reach_the_transport():
@@ -2210,6 +2220,9 @@ def test_the_page_connect_routes_reach_the_transport():
     class Fake:
         def __init__(self):
             self.refreshed = 0
+
+        def has_devices(self):
+            return True
 
         def status(self):
             return running
@@ -2231,7 +2244,7 @@ def test_the_page_connect_routes_reach_the_transport():
             return None
 
     connect = Fake()
-    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=connect)
+    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=cast(Any, connect))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -2243,6 +2256,19 @@ def test_the_page_connect_routes_reach_the_transport():
         with urllib.request.urlopen(base + "/connect/devices", timeout=5) as answer:
             assert answer.status == 200
             assert json.loads(answer.read())["total"] == 1
+        with urllib.request.urlopen(base + "/connect/status", timeout=5) as answer:
+            assert json.loads(answer.read()) == {"available": True, "running": True, "hasDevices": True}
+        for action in ("start", "stop"):
+            url = base + "/connect/" + action
+            for headers, expected in (
+                ({"Origin": "https://untrusted.example"}, 403),
+                ({"X-Studio-Private-Key": "k" * 32}, 400),
+            ):
+                with pytest.raises(urllib.error.HTTPError) as rejected:
+                    urllib.request.urlopen(urllib.request.Request(url, data=b"", headers=headers), timeout=5)
+                assert rejected.value.code == expected
+            with urllib.request.urlopen(urllib.request.Request(url, data=b""), timeout=5) as answer:
+                assert answer.status == 204
         request = urllib.request.Request(base + "/connect/refresh", data=b"", method="POST")
         with urllib.request.urlopen(request, timeout=5) as answer:
             assert answer.status == 204
@@ -2983,3 +3009,51 @@ def test_a_reference_kind_that_is_no_string_is_refused_not_a_server_fault(served
     status, _, body = post_json(server, path, run)
 
     assert status == 400, body
+
+
+def test_phone_enrollment_operator_routes_are_local_and_require_approval():
+    from unittest.mock import Mock
+
+    connect = Mock()
+    connect.status.return_value.running = False
+    connect.has_devices.return_value = False
+    connect.pairing_status.return_value = {"state": "pending", "requestId": "request-1"}
+    connect.pairing_uri.return_value = "open-imagine://pair?v=2&token=fixture"
+    handler = http_server.make_handler(
+        cast(Any, None), cast(Any, None), connect=connect, allowed_origins=("https://proxy.example",)
+    )
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            prefix = "/connect/pair/"
+            assert call(server, prefix + "start", b"")[0] == 200
+            connect.pairing_start.assert_called_once_with()
+            assert json.loads(call(server, prefix + "status")[2]) == connect.pairing_status.return_value
+            assert call(server, prefix + "qr.svg")[1] == "image/svg+xml"
+            assert call(server, prefix + "status", **{"X-Studio-Private-Key": "k" * 32})[0] == 400
+            assert call(server, prefix + "start", b"", Origin="https://proxy.example")[0] == 403
+            for headers in (
+                {"Host": "proxy.example"},
+                {"X-Forwarded-For": "10.0.0.1"},
+                {"Sec-Fetch-Site": "cross-site"},
+            ):
+                assert call(server, prefix + "status", **headers)[0] == 403
+            assert call(server, prefix + "approve", b"[]", **{"Content-Type": "application/json"})[0] == 400
+            assert call(server, prefix + "approve", b"{}", **{"Content-Type": "application/json"})[0] == 400
+            assert (
+                call(server, prefix + "approve", b'{"requestId":"request-1"}', **{"Content-Type": "application/json"})[
+                    0
+                ]
+                == 200
+            )
+            connect.pairing_approve.assert_called_once_with("request-1")
+            assert call(server, prefix + "cancel", b"")[0] == 200
+            connect.pairing_cancel.assert_called_once_with()
+            connect.pairing_start.side_effect = StudioError("No LAN interface is available.")
+            assert call(server, prefix + "start", b"")[0] == 409
+            connect.status.return_value.running = True
+            assert call(server, prefix + "status")[0] == 403
+            connect.has_devices.side_effect = StudioError("Cannot read enrolled devices.")
+            assert call(server, "/connect/status")[0] == 503
+        finally:
+            server.shutdown()

@@ -284,7 +284,7 @@ def main():
             print(rewriters, flush=True)
         print(f"\nReady on http://{args.host}:{args.port}", flush=True)
         try:
-            connection = studio.start_connect()
+            connection = studio.start_connect() if config.connect_enabled else None
         except StudioError as error:
             sys.exit(f"The phone connection is enabled, but it cannot start: {error}")
         if connection is not None and not connection.running:

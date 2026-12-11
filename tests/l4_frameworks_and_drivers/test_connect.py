@@ -142,6 +142,22 @@ def test_refresh_reports_an_identity_it_cannot_rotate(tmp_path):
     assert not status.running and "could not rotate" in status.error
 
 
+def test_refresh_while_stopped_keeps_the_identity_and_listener_off(tmp_path):
+    from studio.l1_entities.errors import StudioError
+
+    transport = scripted(tmp_path)
+    transport.start()
+    identity = (tmp_path / "identity").read_bytes()
+    transport.stop()
+    with pytest.raises(StudioError, match="Start phone access"):
+        transport.refresh()
+    assert not transport.status().running
+    assert (tmp_path / "identity").read_bytes() == identity
+    assert transport.start().running
+    assert (tmp_path / "identity").read_bytes() == identity
+    transport.stop()
+
+
 def test_refresh_rotates_the_identity_and_the_ticket(tmp_path):
     transport = scripted(tmp_path)
     transport.start()
@@ -439,3 +455,139 @@ def test_the_transport_reports_that_the_authorization_check_cannot_run(tmp_path)
     assert not status.running
     assert "could not check phone transport device authorization" in status.error
     assert not identity.exists()
+
+
+def test_scanned_key_becomes_authorized_only_after_desktop_approval(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport = scripted(tmp_path)
+    transport._allow = ()
+    assert not transport.has_devices()
+    assert transport.pairing_status()["state"] == "idle"
+    with pytest.raises(StudioError):
+        transport.pairing_uri()
+    with pytest.raises(StudioError):
+        transport.pairing_approve("stale")
+    transport.pairing_start()
+    try:
+        assert transport.pairing_uri().startswith("openimagine://pair?")
+        invite = transport._enrollment
+        assert invite is not None
+        transport.pairing_start()
+        assert transport._enrollment is invite
+        request = invite._request({"token": invite._token, "publicKey": DEVICE_KEY, "label": "Phone"})
+        assert not transport.has_devices()
+        assert not transport.status().running
+        with pytest.raises(StudioError, match="pair"):
+            transport.start()
+        with pytest.raises(StudioError):
+            transport.pairing_approve("wrong")
+        transport.pairing_approve(request["requestId"])
+        assert transport.status().running
+        assert request["receipt"] not in repr(transport.pairing_status())
+        assert invite._status(request)["pairUri"] == pair_url(transport.status())
+        assert transport.has_devices()
+        restored = DumbpipeTransport(str(tmp_path / "dumbpipe"), tmp_path / "identity", 8765)
+        assert restored.has_devices()
+        with pytest.raises(StudioError):
+            transport.pairing_start()
+    finally:
+        transport.stop()
+    assert transport.pairing_status()["state"] == "idle"
+
+
+def test_failed_approval_preserves_the_invitation_and_listener_off(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport = scripted(tmp_path, listener_exit=3)
+    transport._allow = ()
+    transport.pairing_start()
+    invite = transport._enrollment
+    assert invite is not None
+    request = invite._request({"token": invite._token, "publicKey": DEVICE_KEY, "label": "Phone"})
+    with pytest.raises(StudioError):
+        transport.pairing_approve(request["requestId"])
+    assert invite._status(request) == {"state": "pending"}
+    assert not transport.has_devices()
+    transport.pairing_cancel()
+    assert invite.dashboard()["state"] == "expired"
+
+
+def test_the_paired_device_store_requires_a_private_real_directory(tmp_path):
+    from studio.l1_entities.errors import StudioError
+
+    transport = scripted(tmp_path)
+    device_dir = transport._device_dir
+    other = tmp_path / "other"
+    other.mkdir(mode=0o700)
+    device_dir.symlink_to(other, target_is_directory=True)
+    with pytest.raises(StudioError, match="key store"):
+        transport.has_devices()
+    device_dir.unlink()
+    device_dir.mkdir(mode=0o700)
+    device_dir.chmod(0o755)
+    with pytest.raises(StudioError, match="owner-only"):
+        transport.has_devices()
+    device_dir.chmod(0o700)
+    (device_dir / "invalid").touch()
+    with pytest.raises(StudioError, match="invalid public key"):
+        transport.has_devices()
+
+
+def test_an_invitation_that_cannot_open_or_has_expired_cannot_supply_a_qr(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    transport = scripted(tmp_path)
+
+    def unavailable():
+        raise OSError("route down")
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", unavailable)
+    with pytest.raises(StudioError, match="Could not open pairing"):
+        transport.pairing_start()
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport.pairing_start()
+    assert transport._enrollment is not None
+    transport._enrollment.close()
+    with pytest.raises(StudioError, match="expired"):
+        transport.pairing_uri()
+
+
+def test_an_enrollment_that_cannot_persist_stops_its_listener(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    transport = scripted(tmp_path)
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    real_open = connect.os.open
+
+    def directory_removed(path, *args, **kwargs):
+        if path == transport._device_dir:
+            raise FileNotFoundError(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(connect.os, "open", directory_removed)
+    transport.pairing_start()
+    try:
+        assert transport._enrollment is not None
+        request = transport._enrollment._request(
+            {"token": transport._enrollment._token, "publicKey": DEVICE_KEY, "label": "Phone"}
+        )
+        with pytest.raises(StudioError, match="Could not save"):
+            transport.pairing_approve(request["requestId"])
+        assert transport.pairing_status()["state"] == "pending"
+        assert not transport.status().running
+    finally:
+        transport.stop()
+
+
+def test_an_unreadable_identity_file_stops_the_listener(tmp_path):
+    transport = scripted(tmp_path)
+    transport._identity_path.mkdir()
+    status = transport.start()
+    assert not status.running and "could not read or create its dumbpipe identity" in status.error

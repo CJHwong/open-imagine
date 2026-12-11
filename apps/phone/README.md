@@ -35,16 +35,16 @@ The library is not committed. A fresh clone needs the script before `flutter run
 flutter run
 ```
 
-1. Open **Device public key** in the app.
-2. Add the key to the `[connect].allow` list in `studio.toml`.
-3. Start the studio with `uv run studio --connect --port 8765`.
+1. Start the studio with `uv run studio --port 8765`.
+2. Connect the phone and computer to the same local network.
+3. Open the studio on the computer at `http://127.0.0.1:8765`.
+4. Open **Settings → Phone → Manage phone access → Pair a phone** and scan the code in the app.
+5. Compare the fingerprints, then select **Allow this phone** on the computer.
+6. The phone opens the studio when the connection is ready.
 
-The terminal prints a QR code once the dumbpipe listener is up. Scan it in the app.
-The app stores the ticket and starts the pipe at every launch. Press **Open studio**.
-
-The QR carries `openimagine://pair?v=1&ticket=...&port=8765`. The ticket locates
-the studio. The listener checks the device key before it forwards traffic.
-To remove a device, remove its key from the list and restart Studio.
+The pairing code expires after two minutes. The host starts its normal listener only
+after approval. The phone saves the connection details for future launches.
+Existing version 1 codes still work for phone keys already enrolled in `[connect].allow`.
 
 ## How it works
 
@@ -60,6 +60,10 @@ To remove a device, remove its key from the list and restart Studio.
 
 `PipeTransport` is the transport boundary. A Tailcat adapter can replace the iroh one
 without touching the scanner or the browser.
+
+With a session open, the phone checks the connection when you return to the app.
+During an outage, the page stays open while the app retries the saved connection.
+If recovery stops, select **Try again** or **Back to connections**.
 
 Disconnect stays available while the app connects. It stops the transport and
 removes the stored pairing. A cancelled attempt cannot open the studio later.

@@ -40,7 +40,7 @@ Generate and Edit take [LoRAs](studio/l3_interface_adapters/gateways/video/cuda/
 
 The [phone app](apps/phone/README.md) opens the same studio page through an encrypted connection.
 It adds Android microphone access, file selection, clipboard import, and downloads.
-Phone connections are off by default. Enroll a device before you enable the tunnel.
+Phone access starts off. Open **Settings → Phone → Manage phone access → Pair a phone**, scan the code and approve the fingerprint.
 
 The app source lives in `apps/phone`. Its Flutter and Rust builds run separately from the Python studio.
 

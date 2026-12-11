@@ -11,6 +11,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// process, because a standalone dumbpipe process aborts on Android without the
 /// Java VM and application context.
 abstract class PipeTransport {
+  Future<String> deviceKey();
   Future<void> start(String ticket, int port);
   Future<void> stop();
   bool get running;
@@ -92,6 +93,7 @@ class FFIPipeTransport implements PipeTransport {
     );
   }
 
+  @override
   Future<String> deviceKey() async {
     await _load();
     final identity = await _identity();

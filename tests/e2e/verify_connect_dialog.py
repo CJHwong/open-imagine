@@ -30,7 +30,9 @@ def check(name, condition, detail=None):
 
 def connect_fixture(route):
     path = urlsplit(route.request.url).path
-    if path == "/connect/qr.svg":
+    if path == "/connect/status":
+        route.fulfill(json={"available": True, "running": True})
+    elif path == "/connect/qr.svg":
         route.fulfill(content_type="image/svg+xml", body=SYNTHETIC_CODE)
     elif path == "/connect/devices":
         route.fulfill(json={"active": 0, "total": 0, "devices": []})
