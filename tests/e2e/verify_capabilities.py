@@ -249,11 +249,18 @@ def main():
         height = round(page.locator("#look").bounding_box()["height"])
         check("closed rows keep Look short", height < 400, f"{height}px for 8 rows")
         tail = page.locator("#look-adds")
-        prompt_box = page.locator("#prompt").bounding_box()
+        # The prompt's block ends under its Rewrite line, whose cell keeps its height whether or
+        # not the line is drawn, so the first letter moves nothing. A model with no Rewrite hides
+        # the cell, and a hidden cell has no bottom to measure.
+        prompt_end = page.evaluate(
+            """() => Math.max(...['#prompt', '#prompt ~ .control-help-cell']
+              .map(s => document.querySelector(s)).filter(node => node?.getClientRects().length)
+              .map(node => node.getBoundingClientRect().bottom))"""
+        )
         tail_box = tail.bounding_box()
         check(
             "the Look text sits right under the prompt",
-            visible(page, "#look-adds") and 0 <= tail_box["y"] - (prompt_box["y"] + prompt_box["height"]) < 20,
+            visible(page, "#look-adds") and 0 <= tail_box["y"] - prompt_end < 20,
             str(tail_box),
         )
         check(

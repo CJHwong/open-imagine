@@ -127,7 +127,8 @@
       <div class="readout">
         <button type="button" id="controls-toggle" class="icon-btn labeled-action" aria-pressed="true"
           aria-label="Controls" data-i18n-attr='{"aria-label":"pane.controls"}'><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg><span class="control-label" data-i18n="pane.controls">Controls</span></button>
-        <button type="button" id="guide-toggle" class="icon-btn labeled-action" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span class="control-label" data-i18n="ui.action.help">Help</span></button>
+        <button type="button" id="guide-toggle" class="icon-btn labeled-action" aria-expanded="false"
+          aria-label="Help" data-i18n-attr='{"aria-label":"ui.action.help"}'><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span class="control-label" data-i18n="ui.action.help">Help</span></button>
         <div class="menu-anchor">
         <button type="button" id="theme-toggle" class="icon-btn labeled-action" aria-haspopup="dialog" aria-expanded="false"
           aria-controls="settings-dialog" aria-label="Settings"
@@ -236,7 +237,7 @@
           </div>
           <div class="menu" id="templates" role="menu" hidden></div>
           <textarea id="prompt" name="prompt" autofocus rows="4"></textarea>
-          <p class="control-help" id="rewrite-toggle-help" hidden></p>
+          <div class="control-help-cell"><p class="control-help" id="rewrite-toggle-help" hidden></p><p class="control-help control-help-room" id="rewrite-toggle-room" aria-hidden="true" hidden></p></div>
           <look-adds class="look-tail" data-form="image" id="look-adds" hidden></look-adds>
         </div>
 
@@ -391,7 +392,7 @@
             <div class="menu" id="video-adapters" role="menu" hidden></div>
             <textarea id="video-prompt" rows="4" placeholder="Describe how the subject should look and move."
               data-i18n-attr='{"placeholder":"page.video.promptPlaceholder"}'></textarea>
-            <p class="control-help" id="video-rewrite-toggle-help" hidden></p>
+            <div class="control-help-cell"><p class="control-help" id="video-rewrite-toggle-help" hidden></p><p class="control-help control-help-room" id="video-rewrite-toggle-room" aria-hidden="true" hidden></p></div>
           </div>
           <!-- The sentence a Look pick adds to this prompt, under the box the way the image
                form draws its own. -->
@@ -1240,7 +1241,16 @@
   tabbed.addEventListener('change', function (event) {
     setPane(event.matches ? narrowPane : 'preview');
     sizePanes();
+    compactHeader(event.matches);
   });
+  // A phone's header gives its width to the model name, so Help and Settings show their icons
+  // and name themselves the way every icon-only control does.
+  function compactHeader(phone) {
+    ['guide-toggle', 'theme-toggle'].forEach(function (id) {
+      document.getElementById(id).classList.toggle('icon-only', phone);
+    });
+  }
+  compactHeader(tabbed.matches);
   // The tabs' height decides where a pane starts; it changes with the locale and the
   // workspace set.
   function sizePanes() {
@@ -1786,8 +1796,12 @@
   // through the same input event a keystroke raises, so one hook covers both.
   function growVideoPrompt() {
     const prompt = document.getElementById('video-prompt');
-    prompt.style.height = 'auto';
-    prompt.style.height = Math.min(prompt.scrollHeight + 2, 320) + 'px';
+    // The words alone, as growPrompt measures them, so the CSS min-height is the one floor.
+    prompt.style.minHeight = '0';
+    prompt.style.height = '0';
+    const height = prompt.scrollHeight + 2;
+    prompt.style.minHeight = '';
+    prompt.style.height = Math.min(height, 320) + 'px';
   }
 
   // Writes the video prompt the way a person does: the box carries the words, and the event

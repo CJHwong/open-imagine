@@ -1208,8 +1208,8 @@ with sync_playwright() as playwright:
     page.fill("#video-prompt", "short")
     small = page.evaluate("() => document.getElementById('video-prompt').getBoundingClientRect().height")
     check(
-        "the focused video prompt stays expanded for long and short text, at the shared cap",
-        grown == small == 320,
+        "the focused video prompt grows to the shared cap, and short text keeps the focus floor",
+        grown == 320 and small == 160,
         f"grown {grown:.0f}px, short {small:.0f}px",
     )
     page.locator("#video-media-upload").set_input_files(
