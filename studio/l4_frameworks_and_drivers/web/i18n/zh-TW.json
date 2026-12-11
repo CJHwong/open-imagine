@@ -59,12 +59,21 @@
   "form.reason.brackets": "填入每個 {{…}} 空格",
   "form.reason.describe": "描述要改的地方",
   "form.reason.drawRegion": "畫出提示詞指定的區域",
+  "form.reason.heldReferences": {
+    "other": "請移除 {count} 張「{mode}」圖片：這個模式無法使用"
+  },
   "form.reason.eachOrPrompt": "描述各張圖片的改動，或輸入提示詞",
   "form.reason.noReference": "加入要編輯的圖片",
+  "form.reason.noReferencesHere": {
+    "other": "請移除 {count} 張圖片：這個模式不接受圖片"
+  },
   "form.reason.oneImage": "只保留一張圖片，才能畫區域",
   "form.reason.prompt": "輸入提示詞",
   "form.reason.region": "{area} 區域要改什麼？",
   "form.reason.rewrite": "等改寫完成",
+  "form.reason.tooManyReferences": {
+    "other": "請移除 {count} 張圖片：這個模式最多接受 {max} 張"
+  },
   "form.reason.wholeInstruction": "請完整說明 {area} 區域的改動。例如：把布改成綠色。",
   "form.reference.none": "這個模型的生成不能從圖片開始。要從圖片出發，請切換到編輯。",
   "form.reference.limit": {
@@ -979,6 +988,22 @@
   "page.backend.switch": "切換模型",
   "page.backend.switchFailed": "切換失敗：{message}",
   "page.backend.wait": "請等目前工作完成，再切換模型。",
+  "page.switch.dropped": "這些檔案太大，無法帶到這個模型：{names}。請重新加入。",
+  "page.switch.failed": "輸入內容沒有帶到這個模型：{message}",
+  "page.switch.imagesHeld": {
+    "other": "你的 {count} 張「{mode}」圖片會留在表單上，給有「{mode}」的模型使用。要執行這個模式，請先移除它們。"
+  },
+  "page.switch.length": "這個模型沒有 {seconds} 秒的長度，所以表單改用 {kept} 秒。",
+  "page.switch.modeMissing": "這個模型沒有「{mode}」模式，所以表單改用「{opened}」。",
+  "page.switch.noImages": {
+    "other": "這個模式不接受圖片。執行前請移除 {count} 張。"
+  },
+  "page.switch.noSeed": "這個模型不接受種子，每次執行會自己選一個。",
+  "page.switch.shape": "這個模型沒有 {shape} 這個形狀，所以表單使用模型的預設值。",
+  "page.switch.tooManyImages": {
+    "other": "這個模式最多接受 {max} 張圖片。執行前請移除 {count} 張。"
+  },
+  "page.switch.unusedVideo": "有些輸入不適用這個模型。它們會留在表單上，直到你移除。",
   "page.count.title": "選擇結果張數。每個結果會使用下一個隨機種子。",
   "page.download.cancel": "取消",
   "page.download.cancelled": "已取消下載，沒有開始生成。",
@@ -1474,7 +1499,6 @@
   "voice.error.referenceNormalizedTooLarge": "處理後的錄音超過大小上限。",
   "voice.error.referenceNotAudio": "請選擇音訊檔案作為聲音參考。",
   "voice.error.referenceTooLarge": "參考錄音太大。請選擇小於 32 MB 的音訊檔案。",
-  "voice.error.referenceTooLong": "參考錄音必須是 {seconds} 秒以內。",
   "voice.error.withNote": "{message}{note}",
   "voice.error.referenceUnreadable": "無法讀取這個音訊檔案：{message}",
   "voice.error.resultUnreadable": "無法讀取已完成的語音結果。",
@@ -1537,7 +1561,6 @@
   "voice.reason.fillTemplate": "請填寫範本欄位",
   "voice.reason.operationActive": "另一項工作正在處理",
   "voice.reason.paramRange": "{label}必須介於 {minimum} 和 {maximum} 之間",
-  "voice.reason.referenceTooLong": "請選擇 {seconds} 秒以內的參考錄音",
   "voice.reason.withNote": "{message}。{note}",
   "voice.reason.stopAndWait": "請先停止錄音，並等待音訊處理完成。",
   "voice.reason.stopRecording": "請先停止錄音",
@@ -1554,8 +1577,8 @@
   "voice.reference.transcriptHint": "逐字稿須與參考錄音完全一致。修剪錄音後，請同步修改逐字稿。",
   "voice.reference.transcriptLabel": "錄音逐字稿",
   "voice.reference.transcriptPlaceholder": "寫下參考錄音中實際說出的內容。",
-  "voice.reference.trimHint": "較長的錄音會使用前 15 秒。",
-  "voice.reference.trimmed": "{duration}（前 15 秒）",
+  "voice.reference.trimHint": "較長的錄音會使用前 {seconds} 秒。",
+  "voice.reference.trimmed": "{duration}（前 {seconds} 秒）",
   "voice.reference.useHint": "使用單人清晰錄音，最多 {seconds} 秒。生成語音會朗讀你輸入的內容。",
   "voice.script.label": "朗讀內容",
   "voice.script.labelEdit": "修改內容",
@@ -1566,6 +1589,7 @@
   "voice.status.openingMicrophone": "正在開啟麥克風",
   "voice.status.preparingReference": "正在準備參考音訊",
   "voice.status.preparingRequest": "正在準備生成語音",
+  "voice.switch.templateMissing": "這個模型沒有「{template}」範本，所以表單沒有使用它。",
   "voice.template.customInstruction": "自訂指令",
   "voice.template.writeOwn": "自行撰寫",
   "voice.template.writeOwnScript": "自行輸入朗讀內容",

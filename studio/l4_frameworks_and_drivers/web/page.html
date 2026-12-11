@@ -961,6 +961,8 @@
     document.getElementById('media-voice-mode').disabled = disabled;
     document.getElementById('media-music-mode').disabled = disabled;
     document.getElementById('workspace-toggle').disabled = disabled;
+    // Words typed while a model switch is pending would miss the carried record.
+    document.getElementById('controls-panel').inert = backendSwitchPending;
     if (disabled) {
       menus?.closeMenus();
       document.getElementById('workspace-menu').hidden = true;
@@ -3638,6 +3640,168 @@
     if (workspace === 'voice') voiceStudio.resetInputs?.();
   }
 
+  // ---- Inputs across a model switch ------------------------------------------
+  // A model switch reloads the page. The words, the seed, the pictures, the mode, the shape and
+  // the video length are the request itself, so the next model gets them. Steps, guidance, the negative, the
+  // Looks, the effect and the LoRAs are tuned to one model, so each model keeps those in its
+  // own draft. An input the next model cannot take stays where the user sees it and can
+  // remove it, and one notice per switch says why. lib/switch-carry.js holds the record
+  // across the reload.
+  //
+  // The carried pictures replace the ones the next model's own draft held, because they are
+  // the newer request. Pictures for a mode the model lacks, such as Edit pictures on a model
+  // with no Edit, stay on the form marked with that mode. The run waits until they go, so they
+  // never become a starting image, and the mark takes them back to that mode on a model
+  // that has it. The per-image words and the marked region travel with their pictures.
+  function imageSwitchInputs() {
+    const snapshot = imageDraft();
+    const held = snapshot.references.find(function (one) { return one.heldFor; });
+    return {mode: held ? held.heldFor : snapshot.mode, modeLabel: held ? held.heldLabel : formApi.currentMode().label,
+      prompt: snapshot.prompt, seed: snapshot.seed, references: snapshot.references, view: snapshot.view,
+      region: snapshot.region, eachText: snapshot.eachText, eachReference: snapshot.eachReference,
+      size: snapshot.params.size ?? null, resolution: snapshot.params.resolution ?? null};
+  }
+
+  function videoSwitchInputs() {
+    const snapshot = videoDraft();
+    const mode = videoModeList().find(function (one) { return one.id === snapshot.mode; });
+    return {mode: snapshot.mode, modeLabel: mode ? videoModeLabel(mode) : snapshot.mode, prompt: snapshot.prompt,
+      seed: snapshot.seed, ratio: snapshot.ratio, includeAudio: snapshot.includeAudio,
+      seconds: Number(snapshot.frames) / (videoCapabilities()?.frame_rate || 24), assets: snapshot.assets};
+  }
+
+  function withoutImageMedia(inputs) {
+    return {inputs: {...inputs, references: []}, dropped: inputs.references.map(function (one) { return one.name; })};
+  }
+
+  function withoutVideoMedia(inputs) {
+    const assets = inputs.assets;
+    const dropped = [...assets.imageReferences, ...(assets.tray || assets.pictures || []), assets.audio, assets.clip]
+      .filter(Boolean).map(function (one) { return one.name; });
+    return {inputs: {...inputs, assets: {imageReferences: [], pictures: [], tray: [], audio: null, clip: null}}, dropped};
+  }
+
+  // A size the new mode offers stays. Otherwise the same shape at the nearest pixel count
+  // stands in for it, and a shape the mode lacks leaves the mode's own default.
+  function carriedSize(modeId, paramId, value) {
+    const choices = ((MODES[modeId]?.params || []).find(function (param) { return param.id === paramId; }) || {}).choices || [];
+    if (!value || !choices.length) return null;
+    if (choices.some(function (choice) { return choice.value === value; })) return value;
+    const [width, height] = String(value).split('x').map(Number);
+    if (!width || !height) return null;
+    const ratio = width / height;
+    let best = null;
+    choices.forEach(function (choice) {
+      const [w, h] = String(choice.value).split('x').map(Number);
+      if (!w || !h || Math.abs(w / h - ratio) > ratio * 0.01) return;
+      const gap = Math.abs(w * h - width * height);
+      if (!best || gap < best.gap) best = {value: choice.value, gap};
+    });
+    return best ? best.value : null;
+  }
+
+  function switchNotes(carried) {
+    const notes = [];
+    if (carried.error) notes.push(t('page.switch.failed', {message: carried.error}));
+    if (carried.dropped.length) notes.push(t('page.switch.dropped', {names: carried.dropped.join(', ')}));
+    return notes;
+  }
+
+  function applyImageSwitch(carried) {
+    const notes = switchNotes(carried);
+    const inputs = carried.inputs;
+    if (!inputs) return notes;
+    const current = imageDraft();
+    const mode = MODES[inputs.mode];
+    const modeId = mode ? inputs.mode : current.mode;
+    const references = (inputs.references || []).map(function (one) {
+      const {heldFor, heldLabel, ...plain} = one;
+      return mode ? plain : {...plain, heldFor: inputs.mode, heldLabel: inputs.modeLabel};
+    });
+    const room = mode ? mode.max_references || 0 : 0;
+    if (!mode) notes.push(t('page.switch.modeMissing', {mode: inputs.modeLabel, opened: MODES[current.mode].label}));
+    if (!mode && references.length) {
+      notes.push(plural(references.length, t('page.switch.imagesHeld')).replaceAll('{mode}', inputs.modeLabel));
+    } else if (references.length > room) {
+      notes.push(plural(references.length - room, t(room ? 'page.switch.tooManyImages' : 'page.switch.noImages')).replace('{max}', String(room)));
+    }
+    const params = {...current.params};
+    [['size', inputs.size], ['resolution', inputs.resolution]].forEach(function ([id, value]) {
+      const kept = carriedSize(modeId, id, value);
+      if (kept) params[id] = kept;
+      else if (value && (MODES[modeId]?.params || []).some(function (param) { return param.id === id; })) {
+        notes.push(t('page.switch.shape', {shape: value}));
+      }
+    });
+    restoreImageDraft({...current, mode: modeId, prompt: studioUpgradeDraftBlanks(inputs.prompt, draftBlankNames('image')),
+      seed: inputs.seed, references, view: inputs.view ?? current.view, region: inputs.region || current.region,
+      eachText: inputs.eachText || {}, eachReference: inputs.eachReference ?? '', params});
+    return notes;
+  }
+
+  function applyVideoSwitch(carried) {
+    const notes = switchNotes(carried);
+    const inputs = carried.inputs;
+    const capabilities = videoCapabilities();
+    if (!inputs || !capabilities) return notes;
+    const current = videoDraft();
+    const mode = videoModeList().find(function (one) { return one.id === inputs.mode; });
+    if (!mode) notes.push(t('page.switch.modeMissing', {mode: inputs.modeLabel, opened: videoModeLabel(videoModeInForce())}));
+    const ratios = capabilities.shapes.map(function (shape) { return shape.ratio; });
+    const ratio = ratios.includes(inputs.ratio) ? inputs.ratio : current.ratio;
+    if (inputs.ratio && ratio !== inputs.ratio) notes.push(t('page.switch.shape', {shape: inputs.ratio}));
+    // The same length on the new model's frame grid, within its range. A length it cannot
+    // reach moves to its nearest end, and the notice gives both lengths.
+    const step = capabilities.frame_step;
+    const offset = capabilities.min_frames % step;
+    const wanted = Math.round((inputs.seconds * capabilities.frame_rate - offset) / step) * step + offset;
+    const longest = (mode || videoModeInForce()).max_frames || capabilities.max_frames;
+    const frames = String(Math.max(capabilities.min_frames, Math.min(longest, wanted)));
+    const kept = Number(frames) / capabilities.frame_rate;
+    if (Math.abs(kept - inputs.seconds) > 0.5) {
+      const shown = function (seconds) { return seconds.toFixed(1).replace(/\.0$/, ''); };
+      notes.push(t('page.switch.length', {seconds: shown(inputs.seconds), kept: shown(kept)}));
+    }
+    const seeded = capabilities.min_seed !== null && capabilities.max_seed !== null;
+    if (inputs.seed !== '' && !seeded) notes.push(t('page.switch.noSeed'));
+    restoreVideoDraft({...current, mode: mode ? inputs.mode : current.mode, prompt: studioUpgradeDraftBlanks(inputs.prompt, draftBlankNames('video')),
+      seed: seeded ? inputs.seed : '', ratio, frames, includeAudio: inputs.includeAudio, assets: inputs.assets});
+    if (videoStudio.unusedInputsReason()) notes.push(t('page.switch.unusedVideo'));
+    return notes;
+  }
+
+  // Before the reload: the draft of the model being left is written in full, so a switch back
+  // finds its own settings, and the shared inputs go to the record the next page reads.
+  async function stashSwitchInputs(workspace, backend) {
+    if (workspace === 'voice') return voiceStudio.stashForSwitch?.(backend);
+    if (workspace === 'music') return musicStudio.stashForSwitch?.(backend);
+    if (!drafts) return;
+    // A form read before its draft is back would carry, and save, an empty form.
+    await drafts.restored(workspace);
+    if (keeping) {
+      drafts.changedNow(workspace);
+      await drafts.flushed();
+    }
+    const image = workspace === 'image';
+    await drafts.stash({workspace, backend, keeping, inputs: image ? imageSwitchInputs() : videoSwitchInputs(),
+      withoutMedia: image ? withoutImageMedia : withoutVideoMedia});
+  }
+
+  function forgetSwitchInputs(workspace) {
+    drafts?.drop(workspace).catch(function (error) { console.warn('A refused switch left its inputs record:', error); });
+  }
+
+  async function takeSwitchInputs(workspace) {
+    const backend = workspace === 'image' ? STUDIO.backend.id : STUDIO.video?.backend?.id;
+    const carried = await drafts.take(workspace, backend, keeping);
+    if (!carried) return;
+    await (workspace === 'image' ? imageGalleryReady : videoGalleryReady);
+    await drafts.restored(workspace);
+    const notes = workspace === 'image' ? applyImageSwitch(carried) : applyVideoSwitch(carried);
+    drafts.changedNow(workspace);
+    if (notes.length) showToast('info', notes.join(' '));
+  }
+
   document.addEventListener('drafts-ready', function (event) {
     drafts = event.detail.configure({
       clientId: CLIENT_ID, keeping: function () { return keeping; }, notify: showToast,
@@ -3656,6 +3820,12 @@
     });
     const savedWorkspace = keeping && localStorage.getItem('studio-draft-workspace');
     if (!requestedWorkspace && !sharedOperation && ['image', 'video', 'voice', 'music'].includes(savedWorkspace)) applyMediaMode(savedWorkspace);
+    ['image', 'video'].forEach(function (workspace) {
+      takeSwitchInputs(workspace).catch(function (error) {
+        console.warn('The inputs of the last model were not carried:', error);
+        showToast('error', t('page.switch.failed', {message: error.message}));
+      });
+    });
   });
 
   // Shared state never replaces a draft. Results enter the existing browser libraries.
@@ -4174,12 +4344,23 @@
     backendSwitchPending = true;
     setWorkspaceControlsDisabled();
     showToast('info', t('page.backend.selecting', {name: name}));
-    // The same cap as a workspace switch: a dropped connection held this request open, and the
-    // model button stayed locked until the page reloaded.
-    fetch(endpoint, {
-      method: 'POST',
-      body: new URLSearchParams({ backend: id }),
-      signal: AbortSignal.timeout(STUDIO_SWITCH_TIMEOUT_MS),
+    // The inputs are written before the request. Once the server has switched, a state poll can
+    // redraw the form for the new model, and a record read after that would hold the wrong one.
+    // A record for a switch that then fails names a model this page is not on, so the next
+    // page drops it.
+    // The stash waits for the draft restore, and that can wait on a storage prompt, so it gets
+    // the same cap as the request. A switch that outruns it goes ahead without a carry.
+    const stashed = stashSwitchInputs(workspace, id).catch(function (error) {
+      console.warn('The inputs were not carried across the switch:', error);
+    });
+    Promise.race([stashed, new Promise(function (resolve) { setTimeout(resolve, STUDIO_SWITCH_TIMEOUT_MS); })]).then(function () {
+      // The same cap as a workspace switch: a dropped connection held this request open, and
+      // the model button stayed locked until the page reloaded.
+      return fetch(endpoint, {
+        method: 'POST',
+        body: new URLSearchParams({ backend: id }),
+        signal: AbortSignal.timeout(STUDIO_SWITCH_TIMEOUT_MS),
+      });
     })
       .then(function (answer) { return answer.text(); })
       .then(function (text) {
@@ -4189,6 +4370,7 @@
           location.assign(address.toString());
           return;
         }
+        forgetSwitchInputs(workspace);
         toggle.disabled = false;
         toggle.removeAttribute('aria-busy');
         backendSwitchPending = false;
@@ -4196,6 +4378,8 @@
         showToast('error', new DOMParser().parseFromString(text, 'text/html').body.textContent);
       })
       .catch(function (error) {
+        // A timeout or a dropped connection may still have switched the server, so the record
+        // stays for the reload that would follow.
         toggle.disabled = false;
         toggle.removeAttribute('aria-busy');
         backendSwitchPending = false;

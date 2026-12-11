@@ -189,41 +189,34 @@ with sync_playwright() as tool:
       const {waveBytes} = await import('/page/lib/voice-audio.js');
       const blob = waveBytes(new Float32Array(16 * 44100), 44100);
       await studio.useSelection({detail:{action:'clone',blob,start:0,end:16,name:'long-gallery.wav'}});
-      studio.reference = {...studio.reference, transcript:'A long reference.'};
+      studio.setReferenceTranscript('A long reference.');
       studio.setScript('A short script.');
       await studio.updateComplete;
     }""")
+    # The form keeps the whole recording; only the copy Drama-3 receives is cut (AU-02).
     check(
-        "overlong gallery Clone uses the first fifteen seconds",
-        page.evaluate("voiceStudio.reference.duration === 15 && voiceStudio.reference.trimmed"),
+        "overlong gallery Clone keeps the whole clip and uses its first fifteen seconds",
+        page.evaluate("voiceStudio.reference.duration === 16 && voiceStudio.referenceClipped")
+        and "First 15 s" in page.locator(".voice-reference-card").inner_text(),
     )
-    posted = []
-    page.on(
-        "request",
-        lambda request: (
-            posted.append(request.url)
-            if request.method == "POST" and request.url.endswith("/voice/operations")
-            else None
-        ),
-    )
-    page.evaluate(
-        "voiceStudio.reference = {...voiceStudio.reference, duration:16}; voiceStudio.generate({id:'length-check',text:'A short script.'})"
-    )
-    check(
-        "direct single-item generation enforces the same reference limit",
-        not posted and "15 seconds" in page.evaluate("voiceStudio.error"),
-    )
+    check("an overlong reference does not hold a Drama-3 run", not page.locator("#voice-generate").is_disabled())
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="AuK", exact=True).click()
     page.wait_for_function("voiceStudio.capabilities?.backend_id === 'auk_base'")
     check("AuK accepts its longer supported reference", not page.locator("#voice-generate").is_disabled())
+    check(
+        "AuK reads the whole clip",
+        page.evaluate("voiceStudio.reference.duration === 16 && !voiceStudio.referenceClipped"),
+    )
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="Drama-3", exact=True).click()
     page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
-    page.wait_for_function("!voiceStudio.referencePending && voiceStudio.reference.duration === 15")
     check(
-        "switching models automatically trims to the reference limit",
-        not page.locator("#voice-generate").is_disabled(),
+        "a switch back to Drama-3 keeps the whole clip and its words for the first fifteen seconds",
+        page.evaluate(
+            "voiceStudio.reference.duration === 16 && voiceStudio.referenceTranscript === 'A long reference.'"
+        )
+        and not page.locator("#voice-generate").is_disabled(),
     )
     check("the browser reports no page errors", not errors)
     browser.close()

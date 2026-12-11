@@ -291,6 +291,16 @@ H3-Image on CUDA and YuE2 on CUDA build a quantized pack on the first start and 
 `web/page.html` holds the layout and workspace wiring. The other page logic lives in modules under `web/lib/` and `web/components/`,
 which the static route serves. `web/PAGE-REFACTOR.md` is the design for taking it apart into Lit components, light DOM, with no bundler. Read it before you change how the page is built. It also lists the ids, roles and attributes that the e2e checks pin, and those must not move: `tests/e2e/verify_ui.py` is the executable version of that contract.
 
+A model switch reloads the page. `web/lib/switch-carry.js` holds the inputs the next model
+shares across that reload, and the next page reads them once. Each workspace names what it
+shares: the prompt, the seed, the references, the mode, the shape and the video length.
+A refused switch deletes its record. Steps, guidance, the
+negative, Looks, effects, LoRAs and Voice engine settings stay in each model's own draft. With
+Keep on, the record waits in the drafts database. With Keep off, it waits in the tab's
+sessionStorage, never in storage that outlives the tab. An input the next model cannot take
+stays visible, holds the run where it would change the request, and gets one notice per switch.
+A page never drops it in silence and never submits a subset.
+
 The shared header guide is owned by `web/components/studio-guide.js`, independently of any
 preview renderer. Its overlay lives in the shared workspace grid, so preview redraws cannot
 remove it or hide it inside the Image stage. The page supplies the current workspace and model;

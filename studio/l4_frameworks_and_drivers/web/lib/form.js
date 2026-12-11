@@ -133,6 +133,12 @@ function referenceLimit() {
   return maxReferences();
 }
 
+// Pictures a model switch brought for a mode this model lacks, such as Edit pictures on a
+// model with no Edit. They stay on the form, and nothing else joins them, until they go.
+function heldReferences() {
+  return page.references().filter(function (one) { return one.heldFor && one.heldFor !== currentMode().id; });
+}
+
 function firstReference() {
   return page.references()[0];
 }
@@ -147,6 +153,7 @@ function renderReferences() {
   const count = page.references().length;
   const form = page.el.form;
   form.classList.toggle('has-ref', count > 0);
+  document.getElementById('reference-field').hidden = !maxReferences() && !count;
   renderEachChoice();
   page.el.referenceInput.multiple = editing();
   document.getElementById('clear-reference').hidden = count < 2;
@@ -174,6 +181,11 @@ function probeSize(entry) {
 
 // `source` is the id of the frame the image came from; an upload has none.
 function addReference(b64, name, source, dimensions) {
+  const held = heldReferences();
+  if (held.length) {
+    page.notify('info', plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel));
+    return;
+  }
   if (referenceLimit() === 1) page.setReferences([]);
   if (!referenceLimit()) {
     // A paste or a drop still reaches here when the field is hidden.
@@ -694,6 +706,15 @@ function blocker() {
   // a run waits for the press. The keyboard shortcut obeys this for free, since it asks the
   // button's own disabled state.
   if (rewriteStage !== 'idle') return t('form.reason.rewrite');
+  // A model switch keeps every picture, so a form can hold more than this mode takes. The run
+  // waits for the user to choose which go, rather than the page sending a subset.
+  const held = heldReferences();
+  if (held.length) return plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel);
+  const extra = page.references().length - (referenceLimit() || 0);
+  if (extra > 0) {
+    return plural(extra, t(referenceLimit() ? 'form.reason.tooManyReferences' : 'form.reason.noReferencesHere'))
+      .replace('{max}', String(referenceLimit() || 0));
+  }
   if (editing() && !page.references().length) return t('form.reason.noReference');
   // With a region marked, the per area rows are the prompt, so the field is not
   // asked for one.
@@ -1080,7 +1101,8 @@ function applyMode(preserveParams = false) {
   document.getElementById('look').hidden = !currentMode().looks.length;
   // A mode that takes no picture, such as Generate on a model without a starting image,
   // shows no place to add one.
-  document.getElementById('reference-field').hidden = !maxReferences();
+  // Pictures a model switch left on the form stay in sight, so they can be removed.
+  document.getElementById('reference-field').hidden = !maxReferences() && !page.references().length;
   renderLoras();
   // The choice is drawn only where the mode declares it, and the caption says which way it is
   // set, so a mode that composes and nothing else never shows the control or its note.
