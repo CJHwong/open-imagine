@@ -72,10 +72,10 @@ quantize = "bf16"
 [yue_2_nvfp4]
 quantize = "nvfp4"
 
-# MiniMax H3, text or a first and last frame to a 5 to 14 s clip with sound, and pictures with
-# an audio track through the reference workflow. The encoder and both transformers land in
-# NVFP4 from the bf16 release: 1.9 to 2.3 times as fast as FP8 per step, 56.3 GiB held against
-# 93.6 with both in FP8. The first start downloads 196 GiB.
+# MiniMax H3: a 3 to 14.4 s clip with sound from text, keyframes, pictures, reference clips and
+# sounds, or a drive track, and edit, extend or add sound to a clip. The encoder and both
+# transformers land in NVFP4 from the bf16 release: 1.9 to 2.3 times as fast as FP8 per step,
+# 56.3 GiB held against 93.6 with both in FP8. The first start downloads 196 GiB.
 # Base H3 is not offered by default. H3 Flash reads the encoder and the VAEs this section names.
 [minimax_h3]
 model = "MiniMaxAI/MiniMax-H3"

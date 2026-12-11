@@ -179,7 +179,7 @@ Flash takes text, up to three keyframes and an audio track, at the sizes and len
 With the [picture pack](#install-the-flash-picture-pack) it also takes up to nine pictures,
 beside the keyframes, as base H3 does.
 It offers the LoRAs of the `[[minimax_h3.loras]]` tables, with the limits in [LoRAs](#loras).
-No run tried a track or a LoRA on the Flash weights, so either can fail or make a poor clip. A
+No run tried a LoRA on the Flash weights, so one can fail or make a poor clip. A
 LoRA trained on base H3 can fit the distilled weights badly. Flash refuses Fast mode.
 
 ### Install the Flash pack
