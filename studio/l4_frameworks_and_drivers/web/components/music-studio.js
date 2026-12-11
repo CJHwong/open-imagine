@@ -21,7 +21,7 @@ import './gallery-tile.js';
 import './run-button.js';
 import {configureLookRows} from './look-rows.js';
 import {t, plural} from '../lib/i18n.js';
-import {spell} from '../lib/time-format.js';
+import {clock, seconds, spell} from '../lib/time-format.js';
 
 // What a run emptied, kept for this tab so a reload can still put it back. The reference
 // travels as its stored source id, never as bytes.
@@ -1726,7 +1726,7 @@ class MusicStudio extends HTMLElement {
     seek.append(fill);
     const output = document.createElement('output');
     output.className = 'audio-preview-position-value music-sheet-position';
-    output.textContent = '0:00 / ' + this.clockText(timing.seconds);
+    output.textContent = '0:00 / ' + clock(timing.seconds);
     row.append(play, seek, output);
     controls.append(row);
     wrap.append(heading, page, controls);
@@ -1779,11 +1779,7 @@ class MusicStudio extends HTMLElement {
     const elapsed = Math.max(0, Number(event.milliseconds) || 0) / 1000;
     const share = this.scoreTotal ? Math.min(100, elapsed / this.scoreTotal * 100) : 0;
     if (fill) fill.style.width = `${share}%`;
-    if (output) output.textContent = this.clockText(elapsed) + ' / ' + this.clockText(this.scoreTotal || 0);
-  }
-  clockText(value) {
-    const seconds = Math.floor(Math.max(0, value));
-    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    if (output) output.textContent = clock(elapsed) + ' / ' + clock(this.scoreTotal || 0);
   }
   async toggleScorePlayback(song, button) {
     if (this.scoreSynth) { this.stopScore(); return; }
@@ -1832,7 +1828,7 @@ class MusicStudio extends HTMLElement {
       const fill = card?.querySelector('.music-sheet-seek i');
       const output = card?.querySelector('.music-sheet-position');
       if (fill) fill.style.width = '0%';
-      if (output) output.textContent = '0:00 / ' + this.clockText(this.scoreTotal || 0);
+      if (output) output.textContent = '0:00 / ' + clock(this.scoreTotal || 0);
     }
     this.scoreTotal = null;
   }
@@ -2335,7 +2331,6 @@ class MusicStudio extends HTMLElement {
     });
     transport.append(lyrics);
     const error = document.createElement('p'); error.className = 'music-error music-player-error'; error.setAttribute('role', 'status'); error.hidden = true;
-    const clock = value => { const seconds = Math.floor(Math.max(0, value)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; };
     const duration = () => Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
     const sync = () => {
       const length = duration(), ready = length > 0 && audio.readyState > 0 && !audio.error;
@@ -2520,7 +2515,7 @@ class MusicStudio extends HTMLElement {
       artworkButton.setAttribute('aria-keyshortcuts', 'Alt+C');
       artworkButton.addEventListener('click', () => this.generateCover(song));
       const facts = document.createElement('div'); facts.className = 'facts num'; facts.setAttribute('aria-label', t('music.meta.label'));
-      for (const value of [song.model, hasAudio ? t('music.duration.seconds', {value: song.seconds.toFixed(1)}) : t('music.playback.score_only'), Number.isFinite(song.generationSeconds) ? t('music.facts.generated_in', {value: song.generationSeconds.toFixed(1)}) : hasAudio ? t('music.facts.audio') : t('music.facts.abc'), t('music.facts.seed', {value: song.seed})]) { const fact = document.createElement('span'); fact.textContent = value; facts.append(fact); }
+      for (const value of [song.model, hasAudio ? seconds(song.seconds) : t('music.playback.score_only'), Number.isFinite(song.generationSeconds) ? t('music.facts.took', {value: seconds(song.generationSeconds)}) : hasAudio ? t('music.facts.audio') : t('music.facts.abc'), t('music.facts.seed', {value: song.seed})]) { const fact = document.createElement('span'); fact.textContent = value; facts.append(fact); }
       const detailsId = 'music-details-' + this.songs.indexOf(song);
       this.detailsBodies.set(song.id, {id: detailsId, title: hasAudio ? t('music.details.song_title') : t('music.details.score_title'), body: details, footer: downloads});
       const about = document.createElement('div'); about.className = 'about';
@@ -2598,7 +2593,7 @@ class MusicStudio extends HTMLElement {
       thumb.label = t('music.thumb.select', {kind: hasAudio ? t('music.thumb.song') : t('music.thumb.score'), number});
       thumb.onPick = () => this.selectSong(song.id);
       thumb.footer = () => t('music.thumb.meta', {number: String(number).padStart(2, '0'),
-        value: hasAudio ? t('music.thumb.seconds', {value: song.seconds.toFixed(0)}) : t('music.thumb.score')});
+        value: hasAudio ? seconds(song.seconds) : t('music.thumb.score')});
       thumb.content = () => html`${song.coverBlob ? html`<img src=${this.coverUrls.get(song.id)} alt="">` : nothing}<span class="music-playing-state" hidden>${playingMark()}</span>`;
       thumb.overlay = song.coverBlob ? null
         : () => html`<span class="music-thumb-note">${hasAudio ? '♫' : html`<svg class="icon"><use href="#i-score"></use></svg>`}</span>`;

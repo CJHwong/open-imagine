@@ -386,7 +386,7 @@
   line-height: 1.4;
   font-weight: 400;
   font-family: var(--serif);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 #settings-dialog .settings-storage-summary button {
   font-size: 11px;

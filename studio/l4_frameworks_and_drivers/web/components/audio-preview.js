@@ -3,6 +3,7 @@ import {audioPeaks, blobBase64, decodeAudio, downloadAudio, waveBytes} from '../
 
 import {mediaDownloadName, mediaExtension} from '../lib/download-name.js';
 import {t} from '../lib/i18n.js';
+import {clock, seconds} from '../lib/time-format.js';
 
 const MINIMUM_SECONDS = 0.2;
 
@@ -314,7 +315,7 @@ class AudioPreview extends LitElement {
     const cursor = this.duration ? this.position / this.duration * 100 : 0;
     return html`<section class="audio-preview" aria-label=${this.label}>
       <div class="audio-preview-heading"><strong>${this.label}</strong>
-        <span>${ready ? t('audio.preview.selected', {seconds: (this.end - this.start).toFixed(2)}) : this.loading ? t('audio.preview.loading') : t('audio.preview.none')}</span></div>
+        <span>${ready ? t('audio.preview.selected', {time: seconds(this.end - this.start)}) : this.loading ? t('audio.preview.loading') : t('audio.preview.none')}</span></div>
       <div class="audio-preview-wave" style=${`--selection-start:${left}%;--selection-end:${right}%;--playback-position:${cursor}%`}
         @pointerdown=${this._pointer} @pointermove=${event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) this._pointer(event); }}>
         <svg viewBox="0 0 640 80" preserveAspectRatio="none" aria-hidden="true">
@@ -327,7 +328,7 @@ class AudioPreview extends LitElement {
         <div class="audio-preview-selection"></div>
         <div class="audio-preview-playhead" aria-hidden="true"></div>
         <div class="audio-preview-ruler" aria-hidden="true" ?hidden=${!ready}>
-          ${[0, 0.25, 0.5, 0.75, 1].map(fraction => html`<span>${(this.duration * fraction).toFixed(2)} s</span>`)}
+          ${[0, 0.25, 0.5, 0.75, 1].map(fraction => html`<span>${seconds(this.duration * fraction)}</span>`)}
         </div>
         <input class="audio-preview-range audio-preview-range-start" type="range" aria-label=${t('audio.preview.start_handle')}
           min="0" max=${this.duration} step="0.01" .value=${String(this.start)} ?disabled=${!ready}
@@ -346,7 +347,7 @@ class AudioPreview extends LitElement {
         <input type="range" aria-label=${t('audio.preview.position')} min="0" max=${this.duration} step="0.01"
           .value=${String(this.position)} ?disabled=${!ready} aria-valuetext=${t('audio.preview.seconds', {seconds: this.position.toFixed(2)})}
           @input=${this._positionInput}>
-        <output class="audio-preview-position-value">${this.position.toFixed(2)} / ${this.duration.toFixed(2)} s</output>
+        <output class="audio-preview-position-value">${clock(this.position)} / ${clock(this.duration)}</output>
         <label class=${'audio-preview-speed-control' + (this.speed === 1 ? '' : ' is-adjusted')}>
           <span class="control-label">${t('ui.action.speed')}</span>
           <select class="audio-preview-speed" aria-label=${t('audio.preview.speed')}

@@ -1,4 +1,5 @@
 import {t, plural} from '../lib/i18n.js';
+import {seconds as formatSeconds} from '../lib/time-format.js';
 
 // The References tray: what the clip shows or follows, on no frame of its own. It lists the
 // pictures, reference clips and audio references the mode in force declares, in the order the
@@ -36,10 +37,6 @@ export function labelButton(label, name) {
   button.textContent = label;
   button.setAttribute('aria-label', t('video.picture.insert', {label, name}));
   return button;
-}
-
-function formatSeconds(seconds) {
-  return t('video.tray.seconds', {time: seconds.toFixed(1)});
 }
 
 // What the row says about its media: a clip's length and size, a track's length.

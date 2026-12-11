@@ -40,11 +40,11 @@ def stub():
 def spell(seconds):
     """The page's own rounding, from lib/time-format.js."""
     if seconds < 90:
-        return str(max(5, math.floor(seconds / 5 + 0.5) * 5)) + "s"
+        return str(max(5, math.floor(seconds / 5 + 0.5) * 5)) + " s"
     minutes = int(seconds // 60)
     rest = math.floor((seconds % 60) / 15 + 0.5) * 15
     if rest and rest < 60:
-        return str(minutes) + " min " + str(rest) + "s"
+        return str(minutes) + " min " + str(rest) + " s"
     return str(minutes + (1 if rest else 0)) + " min"
 
 

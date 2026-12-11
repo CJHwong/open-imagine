@@ -374,7 +374,7 @@ with sync_playwright() as playwright:
     page.dispatch_event("#prompt", "input")
     check(
         "Turbo text generation shows its measured time estimate",
-        page.locator("#go-sub").inner_text() == "about 10s",
+        page.locator("#go-sub").inner_text() == "about 10 s",
         page.locator("#go-sub").inner_text(),
     )
     paste_prevented = paste_file(page, REFERENCE.read_bytes(), "reference.png", "image/png")
@@ -385,7 +385,7 @@ with sync_playwright() as playwright:
     )
     check(
         "Turbo reference generation shows its measured time estimate",
-        page.locator("#go-sub").inner_text() == "about 10s",
+        page.locator("#go-sub").inner_text() == "about 10 s",
         page.locator("#go-sub").inner_text(),
     )
     page.locator("#strength").evaluate(
@@ -393,7 +393,7 @@ with sync_playwright() as playwright:
     )
     check(
         "Turbo reference estimate follows image strength",
-        page.locator("#go-sub").inner_text() == "about 5s",
+        page.locator("#go-sub").inner_text() == "about 5 s",
         page.locator("#go-sub").inner_text(),
     )
     page.locator("#strength").evaluate(
@@ -411,10 +411,9 @@ with sync_playwright() as playwright:
     check(
         "a reference is its print and its name, with no influence dial",
         page.locator("#video-source-panel .video-reference-options").count() == 0
-        and page.locator("#video-source-panel .video-reference-caption").inner_text()
-        == "reference.png at 0.0 s, frame 0"
+        and page.locator("#video-source-panel .video-reference-caption").inner_text() == "reference.png at 0 s, frame 0"
         and page.locator("#video-source-panel .video-reference").get_attribute("aria-label")
-        == "Select reference reference.png at 0.0 s"
+        == "Select reference reference.png at 0 s"
         and page.locator("#video-source-panel [data-action='reference-frame']").count() == 0,
         page.locator("#video-source-panel .video-reference-caption").inner_text(),
     )
@@ -439,8 +438,8 @@ with sync_playwright() as playwright:
             "rail": 1,
             "chips": 1,
             "markers": 1,
-            "scale": ["0.0 s", "2.5 s", "5.0 s"],
-            "caption": "reference.png at 0.0 s, frame 0",
+            "scale": ["0 s", "2.5 s", "5 s"],
+            "caption": "reference.png at 0 s, frame 0",
             "frame": 0,
             "limit": 121,
         },
@@ -1165,7 +1164,7 @@ with sync_playwright() as playwright:
     page.wait_for_function("() => document.querySelector('#go-sub').textContent.includes('about')")
     check(
         "Turbo edit shows its measured time estimate",
-        page.locator("#go-sub").inner_text() == "about 50s",
+        page.locator("#go-sub").inner_text() == "about 50 s",
         page.locator("#go-sub").inner_text(),
     )
     page.locator("label[for=mode-generate]").click()
@@ -1194,7 +1193,7 @@ with sync_playwright() as playwright:
     check(
         "video duration starts at the documented 121-frame example",
         page.locator("#video-duration").input_value() == "121"
-        and page.locator("#video-duration-value").inner_text() == "5.0 sec"
+        and page.locator("#video-duration-value").inner_text() == "5 s"
         and "121 frames" in page.locator("#video-frame-count").inner_text(),
         page.locator("#video-frame-count").inner_text(),
     )
@@ -1522,7 +1521,7 @@ with sync_playwright() as playwright:
     check(
         "duration follows the frame grid and shows derived output settings",
         page.locator("#video-duration").input_value() == "241"
-        and page.locator("#video-duration-value").inner_text() == "10.0 sec"
+        and page.locator("#video-duration-value").inner_text() == "10 s"
         and "384 × 640" in summary  # noqa: RUF001
         and "241 frames" in summary,
         summary,
@@ -2252,8 +2251,8 @@ with sync_playwright() as playwright:
         and re.search(r"12 frames", generated_details) is not None
         and re.search(r"Random seed\s+7", generated_details) is not None
         and "2 image references" in generated_details
-        and "Took 01:23.2" in generated_details
-        and "01:23.2" in generated_details
+        and "Took 1 min 23 s" in generated_details
+        and "1 min 23 s" in generated_details
         and "An amber kite crosses a blue sky" in generated_details
         and "start.png" not in generated_details
         and "end.png" not in generated_details
@@ -2482,7 +2481,7 @@ with sync_playwright() as playwright:
     )
     check(
         "video loading uses one clear status and an elapsed timer",
-        progress_result.get("preparingText") == "00:05.2 elapsed"
+        progress_result.get("preparingText") == "5 s elapsed"
         and progress_result.get("preparingIndeterminate")
         and progress_result.get("preparingHasNoPercent"),
         str(progress_result),
@@ -2491,7 +2490,7 @@ with sync_playwright() as playwright:
         "video preview uses a quiet status, grain texture, and player-edge timer",
         progress_result.get("supported")
         and progress_result.get("headline") == "Generating, step 4 of 8"
-        and progress_result.get("elapsed") == "00:06.4 elapsed"
+        and progress_result.get("elapsed") == "6 s elapsed"
         and "LTX-2.5" in progress_result.get("previewModel", "")
         and progress_result.get("previewSerial") == "03"
         and "Loading LTX-2.5" not in progress_result.get("previewStatus", "")
@@ -2503,7 +2502,7 @@ with sync_playwright() as playwright:
         and progress_result.get("previewFill") == "50%"
         and progress_result.get("previewPercentLabel") == "50%"
         and progress_result.get("progressName") == "Generating video"
-        and progress_result.get("progressText") == "50%, 00:06.4 elapsed"
+        and progress_result.get("progressText") == "50%, 6 s elapsed"
         and "svg" in progress_result.get("noise", "")
         and not progress_result.get("hasPhaseLabels")
         and not progress_result.get("hasBrandLabel")
@@ -2601,8 +2600,8 @@ with sync_playwright() as playwright:
         video_saved
         and restored_count == 1
         and "An amber kite crosses a blue sky" in restored_details
-        and "Took 01:23.2" in restored_details
-        and "01:23.2" in restored_details
+        and "Took 1 min 23 s" in restored_details
+        and "1 min 23 s" in restored_details
         and restored_thumbnail
         and restored_video,
         f"saved: {video_saved}, restored clips: {restored_count}, details: {restored_details}",
