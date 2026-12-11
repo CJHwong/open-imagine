@@ -379,10 +379,12 @@ def _on_line(line: PeakLine | None, cost: H3Cost) -> float | None:
 # 3.38 GiB free at its lowest. Its point is 115.57 plus 1.5, rounded up: 117.1. That is past
 # what an idle Spark admits with its 8 GiB reserve, 110.95, so a cold Remake of that size is
 # refused; the run took 4.6 GiB of the reserve. Between the two runs the figure is a bound on
-# the line through them, and past R14 the line goes on, a bound as well. Rows are the target's,
-# without its painted frames.
+# the line through them, and past R14 the line goes on, a bound as well. Rows are the target's
+# with its painted frames, each one latent frame more, as a Remake takes up to three: R12 ran with
+# two and R14 with one. Each run is measured at its own rows only; a smaller Remake reads R12's
+# figure as a bound.
 MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB = 87.2
-MINIMAX_H3_CUDA_REMAKE_POINTS = ((h3_rows(832, 480, 226, 0), 111.4), (h3_rows(1280, 704, 124, 0), 117.1))
+MINIMAX_H3_CUDA_REMAKE_POINTS = ((h3_rows(832, 480, 226, 2), 111.4), (h3_rows(1280, 704, 124, 1), 117.1))
 
 
 def picked_lora_ids(raw: object) -> set[str] | None:
@@ -407,12 +409,15 @@ def remake_peak_gib(payload: Mapping[str, object]) -> float | None:
         return None
     if max(width, height) > MINIMAX_H3_CUDA_MAX_DIMENSION:
         return None
-    rows = h3_rows(width, height, frames, 0)
+    media = request_media(payload, REFERENCE)
+    if media is None:
+        return None
+    rows = h3_rows(width, height, frames, media.keyframes)
     (small_rows, small_peak), (large_rows, large_peak) = MINIMAX_H3_CUDA_REMAKE_POINTS
-    if rows <= small_rows:
-        return small_peak
-    if rows == large_rows:
-        return large_peak
+    if rows in (small_rows, large_rows):
+        return small_peak if rows == small_rows else large_peak
+    if rows < small_rows:
+        return Bounded(small_peak)
     slope = (large_peak - small_peak) / (large_rows - small_rows)
     # Rounded up, so a bound never reads under the line it stands on.
     return Bounded(math.ceil(round((small_peak + slope * (rows - small_rows)) * 10, 6)) / 10)

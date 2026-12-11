@@ -310,8 +310,15 @@ R12_REMAKE = {
     "height": 480,
     "num_frames": 226,
     "loras": [{"id": "remake", "strength": 1.0}],
+    "references": [{"frame_index": 0, "image": "a"}, {"frame_index": 113, "image": "b"}],
 }
-R14_REMAKE = {**R12_REMAKE, "width": 1280, "height": 704, "num_frames": 124}
+R14_REMAKE = {
+    **R12_REMAKE,
+    "width": 1280,
+    "height": 704,
+    "num_frames": 124,
+    "references": [{"frame_index": 12, "image": "a"}],
+}
 
 
 def spark_admission(config, enabled, machine_name):

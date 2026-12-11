@@ -581,36 +581,55 @@ def test_each_block_b_and_l1_row_reads_at_least_its_measured_point(name):
 REMAKE = {"mode": "edit", "width": 832, "height": 480, "num_frames": 226, "loras": [{"id": "remake"}]}
 
 
-def test_a_remake_of_the_measured_clip_or_smaller_takes_the_measured_peak():
+def painted(*frames):
+    return [{"frame_index": frame, "image": "a"} for frame in frames]
+
+
+# R12: the cold 832 x 480 x 226 Remake with two painted frames, (67 + 2) x 26 x 15 = 26,910 rows.
+R12 = {**REMAKE, "references": painted(0, 113)}
+# R14: the cold 1280 x 704 x 124 Remake with one painted frame, (37 + 1) x 40 x 22 = 33,440 rows,
+# dropped 115.57 GiB.
+R14 = {**REMAKE, "width": 1280, "height": 704, "num_frames": 124, "references": painted(12)}
+
+
+@pytest.mark.parametrize(("body", "point"), ((R12, 111.4), (R14, 117.1)), ids=("R12", "R14"))
+def test_each_remake_run_reads_its_own_point_as_measured_at_its_own_rows(body, point):
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    assert remake_peak_gib(REMAKE) == 111.4
-    assert remake_peak_gib({**REMAKE, "num_frames": 124}) == 111.4
-    assert not isinstance(remake_peak_gib(REMAKE), Bounded)
+    figure = remake_peak_gib(body)
+    assert figure == point and type(figure) is float
 
 
-# R14: the cold 1280 x 704 x 124 Remake with one painted frame, 32,560 rows, dropped 115.57 GiB.
-R14 = {**REMAKE, "width": 1280, "height": 704, "num_frames": 124, "references": [{"frame_index": 12}]}
-
-
-def test_r14_reads_its_own_point_as_measured():
+def test_a_remake_smaller_than_r12_reads_its_figure_as_a_bound():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    figure = remake_peak_gib(R14)
-    assert figure == 117.1 and type(figure) is float
+    for smaller in (REMAKE, {**R12, "references": painted(0)}, {**R12, "num_frames": 124}):
+        figure = remake_peak_gib(smaller)
+        assert isinstance(figure, Bounded) and figure == 111.4, smaller
+
+
+def test_each_painted_frame_adds_its_rows_to_a_remake():
+    """A Remake takes up to three painted frames, each one latent frame more: near the Spark's
+    ceiling, three of them read higher than none."""
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
+
+    bare = {**REMAKE, "width": 1024, "height": 576, "num_frames": 175}
+    figures = [remake_peak_gib({**bare, "references": painted(*range(0, 30 * count, 30))}) for count in range(4)]
+    read = [figure for figure in figures if figure is not None]
+    assert len(read) == 4 and read == sorted(read) and read[3] > read[0]
 
 
 def test_a_remake_between_or_past_the_two_runs_reads_their_line_as_a_bound():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    slope = (117.1 - 111.4) / (32_560 - 26_130)
+    slope = (117.1 - 111.4) / (33_440 - 26_910)
     # 1024 x 576 x 226: 67 x 32 x 18 = 38,592 rows, past R14. 1024 x 576 x 175: 52 x 32 x 18 =
     # 29,952 rows, between the runs.
     past = remake_peak_gib({**REMAKE, "width": 1024, "height": 576})
     between = remake_peak_gib({**REMAKE, "width": 1024, "height": 576, "num_frames": 175})
-    assert isinstance(past, Bounded) and past == math.ceil((111.4 + slope * (38_592 - 26_130)) * 10) / 10
+    assert isinstance(past, Bounded) and past == math.ceil((111.4 + slope * (38_592 - 26_910)) * 10) / 10
     assert isinstance(between, Bounded) and 111.4 < between < 117.1
-    assert between == math.ceil((111.4 + slope * (29_952 - 26_130)) * 10) / 10
+    assert between == math.ceil((111.4 + slope * (29_952 - 26_910)) * 10) / 10
 
 
 def test_a_remake_the_estimate_cannot_read_has_no_figure():
@@ -619,6 +638,7 @@ def test_a_remake_the_estimate_cannot_read_has_no_figure():
     assert remake_peak_gib({**REMAKE, "width": "wide"}) is None
     assert remake_peak_gib({**REMAKE, "num_frames": 4}) is None
     assert remake_peak_gib({**REMAKE, "width": 1408}) is None
+    assert remake_peak_gib({**REMAKE, "references": "a"}) is None
 
 
 def test_an_edit_that_picks_a_remake_table_takes_the_remake_figure():
