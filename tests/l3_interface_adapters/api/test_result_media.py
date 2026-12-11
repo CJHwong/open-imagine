@@ -233,6 +233,13 @@ def test_a_result_named_again_is_read_once_and_counted_once(monkeypatch):
         ("source", {"result_id": "clip", "with_sound": True}, "A source names a result or carries data, not both."),
         ("audio", {"result_id": "voice", "bogus": 1}, "An audio track that names a result takes no bogus."),
         ("pictures", [{"result_id": "still", "frame_index": 0}], "A picture that names a result takes no frame_index."),
+        # A plan describes a result picture by its size; a run names it and reads the size off it.
+        (
+            "references",
+            [{"kind": "picture", "result_id": "still", "width": 910, "height": 512}],
+            "A picture that names a result takes no height, width.",
+        ),
+        ("pictures", [{"result_id": "still", "width": 910}], "A picture that names a result takes no width."),
         (
             "references",
             [{"kind": "video", "result_id": "clip", "name": "a"}],

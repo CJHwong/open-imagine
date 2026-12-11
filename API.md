@@ -794,10 +794,10 @@ A mode with `max_reference_rows` caps the packed rows its references take togeth
 - A picture keeps its shape, `picture_edge` on its short side, and takes one row per 32-pixel cell.
 - A sound, or a clip's sound, is cut to the clip's length and takes `sound_rows_per_second` rows a second.
 
-A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan counts by the same rule, so a plan never accepts what the run refuses:
+A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan and a run apply the same budget rule to what they hold. A plan entry describes a medium, and a run entry names it: a run names an earlier result with `result_id`, and `item`, only, and refuses a declared size beside them, "A picture that names a result takes no height, width.":
 
 - A picture sent with its `image`, in `pictures` or in `references`, counts at that image's size.
-- A picture entry sent without its `image`, such as one that names an earlier result, counts at the `width` and `height` it declares. A plan judges what the request declares, as it does a source's size. The run reads the bytes and refuses a picture past the limit, so a wrong size can only make the plan hopeful, never let a run through.
+- A picture entry sent without its `image`, such as one that names an earlier result, counts at the `width` and `height` it declares. A plan judges what the request declares, as it does a source's size. The run reads the bytes and refuses a picture past the limit, so a wrong size can only make the plan hopeful, never let a run through. A declared size past 64 megapixels gets `400`, "Choose an image with at most 64 megapixels.", as the image itself would.
 - A picture of `picture_count`, and a picture entry with neither its `image` nor a `width` and `height`, counts at the most a picture takes, a 4:1 picture. The plan then says so in `notes`.
 - A clip, a sound and a reference track, sent or stood in for by `has_audio` in the `reference` role, count as the run counts them, at the clip's full length.
 

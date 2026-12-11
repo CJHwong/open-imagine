@@ -1648,9 +1648,34 @@ def test_a_run_reads_the_picture_and_refuses_one_larger_than_its_plan_declared()
     declared = body(references=[{"kind": "picture", "name": "cast.png", "width": 32, "height": 24}])
     assert plan_request(declared, "video-fake", capabilities(budgeted(336))).pictures == 1
 
-    sent = body(references=[{"kind": "picture", "name": "cast.png", "image": wide_png()}])
+    # The run's entry keeps the declared 32 x 24 beside the image, so a run that trusted the
+    # declaration would take 336 rows and pass. A plan sent the image reads it the same way.
+    sent = body(references=[{"kind": "picture", "name": "cast.png", "image": wide_png(), "width": 32, "height": 24}])
     with pytest.raises(InvalidJob, match=over(448, 336)):
         video_job(sent, capabilities(budgeted(336)))
+    with pytest.raises(InvalidJob, match=over(448, 336)):
+        plan_request(sent, "video-fake", capabilities(budgeted(336)))
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(10**309, 512), (512, 10**309), (64_000_001, 1), (8_001, 8_000)],
+)
+def test_a_plan_refuses_a_declared_size_past_the_pixels_a_run_decodes(width, height):
+    # 64,000,000 pixels is the most the run decodes (MAX_IMAGE_IMPORT_PIXELS). One past it is
+    # refused with the run's own words; 10**309 would otherwise overflow the row count.
+    described = body(references=[{"kind": "picture", "name": "cast.png", "width": width, "height": height}])
+    with pytest.raises(InvalidJob, match="at most 64 megapixels"):
+        plan_request(described, "video-fake", capabilities(budgeted(1024)))
+
+
+def test_a_plan_takes_a_declared_size_at_the_pixel_bound():
+    # Exactly 64,000,000 pixels is a picture the run decodes, so the plan counts it: a square
+    # read at 512 on its short side, 16 x 16 cells, 256 rows.
+    described = body(references=[{"kind": "picture", "name": "cast.png", "width": 8_000, "height": 8_000}])
+    assert plan_request(described, "video-fake", capabilities(budgeted(256))).notes == ()
+    with pytest.raises(InvalidJob, match=over(256, 255)):
+        plan_request(described, "video-fake", capabilities(budgeted(255)))
 
 
 def test_a_plan_sent_its_pictures_adds_no_budget_note():

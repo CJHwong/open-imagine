@@ -40,7 +40,11 @@ from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBa
 from studio.l2_use_cases.plan_video_use_case import PlanVideoRequest, PlanVideoResponse, PlanVideoUseCase
 from studio.l2_use_cases.run_video_use_case import RunVideoUseCase
 from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackendUseCase
-from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
+from studio.l3_interface_adapters.controllers.image_import_controller import (
+    MAX_IMAGE_IMPORT_PIXELS,
+    ImageImportController,
+    decode_image_base64,
+)
 from studio.l3_interface_adapters.controllers.video_media import (
     TRACK_ON_EDIT,
     ListedMedia,
@@ -526,11 +530,15 @@ def _planned_size(entry: Mapping, picture: VideoPicture) -> tuple[int, int] | No
 
 def _declared_size(entry: Mapping) -> tuple[int, int] | None:
     """A described picture's declared width and height, both whole and above 0, or None. The
-    callers pass only an entry `_picture` or `is_declared` already took as an object."""
+    callers pass only an entry `_picture` or `is_declared` already took as an object. A size past
+    the most pixels the run decodes is refused as the run refuses the image: a larger number
+    cannot be a picture, and one past a float's range would break the row count."""
     width, height = entry.get("width"), entry.get("height")
-    if type(width) is int and type(height) is int and width > 0 and height > 0:
-        return width, height
-    return None
+    if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
+        return None
+    if width * height > MAX_IMAGE_IMPORT_PIXELS:
+        raise InvalidJob("Choose an image with at most 64 megapixels.")
+    return width, height
 
 
 def _png_size(png: bytes) -> tuple[int, int]:
