@@ -218,10 +218,10 @@ def check_multimodal(browser, files):
     check("a sound goes to the tray, not the soundtrack", state["drive"] is None)
     check(
         "a clip shows its length and size",
-        state["rows"][1]["facts"] == "3.0 s, 512 \u00d7 288",
+        state["rows"][1]["facts"] == "3 s, 512 \u00d7 288",
         state["rows"][1]["facts"],
     )
-    check("a sound shows its length", state["rows"][2]["facts"].startswith("4.0 s"), state["rows"][2]["facts"])
+    check("a sound shows its length", state["rows"][2]["facts"].startswith("4 s"), state["rows"][2]["facts"])
     wait_labels(page, [["<Picture 1>"], ["<Video 1>"], ["<Audio 1>"]], "each kind numbers on its own")
 
     page.locator(".video-tray-sound").first.click()
