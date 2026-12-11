@@ -1,5 +1,7 @@
 """The base H3 CUDA peak moves with the packed rows of the clip."""
 
+import math
+
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import estimate_peak_gib
 
@@ -587,13 +589,28 @@ def test_a_remake_of_the_measured_clip_or_smaller_takes_the_measured_peak():
     assert not isinstance(remake_peak_gib(REMAKE), Bounded)
 
 
-def test_a_larger_remake_grows_its_transient_with_its_rows_as_a_bound():
+# R14: the cold 1280 x 704 x 124 Remake with one painted frame, 32,560 rows, dropped 115.57 GiB.
+R14 = {**REMAKE, "width": 1280, "height": 704, "num_frames": 124, "references": [{"frame_index": 12}]}
+
+
+def test_r14_reads_its_own_point_as_measured():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    # 1280 x 704 x 226 has 67 x 40 x 22 rows against 67 x 26 x 15: the 24.2 GiB transient
-    # above the 87.2 idle grows by that ratio.
-    figure = remake_peak_gib({**REMAKE, "width": 1280, "height": 704})
-    assert isinstance(figure, Bounded) and figure == round(87.2 + 24.2 * (40 * 22) / (26 * 15), 1)
+    figure = remake_peak_gib(R14)
+    assert figure == 117.1 and type(figure) is float
+
+
+def test_a_remake_between_or_past_the_two_runs_reads_their_line_as_a_bound():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
+
+    slope = (117.1 - 111.4) / (32_560 - 26_130)
+    # 1024 x 576 x 226: 67 x 32 x 18 = 38,592 rows, past R14. 1024 x 576 x 175: 52 x 32 x 18 =
+    # 29,952 rows, between the runs.
+    past = remake_peak_gib({**REMAKE, "width": 1024, "height": 576})
+    between = remake_peak_gib({**REMAKE, "width": 1024, "height": 576, "num_frames": 175})
+    assert isinstance(past, Bounded) and past == math.ceil((111.4 + slope * (38_592 - 26_130)) * 10) / 10
+    assert isinstance(between, Bounded) and 111.4 < between < 117.1
+    assert between == math.ceil((111.4 + slope * (29_952 - 26_130)) * 10) / 10
 
 
 def test_a_remake_the_estimate_cannot_read_has_no_figure():

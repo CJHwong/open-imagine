@@ -19,6 +19,7 @@ them, None past them. Until a run sets a line, it is None and the run is unmeasu
 """
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
@@ -371,12 +372,17 @@ def _on_line(line: PeakLine | None, cost: H3Cost) -> float | None:
 # encoded. Measured on the same DGX Spark through the studio on 2026-12-09: a cold 832 by 480,
 # 226-frame Remake with two painted frames held 92.1 GiB while it encoded, 109.9 GiB through its
 # six forwards and its decode, and idled 87.2 GiB below the baseline afterwards. The peak is the
-# forwards' 109.9, about 1.5 GiB above what was read as the other figures are. Past that clip
-# the transient above the idle grows straight in rows, as the base line does, and the figure is
-# a bound.
+# forwards' 109.9, about 1.5 GiB above what was read as the other figures are.
+#
+# R14, the same Spark on 2026-12-11: a cold 1280 by 704, 124-frame Remake with one painted frame
+# fell 115.57 GiB below its 118.95 GiB baseline at the end of its forwards and completed, with
+# 3.38 GiB free at its lowest. Its point is 115.57 plus 1.5, rounded up: 117.1. That is past
+# what an idle Spark admits with its 8 GiB reserve, 110.95, so a cold Remake of that size is
+# refused; the run took 4.6 GiB of the reserve. Between the two runs the figure is a bound on
+# the line through them, and past R14 the line goes on, a bound as well. Rows are the target's,
+# without its painted frames.
 MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB = 87.2
-MINIMAX_H3_CUDA_REMAKE_PEAK_GIB = 111.4
-MINIMAX_H3_CUDA_REMAKE_ROWS = h3_rows(832, 480, 226, 0)
+MINIMAX_H3_CUDA_REMAKE_POINTS = ((h3_rows(832, 480, 226, 0), 111.4), (h3_rows(1280, 704, 124, 0), 117.1))
 
 
 def picked_lora_ids(raw: object) -> set[str] | None:
@@ -402,10 +408,14 @@ def remake_peak_gib(payload: Mapping[str, object]) -> float | None:
     if max(width, height) > MINIMAX_H3_CUDA_MAX_DIMENSION:
         return None
     rows = h3_rows(width, height, frames, 0)
-    if rows <= MINIMAX_H3_CUDA_REMAKE_ROWS:
-        return MINIMAX_H3_CUDA_REMAKE_PEAK_GIB
-    transient = MINIMAX_H3_CUDA_REMAKE_PEAK_GIB - MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB
-    return Bounded(round(MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB + transient * rows / MINIMAX_H3_CUDA_REMAKE_ROWS, 1))
+    (small_rows, small_peak), (large_rows, large_peak) = MINIMAX_H3_CUDA_REMAKE_POINTS
+    if rows <= small_rows:
+        return small_peak
+    if rows == large_rows:
+        return large_peak
+    slope = (large_peak - small_peak) / (large_rows - small_rows)
+    # Rounded up, so a bound never reads under the line it stands on.
+    return Bounded(math.ceil(round((small_peak + slope * (rows - small_rows)) * 10, 6)) / 10)
 
 
 def estimator_with_remake(remake_ids: frozenset[str], reference_edge: int = REFERENCE_EDGE):
