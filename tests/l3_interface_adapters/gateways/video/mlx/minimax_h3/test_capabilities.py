@@ -128,11 +128,38 @@ def test_every_calibration_run_reads_at_or_above_its_time(mode_id, width, height
     assert "Pictures" not in clip.excludes
 
 
-def test_a_picture_is_priced_on_a_base_edit_and_stays_unpriced_on_flash():
+def test_a_picture_is_priced_on_an_edit_of_either_model():
     base = estimate_clip(_mode(CAPABILITIES, "edit").estimate, 512, 288, 73, source=True, pictures=1)
     flash = estimate_clip(_mode(FLASH_CAPABILITIES, "edit").estimate, 512, 288, 73, source=True, pictures=1)
 
-    assert "Pictures" not in base.excludes and "Pictures" in flash.excludes
+    assert "Pictures" not in base.excludes and "Pictures" not in flash.excludes
+
+
+# The office calibration of 2026-12-11 (mac-ref, block 2), every run cold: (backend, mode, width,
+# height, source frames, new frames, pictures, seconds).
+MAC_BLOCK_2 = (
+    ("minimax_h3", "video_to_audio", 704, 1280, 73, 0, 0, 785.8),
+    ("minimax_h3_flash", "extend", 1280, 704, 145, 73, 0, 840.49),
+    ("minimax_h3_flash", "video_to_audio", 1280, 704, 124, 0, 0, 1201.41),
+    ("minimax_h3_flash", "edit", 1280, 704, 73, 73, 0, 1557.03),
+    ("minimax_h3_flash", "edit", 1280, 704, 73, 73, 9, 2065.88),
+    ("minimax_h3", "edit", 1280, 704, 73, 73, 0, 2062.15),
+)
+
+
+@pytest.mark.parametrize(
+    ("backend", "mode_id", "width", "height", "source", "new", "pictures", "seconds"),
+    MAC_BLOCK_2,
+    ids=lambda value: str(value),
+)
+def test_every_block_2_run_reads_at_or_above_its_time(backend, mode_id, width, height, source, new, pictures, seconds):
+    estimate = _mode(CAPABILITIES if backend == "minimax_h3" else FLASH_CAPABILITIES, mode_id).estimate
+    frames, kept = (source, 0) if mode_id == "video_to_audio" else (new, source)
+
+    clip = estimate_clip(estimate, width, height, frames, source=True, source_frames=kept, pictures=pictures)
+
+    assert clip.total_seconds is not None and seconds <= clip.total_seconds <= seconds * 1.3
+    assert "Pictures" not in clip.excludes
 
 
 def test_mac_remake_reads_at_or_above_its_run():

@@ -308,9 +308,24 @@ BASE_ESTIMATE = VideoEstimate(
 # over all ten Base rows: 35.4 s and 0.794 became 37.5 s and 1.196. Flash keeps its own constant
 # on Base's slope, so its plan only rises. An edit's pictures were unpriced; nine cost 288 s over
 # the bare edit and one cost 7 s, so a Base edit's picture adds 0.3 thousand rows to each step, the
-# least that reads the nine-picture run at or above it. One size and two counts set it, so a picture
-# on Flash stays unpriced. The Flash rows peaked at 39.62 GiB (extend) and 40.12 GiB (video to audio), with 7.31 and
-# 6.93 GiB free at their lowest.
+# least that reads the nine-picture run at or above it. The Flash rows peaked at 39.62 GiB (extend)
+# and 40.12 GiB (video to audio), with 7.31 and 6.93 GiB free at their lowest.
+#
+# The office calibration of 2026-12-11 (mac-ref, block 2, main 75d27bc2), the same path, every run
+# cold. The plans are main's, with the source's size named as the page names it:
+#
+#   mode    model  source           new  pictures  measured  plan before  plan now
+#   V2A     Base   704 x 1280 x 73    -      -      785.8 s     990 s      990 s  +26.0%
+#   Extend  Flash  1280 x 704 x 145  73      -      840.5 s     850 s      850 s   +1.1%
+#   V2A     Flash  1280 x 704 x 124   -      -     1201.4 s    1480 s     1480 s  +23.2%
+#   Edit    Flash  1280 x 704 x 73   73      0     1557.0 s    1540 s     1560 s   +0.2%
+#   Edit    Flash  1280 x 704 x 73   73      9     2065.9 s    1540 s     2070 s   +0.2%
+#   Edit    Base   1280 x 704 x 73   73      0     2062.2 s    2200 s     2200 s   +6.7%
+#
+# The bare Flash edit read 17 s under its run, so its constant rose from 94.2 s to 110.8 s, the least
+# that reads it at or above. A Flash edit's pictures were unpriced; nine cost 509 s over the bare
+# edit, so a Flash edit's picture adds 0.44 thousand rows to each step, the least that reads the
+# nine-picture run at or above it. A Flash Generate's pictures stay unpriced.
 SOURCE_CANVAS = {
     "source_edge": MAX_DIMENSION,
     "source_area": 0.0,
@@ -320,8 +335,9 @@ SOURCE_CANVAS = {
 }
 EXTEND_ROWS = {"source_rows": (0.0, 1.45), "source_frames": 17}
 EDIT_ROWS = {"source_rows": (0.137, 0.833)}
-# What a picture adds to each step of a Base edit, in thousands of rows: see the calibration above.
+# What a picture adds to each step of an edit, in thousands of rows: see the calibrations above.
 EDIT_PICTURE_TOKENS = 0.3
+FLASH_EDIT_PICTURE_TOKENS = 0.44
 # Remake reads its source as an edit does, and the LoRA's 6 forwards replace the model's. mac-ref O6,
 # 2026-12-09, through the studio: 1024 x 576 x 73, 1 painted frame, 974.9 s, the load inside it. The
 # edit's terms read 960 s; the constant here takes the painted frame's rows, and reads 980 s (+0.5%).
@@ -459,8 +475,11 @@ FLASH_ESTIMATE = VideoEstimate(
     excludes=("weight download", "queue wait", "keyframe rows", "LoRA time"),
 )
 
-FLASH_SOURCE_MODES = source_modes(FLASH_ESTIMATE, extend=35.9, score=0.0, edit=94.2)
-FLASH_EXTEND, FLASH_VIDEO_TO_AUDIO, FLASH_EDIT = FLASH_SOURCE_MODES
+FLASH_EXTEND, FLASH_VIDEO_TO_AUDIO, FLASH_EDIT = source_modes(FLASH_ESTIMATE, extend=35.9, score=0.0, edit=110.8)
+FLASH_EDIT = replace(
+    FLASH_EDIT, estimate=replace(edit_estimate(FLASH_ESTIMATE, 110.8), picture_tokens=FLASH_EDIT_PICTURE_TOKENS)
+)
+FLASH_SOURCE_MODES = (FLASH_EXTEND, FLASH_VIDEO_TO_AUDIO, FLASH_EDIT)
 # A Flash edit runs on the picture pack. Without it the record still offers the edit, and the run
 # names the pack it lacks, but it lists only what an MLX edit took before clips and sounds: its
 # source and pictures. A clip or a sound it listed would be refused only at Run.
