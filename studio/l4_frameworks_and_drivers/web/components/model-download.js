@@ -11,6 +11,8 @@
 //
 // The server knows no total size before the download, so the second line shows what is
 // on disk already. It grows while the prepare downloads, which is the progress there is.
+// The status is drawn like a busy run, with the spinner the other progress lines use, and not
+// as the solid run button: nothing in it can be pressed.
 
 import { LitElement, html } from '/page/vendor/lit.js';
 import { t, number } from '../lib/i18n.js';
@@ -315,9 +317,12 @@ class ModelDownload extends LitElement {
         ? html`<span class="download-error">${this.error}</span>`
         : t(stale ? 'page.download.stale_note' : 'page.download.note', {model: this.model.name})}</p>
       <div class="download-actions">
-        <div class="run-button download-progress" id="model-download-progress">
-          <span class="main">${this.stageLabel()}</span>
-          <span class="sub num">${onDisk(this.model.bytes)}</span>
+        <div class="download-progress" id="model-download-progress">
+          <span class="operation-indicator" aria-hidden="true"></span>
+          <span class="download-copy">
+            <span class="main">${this.stageLabel()}</span>
+            <span class="sub num">${onDisk(this.model.bytes)}</span>
+          </span>
         </div>
         <button type="button" class="download-cancel" ?disabled=${this.stage === 'stopping'}
           @click=${() => this.cancel()}>${t('page.download.cancel')}</button>

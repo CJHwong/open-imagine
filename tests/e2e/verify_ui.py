@@ -265,6 +265,141 @@ def keep_switch(page):
     return page.get_by_role("switch", name="Keep in this browser")
 
 
+SWITCH_BOXES = """() => [...document.querySelectorAll('#settings-dialog .settings-switch')].map((track) => {
+  const box = track.getBoundingClientRect();
+  const on = track.matches(':checked, [aria-checked=true], [aria-checked=true] > *');
+  return {id: track.id || track.parentElement.id, width: box.width, height: box.height, on,
+          color: getComputedStyle(track).backgroundColor};
+})"""
+
+
+def verify_settings_frame(browser):
+    """Settings states each scope once, keeps one switch for on and off, and carries no filler."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(URL)
+    page.locator("#go").wait_for(state="attached", timeout=60000)
+
+    # SH-21: no eyebrow, sidebar line or footer line, and every language in view at 1440 x 900.
+    open_settings(page, "appearance")
+    page.wait_for_timeout(300)
+    filler = page.evaluate(
+        """() => ['.settings-eyebrow', '.settings-nav p', '.settings-footer > span']
+          .filter((selector) => document.querySelector(selector))"""
+    )
+    check("SH-21 the settings frame carries no filler lines", not filler, str(filler))
+    languages = page.evaluate(
+        """() => {
+          const view = document.querySelector('.settings-content').getBoundingClientRect();
+          const card = document.querySelector('.settings-languages').closest('.settings-card');
+          return [...document.querySelectorAll('.settings-languages [role=radio]'), card]
+            .map((box) => box.getBoundingClientRect().bottom <= view.bottom);
+        }"""
+    )
+    check(
+        "SH-21 the language card and its options are in view at 1440 x 900",
+        len(languages) == 4 and all(languages),
+        str(languages),
+    )
+
+    # SH-17: the Generation panel names its scope once, and holds no form reset.
+    open_settings(page, "generation")
+    page.wait_for_timeout(300)
+    scope = page.locator("#settings-panel-generation").inner_text().lower()
+    check(
+        "SH-17 the Generation panel states its scope once",
+        scope.count("everyone") + scope.count("all workspaces") == 1,
+        scope[:300],
+    )
+    check(
+        "SH-17 Settings holds no Reset inputs",
+        page.locator("#settings-dialog").get_by_role("button", name="Reset inputs").count() == 0,
+    )
+
+    # SH-18: memory, keep, autoplay and the runtime option are one switch of one size.
+    # A hidden panel's switches measure 0 x 0, so each panel is read while it is shown.
+    boxes = [box for box in page.evaluate(SWITCH_BOXES) if box["width"]]
+    keep_row = {}
+    for section in ("library", "storage"):
+        open_settings(page, section)
+        page.wait_for_timeout(300)
+        boxes += [box for box in page.evaluate(SWITCH_BOXES) if box["width"]]
+        if section == "library":
+            keep_row = {
+                "row": page.locator("#keep-toggle").is_visible(),
+                "mark": page.locator("#keep-toggle .icon").is_visible(),
+            }
+    check(
+        "SH-18 every on/off setting in Settings is the same switch",
+        sorted(box["id"] for box in boxes)
+        == ["autoplay-toggle", "keep-toggle", "require-memory-estimate-toggle", "settings-include-runtime"]
+        and len({(box["width"], box["height"]) for box in boxes}) == 1,
+        str(boxes),
+    )
+    # On and off each read one way, and the two differ, whichever element carries the state.
+    on_colors = {box["color"] for box in boxes if box["on"]}
+    off_colors = {box["color"] for box in boxes if not box["on"]}
+    check(
+        "SH-18 every switch draws on and off the same way",
+        len(on_colors) == 1 and len(off_colors) == 1 and on_colors != off_colors,
+        str(boxes),
+    )
+    check("SH-18 the keep row draws no check mark", keep_row == {"row": True, "mark": False}, str(keep_row))
+    check(
+        "SH-18 the runtime option is a switch",
+        page.locator("#settings-include-runtime").get_attribute("role") == "switch"
+        and "settings-switch" in (page.locator("#settings-include-runtime").get_attribute("class") or ""),
+    )
+
+    # SH-22: the phone card says code, not ticket.
+    open_settings(page, "phone")
+    page.wait_for_timeout(300)
+    phone = page.locator("#settings-panel-phone").inner_text()
+    check("SH-22 the phone card says code, not ticket", "ticket" not in phone.lower(), phone)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+
+    # SH-17: Reset inputs sits with the form it clears, and still clears it.
+    reset = page.locator("#controls-panel").get_by_role("button", name="Reset inputs", exact=True)
+    page.fill("#prompt", "A reset probe")
+    page.wait_for_timeout(400)
+    if reset.count() == 1:
+        reset.click()
+        page.wait_for_timeout(400)
+    check(
+        "SH-17 the form's own Reset inputs clears the form",
+        reset.count() == 1 and page.locator("#prompt").input_value() == "",
+        f"{reset.count()} buttons, prompt {page.locator('#prompt').input_value()!r}",
+    )
+
+    # SH-29: the download status reads as a status in the busy run style, not as a button to press.
+    looks = page.evaluate(
+        """async () => {
+          const download = document.getElementById('model-download');
+          download.stage = 'engine';
+          download.model = {id: 'probe', name: 'Probe', bytes: 12.9e9, missing: ['weights']};
+          download.hidden = false;
+          document.body.setAttribute('data-model-preparing', '');
+          await download.updateComplete;
+          const progress = getComputedStyle(document.getElementById('model-download-progress'));
+          const solid = document.createElement('span');
+          solid.style.background = 'var(--accent-fill)';
+          document.body.append(solid);
+          const fill = getComputedStyle(solid).backgroundColor;
+          solid.remove();
+          const spinner = document.querySelector('#model-download-progress .operation-indicator');
+          return {progress: progress.backgroundColor, fill, spinner: Boolean(spinner?.offsetWidth)};
+        }"""
+    )
+    check(
+        "SH-29 the download status uses the shared progress style, not the solid run button",
+        looks["progress"] not in (looks["fill"], "rgba(0, 0, 0, 0)") and looks["spinner"],
+        str(looks),
+    )
+    context.close()
+
+
 def broken_store_page(browser, fault):
     """A fresh page whose browser store is broken by `fault`."""
     context = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -3173,6 +3308,7 @@ with sync_playwright() as playwright:
         release_page.locator("#settings-error").inner_text(),
     )
     release_context.close()
+    verify_settings_frame(browser)
 
     # A middle-width window can put its controls aside; a phone has tabs and a wide window room.
     for width, offered in ((390, False), (860, True), (1440, False)):

@@ -12,7 +12,6 @@ from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
-from settings_controls import open_settings
 
 from studio.l1_entities.model_asset import ModelAsset
 from studio.l4_frameworks_and_drivers.model_readiness_gateway import UNFINISHED, FileModelReadinessGateway
@@ -175,9 +174,7 @@ with sync_playwright() as tool:
     page.locator('label[for="voice-mode-clone"]').click()
     page.fill("#voice-text", "A reset probe")
     page.wait_for_timeout(400)
-    open_settings(page, "generation")
     page.get_by_role("button", name="Reset inputs", exact=True).click()
-    page.keyboard.press("Escape")
     page.wait_for_timeout(400)
     check("AU-15 a reset returns AuK to the mode it opened on", page.locator("#voice-mode-design").is_checked())
     # A model may open on a mode other than its first tab; the reset follows the record.
@@ -187,9 +184,7 @@ with sync_playwright() as tool:
     )
     page.fill("#voice-text", "A second reset probe")
     page.wait_for_timeout(400)
-    open_settings(page, "generation")
     page.get_by_role("button", name="Reset inputs", exact=True).click()
-    page.keyboard.press("Escape")
     page.wait_for_timeout(400)
     check("AU-15 a reset returns to the record's default mode", page.locator("#voice-mode-clone").is_checked())
 

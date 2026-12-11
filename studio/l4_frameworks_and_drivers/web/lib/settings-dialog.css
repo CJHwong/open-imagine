@@ -71,14 +71,8 @@
   padding: 25px 30px 22px;
   border-bottom: 1px solid var(--line);
 }
-.settings-eyebrow {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  color: var(--text-3);
-}
 #settings-title {
-  margin: 7px 0 0;
+  margin: 0;
   font-family: var(--serif);
   font-weight: 400;
   font-size: 32px;
@@ -127,13 +121,6 @@
 }
 [aria-selected="true"] .settings-nav-arrow {
   opacity: 1;
-}
-.settings-nav p {
-  margin: auto 10px 4px;
-  padding-top: 32px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--text-3);
 }
 .settings-content {
   padding: 28px 32px;
@@ -284,11 +271,16 @@
   flex: none;
   white-space: nowrap;
 }
+/* The language card puts its options in one row under its heading, so all three stay in view. */
+.settings-card:has(.settings-languages) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
 .settings-languages {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 5px;
-  flex-shrink: 0;
 }
 #settings-dialog .settings-languages button {
   padding: 7px 9px;
@@ -309,29 +301,42 @@
 .settings-languages [aria-checked="true"] .icon {
   opacity: 1;
 }
-#settings-dialog #require-memory-estimate-toggle {
+/* One switch for every on/off setting: the memory check, the gallery's keep and autoplay, and
+   the runtime cleanup. It is a button, a checkbox, or a track inside a switch row, so the track
+   and its thumb are drawn as a background that each of the three can carry. The :hover
+   selectors keep the dialog's button hover from painting over the track. */
+#settings-dialog .settings-switch,
+#settings-dialog .settings-switch:hover {
+  appearance: none;
+  display: block;
   flex: 0 0 42px;
   width: 42px;
   height: 24px;
-  padding: 3px;
-  background: var(--chrome-3);
+  margin: 0;
+  padding: 0;
   border: 0;
-  border-radius: 20px;
+  border-radius: 12px;
+  cursor: pointer;
+  background: radial-gradient(circle, var(--text-3) 9px, transparent 9.5px) 0 0 / 24px 24px
+    no-repeat var(--chrome-3);
+  transition: background-position 0.15s;
 }
-#require-memory-estimate-toggle span {
-  display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--text-3);
-  transition: transform 0.15s;
+#settings-dialog .settings-switch[aria-checked="true"],
+#settings-dialog .settings-switch[aria-checked="true"]:hover,
+#settings-dialog [aria-checked="true"] > .settings-switch,
+#settings-dialog .settings-switch:checked {
+  background: radial-gradient(circle, var(--chrome) 9px, transparent 9.5px) 18px 0 / 24px 24px
+    no-repeat var(--accent);
 }
-#settings-dialog #require-memory-estimate-toggle[aria-checked="true"] {
-  background: var(--accent);
+#settings-dialog .settings-switch:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
-#require-memory-estimate-toggle[aria-checked="true"] span {
-  transform: translateX(18px);
-  background: var(--chrome);
+#settings-dialog .settings-tools [role="switch"] > .settings-switch {
+  margin-left: auto;
+}
+#settings-dialog .settings-tools [role="switch"] > .icon {
+  display: none;
 }
 .settings-note {
   font-size: 11px;
@@ -361,9 +366,6 @@
   width: 15px;
   height: 15px;
   color: var(--text-3);
-}
-.settings-tools [role="switch"][aria-checked="true"] .icon {
-  color: var(--accent);
 }
 .settings-storage-summary {
   display: flex;
@@ -400,8 +402,7 @@
   border-bottom: 1px solid var(--line);
   cursor: pointer;
 }
-.settings-model-row input,
-.settings-runtime input {
+.settings-model-row input {
   accent-color: var(--accent);
   width: 16px;
   height: 16px;
@@ -460,6 +461,7 @@
 }
 .settings-runtime {
   display: flex;
+  justify-content: space-between;
   gap: 10px;
   align-items: center;
   font-size: 11px;
@@ -511,14 +513,10 @@
   display: flex;
   gap: 14px;
   align-items: center;
+  justify-content: flex-end;
   padding: 15px 24px;
   border-top: 1px solid var(--line);
   background: var(--chrome-2);
-}
-.settings-footer > span {
-  font-size: 10px;
-  color: var(--text-3);
-  margin-right: auto;
 }
 #settings-dialog #settings-api button {
   border: 0;
@@ -560,8 +558,7 @@
     white-space: nowrap;
   }
   .settings-nav .icon,
-  .settings-nav-arrow,
-  .settings-nav p {
+  .settings-nav-arrow {
     display: none;
   }
   .settings-content {
@@ -578,15 +575,9 @@
     padding: 15px;
     gap: 15px;
   }
-  .settings-languages {
-    max-width: 55%;
-  }
   .settings-footer {
     padding: 12px 16px;
     gap: 6px;
-  }
-  .settings-footer > span {
-    display: none;
   }
   #settings-api {
     margin-right: auto;
