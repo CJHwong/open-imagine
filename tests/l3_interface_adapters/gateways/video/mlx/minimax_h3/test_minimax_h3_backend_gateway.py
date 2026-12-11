@@ -1937,3 +1937,29 @@ def test_a_listed_sound_takes_loras_by_the_same_rule_as_a_track(offered):
     with pytest.raises(InvalidJob, match="applies no LoRA to a clip that follows a track"):
         MinimaxH3BackendGateway(offered).run(listed)
     offered.run_process.assert_not_called()
+
+
+def test_flash_sends_a_listed_sound_as_base_does(flash_pictures_ready):
+    # Row 4 of the MLX GPU requests: a picture, then a listed sound, at 512 x 288 x 124.
+    context = with_reference_pack(flash_pictures_ready)
+    sent = []
+
+    def execute(_command, **options):
+        sent.append(json.loads(options["input_bytes"]))
+        options["consume_output"](b"\0\0\0\x18ftypisom")
+
+    context.run_process = execute
+    row = job(num_frames=124, pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"))
+
+    context.capabilities = CAPABILITIES
+    MinimaxH3BackendGateway(context).run(row)
+    context.capabilities = flash_capabilities(True)
+    MinimaxH3FlashBackendGateway(context).run(row)
+
+    base, flash = sent
+    assert [entry["kind"] for entry in base["references"]] == ["picture", "audio"]
+    assert flash["references"] == base["references"]
+    # A listed sound is a reference, never the drive.
+    assert base["audio"] is None and flash["audio"] is None
+    differ = {key for key in base.keys() | flash.keys() if base.get(key) != flash.get(key)}
+    assert differ == {"flash", "forwards"}

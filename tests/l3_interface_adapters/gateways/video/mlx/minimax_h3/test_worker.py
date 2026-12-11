@@ -929,6 +929,71 @@ def test_worker_hands_the_ordered_references_to_the_engine_from_memory(fake_engi
     assert not list(tmp_path.iterdir())
 
 
+def test_flash_hands_a_listed_sound_to_the_engine_as_base_does(fake_engine, tmp_path, monkeypatch):
+    # Row 4 of the MLX GPU requests: a picture, then a listed sound, at 512 x 288 x 124. Flash only
+    # changes the pack and adds its schedule; the sound reaches the engine's install the same way.
+    monkeypatch.chdir(tmp_path)
+    seen = ordered_references(monkeypatch)
+    flash = worker.load_module(Path(worker.__file__).with_name("flash.py"), "flash_flags")
+    load = worker.load_module
+    monkeypatch.setattr(
+        worker,
+        "load_module",
+        lambda path, name: (
+            SimpleNamespace(install=lambda engine: flash.schedule_flags()) if "flash" in name else load(path, name)
+        ),
+    )
+    runs = {}
+
+    def main():
+        runs[len(runs)] = {"argv": list(sys.argv), "entries": seen["entries"], "paths": seen["paths"]}
+        fake_engine.save_mp4(None, np.zeros((124, 288, 512, 3), np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    sound = b"\0\0\0\x18ftypfake" + json.dumps({"channels": 2, "rate": 32000, "seconds": 8}).encode()
+    references = [
+        {"kind": "picture", "data": base64.b64encode(png(910, 512, [(255, 0, 0)])).decode()},
+        {"kind": "audio", "data": base64.b64encode(sound).decode()},
+    ]
+    row = request(width=512, height=288, frames=124, references=references, picture_size=512)
+
+    worker.render(fake_engine, tmp_path, row, lambda _: None)
+    worker.render(fake_engine, tmp_path, {**row, "flash": True, "forwards": 6}, lambda _: None)
+
+    base, flashed = runs[0], runs[1]
+    paths = [str(worker.MEMORY / f"reference-{index}") for index in range(2)]
+    expected = [*(argument for path in paths for argument in ("--reference", path)), "--reference-size", "512"]
+    tail = ["--", "private test words"]
+    assert base["argv"][-len(expected) - 2 :] == [*expected, *tail]
+    # The same references, in the same order, before the Flash schedule.
+    assert flashed["argv"][-len(expected) - 6 :] == [*expected, *flash.schedule_flags(), *tail]
+    assert Path(base["argv"][base["argv"].index("--dit") + 1]).name == "h3-ref-dit-q8"
+    assert Path(flashed["argv"][flashed["argv"].index("--dit") + 1]).name == "h3-flash-ref-dit-q8"
+    assert "--audio-drive" not in base["argv"] + flashed["argv"]
+
+    # Every other flag is the same, but the step count: Flash runs six forwards, base eight.
+    def rest(argv):
+        steps = argv.index("--steps")
+        assert argv[steps + 1] in ("9", "7")
+        dit = argv.index("--dit")
+        return [
+            value for index, value in enumerate(argv[: argv.index("--reference")]) if index not in (dit + 1, steps + 1)
+        ]
+
+    assert rest(base["argv"]) == rest(flashed["argv"])
+    assert (base["argv"][base["argv"].index("--steps") + 1], flashed["argv"][flashed["argv"].index("--steps") + 1]) == (
+        "9",
+        "7",
+    )
+    assert base["paths"] == flashed["paths"] == {path: index for index, path in enumerate(paths)}
+    (none, heard), (none_again, heard_again) = base["entries"], flashed["entries"]
+    assert none is None and none_again is None
+    # Eight seconds cut to the 124 frames of the target, the same samples on both.
+    assert heard.wave.shape == (2, round(124 / 24 * 32000))
+    assert np.array_equal(heard.wave, heard_again.wave)
+
+
 def test_worker_reads_a_clip_at_the_edge_the_request_names(fake_engine, tmp_path, monkeypatch):
     seen = ordered_references(monkeypatch)
 
