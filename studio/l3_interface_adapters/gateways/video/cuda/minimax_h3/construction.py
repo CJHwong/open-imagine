@@ -27,7 +27,9 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities im
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (
-    estimate_peak_gib as base_estimate_peak_gib,
+    MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB,
+    estimator_with_remake,
+    remake_ceiling,
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
@@ -162,10 +164,27 @@ def probe_child(config: ModelConfigurationGateway) -> StdioChild:
 
 def base_memory_estimator(config):
     """The base figure holds for the measured model only, as the footprint beside it does. A clip
-    reference's rows follow the configured edge."""
+    reference's rows follow the configured edge, and an edit on a bf16 FL2VA table takes the
+    Remake figure."""
     if not _shared_model_is_measured(config):
         return _unmeasured
-    return partial(base_estimate_peak_gib, reference_edge=reference_edge(config))
+    return estimator_with_remake(remake_ids(config), reference_edge(config))
+
+
+def base_memory_ceiling(config):
+    """The Remake figure, on the measured model only. Every other run has no ceiling."""
+    if not _shared_model_is_measured(config):
+        return _unmeasured
+    return remake_ceiling(remake_ids(config))
+
+
+def remake_ids(config: ModelConfigurationGateway) -> frozenset[str]:
+    """The LoRA tables whose run lands FL2VA in bf16."""
+    return frozenset(
+        lora_id
+        for lora_id, transformer in lora_tables(config).transformers().items()
+        if TRANSFORMER_RUNS[transformer].get("weights") == "bf16"
+    )
 
 
 def _unmeasured(payload) -> None:
@@ -181,8 +200,11 @@ def _shared_model_is_measured(config: ModelConfigurationGateway) -> bool:
 
 def footprint_for_config(config: ModelConfigurationGateway) -> float | None:
     # A studio idle with both transformers loaded had 62.3 GiB less free memory than before its
-    # first clip, on the DGX Spark on 2026-11-28. The weights alone are 56.3 GiB.
-    return 62.3 if _shared_model_is_measured(config) else None
+    # first clip, on the DGX Spark on 2026-11-28. The weights alone are 56.3 GiB. A Remake table
+    # lets the child idle on FL2VA in bf16 instead, which holds more; the credit keeps 62.3.
+    if not _shared_model_is_measured(config):
+        return None
+    return MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB if remake_ids(config) else 62.3
 
 
 def credit_for_config(config: ModelConfigurationGateway) -> float | None:
@@ -202,6 +224,7 @@ PROVIDER = ModelProvider(
     minimax_h3_cuda_backend,
     settings=(("minimax_h3", H3_KEYS),),
     estimator=base_memory_estimator,
+    ceiling=base_memory_ceiling,
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="MiniMax H3",

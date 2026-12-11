@@ -183,6 +183,13 @@ def test_a_clip_frame_takes_the_cells_of_the_canvas_the_runtime_reads_it_on(edge
         assert clip_cells(width, height, edge) == wide // 32 * (tall // 32), (width, height)
 
 
+def test_a_clip_on_an_area_the_run_names_keeps_that_area():
+    # A Remake puts its source within the 1280 x 704 canvas it makes, past diffusers' 1.75 cap.
+    assert clip_cells(1408, 704, 704, 1280 * 704) == 42 * 21
+    assert clip_cells(1408, 704, 704) == 41 * 21
+    assert widest_clip_cells(704, 1280 * 704) == 912 > widest_clip_cells(704) == 880
+
+
 @pytest.mark.parametrize("edge", [288, 512])
 def test_the_widest_clip_canvas_is_the_largest_any_ratio_rounds_to(edge):
     def cells(width, height):

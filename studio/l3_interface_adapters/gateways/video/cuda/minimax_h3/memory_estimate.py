@@ -18,11 +18,13 @@ of the run (`h3_layout.H3Cost`): measured at a measured run's rows, Bounded betw
 them, None past them. Until a run sets a line, it is None and the run is unmeasured.
 """
 
+import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.reference import PICTURE, REFERENCE, VIDEO
+from studio.l1_entities.reference import KEYFRAME, PICTURE, REFERENCE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
@@ -364,3 +366,159 @@ def _on_line(line: PeakLine | None, cost: H3Cost) -> float | None:
     if figure is None:
         return None
     return figure if cost.exact else Bounded(figure)
+
+
+# A Remake swaps both NVFP4 transformers for FL2VA in bf16, and frees the encoder once it has
+# encoded. Measured on the same DGX Spark through the studio on 2026-12-09: a cold 832 by 480,
+# 226-frame Remake with two painted frames held 92.1 GiB while it encoded, 109.9 GiB through its
+# six forwards and its decode, and idled 87.2 GiB below the baseline afterwards. The peak is the
+# forwards' 109.9, about 1.5 GiB above what was read as the other figures are.
+#
+# R14, the same Spark on 2026-12-11: a cold 1280 by 704, 124-frame Remake with one painted frame
+# fell 115.57 GiB below its 118.95 GiB baseline at the end of its forwards and completed, with
+# 3.38 GiB free at its lowest. Its point is 115.57 plus 1.5, rounded up: 117.1. That is past
+# what an idle Spark admits with its 8 GiB reserve, 110.95, so a cold Remake of that size is
+# refused; the run took 4.6 GiB of the reserve. Between the two runs the figure is a bound on
+# the line through them, and past R14 the line goes on, a bound as well. Rows are every row the
+# child packs (`remake_cost`). Both runs remade the same 832 by 480, 226-frame source: R12 with
+# painted frames at 12 and 184, R14 with one at 12, each painted frame 832 by 480.
+MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB = 87.2
+R12_REMAKE_ROWS = 59254
+R14_REMAKE_ROWS = 71474
+MINIMAX_H3_CUDA_REMAKE_POINTS = ((R12_REMAKE_ROWS, 111.4), (R14_REMAKE_ROWS, 117.1))
+
+
+def picked_lora_ids(raw: object) -> set[str] | None:
+    """The ids of the request's LoRA picks, or None for a value this cannot read."""
+    if raw in (None, "", [], ()):
+        return set()
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(raw, list) or not all(isinstance(pick, Mapping) for pick in raw):
+        return None
+    return {str(pick.get("id")) for pick in raw}
+
+
+def remake_peak_gib(payload: Mapping[str, object]) -> float | None:
+    width = _positive_integer(payload.get("width", 832))
+    height = _positive_integer(payload.get("height", 480))
+    frames = _positive_integer(payload.get("num_frames", 124))
+    if width is None or height is None or frames is None or frames < 5:
+        return None
+    if max(width, height) > MINIMAX_H3_CUDA_MAX_DIMENSION:
+        return None
+    cost = remake_cost(payload, width, height, frames)
+    if cost is None:
+        return None
+    figure = _on_remake_line(cost.rows)
+    return figure if cost.exact or isinstance(figure, Bounded) else Bounded(figure)
+
+
+def _on_remake_line(rows: int) -> float:
+    """The figure at `rows`: a run's own at its rows, and a bound under, between and past them."""
+    (small_rows, small_peak), (large_rows, large_peak) = MINIMAX_H3_CUDA_REMAKE_POINTS
+    if rows == small_rows:
+        return small_peak
+    if rows == large_rows:
+        return large_peak
+    if rows < small_rows:
+        return Bounded(small_peak)
+    slope = (large_peak - small_peak) / (large_rows - small_rows)
+    # Rounded up, so a bound never reads under the line it stands on.
+    return Bounded(math.ceil(round((small_peak + slope * (rows - small_rows)) * 10, 6)) / 10)
+
+
+def remake_cost(payload: Mapping[str, object], width: int, height: int, frames: int) -> H3Cost | None:
+    """Every row of a Remake on the child, as `remake_payload` lays it out: the target with a
+    keyframe for each painted frame, the source without its sound on the target's short edge and
+    area, and each painted frame again as a picture on that edge. A size or a length the payload
+    does not name takes the most it can be, and the cost is then a bound. None for references
+    this cannot read."""
+    if request_media(payload, REFERENCE) is None:
+        return None
+    references = payload.get("references") or []
+    assert isinstance(references, list)  # request_media read it
+    painted = [entry for entry in references if entry.get("kind") in (None, KEYFRAME)]
+    edge = min(width, height)
+    cost = target_cost(width, height, frames, len(painted))
+    cost += reference_cost(_remake_source(payload), frames, edge, edge, clip_area=width * height)
+    for entry in painted:
+        size = (_positive_integer(entry.get("width")), _positive_integer(entry.get("height")))
+        known = None not in size
+        cost += reference_cost(ReferenceFacts(PICTURE, *(size if known else (None, None))), frames, edge, edge)
+    return cost
+
+
+def _remake_source(payload: Mapping[str, object]) -> ReferenceFacts:
+    """The source as `_source_facts` reads it, without the sound Remake holds as its drive."""
+    return replace(_source_facts(payload), sound=False)
+
+
+def estimator_with_remake(remake_ids: frozenset[str], reference_edge: int = REFERENCE_EDGE):
+    """The base figure on `reference_edge`, and the Remake figure for an edit that picks a LoRA on
+    bf16 FL2VA."""
+
+    def estimate(payload: Mapping[str, object]) -> float | None:
+        if not remake_ids or payload.get("mode") != "edit":
+            return estimate_peak_gib(payload, reference_edge)
+        picked = picked_lora_ids(payload.get("loras"))
+        if picked is None:
+            return None
+        return remake_peak_gib(payload) if picked & remake_ids else estimate_peak_gib(payload, reference_edge)
+
+    return estimate
+
+
+def remake_ceiling(remake_ids: frozenset[str]):
+    """The fewest-rows Remake figure for an edit that picks a LoRA on bf16 FL2VA, and None for every
+    other run. Admission refuses a Remake whose figure and the reserve pass the machine, with the
+    check on or off. R14 (1280 x 704 x 124) completed with 3.38 GiB free, inside the 8 GiB reserve;
+    main runs that size on NVFP4 FL2VA, unchecked."""
+
+    def ceiling(payload: Mapping[str, object]) -> float | None:
+        if payload.get("mode") != "edit":
+            return None
+        picked = picked_lora_ids(payload.get("loras"))
+        return remake_floor_gib(payload) if picked and picked & remake_ids else None
+
+    return ceiling
+
+
+# The child refuses a source of fewer than two frames.
+SHORTEST_SOURCE_FRAMES = 2
+
+
+def remake_floor_gib(payload: Mapping[str, object]) -> float | None:
+    """The Remake figure with each size and length the payload does not name at its fewest rows: a
+    square source on the short edge, two frames long, and square painted frames. A request names
+    neither before its run, so the ceiling refuses it then only when no source and no painted
+    frame could fit. At Run the decoded sizes are named, and the ceiling reads the full figure."""
+    width = _positive_integer(payload.get("width", 832))
+    height = _positive_integer(payload.get("height", 480))
+    if width is None or height is None:
+        return None
+    edge = min(width, height)
+    filled = dict(payload)
+    if (
+        _positive_integer(payload.get("source_width")) is None
+        or _positive_integer(payload.get("source_height")) is None
+    ):
+        filled.update(source_width=edge, source_height=edge)
+    if _positive_integer(payload.get("source_frames")) is None:
+        filled["source_frames"] = SHORTEST_SOURCE_FRAMES
+    references = payload.get("references")
+    if isinstance(references, list):
+        filled["references"] = [_sized_keyframe(entry, edge) for entry in references]
+    return remake_peak_gib(filled)
+
+
+def _sized_keyframe(entry: object, edge: int) -> object:
+    """A keyframe without a size as a square on `edge`; any other entry as it is."""
+    if not isinstance(entry, Mapping) or entry.get("kind") not in (None, KEYFRAME):
+        return entry
+    if _positive_integer(entry.get("width")) is not None and _positive_integer(entry.get("height")) is not None:
+        return entry
+    return {**entry, "width": edge, "height": edge}

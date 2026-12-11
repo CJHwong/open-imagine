@@ -164,13 +164,15 @@ def target_cost(width: int, height: int, frames: int, keyframes: int = 0, histor
     )
 
 
-def reference_cost(facts: ReferenceFacts, frames: int, edge: int, picture_edge: int) -> H3Cost:
-    """The rows one reference adds to a run that makes `frames`. A clip sits on `edge`, a picture
-    on `picture_edge`."""
+def reference_cost(
+    facts: ReferenceFacts, frames: int, edge: int, picture_edge: int, clip_area: int | None = None
+) -> H3Cost:
+    """The rows one reference adds to a run that makes `frames`. A clip sits on `edge`, within
+    `clip_area` pixels when the run names them, and a picture on `picture_edge`."""
     if facts.kind == PICTURE:
         return _picture_cost(facts, picture_edge)
     if facts.kind == VIDEO:
-        return _clip_cost(facts, frames, edge)
+        return _clip_cost(facts, frames, edge, clip_area)
     if facts.kind == AUDIO:
         return H3Cost(reference_audio=_sound_rows(facts.seconds, frames), exact=facts.seconds is not None)
     raise ValueError(f"H3 counts no reference of kind {facts.kind!r}.")
@@ -189,11 +191,11 @@ def _picture_cost(facts: ReferenceFacts, edge: int) -> H3Cost:
     return H3Cost(pictures=cells, picture_vision=cells, exact=_known_shape(facts))
 
 
-def _clip_cost(facts: ReferenceFacts, frames: int, edge: int) -> H3Cost:
+def _clip_cost(facts: ReferenceFacts, frames: int, edge: int, area: int | None) -> H3Cost:
     if facts.width is None or facts.height is None:
-        cells = widest_clip_cells(edge)
+        cells = widest_clip_cells(edge, area)
     else:
-        cells = clip_cells(facts.width, facts.height, edge)
+        cells = clip_cells(facts.width, facts.height, edge, area)
     own = frames if facts.seconds is None else int(facts.seconds * FPS)
     kept = trimmed_frames(min(own, frames))
     blocks = math.ceil(math.ceil(kept / VISION_FRAME_STEP) / VISION_PAIR)

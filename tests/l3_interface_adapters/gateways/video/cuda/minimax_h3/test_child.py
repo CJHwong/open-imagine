@@ -6,6 +6,7 @@ import types
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import Mock
 
 import numpy as np
@@ -91,6 +92,9 @@ class FakePipe:
     def update_components(self, **components):
         self.components.update(components)
 
+    def register_components(self, **components):
+        self.components.update(components)
+
     def __getattr__(self, name):
         if name in self.__dict__.get("components", {}):
             return self.components[name]
@@ -102,7 +106,22 @@ class FakePipe:
             for hook in self.components["transformer"].hooks:
                 hook()
         frames = [Image.new("RGB", (arguments["width"], arguments["height"])) for _ in range(arguments["num_frames"])]
-        return {"videos": [frames], "audio": [self.sound], "sampling_rate": 32000}
+        sound = self.sound if hasattr(self.sound, "cpu") else OnDevice(self.sound)
+        return {"videos": [frames], "audio": [sound], "sampling_rate": 32000}
+
+
+class OnDevice:
+    """A decoded output left on the device, as diffusers leaves the audio. `cpu` hands back the
+    value and records that it was moved."""
+
+    moves: ClassVar[list] = []
+
+    def __init__(self, value):
+        self.value = value
+
+    def cpu(self):
+        OnDevice.moves.append(self.value)
+        return self.value
 
 
 class Steps(dict):
@@ -628,6 +647,103 @@ def test_load_takes_one_large_component_at_a_time_and_hooks_both_transformers(wo
     assert FakePipe().min_duration == 5.0
 
 
+def test_a_bf16_job_frees_both_nvfp4_transformers_and_lands_fl2va_alone_in_bf16(world, monkeypatch):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    handle = Mock()
+    monkeypatch.setitem(child.ADAPTERS, "handles", [handle])
+    pipe.loads.clear()
+    world.quantized.clear()
+
+    child.reside(pipe, "bf16")
+
+    assert pipe.loads == [("transformer",)] and world.quantized == []
+    assert pipe.components["transformer_ref"] is None and len(pipe.components["transformer"].hooks) == 1
+    assert child.RESIDENT["weights"] == "bf16"
+    # The hooks sat on the freed transformers.
+    handle.remove.assert_called_once_with()
+    assert child.ADAPTERS["handles"] == []
+    # A second bf16 job keeps what it holds.
+    child.reside(pipe, "bf16")
+    assert pipe.loads == [("transformer",)]
+
+
+def test_the_next_nvfp4_job_frees_fl2va_and_lands_both_transformers_in_nvfp4(world, monkeypatch):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    child.reside(pipe, "bf16")
+    pipe.loads.clear()
+    world.quantized.clear()
+
+    child.reside(pipe, "nvfp4")
+
+    assert pipe.loads == [("transformer",), ("transformer_ref",)]
+    assert {layer for layer, _ in world.quantized} >= {
+        pipe.components[name].layers["block.linear"] for name in child.TRANSFORMERS
+    }
+    assert all(len(pipe.components[name].hooks) == 1 for name in child.TRANSFORMERS)
+    assert child.RESIDENT["weights"] == "nvfp4"
+
+
+@pytest.mark.parametrize(("held", "wanted", "failing"), (("bf16", "nvfp4", 2), ("nvfp4", "bf16", 1)))
+def test_a_switch_whose_land_fails_lands_again_on_the_next_job(world, monkeypatch, held, wanted, failing):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    child.reside(pipe, held)
+    lands = []
+    real_land = child.land_transformer
+
+    def land(pipe, name, nvfp4=True):
+        lands.append(name)
+        if len(lands) == failing:
+            raise MemoryError("out of memory")
+        real_land(pipe, name, nvfp4=nvfp4)
+
+    monkeypatch.setattr(child, "land_transformer", land)
+    with pytest.raises(MemoryError):
+        child.reside(pipe, wanted)
+    assert child.RESIDENT["weights"] is None
+
+    for weights in (held, wanted):
+        pipe.loads.clear()
+        child.reside(pipe, weights)
+        assert pipe.loads == ([("transformer",)] if weights == "bf16" else [("transformer",), ("transformer_ref",)])
+        assert child.RESIDENT["weights"] == weights
+
+
+def test_a_job_after_the_encoder_left_lands_it_again(world, monkeypatch):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    child.free(pipe, "text_encoder")
+    pipe.loads.clear()
+
+    child.reside(pipe, "nvfp4")
+
+    assert pipe.loads == [("text_encoder",)]
+    assert len(pipe.components["text_encoder"].model.language_model.layers) == 51
+
+
+class Resided(Exception):
+    pass
+
+
+def test_a_base_run_holds_the_weights_its_job_names_and_flash_holds_its_own(world, monkeypatch):
+    held = []
+
+    def reside(pipe, weights):
+        held.append(weights)
+        raise Resided
+
+    monkeypatch.setattr(child, "reside", reside)
+    with pytest.raises(Resided):
+        child.run(FakePipe(), {"weights": "bf16"})
+    with pytest.raises(Resided):
+        child.run(FakePipe(), {})
+    with pytest.raises(KeyError):
+        child.run(FakePipe(), {}, flash=True)
+    assert held == ["bf16", "nvfp4"]
+
+
 def test_flash_reads_everything_but_the_base_transformers_and_its_own_pinned_pair(world):
     """Flash never loads the 124 GB of base transformers, so it neither fetches them nor waits
     for them in the cache."""
@@ -813,6 +929,33 @@ def test_a_run_counts_the_calls_its_job_names(world, capsys):
     pipe = child.load("m", "/local")
     child.run(pipe, {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0})
     assert "step 5/6" in capsys.readouterr().err
+
+
+def test_a_run_releases_its_result_and_its_arguments_before_it_makes_the_mp4(world, monkeypatch):
+    pipe = child.load("m", "/local")
+    released = []
+    monkeypatch.setattr(OnDevice, "moves", [])
+    monkeypatch.setattr(
+        child,
+        "release_run",
+        lambda *held: released.append(([sorted(one) for one in held], len(world.encoded), len(OnDevice.moves))),
+    )
+    child.run(pipe, {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0})
+    ((held, encoded_then, moved_then),) = released
+    # The audio came off the device before the release, so no live block pins the cache.
+    assert moved_then == 1
+    assert held[0] == ["audio", "sampling_rate", "videos"]
+    assert {"prompt", "num_frames", "generator"} <= set(held[1])
+    assert encoded_then == 0 and len(world.encoded) == 1
+
+
+def test_releasing_a_run_empties_what_it_held_then_collects_then_hands_the_cache_back(world, monkeypatch):
+    order = []
+    monkeypatch.setattr("gc.collect", lambda: order.append("collect"))
+    sys.modules["torch"].cuda.empty_cache = lambda: order.append("empty")
+    result, arguments = {"videos": [1]}, {"prompt": "p"}
+    child.release_run(result, arguments)
+    assert result == {} and arguments == {} and order == ["collect", "empty"]
 
 
 def test_main_passes_the_flash_flag_to_the_loader(world, monkeypatch):
