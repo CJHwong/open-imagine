@@ -321,11 +321,14 @@ BASE_ESTIMATE = VideoEstimate(
 #   Edit    Flash  1280 x 704 x 73   73      0     1557.0 s    1540 s     1560 s   +0.2%
 #   Edit    Flash  1280 x 704 x 73   73      9     2065.9 s    1540 s     2070 s   +0.2%
 #   Edit    Base   1280 x 704 x 73   73      0     2062.2 s    2200 s     2200 s   +6.7%
+#   Edit    Base   1280 x 704 x 73   73      9     2747.3 s    2740 s     2760 s   +0.5%
 #
 # The bare Flash edit read 17 s under its run, so its constant rose from 94.2 s to 110.8 s, the least
 # that reads it at or above. A Flash edit's pictures were unpriced; nine cost 509 s over the bare
 # edit, so a Flash edit's picture adds 0.44 thousand rows to each step, the least that reads the
-# nine-picture run at or above it. A Flash Generate's pictures stay unpriced.
+# nine-picture run at or above it. A Flash Generate's pictures stay unpriced. Base's nine pictures at
+# 1280 x 704 cost 685 s and read 7 s under, so its picture term rose from 0.3 to 0.31 thousand rows,
+# the least that reads that run at or above; the 512 x 288 nine-picture edit now reads 520 s (+5.2%).
 SOURCE_CANVAS = {
     "source_edge": MAX_DIMENSION,
     "source_area": 0.0,
@@ -336,7 +339,7 @@ SOURCE_CANVAS = {
 EXTEND_ROWS = {"source_rows": (0.0, 1.45), "source_frames": 17}
 EDIT_ROWS = {"source_rows": (0.137, 0.833)}
 # What a picture adds to each step of an edit, in thousands of rows: see the calibrations above.
-EDIT_PICTURE_TOKENS = 0.3
+EDIT_PICTURE_TOKENS = 0.31
 FLASH_EDIT_PICTURE_TOKENS = 0.44
 # Remake reads its source as an edit does, and the LoRA's 6 forwards replace the model's. mac-ref O6,
 # 2026-12-09, through the studio: 1024 x 576 x 73, 1 painted frame, 974.9 s, the load inside it. The
