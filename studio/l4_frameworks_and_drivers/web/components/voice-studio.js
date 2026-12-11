@@ -15,7 +15,7 @@ import './gallery-window.js';
 import './gallery-tile.js';
 import {galleryBatch, neighbourOf, preferredGalleryId, rememberGalleryView} from '../lib/gallery-view.js';
 import {openRunSheet} from '../lib/run-sheet.js';
-import {t, plural, label} from '../lib/i18n.js';
+import {t, plural, label, refusal} from '../lib/i18n.js';
 import {seconds as secondsText, spell} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
 
@@ -685,7 +685,7 @@ class VoiceStudio extends LitElement {
       });
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
-        throw new Error(failure.error || t('voice.error.startFailed'));
+        throw new Error(refusal(failure.error_code, failure.error_values, failure.error) || t('voice.error.startFailed'));
       }
       const operation = await response.json();
       this.ownOperationId = operation.id;
@@ -694,7 +694,7 @@ class VoiceStudio extends LitElement {
       const state = await this.followOperation(operation.id);
       if (state.result_url) await this.importOperation(state);
       document.dispatchEvent(new CustomEvent('operation-imported', {detail: operation.id}));
-      if (state.status === 'failed') throw new Error(state.error || t('voice.error.operationFailed'));
+      if (state.status === 'failed') throw new Error(refusal(state.error_code, state.error_values, state.error) || t('voice.error.operationFailed'));
       if (state.status === 'succeeded') this.clearInputs(submittedDraftId);
       if (state.status === 'cancelled') this.options.notify?.('info', t('voice.toast.operationStopped'));
     } catch (error) {
@@ -1219,7 +1219,7 @@ class VoiceStudio extends LitElement {
             <span class="caption">${t('voice.reference.transcriptHint')}</span></label>` : nothing}
         </section>` : nothing}
         <details class="voice-advanced">
-          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? secondsText(this.seconds) : t('voice.advanced.automaticDuration')}, ${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
+          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? secondsText(this.seconds) : t('voice.advanced.automaticDuration')}${t('ui.list.separator')}${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
           <div class="advanced">
             ${this.hasParam('seconds') ? html`<div class="field">
               <div class="field-head"><label for="voice-seconds">${t('voice.advanced.duration')}</label><span class="caption">${t('voice.advanced.seconds')}</span></div>

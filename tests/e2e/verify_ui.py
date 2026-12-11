@@ -757,11 +757,12 @@ with sync_playwright() as playwright:
     )
     # The Rewrite button is dead while there is nothing to write out, and it says why only
     # in a tooltip, so the note that already says what a pick does also says what the
-    # rewriter touches: the words you typed and the words in the marked areas, with the
-    # Look added after them. Read through the section's own id, since the note carries none.
+    # rewriter touches: the words you typed, with the Look added after them. Generate has no
+    # marked areas, so its note does not name them. Read through the section's own id, since the note carries none.
     check(
         "the Look note says the rewriter writes your words and leaves the Look to the run",
-        "Rewrite expands your prompt and the instructions for marked areas" in page.locator("#look").inner_text(),
+        "Rewrite expands your prompt. Look options come after it." in page.locator("#look").inner_text()
+        and "marked areas" not in page.locator("#look").inner_text(),
         page.locator("#look").inner_text().replace("\n", " ")[-90:],
     )
 

@@ -306,7 +306,7 @@ def _modes(
             id="design",
             label="Design",
             params=(VOICE, SECONDS, CONVERT),
-            text_hint="What the voice should say. Describe the voice under voice.",
+            text_hint="What the voice should say. Describe the voice in Voice description.",
             text_required="Write what the voice should say.",
             templates=DESIGN_TEMPLATES,
             estimate=design_estimate or estimate,

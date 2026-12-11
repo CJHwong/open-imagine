@@ -310,7 +310,7 @@ VIDEO_TO_AUDIO = VideoMode(
     "video_to_audio",
     "Video to audio",
     placeholder="Describe the sound: the voices, the effects and the music.",
-    run_label="Make the sound",
+    run_label="Generate soundtrack",
     # The child's source runs apply no LoRA, so a pick is refused rather than dropped, as on the Mac.
     takes_loras=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
@@ -441,8 +441,8 @@ CAPABILITIES = VideoCapabilities(
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3_cuda. Change both.
     fast_mode_note="Runs 4 denoise steps instead of 8 on the same weights. Faster; details and motion may differ.",
     audio_track_note=(
-        "Turn off to generate a silent video and skip audio processing. An audio track steers the sound the "
-        "model generates; the clip is not timed to the track and does not carry it."
+        "Turn off to make a clip with no sound. The run skips the sound's decode. An audio track steers the "
+        "sound the model generates; the clip is not timed to the track and does not carry it."
     ),
     can_skip_audio=True,
     estimate=ESTIMATE,

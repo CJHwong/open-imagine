@@ -14,7 +14,7 @@
 // while the module is evaluated: after the markup, before any interaction, so
 // the handle is in place before the first run.
 
-import {t} from './i18n.js';
+import {t, refusal} from './i18n.js';
 import {navigate} from './navigation.js';
 
 const page = {};
@@ -458,7 +458,7 @@ function harvest() {
     document.dispatchEvent(new CustomEvent('operation-imported', {detail: nativeOperationId}));
   }
   incoming.querySelectorAll(':scope > .err, :scope > .hint').forEach(function (node) {
-    page.notify(node.classList.contains('err') ? 'error' : 'info', node.textContent);
+    page.notify(node.classList.contains('err') ? 'error' : 'info', refusalText(node));
     node.remove();
   });
   // The last image of a batch arrives by a chain placeholder, and removing it
@@ -468,6 +468,10 @@ function harvest() {
   if (page.busy() && !incoming.querySelector('.chain')) return stopWork();
   page.renderStrip();
   page.renderStage();
+}
+
+function refusalText(node) {
+  return refusal(node.dataset.code, JSON.parse(node.dataset.values || '{}'), node.textContent);
 }
 
 const handle = {

@@ -934,6 +934,18 @@ def operation_schemas() -> dict[str, Any]:
             },
             "started_at": {"type": "number", "description": "Unix seconds"},
             "finished_at": {"type": ["number", "null"]},
+            "error_code": {
+                "type": "string",
+                "description": "Present on a refused setting: setting.choice, setting.number, setting.whole, "
+                "setting.range, setting.min or setting.max. error keeps the English sentence.",
+            },
+            "error_values": {
+                "type": "object",
+                "description": "The setting and its limits that error_code names, as strings. A value past "
+                "a voice model's noted maximum adds note, the model's English limit note, and note_key, "
+                "its stable key: the backend and the setting, such as auk_base.seconds.",
+                "additionalProperties": {"type": "string"},
+            },
             "backend": {"type": "string"},
             "model": {"type": "string"},
             "prompt": {"type": "string"},

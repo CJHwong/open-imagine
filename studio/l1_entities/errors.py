@@ -6,6 +6,16 @@ class InvalidJob(StudioError, ValueError):
     """The form asked for something the backend cannot take."""
 
 
+class InvalidSetting(InvalidJob):
+    """A form value outside its setting's choices or range. The message stays English for an
+    API client; `code` and `values` let the page write the same rule in its own language."""
+
+    def __init__(self, message: str, code: str, **values: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.values = values
+
+
 class RejectedInput(InvalidJob):
     """The job's own input was refused before the engine changed state, so the loaded model
     stays as healthy as it was. Raise it only where that is proven: any other failure frees

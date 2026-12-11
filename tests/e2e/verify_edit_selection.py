@@ -114,7 +114,7 @@ with sync_playwright() as playwright:
     )
     assert before["ids"] == after["ids"] and before["preview"] == after["preview"]
     assert after["bytes"] > 0
-    assert page.locator("#video-go-sub").inner_text() == "Add a clip to edit"
+    assert page.locator("#video-go-sub").inner_text() == "Add the source clip"
     persisted = page.evaluate(
         """targetId => new Promise((resolve, reject) => {
           const opened = indexedDB.open('studio-video-gallery', 1);

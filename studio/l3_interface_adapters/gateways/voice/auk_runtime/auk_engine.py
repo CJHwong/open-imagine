@@ -103,7 +103,7 @@ class AukEngine:
         """clone and design: one clone call per chunk, in order, then one clip."""
         voice = str(job.options.get("voice", "")).strip()
         if job.mode == "design" and not voice:
-            raise InvalidJob("Describe the voice to build under voice.")
+            raise InvalidJob("Describe the voice to build in Voice description.")
         chunks = chunk_text(job.text, self._chunk_seconds if seconds is None else REQUESTED_CALL_SECONDS)
         if seconds is not None and len(chunks) > 1:
             raise InvalidJob(

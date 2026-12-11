@@ -9,7 +9,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from studio.l1_entities.errors import InvalidJob, UnsupportedMode
+from studio.l1_entities.errors import InvalidJob, InvalidSetting, UnsupportedMode
 from studio.l1_entities.estimate_stages import Stage, check_parts
 from studio.l1_entities.image_job import OptionValue
 from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras
@@ -54,27 +54,37 @@ class ParamSpec:
     def _parse_choice(self, text: str) -> str:
         values = [choice.value for choice in self.choices]
         if text not in values:
-            raise InvalidJob(f"{self.id} must be one of {', '.join(values)}")
+            raise InvalidSetting(f"{self.id} must be one of {', '.join(values)}", "setting.choice", setting=self.id)
         return text
 
     def _parse_number(self, text: str) -> float | int:
         try:
             number = float(text)
         except ValueError:
-            raise InvalidJob(f"{self.id} must be a number") from None
+            raise InvalidSetting(f"{self.id} must be a number", "setting.number", setting=self.id) from None
         if self.integer and not number.is_integer():
-            raise InvalidJob(f"{self.id} must be a whole number")
+            raise InvalidSetting(f"{self.id} must be a whole number", "setting.whole", setting=self.id)
         self._check_range(number)
         return int(number) if self.integer else number
 
     def _check_range(self, number: float) -> None:
         low, high = self.minimum, self.maximum
         if low is not None and high is not None and not low <= number <= high:
-            raise InvalidJob(f"{self.id} must be between {_plain(low)} and {_plain(high)}")
+            raise InvalidSetting(
+                f"{self.id} must be between {_plain(low)} and {_plain(high)}",
+                "setting.range",
+                setting=self.id,
+                low=_plain(low),
+                high=_plain(high),
+            )
         if low is not None and number < low:
-            raise InvalidJob(f"{self.id} must be at least {_plain(low)}")
+            raise InvalidSetting(
+                f"{self.id} must be at least {_plain(low)}", "setting.min", setting=self.id, low=_plain(low)
+            )
         if high is not None and number > high:
-            raise InvalidJob(f"{self.id} must be at most {_plain(high)}")
+            raise InvalidSetting(
+                f"{self.id} must be at most {_plain(high)}", "setting.max", setting=self.id, high=_plain(high)
+            )
 
 
 @dataclass(frozen=True)

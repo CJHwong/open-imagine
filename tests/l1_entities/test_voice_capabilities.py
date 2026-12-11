@@ -1,6 +1,6 @@
 import pytest
 
-from studio.l1_entities.errors import InvalidJob, UnsupportedMode
+from studio.l1_entities.errors import InvalidJob, InvalidSetting, UnsupportedMode
 from studio.l1_entities.voice_capabilities import Capabilities, Choice, Estimate, ModeSpec, ParamSpec, Template
 
 SECONDS = ParamSpec(id="seconds", kind="number", default=0, minimum=0, maximum=120, step=0.5)
@@ -47,6 +47,21 @@ def test_bad_values_are_refused_with_the_rule(field, value, message):
         DESIGN.parse_options({field: value})
 
 
+@pytest.mark.parametrize(
+    "field, value, code",
+    [
+        ("seconds", "121", "setting.range"),
+        ("seconds", "abc", "setting.number"),
+        ("steps", "4.5", "setting.whole"),
+        ("convert", "s2t", "setting.choice"),
+    ],
+)
+def test_a_voice_refusal_names_its_rule_by_code_for_the_page(field, value, code):
+    with pytest.raises(InvalidSetting) as refused:
+        DESIGN.parse_options({field: value})
+    assert refused.value.code == code and refused.value.values["setting"] == field
+
+
 def test_a_one_sided_range_is_checked_on_its_one_side():
     assert CEILING.parse("-9") == -9
     assert FLOOR.parse("99") == 99
@@ -70,6 +85,21 @@ def test_a_limit_note_follows_only_a_value_past_the_maximum():
     with pytest.raises(InvalidJob) as one_side:
         one_sided.parse("5")
     assert str(one_side.value) == "gain must be at most 4. Try the other one."
+
+
+def test_a_refusal_past_the_maximum_carries_the_note_for_the_page():
+    capped = ParamSpec(id="seconds", kind="number", default=0, minimum=0, maximum=60, limit_note="Try the other one.")
+    one_sided = ParamSpec(id="gain", kind="number", default=1, maximum=4, limit_note="Try the other one.")
+
+    with pytest.raises(InvalidSetting) as past:
+        capped.parse("61")
+    assert past.value.values == {"setting": "seconds", "low": "0", "high": "60", "note": "Try the other one."}
+    with pytest.raises(InvalidSetting) as below:
+        capped.parse("-1")
+    assert "note" not in below.value.values
+    with pytest.raises(InvalidSetting) as one_side:
+        one_sided.parse("5")
+    assert one_side.value.values == {"setting": "gain", "high": "4", "note": "Try the other one."}
 
 
 def test_reference_count_follows_the_mode():

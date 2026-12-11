@@ -10,7 +10,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict
 
-from studio.l1_entities.errors import Cancelled, InvalidJob, StudioError
+from studio.l1_entities.errors import Cancelled, InvalidJob, InvalidSetting, StudioError
 from studio.l1_entities.rewrite_progress import RewriteProgress
 from studio.l1_entities.run_progress import RunProgress
 from studio.l2_use_cases.describe_studio_use_case import StudioView
@@ -205,6 +205,12 @@ class HtmlPresenter:
     def failure(error: Exception) -> str:
         if isinstance(error, Cancelled):
             return f'<div class="hint">Cancelled ({html.escape(str(error))}).</div>'
+        if isinstance(error, InvalidSetting):
+            values = html.escape(json.dumps(error.values), quote=True)
+            return (
+                f'<div class="err" data-code="{error.code}" data-values="{values}">'
+                f"{html.escape(f'Bad form value: {error}')}</div>"
+            )
         if isinstance(error, InvalidJob):
             message = f"Bad form value: {error}"
         elif isinstance(error, StudioError):

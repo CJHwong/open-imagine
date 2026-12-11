@@ -23,6 +23,7 @@
 // and the picks must still be there when it ends.
 
 import { LitElement, html, nothing } from '/page/vendor/lit.js';
+import { t, plural, label } from '../lib/i18n.js';
 
 const boards = new Map();
 const picksOf = new Map([['image', []], ['video', []]]);
@@ -83,8 +84,8 @@ function summary(form) {
   const byId = new Map(board.offer().map((lora) => [lora.id, lora]));
   return view(form).map(function (pick) {
     const lora = byId.get(pick.id);
-    return lora ? lora.label + ' ' + strengthText(lora, pick.strength) : '';
-  }).filter(Boolean).join(', ');
+    return lora ? label('lora', lora.id, lora.label) + ' ' + strengthText(lora, pick.strength) : '';
+  }).filter(Boolean).join(t('ui.list.separator'));
 }
 
 class LoraPicks extends LitElement {
@@ -122,13 +123,13 @@ class LoraPicks extends LitElement {
       const sliderId = 'lora-' + form + '-' + lora.id;
       // A range whose two ends are equal names one value, which the author's hint already says.
       const range = lora.recommended && lora.recommended[0] !== lora.recommended[1]
-        ? 'Suggested ' + strengthText(lora, lora.recommended[0]) + ' to ' + strengthText(lora, lora.recommended[1]) + '.'
+        ? t('lora.range', {low: strengthText(lora, lora.recommended[0]), high: strengthText(lora, lora.recommended[1])})
         : '';
-      const note = [lora.hint, range, lora.credit].filter(Boolean).join(' ');
+      const note = [lora.hint && label('lora', lora.id + '.hint', lora.hint), range, lora.credit].filter(Boolean).join(' ');
       return html`<div class="field lora-field" data-lora=${lora.id}>
         <div class="field-head">
-          <label for=${sliderId}>${lora.label}</label>
-          <span class="caption num">${pick ? strengthText(lora, strength) : 'Off'}</span>
+          <label for=${sliderId}>${label('lora', lora.id, lora.label)}</label>
+          <span class="caption num">${pick ? strengthText(lora, strength) : t('lora.off')}</span>
         </div>
         <input id=${sliderId} type="range" min=${lora.min_strength} max=${lora.max_strength}
           step=${lora.strength_step} .value=${String(strength)} ?disabled=${Boolean(held) || (!pick && full)}
@@ -137,7 +138,7 @@ class LoraPicks extends LitElement {
       </div>`;
     });
     const limit = offer.length > max
-      ? html`<p class="caption lora-note">This model takes ${max === 1 ? '1 add-on' : max + ' add-ons'} at a time. Set one to 0 to use another.</p>`
+      ? html`<p class="caption lora-note">${plural(max, t('lora.limit'))}</p>`
       : nothing;
     const heldNote = held ? html`<p class="caption lora-note">${held}</p>` : nothing;
     return html`${field}${heldNote}${limit}${rows}`;

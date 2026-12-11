@@ -398,7 +398,7 @@ def _capabilities(
         max_references=0,
         prompt_label="What to change",
         placeholder="Pick an effect, then describe the change.",
-        run_label="Edit clip",
+        run_label="Edit video",
     )
     return VideoCapabilities(
         backend_id=backend_id,

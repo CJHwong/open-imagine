@@ -20,7 +20,7 @@ import './gallery-browser.js';
 import './gallery-tile.js';
 import './run-button.js';
 import {configureLookRows} from './look-rows.js';
-import {t, plural} from '../lib/i18n.js';
+import {t, plural, refusal} from '../lib/i18n.js';
 import {clock, seconds, spell} from '../lib/time-format.js';
 
 // What a run emptied, kept for this tab so a reload can still put it back. The reference
@@ -396,7 +396,7 @@ class MusicStudio extends HTMLElement {
         <span class="music-generation-detail"></span>
       </div>
       <div class="music-empty video-empty empty">
-        <div class="video-empty-mark">MUSIC</div>
+        <div class="video-empty-mark">${t('music.empty.mark')}</div>
         <strong>${t('music.empty.title')}</strong>
         <span id="music-empty-hint">${t('music.empty.hint')}</span>
         <button type="button" class="btn" id="music-write">
@@ -1407,7 +1407,7 @@ class MusicStudio extends HTMLElement {
       transcribe || scoreOnly ? t('music.summary.score_only') : t('music.summary.steps', {count: draft.steps}),
       transcribe || scoreOnly ? null : t('music.summary.guidance', {value: draft.cfg_scale}),
       seed ? t('music.summary.seed', {value: seed}) : t('music.summary.random_seed'),
-    ].filter(Boolean).join(', ');
+    ].filter(Boolean).join(t('ui.list.separator'));
     const ready = !this.recording && !this.recordingPending
       && (transcribe ? Boolean(this.reference) : draft.style.trim() && (draft.instrumental || draft.lyrics.trim()) && (!needsReference || this.reference));
     this.controls.disabled = this.busy || this.hidden;
@@ -1490,7 +1490,11 @@ class MusicStudio extends HTMLElement {
     this.generateButton.dataset.state = state;
     const labels = this.generateButton.querySelector('run-button');
     const sub = this.generateButton.querySelector('.sub');
-    if (labels) { labels.dataset.state = state; labels.dataset.mode = 'generate'; }
+    // A mode that makes no song names its own verb, as Voice's Edit does.
+    if (labels) {
+      labels.dataset.state = state; labels.dataset.mode = 'generate';
+      labels.dataset.label = draft.mode === 'generate' ? '' : t('music.run.' + draft.mode);
+    }
     this.generateButton.disabled = state !== 'idle' || !this.capabilities || !ready || this.busy;
     if (sub) sub.textContent = starting ? t('music.run.preparing')
       : this.recording ? t('music.run.stop_recording_first')
@@ -1543,7 +1547,7 @@ class MusicStudio extends HTMLElement {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
       });
       const operation = await answer.json();
-      if (!answer.ok) throw new Error(operation.error || t('music.error.start_failed'));
+      if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.error.start_failed'));
       if (sent?.sourceId) {
         const ids = Array.from({length: count}, (_, index) => count > 1 ? operation.id + ':' + index : operation.id);
         for (const id of ids) this.submittedSources.set(id, sent);

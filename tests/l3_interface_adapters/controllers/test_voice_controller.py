@@ -2,8 +2,11 @@ import base64
 
 import pytest
 
-from studio.l1_entities.errors import InvalidJob
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
+from studio.l1_entities.errors import InvalidJob, InvalidSetting
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import (
+    auk_capabilities,
+    auk_cuda_capabilities,
+)
 from tests.support.voice_audio import wav
 
 
@@ -482,3 +485,17 @@ def test_a_voice_plan_makes_the_run_s_checks_and_runs_nothing():
     run.execute.assert_not_called()
     with pytest.raises(InvalidJob, match="text must contain"):
         controller.plan({"mode": "design", "text": "", "voice": "A warm voice"})
+
+
+def test_a_refusal_past_a_noted_maximum_names_the_note_by_a_stable_key():
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+
+    reference = {"wav_base64": base64.b64encode(wav()).decode()}
+    with pytest.raises(InvalidSetting) as past:
+        parse({"mode": "clone", "text": "Hi", "reference": reference, "seconds": 61}, auk_cuda_capabilities("base"))
+    assert past.value.code == "setting.range"
+    assert past.value.values["note_key"] == "auk_base.seconds"
+    assert past.value.values["note"].startswith("AuK on CUDA runs")
+    with pytest.raises(InvalidSetting) as plain:
+        parse({"mode": "clone", "text": "Hi", "reference": reference, "seconds": -1}, auk_cuda_capabilities("base"))
+    assert "note_key" not in plain.value.values

@@ -168,7 +168,7 @@ class LookValues extends Drawn {
     const page = boardOf(this);
     if (!page) return html``;
     const labels = page.labels();
-    return html`${labels.length ? labels.join(', ') : t('image.look.none')}`;
+    return html`${labels.length ? labels.join(t('ui.list.separator')) : t('image.look.none')}`;
   }
 }
 

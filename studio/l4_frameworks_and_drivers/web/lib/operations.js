@@ -1,6 +1,6 @@
 import './fetch-limits.js';
 import {screenAwake} from './screen-awake.js';
-import {t} from './i18n.js';
+import {t, refusal} from './i18n.js';
 import {seconds as secondsText} from './time-format.js';
 import {navigate} from './navigation.js';
 const awake = screenAwake();
@@ -309,7 +309,7 @@ async function takeLeftOver(operation) {
 async function deliver(operation) {
   const terminalFailure = operation.status === 'failed' || operation.status === 'cancelled';
   if (terminalFailure && operation.kind === 'music') page.music().restoreAfterFailure?.(operation);
-  const message = operation.error || (operation.status === 'cancelled' ? t('operation.error.cancelled') : t('operation.error.failed'));
+  const message = refusal(operation.error_code, operation.error_values, operation.error) || (operation.status === 'cancelled' ? t('operation.error.cancelled') : t('operation.error.failed'));
   if (terminalFailure && !operation.result_url) {
     remember(operation.id);
     page.notify(operation.status === 'failed' ? 'error' : 'info', message);
