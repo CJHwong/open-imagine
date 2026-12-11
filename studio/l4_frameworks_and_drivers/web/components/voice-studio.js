@@ -563,8 +563,8 @@ class VoiceStudio extends LitElement {
   // take holds, then that it is long enough. Stop below the minimum asks for a moment more.
   recordingTextFor({active, needed}) {
     return active >= needed
-      ? t('record.ready', {needed})
-      : t('record.progress', {active: active.toFixed(1), needed});
+      ? t('record.ready', {needed: secondsText(needed)})
+      : t('record.progress', {active: secondsText(active), needed: secondsText(needed)});
   }
   paintRecordingStatus() {
     // The form is rendered into `#voice-controls`, outside this element.
@@ -607,7 +607,7 @@ class VoiceStudio extends LitElement {
     this.recordingText = '';
     this.requestUpdate();
     this.closeRecordSheet();
-    this.options.notify('error', t('record.dropped', {active: active.toFixed(1), needed}));
+    this.options.notify('error', t('record.dropped', {active: secondsText(active), needed: secondsText(needed)}));
   }
   // A mode or workspace that moves on ends the take rather than leaving the microphone
   // open. A take under the minimum is dropped, so the form never keeps a hum that is too

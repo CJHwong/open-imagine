@@ -1685,7 +1685,7 @@ with sync_playwright() as playwright:
     page.wait_for_timeout(300)
     check(
         "a frame's details sheet carries the time it took",
-        re.search(r"Elapsed \d+:\d\d", sheet) is not None,
+        re.search(r"Elapsed \d[\d.]* (s|min)", sheet) is not None and not re.search(r"Elapsed \d+:\d\d", sheet),
         sheet[:120],
     )
 

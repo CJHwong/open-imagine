@@ -1348,7 +1348,7 @@ class VideoStudio extends LitElement {
     if (!this.canCommitInput(epoch)) return false;
     const limit = this.trayKinds.video?.max_seconds;
     if (limit && facts.seconds > limit + 1e-6) {
-      this.setError(t('video.tray.clipLong', {seconds: formatTime(facts.seconds), limit: formatTime(limit)}));
+      this.setError(t('video.tray.clipLong', {seconds: formatTime(facts.seconds, 2), limit: formatTime(limit, 2)}));
       return false;
     }
     this.clearError();

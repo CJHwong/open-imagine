@@ -608,9 +608,12 @@
     // Time reads in two forms. A length or a run time reads "8.3 s" or "4 min 45 s": one
     // decimal under a minute, whole seconds from a minute on. A player's position reads as a
     // clock, "0:03", because it moves under the reader's eye. lib/time-format.js hands both on.
-    function seconds(value) {
-      const tenths = Math.round(Math.max(0, value) * 10) / 10;
-      if (tenths < 60) return t('form.time.seconds', {seconds: number(tenths, {maximumFractionDigits: 1})});
+    // A limit message passes digits 2: a 346-frame clip against a 345-frame limit reads
+    // "14.42 s" against "14.38 s", where one decimal would read 14.4 s against 14.4 s.
+    function seconds(value, digits = 1) {
+      const scale = 10 ** digits;
+      const tenths = Math.round(Math.max(0, value) * scale) / scale;
+      if (tenths < 60) return t('form.time.seconds', {seconds: number(tenths, {maximumFractionDigits: digits})});
       const whole = Math.round(tenths);
       const rest = whole % 60;
       return rest
@@ -1011,7 +1014,7 @@
     // exactly the limit's frames passes, though its container may read a hair longer.
     const rate = videoCapabilities()?.frame_rate || 24;
     if (!(Math.round(clip.duration * rate) / rate > mode.source.max_seconds)) return '';
-    return t('page.video.reason.sourceLong', {seconds: secondsText(clip.duration), limit: secondsText(mode.source.max_seconds)});
+    return t('page.video.reason.sourceLong', {seconds: secondsText(clip.duration, 2), limit: secondsText(mode.source.max_seconds, 2)});
   }
 
   // The clip in the source slot, or undefined. Its size and length are the ones the slot shows.
@@ -1590,7 +1593,7 @@
     mediaZone.querySelector('strong').textContent = source ? t('page.video.addSource') : mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
       ? t('page.video.addClip') : t('page.video.addRefOrAudio');
     mediaZone.querySelector('span').textContent = source && source.max_seconds
-      ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds)}) : mode.needs_clip
+      ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds, 2)}) : mode.needs_clip
       ? t('page.video.dropPasteClip') : t('page.video.addMediaHint');
     const panelHead = document.getElementById('video-source-panel').querySelector('.video-source-panel-head strong');
     document.querySelector('label[for="video-duration"]').textContent = source && mode.adds_frames ? t('page.video.addedLength') : t('page.video.duration');

@@ -1096,8 +1096,8 @@ class MusicStudio extends HTMLElement {
   // holds, then that it is long enough. Stop below the minimum asks for a moment more.
   recordingTextFor({active, needed}) {
     return active >= needed
-      ? t('record.ready', {needed})
-      : t('record.progress', {active: active.toFixed(1), needed});
+      ? t('record.ready', {needed: seconds(needed)})
+      : t('record.progress', {active: seconds(active), needed: seconds(needed)});
   }
   paintRecordingStatus() {
     const text = this.recordingPending ? t('record.opening') : this.recordingText;
@@ -1123,7 +1123,7 @@ class MusicStudio extends HTMLElement {
     this.recordingText = '';
     this.closeRecordSheet();
     this.sync();
-    this.options.notify('error', t('record.dropped', {active: active.toFixed(1), needed}));
+    this.options.notify('error', t('record.dropped', {active: seconds(active), needed: seconds(needed)}));
   }
   stopRecording() {
     if (!this.capture && !this.recording && !this.recordingPending) return;
@@ -2440,7 +2440,7 @@ class MusicStudio extends HTMLElement {
       const metadata = document.createElement('dl');
       const planning = song.metadata?.config?.cot || song.settings?.cot;
       const planningKey = {full: 'music.planning.full', melody: 'music.planning.melody', off: 'music.planning.off'}[planning];
-      for (const [name, value] of [[t('music.meta.model'), song.model], [t('music.meta.genre'), song.genre || genreOf(song)], [t('music.field.seed'), song.seed], [t('music.meta.length'), hasAudio ? t('music.meta.seconds', {value: song.seconds.toFixed(1)}) : null], [t('music.meta.time'), Number.isFinite(song.generationSeconds) ? t('music.meta.seconds', {value: song.generationSeconds.toFixed(1)}) : null],
+      for (const [name, value] of [[t('music.meta.model'), song.model], [t('music.meta.genre'), song.genre || genreOf(song)], [t('music.field.seed'), song.seed], [t('music.meta.length'), hasAudio ? seconds(song.seconds) : null], [t('music.meta.time'), Number.isFinite(song.generationSeconds) ? seconds(song.generationSeconds) : null],
         [t('music.meta.audio_label'), hasAudio ? t('music.meta.audio_value') : t('music.meta.score_value')], [t('music.meta.workflow'), t({generate: 'music.meta.workflow_song', plan: 'music.meta.workflow_plan', transcribe: 'music.meta.workflow_transcribe', cover: 'music.meta.workflow_cover'}[song.settings?.mode || 'generate'])], [t('music.meta.reference'), song.settings?.reference_name], [t('music.meta.instrumental'), song.settings?.instrumental ? t('music.common.yes') : null], [t('music.meta.steps'), hasAudio ? song.settings?.steps || 32 : null], [t('music.meta.guidance'), hasAudio ? song.settings?.cfg_scale ?? 1 : null], [t('music.field.style'), song.settings?.style], [t('music.field.planning'), planningKey ? t(planningKey) : null], [t('music.cover.artwork'), hasAudio ? artworkLabel : null], [t('music.meta.cover_model'), song.coverModel], [t('music.meta.cover_seed'), song.coverSeed]]) {
         if (value === undefined || value === null || value === '') continue;
         const label = document.createElement('dt'); label.textContent = name;

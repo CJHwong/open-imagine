@@ -274,9 +274,11 @@ dialog.addEventListener("keydown", (event) => {
   items[next].focus();
 });
 // Disk sizes count in GB of 1e9 bytes, as the download footer does. Memory alone reads GiB.
+// Round before the unit is picked: 999,950,000 bytes rounds to 1,000.0 MB, which is 1 GB.
 function bytes(value) {
   const units = ["B", "KB", "MB", "GB", "TB"];
-  const power = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(value || 1) / 3)));
+  let power = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(value || 1) / 3)));
+  if (power < units.length - 1 && Math.round((value / 1000 ** power) * 10) / 10 >= 1000) power++;
   return (
     new Intl.NumberFormat(document.documentElement.lang, {
       maximumFractionDigits: 1,

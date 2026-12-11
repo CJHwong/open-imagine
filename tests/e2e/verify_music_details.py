@@ -46,7 +46,7 @@ def main():
         bar.locator(".prompt-line").click()
         details = page.get_by_role("dialog", name="Music details", exact=True)
         expect(details.get_by_text("Generation time", exact=True)).to_be_visible()
-        expect(details.get_by_text("12.5 seconds", exact=True)).to_be_visible()
+        expect(details.get_by_text("12.5 s", exact=True)).to_be_visible()
         expect(details.get_by_text("Raw metadata", exact=True)).to_have_count(0)
         expect(details.get_by_text("hidden raw value", exact=True)).to_have_count(0)
         page.get_by_role("button", name="Close music details").click()

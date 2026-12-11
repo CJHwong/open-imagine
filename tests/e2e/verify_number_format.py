@@ -26,7 +26,8 @@ HELPERS = """async () => {
   const time = await import('/page/lib/time-format.js');
   return {
     short: time.seconds?.(8.25), whole: time.seconds?.(5), zero: time.seconds?.(0),
-    long: time.seconds?.(285), minutes: time.seconds?.(120), floored: time.seconds?.(59.97),
+    long: time.seconds?.(285), minutes: time.seconds?.(120), roundsUp: time.seconds?.(59.97),
+    overLimit: time.seconds?.(346 / 24, 2), limit: time.seconds?.(345 / 24, 2),
     clockShort: time.clock?.(3.4), clockLong: time.clock?.(285), estimate: time.spell(10),
   };
 }"""
@@ -46,13 +47,19 @@ def check_helpers(page):
         "zero": "0 s",
         "long": "4 min 45 s",
         "minutes": "2 min",
-        "floored": "1 min",
+        "roundsUp": "1 min",
         "clockShort": "0:03",
         "clockLong": "4:45",
         "estimate": "10 s",
     }
     for key, value in expected.items():
         check(f"en length helper {key} reads {value!r}", english.get(key) == value, english.get(key))
+    # A 346-frame clip against the 345-frame H3 limit: one decimal read 14.4 s against 14.4 s.
+    check(
+        "a limit message tells an over-long clip from its limit",
+        (english.get("overLimit"), english.get("limit")) == ("14.42 s", "14.38 s"),
+        (english.get("overLimit"), english.get("limit")),
+    )
     chinese = helpers(page, "zh-TW")
     check("zh-TW length reads 秒, never s", chinese.get("short") == "8.3 秒", chinese.get("short"))
     check("zh-TW long length reads 分 and 秒", chinese.get("long") == "4 分 45 秒", chinese.get("long"))
@@ -115,8 +122,8 @@ def check_video(page):
     check("the duration presets read in s", all(text.strip().endswith(" s") for text in presets), presets)
 
 
-def storage_answer(route):
-    route.fulfill(
+def storage_answer(disk_bytes):
+    return lambda route: route.fulfill(
         json={
             "available": True,
             "models": [{"id": "qwen_image_2_1", "name": "Qwen-Image-2.1", "workspace": "image"}],
@@ -126,7 +133,7 @@ def storage_answer(route):
                     "name": "Weights",
                     "kind": "weights",
                     "path": "/models/qwen",
-                    "bytes": DISK_BYTES,
+                    "bytes": disk_bytes,
                     "models": ["qwen_image_2_1"],
                     "protected": False,
                 }
@@ -136,7 +143,7 @@ def storage_answer(route):
 
 
 def check_storage(page):
-    page.route("**/model-storage*", storage_answer)
+    page.route("**/model-storage*", storage_answer(DISK_BYTES))
     page.goto(f"{BASE}/?lang=en&workspace=image")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     page.locator("#theme-toggle").click()
@@ -148,6 +155,23 @@ def check_storage(page):
     check("the storage total draws lining figures, so 0 is not o", "lining-nums" in style, style)
     numbers = page.evaluate("getComputedStyle(document.querySelector('.num')).fontVariantNumeric")
     check("every .num readout draws lining figures", "lining-nums" in numbers, numbers)
+    # New York and Georgia have no lining figures, so lining-nums alone still drew 0 as o.
+    face = page.evaluate("getComputedStyle(document.querySelector('#settings-storage-total')).fontFamily")
+    check("the storage total uses a face that has lining figures", "sans" in face.split(",")[0], face)
+
+
+def check_storage_rounding(page):
+    page.unroute("**/model-storage*")
+    page.route("**/model-storage*", storage_answer(999_950_000))
+    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    # The page reopens a dialog that was open before the reload.
+    if page.get_attribute("#theme-toggle", "aria-expanded") != "true":
+        page.locator("#theme-toggle").click()
+    page.locator("#settings-tab-storage").click()
+    page.wait_for_function("!/^[A-Za-z]+…?$/.test(document.querySelector('#settings-storage-total').innerText.trim())")
+    total = page.inner_text("#settings-storage-total").strip()
+    check("a size rounds before it picks its unit, so 999,950,000 bytes is 1 GB", total == "1 GB", total)
 
 
 def main():
@@ -161,6 +185,7 @@ def main():
         check_lora_range(page)
         check_megapixels(page)
         check_storage(page)
+        check_storage_rounding(page)
         check("no page errors", not errors, json.dumps(errors)[:400])
         browser.close()
     print(f"{sum(results)}/{len(results)} checks passed")

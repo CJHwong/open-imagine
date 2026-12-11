@@ -189,7 +189,7 @@ function renderStageBar(entry) {
   [[entry.position === '1 image' ? '' : t('stage.fact.position', {position: entry.position}),
     t('stage.fact.seed', {seed: entry.seed})],
    [entry.width + ' × ' + entry.height, t('stage.fact.steps', {count: entry.steps}),
-    t('stage.fact.took', {time: seconds(entry.elapsed)})]
+    Number.isFinite(entry.elapsed) ? t('stage.fact.took', {time: seconds(entry.elapsed)}) : '']
   ].forEach(function (group, index) {
     if (index) {
       const lineBreak = document.createElement('span');
