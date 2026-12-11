@@ -638,8 +638,8 @@ check it. Several of these runs took more than the free memory admission reads b
 a run.
 
 Extend, video to audio and edit ran again through the Studio API on 2026-12-10 from main
-`269f72e1`, Base, Q8, seed 42, one run at a time, in one studio in the order below, so only the
-first edit row includes a model load. The peak is the `phys_footprint` of the studio's process
+`269f72e1`, Base, Q8, seed 42, one run at a time, in one studio in the order below. The H3 child
+starts and exits inside each run, so every row includes a model load. The peak is the `phys_footprint` of the studio's process
 tree, sampled once a second; the floor is the lowest free memory, with OrbStack holding 15 GB.
 
 | Request | Peak footprint (GiB) | Floor (GiB) | Time (s) | Result |
@@ -674,9 +674,9 @@ request, and its difference from the run.
 | edit a 73-frame 1280 × 704 source | Base | 43.93 | 6.19 | 44.26 | 2062.2 | 2200, +6.7% | Decoded |
 | edit a 73-frame 1280 × 704 source, nine pictures | Base | 47.15 | 3.21 | 46.48 | 2747.3 | 2760, +0.5% | Decoded |
 
-A Base edit of a 175-frame 1280 × 704 source with nine pictures does not fit on that machine. With
-about 46.5 GiB free before the run, free memory fell under the 3 GiB safety stop before the first
-step, and the run stopped. No footprint was measured, so this doc gives none.
+A Base edit of a 175-frame 1280 × 704 source with nine pictures does not fit on that machine. Free
+memory fell under the 3 GiB safety stop 429 s into the run, before the first step, and the run
+stopped. No footprint was measured, so this doc gives none.
 
 The Mac names no memory figure for an edit past 15,464 rows, so admission does not check these
 1280 × 704 edits. The 175-frame edit is one of them: admission lets it start.
@@ -1691,11 +1691,11 @@ base H3, under `[memory] policy = "boundary"` at 84%. The two did not stay loade
 
 #### H3 CUDA with references, and its source modes
 
-These rows ran on the DGX Spark through the Studio API, NVFP4, seed 42, the full schedule, one job
+These rows ran on the DGX Spark through the Studio API, NVFP4, the full schedule, one job
 at a time. The drop is how far MemAvailable fell below the idle studio's baseline, so it holds the
 resident weights; the lowest available is the sampler's floor. A row is warm unless it says cold.
 
-Extend and video to audio on base H3 ran on 2026-12-10 from main `269f72e1`, with synthetic
+Extend and video to audio on base H3 ran on 2026-12-10 from main `269f72e1`, seed 42, with synthetic
 sources (testsrc2 and a 330 Hz sine, stereo 48 kHz). The first row was cold. The last row's final
 minute overlapped a disk scan on the same machine, which can only lower the floor.
 
@@ -1710,8 +1710,8 @@ minute overlapped a disk scan on the same machine, which can only lower the floo
 | video to audio, 345-frame 512 × 288 source | 69.61 | 48.89 | 166.12 | Decoded |
 | video to audio, 124-frame 1280 × 704 source | 73.31 | 45.19 | 416.37 | Decoded |
 
-The rest of that calibration ran on 2026-12-11 from main `b660e3ef`, with the same kind of synthetic sources, Base and
-then Flash.
+The rest of that calibration ran on 2026-12-11 from main `b660e3ef`, seed 0, with the same kind
+of synthetic sources, Base and then Flash.
 
 | Request | Model | Drop (GiB) | Lowest available (GiB) | Time (s) | Result |
 | --- | --- | --- | --- | --- | --- |
@@ -1731,12 +1731,13 @@ then Flash.
 | edit to 1280 × 704 × 124, one picture | Flash | 60.67 | 58.32 | 343.74 | Decoded |
 | edit to 1280 × 704 × 124, nine pictures | Flash | 65.58 | 53.41 | 438.38 | Decoded |
 
-Generate with reference clips and sounds ran on 2026-12-11. Rows marked B ran on a measurement
+Generate with reference clips and sounds ran on 2026-12-11, seed 42. Rows marked B ran on a measurement
 build of `1e03b4e7` that takes three clips and three sounds; the others ran on `1e03b4e7`, except
 the last, on `b5bbf822`. The B clips are 3.0 s at 512 × 288, the picture 512 × 512, and the sounds
 6.0 s (speech, a drum loop) and 5.0 s. The other clips are 1920 × 1080 at 24 fps with sound,
 1320 × 400 for the 345-frame clip, and the pictures 1024 × 576. Packed rows count the target and
-the references together, as the memory estimate reads them. Each cell reads time (s), lowest
+the references together, as the memory estimate reads them. The 108,908-row run is the last
+point of the media line; past it a Generate with media has no figure. Each cell reads time (s), lowest
 available (GiB), drop (GiB).
 
 | Request | Packed rows | Base | Flash |
@@ -1754,9 +1755,11 @@ available (GiB), drop (GiB).
 | the same clip with a drum track | | 375.28, 47.41, 71.49 | 283.17, 63.94, 54.94 |
 | 1280 × 704 × 124, a 5.17 s clip with its sound | 39,580 | 437.5, 43.75, 75.21 | 335.0, 59.95, 59.01 |
 | 1280 × 704 × 124, the same clip and nine pictures | 47,644 | 561.6, 36.36, 82.60 | not recorded, not recorded, 67.10 |
+| 1280 × 704 × 345, a 14.40 s clip with its sound | 108,908 | 2228.53, 12.73, 105.90 | 1667.92, 31.61, 87.02 |
 | 512 × 288 × 107, three 107-frame 1320 × 400 clips | | 200.41, 51.81, 67.16 | 158.95, 67.00, 51.94 |
 
-Swapping the order of the two sounds changed the video and the sound on both models. The
+Swapping the order of the two sounds changed the digests of the video and the sound on both
+models, at the same seed. The
 345-frame rows and the 107-frame row set the reference row limit of a Generate: the 345-frame
 clip with its sound takes 16,858 reference rows, the limit, and three 107-frame clips take 14,784.
 
@@ -1917,8 +1920,8 @@ and each line continues past its largest measured clip.
 | H3-Image CUDA fp8 | 61.99 | 16.3, four 2048-square references | 65.0 | 63.5 to 65.8 on the token line; 69.3 edit with one 2048-square reference, 78.6 with four, 70.3 with four at 1024 |
 | H3-Image CUDA fp8-encoder (opt-in) | 93.05 | 11.9, four 2048-square references in a sequence | 95.2 | 96.0 flat; 98.3 edit with one reference at 1024, 109.1 with four at 2048 |
 | LTX-2.5 CUDA | 82.46 | 15.31, 1920 by 1088 | 78.6 | 84 to 97 on the token line |
-| H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track; 50.5 to 68.6 with reference clips or sounds, to 47,644 rows; edit 62.2 to 67.1, to 47,932 rows; extend 50.5 to 83.1, to 96,250 rows; video to audio 53.1 to 64.0, to 91,790 rows |
-| Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track; 72.3 to 84.1 with reference clips or sounds, to 47,644 rows; extend 72.3 to 102.3, to 96,250 rows; video to audio 72.3 to 97.2, to 104,974 rows; edit 77.2 to 83.5, to 47,932 rows |
+| H3 Flash CUDA | 48.96 | 13.03, 1280 by 704 | 43.8 | 50.5 to 58.5 on the row line; 3.5 per picture, 1.0 per track; 50.5 to 88.6 with reference clips or sounds, to 108,908 rows; edit 62.2 to 67.1, to 47,932 rows; extend 50.5 to 83.1, to 96,250 rows; video to audio 53.1 to 64.0, to 91,790 rows |
+| Base MiniMax H3 CUDA | 70.34 | 9.81, 1280 by 704 | 62.3 | 71.8 to 74.0 on the row line; 3.5 per picture, 1.0 per track; 72.3 to 107.4 with reference clips or sounds, to 108,908 rows; extend 72.3 to 102.3, to 96,250 rows; video to audio 72.3 to 97.2, to 104,974 rows; edit 77.2 to 83.5, to 47,932 rows |
 | Drama-3 CUDA | 46.85 | 4.21, 4,000 characters | 45.2 | 51 + 0.00015 per character |
 | AuK Flash CUDA bf16 | 20.31 | 62.20, clone from a 120 s reference at a 120 s call | 16.2 | 20.9 short; 16.8 + (0.0414 per reference second + 0.027 per call second) squared, 84.2 at 120 and 120; an edit takes the same bound at its call |
 | Base AuK CUDA bf16 | 20.06 | 24.53, 120 s design | 16.2 | 20.7 short; 16.8 + (0.053 per reference second + 0.0413 per call second) squared, 36.5 at a 64.5 s reference and a 24.8 s call; refused past a 64.5 s reference or a 60 s clone or edit call |

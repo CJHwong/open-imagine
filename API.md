@@ -164,7 +164,7 @@ These copies stay on the machine that runs Open Imagine. No HTTP answer to anoth
 | Prompt and inputs in the engine's memory | Until the run ends |
 | Scratch files in the system temp folder, from FLUX3, Qwen edit, MiniMax H3-Image, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3-Image writes the prompt and settings in `request.json`, and one `reference-N.png` per reference. MiniMax H3 on CUDA writes a drive track into the scratch MP4 it encodes, as the clip's sound |
 | The prompt on the command line of an LTX video child | Until the clip is done. The process list shows it |
-| The duration, frame rate, frame count, size and crop of the source clip and of each reference clip, on the command line of an MLX H3 ffmpeg child | Until the run ends. The process list shows them |
+| The duration, frame rate, frame count, size and crop of the source clip and of each reference clip, on the command line of an MLX H3 ffmpeg child. The length of the clip being made, plus 1 s, on the command line of the ffprobe child that reads each audio reference | Until the run ends. The process list shows them |
 | Music reference transcription score and exports in worker memory | Until another reference/task replaces them or the worker unloads |
 | The encoding of each prompt in the Qwen engines' `prompt_cache`, with the prompt text as its key | Until the model unloads |
 | The last lines an engine child wrote on stderr or stdout during the run, kept in server memory for a failure message. An engine library can log prompt text there | Until the next run on that child begins. A failure message holds only lines the child wrote during that run |
@@ -1559,10 +1559,12 @@ On MiniMax H3 and HyperFlow H3 Flash on MLX, a Generate with a reference clip or
 is `unmeasured`: no row covers one yet.
 
 On MiniMax H3 and HyperFlow H3 Flash on CUDA, measured rows cover a Generate with reference clips
-and sounds up to 47,644 packed rows: a 1280 × 704 clip of 124 frames with nine pictures and a
-5.17 s reference clip with its sound. An Edit has measured rows up to 47,932: a 1280 × 704 clip of
-124 frames from a 124-frame source with nine pictures. An Edit never reads less than the same
-request as a Generate without its source. An Extend has them up to 96,250: 328 new
+and sounds up to 108,908 packed rows: a 1280 × 704 clip of 345 frames from a 14.40 s reference
+clip with its sound. There the figure is 107.4 GiB on MiniMax H3 and 88.6 GiB on HyperFlow H3
+Flash. An Edit has measured rows up to 47,932: a 1280 × 704 clip of
+124 frames from a 124-frame source with nine pictures. An Edit reads at least what the same
+request reads as a Generate without its source, except that a Generate figure that is only a bound
+never replaces a measured Edit row. An Extend has them up to 96,250: 328 new
 frames at 1280 × 704. Video to audio has them up to 104,974 on MiniMax H3, a 345-frame 1152 × 896
 source, and up to 91,790 on HyperFlow H3 Flash, a 345-frame 1280 × 704 source. Video to audio from a source
 of unknown size counts as the largest one, so it reads 97.2 GiB on MiniMax H3 and is `unmeasured` on HyperFlow H3 Flash. A
