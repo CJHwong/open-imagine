@@ -739,7 +739,8 @@ class JsonApi:
 
         Only a video body is read, and a batch only within the batch limit: each read holds a
         whole clip, so a body that reserve will refuse reads none. The body and its items share
-        one set of reads, so a result that sixteen items name is read once and counted once.
+        one set of reads, so a result that sixteen items name is read once and held once. Each
+        item keeps its own byte budget, as on main.
         """
         if payload.get("kind", "video") != "video":
             # A page route runs any body as a video, so even a body that names no video kind

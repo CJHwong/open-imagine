@@ -3259,14 +3259,29 @@ def test_a_batch_reads_a_result_its_items_share_once(monkeypatch):
     assert all(item["pictures"][0]["image"] is shared for item in payload["items"])
 
 
-def test_two_results_one_batch_reads_share_one_budget(monkeypatch):
+def test_each_batch_item_keeps_its_own_budget_for_the_results_it_names(monkeypatch):
+    from studio.l2_use_cases.prepare_batch_use_case import BATCH_LIMIT
+    from studio.l3_interface_adapters.api import result_media
+
+    api = source_api([1000.0])
+    images = [finished_image(api) for _ in range(BATCH_LIMIT)]
+    # Each item may read 64 MB, as on main: sixteen items over sixteen results pass together.
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(base64.b64decode(images[0][1])))
+    items = [{"prompt": str(index), "pictures": [{"result_id": image}]} for index, (image, _) in enumerate(images)]
+
+    payload = api.resolve_sources({"kind": "video", "items": items})
+
+    assert [item["pictures"][0]["image"] for item in payload["items"]] == [png for _, png in images]
+
+
+def test_one_batch_item_past_its_budget_is_refused(monkeypatch):
     from studio.l3_interface_adapters.api import result_media
 
     api = source_api([1000.0])
     first, png = finished_image(api)
     second, _ = finished_image(api)
     monkeypatch.setattr(result_media, "RESULT_BYTES", len(base64.b64decode(png)) * 2 - 1)
-    items = [{"prompt": "a", "pictures": [{"result_id": first}]}, {"prompt": "b", "pictures": [{"result_id": second}]}]
+    items = [{"prompt": "a"}, {"prompt": "b", "pictures": [{"result_id": first}, {"result_id": second}]}]
 
     with pytest.raises(InvalidJob, match="earlier results one video run reads add up to more than 64 MB"):
         api.resolve_sources({"kind": "video", "items": items})

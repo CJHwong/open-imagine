@@ -26,7 +26,7 @@ RESULT_LIMIT = 24
 """The most results one run body, or one batch item, may name. It is checked before any read,
 so a short body cannot make the studio read one large result many times."""
 RESULT_BYTES = int(MAX_CLIP_MEGABYTES * MEGABYTE)
-"""The most bytes the results of one run body may add up to, its batch items included. It is the
+"""The most bytes the results of one run body, or one batch item, may add up to. It is the
 largest budget a video model may declare, and the run checks its own budget again."""
 ORIGINS = "_reference_origins"
 """The key under which the resolver tells `reserve` which entries came from a result. A client
@@ -39,7 +39,8 @@ Reader = Callable[[str, int | None], Any]
 
 def resolve_request(request: Mapping[str, object], read: "Reader | ResultReads") -> dict[str, Any]:
     """The request with every medium that names an earlier result replaced by its bytes. Pass
-    one `ResultReads` for a whole body, so its batch items share each read and one budget."""
+    one `ResultReads` for a whole body, so its batch items share each read and each copy. The
+    budget stays this request's own: a batch item counts the results it names, as on main."""
     reads = read if isinstance(read, ResultReads) else ResultReads(read)
     resolved = {key: value for key, value in request.items() if key != ORIGINS}
     named = _named_count(request)
@@ -47,15 +48,16 @@ def resolve_request(request: Mapping[str, object], read: "Reader | ResultReads")
         raise InvalidJob(f"One video run may name at most {RESULT_LIMIT} earlier results.")
     if not named:
         return resolved
+    budget = _Budget()
     origins: dict[str, Any] = {}
     for field, kind, what in (("source", VIDEO, "source clip"), ("audio", AUDIO, "audio track")):
         value = request.get(field)
         if isinstance(value, Mapping) and "result_id" in value:
-            resolved[field], origins[field] = _read(value, field, kind, what, reads)
+            resolved[field], origins[field] = _read(value, field, kind, what, reads, budget)
     for field in ("pictures", "references"):
         values = request.get(field)
         if isinstance(values, list) and any(_names(value) for value in values):
-            resolved[field], origins[field] = _read_list(values, field, reads)
+            resolved[field], origins[field] = _read_list(values, field, reads, budget)
     resolved[ORIGINS] = origins
     return resolved
 
@@ -72,7 +74,7 @@ def _names(value) -> bool:
     return isinstance(value, Mapping) and "result_id" in value
 
 
-def _read_list(values: list, field: str, reads: "ResultReads") -> tuple[list, list]:
+def _read_list(values: list, field: str, reads: "ResultReads", budget: "_Budget") -> tuple[list, list]:
     resolved, origins = [], []
     for value in values:
         if not _names(value):
@@ -80,7 +82,7 @@ def _read_list(values: list, field: str, reads: "ResultReads") -> tuple[list, li
             origins.append(None)
             continue
         kind = PICTURE if field == "pictures" else value.get("kind") or KEYFRAME
-        entry, origin = _read(value, field, kind, _what(kind), reads)
+        entry, origin = _read(value, field, kind, _what(kind), reads, budget)
         resolved.append(entry)
         origins.append(origin)
     return resolved, origins
@@ -112,7 +114,9 @@ LISTED_KEYS = {
 """The keys a listed picture or reference that names a result may carry, by its kind."""
 
 
-def _read(value: Mapping, field: str, kind: str, what: str, reads: "ResultReads") -> tuple[dict, dict]:
+def _read(
+    value: Mapping, field: str, kind: str, what: str, reads: "ResultReads", budget: "_Budget"
+) -> tuple[dict, dict]:
     if any(media in value for media in MEDIA_FIELDS):
         subject = "source" if field == "source" else what
         raise InvalidJob(f"A {subject} names a result or carries data, not both.")
@@ -126,7 +130,8 @@ def _read(value: Mapping, field: str, kind: str, what: str, reads: "ResultReads"
     media, name = _media(reads, operation_id, item, kind, what)
     if len(media) > RESULT_BYTES:
         raise InvalidJob(f"The {what} is larger than {MAX_CLIP_MEGABYTES:g} MB.")
-    encoded = reads.spend((operation_id, item), media)
+    budget.spend((operation_id, item), len(media))
+    encoded = reads.encoded((operation_id, item), media)
     rest = {key: one for key, one in value.items() if key not in NAMING}
     media_field = "image" if kind in (PICTURE, KEYFRAME) else "data"
     origin = {"result_id": operation_id, **({"item": item} if item is not None else {})}
@@ -190,14 +195,13 @@ def _typed(result, kind: str, what: str, operation_id: str) -> tuple[bytes, str]
 
 
 class ResultReads:
-    """The earlier results one request body reads. Each result is read once and counted once
-    against one budget, however many entries or batch items name it."""
+    """The earlier results one request body reads. Each result is read once and encoded once,
+    however many entries or batch items name it, so the body holds one copy of it."""
 
     def __init__(self, read: Reader) -> None:
         self._read = read
         self._results: dict[tuple[str, int | None], Any] = {}
         self._encoded: dict[tuple[str, int | None], str] = {}
-        self.spent = 0
 
     def __call__(self, operation_id: str, item: int | None):
         key = (operation_id, item)
@@ -205,17 +209,28 @@ class ResultReads:
             self._results[key] = self._read(operation_id, item)
         return self._results[key]
 
-    def spend(self, named: tuple[str, int | None], media: bytes) -> str:
-        """The result's bytes as base64, counted against the budget the first time it is named.
-        Every later entry gets the same string, so a body holds one copy of each result."""
+    def encoded(self, named: tuple[str, int | None], media: bytes) -> str:
+        """The result's bytes as base64. Every entry that names it gets the same string."""
         if named not in self._encoded:
-            self.spent += len(media)
-            if self.spent > RESULT_BYTES:
-                raise InvalidJob(
-                    f"The earlier results one video run reads add up to more than {MAX_CLIP_MEGABYTES:g} MB."
-                )
             self._encoded[named] = base64.b64encode(media).decode("ascii")
         return self._encoded[named]
+
+
+class _Budget:
+    """The bytes one request, or one batch item, reads from results. A result it names twice
+    counts once."""
+
+    def __init__(self) -> None:
+        self._counted: set[tuple[str, int | None]] = set()
+        self.spent = 0
+
+    def spend(self, named: tuple[str, int | None], size: int) -> None:
+        if named in self._counted:
+            return
+        self._counted.add(named)
+        self.spent += size
+        if self.spent > RESULT_BYTES:
+            raise InvalidJob(f"The earlier results one video run reads add up to more than {MAX_CLIP_MEGABYTES:g} MB.")
 
 
 def reference_record(request: Mapping[str, Any], audio_role: str = "") -> list[dict[str, Any]]:

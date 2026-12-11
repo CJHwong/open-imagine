@@ -223,7 +223,6 @@ def test_a_result_named_again_is_read_once_and_counted_once(monkeypatch):
     assert resolved["source"] == again["source"] == {"name": "clip.mp4", "data": encoded(MP4)}
     assert resolved["references"][0]["data"] is resolved["references"][1]["data"] is again["source"]["data"]
     assert reader.reads == [("clip", None)]
-    assert reads.spent == len(MP4)
 
 
 @pytest.mark.parametrize(

@@ -261,8 +261,8 @@ Open Imagine reads the result when the request arrives, with the key of that req
 Limits, checked before the run is reserved:
 1. One body, or one batch item, names at most 24 results. Open Imagine counts them before it reads one.
 2. Each result is at most 64 MB.
-3. The results of one body add up to at most 64 MB, its batch items included. Open Imagine reads each
-   result once per body and counts it once, however many entries or items name it.
+3. The results of one body, or one batch item, add up to at most 64 MB. A result named twice counts
+   once. Open Imagine reads each result once per body, however many entries or items name it.
 4. On a mode that lists media or takes a source, the run then checks every medium against the model's `max_media_megabytes`, as for uploaded bytes.
 
 A public video operation then carries `references`: one entry for each medium the run reads.
