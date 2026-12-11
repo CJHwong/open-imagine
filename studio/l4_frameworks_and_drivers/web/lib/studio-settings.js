@@ -18,20 +18,20 @@ const sections = [
 ];
 const icon = (name) =>
   `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
-dialog.innerHTML = `<header class="settings-header"><div><span class="settings-eyebrow">OPEN IMAGINE / ${tr("eyebrow")}</span><h2 id="settings-title">${tr("title")}</h2></div><button type="button" class="settings-close" aria-label="${tr("close")}">${icon("x")}</button></header>
-<div class="settings-layout"><nav class="settings-nav" role="tablist" aria-label="${tr("sections")}">${sections.map(([id, glyph]) => `<button type="button" role="tab" id="settings-tab-${id}" aria-controls="settings-panel-${id}" aria-selected="false" data-section="${id}">${icon(glyph)}<span>${tr(id)}</span><span class="settings-nav-arrow">›</span></button>`).join("")}<p>${tr("sidebarNote")}</p></nav>
+dialog.innerHTML = `<header class="settings-header"><h2 id="settings-title">${tr("title")}</h2><button type="button" class="settings-close" aria-label="${tr("close")}">${icon("x")}</button></header>
+<div class="settings-layout"><nav class="settings-nav" role="tablist" aria-label="${tr("sections")}">${sections.map(([id, glyph]) => `<button type="button" role="tab" id="settings-tab-${id}" aria-controls="settings-panel-${id}" aria-selected="false" data-section="${id}">${icon(glyph)}<span>${tr(id)}</span><span class="settings-nav-arrow">›</span></button>`).join("")}</nav>
 <div class="settings-content">
 <section role="tabpanel" id="settings-panel-appearance" aria-labelledby="settings-tab-appearance" hidden><div class="settings-section-heading"><span class="settings-scope">${tr("browser")}</span><h3>${tr("appearanceTitle")}</h3><p>${tr("appearanceNote")}</p></div><h4>${tr("theme")}</h4><div class="settings-theme-grid" role="radiogroup" aria-label="${tr("theme")}"></div><div class="settings-card"><div><h4>${tr("language")}</h4><p>${tr("languageNote")}</p></div><div class="settings-languages" role="radiogroup" aria-label="${tr("language")}"></div></div></section>
-<section role="tabpanel" id="settings-panel-generation" aria-labelledby="settings-tab-generation" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("generationTitle")}</h3><p>${tr("generationNote")}</p></div><div class="settings-card"><div><h4>${tr("memoryTitle")}</h4><p>${t("settings.memory.help")}</p></div><button type="button" id="require-memory-estimate-toggle" role="switch" aria-checked="true" aria-label="${t("settings.memory.require")}" disabled><span></span></button></div><p class="settings-note">${tr("memoryNote")}</p><div class="settings-card"><div><h4>${tr("release.title")}</h4><p id="release-memory-state" aria-live="polite"></p></div><button type="button" id="release-memory" class="btn" disabled>${tr("release.action")}</button></div><div id="settings-reset" class="settings-tools"></div></section>
+<section role="tabpanel" id="settings-panel-generation" aria-labelledby="settings-tab-generation" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("generationTitle")}</h3><p>${tr("generationNote")}</p></div><div class="settings-card"><div><h4>${tr("memoryTitle")}</h4><p>${t("settings.memory.help")}</p></div><button type="button" id="require-memory-estimate-toggle" role="switch" aria-checked="true" aria-label="${t("settings.memory.require")}" class="settings-switch" disabled></button></div><div class="settings-card"><div><h4>${tr("release.title")}</h4><p id="release-memory-state" aria-live="polite"></p></div><button type="button" id="release-memory" class="btn" disabled>${tr("release.action")}</button></div></section>
 <section role="tabpanel" id="settings-panel-library" aria-labelledby="settings-tab-library" hidden><div class="settings-section-heading"><span class="settings-scope">${tr("browser")}</span><h3>${tr("libraryTitle")}</h3><p>${tr("libraryNote")}</p></div><div id="settings-library-controls" class="settings-tools"></div></section>
-<section role="tabpanel" id="settings-panel-storage" aria-labelledby="settings-tab-storage" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("storageTitle")}</h3><p>${tr("storageNote")}</p></div><div class="settings-storage-summary"><div><span>${tr("diskUsage")}</span><strong id="settings-storage-total">${tr("loading")}</strong></div><button type="button" id="settings-storage-refresh">${tr("refresh")}</button></div><div id="settings-storage-models"></div><label class="settings-runtime"><input type="checkbox" id="settings-include-runtime">${tr("includeRuntime")}</label><p class="settings-note">${tr("protectedNote")}</p><button type="button" class="settings-primary" id="settings-review" disabled>${tr("review")}</button><div id="settings-cleanup-preview" hidden><h4>${tr("reviewTitle")}</h4><div id="settings-cleanup-items"></div><p class="settings-note">${tr("reinstallNote")}</p><button type="button" class="settings-danger" id="settings-remove">${tr("remove")}</button><button type="button" id="settings-back">${tr("back")}</button></div></section>
+<section role="tabpanel" id="settings-panel-storage" aria-labelledby="settings-tab-storage" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("storageTitle")}</h3><p>${tr("storageNote")}</p></div><div class="settings-storage-summary"><div><span>${tr("diskUsage")}</span><strong id="settings-storage-total">${tr("loading")}</strong></div><button type="button" id="settings-storage-refresh">${tr("refresh")}</button></div><div id="settings-storage-models"></div><label class="settings-runtime"><span>${tr("includeRuntime")}</span><input type="checkbox" role="switch" id="settings-include-runtime" class="settings-switch"></label><p class="settings-note">${tr("protectedNote")}</p><button type="button" class="settings-primary" id="settings-review" disabled>${tr("review")}</button><div id="settings-cleanup-preview" hidden><h4>${tr("reviewTitle")}</h4><div id="settings-cleanup-items"></div><p class="settings-note">${tr("reinstallNote")}</p><button type="button" class="settings-danger" id="settings-remove">${tr("remove")}</button><button type="button" id="settings-back">${tr("back")}</button></div></section>
 <section role="tabpanel" id="settings-panel-phone" aria-labelledby="settings-tab-phone" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("phoneTitle")}</h3><p>${tr("phoneNote")}</p></div><div class="settings-card"><div><h4>${tr("phoneCode")}</h4><p>${tr("phoneCodeNote")}</p></div><button type="button" id="settings-phone-open">${tr("phoneOpen")}</button></div></section>
 <p id="settings-status" role="status" aria-live="polite"></p><p id="settings-error" role="alert" hidden></p></div></div>
-<footer class="settings-footer"><span>${tr("footer")}</span><div id="settings-api"></div><button type="button" id="settings-done">${tr("done")}</button></footer>`;
+<footer class="settings-footer"><div id="settings-api"></div><button type="button" id="settings-done">${tr("done")}</button></footer>`;
 document.body.append(dialog);
 const find = (selector) => dialog.querySelector(selector);
 const menu = document.getElementById("theme-menu");
-let target = find("#settings-library-controls");
+const target = find("#settings-library-controls");
 // Existing controls keep their IDs, saved values and event handlers.
 for (const node of [...menu.children]) {
   if (node.matches("[data-theme]")) {
@@ -54,20 +54,20 @@ for (const node of [...menu.children]) {
   } else if (node.id === "api-spec") {
     node.setAttribute("role", "button");
     find("#settings-api").append(node);
-  } else if (node.matches(".menu-head")) {
-    if (node.textContent === t("page.reset.menu"))
-      target = find("#settings-reset");
-    else if (
-      node.textContent === t("page.keep.images") ||
-      node.textContent === t("page.gallery.file")
-    ) {
-      target = find("#settings-library-controls");
-      target.append(node);
-    }
+  } else if (
+    node.matches(".menu-head") &&
+    [t("page.keep.images"), t("page.gallery.file")].includes(node.textContent)
+  ) {
+    target.append(node);
   } else if (node.matches("button")) {
-    if (node.getAttribute("role") === "menuitemcheckbox")
+    // An on/off item reads as the same switch as every other on/off setting here.
+    if (node.getAttribute("role") === "menuitemcheckbox") {
       node.setAttribute("role", "switch");
-    else node.setAttribute("role", "button");
+      const track = document.createElement("span");
+      track.className = "settings-switch";
+      track.setAttribute("aria-hidden", "true");
+      node.append(track);
+    } else node.setAttribute("role", "button");
     target.append(node);
   }
 }
