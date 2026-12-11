@@ -11,7 +11,12 @@ from studio.l1_entities.lora import Lora
 from studio.l1_entities.reference import AUDIO, KEYFRAME, PICTURE, SOURCE, VIDEO, ReferenceKind
 from studio.l1_entities.video_capabilities import VideoMode
 from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoPicture, VideoSource
-from studio.l3_interface_adapters.controllers.video_controller import plan_request, video_job, video_mode
+from studio.l3_interface_adapters.controllers.video_controller import (
+    SOURCE_SOUND_NOTE,
+    plan_request,
+    video_job,
+    video_mode,
+)
 from tests.support.fakes import fake_video_capabilities
 
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
@@ -1116,6 +1121,22 @@ def test_a_source_sound_rule_other_than_when_present_ignores_what_the_plan_is_se
     planned = plan_request(body(mode="edit", source_has_audio=sent), "video-fake", capabilities(mode))
 
     assert (planned.reference_labels[0].labels[0], planned.notes) == (first, ())
+
+
+@pytest.mark.parametrize(
+    ("fields", "first", "notes"),
+    [
+        ({"source_has_audio": True}, "<Audio 1>", ()),
+        ({"source_has_audio": False}, "<Video 1>", ()),
+        ({}, "<Audio 1>", (SOURCE_SOUND_NOTE,)),
+    ],
+)
+def test_a_when_present_source_sound_follows_the_plan_and_assumes_it_when_unsent(fields, first, notes):
+    """A plan without source_has_audio names the sound as the runtime would for a clip with one,
+    and says so; the engine-free suite must reach this, since the CUDA host skips the H3 tests."""
+    planned = plan_request(body(mode="edit", **fields), "video-fake", capabilities(SOUNDED_EDIT))
+
+    assert (planned.reference_labels[0].labels[0], planned.notes) == (first, notes)
 
 
 # A budget for the listed references. The body is 145 frames at 24 fps: a clip of unknown size and
