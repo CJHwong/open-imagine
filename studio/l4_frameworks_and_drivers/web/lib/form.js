@@ -699,6 +699,18 @@ function areaName(colour) {
   return AREA_NAMES[name] ? t(AREA_NAMES[name]) : name;
 }
 
+// A model switch keeps every picture, so a form can hold more than this mode takes. The run
+// waits for the user to choose which go, rather than the page sending a subset. A rewrite
+// sends the same pictures, so it waits for the same reason.
+function pictureBlocker() {
+  const held = heldReferences();
+  if (held.length) return plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel);
+  const extra = page.references().length - (referenceLimit() || 0);
+  if (extra <= 0) return '';
+  return plural(extra, t(referenceLimit() ? 'form.reason.tooManyReferences' : 'form.reason.noReferencesHere'))
+    .replace('{max}', String(referenceLimit() || 0));
+}
+
 function blocker() {
   const region = page.region();
   // A press writes into this form, and a run frees the rewriter the press is writing with:
@@ -706,15 +718,8 @@ function blocker() {
   // a run waits for the press. The keyboard shortcut obeys this for free, since it asks the
   // button's own disabled state.
   if (rewriteStage !== 'idle') return t('form.reason.rewrite');
-  // A model switch keeps every picture, so a form can hold more than this mode takes. The run
-  // waits for the user to choose which go, rather than the page sending a subset.
-  const held = heldReferences();
-  if (held.length) return plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel);
-  const extra = page.references().length - (referenceLimit() || 0);
-  if (extra > 0) {
-    return plural(extra, t(referenceLimit() ? 'form.reason.tooManyReferences' : 'form.reason.noReferencesHere'))
-      .replace('{max}', String(referenceLimit() || 0));
-  }
+  const pictures = pictureBlocker();
+  if (pictures) return pictures;
   if (editing() && !page.references().length) return t('form.reason.noReference');
   // With a region marked, the per area rows are the prompt, so the field is not
   // asked for one.
@@ -1242,6 +1247,8 @@ function rewriteBlocker(items) {
   if (rewriteStage === 'writing') return '';
   if (page.sharedBusy()) return t('form.busy.shared');
   if (runInFlight()) return t('form.rewrite.waitRun');
+  const pictures = video() ? '' : pictureBlocker();
+  if (pictures) return pictures;
   return items.length ? '' : rewriteGuidance(items);
 }
 

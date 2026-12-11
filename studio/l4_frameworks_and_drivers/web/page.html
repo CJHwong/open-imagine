@@ -930,6 +930,13 @@
   let mediaMode = initialMediaMode();
   let workspaceSwitchPending = false;
   let backendSwitchPending = false;
+  // Inert keeps clicks and keys off the form while a switch is out, but a paste goes to the
+  // document. A file pasted then would miss the switch's record, so the page refuses it.
+  window.addEventListener('paste', function (event) {
+    if (!backendSwitchPending) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   let videoRunState = 'idle';
   let videoRunRequestId = null;
   // The video operation this page polls itself. The shared poll leaves that one alone.
@@ -3621,6 +3628,9 @@
     if (videoRunState !== 'idle' || musicStudio.busy || voiceStudio.busy) return;
     if (!workspaceHasInput(workspace)) return;
     if (!confirm(t('page.reset.confirm'))) return;
+    // A switch whose answer was lost leaves its record for the reload. The reset empties the
+    // form, so that record must not bring the inputs back.
+    forgetSwitchInputs(workspace);
     if (workspace === 'image') {
       const empty = emptyImageDraft(imageDraft());
       empty.mode = STUDIO.modes[0]?.id || empty.mode;
@@ -3793,8 +3803,14 @@
 
   async function takeSwitchInputs(workspace) {
     const backend = workspace === 'image' ? STUDIO.backend.id : STUDIO.video?.backend?.id;
-    const carried = await drafts.take(workspace, backend, keeping);
-    if (!carried) return;
+    const carried = await drafts.take(workspace, keeping);
+    if (!drafts.fits(carried, backend)) return;
+    // A note alone has no inputs to wait for, so it shows at once, even while a restore hangs.
+    if (!carried.inputs) {
+      const notes = switchNotes(carried);
+      if (notes.length) showToast('info', notes.join(' '));
+      return;
+    }
     await (workspace === 'image' ? imageGalleryReady : videoGalleryReady);
     await drafts.restored(workspace);
     const notes = workspace === 'image' ? applyImageSwitch(carried) : applyVideoSwitch(carried);
@@ -4350,10 +4366,14 @@
     // page drops it.
     // The stash waits for the draft restore, and that can wait on a storage prompt, so it gets
     // the same cap as the request. A switch that outruns it goes ahead without a carry.
-    const stashed = stashSwitchInputs(workspace, id).catch(function (error) {
+    const stashed = stashSwitchInputs(workspace, id).then(function () { return true; }, function (error) {
       console.warn('The inputs were not carried across the switch:', error);
+      drafts?.note(workspace, id, error.message);
+      return true;
     });
-    Promise.race([stashed, new Promise(function (resolve) { setTimeout(resolve, STUDIO_SWITCH_TIMEOUT_MS); })]).then(function () {
+    const late = new Promise(function (resolve) { setTimeout(resolve, STUDIO_SWITCH_TIMEOUT_MS, false); });
+    Promise.race([stashed, late]).then(function (settled) {
+      if (!settled) drafts?.note(workspace, id, t('page.switch.stashTimedOut'));
       // The same cap as a workspace switch: a dropped connection held this request open, and
       // the model button stayed locked until the page reloaded.
       return fetch(endpoint, {

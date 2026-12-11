@@ -1,7 +1,7 @@
 import {uuid} from './uuid.js';
 import {loadDraft, saveDraft, clearDrafts} from './drafts-store.js';
 import {t} from './i18n.js';
-import {stashCarry, takeCarry, dropCarry} from './switch-carry.js';
+import {stashCarry, takeCarry, dropCarry, carryFits, noteCarryFailure, sweepCarries} from './switch-carry.js';
 
 export {loadDraft, saveDraft, clearDrafts};
 
@@ -113,8 +113,9 @@ function createDrafts(page) {
   });
   // A switch's carried inputs go on top of the restored draft, so they wait for it.
   const restoring = page.keeping() ? {image: restore('image'), video: restore('video')} : {};
+  sweepCarries().catch(error => console.warn('Old switch records were not deleted:', error));
   return {changed, changedNow: workspace => changed(workspace, true), restore, submit, observe, keep,
-    restored: workspace => restoring[workspace] || Promise.resolve(), stash: stashCarry, take: takeCarry, drop: dropCarry,
+    restored: workspace => restoring[workspace] || Promise.resolve(), stash: stashCarry, take: takeCarry, fits: carryFits, note: noteCarryFailure, drop: dropCarry,
     suspend: () => { stateDepth += 1; }, resume: () => { stateDepth -= 1; }, pause: workspace => paused.add(workspace), flushed: () => writes, loading: () => loading.size > 0};
 }
 

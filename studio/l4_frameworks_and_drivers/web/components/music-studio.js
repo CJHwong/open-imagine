@@ -10,7 +10,7 @@ import {MINIMUM_ACTIVE_SECONDS, startRecording} from '../lib/recorder.js';
 import {musicScore, musicCoverPrompt, musicCoverImagePrompt, musicCoverNeedsRewrite} from '../lib/music-score.js';
 import {rememberGalleryView, preferredGalleryId, galleryBatch, neighbourOf} from '../lib/gallery-view.js';
 import {openSheet, dismissSheet} from '../lib/sheet.js';
-import {stashCarry, takeCarry} from '../lib/switch-carry.js';
+import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
 import {openRunSheet} from '../lib/run-sheet.js';
 import {navigate, bindSwipe} from '../lib/navigation.js';
 import {html, nothing, render} from '/page/vendor/lit.js';
@@ -1315,8 +1315,8 @@ class MusicStudio extends HTMLElement {
       withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
   }
   async takeSwitchInputs() {
-    const carried = await takeCarry('music', null, false);
-    if (!carried) return;
+    const carried = await takeCarry('music', false);
+    if (!carryFits(carried, this.capabilities?.backend_id)) return;
     const draft = carried.inputs;
     if (draft) {
       this.applyDraftFields(draft);

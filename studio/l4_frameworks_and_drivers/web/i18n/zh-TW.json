@@ -988,7 +988,7 @@
   "page.backend.switch": "切換模型",
   "page.backend.switchFailed": "切換失敗：{message}",
   "page.backend.wait": "請等目前工作完成，再切換模型。",
-  "page.switch.dropped": "這些檔案太大，無法帶到這個模型：{names}。請重新加入。",
+  "page.switch.dropped": "這些檔案無法帶到這個模型：{names}。請重新加入。",
   "page.switch.failed": "輸入內容沒有帶到這個模型：{message}",
   "page.switch.imagesHeld": {
     "other": "你的 {count} 張「{mode}」圖片會留在表單上，給有「{mode}」的模型使用。要執行這個模式，請先移除它們。"
@@ -1000,6 +1000,7 @@
   },
   "page.switch.noSeed": "這個模型不接受種子，每次執行會自己選一個。",
   "page.switch.shape": "這個模型沒有 {shape} 這個形狀，所以表單使用模型的預設值。",
+  "page.switch.stashTimedOut": "儲存表單逾時。",
   "page.switch.tooManyImages": {
     "other": "這個模式最多接受 {max} 張圖片。執行前請移除 {count} 張。"
   },

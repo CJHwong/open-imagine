@@ -995,7 +995,7 @@
   "page.backend.switch": "Switch the model",
   "page.backend.switchFailed": "The switch failed: {message}",
   "page.backend.wait": "Wait for the current task to finish before switching.",
-  "page.switch.dropped": "These files were too large to carry to this model: {names}. Add them again.",
+  "page.switch.dropped": "These files could not be carried to this model: {names}. Add them again.",
   "page.switch.failed": "The inputs did not carry to this model: {message}",
   "page.switch.imagesHeld": {
     "one": "Your {count} {mode} image stays on the form for a model with {mode}. Remove it to run this mode.",
@@ -1009,6 +1009,7 @@
   },
   "page.switch.noSeed": "This model takes no seed, so each run picks its own.",
   "page.switch.shape": "This model has no {shape} shape, so the form uses its own default.",
+  "page.switch.stashTimedOut": "saving the form took too long.",
   "page.switch.tooManyImages": {
     "one": "This mode takes at most {max} images. Remove {count} before you run.",
     "other": "This mode takes at most {max} images. Remove {count} before you run."

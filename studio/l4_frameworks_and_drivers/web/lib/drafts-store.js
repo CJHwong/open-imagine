@@ -61,6 +61,24 @@ export async function clearDrafts() {
   });
 }
 
+// Deletes each record whose key starts with `prefix` and that `stale` picks, in one pass.
+export async function deleteDrafts(prefix, stale) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('inputs', 'readwrite');
+    const request = transaction.objectStore('inputs').openCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (stale(cursor.value)) cursor.delete();
+      cursor.continue();
+    };
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error || new Error('Draft storage was interrupted.'));
+  });
+}
+
 export async function deleteDraft(key) {
   const db = await database();
   return new Promise((resolve, reject) => {

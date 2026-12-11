@@ -7,11 +7,12 @@
 // sessionStorage holds text alone and only a few megabytes of it. Media goes in as a data URL
 // when it fits. When it does not, the workspace's `withoutMedia` takes it out and names each
 // item, and the next page says which items stayed behind rather than dropping them in silence.
-import {loadDraft, saveDraft, deleteDraft} from './drafts-store.js';
+import {loadDraft, saveDraft, deleteDraft, deleteDrafts} from './drafts-store.js';
 
 const SESSION_PREFIX = 'studio-switch-carry:';
 const DRAFT_PREFIX = 'carry:';
 const TAB_KEY = 'studio-switch-tab';
+const CARRY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 function blobUrl(blob) {
   return new Promise((resolve, reject) => {
@@ -90,27 +91,55 @@ export async function stashCarry({workspace, backend, inputs, keeping, withoutMe
     }
     await writeSessionRecord(workspace, backend, inputs, withoutMedia);
   } catch (error) {
-    sessionStorage.setItem(SESSION_PREFIX + workspace, JSON.stringify({backend, inputs: null, dropped: [], error: error.message}));
+    noteCarryFailure(workspace, backend, error.message);
     throw error;
   }
 }
 
-// A null `backend` takes the record for any model: a component that reads it before it
-// learns its model has only the reload's own record to go by.
-export async function takeCarry(workspace, backend, keeping) {
-  let record = null;
-  if (keeping) {
+// The note goes where the next page looks, because the switch reloads this one. Storage that
+// refused the record may refuse the note as well, and that second error must not replace the
+// first, which is the one that says why.
+export function noteCarryFailure(workspace, backend, message) {
+  try {
+    sessionStorage.setItem(SESSION_PREFIX + workspace, JSON.stringify({backend, inputs: null, dropped: [], error: message}));
+  } catch (error) {
+    console.warn('The note that the inputs stayed behind was not written:', error);
+  }
+}
+
+// The record goes on the first read. Its `backend` names the model it was written for, and
+// each caller compares it with its own: Voice reads before it learns its model.
+export async function takeCarry(workspace, keeping) {
+  const text = sessionStorage.getItem(SESSION_PREFIX + workspace);
+  sessionStorage.removeItem(SESSION_PREFIX + workspace);
+  const stored = text ? JSON.parse(text) : null;
+  // A note says the record was never written. The store that failed to write it may still
+  // hang, so the note is the answer and the store is not waited on. A record a late stash
+  // wrote after the note goes too: the user was told the inputs stayed behind.
+  if (stored && !stored.inputs && keeping) {
+    deleteDraft(draftKey(workspace)).catch(error => console.warn('A late carry record stayed:', error));
+  }
+  let record = stored && !stored.inputs ? stored : null;
+  if (!record && keeping) {
     record = await loadDraft(draftKey(workspace));
     if (record) await deleteDraft(draftKey(workspace));
   }
-  const text = sessionStorage.getItem(SESSION_PREFIX + workspace);
-  sessionStorage.removeItem(SESSION_PREFIX + workspace);
-  if (!record && text) {
-    const stored = JSON.parse(text);
-    record = {...stored, inputs: await decode(stored.inputs)};
-  }
-  if (!record || (backend !== null && record.backend !== backend)) return null;
-  return {inputs: record.inputs, dropped: record.dropped || [], error: record.error || ''};
+  if (!record && stored) record = {...stored, inputs: await decode(stored.inputs)};
+  if (!record) return null;
+  return {backend: record.backend || '', inputs: record.inputs, dropped: record.dropped || [], error: record.error || ''};
+}
+
+// A record from a switch that failed names a model the page is not on, so the page drops it,
+// notes and all: its form never left.
+export function carryFits(carried, backend) {
+  return Boolean(carried && backend && carried.backend === backend);
+}
+
+// A Keep-on record waits in the database every tab shares, and only the tab that wrote it reads
+// it. A tab that closed before its next page loaded leaves the record with no reader. A switch
+// reads its record within seconds, so a record a day old is one of those.
+export function sweepCarries(now = Date.now()) {
+  return deleteDrafts(DRAFT_PREFIX, record => !(record?.updatedAt > now - CARRY_LIFETIME_MS));
 }
 
 // A switch the server refused leaves the page where it was, so its record must not reach a

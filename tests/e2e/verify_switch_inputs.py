@@ -21,6 +21,7 @@ import sys
 import wave
 import zlib
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 BASE = f"http://127.0.0.1:{sys.argv[1]}"
@@ -91,6 +92,21 @@ def toasts(page):
     return page.locator("#toasts").inner_text()
 
 
+def becomes_true(page, expression, timeout, arg=None):
+    """Wait for `expression` to hold, and report whether it did, so a check fails rather than
+    stopping the whole run."""
+    try:
+        page.wait_for_function(expression, arg=arg, timeout=timeout)
+    except PlaywrightTimeout:
+        return False
+    return True
+
+
+def toast_shows(page, text, timeout):
+    """A toast leaves after a few seconds, so a check that samples once can miss it."""
+    return becomes_true(page, "text => document.getElementById('toasts').innerText.includes(text)", timeout, text)
+
+
 def image_state(page):
     return page.evaluate(
         """() => ({
@@ -115,6 +131,27 @@ def fill(page, selector, value):
 def open_advanced(page):
     if page.locator("#advanced").get_attribute("open") is None:
         page.click("#advanced summary")
+
+
+def rewrite_refused(page):
+    """Press Rewrite and report whether it stayed blocked and sent nothing to the rewriter."""
+    sent = []
+
+    def watch(request):
+        if request.url.endswith("/rewrite"):
+            sent.append(request.url)
+
+    page.on("request", watch)
+    button = page.locator("#rewrite-toggle")
+    shown = button.is_visible()
+    blocked = button.get_attribute("aria-disabled") == "true"
+    if shown:
+        # A blocked button reads as disabled to Playwright, so the press is forced to prove
+        # that the click handler refuses it as well.
+        button.click(force=True)
+    page.wait_for_timeout(800)
+    page.remove_listener("request", watch)
+    return {"shown": shown, "blocked": blocked, "sent": len(sent)}
 
 
 def image_cases(browser, keep):
@@ -208,6 +245,13 @@ def image_cases(browser, keep):
         page.wait_for_timeout(600)
         switch(page, "FLUX3 Image Klein")
         check(f"image {label}: a picture too large to carry is named", "large-noise.png" in toasts(page), toasts(page))
+        # The whole record failed to fit, so the notice blames no single file's size.
+        notice = toasts(page)
+        check(
+            f"image {label}: the notice says the files could not be carried",
+            "could not be carried" in notice and "too large" not in notice,
+            notice,
+        )
         check(
             f"image {label}: the words still cross past a large picture", image_state(page)["prompt"] == "make it night"
         )
@@ -492,8 +536,11 @@ def hung_stash_case(browser):
     current = page.locator("#backend-toggle .name").inner_text().strip()
     page.click("#backend-toggle")
     page.get_by_role("menuitemradio", name="LTX-2.5" if current != "LTX-2.5" else "MiniMax H3", exact=True).click()
-    page.wait_for_timeout(6000)
+    # The switch reloads the page, so a notice on the old page would vanish unread. The page
+    # the user lands on says that the inputs stayed behind.
+    noticed = toast_shows(page, "did not carry", 15000)
     check("video keep on: a hung draft restore still sends the switch request", len(sent) == 1, sent)
+    check("video keep on: the next page says the inputs did not carry", noticed)
     context.close()
 
 
@@ -554,6 +601,268 @@ def music_case(browser):
     context.close()
 
 
+def voice_failed_request_case(browser):
+    """A voice switch that failed on the network leaves its record for the reload. The page that
+    opens is still on the old model, so it must drop the record, not adopt the other model's."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, "voice")
+    page.wait_for_function("() => voiceStudio?.capabilities?.backend_id")
+    if page.evaluate("() => voiceStudio.capabilities.backend_id") != "drama_3":
+        switch(page, "Drama-3")
+    page.evaluate("() => voiceStudio.setScript('Words for the other model.')")
+    page.route("**/voice/backend", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+    page.click("#backend-toggle")
+    page.get_by_role("menuitemradio", name="AuK Flash", exact=True).click()
+    page.wait_for_function(
+        "() => document.getElementById('backend-toggle').getAttribute('aria-busy') !== 'true'", timeout=40000
+    )
+    page.wait_for_timeout(300)
+    kept = page.evaluate("() => sessionStorage.getItem('studio-switch-carry:voice') !== null")
+    check("voice keep off: a network failure keeps the carried record", kept)
+    page.unroute("**/voice/backend")
+    page.evaluate("() => voiceStudio.setScript('')")
+    page.reload()
+    page.wait_for_function("() => voiceStudio?.capabilities?.backend_id === 'drama_3' && !voiceStudio.loading")
+    page.wait_for_timeout(1000)
+    script = page.evaluate("() => voiceStudio.script")
+    check("voice keep off: a record for another model stays out of this one", script == "", script)
+    left = page.evaluate("() => sessionStorage.getItem('studio-switch-carry:voice')")
+    check("voice keep off: the record for another model is deleted on read", left is None, left)
+    context.close()
+
+
+def music_other_model_case(browser):
+    """A music record written for another model stays out of the model the page opens on."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, "music")
+    page.wait_for_function("() => document.getElementById('music-style')")
+    fill(page, "#music-style", "a record for another model")
+    page.evaluate("() => musicStudio.stashForSwitch?.('another_model')")
+    page.reload()
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.wait_for_timeout(1500)
+    style = page.input_value("#music-style")
+    check("music keep off: a record for another model stays out of this one", style == "", style)
+    left = page.evaluate("() => sessionStorage.getItem('studio-switch-carry:music')")
+    check("music keep off: the record for another model is deleted on read", left is None, left)
+    context.close()
+
+
+def reset_after_failed_switch_case(browser):
+    """A switch whose answer was lost may have moved the server, so its record waits for the
+    reload. A Reset after it empties the form, so it must drop that record too."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, "image")
+    fill(page, "#prompt", "words the user reset")
+
+    def lose_answer(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        route.fetch()
+        route.abort()
+
+    page.route("**/backend", lose_answer)
+    page.click("#backend-toggle")
+    page.get_by_role("menuitemradio", name=other_model(page), exact=True).click()
+    page.wait_for_function(
+        "() => document.getElementById('backend-toggle').getAttribute('aria-busy') !== 'true'", timeout=40000
+    )
+    page.wait_for_timeout(300)
+    page.unroute("**/backend")
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Reset inputs", exact=True).click()
+    page.wait_for_timeout(500)
+    left = page.evaluate("() => sessionStorage.getItem('studio-switch-carry:image')")
+    check("image keep off: Reset drops the carried record", left is None, left)
+    page.reload()
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.wait_for_timeout(1500)
+    prompt = page.input_value("#prompt")
+    check("image keep off: a reload after Reset keeps the form empty", prompt == "", prompt)
+    context.close()
+
+
+PASTE_TARGETS = {
+    "image": ("/backend", "image/png", "pasted.png", "() => document.querySelectorAll('#refs .thumb').length"),
+    "voice": ("/voice/backend", "audio/wav", "pasted.wav", "() => voiceStudio.reference ? 1 : 0"),
+    "video": (
+        "/video/backend",
+        "image/png",
+        "pasted.png",
+        "() => document.getElementById('video-studio').imageReferences.length",
+    ),
+}
+
+
+def paste_file(page, mime, name, body):
+    page.evaluate(
+        """([mime, name, data]) => {
+          const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([bytes], name, {type: mime}));
+          document.dispatchEvent(new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true}));
+        }""",
+        [mime, name, base64.b64encode(body).decode()],
+    )
+
+
+def paste_during_switch_case(browser, workspace):
+    """The form is inert while a switch is out, but a paste goes to the document, which inert
+    does not cover. A file pasted then would miss the record, so the page refuses it."""
+    endpoint, mime, name, count = PASTE_TARGETS[workspace]
+    body = tone(2) if mime.startswith("audio/") else png(200)
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, workspace)
+    # LTX-2.5 takes a pasted picture in the mode it opens in; an earlier case may have left
+    # the server on a video model that takes none, and then no paste could prove anything.
+    if workspace == "video" and page.locator("#backend-toggle .name").inner_text().strip() != "LTX-2.5":
+        switch(page, "LTX-2.5")
+    page.wait_for_timeout(1000)
+    before = page.evaluate(count)
+    held = []
+    page.route(
+        "**" + endpoint, lambda route: held.append(route) if route.request.method == "POST" else route.continue_()
+    )
+    page.click("#backend-toggle")
+    page.locator("#backend-menu [role=menuitemradio][aria-checked=false]").first.click()
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    paste_file(page, mime, name, body)
+    page.wait_for_timeout(1000)
+    during = page.evaluate(count)
+    check(
+        f"{workspace}: a paste while a switch is pending adds nothing",
+        bool(held) and during == before,
+        (len(held), before, during),
+    )
+    if held:
+        held[0].fulfill(status=200, body="<p>The model is busy.</p>", content_type="text/html")
+    page.wait_for_function("() => !document.getElementById('controls-panel').inert", timeout=10000)
+    page.wait_for_timeout(500)
+    paste_file(page, mime, "after-" + name, tone(3) if mime.startswith("audio/") else png(90))
+    added = becomes_true(page, f"() => ({count})() > {during}", 10000)
+    check(f"{workspace}: a paste after the refused switch adds the file", added)
+    context.close()
+
+
+def rewrite_blocked_case(browser):
+    """A switch keeps every picture, so the form can hold more than this mode takes. The run
+    waits for the user to choose, and Rewrite sends the same pictures, so it waits too."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, "image")
+    if page.locator("#backend-toggle .name").inner_text().strip() != "Qwen-Image-2.1":
+        switch(page, "Qwen-Image-2.1")
+    page.locator("label[for=mode-edit]").click()
+    fill(page, "#prompt", "make it night")
+    files = [picture(f"{index}.png", 40 + index * 30) for index in range(5)]
+    page.set_input_files("#reference", files)
+    page.wait_for_function("() => document.querySelectorAll('#refs .thumb:not(.import-busy)').length === 5")
+    page.wait_for_timeout(600)
+    switch(page, "MiniMax H3-Image")
+    state = image_state(page)
+    check("image: MiniMax Edit holds one picture too many", state["runDisabled"] and state["references"] == 5, state)
+    refused = rewrite_refused(page)
+    check(
+        "image: Rewrite waits for the extra Edit picture to go",
+        refused == {"shown": True, "blocked": True, "sent": 0},
+        refused,
+    )
+
+    switch(page, "Qwen-Image-2.1")
+    page.locator("#refs button.remove").first.click()
+    page.wait_for_function("() => document.querySelectorAll('#refs .thumb').length === 4")
+    page.locator("label[for=mode-generate]").click()
+    page.wait_for_timeout(300)
+    while page.locator("#refs button.remove").count() > 1:
+        page.locator("#refs button.remove").first.click()
+        page.wait_for_timeout(200)
+    switch(page, "MiniMax H3-Image")
+    state = image_state(page)
+    check("image: MiniMax Generate takes no starting image", state["runDisabled"] and state["references"] == 1, state)
+    refused = rewrite_refused(page)
+    check(
+        "image: Rewrite waits for the starting image to go",
+        refused == {"shown": True, "blocked": True, "sent": 0},
+        refused,
+    )
+    context.close()
+
+
+FAILING_CARRY_STORAGE = """
+(() => {
+  const setItem = Storage.prototype.setItem;
+  let calls = 0;
+  Storage.prototype.setItem = function (key, value) {
+    if (String(key).startsWith('studio-switch-carry:') && this === sessionStorage) {
+      calls += 1;
+      if (calls === 1) throw new Error('first-failure');
+      if (calls === 2) throw new DOMException('the storage is full', 'QuotaExceededError');
+    }
+    return setItem.call(this, key, value);
+  };
+})();
+"""
+
+
+def failed_note_case(browser):
+    """The record fails with a named error, and the note about it then hits a full storage.
+    The second error must not hide the first, which is the one that says why."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, "image")
+    fill(page, "#prompt", "words that will not fit")
+    page.evaluate(FAILING_CARRY_STORAGE)
+    page.click("#backend-toggle")
+    page.get_by_role("menuitemradio", name=other_model(page), exact=True).click()
+    toast_shows(page, "did not carry", 20000)
+    notice = toasts(page)
+    check("image keep off: the notice names the first error", "first-failure" in notice, notice)
+    context.close()
+
+
+DRAFT_STORE = """(action) => new Promise((resolve, reject) => {
+  const request = indexedDB.open('studio-drafts', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('inputs');
+  request.onerror = () => reject(request.error);
+  request.onsuccess = () => {
+    const transaction = request.result.transaction('inputs', 'readwrite');
+    const store = transaction.objectStore('inputs');
+    const day = 24 * 60 * 60 * 1000;
+    if (action === 'seed') {
+      store.put({id: 'image', updatedAt: Date.now() - 2 * day, backend: 'krea_2', inputs: {prompt: 'old'}, dropped: []}, 'carry:image:closed-tab');
+      store.put({id: 'image', updatedAt: Date.now(), backend: 'krea_2', inputs: {prompt: 'new'}, dropped: []}, 'carry:image:sibling-tab');
+    }
+    const keys = store.getAllKeys();
+    transaction.oncomplete = () => { request.result.close(); resolve(keys.result.filter(key => String(key).startsWith('carry:'))); };
+    transaction.onerror = () => reject(transaction.error);
+  };
+})"""
+
+
+def old_carry_sweep_case(browser):
+    """A Keep-on record whose tab closed before the next page read it stays in the shared
+    database. The page deletes such records after a day, and never a sibling tab's fresh one."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'on')")
+    page = open_page(context, "image")
+    page.evaluate(DRAFT_STORE, "seed")
+    page.reload()
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.wait_for_timeout(1500)
+    keys = page.evaluate(DRAFT_STORE, "read")
+    check("keep on: a carry record a day old is deleted on page start", "carry:image:closed-tab" not in keys, keys)
+    check("keep on: a sibling tab's fresh carry record stays", "carry:image:sibling-tab" in keys, keys)
+    context.close()
+
+
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     for keep in (True, False):
@@ -569,6 +878,14 @@ with sync_playwright() as tool:
     hung_stash_case(browser)
     failed_request_case(browser)
     music_case(browser)
+    voice_failed_request_case(browser)
+    music_other_model_case(browser)
+    reset_after_failed_switch_case(browser)
+    for workspace in PASTE_TARGETS:
+        paste_during_switch_case(browser, workspace)
+    rewrite_blocked_case(browser)
+    failed_note_case(browser)
+    old_carry_sweep_case(browser)
     browser.close()
 
 check("no page raised an error", not errors, errors)

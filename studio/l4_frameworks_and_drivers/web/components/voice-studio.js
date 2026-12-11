@@ -18,7 +18,7 @@ import {openRunSheet} from '../lib/run-sheet.js';
 import {t, plural, label, refusal} from '../lib/i18n.js';
 import {seconds as secondsText, spell} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
-import {stashCarry, takeCarry} from '../lib/switch-carry.js';
+import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
 
 const DEFAULT_CAPABILITIES = {name: 'Drama-3', modes: []};
 
@@ -159,6 +159,7 @@ class VoiceStudio extends LitElement {
       this.capabilities = options.capabilities;
       this.reconcileMode();
       this.followModel(previous);
+      this.adoptCarry();
     }
     this.requestUpdate();
   }
@@ -345,9 +346,19 @@ class VoiceStudio extends LitElement {
       withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
   }
 
+  // The record is read at once, so a later reload cannot find it, but it waits for this
+  // page's model before it is adopted: the page learns its model after the read.
   async takeSwitchInputs() {
-    const carried = await takeCarry('voice', null, false);
-    if (!carried) return;
+    this.carried = await takeCarry('voice', false);
+    this.adoptCarry();
+  }
+
+  adoptCarry() {
+    const backend = this.capabilities.backend_id;
+    if (!this.carried || !backend) return;
+    const carried = this.carried;
+    this.carried = null;
+    if (!carryFits(carried, backend)) return;
     if (carried.inputs) this.adopt(carried.inputs);
     const notes = [];
     if (carried.error) notes.push(t('page.switch.failed', {message: carried.error}));
