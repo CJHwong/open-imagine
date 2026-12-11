@@ -11,15 +11,16 @@ starts from one picture or none, the same as on MLX; Edit takes one to ten.
 Edit runs the Turbo eight-step schedule and the model's own guidance of 1, because the
 checkpoint is distilled and the pipeline is the same one.
 
-Edit offers no Looks and no templates. AGENTS.md step 5 keeps them off until they are
-sampled on this engine's path, and the Looks were sampled through the MLX engine.
+Edit offers no Looks and three templates: the ones that changed the picture when the aids
+were sampled on this engine's path. PROMPT_EVALUATION.md beside this file holds the verdicts.
 """
 
 from dataclasses import replace
 
 from studio.l1_entities.capabilities import Capabilities, Estimate, ModeSpec
 from studio.l3_interface_adapters.gateways.image.shared.qwen_image_controls import (
-    GUIDANCE,
+    CFG,
+    EDIT_TEMPLATES,
     MAX_BATCH,
     MAX_REFERENCES,
     NEGATIVE,
@@ -27,6 +28,7 @@ from studio.l3_interface_adapters.gateways.image.shared.qwen_image_controls impo
     generate_mode,
     steps_param,
 )
+from studio.l3_interface_adapters.gateways.prompt_aids import pick_templates
 
 # The Turbo checkpoint samples eight steps on its own schedule, and it is meant to be
 # sampled without guidance, so 1.0 is the default the form opens on. The pipeline runs the
@@ -34,9 +36,9 @@ from studio.l3_interface_adapters.gateways.image.shared.qwen_image_controls impo
 # eight, as on MLX: a count the run ignores would make the estimate and the strength hint wrong.
 TURBO_STEPS = steps_param(8, 8, 8)
 
-# The Looks and templates were sampled on these weights through the MLX engine. Prompt
-# text travels with the model, not the engine, so they are offered unchanged. AGENTS.md
-# step 5 re-samples them if the engine turns out to read prompts differently.
+# Generate offers the shared Looks and templates. They were sampled on these weights through
+# the MLX engine, and again on this engine on 2026-12-12: all 18 tested Looks and all 7
+# templates worked, and the other 13 Looks are inferred from their rows.
 #
 # The measured cost, DGX Spark GB10, bf16 weights, eight steps, guidance 1, one operation
 # at a time through the studio API on 2026-11-15. Warm runs, one run of each size unless the
@@ -91,13 +93,21 @@ TURBO_GENERATE = generate_mode(TURBO_STEPS, GENERATE_ESTIMATE, GENERATE_REFERENC
 TURBO_EDIT = ModeSpec(
     id="edit",
     label="Edit",
-    params=(RESOLUTION, TURBO_STEPS, GUIDANCE, NEGATIVE),
+    # The Mac's edit control: diffusers 0.43.0 runs true CFG only above 1 with a negative
+    # (pipeline_qwenimage21.py:678), as mflux does, so a scale below 1 was the same as 1.
+    # Spark Edit took `guidance` before it took `cfg`, so an older caller's `guidance` still
+    # counts when the request sends no `cfg`.
+    params=(RESOLUTION, TURBO_STEPS, replace(CFG, former_id="guidance"), NEGATIVE),
     min_references=1,
     # The family's reference limit, the same one the MLX backends offer. Several
     # references are one conditioning set for the pipeline, not one run each.
     max_references=MAX_REFERENCES,
     prompt_hint="For example: make it night, with the lights on",
     prompt_required="An edit instruction is required.",
+    # Sampled on this engine on 2026-12-12, at the form's own cfg of 1.0: these three changed
+    # the picture as asked. No edit Look did, though all of them work through MLX, and neither
+    # did the other five templates. PROMPT_EVALUATION.md beside this file holds the table.
+    templates=pick_templates(EDIT_TEMPLATES, ("Change a color or material", "Add text", "Add an object")),
     # The page sends a marked region as one more reference: an opaque mask whose colours name
     # the areas, and a sentence that names each area by its colour. This child passes every
     # reference to the pipeline as vision context, the same as the MLX engine, so the mask needs

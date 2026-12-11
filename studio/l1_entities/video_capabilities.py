@@ -532,7 +532,14 @@ class VideoCapabilities:
             if fewest > most:
                 raise InvalidJob("The picked LoRAs need keyframe counts that do not overlap. Pick one of them.")
             references += (ReferenceKind(KEYFRAME, fewest, most),)
-        return self._with_references(replace(mode, references=references, derived_references=False))
+        role = mode.default_audio_role
+        if not kept and mode.kind(AUDIO, DRIVE) is not None:
+            # A reference needs a picture, and this LoRA takes the pictures away, so a track sent
+            # without a role can only be the soundtrack.
+            role = DRIVE
+        return self._with_references(
+            replace(mode, references=references, derived_references=False, default_audio_role=role)
+        )
 
     def source_canvas(self, width: int, height: int) -> tuple[int, int]:
         """The canvas a source of this size is read on: its own size on the grid, or scaled down
@@ -575,8 +582,8 @@ def _named_role(mode: VideoMode) -> str:
 def _listed(kind: ReferenceKind, mode: VideoMode) -> bool:
     """Whether a kind is listed media that a LoRA without plain pictures takes away: a picture, a
     reference clip, or an audio reference on a mode with no drive. On a mode with a drive the audio
-    reference stays, so a track sent without a role keeps its meaning, and what that reference
-    needs beside it refuses it once the pictures and clips are gone."""
+    reference stays, and what that reference needs beside it refuses it once the pictures and
+    clips are gone. A track sent without a role then drives: `with_loras` makes it the default."""
     if kind.kind in (PICTURE, VIDEO):
         return True
     return kind.kind == AUDIO and kind.role == REFERENCE and mode.kind(AUDIO, DRIVE) is None

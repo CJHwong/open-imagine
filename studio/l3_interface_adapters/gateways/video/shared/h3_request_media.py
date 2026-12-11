@@ -13,8 +13,9 @@ from dataclasses import dataclass
 
 from PIL import Image, UnidentifiedImageError
 
-from studio.l1_entities.errors import UnreadableImage
+from studio.l1_entities.errors import InvalidJob, UnreadableImage
 from studio.l1_entities.reference import AUDIO, DRIVE, KEYFRAME, PICTURE, VIDEO
+from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l3_interface_adapters.gateways.video.shared.h3_layout import FPS, ReferenceFacts
 
 
@@ -42,9 +43,21 @@ class RequestMedia:
         return sum(facts.kind == AUDIO for facts in self.references)
 
 
+def track_default(capabilities: VideoCapabilities, payload: Mapping[str, object]) -> str:
+    """The role a track sent without one takes in `payload`, as the run reads it: the mode's own,
+    or the soundtrack under a picked LoRA that takes the pictures away. A request whose mode or
+    LoRAs this cannot read is refused at run, and keeps the role that adds no rows."""
+    try:
+        mode = capabilities.mode(str(payload.get("mode") or "generate"))
+        mode = capabilities.with_loras(mode, capabilities.parse_loras(payload.get("loras"), mode.id))
+    except InvalidJob:
+        return DRIVE
+    return mode.default_audio_role or DRIVE
+
+
 def request_media(payload: Mapping[str, object], default_role: str) -> RequestMedia | None:
     """The media of `payload`, or None when a field has a shape this cannot read. A track sent
-    without a role takes `default_role`: a drive on the Mac, a reference on CUDA."""
+    without a role takes `default_role`, which `track_default` reads off the model's record."""
     references = payload.get("references") or []
     pictures = payload.get("pictures") or []
     if not isinstance(references, list) or not isinstance(pictures, list):

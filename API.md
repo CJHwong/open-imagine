@@ -218,7 +218,7 @@ Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture sho
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
 Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures beside up to 3 keyframes. There the keyframes take no number, so the first picture is `<Picture 1>`. HyperFlow H3 Flash on MLX takes pictures only when its optional picture pack is installed: it then reports `max_pictures: 9`, and `0` without the pack.
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
-A track sent without a `role` takes the mode's `default_audio_role`: `drive` on MiniMax H3 on MLX, `reference` on MiniMax H3 on CUDA. On a mode with `audio_role_required`, such as an MLX edit, which takes no drive, a track without a `role` gets the `400` it got before the mode took a track: "An edit changes a clip. Audio is a Generate input." A plan with `has_audio: true` and no `audio_role` gets "This video model takes no audio track." Send `"role": "reference"`, or `audio_role: "reference"` in a plan. The order of the mode's `references` does not decide it.
+A track sent without a `role` takes the mode's `default_audio_role`: `reference` on MiniMax H3 and HyperFlow H3 Flash, on MLX and on CUDA. HyperFlow H3 Flash on MLX without its picture pack takes no audio reference, so there it is `drive`. A LoRA that takes no pictures makes it `drive` too, because a reference needs a picture. A track sent without a `role` and with no picture or clip therefore gets `400` on both machines, from MiniMax H3 and from HyperFlow H3 Flash: "This video model needs a picture with an audio track. Add a picture of who or what to show." Send `"role": "drive"` to keep the track as the clip's own sound. On a mode with `audio_role_required`, such as an MLX edit, which takes no drive, a track without a `role` gets the `400` it got before the mode took a track: "An edit changes a clip. Audio is a Generate input." A plan with `has_audio: true` and no `audio_role` gets "This video model takes no audio track." Send `"role": "reference"`, or `audio_role: "reference"` in a plan. The order of the mode's `references` does not decide it.
 Read the mode's `clips_with_keyframes` as you read `pictures_with_keyframes`: when it is false, a request with reference clips and keyframes gets `400`.
 MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take keyframes beside reference clips and audio references. Each keyframe keeps its frame and takes no label, so the prompt names only the listed media.
 A track beside keyframes needs a picture or a reference clip as well. Without one, MiniMax H3 on CUDA answers `400`: "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. Add a picture of who or what to show, or send the track with role drive."
@@ -700,6 +700,12 @@ curl -sS http://localhost:8765/api/v1/images/plan \
   }
 }
 ```
+
+`effective_options` names each setting by its `id`. Qwen-Image-2.1-Turbo Edit on CUDA takes `cfg`, the same as on the Mac.
+It still reads `guidance`, its earlier name, for older callers: when a request sends `guidance` and no `cfg`, the value counts as `cfg`, and a value below 1 counts as 1.
+Below 1 the engine ran no true CFG, so such a request makes the same image as before. When a request sends both, `cfg` wins.
+A blank `cfg` counts as no `cfg`. An error about the value names `cfg`, not `guidance`: `guidance: "strong"` gets `400` with "cfg must be a number".
+A setting's `former_id` in the capability record names such an earlier name.
 
 A request that the run refuses gets the same `400` error from the plan.
 A model that Open Imagine does not offer also gets `400`.

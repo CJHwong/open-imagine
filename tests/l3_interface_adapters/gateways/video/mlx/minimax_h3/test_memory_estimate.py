@@ -39,7 +39,8 @@ def test_h3_counts_each_still_as_one_more_latent_frame_and_a_track_as_none():
     expected = 35.6 + (49.6 - 35.6) * (54 * 576 - 52 * 576) / (52 * 880 - 52 * 576)
 
     assert h3(width=1024, height=576, num_frames=175, references=stills) == pytest.approx(expected)
-    assert h3(width=1024, height=576, num_frames=175, audio={"data": "track"}) == pytest.approx(35.6)
+    drive = {"data": "track", "role": "drive"}
+    assert h3(width=1024, height=576, num_frames=175, audio=drive) == pytest.approx(35.6)
 
 
 def test_h3_counts_each_picture_at_the_most_rows_its_shape_can_take():
@@ -346,3 +347,60 @@ def test_h3_a_source_plan_never_reads_under_any_canvas_the_engine_takes():
 
 def test_h3_a_source_too_small_for_the_run_is_priced_on_its_own_size():
     assert h3(mode="extend", num_frames=73, source_width=100, source_height=100) == 40.7
+
+
+# A track sent without a role. Generate makes it a reference (decision D3), and no Generate with a
+# reference track was measured, so the estimate names no figure, as for a track named a reference.
+ROLELESS = {"width": 1024, "height": 1024, "num_frames": 73, "references": [{"kind": "picture"}]}
+TRACK = {"data": "track", "seconds": 4.0}
+
+
+def test_h3_prices_a_track_without_a_role_in_the_role_the_run_gives_it():
+    assert h3(**ROLELESS, audio={**TRACK, "role": "drive"}) == pytest.approx(35.6)
+    assert h3(**ROLELESS, audio={**TRACK, "role": "reference"}) is None
+    assert h3(**ROLELESS, audio=TRACK) is None
+    assert h3(**ROLELESS, has_audio=True) is None
+
+
+def test_h3_flash_without_its_picture_pack_prices_a_track_without_a_role_as_the_soundtrack():
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import flash_capabilities
+
+    request = {"width": 512, "height": 288, "num_frames": 73, "audio": TRACK}
+
+    without_pack = memory_estimate.flash_estimate_peak_gib(request, capabilities=flash_capabilities(False))
+    with_pack = memory_estimate.flash_estimate_peak_gib(request, capabilities=flash_capabilities(True))
+
+    assert isinstance(without_pack, Bounded) and without_pack == pytest.approx(35.6)
+    assert with_pack is None
+
+
+def test_h3_prices_a_track_without_a_role_as_the_soundtrack_under_a_lora_that_takes_no_pictures():
+    from studio.l1_entities.lora import Lora
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import offer
+
+    style = Lora("style", "Style", modes=("generate",), pictures=False)
+    record = offer(LoraFiles((LoraFile(style, "style.safetensors"),), max_loras=1), CAPABILITIES)
+    request = {"width": 512, "height": 288, "num_frames": 73, "audio": TRACK}
+
+    picked = memory_estimate.estimate_peak_gib({**request, "loras": [{"id": "style"}]}, capabilities=record)
+    driven = memory_estimate.estimate_peak_gib(
+        {**request, "audio": {**TRACK, "role": "drive"}, "loras": [{"id": "style"}]}, capabilities=record
+    )
+
+    assert picked is not None and picked == pytest.approx(driven)
+    assert memory_estimate.estimate_peak_gib(request, capabilities=record) is None
+
+
+def test_the_entries_price_a_track_on_the_record_they_serve(tmp_path, monkeypatch):
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3 import construction
+    from studio.l4_frameworks_and_drivers.config import Config
+
+    config = Config("", (), "", (), {"minimax_h3": {"model_dir": str(tmp_path)}})
+    request = {"width": 512, "height": 288, "num_frames": 73, "audio": TRACK}
+
+    assert construction.memory_estimator(config)(request) is None
+    assert construction.flash_memory_estimator(config)(request) == pytest.approx(35.6)
+    monkeypatch.setattr(construction, "weights_ready", lambda models, pack: True)
+    assert construction.flash_memory_estimator(config)(request) is None

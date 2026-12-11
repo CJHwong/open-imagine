@@ -6,13 +6,56 @@ itself: passing `image` runs its image-conditioned blocks, which resize the refe
 the vae and for the text encoder, and the prompt names them `<Picture 1>`, `<Picture 2>`.
 So an edit needs no second checkpoint and no second load.
 
-No Looks or templates are offered yet: the MLX verdicts were sampled through that engine,
-and this one has not re-sampled them.
+The Looks and templates are the ones that worked when the aids were sampled on this engine.
+PROMPT_EVALUATION.md beside this file holds the verdicts.
 """
 
 from dataclasses import replace
 
 from studio.l1_entities.capabilities import Capabilities, Choice, Estimate, ModeSpec, ParamSpec
+from studio.l3_interface_adapters.gateways.image.qwen_runtime.prompt_aids import (
+    EDIT_LOOKS as EDIT_LOOK_CATALOG,
+)
+from studio.l3_interface_adapters.gateways.image.qwen_runtime.prompt_aids import (
+    pick_looks,
+    pick_templates,
+)
+from studio.l3_interface_adapters.gateways.prompt_aids import pick_looks as pick_from_catalog
+
+# Sampled on this engine on 2026-12-12. Only an option this engine ran and that worked is
+# offered; the Mac's other picks wait for a GPU run. Color is out: Warm and Cool both turned
+# the photo into an illustration.
+LOOKS = pick_looks(
+    {
+        "Medium": ("Watercolor", "Skeleton"),
+        "Film": ("Portra 400", "Black and white"),
+        "Light": ("Golden hour", "Night with neon"),
+        "Camera": ("Close-up 85mm", "Wide 24mm"),
+        "Room for text": ("Left",),
+        "Realism": ("Real person",),
+        "Portrait": ("Over the shoulder", "Candid glance"),
+    }
+)
+# Telephoto kept the source framing, so Lens offers only Shallow depth, the one that worked.
+# Retouch is out: its sentence names a marked area, this model takes no mask, and the sample
+# ran it with that clause cut, so the sentence the page sends was never tested here.
+EDIT_LOOKS = pick_from_catalog(
+    EDIT_LOOK_CATALOG,
+    {
+        "Exposure": ("Brighter", "Darker"),
+        "White balance": ("Cooler", "Warmer"),
+        "Grade": ("Teal and orange", "Muted filmic"),
+        "Lens": ("Shallow depth",),
+        "Finish": ("Film grain", "Halation"),
+    },
+)
+# Every template the Mac offers worked here too.
+TEMPLATES = pick_templates(
+    ("Portrait photo", "Product shot", "Landscape", "Poster with text", "Illustration", "Deadpan absurdity", "Banner")
+)
+EDIT_TEMPLATES = pick_templates(
+    ("Replace the background", "Add text", "Add an object", "Turn into a skeleton", "Turn into a pose figure")
+)
 
 # The engine takes sides that are multiples of 32, from 256 to 4096.
 GRID = 32
@@ -94,6 +137,8 @@ GENERATE = ModeSpec(
     label="Generate",
     params=(SIZE, STEPS),
     prompt_hint="Describe the image. Put any text you want rendered in quotes.",
+    looks=LOOKS,
+    templates=TEMPLATES,
 )
 
 EDIT = ModeSpec(
@@ -104,6 +149,8 @@ EDIT = ModeSpec(
     max_references=MAX_REFERENCES,
     prompt_hint="Say what to change. Name a reference as <Picture 1>, <Picture 2>, in the order you added them.",
     prompt_required="An edit instruction is required.",
+    looks=EDIT_LOOKS,
+    templates=EDIT_TEMPLATES,
 )
 
 

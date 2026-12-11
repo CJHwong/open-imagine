@@ -4,7 +4,8 @@ import json
 from collections.abc import Mapping
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.reference import DRIVE, VIDEO
+from studio.l1_entities.reference import VIDEO
+from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
@@ -24,7 +25,11 @@ from studio.l3_interface_adapters.gateways.video.shared.h3_layout import (
     target_cost,
 )
 from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine
-from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import RequestMedia, request_media
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import (
+    RequestMedia,
+    request_media,
+    track_default,
+)
 
 # Staged Q8 MiniMax H3. Two page runs of 175 frames were sampled once a second. From an idle
 # 87%, macOS free memory fell to 33% at 1024 by 576 (34.6 GiB) and to 11% at 1280 by 704
@@ -119,13 +124,15 @@ def _lora_count(raw: object) -> int | None:
     return len(raw) if isinstance(raw, list) else None
 
 
-def estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
+def estimate_peak_gib(payload: Mapping[str, object], capabilities: VideoCapabilities = CAPABILITIES) -> float | None:
+    """The peak of `payload` on `capabilities`, the record the run serves: its mode and LoRAs decide
+    what a track sent without a role does, as they decide it at run."""
     mode = payload.get("mode") or "generate"
     if mode in ("extend", "video_to_audio"):
         # The gateway refuses pictures, a track and LoRAs on these modes, so nothing adds to them.
         return _source_peak(payload, str(mode))
     loras = _lora_count(payload.get("loras"))
-    media = request_media(payload, DRIVE)
+    media = request_media(payload, track_default(capabilities, payload))
     if loras is None or loras > 1 or media is None:
         return None
     if mode == "edit":
@@ -258,12 +265,12 @@ def _on_line(line: PeakLine, cost: H3Cost) -> float | None:
     return figure if cost.exact else Bounded(figure)
 
 
-def flash_estimate_peak_gib(payload: Mapping[str, object]) -> float | None:
+def flash_estimate_peak_gib(payload: Mapping[str, object], capabilities: VideoCapabilities) -> float | None:
     """H3 Flash borrows Base's figure as a bound. Flash peaks lower, because it runs no guidance and
     drops three blocks: a spike on 2026-11-11 saw 26.9 GiB in the text encoder and 22.8 GiB in the
     denoise at 768 x 448 and 124 frames, and on 2026-12-01 nine runs with one picture at 768 x 448
     and 73 frames took 26.4 to 27.8 GiB of macOS free memory. No run sampled a large Flash clip."""
-    figure = estimate_peak_gib(payload)
+    figure = estimate_peak_gib(payload, capabilities)
     return None if figure is None else Bounded(figure)
 
 

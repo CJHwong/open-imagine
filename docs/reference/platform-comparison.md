@@ -182,18 +182,20 @@ all before this pass, and `ltx_2_5` inherited the MLX record, which reads 270 s 
 ## What each mode offers
 
 The CUDA records are read from a running studio's `/api/v1/studio` and its
-`/api/v1/images/backends/<id>` routes on 2026-11-15. A cell is the control the form draws.
+`/api/v1/images/backends/<id>` routes on 2026-11-15. The Looks and Templates cells of the CUDA
+image rows follow the 2026-12-12 sample in item 7, and the Region marking and Batch cells follow
+the records as of 2026-12-12. A cell is the control the form draws.
 
 | Backend | Mode | References | Region marking | Looks | Templates | Batch | Estimate |
 |---|---|---|---|---|---|---|---|
 | `qwen_image_2_1_turbo` | generate | 0 to 1, with strength | no | 8 | 7 | 4 | yes |
 | `qwen_image_2_1_turbo` | generate | 0 | no | 8 | 7 | 4 | yes |
 | `qwen_image_2_1_turbo` | edit | 1 to 10 | yes | 6 | 8 | 4 | yes |
-| `qwen_image_2_1_turbo` | edit | 1 to 10 | no | 0 | 0 | 4 | yes |
+| `qwen_image_2_1_turbo` | edit | 1 to 10 | yes | 0 | 3 | 4 | yes |
 | `minimax_h3_image` | generate | 0 | no | 8 | 7 | 4 | yes |
-| `minimax_h3_image` | generate | 0 | no | 0 | 0 | 1 | yes |
+| `minimax_h3_image` | generate | 0 | no | 7 | 7 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 6 | 5 | 4 | yes |
-| `minimax_h3_image` | edit | 1 to 4 | no | 0 | 0 | 1 | yes |
+| `minimax_h3_image` | edit | 1 to 4 | no | 5 | 5 | 4 | yes |
 | `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes |
 | `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
 | `yue_2_nvfp4` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
@@ -215,13 +217,20 @@ read from the code that runs, not from the record the form draws.
    offers none either. No gap.
 5. Qwen generate from a reference. The MLX backend takes one reference with a strength and
    offers Match on it. The CUDA backend takes none.
-6. Qwen region marking. The MLX edit marks a region. The CUDA edit does not. Built on CUDA on
-   2026-12-02, with one picture per reference: the evidence is in the CUDA backend's
+6. Qwen region marking. Both edits mark a region. CUDA has it since 2026-12-02, with one
+   picture per reference: the evidence is in the CUDA backend's
    [prompt evaluation](../../studio/l3_interface_adapters/gateways/image/cuda/qwen_image_2_1_turbo/PROMPT_EVALUATION.md).
-7. Looks and templates. The CUDA image backends offer none of the MLX verdicts, because
-   AGENTS.md step 5 re-samples them on the engine under test.
-8. H3-Image batch. The form allows 4 images on the Mac and 1 on the Spark. The Spark allows 4
-   since 2026-12-02, run as a chain of single runs in the resident child.
+   No gap.
+7. Looks and templates. Sampled on the Spark on 2026-12-12, and the CUDA cells above show
+   the result. Turbo Generate keeps every aid: 18 Looks tested, 13 inferred from their rows.
+   Turbo Edit keeps three templates and no Look, because no tested edit Look changed the
+   picture on this engine. H3-Image offers only the options this engine ran and that worked.
+   It drops the Color row, the edit Lens options Telephoto and Wider view, and Retouch, whose
+   sentence names a mark this model cannot take. Four Mac picks wait for a GPU run: 3D render,
+   Ektachrome, Studio and Vignette. Each CUDA backend's `PROMPT_EVALUATION.md` holds the
+   verdicts and marks each inferred or untested option.
+8. H3-Image batch. Both machines allow 4 images. The Spark allows 4 since 2026-12-02, run as
+   a chain of single runs in the resident child. No gap.
 
 The prompt rewriter and the YuE2 transcribe and cover modes are built on both machines, so
 they are not on this list.

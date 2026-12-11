@@ -237,7 +237,11 @@ def openapi_document() -> dict[str, Any]:
                         },
                         "seed": {"type": "integer", "description": "Omit to draw one; the answer names it"},
                         "steps": {"type": "integer"},
-                        "guidance": {"type": "number"},
+                        "guidance": {
+                            "type": "number",
+                            "description": "Qwen-Image-2.1-Turbo Edit on CUDA takes cfg. It reads guidance as cfg "
+                            "when a request sends no cfg, and a value below 1 as 1. Its errors name cfg.",
+                        },
                         "cfg": {"type": "number"},
                         "negative": {"type": "string"},
                         "count": {
@@ -281,7 +285,11 @@ def openapi_document() -> dict[str, Any]:
                         "size": {"type": "string"},
                         "seed": {"type": "integer"},
                         "steps": {"type": "integer"},
-                        "guidance": {"type": "number"},
+                        "guidance": {
+                            "type": "number",
+                            "description": "Qwen-Image-2.1-Turbo Edit on CUDA takes cfg. It reads guidance as cfg "
+                            "when a request sends no cfg, and a value below 1 as 1. Its errors name cfg.",
+                        },
                         "cfg": {"type": "number"},
                         "negative": {"type": "string"},
                         "strength": {"type": "number", "minimum": 0.05, "maximum": 1},

@@ -113,8 +113,8 @@ Extend sets the added length with the duration slider. **Add ending frame** plac
 Video to audio keeps the clip's picture and length and writes new sound from the prompt.
 Both modes take the size and frame rate from the clip, and offer no Fast mode or LoRAs.
 
-On a model that reads an audio track two ways, such as MiniMax H3 on CUDA, choose **Reference** or **Soundtrack** above the track.
-A reference track goes with pictures, and the prompt names it as `<Audio 1>`.
+On a model that reads an audio track two ways, such as MiniMax H3, choose **Reference** or **Soundtrack** above the track.
+A dropped track starts as a reference on the Mac and on CUDA. HyperFlow H3 Flash without its picture pack, and a LoRA that takes no pictures, start it as a soundtrack instead. A reference track goes with pictures, and the prompt names it as `<Audio 1>`.
 A soundtrack drives the clip's sound. **Start at** sets where in the track the clip begins.
 Beside keyframes, the track can only be a soundtrack.
 Keyframes on MiniMax H3 on the Mac carry `<Picture n>` labels: tap one to put it in the prompt. The pictures continue the numbering after them.

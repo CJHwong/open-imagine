@@ -780,8 +780,10 @@ def test_flash_is_a_second_model_on_the_h3_settings_with_its_own_record():
     assert FLASH_CAPABILITIES.estimate is not None and FLASH_CAPABILITIES.estimate.forwards == FLASH_FORWARDS == 6
     assert FLASH_PROVIDER.estimator is not None and PROVIDER.estimator is not None
     # Flash charges base H3's figure as a bound: no run sampled a large Flash clip.
-    assert FLASH_PROVIDER.estimator(config) is flash_estimate_peak_gib
-    assert PROVIDER.estimator(config) is estimate_peak_gib
+    # Each prices a run on the record it serves.
+    flash, base = FLASH_PROVIDER.estimator(config), PROVIDER.estimator(config)
+    assert (flash.func, flash.keywords) == (flash_estimate_peak_gib, {"capabilities": gateway.capabilities()})
+    assert (base.func, base.keywords) == (estimate_peak_gib, {"capabilities": CAPABILITIES})
     # Flash owns only its transformers, inside the model folder of base H3.
     assert [(asset.location, asset.kind) for asset in flash_storage_assets(config)] == [
         ("/weights/h3/h3-flash-dit-q8", "weights"),
@@ -1576,8 +1578,8 @@ def test_a_sounds_length_at_run_is_read_from_its_bytes_and_its_sent_seconds_drop
             {"kind": "audio", "data": track, "seconds": 0.1},
             {"kind": "audio", "data": broken, "seconds": 0.1},
         ],
-        # A track without a role drives the clip on the Mac: it adds no rows, so nothing reads it.
-        "audio": {"name": "t.wav", "data": track, "seconds": 0.1},
+        # A drive adds no rows, so nothing reads it.
+        "audio": {"name": "t.wav", "data": track, "seconds": 0.1, "role": "drive"},
     }
 
     decoded = MinimaxH3BackendGateway(Mock(capabilities=None)).media_facts(payload)
@@ -1586,6 +1588,24 @@ def test_a_sounds_length_at_run_is_read_from_its_bytes_and_its_sent_seconds_drop
     assert read["seconds"] == 20.0 and "seconds" not in unreadable
     assert "seconds" not in decoded["audio"]
     assert heard == [(b"track", 73 / 24), (b"broken", 73 / 24)]
+
+
+@pytest.mark.parametrize(("pack", "read"), ((True, True), (False, False)))
+def test_a_track_without_a_role_is_read_only_where_the_record_makes_it_a_reference(monkeypatch, pack, read):
+    """Generate makes such a track a reference (decision D3), which adds rows. Flash without its
+    picture pack makes it the soundtrack, which adds none."""
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import flash_capabilities
+
+    heard = []
+    monkeypatch.setattr(h3_gateway, "probe_sound", lambda data, longest: heard.append(data) or 4.0)
+    track = base64.b64encode(b"track").decode("ascii")
+    payload = {"num_frames": 73, "audio": {"name": "t.wav", "data": track}}
+
+    base = MinimaxH3BackendGateway(Mock(capabilities=None)).media_facts(payload)
+    flash = MinimaxH3BackendGateway(Mock(capabilities=flash_capabilities(pack))).media_facts(payload)
+
+    assert base["audio"]["seconds"] == 4.0
+    assert ("seconds" in flash["audio"]) is read
 
 
 # Reference clips and audio references on Generate and Edit.

@@ -2285,7 +2285,7 @@ API:
 ## Mac and Spark comparison
 
 These requests use the same public prompts, reference inputs, exposed settings, and seed 7 on both machines.
-The backend identifiers differ. For Qwen, the Mac `cfg` maps to CUDA `guidance` at the same value.
+The backend identifiers differ. For Qwen, the Mac `cfg` mapped to CUDA `guidance` at the same value when these rows ran. Since 2026-12-12 the CUDA Edit takes `cfg` too, and still reads `guidance` when a request sends no `cfg`.
 The earlier YuE2 CUDA adapter ignored `steps` and `cfg_scale`. These requests match its engine defaults.
 The current adapter forwards both settings. See the component measurements for the real-model check.
 The same seed does not guarantee identical random numbers or outputs across MLX and CUDA.

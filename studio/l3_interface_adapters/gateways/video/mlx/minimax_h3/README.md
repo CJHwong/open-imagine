@@ -33,7 +33,9 @@ The built-in integration drives Phosphene's staged runner at commit
   clip fewer, and takes keyframes as Generate does.
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
   its sound. WAV, MP3, FLAC, OGG, M4A and AIFF decode in memory, including an M4A that keeps
-  its index after its audio data. A track sent without a role drives the clip, as it always has.
+  its index after its audio data. A track sent without a role is a reference on Generate, as on
+  CUDA. It drives the clip on Flash without its picture pack and under a LoRA that takes no
+  pictures, because a reference needs a picture.
 - A drive track can start part way in, at its `start_seconds`. The engine reads the track from
   there for the picture and for the delivered sound alike, and pads it with silence to the
   clip's length. A start that leaves less than 0.25 s of sound is refused before the model

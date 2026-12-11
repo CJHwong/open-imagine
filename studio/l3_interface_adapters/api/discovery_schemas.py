@@ -77,6 +77,10 @@ def discovery_schemas() -> dict[str, Any]:
                 },
                 "with_negative": nullable_number,
                 "match_first_reference_dimensions": boolean,
+                "former_id": {
+                    "type": "string",
+                    "description": "An older name this setting still reads when id is absent. Empty when none.",
+                },
             },
             "description": "Send id as a request field. Choice requests use value, not label. Omitted values use default. Respect model-specific ranges.",
         },
