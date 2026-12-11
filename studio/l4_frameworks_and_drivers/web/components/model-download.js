@@ -39,11 +39,33 @@ async function readJson(path) {
   return answer.json();
 }
 
-// The two readiness labels for a pack that is on disk but out of date (API.md). When they are
-// all that is missing, the files are there and a prepare rebuilds them; nothing downloads.
+// The readiness labels the server writes (model_readiness_gateway.py). A missing file reads
+// as its bare label. The rest end on a reason in parentheses or are fixed phrases.
+const REFUSED_PACK = 'Pack for this build';
+const UNFINISHED = 'Download not finished';
+
+// A pack on disk that is out of date reads "<pack> out of date (<why>)", and the pack's name
+// varies, such as "Generate rewriter pack". When only such packs are missing, the files are
+// there and a prepare rebuilds them; nothing downloads.
+function staleLabel(label) {
+  return label.includes(' out of date (') || label === REFUSED_PACK;
+}
+
 function outOfDate(model) {
   const missing = model.missing || [];
-  return missing.length > 0 && missing.every(label => label.startsWith('Pack out of date') || label === 'Pack for this build');
+  return missing.length > 0 && missing.every(staleLabel);
+}
+
+// A weight or pack file that is not on disk. An engine environment uv has not built reads
+// "<engine> (<why>)", and an unfinished prepare reads its own phrase: neither is a download.
+function absentFile(label) {
+  return !label.endsWith(')') && label !== REFUSED_PACK && label !== UNFINISHED;
+}
+
+function announceAbsent(models) {
+  document.dispatchEvent(new CustomEvent('model-files', {
+    detail: {notDownloaded: models.map(model => model.workspace + ':' + model.id)},
+  }));
 }
 
 // The model a refused request names, or '' when the answer is anything else.
@@ -116,12 +138,8 @@ class ModelDownload extends LitElement {
       this.listApplied = ticket;
       this.active = Object.fromEntries(WORKSPACES.map(workspace => [workspace, studio[workspace]?.active]));
       this.models = models.models;
-      // The model menu marks each model whose files are not on disk. A pack that is only out
-      // of date is on disk, and its prepare rebuilds it with no download, so it is not marked.
-      const absent = this.models.filter(model => model.state === 'missing' && !outOfDate(model));
-      document.dispatchEvent(new CustomEvent('model-files', {
-        detail: {notDownloaded: absent.map(model => model.workspace + ':' + model.id)},
-      }));
+      // The model menu marks each model with a weight or pack file that is not on disk.
+      announceAbsent(this.models.filter(model => model.state === 'missing' && (model.missing || []).some(absentFile)));
     } catch (error) {
       // Without the list, gating the run would lock the page; the server still refuses a
       // run on a model that is not ready, and says why.
@@ -129,6 +147,8 @@ class ModelDownload extends LitElement {
       if (ticket < this.listApplied) return;
       this.listApplied = ticket;
       this.models = [];
+      // Marks from an older list could be wrong by now, and a missing mark costs nothing.
+      announceAbsent([]);
     }
     this.pick();
   }
