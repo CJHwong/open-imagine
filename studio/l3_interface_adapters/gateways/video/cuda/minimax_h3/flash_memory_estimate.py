@@ -73,6 +73,7 @@ FLASH_SCORE_LINE = PeakLine(((5886, 53.1), (15982, 54.1), (33854, 54.6), (91790,
 #   L1   33856    55.12     56.7
 #   C2   39580    59.01     60.6
 #   C5   47644    67.10     68.6
+#   C3  108908    87.02     88.6
 #
 # * the larger of the two sound orders; the other read 46.03. The line dips from C1 to B2. Both are
 # measured runs, and each point keeps its own figure.
@@ -89,6 +90,7 @@ FLASH_MEDIA_LINE = PeakLine(
         (33856, 56.7),
         (39580, 60.6),
         (47644, 68.6),
+        (108908, 88.6),
     )
 )
 

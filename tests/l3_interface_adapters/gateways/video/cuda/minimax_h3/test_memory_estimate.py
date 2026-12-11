@@ -202,6 +202,8 @@ SPARK_ROWS = {
     "C2": (1280, 704, [spark_clip(124 / 24)]),
     "C5": (1280, 704, [spark_clip(124 / 24), *[SPARK_PICTURE] * 9]),
 }
+# C3, the long clip at the large size: 1280 x 704 x 345 from C2's clip at 14.40 s, on 1e03b4e7.
+C3 = {"mode": "generate", "width": 1280, "height": 704, "num_frames": 345, "references": [spark_clip(14.40)]}
 
 
 @pytest.mark.parametrize(
@@ -220,6 +222,13 @@ def test_each_measured_spark_media_row_reads_its_figure(estimate, figures):
     for name, (width, height, references) in SPARK_ROWS.items():
         payload = {"mode": "generate", "width": width, "height": height, "num_frames": 124, "references": references}
         assert estimate(payload) == pytest.approx(figures[name]), name
+
+
+def test_c3_reads_its_own_point_as_measured():
+    """C3 read None before it ran: 108908 rows was past the last media point, 47644."""
+    for estimate, point in ((estimate_peak_gib, 107.4), (flash_memory_estimate.estimate_peak_gib, 88.6)):
+        figure = estimate(C3)
+        assert figure == point and type(figure) is float, estimate.__module__
 
 
 @pytest.mark.parametrize(
@@ -276,9 +285,12 @@ def test_the_floor_is_the_request_without_its_track_as_well():
 
 
 def test_a_media_figure_stays_none_past_the_measured_line_whatever_the_text_figure():
-    longest = {**CLIP, "width": 1280, "height": 704, "num_frames": 345, "references": [spark_clip(14.4)]}
+    """C3 is the last media point; its clip with nine pictures runs past it, where the pictures'
+    text figure stays a floor of nothing."""
+    past = {**C3, "references": [spark_clip(14.4), *[SPARK_PICTURE] * 9]}
 
-    assert estimate_peak_gib(longest) is None
+    assert estimate_peak_gib(past) is None
+    assert flash_memory_estimate.estimate_peak_gib(past) is None
 
 
 def test_a_clip_reads_its_own_line_once_one_is_measured_on_the_configured_edge():
