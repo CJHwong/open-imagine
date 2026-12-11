@@ -32,7 +32,7 @@ from .capabilities import (
     VIDEO_TO_AUDIO,
 )
 from .launcher import uv_launcher
-from .media import has_sound, probe_media, probe_sound
+from .media import probe_media, probe_sound
 from .references import REFERENCE_EDGE
 from .runtime import (
     DEFAULT_ENGINE,
@@ -166,14 +166,20 @@ def _ordered_references(job, edge=None):
             entries.append(_clip_entry(item, clips, edge))
         else:
             sounds += 1
-            try:
-                readable = has_sound(item.data)
-            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
-                readable = False
-            if not readable:
+            if not _holds_sound(item.data, job.num_frames / CAPABILITIES.frame_rate):
                 raise InvalidJob(f"H3 could not read audio reference {sounds}. Choose another track.")
             entries.append({"kind": "audio", "data": base64.b64encode(item.data).decode()})
     return entries
+
+
+def _holds_sound(data, longest):
+    """Whether a track held in memory holds sound ffprobe can count, read no further than `longest`.
+    A track it cannot read, or one that counts no time, is refused by its number before the worker
+    starts, rather than by the child once the model has loaded."""
+    try:
+        return probe_sound(data, longest) > 0
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        return False
 
 
 def _generate_references(job):

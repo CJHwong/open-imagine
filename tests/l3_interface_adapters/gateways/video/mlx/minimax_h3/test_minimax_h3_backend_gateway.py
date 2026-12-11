@@ -1890,14 +1890,30 @@ def test_a_mode_that_takes_loras_with_a_track_lets_them_through(offered):
 
 @pytest.mark.parametrize("error", [RuntimeError("probe"), subprocess.TimeoutExpired("ffprobe", 120)])
 def test_a_sound_probe_that_fails_or_hangs_names_no_file(ready, monkeypatch, error):
-    def fail(_data):
+    def fail(_data, _longest):
         raise error
 
-    monkeypatch.setattr(h3_gateway, "has_sound", fail)
+    monkeypatch.setattr(h3_gateway, "probe_sound", fail)
     listed = job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"))
 
     with pytest.raises(InvalidJob, match=r"^H3 could not read audio reference 1\. Choose another track\.$"):
         MinimaxH3BackendGateway(with_reference_pack(ready)).run(listed)
+
+
+def test_a_sound_that_counts_no_time_is_refused_by_its_number(ready, monkeypatch):
+    heard = []
+
+    def silent(data, longest):
+        heard.append(longest)
+        return 0.0
+
+    monkeypatch.setattr(h3_gateway, "probe_sound", silent)
+    listed = job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"))
+
+    with pytest.raises(InvalidJob, match=r"^H3 could not read audio reference 1\. Choose another track\.$"):
+        MinimaxH3BackendGateway(with_reference_pack(ready)).run(listed)
+    ready.run_process.assert_not_called()
+    assert heard == [listed.num_frames / 24]
 
 
 def test_a_flash_edit_without_its_reference_pack_names_the_pack_beside_pictures_and_a_clip(flash_ready):

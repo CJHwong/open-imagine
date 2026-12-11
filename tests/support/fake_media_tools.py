@@ -11,7 +11,8 @@ filter crops to, at the filter's frame rate, as zeros, once the filter starts th
 first frame. ffprobe with `-show_format` reports a clip's frame rate and its duration, or the
 header's `container` seconds when it names them, and leaves out a sound it lacks. A track with no
 `frames` has no picture, and its sound has `packets` packets, 1 by default. Asked for
-`initial_padding`, it reports the sound's `padding`, 1024 by default.
+`initial_padding`, it reports the sound's `padding`, 1024 by default. Asked for `nb_samples`, it
+reports one frame per packet, each of `samples` samples, 1024 by default.
 """
 
 import json
@@ -52,6 +53,11 @@ def ffprobe(arguments: list[str]) -> None:
     if "stream=initial_padding" in arguments:
         sound = [{"initial_padding": facts.get("padding", 1024)}] if facts.get("channels") else []
         print(json.dumps({"streams": sound}))
+        return
+    if "stream=sample_rate:frame=nb_samples" in arguments:
+        rate = [{"sample_rate": str(facts["rate"])}] if facts.get("channels") else []
+        frames = [{"nb_samples": facts.get("samples", 1024)}] * facts.get("packets", 1) if rate else []
+        print(json.dumps({"streams": rate, "frames": frames}))
         return
     picture = {"codec_type": "video", "width": facts.get("width", 0), "height": facts.get("height", 0)}
     if "-count_packets" in arguments:

@@ -526,10 +526,3 @@ def test_a_sound_needs_ffprobe(monkeypatch):
     monkeypatch.setattr(media.shutil, "which", lambda name: None)
     with pytest.raises(RuntimeError, match="Install ffprobe"):
         media.probe_sound(b"track")
-
-
-def test_has_sound_needs_ffprobe(monkeypatch):
-    monkeypatch.setattr(media.shutil, "which", lambda _name: None)
-
-    with pytest.raises(RuntimeError, match="Install ffprobe"):
-        media.has_sound(b"track")
