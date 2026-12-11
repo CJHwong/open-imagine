@@ -610,9 +610,10 @@ def test_an_edit_that_picks_a_remake_table_takes_the_remake_figure():
     estimate = estimator_with_remake(frozenset({"remake"}))
     assert estimate(REMAKE) == 111.4
     assert estimate({**REMAKE, "loras": '[{"id": "remake", "strength": 1.0}]'}) == 111.4
-    # Another pick, no pick and an unreadable pick keep the base figure, which has none for an edit.
+    # Another pick, no pick and an unreadable pick keep the base figure. The base edit line names
+    # none for an edit with a LoRA, and its own figure for a plain edit.
     assert estimate({**REMAKE, "loras": [{"id": "old_film"}]}) is None
-    assert estimate({**REMAKE, "loras": []}) is None
+    assert estimate({**REMAKE, "loras": []}) == estimate_peak_gib({**REMAKE, "loras": []}) == 77.2
     assert estimate({**REMAKE, "loras": "not json"}) is None
     assert estimate({**REMAKE, "loras": [{"id": "remake"}, "remake"]}) is None
     # A generate never runs on FL2VA.
