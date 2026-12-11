@@ -19,6 +19,9 @@ from studio.l1_entities.video_capabilities import VideoCapabilities, VideoMode
 from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoSource
 
 MEGABYTE = 1024 * 1024
+# What a track on an edit has always been told. A mode that now reads a track only in a named role
+# keeps this answer for a track that names none.
+TRACK_ON_EDIT = "An edit changes a clip. Audio is a Generate input."
 
 
 @dataclass(frozen=True)
@@ -101,7 +104,7 @@ def track_role(value: Mapping, mode: VideoMode) -> str:
     always done on this mode."""
     role = value.get("role")
     if role is None:
-        check_role_named(mode)
+        check_role_named(mode, TRACK_ON_EDIT)
         return REFERENCE if mode.reference_audio else DRIVE
     if role not in ROLES:
         raise InvalidJob('The audio role must be "drive" or "reference".')
@@ -112,16 +115,11 @@ def track_role(value: Mapping, mode: VideoMode) -> str:
     return role
 
 
-def check_role_named(mode: VideoMode) -> None:
-    """Refuse a track without a role on a mode whose one role is not what such a track means."""
+def check_role_named(mode: VideoMode, refusal: str) -> None:
+    """Refuse a track without a role on a mode whose one role is not what such a track means. The
+    refusal is the caller's: the text the same request got before the mode took a track at all."""
     if mode.audio_role_required:
-        raise InvalidJob(
-            f'This mode reads a track as {_role_words(mode.default_audio_role)} only. Send it with "role": "{mode.default_audio_role}".'
-        )
-
-
-def _role_words(role: str) -> str:
-    return "an audio reference" if role == REFERENCE else "a drive track"
+        raise InvalidJob(refusal)
 
 
 def track_start(value: Mapping, mode: VideoMode, role: str) -> float:

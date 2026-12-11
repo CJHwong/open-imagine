@@ -350,3 +350,21 @@ def test_flash_without_its_reference_pack_offers_no_clip_or_sound_on_any_mode():
     assert [kind.kind for kind in edit.references] == ["source", "picture"]
     assert not edit.lists_media and edit.max_media_references is None and not edit.audio_role_required
     assert edit.max_reference_rows is None
+
+
+@pytest.mark.parametrize(("capabilities", "backend_id"), EDIT_CAPABILITIES, ids=("base", "flash"))
+def test_an_mlx_edit_answers_a_track_without_a_role_as_it_always_has(capabilities, backend_id):
+    # Main at 107c9ec1 answered these, before an edit took audio references. The texts are a contract.
+    track = {"name": "voice.wav", "data": SOUND_ENTRY["data"]}
+    sent = edit_body([], audio=track)
+    planned = edit_body([], has_audio=True)
+    edit_words = "An edit changes a clip. Audio is a Generate input."
+
+    assert run_and_plan(capabilities, backend_id, sent) == (edit_words, edit_words)
+    assert run_and_plan(capabilities, backend_id, planned)[1] == "This video model takes no audio track."
+    # A track that names its role is an audio reference, which needs a picture or a clip beside it.
+    named = edit_body([picture_entry(832, 480)], audio={**track, "role": "reference"})
+    assert run_and_plan(capabilities, backend_id, named) == (
+        "accepted",
+        "accepted",
+    )

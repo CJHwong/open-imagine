@@ -1,5 +1,6 @@
 import base64
 import io
+import re
 from dataclasses import replace
 
 import pytest
@@ -1402,11 +1403,13 @@ def test_every_audio_input_takes_loras_by_the_mode_s_one_rule(fields, loras_with
 
 
 ROLE_REQUIRED = replace(REFERENCE_GENERATE, audio_role_required=True)
-NAME_THE_ROLE = 'This mode reads a track as an audio reference only. Send it with "role": "reference".'
+# A mode that requires a role answers a track without one as it did before it took a track.
+TRACK_ON_EDIT = "An edit changes a clip. Audio is a Generate input."
+NO_TRACK = "This video model takes no audio track."
 
 
 def test_a_mode_that_requires_a_role_refuses_a_track_without_one_and_takes_one_with_it():
-    assert outcomes(ROLE_REQUIRED, {"audio": track(), "references": [picture()]}) == (NAME_THE_ROLE, NAME_THE_ROLE)
+    assert outcomes(ROLE_REQUIRED, {"audio": track(), "references": [picture()]}) == (TRACK_ON_EDIT, TRACK_ON_EDIT)
     assert outcomes(ROLE_REQUIRED, {"audio": track(role="reference"), "references": [picture()]}) == (
         "accepted",
         "accepted",
@@ -1414,7 +1417,7 @@ def test_a_mode_that_requires_a_role_refuses_a_track_without_one_and_takes_one_w
 
 
 def test_a_plan_with_has_audio_and_no_role_is_refused_on_a_mode_that_requires_one():
-    with pytest.raises(InvalidJob, match=NAME_THE_ROLE.replace(".", r"\.")):
+    with pytest.raises(InvalidJob, match=f"^{re.escape(NO_TRACK)}$"):
         plan_request(body(has_audio=True, picture_count=1), "video-fake", capabilities(ROLE_REQUIRED))
     planned = plan_request(
         body(has_audio=True, audio_role="reference", picture_count=1), "video-fake", capabilities(ROLE_REQUIRED)
