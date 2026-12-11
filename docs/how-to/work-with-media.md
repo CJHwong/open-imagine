@@ -145,6 +145,8 @@ Rewrite shows Preparing while the model loads. Cancel appears when the model wri
 If Rewrite cannot start, select it to see the reason immediately.
 For AuK Design, pick a voice Template or write a custom description separately from the spoken script.
 For Drama-3, put delivery directions in the script and provide a matching transcript when cloning.
+A Voice reference longer than the model's limit stays whole on the form. A run sends only its
+first part, and the reference shows "(First N s)". Give Drama-3 the words of that first part.
 
 ## Keep drafts and results
 
@@ -152,6 +154,14 @@ Turn on **Keep in this browser** to retain drafts, references, and saved gallery
 A completed operation clears its submitted inputs; newer input drafts are preserved.
 Download media to keep it outside browser storage. Audio selection downloads include the selected time range in the filename.
 Turn Keep off to clear saved browser media and drafts.
+
+A model switch keeps the prompt, the seed, the references, the mode, the shape and the video
+length, with Keep on or off. Steps, guidance, the negative prompt, Looks, effects, LoRAs and Voice engine settings
+stay with the model you set them on. If the new model cannot take an input, the input stays
+visible and a notice says why. For example, a third image on a model whose Edit takes two holds
+the run until you remove one, and Edit images on a model with no Edit wait for the next model
+with Edit. With Keep off, the switch carries the inputs in this tab only. A file too large for
+that tab storage stays behind, and the notice names it.
 Open tabs retain their existing galleries in memory before saved files are cleared. This can take
 time for a large collection; keeping persistence enabled uses less memory while browsing it.
 

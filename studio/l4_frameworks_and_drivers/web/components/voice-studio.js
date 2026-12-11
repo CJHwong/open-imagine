@@ -18,6 +18,7 @@ import {openRunSheet} from '../lib/run-sheet.js';
 import {t, plural, label, refusal} from '../lib/i18n.js';
 import {seconds as secondsText, spell} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
+import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
 
 const DEFAULT_CAPABILITIES = {name: 'Drama-3', modes: []};
 
@@ -94,6 +95,9 @@ class VoiceStudio extends LitElement {
     this.previewSpeed = 1;
     this.options = {};
     this.engineOptions = {};
+    // Engine settings are tuned to one model, so each model keeps its own across a switch.
+    this.engineOptionsByModel = {};
+    this.wantedMode = '';
     this.saved = Promise.resolve();
     this.loading = true;
     this.importing = new Set();
@@ -146,23 +150,47 @@ class VoiceStudio extends LitElement {
 
   configure(options) {
     this.options = {...this.options, ...options};
+    if (this.pendingNotice && this.options.notify) {
+      this.options.notify('info', this.pendingNotice);
+      this.pendingNotice = '';
+    }
     if (options.capabilities) {
-      if ((this.capabilities.backend_id || this.draftBackend) && (this.capabilities.backend_id || this.draftBackend) !== options.capabilities.backend_id) {
-        this.templateName = '';
-        this.fieldValues = {};
-        this.engineOptions = {};
-      }
+      const previous = this.capabilities.backend_id || this.draftBackend;
       this.capabilities = options.capabilities;
       this.reconcileMode();
-      this.trimReferenceIfNeeded();
+      this.followModel(previous);
+      this.adoptCarry();
     }
     this.requestUpdate();
   }
 
   reconcileMode() {
     if (this.capabilities.modes.length && !this.capabilities.modes.some(mode => mode.id === this.mode)) {
+      // A mode the user chose on another model is named, so the change is not silent. The
+      // default mode a fresh page starts in is not the user's choice, and says nothing.
+      const missing = this.wantedMode === this.mode ? this.mode : '';
       this.stopRecording();
       this.mode = this.capabilities.default_mode || this.capabilities.modes[0].id;
+      this.templateName = '';
+      this.fieldValues = {};
+      if (missing) this.options.notify?.('info', t('page.switch.modeMissing', {mode: this.modeName(missing), opened: this.modeName(this.mode)}));
+    }
+    if (this.capabilities.modes.length) this.wantedMode = '';
+  }
+
+  modeName(id) { return MODE_KEYS[id] ? t(MODE_KEYS[id]) : id; }
+
+  // After a model switch the chosen template stays when the new mode offers one of the same
+  // name, as AuK and AuK Flash do. One the mode lacks goes, and the notice names it.
+  followModel(previous) {
+    const current = this.capabilities.backend_id;
+    if (!current) return;
+    this.draftBackend = current;
+    if (!previous || previous === current) return;
+    this.engineOptionsByModel = {...this.engineOptionsByModel, [previous]: this.engineOptions};
+    this.engineOptions = {...(this.engineOptionsByModel[current] || {})};
+    if (this.templateName && !this.templates.some(template => template.name === this.templateName)) {
+      this.options.notify?.('info', t('voice.switch.templateMissing', {template: this.templateName}));
       this.templateName = '';
       this.fieldValues = {};
     }
@@ -225,25 +253,39 @@ class VoiceStudio extends LitElement {
     const template = this.templates.find(item => item.name === this.templateName);
     return !template?.fields.some(field => String(this.fieldValues[field.id] ?? '').trim() === '');
   }
-  get referenceLimitReason() {
-    const limit = this.capabilities.max_seconds || 120;
-    if (!this.needsReference || !(this.reference?.duration > limit)) return '';
-    return this.withLimitNote('voice.reason', t('voice.reason.referenceTooLong', {seconds: limit}), 'reference', this.capabilities.reference_limit_note);
-  }
   // A model may say where a longer input fits, such as a faster model of the same family. The
   // table speaks first by model and limit, and the model's own words stay the fallback.
   withLimitNote(kind, message, limit, note) {
     if (!note) return message;
     return t(kind + '.withNote', {message, note: label('limit', this.capabilities.backend_id + '.' + limit, note)});
   }
+  // Every model uses the first part of a reference longer than its limit. The form keeps the
+  // whole recording, so a switch to a model with a shorter limit and back leaves it whole, and
+  // only the copy a run sends is cut. A model may say where a longer reference fits whole.
   get referenceClipSeconds() {
-    return this.capabilities.backend_id === 'drama_3' ? this.capabilities.max_seconds || 15 : Infinity;
+    return this.capabilities.max_seconds || 120;
   }
 
-  trimReferenceIfNeeded() {
-    if (this.reference?.duration > this.referenceClipSeconds && !this.referencePending) {
-      this.chooseReference(this.reference.blob, this.reference);
-    }
+  get referenceLimitNote() {
+    const note = this.capabilities.reference_limit_note;
+    return note ? label('limit', this.capabilities.backend_id + '.reference', note) : '';
+  }
+
+  get referenceClipped() { return this.reference?.duration > this.referenceClipSeconds; }
+
+  // A clipped reference has words of its own: the transcript of the part the model hears.
+  get referenceTranscript() {
+    return (this.referenceClipped ? this.reference?.clipTranscript : this.reference?.transcript) || '';
+  }
+
+  setReferenceTranscript(text) {
+    this.reference = {...this.reference, [this.referenceClipped ? 'clipTranscript' : 'transcript']: text};
+  }
+
+  async referenceForRun() {
+    if (!this.referenceClipped) return this.reference.blob;
+    const clipped = await normalizeReference(this.reference.blob, this.capabilities.reference_sample_rate || 24000, this.referenceClipSeconds);
+    return clipped.blob;
   }
   get reason() {
     if (!this.ready) return t('voice.reason.connecting');
@@ -251,8 +293,7 @@ class VoiceStudio extends LitElement {
     if (this.recording) return t('voice.reason.stopRecording');
     if (this.referenceBusy) return this.recordingPending ? t('voice.status.openingMicrophone') : t('voice.status.preparingReference');
     if (this.needsReference && !this.reference) return t('voice.reason.addReference');
-    if (this.referenceLimitReason) return this.referenceLimitReason;
-    if (this.hasParam('ref_text') && !this.reference?.transcript?.trim()) return t('voice.reason.transcribeReference');
+    if (this.hasParam('ref_text') && !this.referenceTranscript.trim()) return t('voice.reason.transcribeReference');
     for (const param of this.currentMode?.params || []) {
       if (param.kind !== 'number') continue;
       // The duration has its own control, so its value lives beside the other options.
@@ -285,7 +326,7 @@ class VoiceStudio extends LitElement {
 
   async restore() {
     try {
-      if (localStorage.getItem('studio-keep') === 'off') return;
+      if (localStorage.getItem('studio-keep') === 'off') return await this.takeSwitchInputs();
       const stored = await loadVoice();
       if (stored && !this.script && !this.takesCount) this.adopt(stored);
     } catch (error) {
@@ -294,6 +335,38 @@ class VoiceStudio extends LitElement {
     } finally {
       this.loading = false;
     }
+  }
+
+  // With Keep on, the one Voice draft already serves every model. With Keep off nothing is
+  // stored, so a model switch carries the inputs across its reload in this tab alone.
+  async stashForSwitch(backend) {
+    if (this.options.keeping?.() !== false) return;
+    const {segments, cutoff, removed, selectedId, ...inputs} = this.snapshot();
+    await stashCarry({workspace: 'voice', backend, keeping: false, inputs,
+      withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
+  }
+
+  // The record is read at once, so a later reload cannot find it, but it waits for this
+  // page's model before it is adopted: the page learns its model after the read.
+  async takeSwitchInputs() {
+    this.carried = await takeCarry('voice', false);
+    this.adoptCarry();
+  }
+
+  adoptCarry() {
+    const backend = this.capabilities.backend_id;
+    if (!this.carried || !backend) return;
+    const carried = this.carried;
+    this.carried = null;
+    if (!carryFits(carried, backend)) return;
+    if (carried.inputs) this.adopt(carried.inputs);
+    const notes = [];
+    if (carried.error) notes.push(t('page.switch.failed', {message: carried.error}));
+    if (carried.dropped.length) notes.push(t('page.switch.dropped', {names: carried.dropped.join(', ')}));
+    // The page may hand over its toasts after this runs, so the notice can wait for them.
+    if (!notes.length) return;
+    if (this.options.notify) this.options.notify('info', notes.join(' '));
+    else this.pendingNotice = notes.join(' ');
   }
 
   adopt(stored) {
@@ -306,14 +379,15 @@ class VoiceStudio extends LitElement {
     this.convert = stored.convert || 'tw2s';
     this.seed = stored.seed ?? '';
     this.draftBackend = stored.backend || null;
-    this.engineOptions = stored.backend && this.capabilities.backend_id && stored.backend !== this.capabilities.backend_id ? {} : stored.engineOptions || {};
+    this.engineOptions = stored.engineOptions || {};
+    this.engineOptionsByModel = stored.engineOptionsByModel || {};
     this.reference = stored.reference || null;
     this.templateName = stored.templateName || '';
     this.fieldValues = stored.fieldValues || {};
     this.editSegmentId = stored.editSegmentId || null;
-    if (stored.backend && this.capabilities.backend_id && stored.backend !== this.capabilities.backend_id) { this.templateName = ''; this.fieldValues = {}; }
+    this.wantedMode = this.mode;
     this.reconcileMode();
-    this.trimReferenceIfNeeded();
+    this.followModel(this.draftBackend);
     this.cutoff = Math.max(this.cutoff, stored.cutoff || 0);
     this.removed = new Set([...this.removed, ...(stored.removed || [])]);
     this.segments = (stored.segments || []).map(segment => ({...segment,
@@ -361,7 +435,7 @@ class VoiceStudio extends LitElement {
   snapshot() {
     return {
       backend: this.capabilities.backend_id, script: this.script, draftId: this.draftId, editText: this.editText, voice: this.voice, mode: this.mode, seconds: this.seconds,
-      engineOptions: this.engineOptions, convert: this.convert, seed: this.seed, reference: this.reference,
+      engineOptions: this.engineOptions, engineOptionsByModel: this.engineOptionsByModel, convert: this.convert, seed: this.seed, reference: this.reference,
       templateName: this.templateName, fieldValues: this.fieldValues, editSegmentId: this.editSegmentId,
       cutoff: this.cutoff, removed: Array.from(this.removed).slice(-2048), selectedId: this.selectedId,
       segments: this.segments.map(segment => ({...segment, takes: segment.takes.map(({url, mediaLoading, mediaError, ...take}) => take)})),
@@ -485,15 +559,20 @@ class VoiceStudio extends LitElement {
       let normalized, backend;
       do {
         backend = this.capabilities.backend_id;
-        normalized = await normalizeReference(file, this.capabilities.reference_sample_rate || 24000, this.referenceClipSeconds);
+        normalized = await normalizeReference(file, this.capabilities.reference_sample_rate || 24000);
         if (version !== this.referenceVersion || this.locked) return;
       } while (backend !== this.capabilities.backend_id);
-      if (normalized.duration > (this.capabilities.max_seconds || 120)) {
-        throw new Error(this.withLimitNote('voice.error', t('voice.error.referenceTooLong', {seconds: this.capabilities.max_seconds || 120}), 'reference', this.capabilities.reference_limit_note));
+      // A recording too long to keep whole is kept as the part the model uses.
+      const ceiling = (this.capabilities.max_reference_megabytes || 32) * 1024 * 1024;
+      if (normalized.blob.size > ceiling) {
+        normalized = await normalizeReference(file, this.capabilities.reference_sample_rate || 24000, this.referenceClipSeconds);
+        if (version !== this.referenceVersion || this.locked) return;
+        // The words of the whole recording do not match the part that is kept.
+        transcript = '';
       }
-      if (normalized.blob.size > (this.capabilities.max_reference_megabytes || 32) * 1024 * 1024) throw new Error(t('voice.error.referenceNormalizedTooLarge'));
+      if (normalized.blob.size > ceiling) throw new Error(t('voice.error.referenceNormalizedTooLarge'));
       this.releaseReferenceAudio();
-      this.reference = {...normalized, name: name || file.name || 'recording.wav', transcript: normalized.trimmed ? '' : transcript};
+      this.reference = {blob: normalized.blob, duration: normalized.duration, name: name || file.name || 'recording.wav', transcript, clipTranscript: ''};
       this.editSegmentId = null;
       this.error = '';
       this.persist(true);
@@ -643,8 +722,7 @@ class VoiceStudio extends LitElement {
 
   async generate(segment = null) {
     if (!this.ready || this.locked || this.recording || this.referenceBusy || (!segment && this.reason)) return;
-    if (segment && this.referenceLimitReason) { this.fail(this.referenceLimitReason); return; }
-    if (segment && this.hasParam('ref_text') && !this.reference?.transcript?.trim()) { this.fail(t('voice.reason.transcribeReference')); return; }
+    if (segment && this.hasParam('ref_text') && !this.referenceTranscript.trim()) { this.fail(t('voice.reason.transcribeReference')); return; }
     if (segment && !this.templateComplete) { this.fail(t('voice.reason.fillTemplate')); return; }
     if (segment && this.needsReference && !this.reference) { this.fail(t('voice.reason.addReferenceFirst')); return; }
     const submittedDraftId = this.draftId;
@@ -667,7 +745,7 @@ class VoiceStudio extends LitElement {
       if (this.hasParam('voice')) payload.voice = this.voice;
       if (this.hasParam('seconds')) payload.seconds = Number(this.seconds);
       if (this.hasParam('convert')) payload.convert = this.convert;
-      if (this.hasParam('ref_text')) payload.ref_text = this.reference?.transcript || '';
+      if (this.hasParam('ref_text')) payload.ref_text = this.referenceTranscript;
       if (this.templateName) {
         payload.template = this.templateName;
         payload.template_values = {...this.fieldValues};
@@ -675,7 +753,7 @@ class VoiceStudio extends LitElement {
       }
       if (this.seed !== '') payload.seed = Number(this.seed);
       const reference = this.needsReference ? this.reference : null;
-      if (reference) payload.reference = {wav_base64: await blobBase64(reference.blob), name: reference.name};
+      if (reference) payload.reference = {wav_base64: await blobBase64(await this.referenceForRun()), name: reference.name};
       if (items.length === 1) Object.assign(payload, items[0]);
       else payload.items = items;
       this.submittedRun = payload;
@@ -1199,7 +1277,7 @@ class VoiceStudio extends LitElement {
                   @click=${() => this.toggleReferencePlayback()}>
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=${this.referencePlaying ? 'M9 6v12M15 6v12' : 'M9 5l11 7-11 7z'}></path></svg><span class="control-label">${this.referencePlaying ? t('ui.action.pause') : t('ui.action.play')}</span></button>
               </div>
-              <div><span class="video-audio-name">${this.reference.name}</span><span class="caption">${this.reference.trimmed ? t('voice.reference.trimmed', {duration: durationLabel(this.reference.duration)}) : durationLabel(this.reference.duration)}</span></div>
+              <div><span class="video-audio-name">${this.reference.name}</span><span class="caption">${this.referenceClipped ? t('voice.reference.trimmed', {duration: durationLabel(this.reference.duration), seconds: this.referenceClipSeconds}) : durationLabel(this.reference.duration)}</span>${this.referenceClipped && this.referenceLimitNote ? html`<span class="caption">${this.referenceLimitNote}</span>` : nothing}</div>
               <button type="button" class="video-audio-remove labeled-action icon-only" aria-label=${t('voice.reference.clearAria')} ?disabled=${this.locked}
                 @click=${() => { this.referenceVersion += 1; this.referencePending = false; this.releaseReferenceAudio(); this.reference = null; this.editSegmentId = null; this.persist(true); }}>
                 <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.remove')}</span></button>
@@ -1211,11 +1289,11 @@ class VoiceStudio extends LitElement {
           </button>`}
           ${this.recording || this.recordingPending ? html`<p class="caption voice-note voice-recording-status" id="voice-recording-status"></p>` : nothing}
           ${this.referencePending ? html`<p class="caption voice-note" role="status">${t('voice.status.preparingReference')}</p>` : nothing}
-          <p class="caption voice-note">${editing ? t('voice.reference.chooseEdit') : t('voice.reference.useHint', {seconds: this.capabilities.max_seconds || 120})}${this.referenceClipSeconds < Infinity ? ' ' + t('voice.reference.trimHint') : ''}</p>
+          <p class="caption voice-note">${editing ? t('voice.reference.chooseEdit') : t('voice.reference.useHint', {seconds: this.capabilities.max_seconds || 120})}${' ' + t('voice.reference.trimHint', {seconds: this.referenceClipSeconds})}</p>
           ${this.hasParam('ref_text') ? html`<label class="field" for="voice-reference-text">${t('voice.reference.transcriptLabel')}
-            <textarea id="voice-reference-text" rows="3" aria-required="true" .value=${this.reference?.transcript || ''}
+            <textarea id="voice-reference-text" rows="3" aria-required="true" .value=${this.referenceTranscript}
               ?disabled=${this.locked || !this.reference} placeholder=${t('voice.reference.transcriptPlaceholder')}
-              @input=${event => { this.reference = {...this.reference, transcript: event.target.value}; this.persist(true); }}></textarea>
+              @input=${event => { this.setReferenceTranscript(event.target.value); this.persist(true); }}></textarea>
             <span class="caption">${t('voice.reference.transcriptHint')}</span></label>` : nothing}
         </section>` : nothing}
         <details class="voice-advanced">
@@ -1316,7 +1394,6 @@ class VoiceStudio extends LitElement {
       rememberGalleryView('voice', {selected: this.selectedId}, this.options.keeping?.() !== false);
     }
     if (changes.has('busy')) this.options.onBusyChange?.();
-    if (!this.locked && (changes.has('busy') || changes.has('activeOperation'))) this.trimReferenceIfNeeded();
     const controls = document.getElementById('voice-controls');
     const footer = document.getElementById('voice-footer');
     if (controls) render(this.controlsTemplate(), controls);

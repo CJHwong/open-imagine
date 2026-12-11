@@ -10,6 +10,7 @@ import {MINIMUM_ACTIVE_SECONDS, startRecording} from '../lib/recorder.js';
 import {musicScore, musicCoverPrompt, musicCoverImagePrompt, musicCoverNeedsRewrite} from '../lib/music-score.js';
 import {rememberGalleryView, preferredGalleryId, galleryBatch, neighbourOf} from '../lib/gallery-view.js';
 import {openSheet, dismissSheet} from '../lib/sheet.js';
+import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
 import {openRunSheet} from '../lib/run-sheet.js';
 import {navigate, bindSwipe} from '../lib/navigation.js';
 import {html, nothing, render} from '/page/vendor/lit.js';
@@ -1268,6 +1269,11 @@ class MusicStudio extends HTMLElement {
     this.keeping = on;
     const epoch = this.epoch;
     if (!on) {
+      // The carried inputs are read first, so a failed clear below cannot leave them unread.
+      if (first) {
+        await this.takeSwitchInputs().catch(error => this.options?.notify('error', t('page.switch.failed', {message: error.message})));
+        this.sync();
+      }
       await this.store(clearMusic);
       // The stored originals went with the store. A song that comes back without one
       // offers its own audio and nothing more.
@@ -1279,11 +1285,7 @@ class MusicStudio extends HTMLElement {
         const draft = await musicDraft();
         if (!this.keeping || this.epoch !== epoch) return;
         if (draft) {
-          for (const [key, value] of Object.entries(draft)) {
-            const input = this.controls.querySelector('#music-' + key.replaceAll('_', '-'));
-            if (input && input.type !== 'file') { if (input.type === 'checkbox') input.checked = Boolean(value); else input.value = value; }
-          }
-          if (draft.instrumental) this.controls.querySelector('#music-lyrics').value = '';
+          this.applyDraftFields(draft);
           await this.restoreReference(draft.reference, epoch);
           this.selectWorkflow(draft.mode || 'generate');
         }
@@ -1296,6 +1298,38 @@ class MusicStudio extends HTMLElement {
       await this.store(async () => { for (const song of this.songs) await saveMusicSong(song); });
     }
     this.sync();
+  }
+  applyDraftFields(draft) {
+    for (const [key, value] of Object.entries(draft)) {
+      const input = this.controls.querySelector('#music-' + key.replaceAll('_', '-'));
+      if (input && input.type !== 'file') { if (input.type === 'checkbox') input.checked = Boolean(value); else input.value = value; }
+    }
+    if (draft.instrumental) this.controls.querySelector('#music-lyrics').value = '';
+  }
+  // With Keep on, the one Music draft already serves every model. With Keep off nothing is
+  // stored, so a model switch carries the inputs across its reload in this tab alone.
+  async stashForSwitch(backend) {
+    if (this.keeping) return;
+    const reference = this.reference ? {blob: this.reference.blob, name: this.reference.name} : null;
+    await stashCarry({workspace: 'music', backend, keeping: false, inputs: {...this.draft(), reference},
+      withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
+  }
+  async takeSwitchInputs() {
+    const carried = await takeCarry('music', false);
+    if (!carryFits(carried, this.capabilities?.backend_id)) return;
+    const draft = carried.inputs;
+    if (draft) {
+      this.applyDraftFields(draft);
+      if (draft.reference?.blob instanceof Blob) {
+        this.reference = {blob: draft.reference.blob, name: draft.reference.name || 'reference.wav', sourceId: ''};
+        this.updateReference();
+      }
+      this.selectWorkflow(draft.mode || 'generate');
+    }
+    const notes = [];
+    if (carried.error) notes.push(t('page.switch.failed', {message: carried.error}));
+    if (carried.dropped.length) notes.push(t('page.switch.dropped', {names: carried.dropped.join(', ')}));
+    if (notes.length) this.options?.notify('info', notes.join(' '));
   }
   // A draft from this version points at the stored bytes. One from the version before it
   // carries the bytes; loading it once puts them in the store and rewrites the pointer.

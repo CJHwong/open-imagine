@@ -62,12 +62,24 @@
   "form.reason.brackets": "Fill in each {{…}} blank",
   "form.reason.describe": "Describe the change",
   "form.reason.drawRegion": "Draw the region this prompt names",
+  "form.reason.heldReferences": {
+    "one": "Remove {count} {mode} image: this mode cannot use it",
+    "other": "Remove {count} {mode} images: this mode cannot use them"
+  },
   "form.reason.eachOrPrompt": "Describe each image's changes, or write a prompt",
   "form.reason.noReference": "Add an image to edit",
+  "form.reason.noReferencesHere": {
+    "one": "Remove {count} image: this mode takes none",
+    "other": "Remove {count} images: this mode takes none"
+  },
   "form.reason.oneImage": "Remove all but one image, to draw a region",
   "form.reason.prompt": "Write a prompt",
   "form.reason.region": "Say what changes in the {area} area",
   "form.reason.rewrite": "Wait for the rewrite to finish",
+  "form.reason.tooManyReferences": {
+    "one": "Remove {count} image: this mode takes at most {max}",
+    "other": "Remove {count} images: this mode takes at most {max}"
+  },
   "form.reason.wholeInstruction": "Write a whole instruction for the {area} area, for example: change the cloth to green",
   "form.reference.none": "This model cannot start Generate from a picture. Switch to Edit to work from one.",
   "form.reference.limit": {
@@ -987,6 +999,27 @@
   "page.backend.switch": "Switch the model",
   "page.backend.switchFailed": "The switch failed: {message}",
   "page.backend.wait": "Wait for the current task to finish before switching.",
+  "page.switch.dropped": "These files could not be carried to this model: {names}. Add them again.",
+  "page.switch.failed": "The inputs did not carry to this model: {message}",
+  "page.switch.imagesHeld": {
+    "one": "Your {count} {mode} image stays on the form for a model with {mode}. Remove it to run this mode.",
+    "other": "Your {count} {mode} images stay on the form for a model with {mode}. Remove them to run this mode."
+  },
+  "page.switch.length": "This model has no {seconds} s length, so the form uses {kept} s.",
+  "page.switch.modeMissing": "This model has no {mode} mode, so the form opened in {opened}.",
+  "page.switch.noImages": {
+    "one": "This mode takes no image. Remove {count} before you run.",
+    "other": "This mode takes no image. Remove {count} before you run."
+  },
+  "page.switch.noSeed": "This model takes no seed, so each run picks its own.",
+  "page.switch.shape": "This model has no {shape} shape, so the form uses its own default.",
+  "page.switch.stashFailed": "the form could not be saved.",
+  "page.switch.stashTimedOut": "saving the form took too long.",
+  "page.switch.tooManyImages": {
+    "one": "This mode takes at most {max} images. Remove {count} before you run.",
+    "other": "This mode takes at most {max} images. Remove {count} before you run."
+  },
+  "page.switch.unusedVideo": "Some inputs do not fit this model. They stay on the form until you remove them.",
   "page.count.title": "Choose the number of results. Each result uses the next random seed.",
   "page.download.cancel": "Cancel",
   "page.download.cancelled": "The download was cancelled, so nothing ran.",
@@ -1496,7 +1529,6 @@
   "voice.error.referenceNormalizedTooLarge": "The processed recording exceeds the audio size limit.",
   "voice.error.referenceNotAudio": "Choose an audio file as the voice reference.",
   "voice.error.referenceTooLarge": "The reference is too large. Choose an audio file smaller than 32 MB.",
-  "voice.error.referenceTooLong": "The reference must be {seconds} seconds or shorter.",
   "voice.error.withNote": "{message} {note}",
   "voice.error.referenceUnreadable": "This audio file could not be read: {message}",
   "voice.error.resultUnreadable": "The completed voice result could not be read.",
@@ -1561,7 +1593,6 @@
   "voice.reason.fillTemplate": "Fill the template fields",
   "voice.reason.operationActive": "Another task is in progress",
   "voice.reason.paramRange": "{label} must be between {minimum} and {maximum}",
-  "voice.reason.referenceTooLong": "Select a reference of {seconds} seconds or shorter",
   "voice.reason.withNote": "{message}. {note}",
   "voice.reason.stopAndWait": "Stop recording and wait for the audio to finish processing.",
   "voice.reason.stopRecording": "Stop recording first",
@@ -1578,8 +1609,8 @@
   "voice.reference.transcriptHint": "For Drama-3, enter the exact words in the recording. Update the transcript after trimming.",
   "voice.reference.transcriptLabel": "Recording transcript",
   "voice.reference.transcriptPlaceholder": "Write exactly what is spoken in the reference.",
-  "voice.reference.trimHint": "Longer recordings use the first 15 s.",
-  "voice.reference.trimmed": "{duration} (First 15 s)",
+  "voice.reference.trimHint": "Longer recordings use the first {seconds} s.",
+  "voice.reference.trimmed": "{duration} (First {seconds} s)",
   "voice.reference.useHint": "Use a clear recording of one speaker, up to {seconds} s. The generated voice reads your text.",
   "voice.script.label": "Text to read",
   "voice.script.labelEdit": "What to change",
@@ -1590,6 +1621,7 @@
   "voice.status.openingMicrophone": "Opening microphone",
   "voice.status.preparingReference": "Preparing reference audio",
   "voice.status.preparingRequest": "Preparing voice generation",
+  "voice.switch.templateMissing": "This model has no {template} template, so the form left it out.",
   "voice.template.customInstruction": "Custom instruction",
   "voice.template.writeOwn": "Write your own",
   "voice.template.writeOwnScript": "Write your own text",
