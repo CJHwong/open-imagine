@@ -86,7 +86,7 @@ distilled Fast adapters are not offered in this version. A keyframe has no stren
 Base H3 and H3 Flash each publish a time estimate fitted to text runs on an M5 Pro
 with 64 GiB. Base H3's table is in `capabilities.py`. Its runs reach 1024 x 576 at 175 frames;
 past that, older runs took about 8% longer than its figure.
-Edit, Remake, Extend and Video to audio have their own constants in `capabilities.py`, with the runs they read. An extend or a video to audio is priced from the source's size and length, which the page reads off the clip. A Flash extend, video to audio and edit each rest on one run at one size, with Base's growth past it.
+Edit, Remake, Extend and Video to audio have their own constants in `capabilities.py`, with the runs they read. An extend or a video to audio is priced from the source's size and length, which the page reads off the clip. A Flash extend and video to audio each rest on two runs, and a Flash edit on three, at 512 x 288 or 1024 x 576 and at 1280 x 704, with Base's growth past them.
 See "H3 Flash" below.
 
 ## Install the engine

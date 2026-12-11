@@ -128,11 +128,19 @@ def test_every_calibration_run_reads_at_or_above_its_time(mode_id, width, height
     assert "Pictures" not in clip.excludes
 
 
-def test_a_picture_is_priced_on_an_edit_of_either_model():
-    base = estimate_clip(_mode(CAPABILITIES, "edit").estimate, 512, 288, 73, source=True, pictures=1)
-    flash = estimate_clip(_mode(FLASH_CAPABILITIES, "edit").estimate, 512, 288, 73, source=True, pictures=1)
+# Each record a model publishes: Flash builds the one with its picture pack apart from the one
+# without, so a term set on one of them alone shows here.
+RECORDS = {
+    "minimax_h3": (CAPABILITIES,),
+    "minimax_h3_flash": (FLASH_CAPABILITIES, flash_capabilities(True)),
+}
 
-    assert "Pictures" not in base.excludes and "Pictures" not in flash.excludes
+
+@pytest.mark.parametrize("backend", list(RECORDS))
+def test_a_picture_is_priced_on_an_edit_of_either_model(backend):
+    for capabilities in RECORDS[backend]:
+        clip = estimate_clip(_mode(capabilities, "edit").estimate, 512, 288, 73, source=True, pictures=1)
+        assert "Pictures" not in clip.excludes, capabilities.backend_id
 
 
 # The office calibration of 2026-12-11 (mac-ref, block 2), every run cold: (backend, mode, width,
@@ -154,13 +162,13 @@ MAC_BLOCK_2 = (
     ids=lambda value: str(value),
 )
 def test_every_block_2_run_reads_at_or_above_its_time(backend, mode_id, width, height, source, new, pictures, seconds):
-    estimate = _mode(CAPABILITIES if backend == "minimax_h3" else FLASH_CAPABILITIES, mode_id).estimate
     frames, kept = (source, 0) if mode_id == "video_to_audio" else (new, source)
 
-    clip = estimate_clip(estimate, width, height, frames, source=True, source_frames=kept, pictures=pictures)
-
-    assert clip.total_seconds is not None and seconds <= clip.total_seconds <= seconds * 1.3
-    assert "Pictures" not in clip.excludes
+    for capabilities in RECORDS[backend]:
+        estimate = _mode(capabilities, mode_id).estimate
+        clip = estimate_clip(estimate, width, height, frames, source=True, source_frames=kept, pictures=pictures)
+        assert clip.total_seconds is not None and seconds <= clip.total_seconds <= seconds * 1.3, capabilities
+        assert "Pictures" not in clip.excludes
 
 
 def test_mac_remake_reads_at_or_above_its_run():
