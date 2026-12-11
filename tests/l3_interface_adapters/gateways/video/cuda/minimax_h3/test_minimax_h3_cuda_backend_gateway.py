@@ -9,7 +9,7 @@ import pytest
 
 from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput, StudioError
 from studio.l1_entities.lora import LoraSkip, LoraUse, lora_unfit
-from studio.l1_entities.reference import AUDIO, PICTURE, REFERENCE, VIDEO
+from studio.l1_entities.reference import AUDIO, DRIVE, PICTURE, REFERENCE, VIDEO
 from studio.l1_entities.video_job import (
     VideoAudio,
     VideoClipReference,
@@ -219,13 +219,34 @@ def test_a_lora_whose_file_is_gone_is_refused_by_its_id_before_the_child(tmp_pat
     child.request.assert_not_called()
 
 
-def test_a_lora_with_an_audio_track_is_refused_as_on_the_mac(tmp_path):
-    # No run has tried a LoRA beside a track, so CUDA refuses it in the Mac's words.
+@pytest.mark.parametrize("capabilities", [CAPABILITIES, FLASH_CAPABILITIES])
+@pytest.mark.parametrize(
+    "track",
+    [{"audio": sound(), "audio_role": DRIVE}, {"pictures": (picture(),), "audio": sound(), "audio_role": REFERENCE}],
+)
+def test_a_generate_lora_rides_beside_a_drive_or_a_reference_track(tmp_path, capabilities, track):
+    """The child hooks a LoRA onto the transformer's layers, which read audio rows as they read
+    video rows, and a drive only holds rows between steps, so a track changes nothing about it."""
     table = lora_table(tmp_path, "old_film")
     child = Mock()
+    child.request.return_value = reply()
+
+    MinimaxH3CudaBackendGateway(child, capabilities, loras=table).run(job(**track, loras=(LoraUse("old_film", 1.0),)))
+
+    sent = child.request.call_args.args[0]
+    assert [lora["id"] for lora in sent["loras"]] == ["old_film"]
+    assert ("audio_drive" in sent) == (track["audio_role"] == DRIVE)
+    assert ("audio" in sent) == (track["audio_role"] == REFERENCE)
+
+
+def test_a_mode_that_takes_no_lora_beside_a_track_is_refused_by_its_own_flag(tmp_path):
+    table = lora_table(tmp_path, "old_film")
+    child = Mock()
+    generate = replace(CAPABILITIES.mode("generate"), loras_with_audio=False, derived_loras_with_audio=False)
+    capabilities = replace(CAPABILITIES, loras_with_audio=True, modes=(generate, *CAPABILITIES.modes[1:]))
     with pytest.raises(InvalidJob, match="H3 applies no LoRA to a clip that follows a track"):
-        MinimaxH3CudaBackendGateway(child, loras=table).run(
-            job(pictures=(picture(),), audio=sound(), audio_role=REFERENCE, loras=(LoraUse("old_film", 1.0),))
+        MinimaxH3CudaBackendGateway(child, capabilities, loras=table).run(
+            job(audio=sound(), audio_role=DRIVE, loras=(LoraUse("old_film", 1.0),))
         )
     child.request.assert_not_called()
 
@@ -365,10 +386,46 @@ def test_a_run_without_a_clip_or_an_audio_reference_keeps_the_picture_form():
     assert "references" not in payload and "reference_edge" not in payload
 
 
-def test_keyframes_beside_a_reference_clip_are_refused_by_name():
+@pytest.mark.parametrize(
+    ("listed", "order"),
+    [
+        ({"clips": (VideoClipReference(name="walk.mp4", data=b"mp4", with_sound=True),)}, (VIDEO,)),
+        (
+            {
+                "pictures": (picture(b"a"),),
+                "clips": (VideoClipReference(name="walk.mp4", data=b"mp4"),),
+                "sounds": (sound(b"voice"),),
+            },
+            (PICTURE, VIDEO, AUDIO),
+        ),
+        ({"pictures": (picture(b"a"),), "sounds": (sound(b"voice"),)}, (AUDIO, PICTURE)),
+    ],
+)
+def test_keyframes_beside_listed_media_keep_their_frames_and_never_join_the_references(listed, order):
+    """Each keyframe goes to the child on its own frame, in frame order, and the references stay
+    the listed media: a keyframe sent as a picture would lose its frame."""
+    payload = clip_payload(job(**listed, order=order, references=(still(100, b"late"), still(0, b"first"))))
+
+    assert payload["reference_keyframes"] == [
+        {"png": encoded(b"first"), "frame": 0},
+        {"png": encoded(b"late"), "frame": 100},
+    ]
+    assert len(payload["references"]) == len(order)
+    assert all(entry.get("png") not in (encoded(b"first"), encoded(b"late")) for entry in payload["references"])
+    assert "pictures" not in payload and "first" not in payload and "keyframes" not in payload
+
+
+def test_keyframes_beside_listed_media_follow_the_one_still_per_frame_rule():
     clip = VideoClipReference(name="walk.mp4", data=b"mp4")
-    with pytest.raises(InvalidJob, match="does not take keyframes with a reference clip or an audio reference"):
-        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(0),)))
+    with pytest.raises(InvalidJob, match="takes one still per frame"):
+        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(5), still(5))))
+    with pytest.raises(InvalidJob, match="places a still on frame 0 to 123"):
+        clip_payload(job(clips=(clip,), order=(VIDEO,), references=(still(124),)))
+
+
+def test_listed_media_without_keyframes_send_no_keyframe_field():
+    clip = VideoClipReference(name="walk.mp4", data=b"mp4")
+    assert "reference_keyframes" not in clip_payload(job(clips=(clip,), order=(VIDEO,)))
 
 
 def test_a_drive_rides_beside_listed_media_and_a_clip_brings_no_sound_unless_asked():
@@ -393,7 +450,7 @@ def engine(running=False, *probe_replies):
     frames at 24 fps by default, and a run with a clip."""
     child = Mock()
     child.running.return_value = running
-    replies = itertools.cycle(probe_replies or ({"frames": 24, "rate": 24},))
+    replies = itertools.cycle(probe_replies or ({"frames": 24, "rate": 24, "has_audio": True},))
 
     def request(payload, on_step, cancelled):
         if payload.get("type") == "probe":
@@ -463,7 +520,7 @@ def test_a_clip_of_a_length_the_model_cannot_take_is_refused_before_the_run_by_t
 
 @pytest.mark.parametrize("frames", [22, 345])
 def test_the_shortest_and_longest_clip_the_model_takes_both_run(frames):
-    child = engine(True, {"frames": frames, "rate": 24})
+    child = engine(True, {"frames": frames, "rate": 24, "has_audio": False})
     assert MinimaxH3CudaBackendGateway(child).run(clip_job("walk.mp4")).mp4 == b"out"
 
 
@@ -552,6 +609,7 @@ def test_video_to_audio_sends_the_source_and_the_sizes_the_child_may_read_it_on(
             "takes no pictures, track or LoRAs",
         ),
         ({"sounds": (sound(),), "order": ("audio",)}, "takes no pictures, track or LoRAs"),
+        ({"loras": (LoraUse("old_film", 1.0),)}, "takes no pictures, track or LoRAs"),
     ],
 )
 def test_video_to_audio_takes_nothing_beside_its_source(change, message):
@@ -601,6 +659,8 @@ def test_an_extend_sends_its_source_the_frames_it_adds_and_its_ending_frame():
         ({"references": (still(47), still(47, b"again"))}, "^An H3 extend takes one keyframe, on its last frame\\.$"),
         ({"num_frames": 345}, "^MiniMax H3 on CUDA extends a clip by at most 328 frames\\.$"),
         ({"pictures": (picture(),)}, "^An H3 extend or video-to-audio run takes no pictures, track or LoRAs\\.$"),
+        # The child's extend applies no LoRA, so a pick past the page is refused, not dropped.
+        ({"loras": (LoraUse("old_film", 1.0),)}, "takes no pictures, track or LoRAs"),
     ],
 )
 def test_an_extend_refuses_what_it_cannot_place(change, message):
@@ -639,6 +699,51 @@ def test_an_edit_sends_its_source_with_its_sound_then_its_pictures_with_the_sour
     assert "reference_pixels" not in payload
     assert (payload["width"], payload["height"], payload["frames"]) == (1024, 576, 124)
     assert "pictures" not in payload
+
+
+def test_an_edit_lists_its_clips_and_sounds_after_its_source_in_the_order_sent():
+    """The source stays first and keeps its sound, so it is <Audio 1> and <Video 1>; the listed
+    media follow it as a Generate run lists them, and a reference track goes last."""
+    clip = VideoClipReference(name="walk.mp4", data=b"walk", with_sound=True)
+    payload = clip_payload(
+        edit_job(
+            pictures=(picture(b"cast"),),
+            clips=(clip,),
+            sounds=(sound(b"rain"),),
+            order=(AUDIO, VIDEO, PICTURE),
+            audio=sound(b"track"),
+            audio_role=REFERENCE,
+        )
+    )
+
+    assert payload["references"] == [
+        {"kind": "video", "data": encoded(b"take"), "sound": True},
+        {"kind": "audio", "data": encoded(b"rain")},
+        {"kind": "video", "data": encoded(b"walk"), "sound": True},
+        {"kind": "picture", "png": encoded(b"cast")},
+        {"kind": "audio", "data": encoded(b"track")},
+    ]
+    assert "audio" not in payload and "audio_drive" not in payload
+
+
+def test_an_edit_reference_clip_is_held_to_the_reference_clip_rule_and_its_source_to_the_source_rule():
+    clip = VideoClipReference(name="walk.mp4", data=b"walk")
+    child, probe = engine(), engine(False, {"frames": 124, "rate": 24}, {"frames": 21, "rate": 24})
+
+    with pytest.raises(InvalidJob, match=re.escape("takes a reference clip of at least 0.92 s. Use a longer clip.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(edit_job(clips=(clip,), order=(VIDEO,)))
+
+    asked = probe.request.call_args.args[0]["clips"]
+    assert [(entry["index"], entry["data"]) for entry in asked] == [(0, encoded(b"take")), (1, encoded(b"walk"))]
+    child.request.assert_not_called()
+
+
+def test_an_unreadable_edit_reference_clip_is_named_as_a_reference_clip():
+    clip = VideoClipReference(name="walk.mp4", data=b"walk")
+    child, probe = engine(), engine(False, {"frames": 124, "rate": 24}, {"error": "unreadable"})
+
+    with pytest.raises(InvalidJob, match=re.escape("MiniMax H3 could not read the reference clip.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(edit_job(clips=(clip,), order=(VIDEO,)))
 
 
 def test_an_edit_takes_the_configured_edge_and_never_puts_its_source_above_the_clip_it_makes():
@@ -684,7 +789,7 @@ def test_a_flash_edit_runs_its_six_steps():
 
 def test_a_lora_that_declares_the_fl2va_transformer_runs_on_it_with_viggles_grid_and_pin_release(tmp_path):
     child = Mock()
-    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0, "has_audio": True}]}, reply()]
     remake_gateway(tmp_path, child).run(remake())
 
     payload = child.request.call_args_list[-1].args[0]
@@ -747,7 +852,7 @@ def remake_gateway(tmp_path, child):
 
 def test_remake_sends_the_source_first_each_painted_frame_as_a_picture_and_a_pin_and_the_source_sound(tmp_path):
     child = Mock()
-    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0}]}, reply()]
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0, "has_audio": True}]}, reply()]
     remake_gateway(tmp_path, child).run(remake())
 
     payload = child.request.call_args_list[-1].args[0]
@@ -984,3 +1089,153 @@ def test_forgetting_media_facts_drops_every_clip_the_memory_check_read():
     gateway.forget_media_facts()
 
     assert gateway._probed == {}
+
+
+def test_a_silent_edit_source_goes_without_its_sound_and_one_with_sound_keeps_it():
+    """Asking diffusers for the sound of a source with no sound stream crashed the child with an
+    IndexError, so every CUDA edit of a silent clip failed. The probe now says which it is."""
+    for has_audio in (False, True):
+        child = engine(True, {"frames": 124, "rate": 24, "has_audio": has_audio})
+        MinimaxH3CudaBackendGateway(child).run(edit_job())
+        sent = child.request.call_args.args[0]
+        assert sent["references"][0] == {"kind": "video", "data": encoded(b"take"), "sound": has_audio}
+        assert sent["include_audio"] is True and "audio_drive" not in sent
+
+
+def test_a_silent_remake_source_keeps_no_soundtrack_and_makes_none(tmp_path):
+    """Remake keeps its source's sound as a drive. A silent source has none to keep, so the clip is
+    silent too, never a soundtrack the model made up."""
+    child = Mock()
+    child.request.side_effect = [{"clips": [{"index": 0, "frames": 226, "rate": 24.0, "has_audio": False}]}, reply()]
+
+    remake_gateway(tmp_path, child).run(remake())
+
+    sent = child.request.call_args.args[0]
+    assert "audio_drive" not in sent and "audio_drive_offset" not in sent
+    assert sent["include_audio"] is False and sent["references"][0]["sound"] is False
+
+
+def test_a_generate_run_has_no_source_to_silence():
+    clip = VideoClipReference(name="walk.mp4", data=b"walk")
+    child = engine(True, {"frames": 124, "rate": 24, "has_audio": False})
+    MinimaxH3CudaBackendGateway(child).run(job(clips=(clip,), order=(VIDEO,)))
+    assert child.request.call_args.args[0]["references"][0]["sound"] is False
+
+
+@pytest.mark.parametrize(
+    ("make", "label"),
+    [
+        (lambda clips: job(clips=clips, order=(VIDEO,) * len(clips)), "<Video 2>"),
+        (lambda clips: edit_job(clips=clips[1:], order=(VIDEO,)), "<Video 2>"),
+    ],
+)
+def test_a_reference_clip_sent_with_its_sound_but_holding_none_is_refused_by_its_label(make, label):
+    """A clip with no sound stream cannot lend its sound. It is refused before the model loads,
+    by the label the prompt uses for it, rather than run without the sound it was sent for."""
+    clips = (
+        VideoClipReference(name="walk.mp4", data=b"walk", with_sound=False),
+        VideoClipReference(name="talk.mp4", data=b"talk", with_sound=True),
+    )
+    child, probe = (
+        engine(),
+        engine(False, {"frames": 124, "rate": 24, "has_audio": True}, {"frames": 124, "rate": 24, "has_audio": False}),
+    )
+
+    with pytest.raises(InvalidJob, match=re.escape(f"{label} has no sound track. Turn off its soundtrack.")):
+        MinimaxH3CudaBackendGateway(child, probe=probe).run(make(clips))
+
+    child.request.assert_not_called()
+
+
+SILENT = {"frames": 124, "rate": 24, "has_audio": False}
+
+
+@pytest.mark.parametrize(
+    ("reading", "make"),
+    [
+        (SILENT, lambda: job(clips=(VideoClipReference("talk.mp4", b"talk", with_sound=True),), order=(VIDEO,))),
+        ({"error": "unreadable"}, lambda: clip_job("walk.mp4")),
+        ({"frames": 346, "rate": 24, "has_audio": False}, lambda: clip_job("walk.mp4")),
+        ({"error": "unreadable"}, lambda: scoring(mode="extend", num_frames=48)),
+    ],
+    ids=("no-soundtrack", "unreadable-clip", "long-clip", "unreadable-source"),
+)
+def test_a_clip_refused_before_the_run_keeps_the_loaded_model(reading, make):
+    """A warm child answers the probe and is never sent the job, so the engine is as it was. The
+    refusal is a RejectedInput, which the run use case leaves loaded; a plain InvalidJob freed the
+    model, and the next run on Spark paid a 78 s reload."""
+    child = engine(True, reading)
+
+    with pytest.raises(RejectedInput):
+        MinimaxH3CudaBackendGateway(child).run(make())
+
+    assert [call.args[0]["type"] for call in child.request.call_args_list] == ["probe"]
+
+
+def _run_through_the_use_case(child):
+    import threading
+
+    from studio.l2_use_cases.run_video_use_case import RunVideoUseCase
+    from studio.l3_interface_adapters.gateways.in_memory.model_residency_gateway import (
+        InMemoryModelResidencyGateway,
+    )
+    from studio.l3_interface_adapters.gateways.in_memory.progress_gateway import InMemoryProgressGateway
+    from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gateway import (
+        InMemoryVideoBackendCatalogGateway,
+    )
+
+    gateway = MinimaxH3CudaBackendGateway(child)
+    residency = InMemoryModelResidencyGateway({"minimax_h3": gateway})
+    catalog = InMemoryVideoBackendCatalogGateway({"minimax_h3": gateway}, "minimax_h3", ("minimax_h3",))
+    use_case = RunVideoUseCase(catalog, InMemoryProgressGateway(), threading.Lock(), residency)
+    clip = VideoClipReference("talk.mp4", b"talk", with_sound=True)
+    return use_case, residency, job(clips=(clip,), order=(VIDEO,))
+
+
+def test_a_run_refused_before_the_request_leaves_the_warm_model_child_running():
+    """On Spark on 2026-12-11 the no-soundtrack refusal freed 44 GiB (Flash) and 63 GiB (Base) in
+    about 1 s, and the next run paid a 78 s reload: the use case stops the child for any failure
+    but a RejectedInput."""
+    child = engine(True, SILENT)
+    use_case, residency, refused = _run_through_the_use_case(child)
+
+    with pytest.raises(InvalidJob, match=r"^<Video 1> has no sound track\. Turn off its soundtrack\.$"):
+        use_case.execute(refused, "minimax_h3", "run")
+
+    child.stop.assert_not_called()
+    assert residency.resident_ids() == ("minimax_h3",)
+
+
+def test_a_run_that_fails_in_the_child_still_frees_the_model():
+    """A failure after the job reached the child may have left the engine broken, so it frees it."""
+    child = engine(True, {"frames": 124, "rate": 24, "has_audio": True})
+    probe = child.request.side_effect
+    child.request.side_effect = lambda payload, *rest: (
+        probe(payload, *rest) if payload.get("type") == "probe" else (_ for _ in ()).throw(RuntimeError("CUDA error"))
+    )
+    use_case, residency, run = _run_through_the_use_case(child)
+
+    with pytest.raises(RuntimeError, match="CUDA error"):
+        use_case.execute(run, "minimax_h3", "run")
+
+    child.stop.assert_called_once()
+    assert residency.resident_ids() == ()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: job(references=(still(0, b"a"), still(0, b"b"))),
+        lambda: job(loras=(LoraUse("warm", 1.0),), audio=VideoAudio(b"wav", "a.wav"), mode="video_to_audio"),
+    ],
+    ids=("payload", "lora-gate"),
+)
+def test_any_refusal_before_the_request_keeps_the_loaded_model(make):
+    """The payload and the LoRA gate refuse before the child hears of the job, as the clip checks
+    do, so their refusals keep the model loaded too."""
+    child = engine(True)
+
+    with pytest.raises(RejectedInput):
+        MinimaxH3CudaBackendGateway(child).run(make())
+
+    child.request.assert_not_called()

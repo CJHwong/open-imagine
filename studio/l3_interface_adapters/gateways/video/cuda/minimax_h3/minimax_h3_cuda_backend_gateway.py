@@ -86,27 +86,34 @@ def stills_by_frame(job: VideoJob, name: str) -> dict[int, VideoReference]:
     return {reference.frame_index: reference for reference in job.references}
 
 
+def timed_keyframes(job: VideoJob, name: str) -> list[dict]:
+    """Every keyframe on its frame, in frame order, for the child to splice into the `ref2va`
+    layout on that frame. None of them joins the references: a picture has no frame."""
+    by_frame = stills_by_frame(job, name)
+    return [{"png": _png(by_frame[frame]), "frame": frame} for frame in sorted(by_frame)]
+
+
 def reference_keyframes(payload: dict, job: VideoJob, name: str, track) -> dict:
     """Pictures, an optional reference track, and every keyframe by its frame, on `ref2va`, as
     Viggle Remake runs them."""
-    by_frame = stills_by_frame(job, name)
     payload["pictures"] = [_png(picture) for picture in job.pictures]
     if track is not None:
         payload["audio"] = base64.b64encode(track.data).decode("ascii")
-    payload["reference_keyframes"] = [{"png": _png(by_frame[frame]), "frame": frame} for frame in sorted(by_frame)]
+    payload["reference_keyframes"] = timed_keyframes(job, name)
     return payload
 
 
 def edit_references(payload: dict, job: VideoJob, reference_edge: int) -> dict:
-    """An edit on `ref2va`: the source as <Video 1> with its own sound, then the pictures, and the
-    prompt names the edit once. The source goes on the reference edge, as a reference clip does,
+    """An edit on `ref2va`: the source as <Video 1> with its own sound when it has one (the run
+    asks the probe), then the listed media in
+    the order sent, with a reference track last, and the prompt names the edit once. The source goes on the reference edge, as a reference clip does,
     and never above the short edge of the clip being made. Through the studio on Spark on
     2026-12-09, a 1024 x 576 x 124 edit took 28.1 s a step with its source on 288 against 58.0 s
     on 576, and followed the source's camera and motion as closely."""
     assert job.source is not None  # the controller refuses an edit without its source
     payload["prompt"] = edit_prompt(job.prompt)
     source = {"kind": "video", "data": _bytes(job.source.data), "sound": True}
-    payload["references"] = [source, *(_medium(picture) for picture in job.pictures)]
+    payload["references"] = [source, *(_medium(reference) for reference in job.reference_media())]
     payload["reference_edge"] = min(reference_edge, job.width, job.height)
     return payload
 
@@ -179,14 +186,12 @@ def clip_payload(
         return edit_references(payload, job, reference_edge)
     if job.clips or job.sounds:
         # Every listed reference in the model's order, with a reference track last. The clips
-        # go on a canvas of `reference_edge` on its short side.
-        if job.references:
-            raise InvalidJob(
-                f"{name} on CUDA does not take keyframes with a reference clip or an audio reference. "
-                "Remove the keyframes, or the clips and audio references."
-            )
+        # go on a canvas of `reference_edge` on its short side. Keyframes ride beside them on
+        # their own frames, as Remake runs them.
         payload["references"] = [_medium(reference) for reference in job.reference_media()]
         payload["reference_edge"] = reference_edge
+        if job.references:
+            payload["reference_keyframes"] = timed_keyframes(job, name)
         return payload
     if job.references and job.pictures:
         return reference_keyframes(payload, job, name, track)
@@ -220,7 +225,7 @@ def source_payload(job: VideoJob, source: VideoSource, name: str, schedule: Call
     clip, and the sizes the child may read it on. The child decodes the clip and holds its own
     facts to these limits, because the studio has no decoder on this host and a client's account
     of a clip is not evidence."""
-    if job.pictures or job.audio is not None or job.clips or job.sounds:
+    if job.pictures or job.audio is not None or job.clips or job.sounds or job.loras:
         raise InvalidJob("An H3 extend or video-to-audio run takes no pictures, track or LoRAs.")
     # As on the Mac: a source run's cost and quality are measured on the full schedule only.
     if job.fast_mode:
@@ -334,23 +339,14 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
     ) -> VideoResult:
         if cancelled is not None and cancelled():
             raise Cancelled("Video generation was cancelled.")
-        if job.loras and job.audio is not None and not self._capabilities.loras_with_audio:
-            raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
-        remake = transformer_run(job, self._transformers, self._capabilities.name)
-        if remake:
-            payload = remake_payload(job, self._capabilities.name, self._schedule)
-        else:
-            payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
-        self._check_clips(payload, job.mode)
-        payload.update(remake)
-        if job.loras:
-            # The child loads each file itself. The path goes to it on stdin and nowhere else.
-            files = self._loras.paths(job.loras)
-            payload["prompt"] = self._loras.with_triggers(payload["prompt"], job.loras)
-            payload["loras"] = [
-                {"id": pick.id, "path": path, "scale": scale}
-                for pick, (path, scale) in zip(job.loras, files, strict=True)
-            ]
+        try:
+            payload = self._payload(job)
+        except InvalidJob as error:
+            # Nothing before the request reaches the model child but a probe, so the engine is as
+            # it was, and the run use case keeps a model loaded only for a RejectedInput. A LoRA
+            # file gone from disk is a StudioError, the server's fault: it is not refused here, the
+            # sync route answers 503 for it, and the model is released, as on main.
+            raise RejectedInput(str(error)) from None
 
         def on_step(step: int, total: int) -> None:
             if progress is not None:
@@ -377,6 +373,28 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
                 if report["skipped"]
             ),
         )
+
+    def _payload(self, job: VideoJob) -> dict:
+        """The job as the child reads it, refused here when the model cannot take it."""
+        if job.loras and job.audio is not None and not self._capabilities.mode(job.mode).loras_with_audio:
+            raise InvalidJob("H3 applies no LoRA to a clip that follows a track. Remove the track or the LoRAs.")
+        remake = transformer_run(job, self._transformers, self._capabilities.name)
+        if remake:
+            payload = remake_payload(job, self._capabilities.name, self._schedule)
+        else:
+            payload = clip_payload(job, self._capabilities.name, self._schedule, self._reference_edge)
+        found = self._check_clips(payload, job.mode)
+        self._sound_as_found(payload, found, job.mode)
+        payload.update(remake)
+        if job.loras:
+            # The child loads each file itself. The path goes to it on stdin and nowhere else.
+            files = self._loras.paths(job.loras)
+            payload["prompt"] = self._loras.with_triggers(payload["prompt"], job.loras)
+            payload["loras"] = [
+                {"id": pick.id, "path": path, "scale": scale}
+                for pick, (path, scale) in zip(job.loras, files, strict=True)
+            ]
+        return payload
 
     def release(self) -> None:
         self._child.stop()
@@ -441,12 +459,13 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         finally:
             self._probe.stop()
 
-    def _check_clips(self, payload: dict, mode: str = "generate") -> None:
+    def _check_clips(self, payload: dict, mode: str = "generate") -> dict[int, dict]:
         """Refuse a reference clip of a length the model does not take, and a source clip the
         child cannot read, before the run, from what the child decodes on the model's clock. Only
         the child can read a clip here. A loaded child answers between runs; otherwise a child
         that loads no weights answers, so a refusal never costs a model load. A clip the memory
-        check read starts no probe at all."""
+        check read starts no probe at all. Returns what the child found of each reference clip, by
+        its place among the media."""
         clips = [
             {"index": index, "kind": "video", "data": entry["data"]}
             for index, entry in enumerate(payload.get("references", ()))
@@ -460,24 +479,57 @@ class MinimaxH3CudaBackendGateway(VideoBackendGateway):
         read = [str(clip["data"]) for clip in (*clips, *sources)]
         try:
             if not read:
-                return
+                return {}
             readings = self._probe_clips([*clips, *sources])["clips"]
         finally:
             for encoded in read:
                 self._probed.pop(_digest(encoded), None)
         if sources and "error" in readings[-1]:
             raise InvalidJob(f"{self._capabilities.name} could not read the source clip. Send an MP4 or a MOV.")
-        if not clips:
-            return
-        # An edit's one clip is its source, held to the source's own rule.
-        record = self._capabilities.mode(mode)
-        kind = record.kind(SOURCE) or record.kind(VIDEO)
-        assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
-        what = "source clip" if kind.kind == SOURCE else "reference clip"
-        for clip in readings[: len(clips)]:
+        found = readings[: len(clips)]
+        for clip in found:
+            kind = self._clip_kind(mode, clip["index"])
+            what = "source clip" if kind.kind == SOURCE else "reference clip"
             if "error" in clip:
                 raise InvalidJob(f"{self._capabilities.name} could not read the {what}. Send an MP4 or a MOV.")
             kind.check_length(int(clip["frames"]), float(clip["rate"]))
+        return {clip["index"]: clip for clip in found}
+
+    def _sound_as_found(self, payload: dict, found: dict[int, dict], mode: str) -> None:
+        """Ask for a clip's own sound only where the probe found a sound stream. A silent source
+        edits without one, and the prompt names it as <Video 1> alone, as the mode's
+        `when_present` label says. A silent Remake source has no soundtrack to keep, so the clip
+        it makes carries none rather than a sound the model made up. A reference clip sent with
+        its sound and holding none is refused by its label, before the model loads."""
+        has_source = self._capabilities.mode(mode).kind(SOURCE) is not None
+        videos = 0
+        for index, entry in enumerate(payload.get("references", ())):
+            if entry["kind"] != "video":
+                continue
+            videos += 1
+            if found[index]["has_audio"]:
+                continue
+            if has_source and index == 0:
+                self._silent_source(payload)
+            elif entry["sound"]:
+                raise InvalidJob(f"<Video {videos}> has no sound track. Turn off its soundtrack.")
+
+    @staticmethod
+    def _silent_source(payload: dict) -> None:
+        source = payload["references"][0]
+        payload["references"][0] = {**source, "sound": False}
+        if payload.get("audio_drive") == source["data"]:
+            del payload["audio_drive"], payload["audio_drive_offset"]
+            payload["include_audio"] = False
+
+    def _clip_kind(self, mode: str, index: int):
+        """The rule a clip at this place among the media is held to. A mode with a source sends
+        it first, so the clip there is the source and any clip after it a reference clip."""
+        record = self._capabilities.mode(mode)
+        source = record.kind(SOURCE)
+        kind = source if source is not None and index == 0 else record.kind(VIDEO)
+        assert kind is not None  # the studio refuses a clip before it reaches a mode that takes none
+        return kind
 
 
 def _clip_facts(reply: dict) -> ClipFacts | None:

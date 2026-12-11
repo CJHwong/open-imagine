@@ -38,12 +38,25 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
 - A drive track, sent with `"role": "drive"`, on text, keyframes or pictures. The clip follows
   the track and carries it as its sound, from `start_seconds` in, padded with silence to the
   clip's length. A track sent without a role is still the reference track above.
-- One reference clip, 22 to 345 frames on the model's 24 fps clock, beside pictures and audio
-  references in the order the request lists them, with a reference track last. No stills beside
-  it. The clip goes on a canvas of `reference_edge` on its short side, 288 by default. Before a
-  run the gateway asks the child for the clip's frame count after the resample to 24 fps, and
-  refuses a clip outside those lengths before any weight loads. `ref2va` takes three clips;
-  three ran the Spark out of memory at 288p on 2026-11-24.
+- Up to three reference clips, each 22 to 345 frames on the model's 24 fps clock, and up to three
+  audio references, beside pictures in the order the request lists them, with a reference track last. The clip goes on
+  a canvas of `reference_edge` on its short side, 288 by default. Before a run the gateway asks
+  the child for the clip's frame count after the resample to 24 fps, and refuses a clip outside
+  those lengths before any weight loads. The same probe finds whether the clip holds a sound
+  stream: a clip sent `with_sound: true` that holds none is refused by its label, "<Video n> has no
+  sound track. Turn off its soundtrack." Three clips on diffusers' own 768 edge ran the Spark out
+  of memory on 2026-11-24. On 288, on 2026-12-11, three 73-frame clips ran on Base at a floor of
+  51.4 GiB and on Flash at 68.3 GiB. The clips, pictures and sounds take at most 16,858 reference
+  rows together, the rows of one 345-frame clip on the widest canvas with its own sound. That clip
+  ran on Base at a floor of 47.4 GiB and on Flash at 63.9 GiB. Three clips fit up to 107 frames,
+  with their sounds or without; three 107-frame clips ran on Base at 51.8 GiB and on Flash at 67.0
+  GiB. A request past the budget gets `400`. diffusers takes 12 references in all.
+- Stills beside a reference clip or an audio reference keep their frames, as stills beside
+  pictures do: each is spliced in at the first target audio row, after every reference's own
+  rows, at its frame's time. They take no label, so the prompt names only the listed media.
+- An audio reference needs a picture or a clip beside it. diffusers 0.43.0 refuses one alone
+  (`before_encoder.py:417-421`), and its packing has no visual reference to build the
+  conditioning rows from (`before_denoise.py:965-974`). A still is no such reference.
 - A source clip to extend, up to 145 frames at 24 fps, with an optional ending frame on the last
   new frame. The source's last frame anchors the window's first frame, and the 17 frames before
   it ride with their sound as carried rows before the window, as the MLX engine extends. diffusers
@@ -57,8 +70,12 @@ track, are `ref2va`, which runs on its own transformer. The child holds the enco
   checkpoint. diffusers counts sigma points, one more than the calls, so the child asks it for 9
   and 5. diffusers' own default is 50 points.
 
-- Edit, on base and Flash: a source clip of 22 to 345 frames as `<Video 1>`, with its own sound,
-  and up to 9 pictures after it, on `ref2va` with the released weights. The request names the
+- Edit, on base and Flash: a source clip of 22 to 345 frames as `<Video 1>`, with its own sound
+  as `<Audio 1>` when the probe finds a sound stream in it (a silent source goes without one),
+  then up to 9 pictures, one reference clip and one audio reference in the order sent, on
+  `ref2va` with the released weights. The listed media count on after the source, so a clip with
+  its sound is `<Audio 2>` and `<Video 2>`. A reference clip there is held to the reference clip
+  rule, the source to the source rule. The extra clip and sound are not yet run on hardware. The request names the
   size and length of the clip it makes. The source goes on `reference_edge` on its short side,
   288 by default, and never above the output's short edge. On the Spark on 2026-12-09, a
   1024 x 576 edit of 124 frames took 28.1 s a step with the source on 288 against 58.0 s on 576,
@@ -232,7 +249,9 @@ megapixel plus 1.178 s per second of audio mux.
 
 The Flash text clips' sound measured 6.8 dB quieter than base H3 at seed 7; the picture clips
 were level. The child lifts a text-only clip's generated sound by 6.8 dB to match base H3. A
-picture clip, a keyframe clip or a clip with a track keeps the model's own level.
+picture clip, a keyframe clip, a clip with a track, an edit and a clip with listed media keep the
+model's own level. On Spark on 2026-12-11, a Flash edit read -22.1 LUFS without the lift against
+-41.5 on Base, and picture + clip -29.6 against -33.8: those runs are already louder than Base.
 
 Flash keeps base H3's encoder, VAEs and workflows. It replaces the two transformers with its own,
 13.7 and 13.9 billion parameters against about 31 billion, where most large layers are low-rank
@@ -329,7 +348,15 @@ What a job gets:
 - A file trained for clips without pictures does not run in a clip with pictures, and the
   reverse. A file in diffusers' own names, with no partition, is a file for clips without
   pictures.
-- A LoRA beside an audio track is refused, as on the Mac. No run has tried one.
+- A LoRA runs beside a drive or a reference track on Generate and Edit. A LoRA is a forward
+  hook on the transformer's layers, which read audio rows as they read video rows, and Remake
+  already runs its LoRA with a drive. A reference track, or a listed sound, always comes with a
+  picture or a clip, so only a file trained for clips with pictures runs beside one. On Spark on
+  2026-12-11, a drive beside studio1939-strong kept its sound, and that file refused a picture
+  with a reference track, as the rule above says.
+- Remake of a silent source keeps no soundtrack, so the clip it makes is silent too.
+- A LoRA that declares a transformer, such as Remake, takes no pictures, clips or audio
+  references, whatever its table says: its run refuses them, and its plan does too.
 
 Some community LoRAs damage Base at the scale their card names. The table lists the LoRAs that
 were run. It is an example, not a default. Read each license before you use a LoRA.

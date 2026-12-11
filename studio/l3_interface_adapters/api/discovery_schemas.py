@@ -116,7 +116,7 @@ def discovery_schemas() -> dict[str, Any]:
                 },
                 "pictures": {
                     "type": "boolean",
-                    "description": "False when the LoRA takes its modes' plain pictures away.",
+                    "description": "False when the LoRA takes its modes' plain pictures away, with their reference clips, and their audio references on a mode with no drive.",
                 },
                 "forwards": {
                     "type": "integer",
@@ -383,7 +383,7 @@ def discovery_schemas() -> dict[str, Any]:
                 },
                 "numbered_keyframes_beside_pictures": {
                     "type": "boolean",
-                    "description": "False when numbered keyframes lose their numbers in a run that also takes pictures: then only the pictures are <Picture n>, in their listed order.",
+                    "description": "False when numbered keyframes lose their numbers in a run that also takes pictures, reference clips or audio references: then only the listed media take labels, in their listed order.",
                 },
                 "reference_audio": {
                     "type": "boolean",

@@ -21,8 +21,9 @@ from studio.l1_entities.reference import (
     ReferenceKind,
     ReferenceStrength,
 )
+from studio.l1_entities.reference_rows import ReferenceRows
 from studio.l1_entities.video_capabilities import (
-    SOURCE_SOUND_ALWAYS,
+    SOURCE_SOUND_WHEN_PRESENT,
     VideoCapabilities,
     VideoEstimate,
     VideoMode,
@@ -53,7 +54,23 @@ MAX_STILLS = 3
 # rows of a 512 x 288 target of the same length. The child puts a clip on REFERENCE_EDGE instead,
 # which `[minimax_h3] reference_edge` overrides.
 MAX_PICTURES = 9
-MAX_CLIPS = 1
+# Block B on the DGX Spark on 2026-12-11, 512 x 288, seed 42, every row on Base and on Flash, none
+# out of memory (seconds, then the floor in GiB, Base then Flash):
+#   B1 one 73-frame clip                          49.2  52.78    39.2  70.13
+#   B2 two 73-frame clips                         78.9  52.70    64.6  70.09
+#   B3 three 73-frame clips                      110.5  51.43    90.2  68.27
+#   B4 a picture and two sounds, 124 frames       43.9  55.46    33.3  72.72
+#   B5 a picture and three sounds, 124 frames     45.5  55.41    34.8  72.35
+#   B6 a clip with its sound, two sounds and a
+#      picture, 124 frames                        77.5  52.48    61.2  69.60
+# So Generate takes diffusers' own 3 clips and 3 sounds, within REFERENCE_ROWS. An edit's source is
+# one of diffusers' 3 videos, and no edit with more than one clip or one sound has run, so an edit
+# keeps one of each.
+MAX_CLIPS = 3
+MAX_SOUNDS = 3
+EDIT_CLIPS = 1
+EDIT_SOUNDS = 1
+UPSTREAM_REFERENCES = 12
 # The shortest reference clip, the same on the Mac: 22 frames on the model's 24 fps clock.
 MIN_CLIP_FRAMES = 22
 REFERENCE_EDGE = 288
@@ -64,6 +81,17 @@ REFERENCE_EDGE = 288
 # three. Warm, Flash took 17.6 s at 512 against 16.7 s at 288 and 57 s at 2048; base in Fast mode
 # 45.2 s against 43.3 s and 157 s.
 PICTURE_EDGE = 512
+# The studio holds only a clip's bytes, so it counts each clip on the widest canvas a clip takes at
+# REFERENCE_EDGE, 154 cells, cut to the target's length, and a clip sent with its sound adds the
+# sound's rows. The budget is the longest clip that ran, with its sound: one 345-frame clip at
+# 3.3:1, which takes those 154 cells, 102 latent frames (5 x 20 + 2): 102 x 154 = 15,708 rows, and
+# its 14.375 s of sound, 575 latents on two channels: 1,150. 15,708 + 1,150 = 16,858.
+# On the DGX Spark on 2026-12-11, 512 x 288 x 345, without its sound (L1) Base took 353.9 s at a
+# floor of 47.48 GiB and Flash 276.2 s at 63.76 GiB; with its sound (L1s) Base took 375.3 s at
+# 47.41 GiB and Flash 283.2 s at 63.94 GiB. Three 107-frame clips (B3-107, 14,784 rows) took
+# 200.4 s at 51.81 GiB on Base and 159.0 s at 67.00 GiB on Flash.
+# B3's three 73-frame clips count 3 x 22 x 154 = 10,164.
+REFERENCE_ROWS = 16_858
 
 # Measured on the DGX Spark on 2026-11-21 through the Studio API: text, seed 7, sound on, Fast
 # mode (19 forwards), warm, one run at a time. A step is the gap between two step reports; the
@@ -241,16 +269,33 @@ GENERATE = VideoMode(
         ReferenceKind(KEYFRAME, 0, MAX_STILLS, strength=ReferenceStrength(1.0, 1.0, 1.0, 1.0)),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
         ReferenceKind(VIDEO, 0, MAX_CLIPS, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
-        ReferenceKind(AUDIO, 0, 1, requires_any=(PICTURE, VIDEO), role=REFERENCE),
+        # An audio reference needs a picture or a clip beside it. diffusers 0.43.0 refuses one
+        # alone (modular_pipelines/minimax_h3/before_encoder.py:417-421): "An audio reference has
+        # to be paired with at least one image or video reference and cannot be used on its
+        # own." Its `ref2va` packing could not run one either: before_denoise.py:965-974 builds
+        # the conditioning rows with torch.cat over the visual references, an empty list there.
+        # A keyframe is no such reference: it rides the video rows, not the `references` list.
+        ReferenceKind(AUDIO, 0, MAX_SOUNDS, requires_any=(PICTURE, VIDEO), role=REFERENCE),
         ReferenceKind(AUDIO, 0, 1, role=DRIVE, start_offset=True),
     ),
     lists_media=True,
+    # diffusers' own total (before_encoder.py:175): 12 references of any kind in one request.
+    max_media_references=UPSTREAM_REFERENCES,
+    max_reference_rows=ReferenceRows(REFERENCE_ROWS, REFERENCE_EDGE, PICTURE_EDGE),
     default_audio_role=REFERENCE,
-    # Pictures beside keyframes run the keyframe workflow, numbered after the keyframes.
+    # A LoRA is a forward hook on the transformer's linear layers (the child's `attach_lora`),
+    # which read audio rows as they read video rows. A drive only holds its rows between steps,
+    # and a reference track is one more reference, so a track changes nothing about the hooks.
+    # Remake already runs its LoRA with the source's sound as a drive. No plain generate has run
+    # a LoRA beside a track on hardware yet.
+    loras_with_audio=True,
+    # Keyframes beside pictures, reference clips or audio references ride the `ref2va` layout,
+    # each spliced in on its own frame (the child's `splice_keyframes`), as Remake runs them.
     pictures_with_keyframes=True,
+    clips_with_keyframes=True,
     numbered_keyframes=True,
-    # Beside pictures, keyframes ride the video rows, which the vision tower never sees, so only
-    # the pictures take a number there.
+    # Beside listed media, keyframes ride the video rows, which the vision tower never sees, so
+    # only the listed media take a label there.
     numbered_keyframes_beside_pictures=False,
     placeholder="Describe the scene, the motion and the sound.",
 )
@@ -266,6 +311,8 @@ VIDEO_TO_AUDIO = VideoMode(
     "Video to audio",
     placeholder="Describe the sound: the voices, the effects and the music.",
     run_label="Make the sound",
+    # The child's source runs apply no LoRA, so a pick is refused rather than dropped, as on the Mac.
+    takes_loras=False,
     references=(ReferenceKind(SOURCE, 1, 1, max_seconds=SCORE_SOURCE_SECONDS),),
     estimate=V2A_ESTIMATE,
     no_fast=NO_FAST_SOURCE,
@@ -277,18 +324,31 @@ VIDEO_TO_AUDIO = VideoMode(
 # 28.1 s a step with its source on 288 against 58.0 s on 576, and followed the source's camera and
 # motion as closely. MiniMax's guide calls this a video editing task; the model may
 # resynthesize motion and cuts, which SGLang warns of. It takes no Fast mode this round.
+#
+# Pictures, a reference clip and an audio reference follow the source in the order sent, packed as
+# Generate packs them (edit_references), so the source stays <Video 1> and a clip after it is
+# <Video 2>. The source is a video reference in that packing, so an audio reference beside it
+# alone meets diffusers' rule. diffusers counts the source among its 3 videos and 12 references.
+# One clip and one sound until the Spark measures an edit with more: the source and the clip are
+# two of diffusers' three videos.
 EDIT = VideoMode(
     "edit",
     "Edit",
     references=(
         ReferenceKind(SOURCE, 1, 1, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
         ReferenceKind(PICTURE, 0, MAX_PICTURES),
+        ReferenceKind(VIDEO, 0, EDIT_CLIPS, max_seconds=MAX_FRAMES / 24, min_seconds=MIN_CLIP_FRAMES / 24),
+        ReferenceKind(AUDIO, 0, EDIT_SOUNDS, role=REFERENCE),
     ),
+    lists_media=True,
+    max_media_references=UPSTREAM_REFERENCES - 1,
+    # As on Generate: a LoRA hook reads audio rows as it reads video rows.
+    loras_with_audio=True,
     sized_source=True,
     source_label=True,
-    # The gateway always sends the source with its sound (edit_references), so diffusers names it
-    # <Audio 1> before <Video 1>, silent source or not.
-    source_sound_label=SOURCE_SOUND_ALWAYS,
+    # The gateway sends the source with its sound when the probe finds a sound stream in it
+    # (_sound_as_found), so diffusers names it <Audio 1> before <Video 1> only then, as on the Mac.
+    source_sound_label=SOURCE_SOUND_WHEN_PRESENT,
     takes_loras=True,
     placeholder="Describe the edited video: what changes, and what stays as it is.",
     run_label="Edit video",
@@ -310,6 +370,8 @@ EXTEND = VideoMode(
     run_label="Extend video",
     adds_frames=True,
     max_frames=MAX_EXTEND_FRAMES,
+    # As for video to audio: the source run applies no LoRA.
+    takes_loras=False,
     # The new frames continue the source's own sound.
     can_skip_audio=False,
     references=(
@@ -369,6 +431,12 @@ CAPABILITIES = VideoCapabilities(
     dimension_step=32,
     engine="cuda",
     precision="nvfp4",
+    # A private run's prompt, stills, pictures, clips, sounds, drive and source go to the child on
+    # its stdin and are decoded from memory buffers (test_child_privacy.py). The one file a run
+    # writes is the finished clip, in a temporary folder inside SPEECH_GEN_SCRATCH, which the
+    # child removes after the encode and StdioChild removes after a cancel's kill. The code review
+    # on 2026-12-10 is in API.md's "What a run still holds"; Flash runs the same child.
+    private_media_reviewed=True,
     fast_mode=True,
     # The page's zh-TW table repeats this text under label.fastmode.minimax_h3_cuda. Change both.
     fast_mode_note="Runs 4 denoise steps instead of 8 on the same weights. Faster; details and motion may differ.",

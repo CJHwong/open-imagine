@@ -86,11 +86,17 @@ def lora_tables(config: ModelConfigurationGateway) -> LoraFiles:
 
 def offer(loras: LoraFiles, capabilities: VideoCapabilities) -> VideoCapabilities:
     """The model with its LoRA tables, each one that declares a transformer at its run's forwards,
-    and with its keyframes named as pictures, as remake_payload sends them."""
+    with its keyframes named as pictures, as remake_payload sends them, and with no listed media:
+    remake_payload refuses a picture, a clip or a sound, whatever the table says."""
     offered = loras.offer_video(capabilities)
     transformers = loras.transformers()
     priced = tuple(
-        replace(lora, forwards=TRANSFORMER_RUNS[transformers[lora.id]]["forwards"], keyframes_as_pictures=True)
+        replace(
+            lora,
+            forwards=TRANSFORMER_RUNS[transformers[lora.id]]["forwards"],
+            keyframes_as_pictures=True,
+            pictures=False,
+        )
         if lora.id in transformers
         else lora
         for lora in offered.loras
@@ -106,9 +112,16 @@ def base_only_left_out(capabilities: VideoCapabilities, loras: LoraFiles) -> Vid
 
 
 def on_edge(capabilities: VideoCapabilities, edge: int) -> VideoCapabilities:
-    """The model whose plan prices an edit's source on the edge its run sends."""
+    """The model whose plan prices an edit's source, and counts a reference clip's rows, on the
+    edge its run sends them on."""
     assert capabilities.estimate is not None  # both CUDA models carry a measured estimate
-    return replace(capabilities, estimate=replace(capabilities.estimate, source_edge=edge))
+    modes = tuple(
+        replace(mode, max_reference_rows=replace(mode.max_reference_rows, clip_edge=edge))
+        if mode.max_reference_rows is not None
+        else mode
+        for mode in capabilities.modes
+    )
+    return replace(capabilities, modes=modes, estimate=replace(capabilities.estimate, source_edge=edge))
 
 
 def minimax_h3_cuda_backend(config: ModelConfigurationGateway, **_):

@@ -769,6 +769,36 @@ def test_flash_leaves_its_picture_clip_sound_alone(flash):
     assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
 
 
+@pytest.mark.parametrize(
+    "references",
+    [
+        [{"kind": "video", "data": "c291cmNl", "sound": True}],
+        [{"kind": "image", "data": "cGljdHVyZQ=="}, {"kind": "audio", "data": "c291bmQ="}],
+    ],
+    ids=("edit-source", "listed-media"),
+)
+def test_flash_leaves_the_sound_of_a_run_with_listed_references_alone(flash, monkeypatch, references):
+    """On Spark on 2026-12-11 a Flash edit read -22.1 LUFS without the gain against -41.5 on
+    Base, and -15.3 with it, peaking at -2.7 dBFS. A run with a source or listed media is already
+    louder than Base, so the gain measured on text clips does not apply to it."""
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
+    flash.pipe.sound = np.ones((2, 10), dtype=np.float32)
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: ["listed", len(listed)])
+    job = {"prompt": "p", "width": 8, "height": 8, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+    child.run(pipe, {**job, "references": references, "reference_edge": 288, "picture_edge": 512}, flash=True)
+    assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
+
+
+def test_flash_leaves_the_sound_of_a_clip_with_an_inside_keyframe_alone(flash):
+    """The gain was measured on text clips alone. A keyframe on frame 62 makes a keyframe clip,
+    which keeps the model's level as a first or last frame does."""
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "abc", flash=True)
+    flash.pipe.sound = np.ones((2, 10), dtype=np.float32)
+    job = {"prompt": "p", "width": 32, "height": 18, "frames": 124, "steps": 6, "forwards": 6, "seed": 0}
+    child.run(pipe, {**job, "keyframes": [{"png": png(size=(20, 20)), "frame": 62}]}, flash=True)
+    assert np.allclose(flash.encoded[-1][2], np.ones((2, 10), dtype=np.float32))
+
+
 def test_the_base_text_sound_keeps_the_model_level(world):
     pipe = child.load("m", "/local")
     world.pipe.sound = np.ones((2, 10), dtype=np.float32)
@@ -1689,6 +1719,40 @@ def test_pins_beside_listed_references_go_in_fitted_on_their_frames(world, monke
     assert "reference_keyframes" not in pipe.calls[-1]
 
 
+def test_a_gateway_job_with_keyframes_and_a_clip_reaches_the_pipeline_with_each_keyframe_on_its_frame(
+    world, monkeypatch
+):
+    """The gateway's own payload, through the child's run: the listed media go to diffusers as
+    references in order, and the keyframes as (image, frame) pairs, fitted to the canvas."""
+    from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoJob, VideoReference
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        clip_payload,
+    )
+
+    pipe = child.load("m", "/local")
+    monkeypatch.setattr(child, "media_references", lambda pipe, listed, frames: [entry["kind"] for entry in listed])
+    stills = tuple(VideoReference("k.png", base64.b64decode(png(size=(40, 30))), frame, 1.0) for frame in (72, 0))
+    job = VideoJob(
+        "p",
+        32,
+        18,
+        73,
+        24,
+        7,
+        stills,
+        clips=(VideoClipReference("c.mp4", b"clip", with_sound=True),),
+        sounds=(VideoAudio(b"wav", "a.wav"),),
+        order=("video", "audio"),
+    )
+
+    child.run(pipe, clip_payload(job))
+
+    arguments = pipe.calls[-1]
+    assert arguments["references"] == ["video", "audio"]
+    assert [(image.size, frame) for image, frame in arguments["reference_keyframes"]] == [((32, 18), 0), ((32, 18), 72)]
+    assert "image" not in arguments and "timed_keyframes" not in arguments
+
+
 def test_a_square_grid_spans_zero_to_thirty_two_and_a_wide_one_is_centred_on_its_own_area():
     square, width = child.spatial_grid(4, 4, 2, 2)
     assert list(width) == [0, 16] and square.tolist() == [[0, 0], [0, 16], [16, 0], [16, 16]]
@@ -1773,6 +1837,26 @@ def test_a_keyframe_block_goes_in_at_the_first_target_audio_row_on_the_targets_c
     assert (text, video_rows, audio_rows) == ("text", 8, 0)
 
 
+def test_a_keyframe_block_goes_in_after_a_clips_own_sound_and_leaves_that_sound_where_it_was(monkeypatch):
+    """2 text rows, a clip with its sound (2 audio rows, then 4 video rows), then 2 target audio
+    rows from time 9 and 4 target video rows. The keyframe goes in at row 8, the first target
+    audio row, and the clip's sound keeps rows 2 and 3."""
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(from_numpy=lambda array: array))
+    positions = np.zeros((14, 3))
+    positions[8:10, 0] = 9
+    tags = np.array([1, 1, 2, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0])
+    video, audio = np.array([4, 5, 6, 7, 10, 11, 12, 13]), np.array([2, 3, 8, 9])
+    packed = tuple(array.view(Arrays) for array in (positions, tags, video, audio))
+
+    spliced = child.splice_keyframes((*packed, "text", 4, 2), (3,), 2, 4, 4, (1, 2, 2), 0)
+
+    positions, tags, video, audio, _, video_rows, audio_rows = spliced
+    assert list(positions[8:12, 0]) == [9 + 3 * child.ROPE_FRAME_RESCALE] * 4
+    assert list(video) == [4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17] and list(audio) == [2, 3, 12, 13]
+    assert list(tags[2:4]) == [2, 2] and list(tags[12:14]) == [2, 2]
+    assert (video_rows, audio_rows) == (8, 2)
+
+
 def test_a_tree_without_one_reference_encoder_and_one_reference_layout_is_refused(world):
     blocks = workflow_blocks()
     blocks.sub_blocks["vae_encoder"].sub_blocks["ref2va"] = object()
@@ -1831,6 +1915,14 @@ def test_a_probe_names_a_clips_upright_size_and_its_sound(world, monkeypatch, ro
     fake_clip_av(monkeypatch, 3, rotation=rotation, rate=24, sound=object())
     [clip] = child.probe_clips({"clips": [{"index": 0, "data": "AA=="}], "rate": 24})["clips"]
     assert ((clip["width"], clip["height"]), clip["has_audio"]) == (size, True)
+
+
+def test_a_track_with_no_sound_stream_is_refused_as_silent_rather_than_crashing(world, monkeypatch):
+    """A silent MP4 sent as a track or as a clip's own sound held no audio stream, and indexing
+    one raised IndexError past every refusal, so the run failed as an engine error."""
+    fake_av(monkeypatch, 2, streams=[stream(kind="video")])
+    with pytest.raises(child.Rejected, match=child.DRIVE_SILENT):
+        child.decode_track(base64.b64encode(b"mp4").decode(), 32000, 100)
 
 
 @pytest.mark.parametrize("settings", [{"video": False}, {"rate": 0}, {"count": 0}])
@@ -2921,3 +3013,31 @@ def test_a_sound_probe_stops_one_second_past_the_clip_being_made(world, monkeypa
 
     assert child.probe_clips({"clips": [entry]}) == {"clips": [{"index": 0, "seconds": 2.5}]}
     assert len(decoded) == 5
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_encode_writes_the_clip_inside_the_folder_the_studio_removes_on_cancel(monkeypatch, tmp_path, failure):
+    # A cancel kills the child with SIGKILL, so its own cleanup never runs. The clip is safe only
+    # because it sits in SPEECH_GEN_SCRATCH, which StdioChild removes after the kill.
+    written = []
+
+    def encode_video(frames, fps, output_path, audio, audio_sample_rate):
+        target = Path(output_path)
+        target.write_bytes(b"mp4")
+        written.append(target)
+        if failure:
+            raise RuntimeError("encoder failed")
+
+    exporter = fake_module("diffusers.utils.export_utils", encode_video=encode_video)
+    monkeypatch.setitem(sys.modules, "diffusers.utils", types.ModuleType("diffusers.utils"))
+    monkeypatch.setitem(sys.modules, "diffusers.utils.export_utils", exporter)
+    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
+
+    if failure:
+        with pytest.raises(RuntimeError, match="encoder failed"):
+            child.encode([np.zeros((2, 2, 3))], None, None)
+    else:
+        assert child.encode([np.zeros((2, 2, 3))], None, None) == b"mp4"
+
+    assert tmp_path in written[0].parents
+    assert list(tmp_path.iterdir()) == []

@@ -341,6 +341,172 @@ def test_a_remake_plan_names_its_references_as_the_child_presents_them(monkeypat
     assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == labels
 
 
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP8z4AdMOEQH6QSAM1BAQ/oQeJvAAAAAElFTkSuQmCC"
+
+GENERATE_MIXES = [
+    # (listed kinds with a clip's sound, keyframes)
+    ((("video", True),), 2),
+    ((("picture", False), ("video", False), ("audio", False)), 1),
+    ((("video", True), ("audio", False)), 3),
+    ((("audio", False), ("picture", False)), 2),
+]
+
+
+def shown_as_diffusers_reads(sent):
+    """The references the child hands diffusers, as its text encoder reads them: kind and sound."""
+    return [
+        reference("video", 2, sound=entry["sound"])
+        if entry["kind"] == "video"
+        else reference("audio", sound=True)
+        if entry["kind"] == "audio"
+        else reference("image")
+        for entry in sent
+    ]
+
+
+@pytest.mark.parametrize(("listed", "keyframes"), GENERATE_MIXES)
+def test_a_generate_plan_with_keyframes_names_its_media_as_the_child_presents_them(monkeypatch, listed, keyframes):
+    """Keyframes beside listed media ride the video rows, so the vision tower never sees them and
+    the prompt names only the listed media. The plan must not number them as pictures."""
+    from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoJob, VideoPicture, VideoReference
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        clip_payload,
+    )
+
+    named = {"picture": {"name": "p.png", "image": PNG}, "video": {}, "audio": {}}
+    entries = [
+        {"kind": kind, **named[kind], **({"with_sound": sound} if kind == "video" else {})} for kind, sound in listed
+    ]
+    body = {"mode": "generate", "prompt": "p", "width": 512, "height": 288, "num_frames": 124, "frame_rate": 24}
+    planned = plan_request(
+        {**body, "references": entries, "reference_count": keyframes}, CAPABILITIES.backend_id, CAPABILITIES
+    )
+    media = {
+        "picture": [VideoPicture("p.png", b"png")],
+        "video": [VideoClipReference("c.mp4", b"clip", with_sound=sound) for kind, sound in listed if kind == "video"],
+        "audio": [VideoAudio(b"wav", "a.wav")],
+    }
+    stills = tuple(VideoReference("k.png", b"key", 40 * index, 1.0) for index in range(keyframes))
+    job = VideoJob(
+        "p",
+        512,
+        288,
+        124,
+        24,
+        7,
+        stills,
+        pictures=tuple(media["picture"] * sum(kind == "picture" for kind, _ in listed)),
+        clips=tuple(media["video"]),
+        sounds=tuple(media["audio"] * sum(kind == "audio" for kind, _ in listed)),
+        order=tuple(kind for kind, _ in listed),
+    )
+    payload = clip_payload(job)
+    step = TextEncoderStep(shown_as_diffusers_reads(payload["references"]))
+    embedded = fake_encoders(monkeypatch, TextEncoderStep)
+
+    child.present_text(step, components(), None)
+
+    labels = [label for item in planned.reference_labels for label in item.labels]
+    assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == labels
+    assert [entry["frame"] for entry in payload["reference_keyframes"]] == [40 * index for index in range(keyframes)]
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        (("video", True), ("audio", False)),
+        (("audio", False), ("picture", False), ("video", False)),
+        (("audio", False),),
+    ],
+)
+def test_an_edit_plan_with_listed_media_names_them_as_the_child_presents_them(monkeypatch, listed):
+    """The source goes first with its sound, <Audio 1> and <Video 1>, so the listed media count
+    on from there in the plan as in the run."""
+    from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoJob, VideoPicture, VideoSource
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        clip_payload,
+    )
+
+    named = {"picture": {"name": "p.png", "image": PNG}, "video": {}, "audio": {}}
+    entries = [
+        {"kind": kind, **named[kind], **({"with_sound": sound} if kind == "video" else {})} for kind, sound in listed
+    ]
+    body = {"mode": "edit", "prompt": "p", "width": 512, "height": 288, "num_frames": 124, "frame_rate": 24}
+    planned = plan_request({**body, "references": entries}, CAPABILITIES.backend_id, CAPABILITIES)
+    job = VideoJob(
+        "p",
+        512,
+        288,
+        124,
+        24,
+        7,
+        (),
+        mode="edit",
+        source=VideoSource("s.mp4", b"source"),
+        pictures=tuple(VideoPicture("p.png", b"png") for kind, _ in listed if kind == "picture"),
+        clips=tuple(
+            VideoClipReference("c.mp4", b"clip", with_sound=sound) for kind, sound in listed if kind == "video"
+        ),
+        sounds=tuple(VideoAudio(b"wav", "a.wav") for kind, _ in listed if kind == "audio"),
+        order=tuple(kind for kind, _ in listed),
+    )
+    payload = clip_payload(job)
+    step = TextEncoderStep(shown_as_diffusers_reads(payload["references"]))
+    embedded = fake_encoders(monkeypatch, TextEncoderStep)
+
+    child.present_text(step, components(), None)
+
+    labels = [label for item in planned.reference_labels for label in item.labels]
+    assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == labels
+    assert labels[:2] == ["<Audio 1>", "<Video 1>"]
+
+
+@pytest.mark.parametrize("has_audio", [True, False])
+def test_an_edit_plan_names_the_source_sound_only_when_the_child_is_sent_it(monkeypatch, has_audio):
+    """The plan reads source_has_audio, and the gateway sends the source's sound only when the
+    probe finds a stream, so both name <Audio 1> in the same case."""
+    from studio.l1_entities.video_job import VideoAudio, VideoJob, VideoSource
+    from studio.l3_interface_adapters.controllers.video_controller import plan_request
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
+        MinimaxH3CudaBackendGateway,
+        clip_payload,
+    )
+
+    body = {"mode": "edit", "prompt": "p", "width": 512, "height": 288, "num_frames": 124, "frame_rate": 24}
+    body = {**body, "references": [{"kind": "audio"}], "source_has_audio": has_audio}
+    planned = plan_request(body, CAPABILITIES.backend_id, CAPABILITIES)
+    job = VideoJob(
+        "p",
+        512,
+        288,
+        124,
+        24,
+        7,
+        (),
+        mode="edit",
+        source=VideoSource("s.mp4", b"s"),
+        sounds=(VideoAudio(b"wav", "a.wav"),),
+        order=("audio",),
+    )
+    payload = clip_payload(job)
+    from unittest.mock import Mock
+
+    MinimaxH3CudaBackendGateway(Mock())._sound_as_found(payload, {0: {"has_audio": has_audio}}, "edit")
+    step = TextEncoderStep(shown_as_diffusers_reads(payload["references"]))
+    embedded = fake_encoders(monkeypatch, TextEncoderStep)
+
+    child.present_text(step, components(), None)
+
+    labels = [label for item in planned.reference_labels for label in item.labels]
+    assert re.findall(r"<(?:Picture|Video|Audio) \d+>", embedded["text"]) == labels
+    assert ("<Audio 2>" in labels) is has_audio
+
+
 def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_cuda_writer(monkeypatch):
     # The body test_references sends to the MLX writer: the run's references, as clip_payload
     # sends them, go through the child's own text presentation.
