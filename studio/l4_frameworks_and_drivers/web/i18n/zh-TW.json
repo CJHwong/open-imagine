@@ -998,6 +998,7 @@
   "page.each.all": "一起編輯",
   "page.each.each": "逐張編輯",
   "page.effect.label": "效果",
+  "page.effect.none": "不套用效果",
   "page.error.addClipFirst": "請加入影片，或使用「編輯這段影片」。",
   "page.error.audioNotAdded": "無法把音訊加入影片。",
   "page.error.clipGone": "這段影片已不在這個分頁。",
@@ -1103,6 +1104,7 @@
     "other": "{count} 影格"
   },
   "page.video.keyframes": "關鍵影格",
+  "page.video.keyframeRange": "需要 {fewest} 到 {most} 張關鍵影格。",
   "page.video.lookImage": "風格圖片",
   "page.video.loraHeld": "移除音軌才能使用附加元件。這個模型無法在跟隨音訊的影片上使用附加元件。",
   "page.video.media": "媒體",

@@ -355,6 +355,131 @@ def check_lora_modes(browser, base, clip, failures):
     page.context.close()
 
 
+REMAKE_EDIT = {
+    **REMAKE,
+    "id": "remake_edit",
+    "label": "Viggle Remake",
+    "hint": "Remakes the clip from painted frames.",
+    "modes": ["edit"],
+    "credit": "",
+    "keyframes": [1, 4],
+    "pictures": False,
+    "keyframes_as_pictures": True,
+}
+STYLE_EDIT = {**REMAKE, "id": "style_edit", "label": "Plain style", "modes": ["edit"], "credit": ""}
+
+
+def remake_offered(capabilities):
+    """The LoRAs a record lists in Edit's Effect menu: each one that runs on another transformer,
+    which the record marks by naming its keyframes as pictures."""
+    return [
+        lora
+        for lora in capabilities.get("loras") or []
+        if lora.get("keyframes_as_pictures") and "edit" in (lora.get("modes") or ["edit"])
+    ]
+
+
+def slide(page, lora_id, strength):
+    """Move a LoRA's slider in Advanced the way a hand does: its value, then its input event."""
+    page.evaluate(
+        """([id, strength]) => {
+          const slider = document.getElementById('lora-video-' + id);
+          slider.value = String(strength);
+          slider.dispatchEvent(new Event('input', {bubbles: true}));
+        }""",
+        [lora_id, strength],
+    )
+    page.wait_for_timeout(300)
+
+
+def check_remake_effect(browser, base, failures):
+    """H3 Edit lists Remake in the Effect menu with its keyframe range, and a pick there is the
+    same pick as the slider in Advanced. A plain LoRA stays a slider only, and Generate shows no
+    menu. A stub whose config has a Remake table serves it; any other stub gets one here."""
+    page, _sent = open_form(browser, base)
+    served = remake_offered(page.evaluate("() => STUDIO.video.capabilities"))
+    # A plain LoRA joins on both paths, so the menu can be caught listing it, and the model takes
+    # one LoRA at a time, as H3's tables do.
+    page.evaluate(
+        """(loras) => {
+          const capabilities = STUDIO.video.capabilities;
+          capabilities.loras = (capabilities.loras || []).concat(loras);
+          capabilities.max_loras = 1;
+          syncVideoMode();
+          videoLoraDoor.refresh('video');
+        }""",
+        [STYLE_EDIT] if served else [REMAKE_EDIT, STYLE_EDIT],
+    )
+    remake = served[0] if served else REMAKE_EDIT
+    # A table that starts its LoRA at 0 starts it off, and the menu runs it at 1.
+    picked = [{"id": remake["id"], "strength": remake["strength"] or 1}]
+    fewest, most = remake["keyframes"]
+    toggle = page.locator("#video-adapters-toggle")
+    page.locator('label[for="video-mode-generate"]').click()
+    page.wait_for_timeout(400)
+    record(failures, toggle.is_hidden(), "remake-no-effect-menu-on-generate", toggle.is_visible())
+    page.locator('label[for="video-mode-edit"]').click()
+    page.wait_for_timeout(400)
+    record(failures, toggle.is_visible(), "remake-effect-menu-on-edit", toggle.is_visible())
+    toggle.click()
+    menu = page.locator("#video-adapters")
+    listed = menu.inner_text()
+    record(failures, remake["label"] in listed, "remake-listed-in-effect-menu", listed)
+    record(failures, f"{fewest} to {most} keyframes" in listed, "remake-menu-shows-keyframe-range", listed)
+    record(failures, "Plain style" not in listed, "plain-lora-not-in-effect-menu", listed)
+    toggle.click()
+    # A plain LoRA set first gives way to the effect, and does not come back with No effect.
+    slide(page, STYLE_EDIT["id"], 0.7)
+    styled = page.evaluate("() => videoLoraDoor.picks('video')")
+    record(failures, styled == [{"id": STYLE_EDIT["id"], "strength": 0.7}], "plain-lora-slider-picks", styled)
+    toggle.click()
+    menu.get_by_role("menuitem", name=re.compile(re.escape(remake["label"]))).click()
+    page.wait_for_timeout(400)
+    by_menu = page.evaluate("() => videoLoraDoor.picks('video')")
+    record(failures, by_menu == picked, "remake-menu-sets-pick", by_menu)
+    name = page.locator("#video-adapter-name").inner_text()
+    record(failures, name == remake["label"], "remake-effect-names-pick", name)
+    shown = page.locator("#video-adapters-field").is_visible()
+    record(failures, shown, "remake-hint-field-shown", shown)
+    hint = page.locator("#video-adapter-hint").inner_text()
+    record(failures, f"{fewest} to {most} keyframes" in hint, "remake-hint-shows-keyframe-range", hint)
+    toggle.click()
+    menu.get_by_role("menuitem", name="No effect").click()
+    page.wait_for_timeout(400)
+    cleared = page.evaluate("() => videoLoraDoor.picks('video')")
+    record(failures, cleared == [], "remake-menu-clears-pick", cleared)
+    name = page.locator("#video-adapter-name").inner_text()
+    record(failures, name == "Effect", "remake-effect-name-after-clear", name)
+    # The slider in Advanced is the same store: a pick there names the menu too.
+    slide(page, remake["id"], picked[0]["strength"])
+    by_slider = page.evaluate("() => videoLoraDoor.picks('video')")
+    record(failures, by_slider == by_menu, "remake-slider-and-menu-same-pick", [by_slider, by_menu])
+    name = page.locator("#video-adapter-name").inner_text()
+    record(failures, name == remake["label"], "remake-slider-pick-names-menu", name)
+    page.context.close()
+    return bool(served)
+
+
+def check_flash_refuses_remake(browser, base, failures):
+    """Flash runs no transformer LoRA, so its record lists none and its Edit shows no Effect menu,
+    whatever H3 Base offers."""
+    post(base, "/api/v1/videos/backend", {"backend": "minimax_h3_flash"})
+    try:
+        capabilities = h3_generate(base)
+        offered = remake_offered(capabilities)
+        record(failures, not offered, "flash-record-has-no-remake", offered)
+        edit = [mode for mode in capabilities["modes"] if mode["id"] == "edit" and mode.get("page_form", True)]
+        if edit:
+            page, _sent = open_form(browser, base)
+            page.locator('label[for="video-mode-edit"]').click()
+            page.wait_for_timeout(400)
+            shown = page.locator("#video-adapters-toggle").is_visible()
+            record(failures, not shown, "flash-edit-has-no-effect-menu", shown)
+            page.context.close()
+    finally:
+        post(base, "/api/v1/videos/backend", {"backend": BACKEND})
+
+
 def check_imported_length(browser, base, clip, failures):
     """A finished run another caller started comes in through the shared state, and keeps the
     length it reports. The record is a stand-in that only this page sees: the state answer
@@ -886,6 +1011,13 @@ def main():
             ran.append("labels")
         if check_frame_caps(browser, base, failures):
             ran.append("frame-cap")
+        if "edit" in mode_ids:
+            served = check_remake_effect(browser, base, failures)
+            ran.append("remake-served" if served else "remake")
+            # Only a served Remake table can show Flash leaving it out.
+            if served:
+                check_flash_refuses_remake(browser, base, failures)
+                ran.append("flash-no-remake")
         check_result_length(browser, base, fixtures[0], failures)
         check_imported_length(browser, base, fixtures[0], failures)
         check_sound_switch(browser, base, fixtures[0], failures)

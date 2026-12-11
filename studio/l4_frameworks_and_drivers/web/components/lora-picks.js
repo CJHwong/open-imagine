@@ -158,6 +158,13 @@ document.dispatchEvent(new CustomEvent('lora-picks-ready', {
       picksOf.set(form, Array.isArray(picks) ? picks.map((pick) => ({ id: String(pick.id), strength: Number(pick.strength) })) : []);
       redraw(form);
     },
+    // A pick made outside the sliders, such as an effect from the Effect menu, goes first, so it
+    // stays inside the model's limit; strength 0 takes it out. The other stored picks stay.
+    lead: function (form, id, strength) {
+      const others = picksOf.get(form).filter((pick) => pick.id !== id);
+      picksOf.set(form, strength === 0 ? others : [{ id: String(id), strength: Number(strength) }].concat(others));
+      changed(form);
+    },
     summary: summary,
     refresh: redraw,
   },
