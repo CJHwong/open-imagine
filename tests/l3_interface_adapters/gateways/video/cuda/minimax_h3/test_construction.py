@@ -300,3 +300,78 @@ def test_a_remake_table_keeps_the_configured_reference_edge_for_other_runs(tmp_p
     assert estimate(payload) == 111.4
 
     assert seen == [448]
+
+
+R12_REMAKE = {
+    "kind": "video",
+    "backend": "minimax_h3",
+    "mode": "edit",
+    "width": 832,
+    "height": 480,
+    "num_frames": 226,
+    "loras": [{"id": "remake", "strength": 1.0}],
+}
+R14_REMAKE = {**R12_REMAKE, "width": 1280, "height": 704, "num_frames": 124}
+
+
+def spark_admission(config, enabled, machine_name):
+    import sys
+
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+    from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import (
+        CatalogMemoryEstimateGateway,
+    )
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB, UNIFIED_MEMORY
+
+    assert PROVIDER.estimator is not None and PROVIDER.ceiling is not None
+    estimates = CatalogMemoryEstimateGateway(
+        {("video", "minimax_h3"): PROVIDER.estimator(config)},
+        ceilings={("video", "minimax_h3"): PROVIDER.ceiling(config)},
+        platform=sys.platform,
+        total_memory_gib=SPARK_TOTAL_MEMORY_GIB,
+        tolerance_gib=0.5,
+        machine=UNIFIED_MEMORY,
+        machine_name=lambda: machine_name or UNIFIED_MEMORY,
+    )
+    total = int(SPARK_TOTAL_MEMORY_GIB * 1024**3)
+    return ResourceAdmission(lambda: (total, total), estimates, InMemoryStudioSettingsGateway(enabled))
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_a_remake_past_the_spark_is_refused_with_its_limit_whether_or_not_the_check_is_on(tmp_path, enabled):
+    """R14 completed with 3.38 GiB free, inside the 8 GiB reserve: this branch refuses its size."""
+    from studio.l1_entities.errors import InvalidJob
+
+    admission = spark_admission(remake_config(tmp_path), enabled, "")
+
+    with pytest.raises(InvalidJob) as refused:
+        admission.check(R14_REMAKE)
+    assert str(refused.value) == (
+        "This request needs about 117.1 GiB. The figure extends the measurements on this machine model "
+        "past the largest request measured, so it is an estimate, not a measured peak. It passes the "
+        "113.7 GiB this machine can give a run: 121.7 GiB less 8 GiB reserved for the operating system. "
+        "Choose a smaller size or fewer frames."
+    )
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_the_measured_remake_and_a_plain_edit_of_r14_size_pass_the_ceiling(tmp_path, enabled):
+    admission = spark_admission(remake_config(tmp_path), enabled, "")
+    plain = {key: value for key, value in R14_REMAKE.items() if key != "loras"}
+
+    assert admission.check(R12_REMAKE) is None
+    assert admission.check(plain) is None
+    assert admission.check({**R14_REMAKE, "loras": []}) is None
+
+
+def test_the_remake_ceiling_holds_on_the_calibrated_host_only(tmp_path):
+    admission = spark_admission(remake_config(tmp_path), False, "a discrete CUDA device")
+
+    assert admission.check(R14_REMAKE) is None
+
+
+def test_a_remake_ceiling_reads_the_measured_model_only(tmp_path):
+    assert PROVIDER.ceiling is not None
+    assert PROVIDER.ceiling(Config({**remake_config(tmp_path)._section, "revision": "main"}))(R14_REMAKE) is None
+    assert PROVIDER.ceiling(Config({}))(R14_REMAKE) is None

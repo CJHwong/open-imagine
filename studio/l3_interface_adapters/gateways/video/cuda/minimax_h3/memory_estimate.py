@@ -431,3 +431,18 @@ def estimator_with_remake(remake_ids: frozenset[str], reference_edge: int = REFE
         return remake_peak_gib(payload) if picked & remake_ids else estimate_peak_gib(payload, reference_edge)
 
     return estimate
+
+
+def remake_ceiling(remake_ids: frozenset[str]):
+    """The Remake figure for an edit that picks a LoRA on bf16 FL2VA, and None for every other run.
+    Admission refuses a Remake whose figure and the reserve pass the machine, with the check on or
+    off. R14 (1280 x 704 x 124) completed with 3.38 GiB free, inside the 8 GiB reserve; main runs
+    that size on NVFP4 FL2VA, unchecked."""
+
+    def ceiling(payload: Mapping[str, object]) -> float | None:
+        if payload.get("mode") != "edit":
+            return None
+        picked = picked_lora_ids(payload.get("loras"))
+        return remake_peak_gib(payload) if picked and picked & remake_ids else None
+
+    return ceiling

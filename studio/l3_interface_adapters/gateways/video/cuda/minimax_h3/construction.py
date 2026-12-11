@@ -29,6 +29,7 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_es
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import (
     MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB,
     estimator_with_remake,
+    remake_ceiling,
 )
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.minimax_h3_cuda_backend_gateway import (
     MinimaxH3CudaBackendGateway,
@@ -170,6 +171,13 @@ def base_memory_estimator(config):
     return estimator_with_remake(remake_ids(config), reference_edge(config))
 
 
+def base_memory_ceiling(config):
+    """The Remake figure, on the measured model only. Every other run has no ceiling."""
+    if not _shared_model_is_measured(config):
+        return _unmeasured
+    return remake_ceiling(remake_ids(config))
+
+
 def remake_ids(config: ModelConfigurationGateway) -> frozenset[str]:
     """The LoRA tables whose run lands FL2VA in bf16."""
     return frozenset(
@@ -216,6 +224,7 @@ PROVIDER = ModelProvider(
     minimax_h3_cuda_backend,
     settings=(("minimax_h3", H3_KEYS),),
     estimator=base_memory_estimator,
+    ceiling=base_memory_ceiling,
     engine="cuda",
     storage_assets=storage_assets,
     storage_name="MiniMax H3",

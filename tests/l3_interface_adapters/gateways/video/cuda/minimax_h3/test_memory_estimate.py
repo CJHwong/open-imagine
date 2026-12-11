@@ -651,3 +651,24 @@ def test_the_remake_wrapper_reads_every_other_run_on_the_configured_edge(monkeyp
     assert estimate(REMAKE) == 111.4
 
     assert seen == [448, 448]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    (
+        {**REMAKE, "mode": "generate"},
+        {**REMAKE, "loras": []},
+        {**REMAKE, "loras": [{"id": "other"}]},
+        {**REMAKE, "loras": "remake"},
+    ),
+)
+def test_the_remake_ceiling_reads_only_an_edit_that_picks_a_remake_table(payload):
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_ceiling
+
+    assert remake_ceiling(frozenset({"remake"}))(payload) is None
+
+
+def test_the_remake_ceiling_is_the_remake_figure():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_ceiling
+
+    assert remake_ceiling(frozenset({"remake"}))(REMAKE) == 111.4
