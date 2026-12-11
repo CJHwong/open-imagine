@@ -8,6 +8,7 @@
 // when it fits. When it does not, the workspace's `withoutMedia` takes it out and names each
 // item, and the next page says which items stayed behind rather than dropping them in silence.
 import {loadDraft, saveDraft, deleteDraft, deleteDrafts} from './drafts-store.js';
+import {t} from './i18n.js';
 
 const SESSION_PREFIX = 'studio-switch-carry:';
 const DRAFT_PREFIX = 'carry:';
@@ -91,28 +92,33 @@ export async function stashCarry({workspace, backend, inputs, keeping, withoutMe
     }
     await writeSessionRecord(workspace, backend, inputs, withoutMedia);
   } catch (error) {
-    noteCarryFailure(workspace, backend, error.message);
+    noteCarryFailure(workspace, backend, 'page.switch.stashFailed', error.message);
     throw error;
   }
 }
 
 // The note goes where the next page looks, because the switch reloads this one. Storage that
 // refused the record may refuse the note as well, and that second error must not replace the
-// first, which is the one that says why.
-export function noteCarryFailure(workspace, backend, message) {
+// first, which is the one that says why. The note holds a message key, so the next page says
+// it in its own language; the raw error is kept only for a key that page does not know.
+export function noteCarryFailure(workspace, backend, reason, detail) {
   try {
-    sessionStorage.setItem(SESSION_PREFIX + workspace, JSON.stringify({backend, inputs: null, dropped: [], error: message}));
+    sessionStorage.setItem(SESSION_PREFIX + workspace, JSON.stringify({backend, inputs: null, dropped: [], reason, error: detail}));
   } catch (error) {
     console.warn('The note that the inputs stayed behind was not written:', error);
   }
 }
 
 // The record goes on the first read. Its `backend` names the model it was written for, and
-// each caller compares it with its own: Voice reads before it learns its model.
-export async function takeCarry(workspace, keeping) {
+// each caller compares it with its own: Voice reads before it learns its model, so it passes
+// no `backend` here.
+export async function takeCarry(workspace, keeping, backend = '') {
   const text = sessionStorage.getItem(SESSION_PREFIX + workspace);
   sessionStorage.removeItem(SESSION_PREFIX + workspace);
-  const stored = text ? JSON.parse(text) : null;
+  let stored = text ? JSON.parse(text) : null;
+  // A note names the model its switch went to. A note for another model comes from a switch
+  // that never happened, so it goes, and the record below is judged on its own model.
+  if (stored && !stored.inputs && backend && stored.backend !== backend) stored = null;
   // A note says the record was never written. The store that failed to write it may still
   // hang, so the note is the answer and the store is not waited on. A record a late stash
   // wrote after the note goes too: the user was told the inputs stayed behind.
@@ -126,7 +132,12 @@ export async function takeCarry(workspace, keeping) {
   }
   if (!record && stored) record = {...stored, inputs: await decode(stored.inputs)};
   if (!record) return null;
-  return {backend: record.backend || '', inputs: record.inputs, dropped: record.dropped || [], error: record.error || ''};
+  return {backend: record.backend || '', inputs: record.inputs, dropped: record.dropped || [], error: noteText(record)};
+}
+
+function noteText(record) {
+  const text = record.reason ? t(record.reason) : '';
+  return text && text !== record.reason ? text : record.error || '';
 }
 
 // A record from a switch that failed names a model the page is not on, so the page drops it,

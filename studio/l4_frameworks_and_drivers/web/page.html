@@ -3803,7 +3803,7 @@
 
   async function takeSwitchInputs(workspace) {
     const backend = workspace === 'image' ? STUDIO.backend.id : STUDIO.video?.backend?.id;
-    const carried = await drafts.take(workspace, keeping);
+    const carried = await drafts.take(workspace, keeping, backend);
     if (!drafts.fits(carried, backend)) return;
     // A note alone has no inputs to wait for, so it shows at once, even while a restore hangs.
     if (!carried.inputs) {
@@ -4368,12 +4368,12 @@
     // the same cap as the request. A switch that outruns it goes ahead without a carry.
     const stashed = stashSwitchInputs(workspace, id).then(function () { return true; }, function (error) {
       console.warn('The inputs were not carried across the switch:', error);
-      drafts?.note(workspace, id, error.message);
+      drafts?.note(workspace, id, 'page.switch.stashFailed', error.message);
       return true;
     });
     const late = new Promise(function (resolve) { setTimeout(resolve, STUDIO_SWITCH_TIMEOUT_MS, false); });
     Promise.race([stashed, late]).then(function (settled) {
-      if (!settled) drafts?.note(workspace, id, t('page.switch.stashTimedOut'));
+      if (!settled) drafts?.note(workspace, id, 'page.switch.stashTimedOut', '');
       // The same cap as a workspace switch: a dropped connection held this request open, and
       // the model button stayed locked until the page reloaded.
       return fetch(endpoint, {

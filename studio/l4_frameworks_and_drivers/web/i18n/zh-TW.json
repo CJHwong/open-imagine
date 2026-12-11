@@ -1000,6 +1000,7 @@
   },
   "page.switch.noSeed": "這個模型不接受種子，每次執行會自己選一個。",
   "page.switch.shape": "這個模型沒有 {shape} 這個形狀，所以表單使用模型的預設值。",
+  "page.switch.stashFailed": "無法儲存表單。",
   "page.switch.stashTimedOut": "儲存表單逾時。",
   "page.switch.tooManyImages": {
     "other": "這個模式最多接受 {max} 張圖片。執行前請移除 {count} 張。"

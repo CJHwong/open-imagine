@@ -1009,6 +1009,7 @@
   },
   "page.switch.noSeed": "This model takes no seed, so each run picks its own.",
   "page.switch.shape": "This model has no {shape} shape, so the form uses its own default.",
+  "page.switch.stashFailed": "the form could not be saved.",
   "page.switch.stashTimedOut": "saving the form took too long.",
   "page.switch.tooManyImages": {
     "one": "This mode takes at most {max} images. Remove {count} before you run.",

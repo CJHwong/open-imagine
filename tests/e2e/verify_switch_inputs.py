@@ -68,10 +68,10 @@ def picture(name, red, size=8, noise=False):
 errors = []
 
 
-def open_page(context, workspace):
+def open_page(context, workspace, lang="en"):
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(f"{workspace}: {error}"))
-    page.goto(f"{BASE}/?lang=en&workspace={workspace}")
+    page.goto(f"{BASE}/?lang={lang}&workspace={workspace}")
     page.wait_for_selector("#backend-toggle[aria-busy=false]")
     return page
 
@@ -103,8 +103,11 @@ def becomes_true(page, expression, timeout, arg=None):
 
 
 def toast_shows(page, text, timeout):
-    """A toast leaves after a few seconds, so a check that samples once can miss it."""
-    return becomes_true(page, "text => document.getElementById('toasts').innerText.includes(text)", timeout, text)
+    """A toast leaves after a few seconds, so a check that samples once can miss it. During a
+    reload the page has no toast box yet, which reads as no toast."""
+    return becomes_true(
+        page, "text => (document.getElementById('toasts')?.innerText || '').includes(text)", timeout, text
+    )
 
 
 def image_state(page):
@@ -812,19 +815,26 @@ FAILING_CARRY_STORAGE = """
 """
 
 
-def failed_note_case(browser):
+def failed_note_case(browser, lang):
     """The record fails with a named error, and the note about it then hits a full storage.
-    The second error must not hide the first, which is the one that says why."""
+    The second error must not hide the first, which is the one that says why. The notice is
+    written in the page's own language, so a zh-TW page shows no English error."""
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
-    page = open_page(context, "image")
+    page = open_page(context, "image", lang)
+    warnings = []
+    page.on("console", lambda message: warnings.append(message.text) if message.type == "warning" else None)
     fill(page, "#prompt", "words that will not fit")
     page.evaluate(FAILING_CARRY_STORAGE)
     page.click("#backend-toggle")
-    page.get_by_role("menuitemradio", name=other_model(page), exact=True).click()
-    toast_shows(page, "did not carry", 20000)
+    page.locator("#backend-menu [role=menuitemradio][aria-checked=false]").first.click()
+    toast_shows(page, "did not carry" if lang == "en" else "沒有帶到", 20000)
     notice = toasts(page)
-    check("image keep off: the notice names the first error", "first-failure" in notice, notice)
+    expected = "the form could not be saved" if lang == "en" else "無法儲存表單"
+    check(f"image keep off {lang}: the notice says the form could not be saved", expected in notice, notice)
+    check(f"image keep off {lang}: the notice holds no raw error", "first-failure" not in notice, notice)
+    named = any("first-failure" in line for line in warnings)
+    check(f"image keep off {lang}: the full storage does not hide the first error", named, warnings)
     context.close()
 
 
@@ -863,6 +873,51 @@ def old_carry_sweep_case(browser):
     context.close()
 
 
+def stale_note_case(browser):
+    """A failed stash leaves a note for the model it was going to. The user then switches to
+    another model, and that stash succeeds. The note names a model the page is not on, so it
+    goes, and the new record is judged on its own model."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'on')")
+    page = open_page(context, "image")
+    if page.locator("#backend-toggle .name").inner_text().strip() != "Qwen-Image-2.1":
+        switch(page, "Qwen-Image-2.1")
+    fill(page, "#prompt", "old words")
+    page.wait_for_timeout(500)
+    page.evaluate(
+        """() => {
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (value, key) {
+            if (String(key).startsWith('carry:')) {
+              IDBObjectStore.prototype.put = put;
+              this.transaction.abort();
+              return null;
+            }
+            return put.call(this, value, key);
+          };
+        }"""
+    )
+    page.route("**/backend", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+    page.click("#backend-toggle")
+    page.get_by_role("menuitemradio", name="FLUX.2 klein 9B", exact=True).click()
+    page.wait_for_function(
+        "() => document.getElementById('backend-toggle').getAttribute('aria-busy') !== 'true'", timeout=40000
+    )
+    page.wait_for_timeout(300)
+    page.unroute("**/backend")
+    note = page.evaluate("() => JSON.parse(sessionStorage.getItem('studio-switch-carry:image') || 'null')")
+    check(
+        "image keep on: the failed stash leaves a note for FLUX.2", (note or {}).get("backend") == "flux_2_klein", note
+    )
+    fill(page, "#prompt", "fresh words")
+    page.wait_for_timeout(500)
+    switch(page, "MiniMax H3-Image")
+    prompt = page.input_value("#prompt")
+    check("image keep on: a stale note for another model keeps the new record", prompt == "fresh words", prompt)
+    check("image keep on: a stale note shows no notice", "did not carry" not in toasts(page), toasts(page))
+    context.close()
+
+
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     for keep in (True, False):
@@ -884,8 +939,10 @@ with sync_playwright() as tool:
     for workspace in PASTE_TARGETS:
         paste_during_switch_case(browser, workspace)
     rewrite_blocked_case(browser)
-    failed_note_case(browser)
+    failed_note_case(browser, "en")
+    failed_note_case(browser, "zh-TW")
     old_carry_sweep_case(browser)
+    stale_note_case(browser)
     browser.close()
 
 check("no page raised an error", not errors, errors)
