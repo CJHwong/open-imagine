@@ -326,6 +326,8 @@ class RunPipe(Pipe):
     def __init__(self):
         super().__init__()
         self.hooks_at_run = []
+        # A warm child holds its encoder, so a run lands none.
+        self.text_encoder = "resident encoder"
 
     def __call__(self, **arguments):
         from PIL import Image

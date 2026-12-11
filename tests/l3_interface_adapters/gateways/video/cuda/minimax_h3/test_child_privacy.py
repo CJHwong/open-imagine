@@ -77,6 +77,8 @@ def test_a_run_prints_its_steps_and_never_its_prompt_or_its_media(monkeypatch, c
     class Pipe:
         audio_sampling_rate = 32000
         transformer_ref = "ref2va"
+        # A warm child holds its encoder, so a run lands none.
+        text_encoder = "resident encoder"
 
         def __call__(self, **arguments):
             child.count_step()
