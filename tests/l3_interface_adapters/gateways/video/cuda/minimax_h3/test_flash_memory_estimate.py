@@ -69,8 +69,10 @@ def test_the_defaults_are_the_small_anchor():
     assert estimate_peak_gib({"mode": "generate"}) == 50.5
 
 
-def test_edit_is_unmeasured_on_flash():
-    assert estimate_peak_gib({"mode": "edit", "width": 512, "height": 288, "num_frames": 124}) is None
+def test_an_edit_without_the_sources_size_is_a_bound_on_flash():
+    figure = estimate_peak_gib({"mode": "edit", "width": 512, "height": 288, "num_frames": 124})
+
+    assert isinstance(figure, Bounded) and figure == 62.2
 
 
 def test_a_shape_past_the_cap_fails_closed():

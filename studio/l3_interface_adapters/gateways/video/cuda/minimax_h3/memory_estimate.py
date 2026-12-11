@@ -114,11 +114,24 @@ MINIMAX_H3_CUDA_MAX_DIMENSION = MAX_DIMENSION
 # * cold, the load inside the run. ** its last minute ran beside a disk walk on the same machine,
 # which can only lower MemAvailable, so the reading may sit high: kept, as the safe side.
 # An extend's source length adds no rows, and the two lengths read within 0.9 GiB of each other.
-# No edit ran yet, and no video to audio of 1280 x 704 past 124 frames, so past 33854 rows a
-# video to audio names no figure.
-BASE_EDIT_LINE: PeakLine | None = None
+#
+# The est rows of 2026-12-11 on main b660e3ef (ledger-spark-ops.md) add the edit and the long
+# video to audio, by the same rule, warm, seed 0, against a baseline of 118.99 GiB. The sources
+# are testsrc2 at 24 fps with an AAC sound; an edit's pictures are 1280 x 704. Its source rides
+# as a clip, and its rows include the target, the pictures and the source.
+#
+#   mode     canvas       source  target / pictures      rows    reading   point
+#   V2A      512 x 288      124     -                     5886    70.77 *   72.3
+#   V2A      1280 x 704     345     -                    91790    90.43     92.0
+#   V2A      1152 x 896     345     -                   104974    95.63     97.2
+#   edit     1280 x 704     124   1280 x 704 x 124, 1    40508    75.66     77.2
+#   edit     1280 x 704     124   1280 x 704 x 124, 9    47932    81.92     83.5
+#
+# * cold, the first run of that studio. The V2A of 1152 x 896 is the largest canvas the child
+# reads a source on, for the longest source, so a video to audio of unknown size reads its point.
+BASE_EDIT_LINE = PeakLine(((40508, 77.2), (47932, 83.5)))
 BASE_EXTEND_LINE = PeakLine(((7442, 72.3), (42770, 78.3), (96250, 102.3)))
-BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
+BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9), (91790, 92.0), (104974, 97.2)))
 # A Generate with a reference clip or a sound on base H3: the Spark est rows of 2026-12-11
 # (ledger-spark-ops.md), the studio API on h3c/cuda 1e03b4e7, NVFP4, seed 42, the full schedule,
 # reference_edge 288, warm, one job at a time. The reading is how far MemAvailable fell below the
@@ -140,10 +153,12 @@ BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
 #   L1   512 x 288 x 345   1 clip 1320 x 400, 14.375 s, silent 33856    70.93     72.5
 #   C2   1280 x 704 x 124  1 clip 5.17 s with sound            39580    75.21     76.8
 #   C5   1280 x 704 x 124  C2's clip and 9 pictures            47644    82.60     84.1
+#   C3   1280 x 704 x 345  1 clip 14.40 s with sound          108908   105.90    107.4
 #
 # * the larger of the two sound orders; the other read 63.27. L1 ran on h3c/cuda 1e03b4e7 itself,
 # with no row budget, its clip on the 288 edge.
-# Past 47644 rows no run measured anything, so a larger Generate with media names no figure.
+# C3 ran on h3c/cuda 1e03b4e7, its clip of the C rows at 14.40 s, its sound included. Past
+# 108908 rows no run measured anything, so a larger Generate with media names no figure.
 BASE_MEDIA_LINE = PeakLine(
     (
         (6292, 72.3),
@@ -157,6 +172,7 @@ BASE_MEDIA_LINE = PeakLine(
         (33856, 72.5),
         (39580, 76.8),
         (47644, 84.1),
+        (108908, 107.4),
     )
 )
 
@@ -198,20 +214,26 @@ def estimate_with(fit: CudaFit, payload: Mapping[str, object], reference_edge: i
         return _edit_peak(fit, payload, width, height, frames, media, reference_edge)
     if mode != "generate":
         return None
-    if media.clips or media.sounds:
-        if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
-            return None
-        figure = _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
-        # The text line's picture term is a cold-case allowance, so a small run with pictures
-        # can read above the measured media line. Admission never reads less for a request that
-        # holds more, so the figure is at least that of the same request without its clips and
-        # sounds and its track: its pictures and keyframes alone. The one exception: an inferred
-        # text figure, such as nine pictures past the large text run, never overrides a measured
-        # media row.
-        pictures = tuple(facts for facts in media.references if facts.kind == PICTURE)
-        stills = replace(media, references=pictures, sound_track=None)
-        return _at_least(figure, _generate_peak(fit, width, height, frames, stills))
-    return _generate_peak(fit, width, height, frames, media)
+    return _generate_figure(fit, width, height, frames, media, reference_edge)
+
+
+def _generate_figure(
+    fit: CudaFit, width: int, height: int, frames: int, media: RequestMedia, reference_edge: int
+) -> float | None:
+    """A Generate: on the media line with a clip or a sound, on the text line otherwise."""
+    if not (media.clips or media.sounds):
+        return _generate_peak(fit, width, height, frames, media)
+    if media.pictures > fit.max_pictures or media.keyframes > fit.max_stills:
+        return None
+    figure = _on_line(fit.media, generate_cost(width, height, frames, media, reference_edge))
+    # The text line's picture term is a cold-case allowance, so a small run with pictures can
+    # read above the measured media line. Admission never reads less for a request that holds
+    # more, so the figure is at least that of the same request without its clips and sounds and
+    # its track: its pictures and keyframes alone. The one exception: an inferred text figure,
+    # such as nine pictures past the large text run, never overrides a measured media row.
+    pictures = tuple(facts for facts in media.references if facts.kind == PICTURE)
+    stills = replace(media, references=pictures, sound_track=None)
+    return _at_least(figure, _generate_peak(fit, width, height, frames, stills))
 
 
 def _at_least(figure: float | None, floor: float | None) -> float | None:
@@ -277,7 +299,11 @@ def _edit_peak(
     cost = generate_cost(width, height, frames, media, reference_edge) + reference_cost(
         source, frames, edge, PICTURE_EDGE
     )
-    return _on_line(fit.edit, cost)
+    # The edit line was measured at 1280 x 704, where nine pictures cost 6.3 GiB over one. A small
+    # edit with many pictures reads the line's first point, under what those pictures cost a
+    # Generate, so an edit reads at least the Generate of the same request without its source,
+    # by the rule a Generate with media keeps.
+    return _at_least(_on_line(fit.edit, cost), _generate_figure(fit, width, height, frames, media, reference_edge))
 
 
 def _source_facts(payload: Mapping[str, object]) -> ReferenceFacts:

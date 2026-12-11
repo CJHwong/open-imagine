@@ -69,8 +69,10 @@ def test_the_defaults_are_the_small_anchor():
     assert estimate_peak_gib({"mode": "generate"}) == 71.8
 
 
-def test_edit_is_unmeasured_on_base_h3():
-    assert estimate_peak_gib({"mode": "edit", "width": 512, "height": 288, "num_frames": 124}) is None
+def test_an_edit_without_the_sources_size_is_a_bound_on_base_h3():
+    figure = estimate_peak_gib({"mode": "edit", "width": 512, "height": 288, "num_frames": 124})
+
+    assert isinstance(figure, Bounded) and figure == 77.2
 
 
 def test_a_shape_past_the_cap_fails_closed():
@@ -200,6 +202,8 @@ SPARK_ROWS = {
     "C2": (1280, 704, [spark_clip(124 / 24)]),
     "C5": (1280, 704, [spark_clip(124 / 24), *[SPARK_PICTURE] * 9]),
 }
+# C3, the long clip at the large size: 1280 x 704 x 345 from C2's clip at 14.40 s, on 1e03b4e7.
+C3 = {"mode": "generate", "width": 1280, "height": 704, "num_frames": 345, "references": [spark_clip(14.40)]}
 
 
 @pytest.mark.parametrize(
@@ -218,6 +222,13 @@ def test_each_measured_spark_media_row_reads_its_figure(estimate, figures):
     for name, (width, height, references) in SPARK_ROWS.items():
         payload = {"mode": "generate", "width": width, "height": height, "num_frames": 124, "references": references}
         assert estimate(payload) == pytest.approx(figures[name]), name
+
+
+def test_c3_reads_its_own_point_as_measured():
+    """C3 read None before it ran: 108908 rows was past the last media point, 47644."""
+    for estimate, point in ((estimate_peak_gib, 107.4), (flash_memory_estimate.estimate_peak_gib, 88.6)):
+        figure = estimate(C3)
+        assert figure == point and type(figure) is float, estimate.__module__
 
 
 @pytest.mark.parametrize(
@@ -274,9 +285,12 @@ def test_the_floor_is_the_request_without_its_track_as_well():
 
 
 def test_a_media_figure_stays_none_past_the_measured_line_whatever_the_text_figure():
-    longest = {**CLIP, "width": 1280, "height": 704, "num_frames": 345, "references": [spark_clip(14.4)]}
+    """C3 is the last media point; its clip with nine pictures runs past it, where the pictures'
+    text figure stays a floor of nothing."""
+    past = {**C3, "references": [spark_clip(14.4), *[SPARK_PICTURE] * 9]}
 
-    assert estimate_peak_gib(longest) is None
+    assert estimate_peak_gib(past) is None
+    assert flash_memory_estimate.estimate_peak_gib(past) is None
 
 
 def test_a_clip_reads_its_own_line_once_one_is_measured_on_the_configured_edge():
@@ -294,13 +308,8 @@ def test_a_clip_reads_its_own_line_once_one_is_measured_on_the_configured_edge()
     assert known is not None and wider is not None and known < wider
 
 
-@pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio"))
-def test_a_source_mode_is_unmeasured_until_its_line_is_set(mode):
-    payload = {**CLIP, "mode": mode, "source": {"data": "AAAA"}}
-
-    assert flash_memory_estimate.estimate_peak_gib(payload) is None
-    if mode == "edit":
-        assert estimate_peak_gib(payload) is None
+def source(width, height, frames):
+    return {"source_width": width, "source_height": height, "source_frames": frames}
 
 
 # The Spark calibration of 2026-12-10, as the plan's decoded facts name each run.
@@ -316,8 +325,57 @@ CALIBRATION = (
 )
 
 
-def source(width, height, frames):
-    return {"source_width": width, "source_height": height, "source_frames": frames}
+def edit_with(pictures):
+    """The est rows' edit: a 1280 x 704 x 124 target from a 1280 x 704 x 124 source with pictures."""
+    picture = {"kind": "picture", "image": "p", "width": 1280, "height": 704}
+    target = {"mode": "edit", "width": 1280, "height": 704, "num_frames": 124, "references": [picture] * pictures}
+    return {**target, **source(1280, 704, 124)}
+
+
+# The Spark est rows of 2026-12-11 on main b660e3ef: the request, and the base and Flash points.
+# None is a model that did not run that row.
+EST_ROWS = {
+    "v2a 512 src124": ({"mode": "video_to_audio", **source(512, 288, 124)}, 72.3, 53.1),
+    "v2a 512 src345": ({"mode": "video_to_audio", **source(512, 288, 345)}, None, 54.1),
+    "v2a 1280 src124": ({"mode": "video_to_audio", **source(1280, 704, 124)}, None, 54.6),
+    "v2a 1280 src345": ({"mode": "video_to_audio", **source(1280, 704, 345)}, 92.0, 64.0),
+    "C6 v2a 1152x896 src345": ({"mode": "video_to_audio", **source(1152, 896, 345)}, 97.2, None),
+    "extend 512 src49": ({"mode": "extend", "num_frames": 124, **source(512, 288, 49)}, None, 50.5),
+    "extend 512 src145": ({"mode": "extend", "num_frames": 124, **source(512, 288, 145)}, None, 50.5),
+    "extend 1280 src49": ({"mode": "extend", "num_frames": 124, **source(1280, 704, 49)}, None, 62.5),
+    "extend 1280 src145": ({"mode": "extend", "num_frames": 124, **source(1280, 704, 145)}, None, 62.5),
+    "extend 1280 src145 new328": ({"mode": "extend", "num_frames": 328, **source(1280, 704, 145)}, None, 83.1),
+    "edit 1 picture": (edit_with(1), 77.2, 62.2),
+    "edit 9 pictures": (edit_with(9), 83.5, 67.1),
+}
+
+
+@pytest.mark.parametrize(
+    ("estimate", "floor"),
+    ((estimate_peak_gib, 103.4), (flash_memory_estimate.estimate_peak_gib, 82.4)),
+    ids=("base", "flash"),
+)
+def test_an_edit_never_reads_under_the_generate_of_its_pictures(estimate, floor):
+    """The edit line's first point is a 1280 x 704 edit with one picture, so a 512 x 288 edit with
+    nine read that point, 77.2 on base, under the 103.4 the same nine pictures read in a Generate."""
+    picture = {"kind": "picture", "image": "p", "width": 1280, "height": 704}
+    edit = {"mode": "edit", "width": 512, "height": 288, "num_frames": 124, "references": [picture] * 9}
+    generate = {**edit, "mode": "generate"}
+
+    figure = estimate({**edit, **source(512, 288, 124)})
+
+    assert figure == floor == estimate(generate) and isinstance(figure, Bounded)
+
+
+@pytest.mark.parametrize("name", EST_ROWS)
+def test_each_est_row_reads_its_own_point_as_measured(name):
+    request_, base, flash = EST_ROWS[name]
+
+    for model, point in ((estimate_peak_gib, base), (flash_memory_estimate.estimate_peak_gib, flash)):
+        if point is None:
+            continue
+        figure = model(request_)
+        assert figure == point and type(figure) is float, (model.__module__, figure)
 
 
 @pytest.mark.parametrize(("request_", "clip", "point"), CALIBRATION)
@@ -330,12 +388,17 @@ def test_each_calibration_run_reads_its_own_point_as_measured(request_, clip, po
 def test_a_source_run_between_calibration_runs_is_a_bound_and_past_them_names_none():
     between = estimate_peak_gib({"mode": "extend", "num_frames": 200, **source(1024, 576, 145)})
     under = estimate_peak_gib({"mode": "video_to_audio", **source(256, 256, 73)})
-    past = estimate_peak_gib({"mode": "video_to_audio", **source(1280, 704, 345)})
+    past = flash_memory_estimate.estimate_peak_gib({"mode": "video_to_audio", **source(1152, 896, 345)})
     unknown = estimate_peak_gib({"mode": "extend", "num_frames": 124})
 
     assert isinstance(between, Bounded) and 72.3 < between < 102.3
     assert isinstance(under, Bounded) and under == 72.3
+    # Flash ran no video to audio of 1152 x 896, so the largest source names no figure there.
     assert past is None
+    assert flash_memory_estimate.estimate_peak_gib({"mode": "video_to_audio"}) is None
+    # On base H3, C6 measured the largest canvas at the longest length: an unknown source reads it.
+    unknown_score = estimate_peak_gib({"mode": "video_to_audio"})
+    assert isinstance(unknown_score, Bounded) and unknown_score == 97.2
     # Without the source's size the run takes the largest canvas, 1152 x 896, and is a bound.
     largest = estimate_peak_gib({"mode": "extend", "num_frames": 124, **source(1152, 896, 145)})
     assert isinstance(unknown, Bounded) and unknown == largest and unknown > 78.3
@@ -360,6 +423,16 @@ def test_an_edit_with_a_lora_or_an_extend_without_a_length_names_no_figure():
     assert estimate_with(fit, {"mode": "extend"}, 288) is None
     assert estimate_with(fit, {**CLIP, "mode": "remix"}, 288) is None
     assert estimate_with(fit, {**CLIP, "references": [{"kind": "smell"}]}, 288) is None
+
+
+@pytest.mark.parametrize("mode", ("edit", "extend", "video_to_audio", "generate"))
+def test_a_mode_whose_line_is_unset_names_no_figure(mode):
+    """Every mode on both CUDA models has a measured line now; a fit without one stays unmeasured."""
+    fit = replace(BASE_FIT, edit=None, extend=None, score=None, media=None)
+    references = [{"kind": "video", "data": "c", "width": 512, "height": 288, "seconds": 3.0}]
+    payload = {**CLIP, "mode": mode, "num_frames": 124, "references": references, **source(512, 288, 124)}
+
+    assert estimate_with(fit, payload, 288) is None
 
 
 def test_a_source_run_past_its_line_names_no_figure():
