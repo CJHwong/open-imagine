@@ -9,8 +9,10 @@ A source clip is the same header, naming its `frames`, `fps`, `width`, `height` 
 sound, `channels` and `rate`. A command with `-vf` decodes its picture onto the canvas that the
 filter crops to, at the filter's frame rate, as zeros, once the filter starts the picture at its
 first frame. ffprobe with `-show_format` reports a clip's frame rate and its duration, or the
-header's `container` seconds when it names them, and leaves out a sound it lacks. Asked for
-`initial_padding`, it reports the sound's `padding`, 1024 by default.
+header's `container` seconds when it names them, and leaves out a sound it lacks. A track with no
+`frames` has no picture, and its sound has `packets` packets, 1 by default. Asked for
+`initial_padding`, it reports the sound's `padding`, 1024 by default. Asked for `nb_samples`, it
+reports one frame per packet, each of `samples` samples, 1024 by default.
 """
 
 import json
@@ -52,16 +54,25 @@ def ffprobe(arguments: list[str]) -> None:
         sound = [{"initial_padding": facts.get("padding", 1024)}] if facts.get("channels") else []
         print(json.dumps({"streams": sound}))
         return
-    picture = {"codec_type": "video", "width": facts["width"], "height": facts["height"]}
+    if "stream=sample_rate:frame=nb_samples" in arguments:
+        rate = [{"sample_rate": str(facts["rate"])}] if facts.get("channels") else []
+        frames = [{"nb_samples": facts.get("samples", 1024)}] * facts.get("packets", 1) if rate else []
+        print(json.dumps({"streams": rate, "frames": frames}))
+        return
+    picture = {"codec_type": "video", "width": facts.get("width", 0), "height": facts.get("height", 0)}
     if "-count_packets" in arguments:
-        picture["nb_read_packets"] = str(facts["frames"])
-    streams = [picture]
+        picture["nb_read_packets"] = str(facts.get("frames", 0))
+    # A track with no `frames` has no picture.
+    streams = [picture] if "frames" in facts else []
     if facts.get("channels"):
-        streams.append({"codec_type": "audio", "sample_rate": str(facts["rate"]), "channels": facts["channels"]})
+        sound = {"codec_type": "audio", "sample_rate": str(facts["rate"]), "channels": facts["channels"]}
+        if "-count_packets" in arguments:
+            sound["nb_read_packets"] = str(facts.get("packets", 1))
+        streams.append(sound)
     found = {"streams": streams}
     if "-show_format" in arguments:
         picture["avg_frame_rate"] = f"{facts.get('fps', 24)}/1"
-        found["format"] = {"duration": str(facts.get("container", facts["frames"] / facts.get("fps", 24)))}
+        found["format"] = {"duration": str(facts.get("container", facts.get("frames", 0) / facts.get("fps", 24)))}
     print(json.dumps(found))
 
 

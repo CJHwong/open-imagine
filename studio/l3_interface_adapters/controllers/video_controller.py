@@ -42,11 +42,13 @@ from studio.l2_use_cases.run_video_use_case import RunVideoUseCase
 from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackendUseCase
 from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
 from studio.l3_interface_adapters.controllers.video_media import (
+    TRACK_ON_EDIT,
     ListedMedia,
     MediaCounts,
     check_budget,
     check_clip_sound,
     check_counts,
+    check_role_named,
     check_track,
     decode_track,
     is_declared,
@@ -187,7 +189,8 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         mode.max_reference_rows.check(total)
     if listed.order or source is not None:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
-    if loras and audio is not None and not mode.loras_with_audio:
+    # An audio reference of the list follows the same rule as a track in either role.
+    if loras and (audio is not None or listed.sounds) and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     return VideoJob(
         # No trigger words here: a video gateway enhances the prompt first, and an exact
@@ -315,7 +318,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     if mode.max_reference_rows is not None:
         mode.max_reference_rows.check(_planned_rows(payload, mode, counts, run_target))
     _check_held_media(payload, mode, capabilities, num_frames, held)
-    if loras and audio and not mode.loras_with_audio:
+    if loras and (audio or counts.sounds) and not mode.loras_with_audio:
         raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
     labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))
     if mode.max_reference_rows is not None and counts.pictures:
@@ -531,6 +534,8 @@ def _plan_role(payload: Mapping, mode: VideoMode) -> str:
             raise InvalidJob("audio_role stands in with has_audio: true. Send the role inside audio otherwise.")
         return track_role({"role": payload["audio_role"]}, mode)
     if not (isinstance(audio, Mapping) and mode.accepts_audio):
+        if payload.get("has_audio") is True:
+            check_role_named(mode, _no_track(mode))
         return REFERENCE if mode.reference_audio else DRIVE
     role = track_role(audio, mode)
     track_start(audio, mode, role)
@@ -670,12 +675,13 @@ def _has_audio(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilitie
     if type(payload["has_audio"]) is not bool:
         raise InvalidJob("has_audio must be a boolean")
     if payload["has_audio"] and not mode.accepts_audio:
-        raise InvalidJob(
-            "An edit changes a clip. Audio is a Generate input."
-            if mode.needs_clip
-            else "This video model takes no audio track."
-        )
+        raise InvalidJob(_no_track(mode))
     return payload["has_audio"]
+
+
+def _no_track(mode: VideoMode) -> str:
+    """What a plan with `has_audio` is told on a mode that takes no track."""
+    return TRACK_ON_EDIT if mode.needs_clip else "This video model takes no audio track."
 
 
 def _enhance(value, mode: VideoMode) -> bool:
@@ -799,7 +805,7 @@ def _audio(value, mode: VideoMode, capabilities: VideoCapabilities) -> VideoAudi
     if value is None:
         return None
     if not mode.accepts_audio:
-        raise InvalidJob("An edit changes a clip. Audio is a Generate input.")
+        raise InvalidJob(TRACK_ON_EDIT)
     return decode_track(value, capabilities)
 
 

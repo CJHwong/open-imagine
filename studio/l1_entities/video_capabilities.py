@@ -96,6 +96,9 @@ class VideoMode:
     derived_default_audio_role: bool = False
     """True when the studio filled `default_audio_role` rather than the mode naming it, so a copy
     of the mode with other audio kinds fills it again."""
+    audio_role_required: bool = False
+    """Whether a track must name its role here. A mode sets it when its one role is not what a track
+    without a role means on the model, so such a track is refused rather than read another way."""
 
     references: tuple[ReferenceKind, ...] = ()
     """The reference contract this mode exposes to the API and the page. Filled from the

@@ -398,6 +398,10 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "True when default_audio_role was filled from the mode's one audio role rather than named by the mode.",
                 },
+                "audio_role_required": {
+                    "type": "boolean",
+                    "description": "True when a track must name its role in this mode. A track sent without one gets 400.",
+                },
                 "lists_media": {
                     "type": "boolean",
                     "description": "True when `references` takes this mode's reference clips (kind video) and audio references (kind audio), in the order the model reads them.",

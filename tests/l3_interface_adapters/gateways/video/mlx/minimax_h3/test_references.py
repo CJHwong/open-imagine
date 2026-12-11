@@ -871,6 +871,14 @@ EDIT_BODY = {"mode": "edit", "prompt": "p", "width": 512, "height": 288, "num_fr
 PICTURE_ENTRY = {"kind": "picture", "name": "cast.png", "image": "unused"}
 
 
+# An MLX edit bounds its reference rows, so a plan with `picture_count` says it counted each
+# picture at 4:1.
+def budget_note():
+    from studio.l3_interface_adapters.controllers.video_controller import BUDGET_NOTE
+
+    return BUDGET_NOTE
+
+
 def plan_labels(record, **fields):
     from studio.l3_interface_adapters.controllers.video_controller import plan_request
 
@@ -883,14 +891,14 @@ def test_an_mlx_edit_names_its_source_sound_as_the_worker_does_when_the_plan_kno
     from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
 
     # The gateway sends the source with its sound exactly when the probe finds one.
-    assert plan_labels(CAPABILITIES, source_has_audio=sound) == (written(0, [clip(sound), object()]), ())
+    assert plan_labels(CAPABILITIES, source_has_audio=sound) == (written(0, [clip(sound), object()]), (budget_note(),))
 
 
 def test_an_mlx_edit_planned_without_the_source_sound_assumes_it_and_says_so():
     from studio.l3_interface_adapters.controllers.video_controller import SOURCE_SOUND_NOTE
     from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
 
-    assert plan_labels(CAPABILITIES) == (written(0, [clip(True), object()]), (SOURCE_SOUND_NOTE,))
+    assert plan_labels(CAPABILITIES) == (written(0, [clip(True), object()]), (SOURCE_SOUND_NOTE, budget_note()))
 
 
 @pytest.mark.parametrize("sound", [True, False, None])
@@ -1003,3 +1011,27 @@ def test_one_request_gets_the_same_labels_from_the_plan_and_from_the_runtime_wri
 
     assert labels == written(0, shown)
     assert labels == ["<Picture 1>", "<Audio 1>", "<Video 1>", "<Audio 2>"]
+
+
+@pytest.mark.parametrize("keyframes", [0, 2])
+def test_an_mlx_edit_with_keyframes_clips_and_sounds_names_each_as_the_worker_does(keyframes):
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    listed = [{"kind": "video", "name": "c.mp4", "with_sound": True}, {"kind": "audio", "name": "s.wav"}]
+    labels, notes = plan_labels(CAPABILITIES, source_has_audio=True, reference_count=keyframes, references=listed)
+    # The worker sends the source first, then the picture, the clip and the sound, and the encoder
+    # shows the keyframes before them all. Each kind counts on its own, so every input keeps its label.
+    shown = written(keyframes, [clip(True), object(), clip(True), Sound(np.zeros((2, 10), np.float32))])
+
+    assert sorted(labels) == sorted(shown) and notes == (budget_note(),)
+    # Each input keeps the label the encoder gives it: the source first, the keyframes from
+    # <Picture 1>, the picture after them, then the clip and the sound.
+    assert labels == [
+        "<Audio 1>",
+        "<Video 1>",
+        *[f"<Picture {n + 1}>" for n in range(keyframes)],
+        f"<Picture {keyframes + 1}>",
+        "<Audio 2>",
+        "<Video 2>",
+        "<Audio 3>",
+    ]

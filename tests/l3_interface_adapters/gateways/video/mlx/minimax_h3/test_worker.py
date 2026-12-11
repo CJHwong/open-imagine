@@ -929,6 +929,71 @@ def test_worker_hands_the_ordered_references_to_the_engine_from_memory(fake_engi
     assert not list(tmp_path.iterdir())
 
 
+def test_flash_hands_a_listed_sound_to_the_engine_as_base_does(fake_engine, tmp_path, monkeypatch):
+    # Row 4 of the MLX GPU requests: a picture, then a listed sound, at 512 x 288 x 124. Flash only
+    # changes the pack and adds its schedule; the sound reaches the engine's install the same way.
+    monkeypatch.chdir(tmp_path)
+    seen = ordered_references(monkeypatch)
+    flash = worker.load_module(Path(worker.__file__).with_name("flash.py"), "flash_flags")
+    load = worker.load_module
+    monkeypatch.setattr(
+        worker,
+        "load_module",
+        lambda path, name: (
+            SimpleNamespace(install=lambda engine: flash.schedule_flags()) if "flash" in name else load(path, name)
+        ),
+    )
+    runs = {}
+
+    def main():
+        runs[len(runs)] = {"argv": list(sys.argv), "entries": seen["entries"], "paths": seen["paths"]}
+        fake_engine.save_mp4(None, np.zeros((124, 288, 512, 3), np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    sound = b"\0\0\0\x18ftypfake" + json.dumps({"channels": 2, "rate": 32000, "seconds": 8}).encode()
+    references = [
+        {"kind": "picture", "data": base64.b64encode(png(910, 512, [(255, 0, 0)])).decode()},
+        {"kind": "audio", "data": base64.b64encode(sound).decode()},
+    ]
+    row = request(width=512, height=288, frames=124, references=references, picture_size=512)
+
+    worker.render(fake_engine, tmp_path, row, lambda _: None)
+    worker.render(fake_engine, tmp_path, {**row, "flash": True, "forwards": 6}, lambda _: None)
+
+    base, flashed = runs[0], runs[1]
+    paths = [str(worker.MEMORY / f"reference-{index}") for index in range(2)]
+    expected = [*(argument for path in paths for argument in ("--reference", path)), "--reference-size", "512"]
+    tail = ["--", "private test words"]
+    assert base["argv"][-len(expected) - 2 :] == [*expected, *tail]
+    # The same references, in the same order, before the Flash schedule.
+    assert flashed["argv"][-len(expected) - 6 :] == [*expected, *flash.schedule_flags(), *tail]
+    assert Path(base["argv"][base["argv"].index("--dit") + 1]).name == "h3-ref-dit-q8"
+    assert Path(flashed["argv"][flashed["argv"].index("--dit") + 1]).name == "h3-flash-ref-dit-q8"
+    assert "--audio-drive" not in base["argv"] + flashed["argv"]
+
+    # Every other flag is the same, but the step count: Flash runs six forwards, base eight.
+    def rest(argv):
+        steps = argv.index("--steps")
+        assert argv[steps + 1] in ("9", "7")
+        dit = argv.index("--dit")
+        return [
+            value for index, value in enumerate(argv[: argv.index("--reference")]) if index not in (dit + 1, steps + 1)
+        ]
+
+    assert rest(base["argv"]) == rest(flashed["argv"])
+    assert (base["argv"][base["argv"].index("--steps") + 1], flashed["argv"][flashed["argv"].index("--steps") + 1]) == (
+        "9",
+        "7",
+    )
+    assert base["paths"] == flashed["paths"] == {path: index for index, path in enumerate(paths)}
+    (none, heard), (none_again, heard_again) = base["entries"], flashed["entries"]
+    assert none is None and none_again is None
+    # Eight seconds cut to the 124 frames of the target, the same samples on both.
+    assert heard.wave.shape == (2, round(124 / 24 * 32000))
+    assert np.array_equal(heard.wave, heard_again.wave)
+
+
 def test_worker_reads_a_clip_at_the_edge_the_request_names(fake_engine, tmp_path, monkeypatch):
     seen = ordered_references(monkeypatch)
 
@@ -948,6 +1013,31 @@ def test_worker_reads_a_clip_at_the_edge_the_request_names(fake_engine, tmp_path
 
     # A 4:3 clip at 576 on its short edge: 768 x 576, within the 1.75 budget.
     assert seen["entries"][0].frames.shape[1:] == (576, 768, 3)
+
+
+def test_worker_reads_a_clip_that_names_its_own_edge_at_that_edge(fake_engine, tmp_path, monkeypatch):
+    # An edit's source goes at the output's short edge, and a further clip at the one it names.
+    seen = ordered_references(monkeypatch)
+
+    def main():
+        fake_engine.save_mp4(None, np.zeros((73, 32, 32, 3), dtype=np.uint8), 24, np.zeros((2, 7000)), 32000, crf=18)
+        return 0
+
+    fake_engine.main = main
+    clip = source_clip(frames=30, fps=24)
+    references = [
+        {"kind": "clip", "data": clip, "with_sound": False},
+        {"kind": "clip", "data": clip, "with_sound": False, "edge": 288},
+    ]
+
+    worker.render(
+        fake_engine,
+        tmp_path,
+        request(frames=73, references=references, picture_size=512, reference_edge=576),
+        lambda _: None,
+    )
+
+    assert [entry.frames.shape[1:] for entry in seen["entries"]] == [(576, 768, 3), (288, 384, 3)]
 
 
 def test_worker_runs_flash_references_on_the_picture_pack(fake_engine, tmp_path, monkeypatch):
@@ -1075,7 +1165,7 @@ def test_a_remake_drives_with_the_source_sound_from_its_first_picture(fake_engin
     assert seen["sound"][0, 0] == pytest.approx(0.1, abs=1e-3)
 
 
-def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, monkeypatch):
+def test_a_remake_of_a_silent_source_has_no_drive_and_delivers_no_sound(fake_engine, tmp_path, monkeypatch):
     ordered_references(monkeypatch)
     seen = {}
 
@@ -1098,9 +1188,11 @@ def test_a_remake_without_the_source_sound_makes_its_own(fake_engine, tmp_path, 
         keyframes=[{"frame": 12, "png": base64.b64encode(png(64, 48, [(255, 0, 0)])).decode()}],
     )
 
-    worker.render(fake_engine, tmp_path, payload, lambda _: None)
+    delivered = worker.render(fake_engine, tmp_path, payload, lambda _: None)
 
+    # No drive, and no sound the model made up in its place: the clip has no audio stream, as CUDA's.
     assert seen == {"drive": None}
+    assert not json.loads(delivered[len(b"\0\0\0\x18ftypfake") :]).get("channels")
 
 
 @pytest.mark.parametrize(

@@ -300,7 +300,15 @@ def test_gateway_words_a_refused_drive_with_no_start_as_0_s_in(ready):
         ({"references": (still(0, strength=0.5),)}, "no strength setting"),
         (
             {"sounds": (VideoAudio(b"RIFF private", "private.wav"),), "order": ("audio",)},
-            "no reference clip or audio reference",
+            "beside a picture or a reference clip, and a keyframe is neither",
+        ),
+        (
+            {
+                "references": (still(0),),
+                "audio": VideoAudio(b"RIFF private", "private.wav"),
+                "audio_role": "reference",
+            },
+            "beside a picture or a reference clip, and a keyframe is neither",
         ),
         ({"audio": VideoAudio(b"RIFF private", "private.wav"), "audio_role": "reference"}, '"role": "drive"'),
         ({"width": 528}, "32 pixel grid"),
@@ -1578,3 +1586,389 @@ def test_a_sounds_length_at_run_is_read_from_its_bytes_and_its_sent_seconds_drop
     assert read["seconds"] == 20.0 and "seconds" not in unreadable
     assert "seconds" not in decoded["audio"]
     assert heard == [(b"track", 73 / 24), (b"broken", 73 / 24)]
+
+
+# Reference clips and audio references on Generate and Edit.
+
+
+def sound_bytes(**facts):
+    """A track with sound and no picture, as the stand-in ffprobe reads it."""
+    return b"\0\0\0\x18ftypfake" + json.dumps({"channels": 2, "rate": 32000} | facts).encode()
+
+
+def reference_clip(name="private-clip.mp4", with_sound=False, **facts):
+    from studio.l1_entities.video_job import VideoClipReference
+
+    return VideoClipReference(name, clip_bytes(**facts), with_sound)
+
+
+def sound(name="private-sound.wav"):
+    return VideoAudio(sound_bytes(), name)
+
+
+def with_reference_pack(context):
+    models = Path(context.settings["model_dir"])
+    write_flash_pack(models, REFERENCE_PACK, [])
+    (models / REFERENCE_PACK / "flash.json").unlink()
+    return context
+
+
+def decoded(entries):
+    return [(entry["kind"], base64.b64decode(entry["data"])) for entry in entries]
+
+
+# Every field a run without a clip or a sound has always sent, in its order. The worker refuses
+# `pictures` beside `references`, and these runs keep their transformer, so they keep this shape.
+PLAIN_FIELDS = [
+    "prompt",
+    "width",
+    "height",
+    "frames",
+    "seed",
+    "keyframes",
+    "pictures",
+    "picture_size",
+    "audio",
+    "audio_start",
+    "include_audio",
+    "source",
+    "transformer",
+    "loras",
+    "forwards",
+    "flash",
+]
+
+
+@pytest.mark.parametrize("flash", [False, True])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"references": (still(0), still(48))},
+        {"pictures": (picture(), picture(width=32))},
+        {"references": (still(0),), "pictures": (picture(),), "audio": VideoAudio(b"RIFF drive", "private-d.wav")},
+    ],
+)
+def test_text_keyframes_and_pictures_alone_keep_the_fields_they_always_sent(flash_pictures_ready, flash, changes):
+    sent, flash_pictures_ready.run_process = returning(clip_bytes(frames=73, fps=24))
+    gateway = (MinimaxH3FlashBackendGateway if flash else MinimaxH3BackendGateway)(flash_pictures_ready)
+
+    gateway.run(job(**changes))
+
+    request = sent[0]
+    assert list(request) == PLAIN_FIELDS
+    assert [base64.b64decode(item) for item in request["pictures"]] == [
+        item.png for item in changes.get("pictures", ())
+    ]
+    assert request["picture_size"] == 512 and request["flash"] is flash
+
+
+def test_generate_sends_pictures_clips_and_sounds_in_the_order_listed_beside_a_drive(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=73, fps=24))
+    first, second = picture(), picture(width=32)
+    voiced, silent = reference_clip(with_sound=True), reference_clip(frames=30)
+    listed = job(
+        pictures=(first, second),
+        clips=(voiced, silent),
+        sounds=(sound(),),
+        order=("picture", "video", "audio", "video", "picture"),
+        audio=VideoAudio(b"RIFF drive", "private-drive.wav"),
+        references=(still(0),),
+    )
+
+    MinimaxH3BackendGateway(with_reference_pack(ready)).run(listed)
+
+    request = sent[0]
+    assert decoded(request["references"]) == [
+        ("picture", first.png),
+        ("clip", voiced.data),
+        ("audio", listed.sounds[0].data),
+        ("clip", silent.data),
+        ("picture", second.png),
+    ]
+    assert [entry.get("with_sound") for entry in request["references"]] == [None, True, None, False, None]
+    # The pictures go in the references only, and a Generate clip is read at the worker's own edge.
+    assert request["pictures"] == [] and "reference_edge" not in request
+    assert all("edge" not in entry for entry in request["references"])
+    # The drive stays a drive, and the keyframe stays a keyframe, beside the references.
+    assert base64.b64decode(request["audio"]) == b"RIFF drive"
+    assert [keyframe["frame"] for keyframe in request["keyframes"]] == [0]
+
+
+def test_a_reference_track_goes_last_in_the_references_and_never_drives_the_clip(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=73, fps=24))
+    track = VideoAudio(sound_bytes(), "private-voice.wav")
+    cast = picture()
+
+    MinimaxH3BackendGateway(with_reference_pack(ready)).run(job(pictures=(cast,), audio=track, audio_role="reference"))
+
+    request = sent[0]
+    assert decoded(request["references"]) == [("picture", cast.png), ("audio", track.data)]
+    assert request["audio"] is None and request["pictures"] == []
+
+
+def test_a_base_clip_with_a_reference_needs_the_reference_pack_and_names_it(ready):
+    with pytest.raises(InvalidJob, match=r"^The h3-ref-dit-q8 folder in the H3 model folder is incomplete\. Fetch it"):
+        MinimaxH3BackendGateway(ready).run(job(clips=(reference_clip(),), order=("video",)))
+    ready.run_process.assert_not_called()
+
+
+def test_a_flash_record_without_the_reference_pack_refuses_clips_and_sounds(flash_ready):
+    gateway = MinimaxH3FlashBackendGateway(flash_ready)
+    for listed in (
+        job(clips=(reference_clip(),), order=("video",)),
+        job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio")),
+    ):
+        with pytest.raises(InvalidJob, match=r"only with its reference pack, h3-flash-ref-dit-q8\. Install the pack"):
+            gateway.run(listed)
+    flash_ready.run_process.assert_not_called()
+
+
+def test_a_flash_clip_with_pictures_names_the_reference_pack_not_the_pictures(flash_ready):
+    flash_ready.capabilities = flash_capabilities(True)
+    listed = job(pictures=(picture(),), clips=(reference_clip(),), order=("picture", "video"))
+
+    with pytest.raises(InvalidJob) as refusal:
+        MinimaxH3FlashBackendGateway(flash_ready).run(listed)
+
+    assert str(refusal.value).startswith("The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete.")
+    assert "remove the pictures" not in str(refusal.value)
+
+
+def test_a_flash_clip_runs_with_the_reference_pack(flash_pictures_ready):
+    sent, flash_pictures_ready.run_process = returning(clip_bytes(frames=73, fps=24))
+
+    MinimaxH3FlashBackendGateway(flash_pictures_ready).run(job(clips=(reference_clip(),), order=("video",)))
+
+    assert sent[0]["flash"] is True and [entry["kind"] for entry in sent[0]["references"]] == ["clip"]
+
+
+def test_a_mode_without_reference_clips_refuses_them_by_its_name(ready):
+    extend = replace(source_job(), clips=(reference_clip(),), order=("video",))
+
+    with pytest.raises(InvalidJob, match=r"^An H3 extend run takes no reference clip or audio reference\.$"):
+        MinimaxH3BackendGateway(ready).run(extend)
+
+
+@pytest.mark.parametrize(
+    ("clip", "message"),
+    [
+        (b"not a clip", r"^H3 could not read reference clip 2\.$"),
+        (clip_bytes(frames=0), r"^H3 could not read reference clip 2\.$"),
+        (clip_bytes(width=0), r"^H3 could not read reference clip 2\.$"),
+        (clip_bytes(frames=21), r"^This mode takes a reference clip of at least 0\.92 s\. Use a longer clip\.$"),
+        (clip_bytes(width=1200, height=288), r"^Reference clip 2 is wider than 4:1 or taller than 1:4\."),
+        (clip_bytes(channels=0), r"^Reference clip 2 has no sound\. Send it without its sound"),
+    ],
+)
+def test_a_reference_clip_the_engine_cannot_take_is_refused_by_its_number_before_the_worker(ready, clip, message):
+    from studio.l1_entities.video_job import VideoClipReference
+
+    clips = (reference_clip(), VideoClipReference("private-bad.mp4", clip, True))
+
+    with pytest.raises(InvalidJob, match=message) as refusal:
+        MinimaxH3BackendGateway(with_reference_pack(ready)).run(job(clips=clips, order=("video", "video")))
+
+    assert "private" not in str(refusal.value)
+    ready.run_process.assert_not_called()
+
+
+def test_a_clip_of_27_frames_at_30_fps_is_the_22_frames_the_engine_takes(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=73, fps=24))
+
+    MinimaxH3BackendGateway(with_reference_pack(ready)).run(
+        job(clips=(reference_clip(frames=27, fps=30),), order=("video",))
+    )
+
+    assert sent
+
+
+@pytest.mark.parametrize("track", [b"RIFF private", sound_bytes(channels=0), sound_bytes(packets=0)])
+def test_an_audio_reference_with_no_sound_is_refused_by_its_number_before_the_worker(ready, track):
+    sounds = (sound(), VideoAudio(track, "private-bad.wav"))
+    listed = job(pictures=(picture(),), sounds=sounds, order=("picture", "audio", "audio"))
+
+    with pytest.raises(InvalidJob, match=r"^H3 could not read audio reference 2\. Choose another track\.$"):
+        MinimaxH3BackendGateway(with_reference_pack(ready)).run(listed)
+    ready.run_process.assert_not_called()
+
+
+def test_a_remake_takes_no_reference_clip_or_sound(remake, offered):
+    painted = replace(
+        edit_job(frames=90),
+        mode="edit",
+        references=(still(12),),
+        clips=(reference_clip(),),
+        order=("video",),
+        loras=(LoraUse("motion", 1.0),),
+    )
+
+    with pytest.raises(InvalidJob, match=r"^H3 remakes a clip from its painted frames only\."):
+        remake.run(painted)
+    offered.run_process.assert_not_called()
+
+
+def test_an_edit_sends_its_further_clips_at_the_reference_edge_after_its_source(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=73, fps=24))
+    cast, extra, voice = picture(), reference_clip(with_sound=True), sound()
+    edit = replace(
+        edit_job(width=768, height=448, frames=90),
+        mode="edit",
+        pictures=(cast,),
+        clips=(extra,),
+        sounds=(voice,),
+        order=("audio", "picture", "video"),
+        references=(still(0), still(40)),
+    )
+
+    MinimaxH3BackendGateway(with_reference_pack(ready)).run(edit)
+
+    request = sent[0]
+    assert decoded(request["references"]) == [
+        ("clip", edit.source.data),
+        ("audio", voice.data),
+        ("picture", cast.png),
+        ("clip", extra.data),
+    ]
+    # The source at the output's short edge, the further clip at the reference edge.
+    assert request["reference_edge"] == 448
+    assert [entry.get("edge") for entry in request["references"]] == [None, None, None, 288]
+    assert [keyframe["frame"] for keyframe in request["keyframes"]] == [0, 40]
+    assert request["pictures"] == [] and request["audio"] is None
+
+
+def test_an_edit_takes_a_sound_alone_beside_its_source(ready):
+    sent, ready.run_process = returning(clip_bytes(frames=73, fps=24))
+    track = VideoAudio(sound_bytes(), "private-voice.wav")
+    edit = replace(edit_job(frames=90), mode="edit", audio=track, audio_role="reference")
+
+    MinimaxH3BackendGateway(with_reference_pack(ready)).run(edit)
+
+    assert [entry["kind"] for entry in sent[0]["references"]] == ["clip", "audio"]
+
+
+def test_a_private_clip_and_sound_cross_only_the_pipe(ready, tmp_path):
+    seen = []
+
+    def execute(command, **options):
+        seen.append((command, options))
+        options["consume_output"](clip_bytes(frames=73, fps=24))
+
+    ready.run_process = execute
+    listed = job(
+        pictures=(picture(),),
+        clips=(reference_clip(with_sound=True),),
+        sounds=(sound(),),
+        order=("picture", "video", "audio"),
+    )
+    gateway = MinimaxH3BackendGateway(with_reference_pack(ready))
+    before = sorted(tmp_path.rglob("*"))
+
+    gateway.run(listed)
+
+    command, options = seen[0]
+    # No name and no path of an input reaches the worker, its command or its environment. The
+    # worker reads every reference from the request on its stdin into /open-imagine-memory paths.
+    assert "private-" not in options["input_bytes"].decode() + str(command) + str(options["environment"])
+    assert "private" not in options["failure_message"](2, ["private words"])
+    # The gateway wrote nothing beside the model folder it was given.
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_mode_that_takes_loras_with_a_track_lets_them_through(offered):
+    sent, offered.run_process = returning(clip_bytes(frames=73, fps=24))
+    generate = replace(offered.capabilities.mode("generate"), loras_with_audio=True, derived_loras_with_audio=False)
+    offered.capabilities = replace(
+        offered.capabilities, modes=(generate, *(mode for mode in offered.capabilities.modes if mode.id != "generate"))
+    )
+    driven = job(audio=VideoAudio(b"RIFF drive", "private-d.wav"), loras=(LoraUse("detail", 1.0),))
+
+    MinimaxH3BackendGateway(offered).run(driven)
+
+    assert sent[0]["loras"][0]["scale"] == 1.0
+
+
+@pytest.mark.parametrize("error", [RuntimeError("probe"), subprocess.TimeoutExpired("ffprobe", 120)])
+def test_a_sound_probe_that_fails_or_hangs_names_no_file(ready, monkeypatch, error):
+    def fail(_data, _longest):
+        raise error
+
+    monkeypatch.setattr(h3_gateway, "probe_sound", fail)
+    listed = job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"))
+
+    with pytest.raises(InvalidJob, match=r"^H3 could not read audio reference 1\. Choose another track\.$"):
+        MinimaxH3BackendGateway(with_reference_pack(ready)).run(listed)
+
+
+def test_a_sound_that_counts_no_time_is_refused_by_its_number(ready, monkeypatch):
+    heard = []
+
+    def silent(data, longest):
+        heard.append(longest)
+        return 0.0
+
+    monkeypatch.setattr(h3_gateway, "probe_sound", silent)
+    listed = job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"))
+
+    with pytest.raises(InvalidJob, match=r"^H3 could not read audio reference 1\. Choose another track\.$"):
+        MinimaxH3BackendGateway(with_reference_pack(ready)).run(listed)
+    ready.run_process.assert_not_called()
+    assert heard == [listed.num_frames / 24]
+
+
+@pytest.mark.parametrize(
+    ("clips", "refusal"),
+    [
+        ((), r"^The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete\."),
+        # Without the pack the record lists no clip, so a run that brings one is told the pack.
+        ((reference_clip(),), r"only with its reference pack, h3-flash-ref-dit-q8\. Install the pack"),
+    ],
+    ids=("pictures", "pictures-and-a-clip"),
+)
+def test_a_flash_edit_without_its_reference_pack_names_the_pack(flash_ready, clips, refusal):
+    edit = replace(
+        edit_job(frames=90),
+        mode="edit",
+        pictures=(picture(),),
+        clips=clips,
+        order=("picture", *("video" for _ in clips)),
+    )
+
+    with pytest.raises(InvalidJob, match=refusal):
+        MinimaxH3FlashBackendGateway(flash_ready).run(edit)
+    flash_ready.run_process.assert_not_called()
+
+
+def test_a_listed_sound_takes_loras_by_the_same_rule_as_a_track(offered):
+    with_reference_pack(offered)
+    listed = job(pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"), loras=(LoraUse("detail", 1.0),))
+
+    with pytest.raises(InvalidJob, match="applies no LoRA to a clip that follows a track"):
+        MinimaxH3BackendGateway(offered).run(listed)
+    offered.run_process.assert_not_called()
+
+
+def test_flash_sends_a_listed_sound_as_base_does(flash_pictures_ready):
+    # Row 4 of the MLX GPU requests: a picture, then a listed sound, at 512 x 288 x 124.
+    context = with_reference_pack(flash_pictures_ready)
+    sent = []
+
+    def execute(_command, **options):
+        sent.append(json.loads(options["input_bytes"]))
+        options["consume_output"](b"\0\0\0\x18ftypisom")
+
+    context.run_process = execute
+    row = job(num_frames=124, pictures=(picture(),), sounds=(sound(),), order=("picture", "audio"))
+
+    context.capabilities = CAPABILITIES
+    MinimaxH3BackendGateway(context).run(row)
+    context.capabilities = flash_capabilities(True)
+    MinimaxH3FlashBackendGateway(context).run(row)
+
+    base, flash = sent
+    assert [entry["kind"] for entry in base["references"]] == ["picture", "audio"]
+    assert flash["references"] == base["references"]
+    # A listed sound is a reference, never the drive.
+    assert base["audio"] is None and flash["audio"] is None
+    differ = {key for key in base.keys() | flash.keys() if base.get(key) != flash.get(key)}
+    assert differ == {"flash", "forwards"}

@@ -53,6 +53,8 @@ ROPE_FRAMES_PER_LATENT = (1, 4, 4, 4, 4)
 ROPE_SPATIAL_SCALE = 32
 TAG_VIDEO, TAG_TEXT, TAG_AUDIO = 0, 1, 2
 MAX_PICTURES, MAX_CLIPS, MAX_SOUNDS, MAX_REFERENCES = 9, 3, 3, 12
+# The shortest clip with a `17 n + 5` length within it.
+MIN_CLIP_FRAMES = FRAMES_PER_CHUNK + LATENTS_PER_CHUNK
 # The short edge a reference clip is read at, the same on every platform. On 2026-12-09 a 73-frame
 # clip into a 512x288 Flash target took 153 s at 288, 270 s at 448 and 951 s at 768 on an M-series
 # Mac with 64 GB, and held its subject at each; on the CUDA machine, 288 followed the reference's
@@ -133,7 +135,7 @@ def prepare_clip(frames, sound, target_frames):
     VAE as it is, which its own comment says encodes without padding, so no reference shows what
     the model makes of it. It is refused here."""
     frames = frames[: trim_frames(min(len(frames), target_frames))]
-    if len(frames) < FRAMES_PER_CHUNK + LATENTS_PER_CHUNK:
+    if len(frames) < MIN_CLIP_FRAMES:
         raise ValueError("A reference clip needs at least 22 frames, about 0.9 seconds.")
     if sound is not None:
         sound = np.asarray(sound, dtype=np.float32)[:, : int(target_frames / FPS * AUDIO_RATE)]
