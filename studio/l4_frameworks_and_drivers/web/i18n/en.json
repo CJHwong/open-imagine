@@ -1002,6 +1002,7 @@
   "page.each.all": "Edit images together",
   "page.each.each": "Edit each image",
   "page.effect.label": "Effect",
+  "page.effect.none": "No effect",
   "page.error.addClipFirst": "Add a clip or use Edit this clip.",
   "page.error.audioNotAdded": "The audio could not be added to Video.",
   "page.error.clipGone": "That clip is not in this tab any more.",
@@ -1109,6 +1110,7 @@
     "other": "{count} frames"
   },
   "page.video.keyframes": "Keyframes",
+  "page.video.keyframeRange": "Needs {fewest} to {most} keyframes.",
   "page.video.lookImage": "Style image",
   "page.video.loraHeld": "Remove the audio track to use add-ons. This model cannot use them on a clip that follows audio.",
   "page.video.media": "Media",

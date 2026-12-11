@@ -1456,6 +1456,46 @@
     return videoAdapters().find(function (adapter) { return adapter.id === videoAdapter; }) || null;
   }
 
+  // A LoRA that runs on its own transformer, such as Viggle Remake, is another edit, not a
+  // strength on this one, so the Effect menu lists it beside the adapters. The record marks such
+  // a LoRA by naming its keyframes as pictures. Its pick stays the one the slider in Advanced
+  // sets, so the run, the draft and the slider read one store. Such a LoRA is listed only in the
+  // modes its record names: one that names none was never scoped to an edit it can remake.
+  function videoEffectLoras() {
+    const mode = videoBaseMode();
+    if (mode.takes_loras === false) return [];
+    return (videoCapabilities()?.loras || []).filter((lora) => lora.keyframes_as_pictures
+      && (lora.modes || []).includes(mode.id));
+  }
+
+  function videoEffectLoraInForce() {
+    const picks = videoLoraPicks();
+    return videoEffectLoras().find((lora) => picks.some((pick) => pick.id === lora.id)) || null;
+  }
+
+  // What the effect does, and the keyframes it needs: nothing else on the form says either.
+  function videoEffectLoraNote(lora) {
+    const range = lora.keyframes && lora.keyframes[1]
+      ? t('page.video.keyframeRange', {fewest: lora.keyframes[0], most: lora.keyframes[1]}) : '';
+    return [lora.hint, range].filter(Boolean).join(' ');
+  }
+
+  // One effect at a time: a pick turns the other effect LoRAs off, and no pick turns all off.
+  function chooseVideoEffectLora(id) {
+    if (!videoLoraDoor) return;
+    videoEffectLoras().filter((lora) => lora.id !== id).forEach((lora) => videoLoraDoor.lead('video', lora.id, 0));
+    const chosen = videoEffectLoras().find((lora) => lora.id === id);
+    // A re-pick of the effect in force keeps the strength the slider set.
+    if (!chosen || videoEffectLoraInForce() === chosen) return;
+    // The effect takes a place in the model's limit. A pick it pushes out goes off, as the person
+    // sees it go, so it does not come back on its own when the effect goes.
+    const room = Math.max(0, (videoCapabilities()?.max_loras || 1) - 1);
+    videoLoraPicks().filter((pick) => pick.id !== chosen.id).slice(room)
+      .forEach((pick) => videoLoraDoor.lead('video', pick.id, 0));
+    // A table that starts its LoRA at 0 starts it off, so the menu's pick runs it at 1.
+    videoLoraDoor.lead('video', chosen.id, chosen.strength || 1);
+  }
+
   // What the media chooser may offer, one list per kind of mode. The list names extensions
   // rather than `image/*,audio/*`: a video container carries an audio track, so an audio
   // wildcard also matches a clip, and the panel then lists the mp4s in a picker that
@@ -1618,11 +1658,14 @@
     // selector sits in the prompt head and the strength sits under the prompt: before a choice
     // there is nothing to say, so both lines of it stay away.
     const chosen = videoAdapterInForce();
-    videoAdaptersToggle.hidden = !adapters.length;
-    document.getElementById('video-adapters-field').hidden = !chosen;
-    document.getElementById('video-adapter-name').textContent = chosen ? chosen.label : t('page.effect.label');
+    const effectLora = videoEffectLoraInForce();
+    videoAdaptersToggle.hidden = !adapters.length && !videoEffectLoras().length;
+    document.getElementById('video-adapters-field').hidden = !chosen && !effectLora;
+    document.getElementById('video-adapter-name').textContent = chosen ? chosen.label
+      : effectLora ? effectLora.label : t('page.effect.label');
     videoAdaptersToggle.setAttribute('aria-expanded', String(videoAdaptersMenu.hidden === false));
-    document.getElementById('video-adapter-hint').textContent = chosen ? chosen.hint : '';
+    document.getElementById('video-adapter-hint').textContent = chosen ? chosen.hint
+      : effectLora ? videoEffectLoraNote(effectLora) : '';
     // The page owns Video's mode. Its Look components must redraw when the
     // available rows change, even when none of the saved picks changed.
     document.querySelectorAll('#video-look look-rows, #video-look look-values, #video-look look-adds')
@@ -1682,6 +1725,12 @@
       note.textContent = adapter.hint;
       option.querySelector('.item-text').append(note);
       videoAdaptersMenu.append(option);
+    });
+    // An edit that also runs without an effect, such as H3's, offers no effect before them.
+    const effectLoras = videoEffectLoras();
+    if (effectLoras.length) videoAdaptersMenu.append(menus.menuItem('', t('page.effect.none'), function () { chooseVideoEffectLora(''); }));
+    effectLoras.forEach(function (lora) {
+      videoAdaptersMenu.append(menus.menuItem('', lora.label, function () { chooseVideoEffectLora(lora.id); }, videoEffectLoraNote(lora)));
     });
     menus.toggleMenu(videoAdaptersMenu);
   }
