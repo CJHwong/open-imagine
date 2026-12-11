@@ -13,6 +13,7 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities imp
     BASE_FORWARDS,
     BASE_REFERENCE_ROWS,
     CAPABILITIES,
+    EDIT_REFERENCE_ROWS,
     FAST_FORWARDS,
     FLASH_CAPABILITIES,
     FLASH_REFERENCE_ROWS,
@@ -219,20 +220,31 @@ def test_an_mlx_edit_refuses_a_track_without_a_role_because_on_mlx_that_means_a_
     assert not CAPABILITIES.mode("generate").audio_role_required
 
 
+# The controller holds only the bytes of a clip and a sound, so any bytes stand in for them.
+SOUND_ENTRY = {"kind": "audio", "name": "rain.wav", "data": base64.b64encode(b"RIFF\x24\0\0\0WAVEfmt ").decode("ascii")}
+
+
+def clip_entry(with_sound):
+    data = base64.b64encode(b"\0\0\0\x18ftypmp42").decode("ascii")
+    return {"kind": "video", "name": "walk.mp4", "data": data, "with_sound": with_sound}
+
+
+def picture_entry(width, height):
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (20, 40, 60)).save(buffer, format="PNG")
+    return {"kind": "picture", "name": "cast.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
+
+
 # The largest mix each model ran to completion, in the order the run listed it, at 512 x 288 x 124.
 def row_18_mix(pictures, clips, sounds):
-    buffer = io.BytesIO()
-    Image.new("RGB", (910, 512), (20, 40, 60)).save(buffer, format="PNG")
-    picture = {"kind": "picture", "name": "cast.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
-    clip = base64.b64encode(b"\0\0\0\x18ftypmp42").decode("ascii")
-    sound = {"kind": "audio", "name": "rain.wav", "data": base64.b64encode(b"RIFF\x24\0\0\0WAVEfmt ").decode("ascii")}
+    picture = picture_entry(910, 512)
     listed = []
     for number in range(max(clips, sounds)):
         listed.append(picture)
         if number < clips:
-            listed.append({"kind": "video", "name": "walk.mp4", "data": clip, "with_sound": number == 0})
+            listed.append(clip_entry(with_sound=number == 0))
         if number < sounds:
-            listed.append(sound)
+            listed.append(SOUND_ENTRY)
     listed += [picture] * (pictures - max(clips, sounds))
     return {"prompt": "A kite", "width": 512, "height": 288, "num_frames": 124, "frame_rate": 24, "references": listed}
 
@@ -269,3 +281,59 @@ def test_the_largest_mix_that_ran_is_the_limit_and_one_more_row_is_refused(capab
         "Remove a reference, or use a shorter or smaller one."
     )
     assert run_and_plan(replace(capabilities, modes=(tighter,)), backend_id, body) == (refusal, refusal)
+
+
+def edit_body(references, width=512, height=288, **fields):
+    source = {"name": "take.mp4", "data": base64.b64encode(b"\0\0\0\x18ftypmp42").decode("ascii")}
+    return {
+        "prompt": "A kite",
+        "mode": "edit",
+        "width": width,
+        "height": height,
+        "num_frames": 124,
+        "frame_rate": 24,
+        "source": source,
+        "references": references,
+        **fields,
+    }
+
+
+def tightened(capabilities, mode_id, rows):
+    mode = capabilities.mode(mode_id)
+    return replace(capabilities, modes=(replace(mode, max_reference_rows=replace(mode.max_reference_rows, rows=rows)),))
+
+
+EDIT_CAPABILITIES = [(CAPABILITIES, "minimax_h3"), (flash_capabilities(True), "minimax_h3_flash")]
+
+
+@pytest.mark.parametrize(("capabilities", "backend_id"), EDIT_CAPABILITIES, ids=("base", "flash"))
+def test_an_edit_takes_the_largest_edit_mix_that_ran(capabilities, backend_id):
+    # Row 15: an 832 x 480 picture, a clip without its sound and a sound, 6,560 rows.
+    body = edit_body([picture_entry(832, 480), clip_entry(with_sound=False), SOUND_ENTRY])
+
+    assert run_and_plan(capabilities, backend_id, body) == ("accepted", "accepted")
+    refusal = over(6_560, 6_559)
+    assert run_and_plan(tightened(capabilities, "edit", 6_559), backend_id, body) == (refusal, refusal)
+
+
+@pytest.mark.parametrize(("capabilities", "backend_id"), EDIT_CAPABILITIES, ids=("base", "flash"))
+def test_an_edit_still_takes_nine_pictures_and_one_more_row_is_refused(capabilities, backend_id):
+    # Before clips and sounds an MLX edit took nine pictures; the widest take 9 x 1,024 rows.
+    assert capabilities.mode("edit").max_reference_rows.rows == EDIT_REFERENCE_ROWS == 9_216
+    run = edit_body([picture_entry(2048, 512)] * 9, width=1280, height=704)
+    plan = edit_body([], width=1280, height=704, picture_count=9)
+    assert run_and_plan(capabilities, backend_id, run) == ("accepted", "accepted")
+    # A run needs the pictures themselves; the plan counts each one at 4:1.
+    assert run_and_plan(capabilities, backend_id, plan)[1] == "accepted"
+
+    narrower = tightened(capabilities, "edit", EDIT_REFERENCE_ROWS - 1)
+    refusal = over(EDIT_REFERENCE_ROWS, EDIT_REFERENCE_ROWS - 1)
+    assert run_and_plan(narrower, backend_id, run) == (refusal, refusal)
+    assert run_and_plan(narrower, backend_id, plan)[1] == refusal
+
+
+def over(total, rows):
+    return (
+        f"These references take {total} rows, and this model takes at most {rows}. "
+        "Remove a reference, or use a shorter or smaller one."
+    )

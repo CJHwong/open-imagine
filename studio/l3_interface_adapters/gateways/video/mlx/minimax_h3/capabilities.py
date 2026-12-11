@@ -132,6 +132,13 @@ VIDEO_TO_AUDIO = VideoMode(
 # the chosen size and length. The source is cut to that length. No edit has been measured yet, so
 # the source limit is the longest clip the engine reads in one window.
 EDIT_SOURCE_SECONDS = 175 / 24
+# The rows an edit's pictures, clips and sounds may take together, beside its source. The largest
+# edit run with references, row 15 on 2026-12-11 (M5 Pro 64 GiB, 512 x 288 x 124, tree 8273a307),
+# took an 832 x 480 picture, a 5 s clip without its sound and an 8 s sound on Base and on Flash:
+# 448 + 5,698 + 414 = 6,560 rows, counted as Generate's rows are. Before clips and sounds, an MLX
+# edit took nine pictures, and nine 4:1 pictures take 9 x 1,024 = 9,216 rows. The limit is the
+# larger of the two, so no edit that took pictures alone is refused.
+EDIT_REFERENCE_ROWS = max(6_560, MAX_PICTURES * PICTURE_ROWS)
 EDIT = VideoMode(
     "edit",
     "Edit",
@@ -163,6 +170,7 @@ EDIT = VideoMode(
     clips_with_keyframes=True,
     numbered_keyframes=True,
     no_fast="An H3 edit has no Fast mode. Turn Fast mode off.",
+    max_reference_rows=ReferenceRows(EDIT_REFERENCE_ROWS, REFERENCE_EDGE, PICTURE_SIZE),
 )
 
 # The base schedule has nine sigma points, so eight transformer evaluations. Fast mode runs
