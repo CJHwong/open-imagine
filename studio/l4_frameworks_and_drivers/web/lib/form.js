@@ -179,22 +179,23 @@ function probeSize(entry) {
   probe.src = studioImageDataUrl(entry.b64);
 }
 
-// `source` is the id of the frame the image came from; an upload has none.
+// `source` is the id of the frame the image came from; an upload has none. A refusal returns
+// false after its one notice, so a drop of many files stops at the first file refused.
 function addReference(b64, name, source, dimensions) {
   const held = heldReferences();
   if (held.length) {
     page.notify('info', plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel));
-    return;
+    return false;
   }
   if (referenceLimit() === 1) page.setReferences([]);
   if (!referenceLimit()) {
     // A paste or a drop still reaches here when the field is hidden.
     page.notify('info', t('form.reference.none'));
-    return;
+    return false;
   }
   if (page.references().length >= referenceLimit()) {
     page.notify('info', plural(maxReferences(), t('form.reference.limit')));
-    return;
+    return false;
   }
   const entry = {
     id: 'reference-' + nextReferenceId++,
@@ -220,7 +221,7 @@ async function addFiles(files) {
     try {
       store?.set('importing', file.name);
       const reference = await readImageFile(file);
-      if (reference) addReference(reference.b64, reference.name, null, reference);
+      if (reference && addReference(reference.b64, reference.name, null, reference) === false) return;
     } catch (error) {
       page.notify('error', error.message);
     } finally {
@@ -284,6 +285,32 @@ function redrawSizes() {
   document.querySelectorAll('size-chips, tier-sizes, edit-sizes, size-caption').forEach(function (node) {
     if (node.requestUpdate) node.requestUpdate();
   });
+}
+
+// The size and resolution each mode last showed. A press on a mode tab opens that mode's own
+// pick, or the mode's default when it has none yet: an edit keeps the reference's shape, so a
+// square picked for a Generate does not follow the pictures into Edit. A restore or a model
+// switch sets the size after the mode, so they keep their own value.
+const choicesByMode = {};
+let shownMode = null;
+
+function rememberModeChoices(preserveParams) {
+  if (!preserveParams) Object.keys(choicesByMode).forEach(function (mode) { delete choicesByMode[mode]; });
+  else if (shownMode) choicesByMode[shownMode] = {size: page.el.sizeSelect.value, resolution: page.el.resolutionSelect.value};
+  shownMode = currentMode().id;
+}
+
+function openModeChoices() {
+  const chosen = choicesByMode[currentMode().id] || {};
+  [page.el.sizeSelect, page.el.resolutionSelect].forEach(function (select) {
+    const spec = paramSpec(select.name);
+    if (!spec) return;
+    const offered = Array.from(select.options).map(function (option) { return option.value; });
+    const value = offered.indexOf(chosen[select.name]) >= 0 ? chosen[select.name] : String(spec.default);
+    if (offered.indexOf(value) >= 0) select.value = value;
+  });
+  pushForm();
+  redrawSizes();
 }
 
 function setSelect(select, value) {
@@ -1099,6 +1126,7 @@ function setLoraPicks(picks) {
 
 function applyMode(preserveParams = false) {
   const form = page.el.form;
+  rememberModeChoices(preserveParams);
   form.classList.toggle('mode-edit', editing());
   form.classList.toggle('mode-generate', !editing());
   page.el.promptInput.placeholder = currentMode().prompt_hint;
@@ -1524,6 +1552,25 @@ function holdPanel(reason, on) {
   notice.hidden = !holds.size;
   if (holds.size && !held.length) applyHold();
   else if (!holds.size && held.length) releaseHold();
+  holdPrompts(holds.has(t('form.hold.rewrite')));
+}
+
+// The prompt boxes take typing while a run goes, by the user's decision of 2026-12-11: the
+// run already took its words, and the run button still waits, so runs go one at a time. A
+// rewrite writes into the box itself, so only a rewrite holds them.
+const PROMPT_BOXES = ['prompt', 'video-prompt'];
+let promptsHeld = false;
+
+function holdPrompts(on) {
+  if (on === promptsHeld) return;
+  promptsHeld = on;
+  page.el.form.dataset.promptHeld = String(on);
+  PROMPT_BOXES.forEach(function (id) {
+    const box = document.getElementById(id);
+    box.readOnly = on;
+    if (on) box.setAttribute('aria-disabled', 'true');
+    else box.removeAttribute('aria-disabled');
+  });
 }
 
 // `disabled` is the obvious way to hold a field and it is the wrong one: the
@@ -1554,6 +1601,7 @@ function applyHold() {
     if (
       control.id === 'go' || control.id === 'rewrite-toggle'
       || control.id === 'video-generate' || control.id === 'video-rewrite-toggle'
+      || PROMPT_BOXES.indexOf(control.id) >= 0
     ) return;
     const text = control.tagName === 'TEXTAREA' || (control.tagName === 'INPUT' && control.type === 'text');
     if (text) {
@@ -1695,6 +1743,7 @@ const handle = {
       editResolution: editResolution,
       followsReference: followsReference,
       lastReference: lastReference,
+      editing: editing,
     });
   },
   useAdvanced: function (detail) {
@@ -1818,6 +1867,7 @@ function wire() {
   el.form.querySelectorAll('input[name=mode]').forEach(function (radio) {
     radio.addEventListener('change', function () {
       applyMode(true);
+      openModeChoices();
       page.menus().closeMenus();
       // Keep the current references and settings. A mode can hide an input, but switching
       // back must show the value the person entered.

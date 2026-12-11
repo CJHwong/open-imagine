@@ -341,11 +341,12 @@ def main():
             and page.inner_text(".prompt-line .look-said").startswith("Overcast sky"),
             f"{page.inner_text('.prompt-line')!r} vs {sent.prompt!r}",
         )
-        # A run takes everything the form held, so the prompt, the Look and the
-        # negative are already gone here, and there is nothing to unpick.
+        # A run takes everything the form held, so the Look and the negative are already
+        # gone here, and there is nothing to unpick. The prompt stays in the box, by the
+        # user's decision of 2026-12-11, so the next run is one press.
         check(
-            "a run empties the form it sent",
-            page.input_value("#prompt") == ""
+            "a run empties the form it sent, apart from the prompt",
+            page.input_value("#prompt") == "a lighthouse"
             and page.input_value("#negative") == ""
             and tail.locator(".chip").count() == 0
             and tail.is_hidden(),
@@ -487,9 +488,10 @@ def main():
             "match" in offered and "1024x1024" in offered and "2560x1440" in offered,
             str(offered),
         )
+        # Edit opens on its own default, Match, so a non-square picture is not edited square.
         check(
-            "the shared size survives the mode switch",
-            page.input_value("#size") == "1024x1024",
+            "Edit opens on its own size, Match",
+            page.input_value("#size") == "match",
             page.input_value("#size"),
         )
         drawn = page.locator("size-chips button").evaluate_all(shapes)

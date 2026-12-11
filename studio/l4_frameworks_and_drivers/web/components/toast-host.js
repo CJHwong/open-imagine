@@ -58,6 +58,17 @@ class ToastHost extends LitElement {
   messages = [];
   counter = 1;
 
+  // A run bar that shows after a message is up would slide under it, Cancel and all, so the
+  // stack takes its place again whenever the bar's size changes. The bar is earlier in the
+  // markup, so it is here when the host connects.
+  connectedCallback() {
+    super.connectedCallback();
+    const bar = document.getElementById('shared-operation');
+    if (!bar || this.barWatch) return;
+    this.barWatch = new ResizeObserver(() => { if (this.messages.length) this.present(); });
+    this.barWatch.observe(bar);
+  }
+
   notify(kind, text) {
     const id = this.counter++;
     this.messages = this.messages.concat([{ id: id, kind: kind, text: text }]);
@@ -97,6 +108,16 @@ class ToastHost extends LitElement {
   clear() {
     if (!this.messages.length) return;
     this.messages = [];
+    this.requestUpdate();
+    this.updateComplete.then(() => this.present());
+  }
+
+  // A notice is about the workspace it was raised in, so it leaves with that workspace. A
+  // download's progress is not, and it stays until its own job closes it.
+  clearNotices() {
+    const left = this.messages.filter((message) => message.kind === 'progress');
+    if (left.length === this.messages.length) return;
+    this.messages = left;
     this.requestUpdate();
     this.updateComplete.then(() => this.present());
   }
@@ -148,6 +169,9 @@ const handle = {
   },
   clear: function () {
     if (host) host.clear();
+  },
+  clearNotices: function () {
+    if (host) host.clearNotices();
   },
   progress: function (text) {
     if (!host) return { set: function () {}, close: function () {} };

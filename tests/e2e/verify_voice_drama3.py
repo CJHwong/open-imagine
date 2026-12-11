@@ -158,9 +158,12 @@ with sync_playwright() as tool:
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="Drama-3", exact=True).click()
     page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
+    # Drama-3 has no duration, so its summary names none: not AuK's hidden 8 s, and not
+    # "Automatic duration" either.
+    summary = page.locator("details.voice-advanced summary").inner_text()
     check(
         "hidden AuK duration cannot label Drama output",
-        "Automatic duration" in page.locator("details.voice-advanced summary").inner_text(),
+        "8 s" not in summary and "duration" not in summary.lower(),
     )
     page.locator("details.voice-advanced").evaluate("(element) => element.open = true")
     page.locator("#voice-param-temperature").fill("1.1")

@@ -1407,9 +1407,12 @@ with sync_playwright() as playwright:
     )
 
     page.click("#go")
+    # The prompt stays in the box through a run, by the user's decision of 2026-12-11.
     check(
-        "Run empties the prompt, the negative and the seed",
-        page.input_value("#prompt") == "" and page.input_value("#negative") == "" and page.input_value("#seed") == "",
+        "Run keeps the prompt and empties the negative and the seed",
+        page.input_value("#prompt") == "make the sky warmer"
+        and page.input_value("#negative") == ""
+        and page.input_value("#seed") == "",
         repr(page.input_value("#prompt")),
     )
     check(

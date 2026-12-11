@@ -21,7 +21,7 @@ import './gallery-browser.js';
 import './gallery-tile.js';
 import './run-button.js';
 import {configureLookRows} from './look-rows.js';
-import {t, plural, refusal} from '../lib/i18n.js';
+import {t, plural, refusal, number} from '../lib/i18n.js';
 import {clock, seconds, spell} from '../lib/time-format.js';
 
 // What a run emptied, kept for this tab so a reload can still put it back. The reference
@@ -472,7 +472,7 @@ class MusicStudio extends HTMLElement {
             <select id="music-transcription-task"><option value="melody-full">${t('music.keep.melody_full')}</option><option value="melody-vocal">${t('music.keep.melody_vocal')}</option><option value="full">${t('music.planning.full')}</option></select></div>
       </section>
       <section class="music-generation-fields field prompt-field">
-        <div class="music-lyrics-fields field"><div class="field-head"><label for="music-lyrics">${t('music.field.lyrics')}</label></div>
+        <div class="music-lyrics-fields field"><div class="field-head"><label for="music-lyrics">${t('music.field.lyrics')}</label><span class="caption num" id="music-lyrics-count" aria-live="polite"></span></div>
           <textarea id="music-lyrics" rows="6" placeholder="${t('music.lyrics.placeholder')}"></textarea>
           <span class="caption">${t('music.lyrics.hint')}</span>
           <details class="music-tag-guide"><summary>${t('music.lyrics.tags')}</summary>
@@ -728,7 +728,10 @@ class MusicStudio extends HTMLElement {
     this.capabilities = options.capabilities;
     const caps = this.capabilities;
     this.controls.querySelector('#music-style').maxLength = caps.max_style_characters;
-    this.controls.querySelector('#music-lyrics').maxLength = caps.max_lyrics_characters;
+    // Lyrics over the limit stay whole, so nothing is cut without a word: the count beside
+    // the field turns red and the run waits. A paste from a model with a longer limit, such
+    // as 20000 characters on the Mac against 600 on CUDA, meets the same rule.
+    this.controls.querySelector('#music-lyrics').removeAttribute('maxlength');
     this.controls.querySelector('#music-abc').maxLength = caps.max_score_characters;
     this.controls.querySelector('#music-loading-note').textContent = caps.loading_note;
     if (this.keeping === undefined) this.setKeeping(options.keeping());
@@ -1442,8 +1445,14 @@ class MusicStudio extends HTMLElement {
       transcribe || scoreOnly ? null : t('music.summary.guidance', {value: draft.cfg_scale}),
       seed ? t('music.summary.seed', {value: seed}) : t('music.summary.random_seed'),
     ].filter(Boolean).join(t('ui.list.separator'));
-    const ready = !this.recording && !this.recordingPending
-      && (transcribe ? Boolean(this.reference) : draft.style.trim() && (draft.instrumental || draft.lyrics.trim()) && (!needsReference || this.reference));
+    const lyricsLimit = this.capabilities?.max_lyrics_characters || Infinity;
+    const lyricsOver = !transcribe && draft.lyrics.length > lyricsLimit;
+    const lyricsCount = this.controls.querySelector('#music-lyrics-count');
+    lyricsCount.textContent = Number.isFinite(lyricsLimit)
+      ? t('music.lyrics.count', {count: number(draft.lyrics.length), limit: number(lyricsLimit)}) : '';
+    lyricsCount.classList.toggle('is-over', lyricsOver);
+    const missing = this.missingInput(draft, transcribe, needsReference, lyricsOver ? lyricsLimit : 0);
+    const ready = !this.recording && !this.recordingPending && !missing;
     this.controls.disabled = this.busy || this.hidden;
     this.querySelectorAll('[data-music-send]').forEach(button => { button.disabled = this.busy || button.dataset.stub === 'true'; });
     this.querySelectorAll('[data-music-reuse]').forEach(button => { button.disabled = this.busy; });
@@ -1465,7 +1474,7 @@ class MusicStudio extends HTMLElement {
     if (downloadAll) downloadAll.disabled = !this.songs.length;
     if (clearAll) clearAll.disabled = !this.songs.length || this.busy;
     this.querySelectorAll('[data-music-cover]').forEach(button => { button.disabled = this.busy; });
-    this.syncRunButton(draft, ready);
+    this.syncRunButton(draft, ready, missing);
     const generating = this.pending || this.operation?.kind === 'music';
     const previewingGeneration = generating && this.showGeneration !== false;
     const generationView = this.querySelector('.music-generation');
@@ -1493,7 +1502,7 @@ class MusicStudio extends HTMLElement {
       : t('music.shelf.tab', {count: shelf});
     const progress = this.operation?.progress || {};
     this.querySelector('.music-generation-label').textContent = this.operation?.status === 'stopping' ? t('music.generation.stopping')
-      : progress.stage === 'preparing' ? t('music.generation.loading') : progress.stage === 'transcribing' ? t('music.generation.transcribing_reference') : (t({plan: 'music.generation.composing', transcribe: 'music.generation.transcribing', cover: 'music.generation.covering'}[this.operation?.mode || draft.mode] || 'music.generation.generating'));
+      : progress.stage === 'preparing' ? t('music.generation.loading') : progress.stage === 'transcribing' ? t('music.generation.transcribing_reference') : this.runVerb(this.operation?.mode || draft.mode);
     const model = this.operation?.model || this.capabilities?.name;
     const progressText = progress.total > 0 ? t('music.generation.steps', {step: progress.step, total: progress.total})
       : progress.step > 0 ? plural(progress.step, t('music.generation.tokens')) : t('music.generation.composing_recording');
@@ -1513,9 +1522,22 @@ class MusicStudio extends HTMLElement {
       Math.floor(elapsed / 60) + ':' + String(elapsed % 60).padStart(2, '0');
     this.syncBackgroundPlayback();
   }
+  // What the run still needs, in the order a person fills the form, or empty when it is ready.
+  missingInput(draft, transcribe, needsReference, lyricsLimit) {
+    if (transcribe) return this.reference ? '' : t('music.run.need_recording');
+    if (!draft.style.trim()) return t('music.run.need_style');
+    if (lyricsLimit) return t('music.run.lyrics_too_long', {count: number(draft.lyrics.length), limit: number(lyricsLimit)});
+    if (needsReference && !this.reference) return t('music.run.need_recording');
+    return '';
+  }
+  // The verb of a run of this mode, which the stage and the button both show.
+  runVerb(mode) {
+    return t({plan: 'music.generation.composing', transcribe: 'music.generation.transcribing', cover: 'music.generation.covering'}[mode] || 'music.generation.generating');
+  }
   // The run button is the shared one, and it keeps its verb. The shared status bar owns
-  // Cancel, so this button waits disabled while a run goes.
-  syncRunButton(draft, ready) {
+  // Cancel, so this button waits disabled while a run goes. Its second line says what the
+  // form still needs, or that this tab's run is going, and the time only when neither holds.
+  syncRunButton(draft, ready, missing) {
     if (!this.generateButton) return;
     const own = this.ownOperation;
     const stopping = Boolean(own) && (this.stopping || own.status === 'stopping');
@@ -1531,8 +1553,9 @@ class MusicStudio extends HTMLElement {
     }
     this.generateButton.disabled = state !== 'idle' || !this.capabilities || !ready || this.busy;
     if (sub) sub.textContent = starting ? t('music.run.preparing')
-      : this.recording ? t('music.run.stop_recording_first')
-        : this.estimateText(draft) || t(MODE_CAPTIONS[draft.mode] || 'music.mode_caption.generate');
+      : own ? this.runVerb(own.kind === 'music' ? own.mode : draft.mode)
+        : this.recording ? t('music.run.stop_recording_first')
+          : missing || this.estimateText(draft) || t(MODE_CAPTIONS[draft.mode] || 'music.mode_caption.generate');
   }
   setOperation(operation) {
     if (operation?.kind === 'music' && this.operation?.id !== operation.id) this.showGeneration = true;

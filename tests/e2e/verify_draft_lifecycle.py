@@ -43,8 +43,9 @@ with sync_playwright() as tool:
     page.wait_for_timeout(500)
     page.reload()
     ready(page)
-    assert page.input_value("#prompt") == ""
-    print("PASS Image success after reload clears the stored submitted inputs", flush=True)
+    # The prompt stays after a run, by the user's decision of 2026-12-11; the rest clears.
+    assert page.input_value("#prompt") == "A blue ceramic bowl", page.input_value("#prompt")
+    print("PASS Image success after reload clears the stored submitted inputs but the prompt", flush=True)
 
     page.get_by_role("button", name="Edit this", exact=True).click()
     mark = page.get_by_label("Mark the area to change")
@@ -167,9 +168,9 @@ with sync_playwright() as tool:
     page.wait_for_timeout(500)
     page.reload()
     ready(page)
-    assert page.input_value("#video-prompt") == ""
+    assert page.input_value("#video-prompt") == "A quiet lake under the moon", page.input_value("#video-prompt")
     assert page.input_value("#video-seed") == "41"
-    print("PASS Video completion clears words and keeps its saved settings", flush=True)
+    print("PASS Video completion keeps its prompt and its saved settings", flush=True)
 
     # Templates marked their blanks as [name] before they took {{name}}. A draft kept from then
     # gets its template blanks back as {{..}}, so the run still waits for them; a bracket the

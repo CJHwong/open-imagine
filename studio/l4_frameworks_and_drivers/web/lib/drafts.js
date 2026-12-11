@@ -70,7 +70,7 @@ function createDrafts(page) {
     const name = key(workspace);
     const version = epoch;
     try {
-      const next = record(operation.status === 'succeeded' ? page.empty(workspace, submitted.inputs) : submitted.inputs);
+      const next = record(page.afterRun(workspace, submitted.inputs, operation.status === 'succeeded'));
       const saved = await queue(() => version === epoch && page.keeping() ? saveDraft(name, next, submitted.id) : false);
       if (!saved || version !== epoch || name !== key(workspace) || records[name]?.id !== submitted.id) return;
       records[name] = next;

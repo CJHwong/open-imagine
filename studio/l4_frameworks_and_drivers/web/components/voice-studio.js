@@ -289,7 +289,8 @@ class VoiceStudio extends LitElement {
   }
   get reason() {
     if (!this.ready) return t('voice.reason.connecting');
-    if (this.locked) return t('voice.reason.operationActive');
+    // This tab's own run says it is going; only a run from elsewhere is another task.
+    if (this.locked) return this.busy ? t('voice.reason.generating') : t('voice.reason.operationActive');
     if (this.recording) return t('voice.reason.stopRecording');
     if (this.referenceBusy) return this.recordingPending ? t('voice.status.openingMicrophone') : t('voice.status.preparingReference');
     if (this.needsReference && !this.reference) return t('voice.reason.addReference');
@@ -1297,7 +1298,7 @@ class VoiceStudio extends LitElement {
             <span class="caption">${t('voice.reference.transcriptHint')}</span></label>` : nothing}
         </section>` : nothing}
         <details class="voice-advanced">
-          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? secondsText(this.seconds) : t('voice.advanced.automaticDuration')}${t('ui.list.separator')}${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
+          <summary>${t('voice.advanced.summary')} <span class="values num">${!this.hasParam('seconds') ? '' : this.seconds > 0 ? secondsText(this.seconds) + t('ui.list.separator') : t('voice.advanced.automaticDuration') + t('ui.list.separator')}${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
           <div class="advanced">
             ${this.hasParam('seconds') ? html`<div class="field">
               <div class="field-head"><label for="voice-seconds">${t('voice.advanced.duration')}</label><span class="caption">${t('voice.advanced.seconds')}</span></div>

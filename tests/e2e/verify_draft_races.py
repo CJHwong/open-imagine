@@ -18,7 +18,7 @@ with sync_playwright() as tool:
       let inputs = {prompt: 'first words'};
       const controller = configure({clientId: 'client', keeping: () => true, blocked: () => false,
         backend: () => backend, snapshot: () => inputs, restore: (workspace, value) => { inputs = value; },
-        empty: () => ({prompt: ''}), notify: (kind, message) => { throw new Error(message); }});
+        afterRun: (workspace, value, succeeded) => succeeded ? {prompt: ''} : value, notify: (kind, message) => { throw new Error(message); }});
       while (controller.loading()) await new Promise(resolve => setTimeout(resolve, 10));
       const second = {id: 'second-draft', updatedAt: 1, inputs: {prompt: 'second words'}};
       await storage.saveDraft('image:second', second);

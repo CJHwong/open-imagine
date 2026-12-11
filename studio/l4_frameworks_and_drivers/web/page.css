@@ -213,6 +213,7 @@
   .workspace-tabs button[aria-pressed=true] { background: var(--chrome); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
   .workspace-tabs button:focus-visible { outline: 1.5px solid var(--accent); }
   .workspace-tabs button:disabled { cursor: progress; }
+  .workspace-tabs button:disabled:not([aria-pressed=true]):not([aria-busy=true]) { opacity: .45; }
   .workspace-tabs button[aria-busy=true] { color: var(--text-2); justify-content: center; }
   .workspace-picker { display: none; }
   #workspace-menu { left: 0; right: auto; min-width: 200px; }
@@ -1073,6 +1074,13 @@
      them pressable. A run leaves them disabled anyway, and `disabled` wins over this. */
   #form[data-panel-held=true] .controls #rewrite-toggle,
   #form[data-panel-held=true] .controls #video-rewrite-toggle { pointer-events: auto; }
+  /* The prompt boxes take typing during a run; only a rewrite, which writes into them, holds
+     them. lib/form.js keeps the same rule for the keyboard. */
+  #form[data-panel-held=true]:not([data-prompt-held=true]) .controls :is(#prompt, #video-prompt) { pointer-events: auto; }
+  /* A box that takes typing does not look held: the panel dims around the prompt field. */
+  #form[data-panel-held=true]:not([data-prompt-held=true]) .controls { opacity: 1; }
+  #form[data-panel-held=true]:not([data-prompt-held=true]) .controls > :not(.mode-controls),
+  #form[data-panel-held=true]:not([data-prompt-held=true]) .mode-controls > :not(.prompt-field) { opacity: .58; }
   .field { display: flex; flex-direction: column; gap: 8px; }
   /* One label row height in every panel: a row with a pill beside its label is 24 px, so a
      row without one keeps that height instead of pulling its field 6 px closer. */
@@ -1946,6 +1954,7 @@
      words. Without the second rule it drops back to six rows the moment the
      field loses focus, which is the size the reading eye had to leave. */
   .music-lyrics-fields textarea { min-height: 148px; }
+  #music-lyrics-count.is-over { color: var(--danger); }
   .music-lyrics-fields textarea:focus, .music-lyrics-fields textarea.expanded-editor,
   .music-lyrics-fields textarea:not(:placeholder-shown) { min-height: clamp(220px, 42dvh, 440px); }
   .music-lyrics-tags { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 2px; line-height: 1.45; }
