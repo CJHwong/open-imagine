@@ -114,11 +114,24 @@ MINIMAX_H3_CUDA_MAX_DIMENSION = MAX_DIMENSION
 # * cold, the load inside the run. ** its last minute ran beside a disk walk on the same machine,
 # which can only lower MemAvailable, so the reading may sit high: kept, as the safe side.
 # An extend's source length adds no rows, and the two lengths read within 0.9 GiB of each other.
-# No edit ran yet, and no video to audio of 1280 x 704 past 124 frames, so past 33854 rows a
-# video to audio names no figure.
-BASE_EDIT_LINE: PeakLine | None = None
+#
+# The est rows of 2026-12-11 on main b660e3ef (ledger-spark-ops.md) add the edit and the long
+# video to audio, by the same rule, warm, seed 0, against a baseline of 118.99 GiB. The sources
+# are testsrc2 at 24 fps with an AAC sound; an edit's pictures are 1280 x 704. Its source rides
+# as a clip, and its rows include the target, the pictures and the source.
+#
+#   mode     canvas       source  target / pictures      rows    reading   point
+#   V2A      512 x 288      124     -                     5886    70.77 *   72.3
+#   V2A      1280 x 704     345     -                    91790    90.43     92.0
+#   V2A      1152 x 896     345     -                   104974    95.63     97.2
+#   edit     1280 x 704     124   1280 x 704 x 124, 1    40508    75.66     77.2
+#   edit     1280 x 704     124   1280 x 704 x 124, 9    47932    81.92     83.5
+#
+# * cold, the first run of that studio. The V2A of 1152 x 896 is the largest canvas the child
+# reads a source on, for the longest source, so a video to audio of unknown size reads its point.
+BASE_EDIT_LINE = PeakLine(((40508, 77.2), (47932, 83.5)))
 BASE_EXTEND_LINE = PeakLine(((7442, 72.3), (42770, 78.3), (96250, 102.3)))
-BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9)))
+BASE_SCORE_LINE = PeakLine(((5886, 72.3), (15982, 72.3), (33854, 74.9), (91790, 92.0), (104974, 97.2)))
 # A Generate with a reference clip or a sound on base H3: the Spark est rows of 2026-12-11
 # (ledger-spark-ops.md), the studio API on h3c/cuda 1e03b4e7, NVFP4, seed 42, the full schedule,
 # reference_edge 288, warm, one job at a time. The reading is how far MemAvailable fell below the

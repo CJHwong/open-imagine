@@ -9,8 +9,8 @@ measurements plus 1.5 and 2.4 GiB. The line between the two sizes is straight in
 latent tokens the transformer sees, and the top segment continues past the largest measured
 clip. Each picture adds 3.5 GiB and a track adds 1.0 for the cold case the peak must cover.
 
-The other modes and a Generate with a clip or a sound read their own lines, as on base H3
-(`memory_estimate.CudaFit`).
+Edit, extend, video to audio and a Generate with a clip or a sound read their own measured lines,
+as on base H3 (`memory_estimate.CudaFit`).
 """
 
 from collections.abc import Mapping
@@ -31,11 +31,32 @@ FLASH_CUDA_MAX_PICTURES = 9
 FLASH_CUDA_MEASURED_PICTURES = 2
 FLASH_CUDA_MAX_STILLS = 2
 FLASH_CUDA_MAX_DIMENSION = 1280
-# Edit, extend and video to audio on Flash: the Spark calibration of 2026-12-10
-# (ledger-spark-ops.md) sets these. Until then each mode is unmeasured.
-FLASH_EDIT_LINE: PeakLine | None = None
-FLASH_EXTEND_LINE: PeakLine | None = None
-FLASH_SCORE_LINE: PeakLine | None = None
+# Edit, extend and video to audio on Flash: the Spark est rows of 2026-12-11 on main b660e3ef
+# (ledger-spark-ops.md), the studio API, warm, seed 0, six steps, against a baseline of
+# 118.99 GiB. Each point takes the larger of the cold load's 48.96 and its reading, keeps 1.5 GiB
+# above it, and rounds up to the next 0.1 GiB. Two source lengths share an extend's rows; the
+# point takes the larger reading. The rows count as on base H3 (`memory_estimate`).
+#
+#   mode     canvas       source  new / pictures   rows    reading   point
+#   extend   512 x 288       49   124               7442    48.40     50.5
+#   extend   512 x 288      145   124               7442    48.65     50.5
+#   extend   1280 x 704      49   124              42770    60.28     62.5
+#   extend   1280 x 704     145   124              42770    60.93     62.5
+#   extend   1280 x 704     145   328              96250    81.58     83.1
+#   V2A      512 x 288      124     -               5886    51.56     53.1
+#   V2A      512 x 288      345     -              15982    52.55     54.1
+#   V2A      1280 x 704     124     -              33854    53.08     54.6
+#   V2A      1280 x 704     345     -              91790    62.45     64.0
+#   edit     1280 x 704     124   1 picture        40508    60.67     62.2
+#   edit     1280 x 704     124   9 pictures       47932    65.58     67.1
+#
+# The Flash warmup, a V2A of 512 x 288 from 124 frames, read 65.68 and sets no point: base H3 was
+# still resident when it began, and Flash's own load in it was 47.9 GiB from the baseline.
+# No video to audio of 1152 x 896 ran on Flash, so past 91790 rows, which includes a source of
+# unknown size at the longest length, a video to audio names no figure.
+FLASH_EDIT_LINE = PeakLine(((40508, 62.2), (47932, 67.1)))
+FLASH_EXTEND_LINE = PeakLine(((7442, 50.5), (42770, 62.5), (96250, 83.1)))
+FLASH_SCORE_LINE = PeakLine(((5886, 53.1), (15982, 54.1), (33854, 54.6), (91790, 64.0)))
 # A Generate with a reference clip or a sound on Flash: the same Spark est rows as base H3's
 # media line, six steps. Each point takes the larger of the cold load's 48.96 and its reading,
 # keeps 1.5 GiB above it, and rounds up to the next 0.1 GiB.
