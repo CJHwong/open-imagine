@@ -499,7 +499,7 @@ function openCount() {
   const help = document.createElement('p');
   help.className = 'control-help menu-help';
   help.id = 'count-help';
-  help.textContent = t('page.count.title');
+  help.textContent = t(editing() ? 'page.count.titleEdit' : 'page.count.title');
   countMenu.append(help);
   page.el.countToggle.setAttribute('aria-describedby', help.id);
   for (let count = 1; count <= countLimit(); count++) {

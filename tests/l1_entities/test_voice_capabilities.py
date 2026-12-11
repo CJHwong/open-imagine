@@ -1,6 +1,6 @@
 import pytest
 
-from studio.l1_entities.errors import InvalidJob, UnsupportedMode
+from studio.l1_entities.errors import InvalidJob, InvalidSetting, UnsupportedMode
 from studio.l1_entities.voice_capabilities import Capabilities, Choice, Estimate, ModeSpec, ParamSpec, Template
 
 SECONDS = ParamSpec(id="seconds", kind="number", default=0, minimum=0, maximum=120, step=0.5)
@@ -45,6 +45,21 @@ def test_fields_the_mode_does_not_declare_are_ignored():
 def test_bad_values_are_refused_with_the_rule(field, value, message):
     with pytest.raises(InvalidJob, match=message):
         DESIGN.parse_options({field: value})
+
+
+@pytest.mark.parametrize(
+    "field, value, code",
+    [
+        ("seconds", "121", "setting.range"),
+        ("seconds", "abc", "setting.number"),
+        ("steps", "4.5", "setting.whole"),
+        ("convert", "s2t", "setting.choice"),
+    ],
+)
+def test_a_voice_refusal_names_its_rule_by_code_for_the_page(field, value, code):
+    with pytest.raises(InvalidSetting) as refused:
+        DESIGN.parse_options({field: value})
+    assert refused.value.code == code and refused.value.values["setting"] == field
 
 
 def test_a_one_sided_range_is_checked_on_its_one_side():

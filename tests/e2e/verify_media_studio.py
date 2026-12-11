@@ -1641,7 +1641,7 @@ with sync_playwright() as playwright:
     check(
         "video shows one status and a visible lock while the run waits for the server",
         starting_locked["disabled"]
-        and starting_locked["label"] == "Generate"
+        and starting_locked["label"] == "Generate video"
         and starting_locked["panelHeld"]
         and starting_locked["durationPointerLocked"]
         and float(starting_locked["controlsOpacity"]) < 1
@@ -1658,7 +1658,7 @@ with sync_playwright() as playwright:
     )
     check(
         "the run button keeps its verb and stays disabled while the render runs",
-        foreign_run_state["disabled"] and foreign_run_state["label"] == "Generate",
+        foreign_run_state["disabled"] and foreign_run_state["label"] == "Generate video",
         str(foreign_run_state),
     )
     page.wait_for_function(
@@ -1844,7 +1844,7 @@ with sync_playwright() as playwright:
     )
     stub_card = page.locator("#video-gallery .video-gallery-item").first
     stub_details = stub_card.inner_text()
-    seed_match = re.search(r"Random seed\s+(\d+)", page.locator("#video-output-details").inner_text())
+    seed_match = re.search(r"\bSeed\s+(\d+)", page.locator("#video-output-details").inner_text())
     check(
         "selected stub output uses the image-style caption and metadata row",
         "A kite rises as the camera pans across the shore" in page.locator("#video-output-details").inner_text()
@@ -2248,7 +2248,7 @@ with sync_playwright() as playwright:
         and generated_card.locator(".video-clip-thumb .video-gallery-sheet").count() == 1
         and "96 \u00d7 64" in generated_details
         and re.search(r"12 frames", generated_details) is not None
-        and re.search(r"Random seed\s+7", generated_details) is not None
+        and re.search(r"\bSeed\s+7", generated_details) is not None
         and "2 image references" in generated_details
         and "Took 1 min 23 s" in generated_details
         and "1 min 23 s" in generated_details
@@ -2707,11 +2707,11 @@ with sync_playwright() as playwright:
         and edit_form["templatesPill"] is True
         and edit_form["promptLabel"] == "What to change"
         and "pick an effect" in edit_form["placeholder"].lower()
-        and edit_form["runLabel"] == "Edit"
+        and edit_form["runLabel"] == "Edit video"
         and edit_form["shapeOffered"] is False
         and edit_form["adapterRow"] is False
         and edit_form["adapterName"] == "Effect"
-        and edit_form["panelHead"] == "Clip to edit"
+        and edit_form["panelHead"] == "Source clip"
         and "Optional" not in edit_form["zone"]
         and edit_form["runDisabled"] is True,
         json.dumps(edit_form),
@@ -2747,7 +2747,7 @@ with sync_playwright() as playwright:
         "an edit refuses an image and offers video files only",
         refused["accept"] == ".mp4,.m4v,.mov,.webm,.ogv"
         and refused["references"] == 0
-        and "Add the clip to edit" in refused["zone"]
+        and "Add the source clip" in refused["zone"]
         and "choose a video file" in refused["error"],
         json.dumps(refused),
     )

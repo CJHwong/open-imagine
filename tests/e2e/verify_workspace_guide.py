@@ -33,7 +33,7 @@ with sync_playwright() as p:
         for workspace, topic in [
             ("image", "Mark a region"),
             ("video", "Fast mode"),
-            ("voice", "Audio token limit"),
+            ("voice", "Token limit"),
             ("music", "Edit score"),
         ]:
             switch_workspace(page, workspace)
@@ -102,7 +102,7 @@ with sync_playwright() as p:
     assert sheet.count() == 0
     toggle.click()
     assert "without a transcript" in sheet.inner_text()
-    assert "Audio token limit" not in sheet.inner_text()
+    assert "Token limit" not in sheet.inner_text()
     page.keyboard.press("Escape")
     print("PASS a model change reaches its own help", flush=True)
     catalog = page.request.get(URL + "/api/v1/studio").json()["video"]["backends"]

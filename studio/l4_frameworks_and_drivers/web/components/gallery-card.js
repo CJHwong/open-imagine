@@ -8,7 +8,7 @@
 import {LitElement, html, nothing} from '/page/vendor/lit.js';
 import {pencilLoop, playingMark, starMark} from './gallery-marker.js';
 import {TileWords} from './gallery-tile.js';
-import {t} from '../lib/i18n.js';
+import {t, label} from '../lib/i18n.js';
 import {seconds} from '../lib/time-format.js';
 
 const WORKSPACE_KEYS = {
@@ -55,7 +55,7 @@ class GalleryCard extends LitElement {
       ? html`<span class="gallery-batch-count">${t('gallery.batch.count', {count: row.batch.length})}</span>` : nothing}`;
     const foot = html`<span class="gallery-card-foot">
           <span class="no">${row.batch ? t('gallery.batch.label') : String(item.number).padStart(2, '0')}</span>
-          ${item.mode ? html`<span class="gallery-card-mode">${item.mode}</span>` : nothing}
+          ${item.mode ? html`<span class="gallery-card-mode">${label('mode', item.mode, item.mode)}</span>` : nothing}
         </span>`;
     return html`<article class="gallery-card${this.checked ? ' checked' : ''}${this.playing ? ' is-playing' : ''}">
       <button type="button" class=${'frame gallery-card-pick' + (this.selected && !row.batch ? ' selected' : '')}

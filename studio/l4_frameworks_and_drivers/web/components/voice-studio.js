@@ -1219,7 +1219,7 @@ class VoiceStudio extends LitElement {
             <span class="caption">${t('voice.reference.transcriptHint')}</span></label>` : nothing}
         </section>` : nothing}
         <details class="voice-advanced">
-          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? secondsText(this.seconds) : t('voice.advanced.automaticDuration')}, ${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
+          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? secondsText(this.seconds) : t('voice.advanced.automaticDuration')}${t('ui.list.separator')}${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
           <div class="advanced">
             ${this.hasParam('seconds') ? html`<div class="field">
               <div class="field-head"><label for="voice-seconds">${t('voice.advanced.duration')}</label><span class="caption">${t('voice.advanced.seconds')}</span></div>

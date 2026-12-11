@@ -44,7 +44,8 @@ class ReferenceList extends LitElement {
   note() {
     const references = get('references') || [];
     if (!references.length) return '';
-    if (get('mode') !== 'edit') return t('image.refs.note_replace');
+    // One picture is replaced by the next. A mode that takes more counts them, as Edit does.
+    if (page.limit() <= 1) return t('image.refs.note_replace');
     const last = references[references.length - 1];
     const values = {count: references.length, limit: page.limit()};
     return last.width
@@ -59,9 +60,13 @@ class ReferenceList extends LitElement {
     const limit = page.limit();
     const count = references.length;
     const importing = get('importing');
+    // A mode that takes one picture replaces it; one that takes more adds them, Generate or Edit.
+    const adds = editing || limit > 1;
+    const starting = document.querySelector('#reference-field .generate-only');
+    if (starting) starting.textContent = t(limit > 1 ? 'page.reference.startingMany' : 'page.reference.starting');
     return html`<div class="refs-empty" id="refs-empty" role="button" tabindex="0" ?hidden=${count > 0 || importing}>${icon('image')}
       <div><strong id="refs-title">${editing ? t('image.refs.add_title') : t('image.refs.start_title')}</strong>
-        <span id="refs-sub">${editing ? t('image.refs.add_sub', {limit}) : t('image.refs.start_sub')}</span></div></div>
+        <span id="refs-sub">${adds ? t('image.refs.add_sub', {limit}) : t('image.refs.start_sub')}</span></div></div>
       <div class="thumbs" id="thumbs">${references.map((reference, index) => html`
         <div class="thumb"><img src=${studioImageDataUrl(reference.b64)} alt=${reference.name}>
           <span class="reference-caption">${reference.name}</span>
@@ -69,8 +74,8 @@ class ReferenceList extends LitElement {
             @click=${(event) => { event.stopPropagation(); page.remove(index); }}>
             ${icon('x')}<span class="control-label">${t('ui.action.remove')}</span></button></div>`)}
         ${importing ? importBusyTile(importing) : ''}
-        ${editing && !importing && count && count < limit ? html`<div class="add-tile" role="button" tabindex="0" aria-label=${t('image.refs.add_title')}>${icon('plus')}</div>` : ''}</div>
-      ${count && !editing
+        ${adds && !importing && count && count < limit ? html`<div class="add-tile" role="button" tabindex="0" aria-label=${t('image.refs.add_title')}>${icon('plus')}</div>` : ''}</div>
+      ${count && !adds
         ? html`<div class="refs-note" id="refs-note" role="button" tabindex="0">${this.note()}</div>`
         : html`<div class="refs-note" id="refs-note" ?hidden=${count === 0}>${this.note()}</div>`}`;
   }

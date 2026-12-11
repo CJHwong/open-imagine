@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, OperationMissing, QueueFull
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, InvalidSetting, OperationMissing, QueueFull
 from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
@@ -429,6 +429,9 @@ class InMemoryOperationGateway(OperationGateway):
                 finished_at=self._clock(),
                 error=str(error),
             )
+            # A refusal with a code lets a page write it in its own language.
+            if isinstance(error, InvalidSetting):
+                self._records[operation_id].update(error_code=error.code, error_values=dict(error.values))
             # Only the operation that holds the slot may free it. A queued one that fails
             # before its turn leaves the active operation where it is.
             if self._active == operation_id:

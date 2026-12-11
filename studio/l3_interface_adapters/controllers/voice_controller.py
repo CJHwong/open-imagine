@@ -114,7 +114,7 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     if template is not None and template.target == "voice":
         options["voice"] = text_template
     if mode.id == "design" and not str(options.get("voice", "")).strip():
-        raise InvalidJob("Describe the voice to build under voice.")
+        raise InvalidJob("Describe the voice to build in Voice description.")
     references: tuple[ReferenceAudio, ...] = (_reference(payload["reference"]),) if payload.get("reference") else ()
     mode.check_references(len(references))
     if references and references[0].seconds > capabilities.max_reference_seconds:

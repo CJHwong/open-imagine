@@ -378,8 +378,8 @@ BASE_EDIT = replace(
 
 
 AUDIO_TRACK_NOTE = (
-    "Turn off to make a clip with no sound. The picture stays the same, and the run skips the sound's "
-    "decode. A clip that follows an audio track keeps that track as its sound."
+    "Turn off to make a clip with no sound. The run skips the sound's decode. The picture stays the "
+    "same. A clip that follows an audio track keeps that track as its sound."
 )
 
 # 175 frames is 7.3 s at 24 fps. Measured on 2026-11-07 on the same machine through the Studio API,

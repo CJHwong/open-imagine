@@ -1493,6 +1493,7 @@ The client downloads partial batch results before reporting a terminal failure.
 Invalid requests return `400`; a busy synchronous route or stale cancellation returns `409`.
 A full asynchronous queue returns `429`. Missing Music support returns `503`.
 Engine failures appear in the operation's `error` field. Poll a queued operation instead of retrying it.
+A refused setting also sets `error_code`, such as `setting.range`, and `error_values` with the setting and its limits. `error` keeps the English sentence.
 Public results expire after at most ten minutes. The 32-operation and 256 MiB limits can evict them sooner, including metadata.
 Restarting the server clears public history. Private results remain encrypted for one hour after completion and survive restart.
 Expired or deleted results return `404`. Save downloads promptly; browser Keep is separate.

@@ -312,7 +312,7 @@
         <details id="look" open>
           <summary><span data-i18n="page.look.open">Look</span> <look-values class="values" data-form="image" id="look-values"></look-values></summary>
           <look-rows class="look" data-form="image" id="look-rows"></look-rows>
-          <p class="look-note"><span class="generate-only" data-i18n="page.look.noteGenerate">Each pick adds a sentence after your prompt.</span><span class="edit-only" data-i18n="page.look.noteEdit">Each pick adds a sentence after your instruction, and a Retouch pick applies to the area you mark.</span> <span data-i18n="page.look.noteRewrite">The Rewrite button writes out the words you typed, and the words in the marked areas. The Look is added after them.</span></p>
+          <p class="look-note"><span class="generate-only" data-i18n="page.look.noteGenerate">Each pick adds a sentence after your prompt.</span><span class="edit-only" data-i18n="page.look.noteEdit">Each pick adds a sentence after your instruction, and a Retouch pick applies to the area you mark.</span> <span class="generate-only" data-i18n="page.look.noteRewriteGenerate">Rewrite expands your prompt. Look options come after it.</span><span class="edit-only" data-i18n="page.look.noteRewrite">Rewrite expands your prompt and the instructions for marked areas. Look options come after them.</span></p>
         </details>
 
         <details id="advanced">
@@ -669,6 +669,10 @@
       if (typeof template.hint === 'string') template.hint = label('template', name + '.hint', template.hint);
       const translated = (template.translations || []).find(item => item.locale.toLowerCase() === window.studioI18n.locale().toLowerCase());
       template.template_locale = translated?.locale || 'en';
+      // A field's label is the table's word for its id. The server sends only the id.
+      (template.fields || []).forEach(field => {
+        field.label = field.label || label('templatefield', field.id, undefined);
+      });
       if (!translated) return;
       template.display_name = translated.name;
       template.hint = translated.hint;
@@ -698,6 +702,14 @@
         if (Array.isArray(avoid) && typeof avoid[0] === 'string') avoid[0] = label('lookoption', avoid[0], avoid[0]);
       });
     }
+    const english = window.STUDIO_FALLBACK || window.STUDIO_STRINGS || {};
+    // A generic key holds one backend's words. A backend whose own English differs keeps its
+    // own words, or takes the key that carries its id, so one model never shows another's text.
+    function modeText(key, text, backend) {
+      const generic = english['label.mode.' + key];
+      if (generic === undefined || generic === text || !backend) return label('mode', key, text);
+      return label('mode', key + '.' + backend, text);
+    }
     function translateMode(mode, backend) {
       if (!mode || typeof mode.id !== 'string') return;
       if (typeof mode.label === 'string') mode.label = label('mode', mode.id, mode.label);
@@ -705,8 +717,8 @@
       // A sized source mode remakes a clip it is given, so it does not borrow the words of a
       // mode with the same id that changes a clip in place: its key carries the flag.
       const textKey = mode.id + (mode.sized_source ? '.sized' : '');
-      if (typeof mode.placeholder === 'string') mode.placeholder = label('mode', textKey + '.placeholder', mode.placeholder);
-      if (typeof mode.run_label === 'string') mode.run_label = label('mode', mode.id + '.run', mode.run_label);
+      if (typeof mode.placeholder === 'string') mode.placeholder = modeText(textKey + '.placeholder', mode.placeholder, backend);
+      if (typeof mode.run_label === 'string') mode.run_label = modeText(mode.id + '.run', mode.run_label, backend);
       if (typeof mode.no_fast === 'string' && mode.no_fast) mode.no_fast = label('mode', mode.id + '.noFast', mode.no_fast);
       // A hint belongs to the mode and the model that wrote it: two backends can offer
       // the same mode with different words, so the backend id joins the key.
@@ -734,11 +746,14 @@
       if (typeof capabilities.description === 'string' && typeof backend === 'string') {
         capabilities.description = label('backend', backend, capabilities.description);
       }
+      // The same backend id runs on both machines, and a note says how this machine's engine
+      // behaves, so a CUDA engine's note carries the engine in its key.
+      const noteId = capabilities.engine === 'cuda' ? backend + '_cuda' : backend;
       if (capabilities.fast_mode_note && typeof capabilities.fast_mode_note === 'string' && typeof backend === 'string') {
-        capabilities.fast_mode_note = label('fastmode', backend, capabilities.fast_mode_note);
+        capabilities.fast_mode_note = label('fastmode', noteId, capabilities.fast_mode_note);
       }
       if (capabilities.audio_track_note && typeof capabilities.audio_track_note === 'string' && typeof backend === 'string') {
-        capabilities.audio_track_note = label('audiotrack', backend, capabilities.audio_track_note);
+        capabilities.audio_track_note = label('audiotrack', noteId, capabilities.audio_track_note);
       }
       // The note a model shows before its first load belongs to the backend that wrote it.
       if (capabilities.loading && typeof capabilities.loading.note === 'string' && typeof backend === 'string') {
@@ -1508,7 +1523,9 @@
     // The run button's verb comes from the same mode, and it is the image form's own
     // `run-button`, so its Generate and Edit are drawn once for both workspaces.
     document.getElementById('video-run-labels').dataset.mode = mode.id;
-    document.getElementById('video-run-labels').dataset.label = source ? mode.run_label : '';
+    // Every video mode names its verb the same way, "Generate video" or "Extend video". A mode
+    // whose record names none takes the table's verb for its id.
+    document.getElementById('video-run-labels').dataset.label = mode.run_label || window.studioI18n.label('mode', mode.id + '.run', '');
     const box = document.getElementById('video-modes');
     const list = videoModeList();
     box.hidden = list.length < 2;
@@ -1547,7 +1564,10 @@
     // A keyframe kind held to the last frame is the clip's ending frame, and the rail says so.
     const keyframeKind = (mode.references || []).find(function (kind) { return kind.kind === 'keyframe'; });
     const endingOnly = Boolean(keyframeKind && keyframeKind.positions && keyframeKind.positions.length === 1 && keyframeKind.positions[0] === -1);
-    const railName = endingOnly ? t('page.video.endingFrame') : mode.min_references ? t('page.video.lookImage') : t('page.video.keyframes');
+    // A mode that pins pictures on the timeline calls them keyframes, whatever adds them: the run
+    // button's reason names them the same way. A style image is a layout effect's one picture.
+    const railName = endingOnly ? t('page.video.endingFrame')
+      : !keyframeKind && mode.min_references ? t('page.video.lookImage') : t('page.video.keyframes');
     const rail = document.getElementById('video-reference-tray');
     rail.querySelector('strong').textContent = railName;
     rail.setAttribute('aria-label', railName);
@@ -1592,17 +1612,19 @@
     // takes the click, and no "Optional" on the one input the mode cannot run without. The
     // panel's own Add button goes, because the zone is the door.
     const mediaZone = document.getElementById('video-media-empty');
+    // A clip the mode reads is its source clip, whichever model reads it.
     mediaZone.querySelector('strong').textContent = source ? t('page.video.addSource') : mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
-      ? t('page.video.addClip') : t('page.video.addRefOrAudio');
+      ? t('page.video.addSource') : t('page.video.addRefOrAudio');
     mediaZone.querySelector('span').textContent = source && source.max_seconds
       ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds, 2)}) : mode.needs_clip
       ? t('page.video.dropPasteClip') : t('page.video.addMediaHint');
     const panelHead = document.getElementById('video-source-panel').querySelector('.video-source-panel-head strong');
     document.querySelector('label[for="video-duration"]').textContent = source && mode.adds_frames ? t('page.video.addedLength') : t('page.video.duration');
-    panelHead.textContent = source ? t('page.video.sourceClip') : mode.needs_clip ? t('page.video.clipToEdit') : t('page.video.media');
+    panelHead.textContent = source || mode.needs_clip ? t('page.video.sourceClip') : t('page.video.media');
     const addMedia = document.querySelector('#video-source-panel [data-action="add-media"]');
     addMedia.hidden = mode.needs_clip && !mode.max_references || Boolean(source && !sourceLoaded);
-    const addLabel = source ? t('page.video.addEndingFrame') : t('page.video.addMedia');
+    // Only a mode that takes one ending frame asks for one. Any other mode adds media.
+    const addLabel = endingOnly ? t('page.video.addEndingFrame') : t('page.video.addMedia');
     addMedia.querySelector('span').textContent = addLabel;
     addMedia.setAttribute('aria-label', addLabel);
     // One clip needs no group heading: the panel's own label already says what it is.

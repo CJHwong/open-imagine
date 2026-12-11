@@ -32,6 +32,8 @@ RECORD_FIELDS = frozenset(
         "started_at",
         "finished_at",
         "error",
+        "error_code",
+        "error_values",
         "result_retained",
         "batch_total",
         "batch_index",

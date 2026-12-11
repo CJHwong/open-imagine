@@ -315,7 +315,7 @@ function renderStageBar(entry) {
   download.innerHTML = icon('download') + '<span class="control-label"></span>';
   download.querySelector('.control-label').textContent = t('ui.action.download');
   download.classList.add('preview-secondary-action');
-  const remove = iconButton('trash', t('stage.action.remove'), function () { page.strip().remove(entry.id); }, 'danger preview-secondary-action', t('ui.action.remove'));
+  const remove = iconButton('trash', t('stage.action.remove'), function () { page.strip().remove(entry.id); }, 'danger preview-secondary-action icon-only', t('ui.action.remove'));
   const mobileDownload = menus.menuItem('download', t('stage.action.download'), () => download.click());
   const mobileRemove = menus.menuItem('trash', t('stage.action.remove'), () => remove.click());
   mobileDownload.className = mobileRemove.className = 'mobile-preview-action';

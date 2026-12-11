@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, Cancelled, OperationMissing, QueueFull
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidSetting, OperationMissing, QueueFull
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
 from studio.l3_interface_adapters.gateways.in_memory.operation_gateway import InMemoryOperationGateway as Operations
@@ -34,6 +34,26 @@ def test_failures_and_cancellation_release_the_slot():
     second = operations.begin({"kind": "image"})
     operations.fail(second["id"], ValueError("bad"))
     assert operations.get(second["id"])["error"] == "bad"
+
+
+def test_a_coded_refusal_keeps_its_code_beside_the_english():
+    """The English stays for an API client; a page writes the refusal from the code."""
+    operations = Operations()
+    operation = operations.begin({"kind": "image"})
+    operations.fail(operation["id"], InvalidSetting("size must be one of 1024x1024", "setting.choice", setting="size"))
+    record = operations.get(operation["id"])
+    assert (record["error"], record["error_code"], record["error_values"]) == (
+        "size must be one of 1024x1024",
+        "setting.choice",
+        {"setting": "size"},
+    )
+
+
+def test_an_uncoded_failure_adds_no_code():
+    operations = Operations()
+    operation = operations.begin({"kind": "image"})
+    operations.fail(operation["id"], ValueError("bad"))
+    assert "error_code" not in operations.get(operation["id"])
 
 
 @pytest.mark.parametrize("status", ["running", "stopping"])
