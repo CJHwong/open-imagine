@@ -1673,9 +1673,9 @@ def free(pipe, name: str) -> None:
     torch.cuda.empty_cache()
 
 
-RESIDENT = {"weights": "nvfp4"}
-"""The base child's transformers: "nvfp4", both of them as `load` lands them, or "bf16", FL2VA
-alone. Remake runs on bf16 FL2VA, which NVFP4 costs about 0.28 of motion correlation against
+RESIDENT: dict[str, str | None] = {"weights": "nvfp4"}
+"""The base child's transformers: "nvfp4", both of them as `load` lands them, "bf16", FL2VA
+alone, or None while a switch has not landed them all. Remake runs on bf16 FL2VA, which NVFP4 costs about 0.28 of motion correlation against
 its source. bf16 FL2VA (62 GiB) beside the encoder, both NVFP4 transformers and a run does not
 fit in the DGX Spark's memory, so a Remake job frees both and the encoder leaves after it
 encodes, as Viggle's `inference/sample.py` frees its encoder before the pipeline loads."""
@@ -1687,6 +1687,8 @@ def reside(pipe, weights: str) -> None:
     if RESIDENT["weights"] != weights:
         started = time.time()
         remove_loras()
+        # A land that raises leaves the slots part freed, so the next job must switch again.
+        RESIDENT["weights"] = None
         for name in TRANSFORMERS:
             free(pipe, name)
         names = ("transformer",) if weights == "bf16" else TRANSFORMERS

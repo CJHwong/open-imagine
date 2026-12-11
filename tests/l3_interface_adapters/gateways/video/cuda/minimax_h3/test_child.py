@@ -685,6 +685,32 @@ def test_the_next_nvfp4_job_frees_fl2va_and_lands_both_transformers_in_nvfp4(wor
     assert child.RESIDENT["weights"] == "nvfp4"
 
 
+@pytest.mark.parametrize(("held", "wanted", "failing"), (("bf16", "nvfp4", 2), ("nvfp4", "bf16", 1)))
+def test_a_switch_whose_land_fails_lands_again_on_the_next_job(world, monkeypatch, held, wanted, failing):
+    pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
+    monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
+    child.reside(pipe, held)
+    lands = []
+    real_land = child.land_transformer
+
+    def land(pipe, name, nvfp4=True):
+        lands.append(name)
+        if len(lands) == failing:
+            raise MemoryError("out of memory")
+        real_land(pipe, name, nvfp4=nvfp4)
+
+    monkeypatch.setattr(child, "land_transformer", land)
+    with pytest.raises(MemoryError):
+        child.reside(pipe, wanted)
+    assert child.RESIDENT["weights"] is None
+
+    for weights in (held, wanted):
+        pipe.loads.clear()
+        child.reside(pipe, weights)
+        assert pipe.loads == ([("transformer",)] if weights == "bf16" else [("transformer",), ("transformer_ref",)])
+        assert child.RESIDENT["weights"] == weights
+
+
 def test_a_job_after_the_encoder_left_lands_it_again(world, monkeypatch):
     pipe = child.load("MiniMaxAI/MiniMax-H3", "/local")
     monkeypatch.setitem(child.RESIDENT, "weights", "nvfp4")
