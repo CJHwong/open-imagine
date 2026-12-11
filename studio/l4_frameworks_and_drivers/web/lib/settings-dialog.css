@@ -385,8 +385,9 @@
   font-size: 30px;
   line-height: 1.4;
   font-weight: 400;
-  font-family: var(--serif);
-  font-variant-numeric: tabular-nums;
+  /* The serif faces (New York, Georgia) draw old-style figures only, so 0 B read as "o B". */
+  font-family: var(--sans);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 #settings-dialog .settings-storage-summary button {
   font-size: 11px;

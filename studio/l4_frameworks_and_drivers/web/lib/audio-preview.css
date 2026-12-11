@@ -2,7 +2,7 @@ audio-preview { display: block; width: 100%; min-width: 0; }
 .audio-preview { display: grid; gap: 16px; padding: 0; border: 0; background: transparent; }
 .audio-preview-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .audio-preview-heading strong { color: var(--text); font-size: 13px; font-weight: 500; }
-.audio-preview-heading > span { color: var(--text-3); font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.audio-preview-heading > span { color: var(--text-3); font: 11px var(--mono); font-variant-numeric: lining-nums tabular-nums; }
 .music-sheet-facts { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .audio-preview-wave { position: relative; height: 176px; touch-action: pan-y; cursor: crosshair; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome-2); }
 .audio-preview-wave::before { content: ''; position: absolute; left: 0; right: 0; top: calc(50% - 12px); height: 1px; background: var(--line); pointer-events: none; }
@@ -10,7 +10,7 @@ audio-preview { display: block; width: 100%; min-width: 0; }
 .audio-preview-wave-bar { fill: var(--text-3); opacity: .55; }
 .audio-preview-wave-bar-selected { fill: var(--accent); opacity: .9; }
 .audio-preview-selection { position: absolute; top: 0; bottom: 28px; left: var(--selection-start); right: calc(100% - var(--selection-end)); border-inline: 1px solid var(--accent); background: var(--accent-soft); pointer-events: none; }
-.audio-preview-ruler { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; justify-content: space-between; color: var(--text-3); font: 10px var(--mono); font-variant-numeric: tabular-nums; pointer-events: none; }
+.audio-preview-ruler { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; justify-content: space-between; color: var(--text-3); font: 10px var(--mono); font-variant-numeric: lining-nums tabular-nums; pointer-events: none; }
 .audio-preview-ruler span { position: relative; }
 .audio-preview-ruler span::before { content: ''; position: absolute; left: 50%; top: -6px; width: 1px; height: 3px; background: var(--line-strong); }
 .audio-preview-ruler span:first-child::before { left: 0; }
@@ -34,10 +34,10 @@ audio-preview { display: block; width: 100%; min-width: 0; }
 .audio-preview-player input::-moz-range-track { height: 2px; border-radius: 1px; background: var(--line-strong); }
 .audio-preview-player input::-moz-range-progress { height: 2px; background: var(--text-2); }
 .audio-preview-player input::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--text); }
-.audio-preview-position-value { text-align: right; white-space: nowrap; color: var(--text-2); font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.audio-preview-position-value { text-align: right; white-space: nowrap; color: var(--text-2); font: 11px var(--mono); font-variant-numeric: lining-nums tabular-nums; }
 .audio-preview-times { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .audio-preview-times label { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; }
-.audio-preview-times input { width: 76px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--text-2); font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.audio-preview-times input { width: 76px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--text-2); font: 11px var(--mono); font-variant-numeric: lining-nums tabular-nums; }
 .audio-preview-times input:focus { border-color: var(--accent); }
 .audio-preview-error, .audio-preview-status { margin: 0; font-size: 12px; }
 .audio-preview-error { color: var(--danger); }
@@ -57,7 +57,7 @@ audio-preview { display: block; width: 100%; min-width: 0; }
 .audio-preview-speed-control:focus-within { outline: 1.5px solid var(--text-2); outline-offset: 2px; }
 .audio-preview-speed-control .audio-preview-speed { appearance: none; flex: none; width: 64px; height: 32px; margin: 0;
   padding: 0 22px 0 9px; border: 0; border-radius: inherit; background: transparent; color: inherit;
-  font: 12px var(--mono); font-variant-numeric: tabular-nums; cursor: pointer; }
+  font: 12px var(--mono); font-variant-numeric: lining-nums tabular-nums; cursor: pointer; }
 .audio-preview-speed-control .audio-preview-speed:focus { outline: none; box-shadow: none; }
 .audio-preview-speed option { background: var(--chrome-2); color: var(--text); }
 .audio-preview-speed-control > svg { position: absolute; right: 8px; width: 10px; height: 10px;

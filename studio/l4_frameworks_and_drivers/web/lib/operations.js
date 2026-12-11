@@ -1,6 +1,7 @@
 import './fetch-limits.js';
 import {screenAwake} from './screen-awake.js';
 import {t} from './i18n.js';
+import {seconds as secondsText} from './time-format.js';
 import {navigate} from './navigation.js';
 const awake = screenAwake();
 // Every tab reads the same operation. Results outlive the request that made them.
@@ -117,7 +118,7 @@ let shown = null;
 let clockTimer = null;
 function showElapsed() {
   const seconds = Math.floor(elapsed(shown));
-  document.getElementById('shared-operation-elapsed').textContent = t('operation.detail.elapsed', {time: Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')});
+  document.getElementById('shared-operation-elapsed').textContent = t('operation.detail.elapsed', {time: secondsText(seconds)});
 }
 function tick(operation) {
   shown = operation;

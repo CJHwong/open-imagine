@@ -9,6 +9,7 @@ import {LitElement, html, nothing} from '/page/vendor/lit.js';
 import {pencilLoop, playingMark, starMark} from './gallery-marker.js';
 import {TileWords} from './gallery-tile.js';
 import {t} from '../lib/i18n.js';
+import {seconds} from '../lib/time-format.js';
 
 const WORKSPACE_KEYS = {
   image: 'gallery.workspace.image', video: 'gallery.workspace.video',
@@ -50,7 +51,7 @@ class GalleryCard extends LitElement {
     // A result with no picture shows the owner's words in its place.
     const picture = this.thumbnail?.(item);
     const onPicture = html`${picture ? nothing : this.fallback?.(item)}${item.duration
-      ? html`<span class="gallery-duration">${item.duration.toFixed(1)} s</span>` : nothing}${row.batch
+      ? html`<span class="gallery-duration">${seconds(item.duration)}</span>` : nothing}${row.batch
       ? html`<span class="gallery-batch-count">${t('gallery.batch.count', {count: row.batch.length})}</span>` : nothing}`;
     const foot = html`<span class="gallery-card-foot">
           <span class="no">${row.batch ? t('gallery.batch.label') : String(item.number).padStart(2, '0')}</span>

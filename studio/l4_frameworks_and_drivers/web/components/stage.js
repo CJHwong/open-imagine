@@ -25,6 +25,7 @@ import {openSheet, dismissSheet} from '../lib/sheet.js';
 import {openRunSheet, openResultSheet} from '../lib/run-sheet.js';
 import {navigate} from '../lib/navigation.js';
 import {t} from '../lib/i18n.js';
+import {seconds} from '../lib/time-format.js';
 import {bindImageZoom, openImageViewer} from '../lib/image-viewer.js';
 
 // What the stage draws with. The DOM helpers live here because the stage and the
@@ -188,7 +189,7 @@ function renderStageBar(entry) {
   [[entry.position === '1 image' ? '' : t('stage.fact.position', {position: entry.position}),
     t('stage.fact.seed', {seed: entry.seed})],
    [entry.width + ' × ' + entry.height, t('stage.fact.steps', {count: entry.steps}),
-    t('stage.fact.took', {seconds: entry.elapsed})]
+    Number.isFinite(entry.elapsed) ? t('stage.fact.took', {time: seconds(entry.elapsed)}) : '']
   ].forEach(function (group, index) {
     if (index) {
       const lineBreak = document.createElement('span');

@@ -16,7 +16,7 @@ import './gallery-tile.js';
 import {galleryBatch, neighbourOf, preferredGalleryId, rememberGalleryView} from '../lib/gallery-view.js';
 import {openRunSheet} from '../lib/run-sheet.js';
 import {t, plural, label} from '../lib/i18n.js';
-import {spell} from '../lib/time-format.js';
+import {seconds as secondsText, spell} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
 
 const DEFAULT_CAPABILITIES = {name: 'Drama-3', modes: []};
@@ -39,7 +39,7 @@ function transcriptText(text) {
 }
 
 function durationLabel(seconds) {
-  return Number.isFinite(seconds) ? t('voice.duration.seconds', {value: seconds.toFixed(1)}) : '';
+  return Number.isFinite(seconds) ? secondsText(seconds) : '';
 }
 
 class VoiceStudio extends LitElement {
@@ -563,8 +563,8 @@ class VoiceStudio extends LitElement {
   // take holds, then that it is long enough. Stop below the minimum asks for a moment more.
   recordingTextFor({active, needed}) {
     return active >= needed
-      ? t('record.ready', {needed})
-      : t('record.progress', {active: active.toFixed(1), needed});
+      ? t('record.ready', {needed: secondsText(needed)})
+      : t('record.progress', {active: secondsText(active), needed: secondsText(needed)});
   }
   paintRecordingStatus() {
     // The form is rendered into `#voice-controls`, outside this element.
@@ -607,7 +607,7 @@ class VoiceStudio extends LitElement {
     this.recordingText = '';
     this.requestUpdate();
     this.closeRecordSheet();
-    this.options.notify('error', t('record.dropped', {active: active.toFixed(1), needed}));
+    this.options.notify('error', t('record.dropped', {active: secondsText(active), needed: secondsText(needed)}));
   }
   // A mode or workspace that moves on ends the take rather than leaving the microphone
   // open. A take under the minimum is dropped, so the form never keeps a hum that is too
@@ -1219,7 +1219,7 @@ class VoiceStudio extends LitElement {
             <span class="caption">${t('voice.reference.transcriptHint')}</span></label>` : nothing}
         </section>` : nothing}
         <details class="voice-advanced">
-          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? t('voice.duration.seconds', {value: this.seconds}) : t('voice.advanced.automaticDuration')}, ${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
+          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? secondsText(this.seconds) : t('voice.advanced.automaticDuration')}, ${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
           <div class="advanced">
             ${this.hasParam('seconds') ? html`<div class="field">
               <div class="field-head"><label for="voice-seconds">${t('voice.advanced.duration')}</label><span class="caption">${t('voice.advanced.seconds')}</span></div>

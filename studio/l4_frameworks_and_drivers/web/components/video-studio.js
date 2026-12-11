@@ -13,6 +13,7 @@ import {galleryBatch, galleryView, neighbourOf, rememberGalleryView} from '../li
 import {openSheet, dismissSheet} from '../lib/sheet.js';
 import {openRunSheet, openResultSheet} from '../lib/run-sheet.js';
 import {t, plural} from '../lib/i18n.js';
+import {seconds as formatTime} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
 import {importBusyTile, isImageFile, readImageFile} from '../lib/image-import.js';
 import {insertLabel, labelButton, relabelPrompt, renderReferenceTray, strayLabels} from './video-picture-tray.js';
@@ -44,14 +45,6 @@ async function resultGone(id, now) {
 // The plan names the source clip and a track sent in the track's field by these ids.
 const SOURCE_ENTRY = 'source';
 const SLOT_ENTRY = 'track';
-
-function formatTime(seconds) {
-  const tenths = Math.floor(Math.max(0, seconds) * 10);
-  const minutes = Math.floor(tenths / 600);
-  const wholeSeconds = Math.floor(tenths / 10) % 60;
-  return String(minutes).padStart(2, '0') + ':'
-    + String(wholeSeconds).padStart(2, '0') + '.' + tenths % 10;
-}
 
 function isVideoFile(file) {
   return file.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name);
@@ -1355,7 +1348,7 @@ class VideoStudio extends LitElement {
     if (!this.canCommitInput(epoch)) return false;
     const limit = this.trayKinds.video?.max_seconds;
     if (limit && facts.seconds > limit + 1e-6) {
-      this.setError(t('video.tray.clipLong', {seconds: facts.seconds.toFixed(1), limit: limit.toFixed(1)}));
+      this.setError(t('video.tray.clipLong', {seconds: formatTime(facts.seconds, 2), limit: formatTime(limit, 2)}));
       return false;
     }
     this.clearError();
@@ -1746,7 +1739,7 @@ class VideoStudio extends LitElement {
     scale.setAttribute('aria-hidden', 'true');
     this.scaleTimes().forEach((seconds) => {
       const label = document.createElement('span');
-      label.textContent = t('video.reference.seconds', {time: seconds.toFixed(1)});
+      label.textContent = formatTime(seconds);
       scale.append(label);
     });
     const line = document.createElement('div');
@@ -1896,7 +1889,7 @@ class VideoStudio extends LitElement {
     chip.setAttribute('aria-pressed', String(reference.id === this.selectedReferenceId));
     chip.setAttribute('aria-label', t('video.reference.selectAt', {
       name: reference.name,
-      time: this.referenceTime(reference.frameIndex).toFixed(1),
+      time: formatTime(this.referenceTime(reference.frameIndex)),
     }));
     const image = document.createElement('img');
     image.src = reference.src;
@@ -2000,7 +1993,7 @@ class VideoStudio extends LitElement {
     name.className = 'video-reference-caption';
     name.textContent = t('video.reference.caption', {
       name: selected.name,
-      time: this.referenceTime(selected.frameIndex).toFixed(1),
+      time: formatTime(this.referenceTime(selected.frameIndex)),
       frame: selected.frameIndex,
     });
     const remove = document.createElement('button');
@@ -2091,7 +2084,7 @@ class VideoStudio extends LitElement {
     if (target === reference.frameIndex) return true;
     if (this.referencesUseFrame(target, id)) {
       this.setError(t('video.reference.taken', {
-        frame: target, time: this.referenceTime(target).toFixed(1),
+        frame: target, time: formatTime(this.referenceTime(target)),
       }));
       return false;
     }
@@ -2110,7 +2103,7 @@ class VideoStudio extends LitElement {
     if (!caption || !reference) return;
     caption.textContent = t('video.reference.caption', {
       name: reference.name,
-      time: this.referenceTime(frame).toFixed(1),
+      time: formatTime(this.referenceTime(frame)),
       frame,
     });
   }
@@ -2190,7 +2183,7 @@ class VideoStudio extends LitElement {
       }
       if (this.lockedFrame !== null && this.referencesUseFrame(this.lockedFrame, null)) {
         this.setError(t('video.reference.taken', {
-          frame: this.lockedFrame, time: this.referenceTime(this.lockedFrame).toFixed(1),
+          frame: this.lockedFrame, time: formatTime(this.referenceTime(this.lockedFrame)),
         }));
         return;
       }
@@ -3446,7 +3439,7 @@ class VideoStudio extends LitElement {
     const preview = this.querySelector('#video-preview');
     const facts = [];
     if (metadata) {
-      if (duration) facts.push(t('video.output.seconds', {seconds: duration.toFixed(1)}));
+      if (duration) facts.push(formatTime(duration));
       if (metadata.width && metadata.height) facts.push(metadata.width + ' × ' + metadata.height);
       if (metadata.numFrames) facts.push(plural(metadata.numFrames, t('video.output.frames')));
       if (metadata.fastMode) facts.push(t('video.output.fastMode'));
@@ -3780,7 +3773,7 @@ class VideoStudio extends LitElement {
         : t('page.queue.waitingUnknown');
       return {name: label, label: label, elapsed: '', percent: null, readout: label};
     }
-    const elapsed = formatTime(progress.elapsedSeconds);
+    const elapsed = formatTime(Math.floor(progress.elapsedSeconds || 0));
     const total = Number(progress.total) || 0;
     const step = Number(progress.step) || 0;
     const percent = total > 0 ? Math.max(0, Math.min(99, Math.round(step / total * 100))) : null;

@@ -40,8 +40,10 @@ function decimals(step) {
   return text.indexOf('.') < 0 ? 0 : text.length - text.indexOf('.') - 1;
 }
 
+// A strength keeps one decimal and drops the zeros after it, so 1.00 reads 1.0 and 0.75 stays.
 function strengthText(lora, strength) {
-  return Number(strength).toFixed(Math.max(1, decimals(lora.strength_step)));
+  return Number(strength).toFixed(Math.max(1, decimals(lora.strength_step)))
+    .replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '.0');
 }
 
 // The picks that the offer in force takes, each strength inside its LoRA's own
@@ -118,7 +120,8 @@ class LoraPicks extends LitElement {
       const pick = picks.find((one) => one.id === lora.id);
       const strength = pick ? pick.strength : 0;
       const sliderId = 'lora-' + form + '-' + lora.id;
-      const range = lora.recommended
+      // A range whose two ends are equal names one value, which the author's hint already says.
+      const range = lora.recommended && lora.recommended[0] !== lora.recommended[1]
         ? 'Suggested ' + strengthText(lora, lora.recommended[0]) + ' to ' + strengthText(lora, lora.recommended[1]) + '.'
         : '';
       const note = [lora.hint, range, lora.credit].filter(Boolean).join(' ');

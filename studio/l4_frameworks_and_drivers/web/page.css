@@ -109,7 +109,7 @@
   html, body { height: 100%; }
   body { margin: 0; background: var(--chrome); color: var(--text);
     font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
-  .num { font-variant-numeric: tabular-nums; }
+  .num { font-variant-numeric: lining-nums tabular-nums; }
   button, input, select, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   /* Controls are clicked, often twice in a row; a double click must not paint
@@ -575,7 +575,7 @@
   .field-head .head-actions { display: flex; gap: 10px; }
 
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 4px;
-    color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+    color: var(--text-3); font-size: 12px; font-variant-numeric: lining-nums tabular-nums; }
   /* How the image was made, as a badge. A source frame still in the strip is a link. */
   .facts .made { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 4px;
     color: var(--text-2); font-weight: 500; }
@@ -686,7 +686,7 @@
   .toast.progress .toast-body { flex: 1; display: grid; gap: 2px; min-width: 0; }
   .toast.progress p { margin: 0; color: var(--text); }
   .toast-detail { color: var(--text-3); font-size: 11px; }
-  .toast-percent { color: var(--text); font-variant-numeric: tabular-nums; }
+  .toast-percent { color: var(--text); font-variant-numeric: lining-nums tabular-nums; }
 
   /* The contact sheet: a strip of film in both themes. The sprocket holes are
      35 mm proportions and scroll with the frames. */
@@ -719,8 +719,8 @@
     padding: 0 4px; color: #a9a39c; font: 9px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
   .video-tv-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .video-tv-readout { display: flex; align-items: center; gap: 14px; flex: none; }
-  .video-tv-elapsed { color: #a9a39c; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
-  .video-tv-serial { flex: none; color: #e7e1da; font-variant-numeric: tabular-nums; }
+  .video-tv-elapsed { color: #a9a39c; font-variant-numeric: lining-nums tabular-nums; letter-spacing: .06em; }
+  .video-tv-serial { flex: none; color: #e7e1da; font-variant-numeric: lining-nums tabular-nums; }
   video::-webkit-media-controls-fullscreen-button { display: none; }
   /* The preview draws its own labelled play button. A phone WebView also draws one in the
      middle of a paused clip, and the two stacked on top of each other. */
@@ -755,7 +755,7 @@
     animation: video-render-sweep 1.3s ease-in-out infinite; }
   @keyframes video-render-sweep { from { transform: translateX(-110%); } to { transform: translateX(320%); } }
   .video-render-percent { color: #b7aaa0; font: 12px/1 var(--mono); letter-spacing: .14em;
-    font-variant-numeric: tabular-nums; }
+    font-variant-numeric: lining-nums tabular-nums; }
   .video-play-overlay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
     display: grid; place-items: center; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%;
     background: #000000a6; color: #fff; cursor: pointer; }
@@ -1200,7 +1200,7 @@
     border: 1px solid var(--line); border-radius: 7px; }
   .seg button { flex: 1 0 auto; height: auto; min-height: 28px; padding: 4px 8px; white-space: nowrap;
     border: 0; border-radius: 4px; background: none;
-    color: var(--text-3); cursor: pointer; font-size: 12px; font-variant-numeric: tabular-nums;
+    color: var(--text-3); cursor: pointer; font-size: 12px; font-variant-numeric: lining-nums tabular-nums;
     transition: background-color .12s, color .12s; }
   .seg button:hover { color: var(--text); }
   .seg button[aria-pressed=true] { background: var(--chrome-3); color: var(--text); }
@@ -1258,7 +1258,7 @@
     transform: rotate(-45deg); transition: transform .15s; }
   details[open] summary::before { transform: rotate(45deg); }
   summary .values { margin-left: auto; color: var(--text-3); font-weight: 400; overflow: hidden;
-    white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: lining-nums tabular-nums; }
   details[open] summary .values { visibility: hidden; }
   .advanced { display: flex; flex-direction: column; gap: 18px; margin-top: 18px; }
   .look { display: flex; flex-direction: column; gap: 0; margin-top: 10px; }
@@ -1327,7 +1327,7 @@
   .run-button .main { font-size: 14px; font-weight: 600; letter-spacing: -.005em; }
   /* No fade on the sub line: the hover fade is on the whole button, and the two together took white
      on the leica red below 4.5:1. Size and weight already set it below the main label. */
-  .run-button .sub { font-size: 11px; font-variant-numeric: tabular-nums; }
+  .run-button .sub { font-size: 11px; font-variant-numeric: lining-nums tabular-nums; }
   /* Which label the run button shows is the DOM's, not the cascade's: the page
      sets `hidden` on the three it is not using. A stylesheet that fails to load
      must leave one label in the name, so no rule here sets `display` on them. */
@@ -1405,7 +1405,7 @@
 .operation-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
 #shared-operation-label { font-weight: 500; }
 #shared-operation-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-3); font-size: 11px; }
-.operation-metrics { display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+.operation-metrics { display: flex; align-items: center; gap: 12px; font-variant-numeric: lining-nums tabular-nums; color: var(--text-2); white-space: nowrap; }
 #shared-operation-percent { color: var(--text); }
 #shared-operation-cancel { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 @media (max-width: 600px) {

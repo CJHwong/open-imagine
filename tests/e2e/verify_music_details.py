@@ -42,11 +42,11 @@ def main():
         artwork = bar.get_by_role("button", name="Artwork", exact=True)
         expect(artwork).to_be_visible()
         expect(artwork).to_have_accessible_description("Generate a square cover from this song (Alt+C)")
-        expect(bar.locator(".facts")).to_contain_text("Generated in 12.5 s")
+        expect(bar.locator(".facts")).to_contain_text("Took 12.5 s")
         bar.locator(".prompt-line").click()
         details = page.get_by_role("dialog", name="Music details", exact=True)
         expect(details.get_by_text("Generation time", exact=True)).to_be_visible()
-        expect(details.get_by_text("12.5 seconds", exact=True)).to_be_visible()
+        expect(details.get_by_text("12.5 s", exact=True)).to_be_visible()
         expect(details.get_by_text("Raw metadata", exact=True)).to_have_count(0)
         expect(details.get_by_text("hidden raw value", exact=True)).to_have_count(0)
         page.get_by_role("button", name="Close music details").click()
@@ -69,7 +69,7 @@ def main():
           }, new Response(JSON.stringify(manifest)));
         }""")
         assert page.locator("#music-studio").evaluate("studio => studio.songs.at(-1).generationSeconds") is None
-        expect(page.locator(".music-output-details:not([hidden]) .facts")).not_to_contain_text("Generated in")
+        expect(page.locator(".music-output-details:not([hidden]) .facts")).not_to_contain_text("Took ")
         browser.close()
     print("PASS song labels, processing duration, no raw metadata, Score preview and explicit score editing")
 

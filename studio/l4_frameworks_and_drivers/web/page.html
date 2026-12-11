@@ -605,6 +605,25 @@
     }
     function number(value, options) { return new Intl.NumberFormat(locale(), options).format(value); }
     function date(value, options) { return new Intl.DateTimeFormat(locale(), options).format(value); }
+    // Time reads in two forms. A length or a run time reads "8.3 s" or "4 min 45 s": one
+    // decimal under a minute, whole seconds from a minute on. A player's position reads as a
+    // clock, "0:03", because it moves under the reader's eye. lib/time-format.js hands both on.
+    // A limit message passes digits 2: a 346-frame clip against a 345-frame limit reads
+    // "14.42 s" against "14.38 s", where one decimal would read 14.4 s against 14.4 s.
+    function seconds(value, digits = 1) {
+      const scale = 10 ** digits;
+      const tenths = Math.round(Math.max(0, value) * scale) / scale;
+      if (tenths < 60) return t('form.time.seconds', {seconds: number(tenths, {maximumFractionDigits: digits})});
+      const whole = Math.round(tenths);
+      const rest = whole % 60;
+      return rest
+        ? t('form.time.minutesSeconds', {minutes: Math.floor(whole / 60), seconds: rest})
+        : t('form.time.minutes', {minutes: whole / 60});
+    }
+    function clock(value) {
+      const whole = Math.floor(Math.max(0, value));
+      return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
+    }
     // A label the server sends carries a stable id. The table speaks first, the server's
     // own English is the fallback, so a new backend needs no translation to work.
     function label(kind, id, english) {
@@ -624,14 +643,14 @@
       });
     });
     document.documentElement.classList.remove('locale-pending');
-    return {t: t, plural: plural, number: number, date: date, locale: locale, label: label};
+    return {t: t, plural: plural, number: number, date: date, seconds: seconds, clock: clock, locale: locale, label: label};
   })();
 </script>
 
 <script>
   // The copy helpers, taken from the classic script above: `t` fills a key's values, and
   // `plural` picks the form a count takes in the chosen language.
-  const {t, plural} = window.studioI18n;
+  const {t, plural, seconds: secondsText} = window.studioI18n;
 
   // What the backend offers. The page reads every mode, param, limit, Look,
   // template and estimate from here, and hides or disables what is missing.
@@ -995,17 +1014,12 @@
     // exactly the limit's frames passes, though its container may read a hair longer.
     const rate = videoCapabilities()?.frame_rate || 24;
     if (!(Math.round(clip.duration * rate) / rate > mode.source.max_seconds)) return '';
-    return t('page.video.reason.sourceLong', {seconds: secondsText(clip.duration), limit: secondsText(mode.source.max_seconds)});
+    return t('page.video.reason.sourceLong', {seconds: secondsText(clip.duration, 2), limit: secondsText(mode.source.max_seconds, 2)});
   }
 
   // The clip in the source slot, or undefined. Its size and length are the ones the slot shows.
   function videoSourceClip() {
     return (videoStudio.clips || []).find(function (one) { return one.id === videoClip.id; });
-  }
-
-  // Seconds as the studio writes them: at most two decimals, and no trailing zero.
-  function secondsText(seconds) {
-    return String(Number(seconds.toFixed(2)));
   }
 
   function syncVideoGenerateButton() {
@@ -1579,7 +1593,7 @@
     mediaZone.querySelector('strong').textContent = source ? t('page.video.addSource') : mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
       ? t('page.video.addClip') : t('page.video.addRefOrAudio');
     mediaZone.querySelector('span').textContent = source && source.max_seconds
-      ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds)}) : mode.needs_clip
+      ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds, 2)}) : mode.needs_clip
       ? t('page.video.dropPasteClip') : t('page.video.addMediaHint');
     const panelHead = document.getElementById('video-source-panel').querySelector('.video-source-panel-head strong');
     document.querySelector('label[for="video-duration"]').textContent = source && mode.adds_frames ? t('page.video.addedLength') : t('page.video.duration');
@@ -2060,12 +2074,11 @@
       const offset = capabilities.min_frames % capabilities.frame_step;
       if (frames < capabilities.min_frames || frames > capabilities.max_frames
           || (frames - offset) % capabilities.frame_step) return;
-      const seconds = (frames / capabilities.frame_rate).toFixed(1).replace(/\.0$/, '');
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.durationFrames = String(frames);
       button.setAttribute('aria-pressed', String(frames === capabilities.default_frames));
-      button.textContent = t('page.video.secondsShort', {seconds: seconds});
+      button.textContent = secondsText(frames / capabilities.frame_rate);
       presets.append(button);
     });
     capVideoFrames();
@@ -2100,7 +2113,7 @@
     const duration = frameCount / capabilities.frame_rate;
     const [width, height] = selectedVideoShape();
     const durationLabel = duration.toFixed(1);
-    document.getElementById('video-duration-value').textContent = t('page.video.durationValue', {value: durationLabel});
+    document.getElementById('video-duration-value').textContent = secondsText(duration);
     document.getElementById('video-duration').setAttribute('aria-valuetext', t('page.video.durationAria', {value: durationLabel}));
     document.querySelectorAll('[data-duration-frames]').forEach(function (button) {
       button.setAttribute('aria-pressed', String(Number(button.dataset.durationFrames) === frameCount));

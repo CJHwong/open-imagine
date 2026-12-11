@@ -107,9 +107,9 @@ def visible(page, selector):
 
 
 def seconds(text):
-    """The seconds in an estimate such as "about 2 min 45s"."""
+    """The seconds in an estimate such as "about 2 min 45 s"."""
     minutes = re.search(r"(\d+) min", text)
-    rest = re.search(r"(\d+)s", text)
+    rest = re.search(r"(\d+) s", text)
     return (int(minutes.group(1)) * 60 if minutes else 0) + (int(rest.group(1)) if rest else 0)
 
 

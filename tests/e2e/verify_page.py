@@ -602,13 +602,14 @@ with sync_playwright() as playwright:
              // escape so this file holds no ambiguous character of its own.
              const shape = text.match(/(\\d+)\\s*[\\u00d7x]\\s*(\\d+)/);
              const steps = text.match(/(\\d+) steps/);
-             const took = text.match(/Took (\\d+(?:\\.\\d+)?) s/);
+             // A run reads "Took 8.3 s", or "Took 1 min 5 s" from a minute on.
+             const took = text.match(/Took (?:(\\d+) min ?)?(?:(\\d+(?:\\.\\d+)?) s)?/);
              const picked = document.querySelector('input[name=mode]:checked');
              const mode = picked && STUDIO.modes.find(function (m) { return m.id === picked.value; });
              if (!shape || !steps || !took || !mode) return null;
              const pixels = Number(shape[1]) * Number(shape[2]);
              return {
-               elapsed: Number(took[1]) / Number(steps[1]),
+               elapsed: (Number(took[1] || 0) * 60 + Number(took[2] || 0)) / Number(steps[1]),
                learned: learnedCost[costKey()] * Math.pow(pixels / 1e6, mode.estimate.exponent),
              };
            }"""
