@@ -3166,15 +3166,8 @@ def test_a_public_run_records_the_media_it_reads_without_their_bytes():
 
     assert operation["references"] == [
         {"field": "pictures", "position": 0, "kind": "picture", "origin": "result", "id": image},
-        {
-            "field": "pictures",
-            "position": 1,
-            "kind": "picture",
-            "origin": "upload",
-            "id": operation["references"][1]["id"],
-        },
+        {"field": "pictures", "position": 1, "kind": "picture", "origin": "upload"},
     ]
-    assert len(operation["references"][1]["id"]) == 16
     assert "_reference_origins" not in operation["settings"]
     state = json.dumps(api.state())
     assert png not in state and "cast.png" not in state
@@ -3242,6 +3235,41 @@ def test_a_batch_item_records_its_references_and_inherits_the_body_origins(monke
     assert second[0]["origin"] == "upload"
     assert "_reference_origins" not in manifest["items"][0]["settings"]
     assert png not in str(manifest)
+
+
+def test_a_batch_reads_a_result_its_items_share_once(monkeypatch):
+    from studio.l2_use_cases.prepare_batch_use_case import BATCH_LIMIT
+    from studio.l3_interface_adapters.api import result_media
+
+    api = source_api([1000.0])
+    image, png = finished_image(api)
+    reads = []
+    original = api.operation_result
+    monkeypatch.setattr(api, "operation_result", lambda *args: reads.append(args) or original(*args))
+    items = [{"prompt": str(index), "pictures": [{"result_id": image}]} for index in range(BATCH_LIMIT)]
+    # Sixteen reads of one image would pass a budget each item kept for itself.
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(base64.b64decode(png)))
+
+    payload = api.resolve_sources({"kind": "video", "pictures": [{"result_id": image}], "items": items})
+
+    assert reads == [(image, "")]
+    shared = payload["pictures"][0]["image"]
+    assert shared == png
+    # One string in memory, not one copy for each item.
+    assert all(item["pictures"][0]["image"] is shared for item in payload["items"])
+
+
+def test_two_results_one_batch_reads_share_one_budget(monkeypatch):
+    from studio.l3_interface_adapters.api import result_media
+
+    api = source_api([1000.0])
+    first, png = finished_image(api)
+    second, _ = finished_image(api)
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(base64.b64decode(png)) * 2 - 1)
+    items = [{"prompt": "a", "pictures": [{"result_id": first}]}, {"prompt": "b", "pictures": [{"result_id": second}]}]
+
+    with pytest.raises(InvalidJob, match="earlier results one video run reads add up to more than 64 MB"):
+        api.resolve_sources({"kind": "video", "items": items})
 
 
 def test_a_private_batch_item_records_no_references(monkeypatch):

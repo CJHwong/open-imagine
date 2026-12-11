@@ -2964,3 +2964,22 @@ def test_a_page_route_body_cannot_forge_where_its_media_came_from(served):
     state = json.loads(call(server, "/api/v1/state")[2])
     record = next(one for one in state["operations"] if one["kind"] == "video")
     assert record["references"][0]["origin"] == "upload"
+
+
+@pytest.mark.parametrize("path", ["/api/v1/videos/generate", "/api/v1/videos/plan", "/video/generate"])
+@pytest.mark.parametrize(
+    "reference",
+    [
+        {"kind": ["video"], "result_id": "x"},
+        {"kind": {"video": 1}, "result_id": "x"},
+        {"kind": ["video"], "name": "a.mp4", "data": "AAAA"},
+        {"kind": ["video"], "seconds": 2},
+    ],
+)
+def test_a_reference_kind_that_is_no_string_is_refused_not_a_server_fault(served, path, reference):
+    server = served[1]
+    run = {"prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "references": [reference]}
+
+    status, _, body = post_json(server, path, run)
+
+    assert status == 400, body

@@ -11,8 +11,6 @@ the request again. It holds ids, never bytes or paths. A private operation store
 """
 
 import base64
-import binascii
-import hashlib
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -28,36 +26,36 @@ RESULT_LIMIT = 24
 """The most results one run body, or one batch item, may name. It is checked before any read,
 so a short body cannot make the studio read one large result many times."""
 RESULT_BYTES = int(MAX_CLIP_MEGABYTES * MEGABYTE)
-"""The most bytes the results of one run body, or one batch item, may add up to. It is the
+"""The most bytes the results of one run body may add up to, its batch items included. It is the
 largest budget a video model may declare, and the run checks its own budget again."""
 ORIGINS = "_reference_origins"
 """The key under which the resolver tells `reserve` which entries came from a result. A client
 cannot set it: the resolver removes any value a body carries before it writes its own."""
-DIGEST_LENGTH = 16
 MEDIA_FIELDS = ("data", "image")
 
 Reader = Callable[[str, int | None], Any]
 """Reads an earlier result for the caller: an operation id and an item number, or None."""
 
 
-def resolve_request(request: Mapping[str, object], read: Reader) -> dict[str, Any]:
-    """The request with every medium that names an earlier result replaced by its bytes."""
+def resolve_request(request: Mapping[str, object], read: "Reader | ResultReads") -> dict[str, Any]:
+    """The request with every medium that names an earlier result replaced by its bytes. Pass
+    one `ResultReads` for a whole body, so its batch items share each read and one budget."""
+    reads = read if isinstance(read, ResultReads) else ResultReads(read)
     resolved = {key: value for key, value in request.items() if key != ORIGINS}
     named = _named_count(request)
     if named > RESULT_LIMIT:
         raise InvalidJob(f"One video run may name at most {RESULT_LIMIT} earlier results.")
     if not named:
         return resolved
-    budget = _Budget()
     origins: dict[str, Any] = {}
     for field, kind, what in (("source", VIDEO, "source clip"), ("audio", AUDIO, "audio track")):
         value = request.get(field)
         if isinstance(value, Mapping) and "result_id" in value:
-            resolved[field], origins[field] = _read(value, kind, what, read, budget)
+            resolved[field], origins[field] = _read(value, field, kind, what, reads)
     for field in ("pictures", "references"):
         values = request.get(field)
         if isinstance(values, list) and any(_names(value) for value in values):
-            resolved[field], origins[field] = _read_list(values, field, read, budget)
+            resolved[field], origins[field] = _read_list(values, field, reads)
     resolved[ORIGINS] = origins
     return resolved
 
@@ -74,7 +72,7 @@ def _names(value) -> bool:
     return isinstance(value, Mapping) and "result_id" in value
 
 
-def _read_list(values: list, field: str, read: Reader, budget: "_Budget") -> tuple[list, list]:
+def _read_list(values: list, field: str, reads: "ResultReads") -> tuple[list, list]:
     resolved, origins = [], []
     for value in values:
         if not _names(value):
@@ -82,40 +80,72 @@ def _read_list(values: list, field: str, read: Reader, budget: "_Budget") -> tup
             origins.append(None)
             continue
         kind = PICTURE if field == "pictures" else value.get("kind") or KEYFRAME
-        entry, origin = _read(value, kind, _what(kind), read, budget)
+        entry, origin = _read(value, field, kind, _what(kind), reads)
         resolved.append(entry)
         origins.append(origin)
     return resolved, origins
 
 
+KIND_ECHO = 32
+WHATS = {VIDEO: "reference clip", AUDIO: "audio reference", PICTURE: "picture", KEYFRAME: "keyframe"}
+
+
 def _what(kind) -> str:
-    names = {VIDEO: "reference clip", AUDIO: "audio reference", PICTURE: "picture", KEYFRAME: "keyframe"}
-    if kind not in names:
-        raise InvalidJob(f"A {kind!r} reference cannot name an earlier result.")
-    return names[kind]
+    # A kind that is not a string, such as a list, cannot be a dict key, and is no kind at all.
+    # The answer names a short kind only: a five-megabyte kind must not come back in the error.
+    if not isinstance(kind, str) or kind not in WHATS:
+        named = repr(kind) if isinstance(kind, str) and len(kind) <= KIND_ECHO else "that kind of"
+        raise InvalidJob(f"A {named} reference cannot name an earlier result.")
+    return WHATS[kind]
 
 
-def _read(value: Mapping, kind: str, what: str, read: Reader, budget: "_Budget") -> tuple[dict, dict]:
-    if any(field in value for field in MEDIA_FIELDS):
-        subject = "source" if what == "source clip" else what
+NAMING = frozenset(("result_id", "item"))
+FIELD_KEYS = {"source": NAMING, "audio": NAMING | {"role", "start_seconds"}}
+"""The keys a source or an audio track that names a result may carry. The resolver writes the
+name and the bytes, so a client key it does not know is refused, not passed on to the run."""
+LISTED_KEYS = {
+    PICTURE: NAMING | {"kind"},
+    KEYFRAME: NAMING | {"kind", "frame_index", "strength"},
+    VIDEO: NAMING | {"kind", "with_sound"},
+    AUDIO: NAMING | {"kind"},
+}
+"""The keys a listed picture or reference that names a result may carry, by its kind."""
+
+
+def _read(value: Mapping, field: str, kind: str, what: str, reads: "ResultReads") -> tuple[dict, dict]:
+    if any(media in value for media in MEDIA_FIELDS):
+        subject = "source" if field == "source" else what
         raise InvalidJob(f"A {subject} names a result or carries data, not both.")
+    _check_keys(value, field, kind, what)
     operation_id = value["result_id"]
     if not isinstance(operation_id, str) or not operation_id:
         raise InvalidJob("result_id must be an operation id")
     item = value.get("item")
     if item is not None and (type(item) is not int or item < 1):
         raise InvalidJob("item must be a whole number from 1")
-    media, name = _media(read, operation_id, item, kind, what)
+    media, name = _media(reads, operation_id, item, kind, what)
     if len(media) > RESULT_BYTES:
         raise InvalidJob(f"The {what} is larger than {MAX_CLIP_MEGABYTES:g} MB.")
-    budget.spend(len(media))
-    rest = {key: one for key, one in value.items() if key not in ("result_id", "item")}
-    field = "image" if kind in (PICTURE, KEYFRAME) else "data"
+    encoded = reads.spend((operation_id, item), media)
+    rest = {key: one for key, one in value.items() if key not in NAMING}
+    media_field = "image" if kind in (PICTURE, KEYFRAME) else "data"
     origin = {"result_id": operation_id, **({"item": item} if item is not None else {})}
-    return {**rest, "name": name, field: base64.b64encode(media).decode("ascii")}, origin
+    return {**rest, "name": name, media_field: encoded}, origin
 
 
-def _media(read: Reader, operation_id: str, item: int | None, kind: str, what: str) -> tuple[bytes, str]:
+def _check_keys(value: Mapping, field: str, kind: str, what: str) -> None:
+    allowed = FIELD_KEYS[field] if field in FIELD_KEYS else LISTED_KEYS[kind]
+    unknown = sorted(str(key) for key in value if key not in allowed)
+    if not unknown:
+        return
+    if field == "source":
+        # The text main gave a source with any key beside result_id.
+        raise InvalidJob("A source names a result or carries data, not both.")
+    article = "An" if what.startswith("a") else "A"
+    raise InvalidJob(f"{article} {what} that names a result takes no {', '.join(unknown)}.")
+
+
+def _media(read: "ResultReads", operation_id: str, item: int | None, kind: str, what: str) -> tuple[bytes, str]:
     """The bytes of one result and the name they travel under. A result that holds more than one
     medium, such as a batch or a chain of images, needs `item`."""
     result = read(operation_id, None)
@@ -159,19 +189,38 @@ def _typed(result, kind: str, what: str, operation_id: str) -> tuple[bytes, str]
     return base64.b64decode(encoded), f"{operation_id}.png"
 
 
-class _Budget:
-    def __init__(self) -> None:
+class ResultReads:
+    """The earlier results one request body reads. Each result is read once and counted once
+    against one budget, however many entries or batch items name it."""
+
+    def __init__(self, read: Reader) -> None:
+        self._read = read
+        self._results: dict[tuple[str, int | None], Any] = {}
+        self._encoded: dict[tuple[str, int | None], str] = {}
         self.spent = 0
 
-    def spend(self, size: int) -> None:
-        self.spent += size
-        if self.spent > RESULT_BYTES:
-            raise InvalidJob(f"The earlier results one video run reads add up to more than {MAX_CLIP_MEGABYTES:g} MB.")
+    def __call__(self, operation_id: str, item: int | None):
+        key = (operation_id, item)
+        if key not in self._results:
+            self._results[key] = self._read(operation_id, item)
+        return self._results[key]
+
+    def spend(self, named: tuple[str, int | None], media: bytes) -> str:
+        """The result's bytes as base64, counted against the budget the first time it is named.
+        Every later entry gets the same string, so a body holds one copy of each result."""
+        if named not in self._encoded:
+            self.spent += len(media)
+            if self.spent > RESULT_BYTES:
+                raise InvalidJob(
+                    f"The earlier results one video run reads add up to more than {MAX_CLIP_MEGABYTES:g} MB."
+                )
+            self._encoded[named] = base64.b64encode(media).decode("ascii")
+        return self._encoded[named]
 
 
 def reference_record(request: Mapping[str, Any], audio_role: str = "") -> list[dict[str, Any]]:
     """Which media the run read, in each field's order, with what places each one: no bytes, no
-    names and no paths. An entry's `id` is the result it named, or a digest of its bytes."""
+    names and no paths. An entry from a result carries that result's `id`; an upload carries none."""
     sent = request.get(ORIGINS)
     origins: Mapping[str, Any] = sent if isinstance(sent, Mapping) else {}
     record = []
@@ -185,14 +234,14 @@ def reference_record(request: Mapping[str, Any], audio_role: str = "") -> list[d
                 record.append(_listed(field, position, value, sources[position]))
     audio = request.get("audio")
     if isinstance(audio, Mapping):
-        entry = {"field": "audio", "kind": AUDIO, "role": audio_role, **_identity(audio, origins.get("audio"))}
+        entry = {"field": "audio", "kind": AUDIO, "role": audio_role, **_identity(origins.get("audio"))}
         if "start_seconds" in audio:
             entry["start_seconds"] = audio["start_seconds"]
         record.append(entry)
     for field in ("source", "clip"):
         value = request.get(field)
         if isinstance(value, Mapping):
-            record.append({"field": field, "kind": field, **_identity(value, origins.get(field))})
+            record.append({"field": field, "kind": field, **_identity(origins.get(field))})
     return record
 
 
@@ -203,21 +252,12 @@ def _listed(field: str, position: int, value: Mapping, origin) -> dict[str, Any]
         entry.update(frame_index=value.get("frame_index"), strength=value.get("strength"))
     if kind == VIDEO:
         entry["with_sound"] = value.get("with_sound", False) is True
-    return {**entry, **_identity(value, origin)}
+    return {**entry, **_identity(origin)}
 
 
-def _identity(value: Mapping, origin) -> dict[str, Any]:
+def _identity(origin) -> dict[str, Any]:
     if isinstance(origin, Mapping):
         return {"origin": "result", "id": origin["result_id"], **({"item": origin["item"]} if "item" in origin else {})}
-    return {"origin": "upload", "id": media_digest(value)}
-
-
-def media_digest(value: Mapping) -> str:
-    """The first 16 hex digits of the SHA-256 of the bytes sent, or empty for bytes the run
-    cannot read, which it refuses."""
-    encoded = next((value[field] for field in MEDIA_FIELDS if isinstance(value.get(field), str)), "")
-    try:
-        data = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError):
-        return ""
-    return hashlib.sha256(data).hexdigest()[:DIGEST_LENGTH] if data else ""
+    # An upload is named by its origin only: a digest of its bytes would let anyone who reads the
+    # run confirm a guess at what the caller uploaded.
+    return {"origin": "upload"}

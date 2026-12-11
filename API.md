@@ -237,6 +237,7 @@ The API accepts those prepared inputs. Theme and Keep preferences remain in the 
 
 A video run can name an earlier result in place of the bytes of a medium.
 Send `{"result_id": "<operation id>"}` with no `name`, `data` or `image`. The other fields of the entry stay.
+An entry that names a result takes only the keys in its example below, and `item`. Any other key gets `400`.
 
 | Where | Example | The result must hold |
 |---|---|---|
@@ -260,7 +261,8 @@ Open Imagine reads the result when the request arrives, with the key of that req
 Limits, checked before the run is reserved:
 1. One body, or one batch item, names at most 24 results. Open Imagine counts them before it reads one.
 2. Each result is at most 64 MB.
-3. The results of one body, or one batch item, add up to at most 64 MB.
+3. The results of one body add up to at most 64 MB, its batch items included. Open Imagine reads each
+   result once per body and counts it once, however many entries or items name it.
 4. On a mode that lists media or takes a source, the run then checks every medium against the model's `max_media_megabytes`, as for uploaded bytes.
 
 A public video operation then carries `references`: one entry for each medium the run reads.
@@ -269,7 +271,7 @@ A private operation never has one. A batch item carries its own `references` in 
 
 ```json
 "references": [
-  {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload", "id": "3f9a0c2e7d41b6a8"},
+  {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload"},
   {"field": "references", "position": 0, "kind": "keyframe", "frame_index": 0, "strength": 1.0,
    "origin": "result", "id": "op-2"},
   {"field": "references", "position": 1, "kind": "video", "with_sound": true, "origin": "result", "id": "op-1"},
@@ -283,7 +285,7 @@ A private operation never has one. A batch item carries its own `references` in 
 | `field`, `position` | Where the medium was in the request: the field, and its index in that field's array |
 | `kind` | `picture`, `keyframe`, `video`, `audio`, `source`, or `clip` for an effect edit's clip |
 | `origin` | `result` when the request named a result, `upload` when it carried the bytes |
-| `id` | The `result_id`, or the first 16 hex digits of the SHA-256 of the bytes sent. Empty for bytes the run could not read |
+| `id` | The `result_id`, for a medium from a result. An upload has no `id`: the record keeps nothing that identifies its bytes |
 | `item` | The `item` the request named, when it named one |
 | `frame_index`, `strength` | A keyframe's place and strength, as sent |
 | `with_sound` | Whether a reference clip brings its own sound |

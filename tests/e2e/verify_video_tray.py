@@ -1028,7 +1028,7 @@ def check_restore_kept(browser, files, operation_id):
     and the message counts all three."""
     page, _sent, errors = open_page(browser)
     record = [
-        {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload", "id": "0123456789abcdef"},
+        {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload"},
         None,
         {"field": "pictures", "position": 1, "kind": "picture", "origin": "result", "id": "gone"},
     ]

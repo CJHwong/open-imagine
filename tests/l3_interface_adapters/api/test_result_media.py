@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import json
 
 import pytest
@@ -9,7 +8,7 @@ from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
 from studio.l3_interface_adapters.api import result_media
-from studio.l3_interface_adapters.api.result_media import ORIGINS, reference_record, resolve_request
+from studio.l3_interface_adapters.api.result_media import ORIGINS, ResultReads, reference_record, resolve_request
 
 MP4 = b"\x00\x00\x00\x18ftypmp42"
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
@@ -114,6 +113,9 @@ def test_a_client_cannot_send_origins_of_its_own():
         ("references", [{"kind": "picture", "result_id": "rewrite"}], "picture names an image result"),
         ("references", [{"result_id": "clip", "frame_index": 0}], "keyframe names an image result"),
         ("references", [{"kind": "source", "result_id": "clip"}], "A 'source' reference cannot name"),
+        ("references", [{"kind": ["video"], "result_id": "clip"}], "^A that kind of reference cannot name an"),
+        ("references", [{"kind": {"a": 1}, "result_id": "clip"}], "^A that kind of reference cannot name an"),
+        ("references", [{"kind": "x" * 33, "result_id": "clip"}], "^A that kind of reference cannot name an"),
     ],
 )
 def test_a_result_must_hold_the_medium_its_kind_takes(field, value, message):
@@ -200,13 +202,57 @@ def test_one_result_past_the_clip_limit_is_refused(monkeypatch):
 
 
 def test_the_results_of_one_body_share_one_budget(monkeypatch):
-    monkeypatch.setattr(result_media, "RESULT_BYTES", len(MP4) * 2)
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(WAV) + len(MP4))
     reader = Reader()
+    both = [{"kind": "video", "result_id": "clip"}, {"kind": "audio", "result_id": "voice"}]
+
+    assert len(resolve_request({"references": both}, reader)["references"]) == 2
+    with pytest.raises(InvalidJob, match="earlier results one video run reads add up to more than 64 MB"):
+        resolve_request({"references": both, "audio": {"result_id": "song"}}, reader)
+
+
+def test_a_result_named_again_is_read_once_and_counted_once(monkeypatch):
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(MP4))
+    reader = Reader()
+    reads = ResultReads(reader)
     twice = [{"kind": "video", "result_id": "clip"}] * 2
 
-    assert len(resolve_request({"references": twice}, reader)["references"]) == 2
-    with pytest.raises(InvalidJob, match="earlier results one video run reads add up to more than 64 MB"):
-        resolve_request({"references": twice, "source": {"result_id": "clip"}}, reader)
+    resolved = resolve_request({"references": twice, "source": {"result_id": "clip"}}, reads)
+    again = resolve_request({"source": {"result_id": "clip"}}, reads)
+
+    assert resolved["source"] == again["source"] == {"name": "clip.mp4", "data": encoded(MP4)}
+    assert resolved["references"][0]["data"] is resolved["references"][1]["data"] is again["source"]["data"]
+    assert reader.reads == [("clip", None)]
+    assert reads.spent == len(MP4)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("source", {"result_id": "clip", "bogus": 1}, "A source names a result or carries data, not both."),
+        ("source", {"result_id": "clip", "name": "a.mp4"}, "A source names a result or carries data, not both."),
+        ("source", {"result_id": "clip", "with_sound": True}, "A source names a result or carries data, not both."),
+        ("audio", {"result_id": "voice", "bogus": 1}, "An audio track that names a result takes no bogus."),
+        ("pictures", [{"result_id": "still", "frame_index": 0}], "A picture that names a result takes no frame_index."),
+        (
+            "references",
+            [{"kind": "video", "result_id": "clip", "name": "a"}],
+            "reference clip that names a result takes no name.",
+        ),
+        ("references", [{"kind": "audio", "result_id": "voice", "role": "drive"}], "takes no role."),
+        (
+            "references",
+            [{"result_id": "still", "with_sound": True, "x": 1}],
+            "keyframe that names a result takes no with_sound, x.",
+        ),
+    ],
+)
+def test_a_named_result_carries_only_the_keys_its_place_takes(field, value, message):
+    reader = Reader()
+
+    with pytest.raises(InvalidJob, match=message):
+        resolve_request({field: value}, reader)
+    assert reader.reads == []
 
 
 def test_the_record_names_each_medium_its_place_and_its_origin():
@@ -228,9 +274,8 @@ def test_the_record_names_each_medium_its_place_and_its_origin():
 
     record = reference_record(request, "drive")
 
-    digest = {name: hashlib.sha256(data).hexdigest()[:16] for name, data in (("png", PNG), ("mp4", MP4), ("wav", WAV))}
     assert record == [
-        {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload", "id": digest["png"]},
+        {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload"},
         {
             "field": "references",
             "position": 0,
@@ -247,7 +292,6 @@ def test_the_record_names_each_medium_its_place_and_its_origin():
             "kind": "video",
             "with_sound": False,
             "origin": "upload",
-            "id": digest["mp4"],
         },
         {"field": "references", "position": 3, "kind": "audio", "origin": "result", "id": "voice"},
         {
@@ -255,11 +299,10 @@ def test_the_record_names_each_medium_its_place_and_its_origin():
             "kind": "audio",
             "role": "drive",
             "origin": "upload",
-            "id": digest["wav"],
             "start_seconds": 2,
         },
         {"field": "source", "kind": "source", "origin": "result", "id": "clip"},
-        {"field": "clip", "kind": "clip", "origin": "upload", "id": digest["mp4"]},
+        {"field": "clip", "kind": "clip", "origin": "upload"},
     ]
     text = json.dumps(record)
     for secret in (encoded(PNG), encoded(MP4), encoded(WAV), "cast.png", "walk.mp4", "drum.wav", "/"):
@@ -274,10 +317,8 @@ def test_the_record_keeps_the_item_a_result_was_read_from():
     ]
 
 
-def test_media_the_run_cannot_read_have_no_digest():
-    record = reference_record({"references": [{"kind": "video", "name": "a", "data": "not base64!"}, "junk"]})
+def test_an_upload_is_recorded_by_its_origin_alone():
+    record = reference_record({"references": [{"kind": "video", "name": "a", "data": encoded(MP4)}, "junk"]})
 
-    assert record == [
-        {"field": "references", "position": 0, "kind": "video", "with_sound": False, "origin": "upload", "id": ""}
-    ]
+    assert record == [{"field": "references", "position": 0, "kind": "video", "with_sound": False, "origin": "upload"}]
     assert reference_record({"prompt": "a", "references": "junk"}) == []

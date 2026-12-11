@@ -52,7 +52,7 @@ from studio.l3_interface_adapters.api.openapi import openapi_document
 from studio.l3_interface_adapters.api.prompt_builder import prepare_prompt
 from studio.l3_interface_adapters.api.request_mapper import image_form, next_form, rewrite_form
 from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
-from studio.l3_interface_adapters.api.result_media import ORIGINS, reference_record, resolve_request
+from studio.l3_interface_adapters.api.result_media import ORIGINS, ResultReads, reference_record, resolve_request
 from studio.l3_interface_adapters.controllers.form_controller import FormController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController, run_video_mode, video_mode
 from studio.l3_interface_adapters.controllers.video_media import carries_new_media, track_role
@@ -738,40 +738,31 @@ class JsonApi:
         in memory, here, while the caller's key is at hand; the studio never keeps the key.
 
         Only a video body is read, and a batch only within the batch limit: each read holds a
-        whole clip, so a body that reserve will refuse reads none.
+        whole clip, so a body that reserve will refuse reads none. The body and its items share
+        one set of reads, so a result that sixteen items name is read once and counted once.
         """
         if payload.get("kind", "video") != "video":
             # A page route runs any body as a video, so even a body that names no video kind
             # loses the origins only the resolver may write.
             return _without_origins(payload)
-        resolved = self._with_source(payload, viewer)
+        reads = self._result_reads(viewer)
+        resolved = resolve_request(payload, reads)
         items = payload.get("items")
         if isinstance(items, list) and len(items) <= BATCH_LIMIT:
             resolved["items"] = [
-                self._with_item_source(item, resolved, viewer) if isinstance(item, Mapping) else item for item in items
+                _with_item_source(item, resolved, reads) if isinstance(item, Mapping) else item for item in items
             ]
         elif isinstance(items, list):
             resolved["items"] = [_without_origins(item) if isinstance(item, Mapping) else item for item in items]
         return resolved
 
-    def _with_item_source(self, item: Mapping[str, object], body: Mapping[str, Any], viewer: str) -> dict[str, Any]:
-        """A batch item resolved, with the origins of the body's own media that it inherits. An
-        item takes each field it leaves out from the body, so it takes that field's origin too."""
-        resolved = self._with_source(item, viewer)
-        if ORIGINS in body:
-            # Set even when empty: the batch merges the body into each item, and an item that
-            # replaces a field must not take the body's origin for it.
-            inherited = {field: origin for field, origin in body[ORIGINS].items() if field not in item}
-            resolved[ORIGINS] = {**inherited, **resolved.get(ORIGINS, {})}
-        return resolved
-
-    def _with_source(self, request: Mapping[str, object], viewer: str) -> dict[str, Any]:
+    def _result_reads(self, viewer: str) -> ResultReads:
         def read(operation_id: str, item: int | None):
             if item is None:
                 return self.operation_result(operation_id, viewer)
             return self.item_result(operation_id, item, viewer)
 
-        return resolve_request(request, read)
+        return ResultReads(read)
 
     def operation_result(self, operation_id: str, viewer: str = ""):
         self._readable(operation_id, viewer)
@@ -1214,6 +1205,18 @@ class JsonApi:
         if self._video is None:
             raise StudioError("Video generation is not configured.")
         return self._video
+
+
+def _with_item_source(item: Mapping[str, object], body: Mapping[str, Any], reads: ResultReads) -> dict[str, Any]:
+    """A batch item resolved, with the origins of the body's own media that it inherits. An
+    item takes each field it leaves out from the body, so it takes that field's origin too."""
+    resolved = resolve_request(item, reads)
+    if ORIGINS in body:
+        # Set even when empty: the batch merges the body into each item, and an item that
+        # replaces a field must not take the body's origin for it.
+        inherited = {field: origin for field, origin in body[ORIGINS].items() if field not in item}
+        resolved[ORIGINS] = {**inherited, **resolved.get(ORIGINS, {})}
+    return resolved
 
 
 def _without_origins(body: Mapping[str, Any]) -> dict[str, Any]:

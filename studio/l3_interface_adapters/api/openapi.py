@@ -1077,7 +1077,7 @@ RESULT_MEDIA = {
 }
 REFERENCE_RECORD = {
     "type": "object",
-    "required": ["field", "kind", "origin", "id"],
+    "required": ["field", "kind", "origin"],
     "properties": {
         "field": {"enum": ["pictures", "references", "audio", "source", "clip"]},
         "position": {"type": "integer", "minimum": 0, "description": "The entry's place in its field's array"},
@@ -1085,8 +1085,7 @@ REFERENCE_RECORD = {
         "origin": {"enum": ["result", "upload"]},
         "id": {
             "type": "string",
-            "description": "The result_id the run named, or the first 16 hex digits of the SHA-256 of the bytes "
-            "sent. Empty for bytes the run could not read.",
+            "description": "The result_id the run named. An upload has no id.",
         },
         "item": {"type": "integer", "minimum": 1},
         "frame_index": {"type": "integer"},
