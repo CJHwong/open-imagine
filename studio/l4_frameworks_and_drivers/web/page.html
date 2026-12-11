@@ -3529,7 +3529,9 @@
   // One workspace at a time, and the confirm only guards a form that holds words or media.
   // A reset writes the empty state through the draft, so a refresh agrees with the screen.
   function resetWorkspaceInputs(workspace) {
-    if (busy() || sharedBusy() || videoRunState !== 'idle' || musicStudio.busy || voiceStudio.busy) return;
+    // A prompt rewrite writes its answer back into the box, so it would undo the reset.
+    if (busy() || sharedBusy() || document.body.classList.contains('rewriting')) return;
+    if (videoRunState !== 'idle' || musicStudio.busy || voiceStudio.busy) return;
     if (!workspaceHasInput(workspace)) return;
     if (!confirm(t('page.reset.confirm'))) return;
     if (workspace === 'image') {
@@ -4118,8 +4120,6 @@
       });
   }
 
-  // The Images section of the theme menu. The Theme section above it belongs to
-  // lib/theme.js, which draws it once this script has built the menu.
   // The reset at the end of the form clears the workspace on screen.
   function setupReset() {
     document.getElementById('reset-inputs').addEventListener('click', function () {
@@ -4127,6 +4127,8 @@
     });
   }
 
+  // The Images section of the theme menu. The Theme section above it belongs to
+  // lib/theme.js, which draws it once this script has built the menu.
   function setupKeep() {
     const menu = document.getElementById('theme-menu');
     const head = document.createElement('div');

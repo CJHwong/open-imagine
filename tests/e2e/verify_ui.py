@@ -312,6 +312,8 @@ def verify_settings_frame(browser):
         scope.count("everyone") + scope.count("all workspaces") == 1,
         scope[:300],
     )
+    memory_lines = page.locator("#settings-panel-generation .settings-note").count()
+    check("SH-17 the memory check is explained once, in its card", memory_lines == 0, f"{memory_lines} notes")
     check(
         "SH-17 Settings holds no Reset inputs",
         page.locator("#settings-dialog").get_by_role("button", name="Reset inputs").count() == 0,
@@ -364,6 +366,23 @@ def verify_settings_frame(browser):
     reset = page.locator("#controls-panel").get_by_role("button", name="Reset inputs", exact=True)
     page.fill("#prompt", "A reset probe")
     page.wait_for_timeout(400)
+    # A rewrite writes its answer back into the box, so a reset during one would be undone.
+    # The rewrite request is held unanswered, so the press is still running at the reset.
+    held = []
+    page.route("**/rewrite", lambda route: held.append(route))
+    page.click("#rewrite-toggle")
+    page.wait_for_function("() => document.body.classList.contains('rewriting')", timeout=10000)
+    reset.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(400)
+    kept = page.locator("#prompt").input_value()
+    for route in held:
+        route.abort()
+    page.unroute("**/rewrite")
+    page.wait_for_function("() => !document.body.classList.contains('rewriting')", timeout=10000)
+    page.fill("#prompt", "A reset probe")
+    page.wait_for_timeout(400)
+    check("SH-17 Reset inputs waits while a prompt rewrite runs", kept == "A reset probe", repr(kept))
     if reset.count() == 1:
         reset.click()
         page.wait_for_timeout(400)

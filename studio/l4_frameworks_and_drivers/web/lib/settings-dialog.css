@@ -263,7 +263,8 @@
 .settings-card h4 {
   margin-bottom: 6px !important;
 }
-/* The release card has no note under it, so it keeps the note's gap to the tools itself. */
+/* The two Generation cards keep the gap a note under each once gave them. */
+.settings-card:has(#require-memory-estimate-toggle),
 .settings-card:has(#release-memory) {
   margin-bottom: 22px;
 }
@@ -319,7 +320,9 @@
   cursor: pointer;
   background: radial-gradient(circle, var(--text-3) 9px, transparent 9.5px) 0 0 / 24px 24px
     no-repeat var(--chrome-3);
-  transition: background-position 0.15s;
+  transition:
+    background-position 0.15s,
+    background-color 0.15s;
 }
 #settings-dialog .settings-switch[aria-checked="true"],
 #settings-dialog .settings-switch[aria-checked="true"]:hover,
