@@ -702,6 +702,24 @@ def test_the_connect_off_flag_overrides_an_enabled_file(tmp_path, monkeypatch):
     studio.start_connect.assert_not_called()
 
 
+def test_startup_with_no_paired_phone_serves_and_points_at_the_page(tmp_path, monkeypatch, capsys):
+    studio = SimpleNamespace(handler=Mock(), shutdown=Mock(), expire=Mock(), start_connect=Mock(return_value=None))
+    server = Mock()
+    server.serve_forever.side_effect = KeyboardInterrupt
+    monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
+    monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
+    argv(monkeypatch, "--config", str(settings_file(tmp_path, SETTINGS + "\n[connect]\nenabled = true\n")))
+
+    entry.main()
+
+    studio.start_connect.assert_called_once_with()
+    server.serve_forever.assert_called_once_with()
+    printed = capsys.readouterr().out
+    assert "No phone is paired yet" in printed
+    assert "Pair a phone" in printed
+    assert "Scan this code" not in printed
+
+
 def test_startup_exits_when_the_phone_listener_cannot_start(tmp_path, monkeypatch):
     from studio.l4_frameworks_and_drivers.connect import ConnectStatus
 

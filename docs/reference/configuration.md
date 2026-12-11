@@ -226,7 +226,9 @@ connection details over the pinned pairing connection. The temporary listener se
 pairing requests. Stop phone access before pairing a second phone.
 
 **Stop phone access** disconnects phones. Starting access again keeps their pairing.
-Use `--connect` or set `[connect].enabled = true` for automatic startup with enrolled devices.
+Use `--connect` or set `[connect].enabled = true` to start phone access with the studio.
+With no phone paired yet, the studio starts without the listener and prints where to pair one.
+Approving the first phone starts the listener.
 Pass `--connect=off` to disable phone access and pairing for the entire run.
 
 Studio stores each approved public key as an empty file in `<identity_path>.phones`.

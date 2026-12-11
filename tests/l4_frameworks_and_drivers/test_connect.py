@@ -121,6 +121,27 @@ def test_preflight_accepts_a_working_transport(tmp_path):
     assert (tmp_path / "identity").exists()
 
 
+def test_preflight_accepts_a_transport_with_no_phone_paired_yet(tmp_path):
+    """Preflight checks the machine, not the allowlist: the first phone pairs from the page."""
+    transport = scripted(tmp_path)
+    transport._allow = ()
+
+    transport.preflight()
+
+    assert not transport.has_devices()
+    assert (tmp_path / "identity").exists()
+
+
+def test_preflight_refuses_a_transport_without_device_authorization(tmp_path):
+    from studio.l1_entities.errors import StudioError
+
+    binary = fake_binary(tmp_path, "exit 2\n", allowlist_support=False)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.01)
+
+    with pytest.raises(StudioError, match="device authorization"):
+        transport.preflight()
+
+
 def test_preflight_refuses_a_missing_binary(tmp_path):
     from studio.l1_entities.errors import StudioError
 

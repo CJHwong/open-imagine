@@ -109,7 +109,7 @@ def test_listener_drops_new_requests_when_its_workers_are_busy():
 
 
 def test_closed_invite_cannot_be_scanned_or_approved():
-    invite = enrollment.Enrollment("openimagine")
+    invite = enrollment.Enrollment()
     invite.close()
     with pytest.raises(enrollment.EnrollmentError, match="expired"):
         _ = invite.uri

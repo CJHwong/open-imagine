@@ -98,7 +98,7 @@ class _PairServer(ThreadingHTTPServer):
 class Enrollment:
     """The desktop owns approve/close. The phone can only submit a key and collect its receipt."""
 
-    def __init__(self, scheme: str):
+    def __init__(self) -> None:
         self._invitation_id = secrets.token_urlsafe(16)
         self._token = secrets.token_urlsafe(32)
         self._lock = threading.RLock()
@@ -114,7 +114,7 @@ class Enrollment:
 
     @classmethod
     def start(cls, scheme: str) -> Enrollment:
-        invite = cls(scheme)
+        invite = cls()
         try:
             host = _lan_ipv4()
             tls, pin = _tls()

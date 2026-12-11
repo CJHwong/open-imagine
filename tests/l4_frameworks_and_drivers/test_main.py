@@ -1164,6 +1164,28 @@ def test_start_connect_preflights_before_it_starts():
     connect.start.assert_called_once_with()
 
 
+def test_start_connect_leaves_the_listener_off_until_a_phone_is_paired():
+    """With no paired phone the studio still starts. The page pairs the first phone, and its
+    approval starts the listener."""
+    from studio.l4_frameworks_and_drivers.studio import Studio
+
+    connect = Mock()
+    connect.has_devices.return_value = False
+    studio = Studio(
+        handler=Mock(),
+        catalog=Mock(),
+        video_catalog=None,
+        residency=Mock(),
+        cancel=Mock(),
+        operations=Mock(),
+        connect=connect,
+    )
+
+    assert studio.start_connect() is None
+    connect.preflight.assert_called_once_with()
+    connect.start.assert_not_called()
+
+
 def test_every_cuda_provider_declares_a_footprint():
     """A model with no footprint is never kept under the boundary policy."""
     from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS

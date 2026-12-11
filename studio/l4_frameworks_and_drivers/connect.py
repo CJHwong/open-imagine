@@ -290,17 +290,21 @@ class DumbpipeTransport:
 
     def preflight(self) -> None:
         """Refuse to turn the feature on when this machine cannot run the pipe."""
-        self._require_device_allowlist(self._known_keys())
+        # No allowlist check here: the first phone pairs from the page, so an empty list is a
+        # studio waiting for its first phone, not a broken one.
+        self._known_keys()
+        self._require_transport()
         self._stable_ticket(self._identity())
 
     def _require_device_allowlist(self, allow: tuple[str, ...]) -> None:
+        self._require_transport()
+        if not allow:
+            raise StudioError("Pair a phone in Settings on the page, or add its public key to connect.allow.")
+
+    def _require_transport(self) -> None:
         binary = Path(self._binary)
         if not binary.is_file():
             raise StudioError(f"The phone transport is missing at {binary}.")
-        if not allow:
-            raise StudioError(
-                "Pair a phone in Settings with automatic startup off, or add its public key to connect.allow."
-            )
         try:
             result = subprocess.run(
                 [self._binary, "device-allowlist-version"], capture_output=True, text=True, timeout=self._wait
