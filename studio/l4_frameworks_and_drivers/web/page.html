@@ -1459,12 +1459,13 @@
   // A LoRA that runs on its own transformer, such as Viggle Remake, is another edit, not a
   // strength on this one, so the Effect menu lists it beside the adapters. The record marks such
   // a LoRA by naming its keyframes as pictures. Its pick stays the one the slider in Advanced
-  // sets, so the run, the draft and the slider read one store.
+  // sets, so the run, the draft and the slider read one store. Such a LoRA is listed only in the
+  // modes its record names: one that names none was never scoped to an edit it can remake.
   function videoEffectLoras() {
     const mode = videoBaseMode();
     if (mode.takes_loras === false) return [];
     return (videoCapabilities()?.loras || []).filter((lora) => lora.keyframes_as_pictures
-      && (!(lora.modes || []).length || lora.modes.includes(mode.id)));
+      && (lora.modes || []).includes(mode.id));
   }
 
   function videoEffectLoraInForce() {
@@ -1484,7 +1485,8 @@
     if (!videoLoraDoor) return;
     videoEffectLoras().filter((lora) => lora.id !== id).forEach((lora) => videoLoraDoor.lead('video', lora.id, 0));
     const chosen = videoEffectLoras().find((lora) => lora.id === id);
-    if (!chosen) return;
+    // A re-pick of the effect in force keeps the strength the slider set.
+    if (!chosen || videoEffectLoraInForce() === chosen) return;
     // The effect takes a place in the model's limit. A pick it pushes out goes off, as the person
     // sees it go, so it does not come back on its own when the effect goes.
     const room = Math.max(0, (videoCapabilities()?.max_loras || 1) - 1);

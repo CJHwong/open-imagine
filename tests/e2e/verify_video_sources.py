@@ -12,6 +12,10 @@ the H3 record the server publishes and runs the checks that record calls for:
     uv run studio --stub --all-backends --port <port>
     (on CUDA: uv run studio --config studio.cuda.toml --stub --all-backends --port <port>)
     uv run --with playwright python tests/e2e/verify_video_sources.py <port>
+
+Add `--remake` when the stub's config holds a Remake table, a [[minimax_h3.loras]] table with
+`transformer`. The checks then read Remake from the served record, and a record that lacks it
+fails rather than taking a page copy.
 """
 
 import json
@@ -367,6 +371,9 @@ REMAKE_EDIT = {
     "keyframes_as_pictures": True,
 }
 STYLE_EDIT = {**REMAKE, "id": "style_edit", "label": "Plain style", "modes": ["edit"], "credit": ""}
+# A transformer LoRA whose table names no modes. The menu lists an effect only in the modes its
+# record names, so this one shows nowhere.
+UNSCOPED = {**REMAKE_EDIT, "id": "unscoped_remake", "label": "Unscoped remake", "modes": []}
 
 
 def remake_offered(capabilities):
@@ -375,7 +382,7 @@ def remake_offered(capabilities):
     return [
         lora
         for lora in capabilities.get("loras") or []
-        if lora.get("keyframes_as_pictures") and "edit" in (lora.get("modes") or ["edit"])
+        if lora.get("keyframes_as_pictures") and "edit" in (lora.get("modes") or [])
     ]
 
 
@@ -392,12 +399,14 @@ def slide(page, lora_id, strength):
     page.wait_for_timeout(300)
 
 
-def check_remake_effect(browser, base, failures):
+def check_remake_effect(browser, base, failures, expect_served):
     """H3 Edit lists Remake in the Effect menu with its keyframe range, and a pick there is the
     same pick as the slider in Advanced. A plain LoRA stays a slider only, and Generate shows no
     menu. A stub whose config has a Remake table serves it; any other stub gets one here."""
     page, _sent = open_form(browser, base)
     served = remake_offered(page.evaluate("() => STUDIO.video.capabilities"))
+    # A Remake config whose record lost the mark is a failure, not a reason to test a page copy.
+    record(failures, served or not expect_served, "remake-config-served", "no keyframes_as_pictures LoRA on edit")
     # A plain LoRA joins on both paths, so the menu can be caught listing it, and the model takes
     # one LoRA at a time, as H3's tables do.
     page.evaluate(
@@ -408,7 +417,7 @@ def check_remake_effect(browser, base, failures):
           syncVideoMode();
           videoLoraDoor.refresh('video');
         }""",
-        [STYLE_EDIT] if served else [REMAKE_EDIT, STYLE_EDIT],
+        [STYLE_EDIT, UNSCOPED] if served else [REMAKE_EDIT, STYLE_EDIT, UNSCOPED],
     )
     remake = served[0] if served else REMAKE_EDIT
     # A table that starts its LoRA at 0 starts it off, and the menu runs it at 1.
@@ -427,6 +436,7 @@ def check_remake_effect(browser, base, failures):
     record(failures, remake["label"] in listed, "remake-listed-in-effect-menu", listed)
     record(failures, f"{fewest} to {most} keyframes" in listed, "remake-menu-shows-keyframe-range", listed)
     record(failures, "Plain style" not in listed, "plain-lora-not-in-effect-menu", listed)
+    record(failures, "Unscoped remake" not in listed, "unscoped-effect-not-in-effect-menu", listed)
     toggle.click()
     # A plain LoRA set first gives way to the effect, and does not come back with No effect.
     slide(page, STYLE_EDIT["id"], 0.7)
@@ -456,6 +466,13 @@ def check_remake_effect(browser, base, failures):
     record(failures, by_slider == by_menu, "remake-slider-and-menu-same-pick", [by_slider, by_menu])
     name = page.locator("#video-adapter-name").inner_text()
     record(failures, name == remake["label"], "remake-slider-pick-names-menu", name)
+    # A re-pick of the effect in force keeps the strength the slider set.
+    slide(page, remake["id"], 0.4)
+    toggle.click()
+    menu.get_by_role("menuitem", name=re.compile(re.escape(remake["label"]))).click()
+    page.wait_for_timeout(400)
+    kept = page.evaluate("() => videoLoraDoor.picks('video')")
+    record(failures, kept == [{"id": remake["id"], "strength": 0.4}], "remake-repick-keeps-strength", kept)
     page.context.close()
     return bool(served)
 
@@ -985,6 +1002,7 @@ def check_frame_caps(browser, base, failures):
 
 def main():
     base = f"http://127.0.0.1:{sys.argv[1]}"
+    expect_remake = "--remake" in sys.argv[2:]
     post(base, "/api/v1/videos/backend", {"backend": BACKEND})
     capabilities = h3_generate(base)
     # The Mac checks drive the source modes on the form. A record can offer extend to the API
@@ -1012,7 +1030,7 @@ def main():
         if check_frame_caps(browser, base, failures):
             ran.append("frame-cap")
         if "edit" in mode_ids:
-            served = check_remake_effect(browser, base, failures)
+            served = check_remake_effect(browser, base, failures, expect_remake)
             ran.append("remake-served" if served else "remake")
             # Only a served Remake table can show Flash leaving it out.
             if served:
