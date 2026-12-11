@@ -8,7 +8,8 @@
     color-scheme: dark;
     --chrome: #141110; --chrome-2: #1b1715; --chrome-3: #26201d;
     --line: #2c2522; --line-strong: #3f3530;
-    --text: #efe6e1; --text-2: #b4a59c; --text-3: #968479;
+    /* --text-3 clears 4.5:1 on every chrome surface, chips included: #968479 read 4.33:1 there. */
+    --text: #efe6e1; --text-2: #b4a59c; --text-3: #a08e83;
     --accent: #ff7a57; --accent-fill: #b8321f; --on-accent: #ffffff;
     --accent-soft: rgba(255, 90, 54, .12);
     --danger: #ff7b72; --danger-fill: #c9372a;
@@ -852,6 +853,8 @@
      print with the film edge, and the same remove circle on its corner. */
   .video-source-list { display: flex; flex-direction: column; gap: 8px; max-height: 104px; min-height: 0;
     overflow-y: auto; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; }
+  /* One clip with its prompt labels: the list grows to show them instead of scrolling them away. */
+  .video-source-list:has(.video-source-labels) { max-height: none; }
   .video-source-item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
   .video-source { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; align-items: center; gap: 14px;
     min-width: 0; padding: 4px 0; border: 0; border-radius: 5px;
@@ -965,6 +968,10 @@
   #video-source-panel[data-kind-choice] :is(#video-picture-tray, #video-reference-tray) > .video-reference-head { display: none; }
   #video-media-count { margin-left: 8px; color: var(--text-3); font-size: 11px; }
   .video-picture .video-audio-remove { align-self: start; }
+  /* A sound that can also be a reference has the picture's switch, so it takes the picture's
+     four columns and keeps Remove on its row. */
+  .video-audio:has(> .video-kind-switch) { grid-template-columns: 60px minmax(0, 1fr) auto auto; gap: 6px; }
+  .video-audio:has(> .video-kind-switch) :is(.video-kind-switch, .video-audio-remove) { padding-inline: 4px; }
   /* The References tray holds clips and sounds beside the pictures, in the run's order. A clip
      and a track play in their own print; a row's arrows move it one place, and the order is
      the prompt's numbering. A row the mode does not use is dimmed and says why. */
@@ -1097,8 +1104,18 @@
      in the serif, like the caption it becomes under the frame. */
   textarea { min-height: 112px; max-height: 320px; resize: none; padding: 12px 14px;
     font: 16px/1.6 var(--serif); }
-  /* Writing gets more room; leaving the field restores the compact sidebar. */
-  .prompt-field textarea:focus, .prompt-field textarea.expanded-editor { min-height: clamp(160px, 40dvh, 320px); scroll-margin-block: 16px; }
+  /* Writing gets more room; leaving the field restores the compact sidebar. The room starts
+     at 160 px and grows with the words, up to 320 px: a fixed 320 px held one typed line and
+     pushed the next field below the fold. */
+  /* A line that keeps its place in the layout, undrawn, until its words apply. */
+  .control-help.held { visibility: hidden; }
+  /* The Rewrite line shares one cell with the other text it can say, which is never drawn or
+     read. The cell takes the taller wrap, so a change between the two moves nothing below. */
+  .control-help-cell { display: grid; }
+  .control-help-cell[hidden] { display: none; }
+  .control-help-cell > .control-help { grid-area: 1 / 1; }
+  .control-help-room { visibility: hidden; }
+  .prompt-field textarea:focus, .prompt-field textarea.expanded-editor { min-height: 160px; scroll-margin-block: 16px; }
   input[type=range] { width: 100%; margin: 0; accent-color: var(--accent-fill); }
   ::placeholder { color: var(--text-3); }
 
@@ -1170,11 +1187,17 @@
   .thumb img { width: 100%; height: 72px; object-fit: cover; display: block;
     border: 3px solid var(--film); border-radius: 1px; }
   .reference-caption { color: var(--text-2); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
-  .thumb .remove { position: relative; width: 100%; min-height: 44px; padding: 6px;
-    display: flex; align-items: center; justify-content: center; border-radius: 7px;
-    border: 1px solid var(--line-strong); background: var(--chrome); color: var(--text-2); cursor: pointer; }
-  .thumb .remove .icon { width: 11px; height: 11px; }
-  .thumb .remove:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
+  /* Remove is a circle on the print's corner, as on the video source print. A full-width box
+     under the print read as an empty slot. The 44 px target stays; the circle is drawn inside it.
+     .thumbs outranks .labeled-action.icon-only, which sets position: relative further down. */
+  .thumbs .thumb .remove { position: absolute; top: -12px; right: -12px; z-index: 1; width: 44px; height: 44px;
+    min-height: 44px; padding: 0; display: flex; align-items: center; justify-content: center;
+    border: 0; background: none; color: var(--text-2); cursor: pointer; }
+  .thumb .remove::before { content: ''; position: absolute; inset: 12px; border-radius: 50%;
+    border: 1px solid var(--line-strong); background: var(--chrome); }
+  .thumb .remove .icon { position: relative; width: 11px; height: 11px; }
+  .thumb .remove:hover { color: #fff; }
+  .thumb .remove:hover::before { background: var(--danger-fill); border-color: var(--danger-fill); }
   /* A picture still being read holds its place with the busy mark. */
   .import-busy-mark { height: 72px; display: flex; align-items: center; justify-content: center;
     border: 1px dashed var(--line-strong); border-radius: 2px; color: var(--text-3); }
@@ -1243,6 +1266,9 @@
   #video-controls.video-mode-source .video-output-options .generate-only { display: none; }
   #video-controls.video-mode-adds-frames .video-output-options .generate-only:first-child { display: block; }
   #video-controls.video-mode-sized-source .video-output-options .generate-only { display: block; }
+  /* Where every field in it is hidden, the box goes too, or its two gaps draw an empty band. */
+  #video-controls:is(.video-mode-source:not(.video-mode-adds-frames, .video-mode-sized-source), .video-mode-edit)
+    .video-output-options { display: none; }
   .video-keyframe-labels, .video-source-labels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .video-audio-start { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); font-size: 12px; }
   .video-audio-start input { width: 72px; }
@@ -2107,7 +2133,7 @@
     right: calc(100% + 6px); bottom: auto; top: 50%; transform: translateY(-50%); }
   .video-audio-badge.labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after {
     right: auto; left: calc(100% + 6px); bottom: auto; top: 50%; transform: translateY(-50%); }
-  .sheet .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { bottom: auto; top: calc(100% + 6px); }
+  :is(.sheet, .topbar) .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { bottom: auto; top: calc(100% + 6px); }
   @media (hover: hover) {
     .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true]):hover::after { opacity: 1; visibility: visible; transition-delay: .35s; }
   }
@@ -2138,6 +2164,14 @@
   .workspace-symbols { display: contents; }
   #workspace-toggle .workspace-caret { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
   .topbar .control-label { font-size: 11px; line-height: 1.1; }
+  /* A phone's header gives its width to the model name: three models start "Qwen-Image-2.1",
+     so a cut name cannot say which one runs. Help and Settings turn icon-only there, with the
+     shared tip (see the tabbed listener in page.html). The workspace switch keeps its icon and
+     caret, and its name stays in aria-labelledby. */
+  @media (max-width: 599px) {
+    #workspace-toggle.labeled-action .control-label { display: none; }
+    #workspace-toggle.labeled-action { padding: 3px 18px 3px 8px; }
+  }
   .count-value { display: flex; align-items: center; justify-content: center; gap: 3px; }
   .region-tools { flex-wrap: wrap; }
   .region-tool-note { flex-basis: 100%; margin: 0; color: var(--text-2); text-align: right; font-size: 11px; }

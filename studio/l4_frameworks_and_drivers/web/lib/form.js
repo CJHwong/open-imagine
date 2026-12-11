@@ -881,8 +881,14 @@ function pushGallery() {
 
 function growPrompt() {
   const promptInput = page.el.promptInput;
-  promptInput.style.height = 'auto';
-  promptInput.style.height = Math.min(promptInput.scrollHeight + 2, 320) + 'px';
+  // Measure the words alone, so the CSS min-height is the one floor: 112 px at rest, 160 px
+  // focused. An auto height reads the rows attribute, and a measure under the focused floor stays
+  // as the box's height after the focus leaves.
+  promptInput.style.minHeight = '0';
+  promptInput.style.height = '0';
+  const height = promptInput.scrollHeight + 2;
+  promptInput.style.minHeight = '';
+  promptInput.style.height = Math.min(height, 320) + 'px';
 }
 
 // Templates come from the backend, tuned on its model.
@@ -1248,9 +1254,32 @@ function renderRewriteButton() {
     // The line is the button's description either way. A blocked button's reason is not drawn:
     // a press says why. The guidance and a running rewrite's stage stay, because they tell
     // what a press will cost, such as one rewrite per image.
-    help.hidden = button.hidden || (Boolean(reason) && !stage);
+    const blocked = Boolean(reason) && !stage;
+    // An empty box blocks with the guidance's own words. That line keeps its place undrawn,
+    // so the first letter shows it without pushing the panel down.
+    const unwritten = blocked && reason === rewriteGuidance(items);
+    help.hidden = button.hidden || (blocked && !unwritten);
+    help.classList.toggle('held', !button.hidden && unwritten);
+    const room = document.getElementById(id + '-room');
+    room.textContent = rewriteOtherLine(items);
+    room.hidden = help.hidden;
+    // With neither line shown, the cell goes too, or it keeps the field's gap for nothing.
+    help.parentElement.hidden = help.hidden;
   });
 
+}
+
+// The other text the Rewrite line can hold, which only sizes the line's cell: the empty box's
+// reason once there are words, and while the box is empty, the guidance its first words bring.
+function rewriteOtherLine(items) {
+  return items.length ? rewriteGuidance([]) : rewriteGuidance(firstWordItems());
+}
+
+// What the first words in the box make: one instruction per picture in a batch, else the prompt.
+function firstWordItems() {
+  if (video()) return [{kind: 'video'}];
+  if (eachOffered()) return page.references().map(function (_, place) { return {kind: 'image', place: place}; });
+  return [{kind: 'prompt'}];
 }
 
 // What the button promises, in the mode on screen. A generate run draws a picture and has

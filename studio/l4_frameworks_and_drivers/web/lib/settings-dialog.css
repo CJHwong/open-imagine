@@ -331,6 +331,15 @@
   background: radial-gradient(circle, var(--chrome) 9px, transparent 9.5px) 18px 0 / 24px 24px
     no-repeat var(--accent);
 }
+/* The memory switch stands alone, so it lends its 42 x 24 track a 44 px target it cannot see. */
+#require-memory-estimate-toggle {
+  position: relative;
+}
+#require-memory-estimate-toggle::before {
+  content: "";
+  position: absolute;
+  inset: -10px -1px;
+}
 #settings-dialog .settings-switch:disabled {
   opacity: 0.45;
   cursor: default;
@@ -462,7 +471,9 @@
   white-space: nowrap;
   color: var(--text-2);
 }
+/* The checkbox sits in its label, so the label's height is the checkbox's target. */
 .settings-runtime {
+  min-height: 44px;
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -522,6 +533,7 @@
   background: var(--chrome-2);
 }
 #settings-dialog #settings-api button {
+  min-height: 44px;
   border: 0;
   padding: 8px;
   font-size: 10px;
