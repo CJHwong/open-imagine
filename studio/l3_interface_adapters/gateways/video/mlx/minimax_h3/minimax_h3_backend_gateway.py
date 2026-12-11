@@ -504,7 +504,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
         sounds = job.sounds or job.audio_role == REFERENCE
         if not (job.clips and mode.kind(VIDEO) is None) and not (sounds and mode.kind(AUDIO, REFERENCE) is None):
             return
-        if self._variant.flash and mode.id == "generate":
+        # On Flash, Generate and Edit take them with the pack, so the refusal names it.
+        if self._variant.flash and mode.id in ("generate", "edit"):
             raise InvalidJob(
                 f"{self._variant.name} takes reference clips and audio references only with its reference pack, "
                 f"{self._reference_pack()}. Install the pack and restart the server."

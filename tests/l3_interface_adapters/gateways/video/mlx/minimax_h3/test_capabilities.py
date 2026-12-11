@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE, ReferenceKind
+from studio.l1_entities.reference import AUDIO, DRIVE, REFERENCE, VIDEO, ReferenceKind
 from studio.l1_entities.video_estimate import estimate_clip
 from studio.l3_interface_adapters.controllers.video_controller import plan_request, video_job
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
@@ -337,3 +337,16 @@ def over(total, rows):
         f"These references take {total} rows, and this model takes at most {rows}. "
         "Remove a reference, or use a shorter or smaller one."
     )
+
+
+def test_flash_without_its_reference_pack_offers_no_clip_or_sound_on_any_mode():
+    # Clips and sounds run only on h3-flash-ref-dit-q8, so the record of a folder without it lists
+    # none, and its edit lists what an MLX edit listed before clips and sounds: a source and pictures.
+    plain = flash_capabilities(False)
+    for mode in plain.modes:
+        assert mode.kind(VIDEO) is None, mode.id
+        assert mode.kind(AUDIO, REFERENCE) is None, mode.id
+    edit = plain.mode("edit")
+    assert [kind.kind for kind in edit.references] == ["source", "picture"]
+    assert not edit.lists_media and edit.max_media_references is None and not edit.audio_role_required
+    assert edit.max_reference_rows is None

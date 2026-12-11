@@ -460,6 +460,21 @@ FLASH_ESTIMATE = VideoEstimate(
 )
 
 FLASH_SOURCE_MODES = source_modes(FLASH_ESTIMATE, extend=35.9, score=0.0, edit=94.2)
+FLASH_EXTEND, FLASH_VIDEO_TO_AUDIO, FLASH_EDIT = FLASH_SOURCE_MODES
+# A Flash edit runs on the picture pack. Without it the record still offers the edit, and the run
+# names the pack it lacks, but it lists only what an MLX edit took before clips and sounds: its
+# source and pictures. A clip or a sound it listed would be refused only at Run.
+FLASH_PLAIN_EDIT = replace(
+    FLASH_EDIT,
+    references=tuple(kind for kind in FLASH_EDIT.references if kind.kind in (SOURCE, PICTURE)),
+    lists_media=False,
+    max_media_references=None,
+    audio_role_required=False,
+    pictures_with_keyframes=False,
+    clips_with_keyframes=False,
+    numbered_keyframes=False,
+    max_reference_rows=None,
+)
 
 FLASH_CAPABILITIES = replace(
     CAPABILITIES,
@@ -477,7 +492,9 @@ FLASH_CAPABILITIES = replace(
             max_media_references=None,
             max_reference_rows=None,
         ),
-        *FLASH_SOURCE_MODES,
+        FLASH_EXTEND,
+        FLASH_VIDEO_TO_AUDIO,
+        FLASH_PLAIN_EDIT,
     ),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",

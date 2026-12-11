@@ -1916,16 +1916,25 @@ def test_a_sound_that_counts_no_time_is_refused_by_its_number(ready, monkeypatch
     assert heard == [listed.num_frames / 24]
 
 
-def test_a_flash_edit_without_its_reference_pack_names_the_pack_beside_pictures_and_a_clip(flash_ready):
+@pytest.mark.parametrize(
+    ("clips", "refusal"),
+    [
+        ((), r"^The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete\."),
+        # Without the pack the record lists no clip, so a run that brings one is told the pack.
+        ((reference_clip(),), r"only with its reference pack, h3-flash-ref-dit-q8\. Install the pack"),
+    ],
+    ids=("pictures", "pictures-and-a-clip"),
+)
+def test_a_flash_edit_without_its_reference_pack_names_the_pack(flash_ready, clips, refusal):
     edit = replace(
         edit_job(frames=90),
         mode="edit",
         pictures=(picture(),),
-        clips=(reference_clip(),),
-        order=("picture", "video"),
+        clips=clips,
+        order=("picture", *("video" for _ in clips)),
     )
 
-    with pytest.raises(InvalidJob, match=r"^The h3-flash-ref-dit-q8 folder in the H3 model folder is incomplete\."):
+    with pytest.raises(InvalidJob, match=refusal):
         MinimaxH3FlashBackendGateway(flash_ready).run(edit)
     flash_ready.run_process.assert_not_called()
 
