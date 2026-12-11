@@ -251,14 +251,14 @@ Send `{"result_id": "<operation id>"}` with no `name`, `data` or `image`. The ot
 A result that holds several media, such as a batch or a chain of images, needs `item`, from 1.
 `{"result_id": "op-4", "item": 2}` reads the second one.
 
-The studio reads the result when the request arrives, with the key of that request.
+Open Imagine reads the result when the request arrives, with the key of that request.
 1. A private result answers only the key that owns it.
 2. Any other caller gets `404`, "The operation expired or does not exist.", byte for byte the answer for an id that never existed.
 3. An expired result also gets that `404`.
 4. A result of the wrong kind gets `400`, for example "A reference clip names a video result. That result holds no video clip."
 
 Limits, checked before the run is reserved:
-1. One body, or one batch item, names at most 24 results. The studio counts them before it reads one.
+1. One body, or one batch item, names at most 24 results. Open Imagine counts them before it reads one.
 2. Each result is at most 64 MB.
 3. The results of one body, or one batch item, add up to at most 64 MB.
 4. On a mode that lists media or takes a source, the run then checks every medium against the model's `max_media_megabytes`, as for uploaded bytes.
