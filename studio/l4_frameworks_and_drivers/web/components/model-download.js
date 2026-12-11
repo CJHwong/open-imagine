@@ -116,6 +116,12 @@ class ModelDownload extends LitElement {
       this.listApplied = ticket;
       this.active = Object.fromEntries(WORKSPACES.map(workspace => [workspace, studio[workspace]?.active]));
       this.models = models.models;
+      // The model menu marks each model whose files are not on disk. A pack that is only out
+      // of date is on disk, and its prepare rebuilds it with no download, so it is not marked.
+      const absent = this.models.filter(model => model.state === 'missing' && !outOfDate(model));
+      document.dispatchEvent(new CustomEvent('model-files', {
+        detail: {notDownloaded: absent.map(model => model.workspace + ':' + model.id)},
+      }));
     } catch (error) {
       // Without the list, gating the run would lock the page; the server still refuses a
       // run on a model that is not ready, and says why.

@@ -14,7 +14,7 @@ visible_video_backends = ["ltx_2_5", "minimax_h3_flash"]
 # AuK Flash opens Voice. Drama-3 stays one pick away. The optional MLX base
 # (auk_base) is not in the default list.
 default_voice_backend = "auk_flash"
-visible_voice_backends = ["drama_3", "auk_flash"]
+visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
 visible_music_backends = ["yue_2"]
 # App-wide memory policy. Settings > Generation can change it for every caller.

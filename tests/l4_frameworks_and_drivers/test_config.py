@@ -141,7 +141,7 @@ def test_the_shipping_config_opens_voice_on_auk_flash_with_a_picker():
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
     assert config.default_voice_backend == "auk_flash"
-    assert config.visible_voice_backends == ("drama_3", "auk_flash")
+    assert config.visible_voice_backends == ("auk_flash", "drama_3")
 
 
 @pytest.mark.parametrize("name", ["studio.toml", "studio.cuda.toml"])
@@ -156,7 +156,7 @@ def test_the_shipping_cuda_config_opens_voice_on_auk_flash_with_a_picker():
     config = load_config(Path(__file__).parents[2] / "studio.cuda.toml")
 
     assert config.default_voice_backend == "auk_flash"
-    assert config.visible_voice_backends == ("drama_3", "auk_flash")
+    assert config.visible_voice_backends == ("auk_flash", "drama_3")
 
 
 @pytest.mark.parametrize("family", ["video", "voice"])

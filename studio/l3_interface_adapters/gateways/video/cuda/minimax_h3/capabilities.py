@@ -408,7 +408,7 @@ CAPABILITIES = VideoCapabilities(
     badge="NVFP4, 24 fps",
     description=(
         "MiniMax's 33B omni-modal model: clips with stereo sound and dialogue, from text, a first "
-        "or last frame, pictures, or an audio track. Runs on CUDA."
+        "or last frame, pictures, or an audio track."
     ),
     shapes=SHAPES,
     default_shape_ratio="16:9",
@@ -518,7 +518,7 @@ FLASH_CAPABILITIES = replace(
     badge="NVFP4, 6 steps, 24 fps",
     description=(
         "Video Rebirth's pruned H3, under half the size, in six steps: clips with stereo sound, from "
-        "text, a first or last frame, pictures, or an audio track. Runs on CUDA."
+        "text, a first or last frame, pictures, or an audio track."
     ),
     fast_mode=False,
     fast_mode_note="",

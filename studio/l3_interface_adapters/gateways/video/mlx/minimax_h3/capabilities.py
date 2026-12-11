@@ -392,7 +392,7 @@ CAPABILITIES = VideoCapabilities(
     backend_id="minimax_h3",
     name="MiniMax H3",
     badge="Q8, 24 fps",
-    description="MiniMax's 33B omni-modal model: clips with stereo sound and dialogue, from text, a first or last frame, pictures, or an audio track. Runs on MLX.",
+    description="MiniMax's 33B omni-modal model: clips with stereo sound and dialogue, from text, a first or last frame, pictures, or an audio track.",
     shapes=SHAPES,
     default_shape_ratio="16:9",
     min_frames=73,
@@ -401,7 +401,8 @@ CAPABILITIES = VideoCapabilities(
     duration_presets=(73, 124, 175),
     default_frames=73,
     frame_rate=24,
-    modes=(GENERATE, BASE_EXTEND, BASE_VIDEO_TO_AUDIO, BASE_EDIT),
+    # Edit follows Generate, as on CUDA and on LTX, so a mode keeps its place on both machines.
+    modes=(GENERATE, BASE_EDIT, BASE_EXTEND, BASE_VIDEO_TO_AUDIO),
     max_references=MAX_KEYFRAMES,
     min_reference_strength=1.0,
     max_reference_strength=1.0,
@@ -491,7 +492,7 @@ FLASH_EDIT = replace(
     FLASH_EDIT,
     estimate=replace(edit_estimate(FLASH_ESTIMATE, FLASH_EDIT_SECONDS), picture_tokens=FLASH_EDIT_PICTURE_TOKENS),
 )
-FLASH_SOURCE_MODES = (FLASH_EXTEND, FLASH_VIDEO_TO_AUDIO, FLASH_EDIT)
+FLASH_SOURCE_MODES = (FLASH_EDIT, FLASH_EXTEND, FLASH_VIDEO_TO_AUDIO)
 # A Flash edit runs on the picture pack. Without it the record still offers the edit, and the run
 # names the pack it lacks, but it lists only what an MLX edit took before clips and sounds: its
 # source and pictures. A clip or a sound it listed would be refused only at Run.
@@ -523,14 +524,14 @@ FLASH_CAPABILITIES = replace(
             max_media_references=None,
             max_reference_rows=None,
         ),
+        FLASH_PLAIN_EDIT,
         FLASH_EXTEND,
         FLASH_VIDEO_TO_AUDIO,
-        FLASH_PLAIN_EDIT,
     ),
     backend_id="minimax_h3_flash",
     name="HyperFlow H3 Flash",
     badge="Q8 · 6 steps · 24 fps",
-    description="Video Rebirth's pruned H3, under half the size, in six steps: clips with stereo sound, from text, a first or last frame, pictures, or an audio track. Runs on MLX.",
+    description="Video Rebirth's pruned H3, under half the size, in six steps: clips with stereo sound, from text, a first or last frame, pictures, or an audio track.",
     fast_mode=False,
     fast_mode_note="",
     estimate=FLASH_ESTIMATE,

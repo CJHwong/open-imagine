@@ -42,8 +42,8 @@ from studio.l3_interface_adapters.gateways.voice.cuda.drama_3.capabilities impor
 from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
 
 I18N = Path(__file__).parents[4] / "studio/l4_frameworks_and_drivers/web/i18n"
-ENGINE_NAMES = {"mlx": "MLX", "cuda": "CUDA"}
-ENDINGS = {"en": "Runs on {}.", "zh-TW": "以 {} 執行。"}
+# One host runs one engine, so every row of a menu would end on the same sentence.
+ENGINE_SENTENCES = {"en": "Runs on", "zh-TW": "執行。"}
 
 
 def translations(language):
@@ -91,14 +91,14 @@ def all_capabilities():
 
 @pytest.mark.parametrize("capabilities", all_capabilities(), ids=lambda capabilities: capabilities.backend_id)
 def test_every_builtin_model_has_its_specialty_description(capabilities):
-    expected = DESCRIPTIONS[capabilities.backend_id].format(engine=ENGINE_NAMES[capabilities.engine])
+    expected = DESCRIPTIONS[capabilities.backend_id]
     assert capabilities.description == expected
 
 
 @pytest.mark.parametrize("capabilities", [drama_capabilities(), auk_capabilities("base"), auk_capabilities("flash")])
 def test_voice_picker_records_keep_the_name_and_include_the_description(capabilities):
     controller = VoiceController(Mock(), capabilities)
-    expected = DESCRIPTIONS[capabilities.backend_id].format(engine=ENGINE_NAMES[capabilities.engine])
+    expected = DESCRIPTIONS[capabilities.backend_id]
 
     assert controller.backends() == [
         {
@@ -117,7 +117,7 @@ def test_music_picker_record_keeps_the_name_and_includes_the_description():
     catalog.visible_ids.return_value = ("yue_2",)
     catalog.get.return_value.capabilities.return_value = capabilities
     controller = MusicController(Mock(), catalog, Mock())
-    expected = DESCRIPTIONS["yue_2"].format(engine=ENGINE_NAMES[capabilities.engine])
+    expected = DESCRIPTIONS["yue_2"]
 
     assert controller.backends() == [
         {"id": "yue_2", "name": "YuE2", "description": expected, "engine": capabilities.engine}
@@ -125,15 +125,14 @@ def test_music_picker_record_keeps_the_name_and_includes_the_description():
 
 
 @pytest.mark.parametrize("language", ["en", "zh-TW"])
-def test_every_builtin_model_has_a_description_that_names_its_engine(language):
+def test_every_builtin_model_has_a_description_that_leaves_the_engine_out(language):
     """A model left out of a table shows the server's English, and only in English."""
     table = translations(language)
 
     for provider in BUILTIN_PROVIDERS:
         text = table.get("label.backend." + provider.backend_id)
         assert text, f"{provider.backend_id} has no {language} description"
-        rendered = text.format(engine=ENGINE_NAMES[provider.engine])
-        assert rendered.endswith(ENDINGS[language].format(ENGINE_NAMES[provider.engine])), provider.backend_id
+        assert ENGINE_SENTENCES[language] not in text and "{engine}" not in text, provider.backend_id
 
 
 @pytest.mark.parametrize("language", ["en", "zh-TW"])
@@ -151,5 +150,5 @@ def test_every_builtin_model_is_checked_against_its_description():
 
 
 def test_no_name_says_which_engine_runs_it():
-    """The description names the engine, so the picker's name stays the model's own."""
+    """The picker's name stays the model's own, and the record's engine field names the engine."""
     assert not [c.name for c in all_capabilities() if "CUDA" in c.name or "MLX" in c.name]

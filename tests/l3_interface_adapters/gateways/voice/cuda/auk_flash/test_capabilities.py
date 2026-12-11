@@ -25,7 +25,7 @@ def test_the_cuda_estimate_is_faster_than_the_mlx_one_and_records_the_cold_load(
     quick, slow = cuda.mode("clone").estimate, flash.mode("clone").estimate
     assert quick is not None and slow is not None and quick.rtf < slow.rtf
     assert cuda.load_seconds == 9.8
-    assert "Runs on CUDA" in cuda.description
+    assert cuda.engine == "cuda"
 
 
 def test_the_loading_policy_names_the_same_release_the_child_pins():

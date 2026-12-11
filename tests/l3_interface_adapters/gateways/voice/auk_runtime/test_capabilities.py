@@ -25,8 +25,8 @@ def test_loading_policy_names_the_same_pinned_weights_as_the_child():
 def test_the_three_modes_take_the_clips_they_need():
     caps = auk_capabilities("flash")
     assert [(m.id, m.min_references, m.max_references) for m in caps.modes] == [
-        ("clone", 1, 1),
         ("design", 0, 0),
+        ("clone", 1, 1),
         ("edit", 1, 1),
     ]
 

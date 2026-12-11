@@ -78,3 +78,44 @@ def test_a_table_from_before_the_model_ids_changed_is_refused(tmp_path, table):
 
     with pytest.raises(ConfigError, match=rf"\[{table}\]"):
         load_config(path).refuse_unknown_keys(builtin_section_keys(), plugin_sections=())
+
+
+# The model menus list each family together, its full model first. The image workspace keeps
+# the Qwen models side by side, viggle included, because viggle is a Qwen distill.
+MENU_ORDER = {
+    "image": (
+        "qwen_image_2_1",
+        "qwen_image_2_1_turbo",
+        "viggle_turbo",
+        "flux_2_klein",
+        "flux_3_klein",
+        "krea_2",
+        "minimax_h3_image",
+    ),
+    "video": ("ltx_2_5", "ltx_2_3", "minimax_h3", "minimax_h3_flash"),
+    "voice": ("auk_base", "auk_flash", "drama_3"),
+    "music": ("yue_2", "yue_2_nvfp4"),
+}
+
+
+@pytest.mark.parametrize("engine", ["mlx", "cuda"])
+@pytest.mark.parametrize("kind", sorted(MENU_ORDER))
+def test_each_model_menu_groups_a_family_with_its_full_model_first(kind, engine):
+    listed = [p.backend_id for p in BUILTIN_PROVIDERS if p.kind == kind and p.engine == engine]
+
+    assert listed == [backend_id for backend_id in MENU_ORDER[kind] if backend_id in listed]
+
+
+@pytest.mark.parametrize("name", ["studio.toml", "studio.cuda.toml"])
+def test_a_shipped_file_offers_each_workspace_s_models_in_the_menu_order(name):
+    """The page lists a file's models in the file's order, so the file keeps the menu order."""
+    config = load_config(ROOT / name)
+    offered = {
+        "image": config.visible_backends,
+        "video": config.visible_video_backends,
+        "voice": config.visible_voice_backends,
+        "music": config.visible_music_backends,
+    }
+
+    for kind, listed in offered.items():
+        assert list(listed) == sorted(listed, key=MENU_ORDER[kind].index), kind

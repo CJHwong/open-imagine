@@ -362,7 +362,7 @@ with sync_playwright() as playwright:
     default.goto(URL)
     started_on = default.evaluate("() => STUDIO.backend.name")
     default.click("#backend-toggle")
-    default.get_by_role("menuitemradio", name=TURBO, exact=True).filter(has_text="Runs on MLX.").click()
+    default.get_by_role("menuitemradio", name=TURBO, exact=True).click()
     default.wait_for_function(toggle_reads(TURBO), timeout=180000)
     turbo_steps = default.input_value("#steps")
     check(

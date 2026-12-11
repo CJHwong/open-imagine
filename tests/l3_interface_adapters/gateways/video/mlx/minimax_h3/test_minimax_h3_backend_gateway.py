@@ -135,13 +135,13 @@ def test_builtin_provider_and_factory_load_no_engine_or_model():
     assert CAPABILITIES.frame_step == 17
     assert all((frames - 5) % 17 == 0 for frames in (CAPABILITIES.min_frames, CAPABILITIES.max_frames))
     generate = CAPABILITIES.mode("generate")
-    assert [mode.id for mode in CAPABILITIES.modes] == ["generate", "extend", "video_to_audio", "edit"]
+    assert [mode.id for mode in CAPABILITIES.modes] == ["generate", "edit", "extend", "video_to_audio"]
     assert not generate.needs_clip and CAPABILITIES.private_media_reviewed
     # The page's form draws every mode, and only Extend makes new frames after its clip. Only an
     # edit takes the size and length that the person picks, as Generate does.
     assert [mode.page_form for mode in CAPABILITIES.modes] == [True, True, True, True]
-    assert [mode.adds_frames for mode in CAPABILITIES.modes] == [False, True, False, False]
-    assert [mode.sized_source for mode in CAPABILITIES.modes] == [False, False, False, True]
+    assert [mode.adds_frames for mode in CAPABILITIES.modes] == [False, False, True, False]
+    assert [mode.sized_source for mode in CAPABILITIES.modes] == [False, True, False, False]
     assert generate.accepts_audio and generate.max_references == CAPABILITIES.max_references == 3
     gateway.release()
     gateway.release()

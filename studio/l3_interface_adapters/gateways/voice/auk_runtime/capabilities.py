@@ -300,7 +300,17 @@ EDIT_TEMPLATES = translate_templates(EDIT_TEMPLATES, TRANSLATIONS, locale="zh-TW
 def _modes(
     estimate: Estimate, design_estimate: Estimate | None = None, call_seconds: ParamSpec = SECONDS
 ) -> tuple[ModeSpec, ...]:
+    # The text-only mode leads, as Generate does on Drama-3: the form opens on it.
     return (
+        ModeSpec(
+            id="design",
+            label="Design",
+            params=(VOICE, SECONDS, CONVERT),
+            text_hint="What the voice should say. Describe the voice under voice.",
+            text_required="Write what the voice should say.",
+            templates=DESIGN_TEMPLATES,
+            estimate=design_estimate or estimate,
+        ),
         ModeSpec(
             id="clone",
             label="Clone",
@@ -310,15 +320,6 @@ def _modes(
             min_references=1,
             max_references=1,
             estimate=estimate,
-        ),
-        ModeSpec(
-            id="design",
-            label="Design",
-            params=(VOICE, SECONDS, CONVERT),
-            text_hint="What the voice should say. Describe the voice under voice.",
-            text_required="Write what the voice should say.",
-            templates=DESIGN_TEMPLATES,
-            estimate=design_estimate or estimate,
         ),
         ModeSpec(
             id="edit",
@@ -353,11 +354,12 @@ def auk_capabilities(variant: str) -> Capabilities:
         name="AuK Flash" if variant == "flash" else "AuK",
         badge="int8",
         description=(
-            "Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on MLX."
+            "Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes."
             if variant == "flash"
-            else "The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on MLX."
+            else "The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash."
         ),
         max_batch=16,
+        default_mode="design",
         modes=_modes(estimate),
     )
 
@@ -395,8 +397,9 @@ def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
         backend_id="auk_flash",
         name="AuK Flash",
         badge="bf16",
-        description="Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on CUDA.",
+        description="Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes.",
         max_batch=16,
+        default_mode="design",
         modes=_modes(estimate),
         load_seconds=9.8,
         engine="cuda",
@@ -433,8 +436,9 @@ def _base_cuda_capabilities() -> Capabilities:
         backend_id="auk_base",
         name="AuK",
         badge="bf16",
-        description="The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on CUDA.",
+        description="The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash.",
         max_batch=16,
+        default_mode="design",
         modes=_modes(
             Estimate(rtf=2.5, overhead=2.0),
             design_estimate=Estimate(rtf=6.5, overhead=2.0),

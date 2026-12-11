@@ -120,6 +120,6 @@ def qwen21_cuda_capabilities(badge: str) -> Capabilities:
             replace(TURBO_EDIT, estimate=EDIT_ESTIMATE),
         ),
         max_batch=MAX_BATCH,
-        description="Qwen's own accelerated checkpoint: eight steps for generation and edits with up to 10 references. Runs on CUDA.",
+        description="Qwen's own accelerated checkpoint: eight steps for generation and edits with up to 10 references.",
         engine="cuda",
     )

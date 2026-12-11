@@ -37,7 +37,7 @@ def test_the_base_estimate_is_slower_than_flash_and_records_the_cold_load():
     slow, quick = base.mode("clone").estimate, flash.mode("clone").estimate
     assert slow is not None and quick is not None and slow.rtf > quick.rtf
     assert base.load_seconds == 12.7
-    assert "Runs on CUDA" in base.description
+    assert base.engine == "cuda"
 
 
 def test_design_keeps_its_own_slower_estimate():

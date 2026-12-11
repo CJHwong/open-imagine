@@ -109,7 +109,7 @@ EDIT = ModeSpec(
 
 # backend id -> what sets the build apart in the picker, which shows no badge.
 DESCRIPTIONS = {
-    "minimax_h3_image": "A 33B model known for close instruction following: six steps up to 4 MP, and edits from up to 4 references. Runs on CUDA.",
+    "minimax_h3_image": "A 33B model known for close instruction following: six steps up to 4 MP, and edits from up to 4 references.",
 }
 
 

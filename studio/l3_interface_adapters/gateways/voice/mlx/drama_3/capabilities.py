@@ -79,7 +79,7 @@ def drama_capabilities():
         backend_id="drama_3",
         name="Drama-3",
         badge="",
-        description="Fish Audio's expressive speech in 83 languages, directed with tags such as [laughs] in the script. Runs on MLX.",
+        description="Fish Audio's expressive speech in 83 languages, directed with tags such as [laughs] in the script.",
         max_batch=16,
         default_mode="generate",
         reference_sample_rate=44100,

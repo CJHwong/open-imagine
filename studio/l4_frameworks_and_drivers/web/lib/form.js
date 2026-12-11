@@ -223,6 +223,7 @@ async function addFiles(files) {
 // The size chips hold these two arrays, so a new list goes into the same arrays.
 const sizeOptions = [];
 const ratios = [];
+const RATIO_ORDER = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'];
 const resolutionOptions = [];
 
 function readSizes() {
@@ -241,6 +242,10 @@ function readSizes() {
   sizeOptions.forEach(function (option) {
     if (ratios.indexOf(option.ratio) < 0) ratios.push(option.ratio);
   });
+  // One chip order for every model, whatever order a model declares its sizes in. A ratio
+  // outside the list keeps its declared place after the listed ones.
+  const rank = ratio => (RATIO_ORDER.includes(ratio) ? RATIO_ORDER.indexOf(ratio) : RATIO_ORDER.length);
+  ratios.sort((a, b) => rank(a) - rank(b));
 }
 
 function currentOption() {
