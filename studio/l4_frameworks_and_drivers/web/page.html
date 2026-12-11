@@ -4360,7 +4360,8 @@
       note.textContent = t(message);
       stop.hidden = refresh.hidden = !running;
       if (!available) return;
-      if (running && !approvedHere) {
+      if (running) {
+        // The just-approved phone already holds its ticket; the code stays up for a reconnect.
         image.src = '/connect/qr.svg?t=' + Date.now();
         image.hidden = false;
       } else if (waiting) {

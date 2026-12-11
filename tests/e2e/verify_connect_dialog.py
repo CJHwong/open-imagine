@@ -40,6 +40,59 @@ def connect_fixture(route):
         route.abort()
 
 
+class PairingFixture:
+    """A first phone pairs: Pair opens an invitation, the phone asks, Allow starts phone access."""
+
+    def __init__(self):
+        self.state = "idle"
+
+    def __call__(self, route):
+        path = urlsplit(route.request.url).path
+        running = self.state == "approved"
+        if path == "/connect/status":
+            route.fulfill(json={"available": True, "running": running, "hasDevices": running})
+        elif path == "/connect/pair/start":
+            self.state = "waiting"
+            route.fulfill(json={})
+        elif path == "/connect/pair/status":
+            invitation = {"state": self.state, "invitationId": "invite-1", "expiresIn": 120}
+            if self.state == "waiting":
+                self.state = "pending"
+            if invitation["state"] == "pending":
+                invitation.update(requestId="request-1", label="Test phone", fingerprint="0123456789ab")
+            route.fulfill(json=invitation)
+        elif path == "/connect/pair/approve":
+            self.state = "approved"
+            route.fulfill(json={})
+        elif path in ("/connect/qr.svg", "/connect/pair/qr.svg"):
+            route.fulfill(content_type="image/svg+xml", body=SYNTHETIC_CODE)
+        elif path == "/connect/devices":
+            route.fulfill(json={"active": 0, "total": 0, "devices": []})
+        else:
+            route.abort()
+
+
+def verify_first_pairing(browser):
+    context = browser.new_context(viewport={"width": 1440, "height": 780}, locale="en")
+    context.route("**/connect/**", PairingFixture())
+    page = context.new_page()
+    try:
+        page.goto(URL + "/?lang=en")
+        open_settings(page, "phone")
+        page.locator("#settings-phone-open").click()
+        page.locator("#connect-pair").click()
+        expect(page.locator("#connect-approve")).to_be_visible(timeout=10000)
+        page.locator("#connect-approve").click()
+        code = page.locator("#connect-qr")
+        expect(code).to_be_visible(timeout=3000)
+        source = code.get_attribute("src") or ""
+        check("after Allow, the reconnect code shows at once", source.startswith("/connect/qr.svg"), source)
+    except AssertionError as error:
+        check("after Allow, the reconnect code shows at once", False, str(error))
+    finally:
+        context.close()
+
+
 def open_pairing(page):
     open_settings(page, "phone")
     page.locator("#settings-phone-open").click()
@@ -116,6 +169,7 @@ with sync_playwright() as tool:
     try:
         for width, locale in product((1440, 390), ("en", "zh-TW")):
             verify_case(browser, width, locale)
+        verify_first_pairing(browser)
     finally:
         browser.close()
 
