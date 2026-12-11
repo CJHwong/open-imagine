@@ -278,7 +278,7 @@ def test_a_remake_table_budgets_the_bf16_idle_and_keeps_the_nvfp4_credit(tmp_pat
 
 
 def test_the_base_estimator_prices_an_edit_on_a_remake_table_at_the_remake_peak(tmp_path):
-    payload = {"mode": "edit", "width": 832, "height": 480, "num_frames": 226, "loras": [{"id": "remake"}]}
+    payload = {**R12_REMAKE, "loras": [{"id": "remake"}]}
     factory = PROVIDER.estimator
     assert factory is not None
     assert factory(remake_config(tmp_path))(payload) == 111.4
@@ -296,12 +296,18 @@ def test_a_remake_table_keeps_the_configured_reference_edge_for_other_runs(tmp_p
     estimate = factory(config)
 
     estimate({"mode": "generate"})
-    payload = {"mode": "edit", "width": 832, "height": 480, "num_frames": 226, "loras": [{"id": "remake"}]}
+    payload = {**R12_REMAKE, "loras": [{"id": "remake"}]}
     assert estimate(payload) == 111.4
 
     assert seen == [448]
 
 
+def painted(*frames: int) -> list[dict]:
+    """The runs' 832 x 480 painted frames, as the Run check reads each one's header."""
+    return [{"kind": "keyframe", "frame_index": frame, "width": 832, "height": 480} for frame in frames]
+
+
+# R12 and R14 as the Run check reads them, with the decoded size of their shared source.
 R12_REMAKE = {
     "kind": "video",
     "backend": "minimax_h3",
@@ -310,15 +316,12 @@ R12_REMAKE = {
     "height": 480,
     "num_frames": 226,
     "loras": [{"id": "remake", "strength": 1.0}],
-    "references": [{"frame_index": 0, "image": "a"}, {"frame_index": 113, "image": "b"}],
+    "source_width": 832,
+    "source_height": 480,
+    "source_frames": 226,
+    "references": painted(12, 184),
 }
-R14_REMAKE = {
-    **R12_REMAKE,
-    "width": 1280,
-    "height": 704,
-    "num_frames": 124,
-    "references": [{"frame_index": 12, "image": "a"}],
-}
+R14_REMAKE = {**R12_REMAKE, "width": 1280, "height": 704, "num_frames": 124, "references": painted(12)}
 
 
 def spark_admission(config, enabled, machine_name):

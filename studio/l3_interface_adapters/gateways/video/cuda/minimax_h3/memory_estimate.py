@@ -24,7 +24,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from studio.l1_entities.errors import InvalidJob
-from studio.l1_entities.reference import PICTURE, REFERENCE, VIDEO
+from studio.l1_entities.reference import KEYFRAME, PICTURE, REFERENCE, VIDEO
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
 from studio.l3_interface_adapters.gateways.memory.inputs import _positive_integer
 from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import (
@@ -379,12 +379,13 @@ def _on_line(line: PeakLine | None, cost: H3Cost) -> float | None:
 # 3.38 GiB free at its lowest. Its point is 115.57 plus 1.5, rounded up: 117.1. That is past
 # what an idle Spark admits with its 8 GiB reserve, 110.95, so a cold Remake of that size is
 # refused; the run took 4.6 GiB of the reserve. Between the two runs the figure is a bound on
-# the line through them, and past R14 the line goes on, a bound as well. Rows are the target's
-# with its painted frames, each one latent frame more, as a Remake takes up to three: R12 ran with
-# two and R14 with one. Each run is measured at its own rows only; a smaller Remake reads R12's
-# figure as a bound.
+# the line through them, and past R14 the line goes on, a bound as well. Rows are every row the
+# child packs (`remake_cost`). Both runs remade the same 832 by 480, 226-frame source: R12 with
+# painted frames at 12 and 184, R14 with one at 12, each painted frame 832 by 480.
 MINIMAX_H3_CUDA_REMAKE_RESIDENT_GIB = 87.2
-MINIMAX_H3_CUDA_REMAKE_POINTS = ((h3_rows(832, 480, 226, 2), 111.4), (h3_rows(1280, 704, 124, 1), 117.1))
+R12_REMAKE_ROWS = 59254
+R14_REMAKE_ROWS = 71474
+MINIMAX_H3_CUDA_REMAKE_POINTS = ((R12_REMAKE_ROWS, 111.4), (R14_REMAKE_ROWS, 117.1))
 
 
 def picked_lora_ids(raw: object) -> set[str] | None:
@@ -409,18 +410,51 @@ def remake_peak_gib(payload: Mapping[str, object]) -> float | None:
         return None
     if max(width, height) > MINIMAX_H3_CUDA_MAX_DIMENSION:
         return None
-    media = request_media(payload, REFERENCE)
-    if media is None:
+    cost = remake_cost(payload, width, height, frames)
+    if cost is None:
         return None
-    rows = h3_rows(width, height, frames, media.keyframes)
+    figure = _on_remake_line(cost.rows)
+    return figure if cost.exact or isinstance(figure, Bounded) else Bounded(figure)
+
+
+def _on_remake_line(rows: int) -> float:
+    """The figure at `rows`: a run's own at its rows, and a bound under, between and past them."""
     (small_rows, small_peak), (large_rows, large_peak) = MINIMAX_H3_CUDA_REMAKE_POINTS
-    if rows in (small_rows, large_rows):
-        return small_peak if rows == small_rows else large_peak
+    if rows == small_rows:
+        return small_peak
+    if rows == large_rows:
+        return large_peak
     if rows < small_rows:
         return Bounded(small_peak)
     slope = (large_peak - small_peak) / (large_rows - small_rows)
     # Rounded up, so a bound never reads under the line it stands on.
     return Bounded(math.ceil(round((small_peak + slope * (rows - small_rows)) * 10, 6)) / 10)
+
+
+def remake_cost(payload: Mapping[str, object], width: int, height: int, frames: int) -> H3Cost | None:
+    """Every row of a Remake on the child, as `remake_payload` lays it out: the target with a
+    keyframe for each painted frame, the source without its sound on the target's short edge and
+    area, and each painted frame again as a picture on that edge. A size or a length the payload
+    does not name takes the most it can be, and the cost is then a bound. None for references
+    this cannot read."""
+    if request_media(payload, REFERENCE) is None:
+        return None
+    references = payload.get("references") or []
+    assert isinstance(references, list)  # request_media read it
+    painted = [entry for entry in references if entry.get("kind") in (None, KEYFRAME)]
+    edge = min(width, height)
+    cost = target_cost(width, height, frames, len(painted))
+    cost += reference_cost(_remake_source(payload), frames, edge, edge, clip_area=width * height)
+    for entry in painted:
+        size = (_positive_integer(entry.get("width")), _positive_integer(entry.get("height")))
+        known = None not in size
+        cost += reference_cost(ReferenceFacts(PICTURE, *(size if known else (None, None))), frames, edge, edge)
+    return cost
+
+
+def _remake_source(payload: Mapping[str, object]) -> ReferenceFacts:
+    """The source as `_source_facts` reads it, without the sound Remake holds as its drive."""
+    return replace(_source_facts(payload), sound=False)
 
 
 def estimator_with_remake(remake_ids: frozenset[str], reference_edge: int = REFERENCE_EDGE):

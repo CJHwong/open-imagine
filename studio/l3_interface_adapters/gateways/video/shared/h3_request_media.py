@@ -122,7 +122,7 @@ SOURCE_FACTS = ("source_width", "source_height", "source_frames", "source_has_au
 
 def with_decoded_facts(payload: Mapping[str, object], probe: MediaProbe, default_role: str) -> dict[str, object]:
     """`payload` with the facts of its media as decoded, for the memory check at Run: each
-    picture's size from its header, each reference clip's and the source's size, length and sound,
+    picture's and each keyframe's size from its header, each reference clip's and the source's size, length and sound,
     and each sound's length, from `probe`. Nothing goes to disk.
 
     Every fact the request sent is dropped first: a browser's account of a file is not evidence,
@@ -137,7 +137,8 @@ def with_decoded_facts(payload: Mapping[str, object], probe: MediaProbe, default
     pictures = [
         _without_facts(entry) if isinstance(entry, Mapping) else entry for entry in _list(payload.get("pictures"))
     ]
-    for entry in (*pictures, *(item for item in references if _kind(item) == PICTURE)):
+    # A Remake sends each keyframe again as a picture, so its size adds rows there.
+    for entry in (*pictures, *(item for item in references if _kind(item) in (PICTURE, KEYFRAME, None))):
         if isinstance(entry, dict):
             entry.update(_picture_size(entry.get("image")))
     clips = [entry for entry in references if _kind(entry) == VIDEO and isinstance(entry.get("data"), str)]

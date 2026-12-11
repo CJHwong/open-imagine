@@ -1,5 +1,6 @@
 """The base H3 CUDA peak moves with the packed rows of the clip."""
 
+import itertools
 import math
 
 from studio.l2_use_cases.boundaries.memory_estimate_gateway import Bounded
@@ -578,58 +579,103 @@ def test_each_block_b_and_l1_row_reads_at_least_its_measured_point(name):
     assert flash_figure is not None and flash_figure >= flash
 
 
-REMAKE = {"mode": "edit", "width": 832, "height": 480, "num_frames": 226, "loras": [{"id": "remake"}]}
+def painted(*frames: int, width: int = 832, height: int = 480) -> list[dict]:
+    """Painted frames as the Run check reads them: each keyframe's size from its header."""
+    return [{"kind": "keyframe", "frame_index": frame, "width": width, "height": height} for frame in frames]
 
 
-def painted(*frames):
-    return [{"frame_index": frame, "image": "a"} for frame in frames]
-
-
-# R12: the cold 832 x 480 x 226 Remake with two painted frames, (67 + 2) x 26 x 15 = 26,910 rows.
-R12 = {**REMAKE, "references": painted(0, 113)}
-# R14: the cold 1280 x 704 x 124 Remake with one painted frame, (37 + 1) x 40 x 22 = 33,440 rows,
-# dropped 115.57 GiB.
+# R12 and R14 as the Run check reads them: both remade the same 832 x 480, 226-frame source.
+SOURCE = {"source_width": 832, "source_height": 480, "source_frames": 226}
+REMAKE = {
+    "mode": "edit",
+    "width": 832,
+    "height": 480,
+    "num_frames": 226,
+    "loras": [{"id": "remake"}],
+    **SOURCE,
+    "references": painted(12, 184),
+}
 R14 = {**REMAKE, "width": 1280, "height": 704, "num_frames": 124, "references": painted(12)}
 
 
-@pytest.mark.parametrize(("body", "point"), ((R12, 111.4), (R14, 117.1)), ids=("R12", "R14"))
-def test_each_remake_run_reads_its_own_point_as_measured_at_its_own_rows(body, point):
+def remake_rows(payload: dict) -> int:
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_cost
+
+    cost = remake_cost(payload, payload["width"], payload["height"], payload["num_frames"])
+    assert cost is not None
+    return cost.rows
+
+
+def test_each_remake_run_reads_its_own_point_as_measured_at_its_own_rows():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    figure = remake_peak_gib(body)
-    assert figure == point and type(figure) is float
+    # R12, 26 x 15 = 390 cells: 67 latent frames of target, 754 sound rows, 2 keyframes, 2
+    # pictures with their vision tokens, and the source's 67 latent frames and 10 vision blocks.
+    assert remake_rows(REMAKE) == 67 * 390 + 754 + 2 * 390 + 2 * 2 * 390 + 67 * 390 + 10 * 390 == 59_254
+    # R14, 40 x 22 = 880 cells: 37 latent frames, 414 sound rows, 1 keyframe; the painted frame
+    # and the source keep their 832 x 480 shape on the 704 edge, 38 x 22 = 836 cells, and the
+    # source is cut to the 124 frames made: 37 latent frames and 6 vision blocks.
+    assert remake_rows(R14) == 37 * 880 + 414 + 880 + 2 * 836 + 37 * 836 + 6 * 836 == 71_474
+    for payload, peak in ((REMAKE, 111.4), (R14, 117.1)):
+        figure = remake_peak_gib(payload)
+        assert figure == peak and type(figure) is float
+
+
+def test_a_remake_source_keeps_the_canvas_of_the_clip_it_makes():
+    # A 2:1 source on R14's 704 edge: 42 x 21 cells within 1280 x 704, not diffusers' 41 x 21.
+    wide = {**R14, "source_width": 1408, "source_height": 704}
+    assert remake_rows(wide) - remake_rows(R14) == (37 + 6) * (42 * 21 - 836)
+    unknown = {key: value for key, value in R14.items() if key not in SOURCE}
+    assert remake_rows(unknown) - remake_rows(R14) == (37 + 6) * (912 - 836)
 
 
 def test_a_remake_smaller_than_r12_reads_its_figure_as_a_bound():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    for smaller in (REMAKE, {**R12, "references": painted(0)}, {**R12, "num_frames": 124}):
-        figure = remake_peak_gib(smaller)
-        assert isinstance(figure, Bounded) and figure == 111.4, smaller
+    figure = remake_peak_gib({**REMAKE, "num_frames": 124})
+    assert isinstance(figure, Bounded) and figure == 111.4
 
 
 def test_each_painted_frame_adds_its_rows_to_a_remake():
-    """A Remake takes up to three painted frames, each one latent frame more: near the Spark's
-    ceiling, three of them read higher than none."""
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    bare = {**REMAKE, "width": 1024, "height": 576, "num_frames": 175}
-    figures = [remake_peak_gib({**bare, "references": painted(*range(0, 30 * count, 30))}) for count in range(4)]
-    read = [figure for figure in figures if figure is not None]
-    assert len(read) == 4 and read == sorted(read) and read[3] > read[0]
+    clip = {**REMAKE, "width": 1024, "height": 576, "num_frames": 175}
+    frames = [painted(*range(count), width=1024, height=576) for count in range(4)]
+    rows = [remake_rows({**clip, "references": references}) for references in frames]
+    # A keyframe, a picture and its vision tokens: 3 x 32 x 18 rows each.
+    assert [later - earlier for earlier, later in itertools.pairwise(rows)] == [3 * 576] * 3
+    figures = [remake_peak_gib({**clip, "references": references}) for references in frames]
+    readable = [figure for figure in figures if figure is not None]
+    assert len(readable) == 4 and readable == sorted(set(readable))
+
+
+def test_a_size_the_payload_does_not_name_takes_the_most_it_can_be_as_a_bound():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
+
+    unsized = {**REMAKE, "references": [{"kind": "keyframe", "frame_index": 12}, *painted(184)]}
+    unknown_source = {key: value for key, value in REMAKE.items() if key not in SOURCE}
+    for payload in (unsized, unknown_source):
+        figure = remake_peak_gib(payload)
+        assert isinstance(figure, Bounded) and figure > 111.4
+        assert remake_rows(payload) > remake_rows(REMAKE)
 
 
 def test_a_remake_between_or_past_the_two_runs_reads_their_line_as_a_bound():
     from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.memory_estimate import remake_peak_gib
 
-    slope = (117.1 - 111.4) / (33_440 - 26_910)
-    # 1024 x 576 x 226: 67 x 32 x 18 = 38,592 rows, past R14. 1024 x 576 x 175: 52 x 32 x 18 =
-    # 29,952 rows, between the runs.
-    past = remake_peak_gib({**REMAKE, "width": 1024, "height": 576})
-    between = remake_peak_gib({**REMAKE, "width": 1024, "height": 576, "num_frames": 175})
-    assert isinstance(past, Bounded) and past == math.ceil((111.4 + slope * (38_592 - 26_910)) * 10) / 10
+    slope = (117.1 - 111.4) / (71_474 - 59_254)
+    # 1024 x 576 sources, 32 x 18 = 576 cells, with no painted frame. 175 frames: 52 latent
+    # frames of target and of source, 584 sound rows and 8 vision blocks, between the runs. 226
+    # frames: 67 latent frames, 754 sound rows and 10 vision blocks, past R14.
+    sized = {**REMAKE, "width": 1024, "height": 576, "source_width": 1024, "source_height": 576, "references": []}
+    between = remake_peak_gib({**sized, "num_frames": 175, "source_frames": 175})
+    past = remake_peak_gib(sized)
     assert isinstance(between, Bounded) and 111.4 < between < 117.1
-    assert between == math.ceil((111.4 + slope * (29_952 - 26_910)) * 10) / 10
+    assert between == math.ceil((111.4 + slope * (2 * 52 * 576 + 584 + 8 * 576 - 59_254)) * 10) / 10
+    assert (
+        isinstance(past, Bounded)
+        and past == math.ceil((111.4 + slope * (2 * 67 * 576 + 754 + 10 * 576 - 59_254)) * 10) / 10
+    )
 
 
 def test_a_remake_the_estimate_cannot_read_has_no_figure():
@@ -639,6 +685,7 @@ def test_a_remake_the_estimate_cannot_read_has_no_figure():
     assert remake_peak_gib({**REMAKE, "num_frames": 4}) is None
     assert remake_peak_gib({**REMAKE, "width": 1408}) is None
     assert remake_peak_gib({**REMAKE, "references": "a"}) is None
+    assert remake_peak_gib({**REMAKE, "references": ["a"]}) is None
 
 
 def test_an_edit_that_picks_a_remake_table_takes_the_remake_figure():

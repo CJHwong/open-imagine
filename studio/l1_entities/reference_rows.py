@@ -85,11 +85,12 @@ def trimmed_frames(frames: int) -> int:
     return chunks * FRAMES_PER_CHUNK + LATENTS_PER_CHUNK
 
 
-def clip_cells(width: int, height: int, edge: int) -> int:
-    """The 32-pixel cells of one frame of a clip read on its own ratio at `edge`."""
+def clip_cells(width: int, height: int, edge: int, area: int | None = None) -> int:
+    """The 32-pixel cells of one frame of a clip read on its own ratio at `edge`, within `area`
+    pixels: diffusers' cap for that edge unless the run names its own."""
     ratio = width / height
     wide, tall = (edge * ratio, float(edge)) if ratio >= 1 else (float(edge), edge / ratio)
-    budget = edge * edge * CLIP_AREA
+    budget = edge * edge * CLIP_AREA if area is None else area
     if wide * tall > budget:
         scale = (budget / (wide * tall)) ** 0.5
         wide, tall = wide * scale, tall * scale
@@ -97,11 +98,11 @@ def clip_cells(width: int, height: int, edge: int) -> int:
 
 
 @cache
-def widest_clip_cells(edge: int) -> int:
+def widest_clip_cells(edge: int, area: int | None = None) -> int:
     """The most cells a clip frame takes at `edge`, over every ratio H3 takes. Rounding each side
     to the grid makes some ratios past 16:9 take more than 16:9 does: 154 cells at 288, not 144."""
     steps = 1000
-    return max(clip_cells(steps + step, steps, edge) for step in range((MOST_RATIO - 1) * steps + 1))
+    return max(clip_cells(steps + step, steps, edge, area) for step in range((MOST_RATIO - 1) * steps + 1))
 
 
 def picture_cells(width: int, height: int, edge: int) -> int:

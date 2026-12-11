@@ -127,7 +127,8 @@ def test_pictures_take_their_size_from_their_header_and_clips_and_the_source_fro
     assert isinstance(pictures, list) and isinstance(references, list)
     assert pictures[0] | {"image": ""} == {"name": "a", "image": "", "width": 40, "height": 30}
     first, picture, clip, broken, unreadable = references
-    assert "width" not in first and (picture["width"], picture["height"]) == (30, 40)
+    # A keyframe takes its size too: a Remake sends it again as a picture.
+    assert (first["width"], first["height"]) == (8, 8) and (picture["width"], picture["height"]) == (30, 40)
     assert (clip["width"], clip["height"], clip["seconds"], clip["has_audio"]) == (1920, 1080, 2.5, True)
     assert "width" not in broken and "width" not in unreadable
     assert (decoded["source_width"], decoded["source_height"], decoded["source_frames"]) == (512, 288, 73)
