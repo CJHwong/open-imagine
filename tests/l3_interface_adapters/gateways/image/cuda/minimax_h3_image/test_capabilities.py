@@ -103,13 +103,13 @@ def picked(rows):
 
 def test_generate_offers_the_aids_that_worked_on_this_engine():
     # PROMPT_EVALUATION.md beside the backend. Color is out: Warm and Cool turned the photo
-    # into an illustration. Each row keeps the Mac's picks only where every tested option worked.
+    # into an illustration. Only an option this engine ran and that worked is offered.
     mode = minimax_h3_image_cuda_capabilities().mode("generate")
 
     assert picked(mode.looks) == {
-        "Medium": ["Watercolor", "3D render", "Skeleton"],
-        "Film": ["Portra 400", "Ektachrome", "Black and white"],
-        "Light": ["Golden hour", "Studio", "Night with neon"],
+        "Medium": ["Watercolor", "Skeleton"],
+        "Film": ["Portra 400", "Black and white"],
+        "Light": ["Golden hour", "Night with neon"],
         "Camera": ["Close-up 85mm", "Wide 24mm"],
         "Room for text": ["Left"],
         "Realism": ["Real person"],
@@ -127,8 +127,8 @@ def test_generate_offers_the_aids_that_worked_on_this_engine():
 
 
 def test_edit_offers_the_aids_that_worked_on_this_engine():
-    # Telephoto kept the source framing, so Lens offers only the option that worked. Retouch is
-    # out: its sentence names a marked area, and this model takes no mask.
+    # Only an option this engine ran and that worked is offered. Telephoto kept the source
+    # framing. Retouch is out: its sentence names a marked area, and this model takes no mask.
     mode = minimax_h3_image_cuda_capabilities().mode("edit")
 
     assert picked(mode.looks) == {
@@ -136,7 +136,7 @@ def test_edit_offers_the_aids_that_worked_on_this_engine():
         "White balance": ["Cooler", "Warmer"],
         "Grade": ["Teal and orange", "Muted filmic"],
         "Lens": ["Shallow depth"],
-        "Finish": ["Film grain", "Vignette", "Halation"],
+        "Finish": ["Film grain", "Halation"],
     }
     assert [template.name for template in mode.templates] == [
         "Replace the background",

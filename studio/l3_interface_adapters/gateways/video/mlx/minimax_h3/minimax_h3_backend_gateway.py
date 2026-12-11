@@ -18,7 +18,11 @@ from studio.l1_entities.video_job import VideoClipReference, VideoPicture, Video
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
 from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 from studio.l3_interface_adapters.gateways.video.shared.h3_edit_prompt import edit_prompt
-from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import ClipFacts, with_decoded_facts
+from studio.l3_interface_adapters.gateways.video.shared.h3_request_media import (
+    ClipFacts,
+    track_default,
+    with_decoded_facts,
+)
 
 from .capabilities import (
     BASE,
@@ -271,8 +275,8 @@ class MinimaxH3BackendGateway(VideoBackendGateway):
     def media_facts(self, payload):
         """The payload's media as ffprobe and the track decoder read them from memory: the bytes go
         in on a pipe or a buffer and never touch the disk, so a private run's media stay in memory.
-        A track without a role drives the clip here, and adds no rows."""
-        return with_decoded_facts(payload, _probe_media, DRIVE)
+        A track without a role takes the role this record's mode and LoRAs give it at run."""
+        return with_decoded_facts(payload, _probe_media, track_default(self._capabilities, payload))
 
     def run(self, job, progress=None, cancelled=None):
         if cancelled and cancelled():

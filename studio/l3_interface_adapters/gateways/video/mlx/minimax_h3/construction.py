@@ -1,6 +1,7 @@
 """Construct the built-in H3 integration without starting its worker."""
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 
@@ -90,7 +91,7 @@ def minimax_h3_backend(config, *, execute_process, **_):
         ModelFactoryContext(
             MappingProxyType(config.backend("minimax_h3")),
             execute_process,
-            capabilities=offer(loras, CAPABILITIES),
+            capabilities=_base_record(config),
             lora_paths=MappingProxyType({item.lora.id: item.path for item in loras.files}),
         ),
         transformers=loras.transformers(),
@@ -105,28 +106,40 @@ def minimax_h3_flash_backend(config, *, execute_process, **_):
 
     It offers pictures when the folder holds the picture pack at start. The pack is a second
     download, so a folder without it keeps every other kind of clip."""
-    settings = config.backend("minimax_h3")
-    tables = lora_tables(settings)
-    loras = replace(tables, files=tuple(item for item in tables.files if not item.transformer))
-    models = Path(settings.get("model_dir", DEFAULT_MODELS)).expanduser()
-    record = flash_capabilities(weights_ready(models, FLASH_PICTURE_PACK))
+    loras = _flash_loras(config)
     return MinimaxH3FlashBackendGateway(
         ModelFactoryContext(
             MappingProxyType(config.backend("minimax_h3")),
             execute_process,
-            capabilities=offer(loras, record),
+            capabilities=_flash_record(config),
             lora_paths=MappingProxyType({item.lora.id: item.path for item in loras.files}),
         ),
         transformers=loras.transformers(),
     )
 
 
+def _base_record(config):
+    return offer(lora_tables(config.backend("minimax_h3")), CAPABILITIES)
+
+
+def _flash_loras(config):
+    tables = lora_tables(config.backend("minimax_h3"))
+    return replace(tables, files=tuple(item for item in tables.files if not item.transformer))
+
+
+def _flash_record(config):
+    models = Path(config.backend("minimax_h3").get("model_dir", DEFAULT_MODELS)).expanduser()
+    return offer(_flash_loras(config), flash_capabilities(weights_ready(models, FLASH_PICTURE_PACK)))
+
+
 def memory_estimator(config):
-    return estimate_peak_gib
+    """The estimate on the record the run serves, so a track without a role is priced in the role
+    the run gives it."""
+    return partial(estimate_peak_gib, capabilities=_base_record(config))
 
 
 def flash_memory_estimator(config):
-    return flash_estimate_peak_gib
+    return partial(flash_estimate_peak_gib, capabilities=_flash_record(config))
 
 
 def environments(config):

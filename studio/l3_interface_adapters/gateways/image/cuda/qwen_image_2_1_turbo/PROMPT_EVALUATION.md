@@ -56,7 +56,8 @@ over the face as the mark.
 Step 5 of AGENTS.md samples two or three options per row. The generate record offers all 31
 options of the shared catalog: 18 tested here, and 13 inferred from the row. An option is
 inferred only when every tested option of its row worked. "Inferred from the row" marks an
-option that this engine has not run.
+option that this engine has not run. The record offered these 13 before this sample, so they
+stay until a GPU run tests them. A new option on this engine needs a run of its own.
 
 The avoid part of Realism "Real person" ran against the neutral negative "low quality" at the
 same guidance of 2.5, on seeds 7 and 11. It wins on both: the faces read less retouched, with

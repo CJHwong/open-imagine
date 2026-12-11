@@ -284,6 +284,9 @@ def check_video_rows(browser, files):
     switch(page, "video", "MiniMax H3")
     video_mode(page, "generate")
     page.locator("#video-media-upload").set_input_files([files["rain.wav"]])
+    # A dropped sound is a reference on H3 (decision D3). Its switch makes it the soundtrack, the
+    # row this check measures.
+    page.locator('#video-pictures .video-picture[data-kind="audio"] [data-action=sound-to-drive]').click()
     page.wait_for_selector("#video-audio-tray .video-audio-remove")
     row = page.evaluate(
         """() => { const remove = document.querySelector('#video-audio-tray .video-audio-remove').getBoundingClientRect();

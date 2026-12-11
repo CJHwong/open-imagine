@@ -528,3 +528,20 @@ def test_the_budget_counts_a_clip_on_the_edge_the_run_reads_it_on():
 
     budget = on_edge(CAPABILITIES, 576).mode("generate").max_reference_rows
     assert budget is not None and budget.clip_edge == 576 and budget.rows == 16_858
+
+
+@pytest.mark.parametrize("record", (minimax_h3_cuda_capabilities, flash_capabilities), ids=("base", "flash"))
+def test_a_lora_without_pictures_makes_a_roleless_track_the_soundtrack_on_cuda(record):
+    # Generate names a reference as its default (decision D3), and a reference needs a picture.
+    # A LoRA that takes the pictures away leaves only the drive a track can serve.
+    from studio.l1_entities.lora import Lora, LoraUse
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.construction import offer
+
+    style = Lora("style", "Style", modes=("generate",), pictures=False)
+    offered = offer(LoraFiles((LoraFile(style, "style.safetensors"),), max_loras=1), record())
+
+    picked = offered.with_loras(offered.mode("generate"), (LoraUse("style", 1.0),))
+
+    assert offered.mode("generate").default_audio_role == "reference"
+    assert (picked.default_audio_role, picked.reference_audio) == ("drive", False)

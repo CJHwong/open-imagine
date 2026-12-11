@@ -45,9 +45,11 @@ class ParamSpec:
     former_id: str = ""
 
     def raw_value(self, raw: Mapping[str, str]) -> str | None:
-        """The request's value for this setting, under its own name or else its former one."""
-        if self.id in raw or not self.former_id or self.former_id not in raw:
-            return raw.get(self.id)
+        """The request's value for this setting, under its own name or else its former one. A blank
+        value under its own name is no value, as `parse` reads it."""
+        own = raw.get(self.id)
+        if (own is not None and str(own).strip()) or not self.former_id or self.former_id not in raw:
+            return own
         return self._raised(raw[self.former_id])
 
     def _raised(self, text: str) -> str:

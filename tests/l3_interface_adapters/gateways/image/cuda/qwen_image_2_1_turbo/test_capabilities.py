@@ -108,6 +108,14 @@ def test_cfg_wins_over_the_former_guidance_field():
     assert mode.parse_options({"guidance": "4", "cfg": "2"})["cfg"] == 2.0
 
 
+@pytest.mark.parametrize("blank", ("", "  "))
+def test_a_blank_cfg_leaves_the_former_guidance_field_in_force(blank):
+    # A form sends an empty field it did not fill, so a blank cfg is no cfg.
+    mode = qwen21_cuda_capabilities("bf16").mode("edit")
+
+    assert mode.parse_options({"guidance": "4", "cfg": blank})["cfg"] == 4.0
+
+
 def test_a_former_guidance_that_is_not_a_number_is_refused_as_cfg():
     mode = qwen21_cuda_capabilities("bf16").mode("edit")
 

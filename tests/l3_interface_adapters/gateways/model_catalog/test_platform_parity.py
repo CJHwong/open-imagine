@@ -57,8 +57,16 @@ def test_each_voice_download_note_is_keyed_by_its_engine_and_names_its_own_size(
     table = json.loads((I18N / (language + ".json")).read_text())
     note = table.get(f"label.loading.{capabilities.backend_id}.{capabilities.engine}.note")
 
+    other = "mlx" if capabilities.engine == "cuda" else "cuda"
+    sibling = table.get(f"label.loading.{capabilities.backend_id}.{other}.note")
+
     assert note, f"{language} has no download note for this build"
-    assert re.findall(r"\d+ GB", note) == re.findall(r"\d+ GB", capabilities.loading.note)
+    # Every figure of the server's note, in order: a size, a load time.
+    assert re.findall(r"\d+", note) == re.findall(r"\d+", capabilities.loading.note)
+    assert note != sibling
+    if language == "en" and not re.search(r"\d", capabilities.loading.note):
+        # The Mac's AuK note names no figure to compare, so its words are the check.
+        assert note == capabilities.loading.note
     assert f"label.loading.{capabilities.backend_id}.note" not in table
 
 

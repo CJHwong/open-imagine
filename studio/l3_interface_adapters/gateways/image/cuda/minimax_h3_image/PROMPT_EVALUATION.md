@@ -13,25 +13,25 @@ The generate fixture is "a cat wearing a suit". Realism and Portrait use "a woma
 thirties reading at a cafe window" instead. The edit fixtures are a street with a man in a
 yellow raincoat and the cafe woman.
 
-Step 5 of AGENTS.md samples two or three options per row. A row keeps the Mac's picks only
-when every option tested in it worked here. A row with a failed option keeps only its tested
-options that worked. "Inferred from the row" marks an option that this engine has not run.
+Step 5 of AGENTS.md samples two or three options per row and keeps only the options that
+visibly work, so this engine offers only an option it ran. "Untested, offer after a GPU run"
+marks a Mac pick that this engine has not run. It is not offered.
 
-## Generate Looks: 14 tested, 12 work, 3 inferred, 15 offered
+## Generate Looks: 14 tested, 12 work, 3 untested, 12 offered
 
 | Row | Option | Result |
 |---|---|---|
 | Medium | Watercolor | Works: washes and paper texture |
 | Medium | Skeleton | Works: a cat skeleton replaces the figure, which is the option's intent (as on the Mac) |
-| Medium | 3D render | Inferred from the row |
+| Medium | 3D render | Untested, offer after a GPU run |
 | Film | Portra 400 | Works: warm film color, a window behind |
 | Film | Black and white | Works: neutral monochrome with contrast |
-| Film | Ektachrome | Inferred from the row |
+| Film | Ektachrome | Untested, offer after a GPU run |
 | Color | Warm | Does not work: the palette turns amber, but the photo becomes an illustration |
 | Color | Cool | Does not work: the palette turns teal, but the photo becomes an illustration |
 | Light | Golden hour | Works: low sun and long shadows outdoors |
 | Light | Night with neon | Works: neon and a wet street. The sign lettering is invented, as on the Mac |
-| Light | Studio | Inferred from the row |
+| Light | Studio | Untested, offer after a GPU run |
 | Camera | Close-up 85mm | Works: the face fills the frame |
 | Camera | Wide 24mm | Works: more of the room in frame |
 | Room for text | Left | Works: the subject moves right, plain space on the left |
@@ -47,7 +47,7 @@ Portrait photo, Product shot, Landscape, Illustration and Deadpan absurdity foll
 slots. Poster with text spells "MIDNIGHT SESSIONS", "Friday, doors at eight" and "The Old
 Ship, Hackney" correctly. Banner spells "BUILD FASTER", "Ship every Friday" and "New".
 
-## Edit Looks: 12 tested, 11 work, 1 inferred, 10 offered
+## Edit Looks: 12 tested, 11 work, 1 untested, 9 offered
 
 | Row | Option | Result |
 |---|---|---|
@@ -61,7 +61,7 @@ Ship, Hackney" correctly. Banner spells "BUILD FASTER", "Ship every Friday" and 
 | Lens | Telephoto | Does not work: the framing matches the source |
 | Finish | Film grain | Works: visible grain on the facade at full size |
 | Finish | Halation | Works: a glow on the bright edges |
-| Finish | Vignette | Inferred from the row |
+| Finish | Vignette | Untested, offer after a GPU run |
 | Retouch | Smooth the skin | Works with the clause cut. Not offered: see below |
 | Retouch | Brighten the eyes | Works with the clause cut. Not offered: see below |
 

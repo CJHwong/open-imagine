@@ -159,8 +159,8 @@ EDIT = VideoMode(
     ),
     lists_media=True,
     max_media_references=MAX_REFERENCES - 1,
-    # A track without a role drives an H3 clip on MLX, and an edit takes no drive, so such a track
-    # is refused rather than read as a reference.
+    # An edit takes no drive, and a track without a role drove an H3 clip on MLX before decision
+    # D3, so such a track is refused rather than read as either role.
     audio_role_required=True,
     # An edit runs Generate's layout with the source as its first reference, so the keyframes,
     # the pictures and the clips go together as they do there, and the prompt names the keyframes
