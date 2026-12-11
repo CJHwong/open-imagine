@@ -797,7 +797,8 @@ A mode with `max_reference_rows` caps the packed rows its references take togeth
 A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan counts by the same rule, so a plan never accepts what the run refuses:
 
 - A picture sent with its `image`, in `pictures` or in `references`, counts at that image's size.
-- A picture of `picture_count` counts at the most a picture takes, a 4:1 picture. So does a picture entry the plan is sent without its `image`, such as one that names an earlier result: a declared `width` and `height` never stand in for the image. The plan then says so in `notes`.
+- A picture entry sent without its `image`, such as one that names an earlier result, counts at the `width` and `height` it declares. A plan judges what the request declares, as it does a source's size. The run reads the bytes and refuses a picture past the limit, so a wrong size can only make the plan hopeful, never let a run through.
+- A picture of `picture_count`, and a picture entry with neither its `image` nor a `width` and `height`, counts at the most a picture takes, a 4:1 picture. The plan then says so in `notes`.
 - A clip, a sound and a reference track, sent or stood in for by `has_audio` in the `reference` role, count as the run counts them, at the clip's full length.
 
 A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:

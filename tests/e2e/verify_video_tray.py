@@ -170,8 +170,23 @@ def check_pictures_only(browser, files):
     sends them in the order of the tray."""
     api("/api/v1/videos/backend", {"backend": "minimax_h3"})
     page, sent, errors = open_page(browser)
+    plans = []
+    page.on(
+        "request",
+        lambda request: (
+            plans.append(json.loads(request.post_data or "{}")) if request.url.endswith("/videos/plan") else None
+        ),
+    )
     add(page, files["a.png"], files["b.png"], count=2)
     wait_labels(page, [["<Picture 1>"], ["<Picture 2>"]], "pictures take the plan's labels")
+    described = plans[-1] if plans else {}
+    check(
+        "the plan describes each picture by the size the page decoded, not by a count",
+        "picture_count" not in described
+        and [sorted(p) for p in described.get("pictures") or []] == [["height", "name", "width"]] * 2
+        and all(p["width"] > 0 and p["height"] > 0 for p in described.get("pictures") or []),
+        str({k: described.get(k) for k in ("picture_count", "pictures")}),
+    )
     state = tray(page)
     check("no sound switch on a picture", page.locator(".video-tray-sound").count() == 0)
     # The record takes audio references too, so the hint says what one is.
