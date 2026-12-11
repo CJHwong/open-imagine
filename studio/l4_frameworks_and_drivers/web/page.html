@@ -711,9 +711,7 @@
         if (typeof adapter.hint === 'string') adapter.hint = label('adapter', adapter.id + '.hint', adapter.hint);
       });
       if (typeof capabilities.description === 'string' && typeof backend === 'string') {
-        const engineNames = {mlx: 'MLX', cuda: 'CUDA'};
-        const engine = engineNames[capabilities.engine] || '';
-        capabilities.description = label('backend', backend, capabilities.description).replace('{engine}', engine);
+        capabilities.description = label('backend', backend, capabilities.description);
       }
       if (capabilities.fast_mode_note && typeof capabilities.fast_mode_note === 'string' && typeof backend === 'string') {
         capabilities.fast_mode_note = label('fastmode', backend, capabilities.fast_mode_note);
@@ -727,10 +725,9 @@
       }
     }
     function translateBackends(list) {
-      const engines = {mlx: 'MLX', cuda: 'CUDA'};
       (list || []).forEach(function (entry) {
         if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[2] === 'string') {
-          entry[2] = label('backend', entry[0], entry[2]).replace('{engine}', engines[entry[3]] || '');
+          entry[2] = label('backend', entry[0], entry[2]);
         }
       });
     }
@@ -751,6 +748,8 @@
   let observedImageResult = null;
   let sharedRewriteWorkspace = 'image';
   let menus = null;
+  // The models whose files are not on disk, as workspace:id. The model menu marks them.
+  let notDownloaded = new Set();
   const CLIENT_ID = studioIdentity();
   const LIBRARY_ID = (() => {
     try {
@@ -4026,6 +4025,13 @@
       // its description in the name would still read correctly to a screen reader,
       // but it would stop matching by name, which is how the checks find these.
       item.setAttribute('aria-label', name);
+      if (notDownloaded.has(workspace + ':' + id)) {
+        const missing = document.createElement('span');
+        missing.className = 'item-note model-missing';
+        missing.textContent = t('page.backend.notDownloaded');
+        item.setAttribute('aria-description', missing.textContent);
+        item.querySelector('.item-text').append(missing);
+      }
       if (description) {
         // The same second line the template menu draws, from the same class.
         const note = document.createElement('span');
@@ -4037,6 +4043,13 @@
       menu.append(item);
     });
   }
+
+  // components/model-download.js reads the model list on load and after each run, and the
+  // menu redraws with it.
+  document.addEventListener('model-files', function (event) {
+    notDownloaded = new Set(event.detail.notDownloaded);
+    renderBackendSelector();
+  });
 
   function setupBackends() {
     const toggle = document.getElementById('backend-toggle');

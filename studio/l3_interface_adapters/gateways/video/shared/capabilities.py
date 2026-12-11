@@ -445,7 +445,7 @@ def ltx25_mlx_capabilities() -> VideoCapabilities:
         "ltx25",
         edit=True,
         fast_mode=True,
-        description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio. Runs on MLX.",
+        description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio.",
     )
     # Layout's own fit was measured on this backend only, so a checkpoint pack keeps the edit fit.
     adapters = tuple(
@@ -472,7 +472,7 @@ def ltx23_mlx_capabilities() -> VideoCapabilities:
         "ltx_2_3",
         "LTX-2.3",
         "ltx23",
-        description="The previous LTX: one continuous shot with sound, guided by keyframes or audio. Runs on MLX.",
+        description="The previous LTX: one continuous shot with sound, guided by keyframes or audio.",
     )
 
 

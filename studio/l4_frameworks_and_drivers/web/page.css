@@ -2070,6 +2070,8 @@
     color: var(--text-2); border-style: dashed; cursor: help; }
   .menu-help { margin: 8px 12px 12px; }
   .menu .item-note { color: var(--text-2); }
+  /* A model with no files on disk: the first run waits on a download, so the row says it first. */
+  .menu .item-note.model-missing { color: var(--text); font-weight: 600; }
   /* The gallery buttons say what they do. Their longer note is read to a screen reader through
      aria-describedby, and is not drawn. */
   .gallery-action-help { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;

@@ -135,7 +135,7 @@ uv run --with huggingface-hub==0.35.3 hf download smcleod/AuK-MLX-8bit \
 `[auk].child_script` can select another copy of the pinned child script.
 Normal startup offers AuK Flash (`auk_flash`, the default) and Drama-3 (`drama_3`). With `--all-backends`, the Voice selector also offers base AuK (`auk_base`).
 Flash uses 4 steps. AuK uses the upstream 32-step schedule and guidance 2.
-Both offer the same clone, design, edit, and batch controls. A switch releases the previous model.
+Both offer the same design, clone, edit, and batch controls. A switch releases the previous model.
 The selected model loads on the next job. Selecting a model does not download its weights.
 Base AuK is optional and hidden from the default list. It shares the Flash encoder and
 decoder files, and its additional download is about 1.75 GB. To fetch its files before the

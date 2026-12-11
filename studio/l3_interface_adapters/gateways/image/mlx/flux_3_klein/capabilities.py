@@ -62,7 +62,7 @@ def flux3_capabilities(badge: str) -> Capabilities:
         name="FLUX3 Image Klein",
         badge=badge,
         max_batch=4,
-        description="A 5.6B model built for editing: it follows instructions and composes two pictures into one. Runs on MLX.",
+        description="A 5.6B model built for editing: it follows instructions and composes two pictures into one.",
         modes=(
             ModeSpec(
                 "generate",

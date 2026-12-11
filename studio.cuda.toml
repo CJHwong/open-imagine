@@ -18,7 +18,7 @@ visible_video_backends = ["ltx_2_5", "minimax_h3_flash"]
 # AuK Flash is the default. Drama-3 stays one pick away. Base AuK (auk_base) is
 # optional and hidden; it runs the 32-step recipe at about nine times the time.
 default_voice_backend = "auk_flash"
-visible_voice_backends = ["drama_3", "auk_flash"]
+visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
 visible_music_backends = ["yue_2", "yue_2_nvfp4"]
 

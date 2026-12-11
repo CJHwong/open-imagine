@@ -29,6 +29,6 @@ def yue2_capabilities():
         "yue_2",
         "YuE2",
         "Q8 AR / BF16 audio",
-        description="Full songs with an editable score of melody and chords, and covers. Runs on MLX.",
+        description="Full songs with an editable score of melody and chords, and covers.",
         estimate=ESTIMATE,
     )

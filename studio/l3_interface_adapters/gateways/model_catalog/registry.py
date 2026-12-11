@@ -49,16 +49,18 @@ from studio.l3_interface_adapters.gateways.voice.mlx.auk_base.construction impor
 from studio.l3_interface_adapters.gateways.voice.mlx.auk_flash.construction import PROVIDER as auk_flash_provider
 from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.construction import PROVIDER as drama3_provider
 
+# The order of each model menu under --all-backends: each family together, its full model first.
+# The shipped studio.toml files list their models in the same order.
 BUILTIN_PROVIDERS = (
     qwen21_provider,
     qwen21_turbo_cuda_provider,
     qwen21_turbo_provider,
+    viggle_turbo_provider,
     flux2_provider,
     flux3_provider,
     krea2_provider,
     minimax_h3_image_provider,
     minimax_h3_image_cuda_provider,
-    viggle_turbo_provider,
     ltx25_provider,
     ltx25_cuda_provider,
     ltx23_provider,
@@ -66,10 +68,10 @@ BUILTIN_PROVIDERS = (
     minimax_h3_flash_provider,
     minimax_h3_cuda_provider,
     minimax_h3_flash_cuda_provider,
+    auk_provider,
+    auk_cuda_provider,
     auk_flash_provider,
     auk_flash_cuda_provider,
-    auk_cuda_provider,
-    auk_provider,
     drama3_provider,
     drama3_cuda_provider,
     yue2_provider,

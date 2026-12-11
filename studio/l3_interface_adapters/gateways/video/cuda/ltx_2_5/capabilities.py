@@ -93,7 +93,7 @@ def ltx25_cuda_capabilities() -> VideoCapabilities:
         backend_id="ltx_2_5",
         name="LTX-2.5",
         badge="bf16",
-        description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio. Runs on CUDA.",
+        description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio.",
         precision="bf16",
         modes=(shared.mode("generate"), shared.mode("edit")),
         adapters=tuple(
