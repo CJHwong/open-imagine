@@ -599,7 +599,36 @@ the first row. A sound is 8.0 s, and the run reads it up to the clip's length.
 | generate, 124 frames, a picture, a clip and a sound | 45.96 | 3.46 | 47.12 | 358.1 | Decoded |
 | generate, 124 frames, two keyframes, a picture, a clip and a sound | 45.98 | 3.08 | 45.03 | 381.4 | Decoded |
 | generate, 124 frames, 6 pictures, 3 clips and 3 sounds | 46.57 | 2.94 | 41.62 | 1002.0 | Decoded |
+| generate, 124 frames, 4 pictures, 2 clips and 2 sounds | 46.37 | 3.39 | 44.41 | 654.9 | Decoded |
 | edit a 5.17 s source, 124 frames, a picture, a clip and a sound | 46.64 | 3.04 | 43.87 | 657.8 | Decoded |
+
+HyperFlow H3 Flash (`minimax_h3_flash`) ran the same requests on the same day and tree. With a
+clip its footprint matches Base's within 0.1 GiB. Without a clip it peaks 5 to 7 GiB lower.
+
+| Request | Peak footprint (GiB) | Floor (GiB) | Free before (GiB) | Time (s) | Result |
+| --- | --- | --- | --- | --- | --- |
+| generate, 73 frames, text only | 25.95 | 20.49 | 46.53 | 56.9 | Decoded |
+| generate, 124 frames, one picture | 28.06 | 17.22 | 45.66 | 118.6 | Decoded |
+| generate, 73 frames, one clip | 40.26 | 6.81 | 46.59 | 150.8 | Decoded |
+| generate, 73 frames, two clips | 40.35 | 7.02 | 48.48 | 260.2 | Decoded |
+| generate, 73 frames, three clips | 40.47 | 7.17 | 47.25 | 382.4 | Decoded |
+| generate, 73 frames, two keyframes and a clip | 40.17 | 7.22 | 47.07 | 167.7 | Decoded |
+| generate, 73 frames, a clip and a drive track | 40.26 | 7.27 | 47.26 | 153.0 | Decoded |
+| generate, 124 frames, one clip with its sound | 40.56 | 6.41 | 45.96 | 259.1 | Decoded |
+| generate, 124 frames, a clip and a sound | 40.56 | 6.26 | 45.37 | 266.1 | Decoded |
+| generate, 124 frames, a picture and a sound | 28.07 | 18.83 | 47.93 | 124.9 | Decoded |
+| generate, 124 frames, a picture and two sounds | 28.09 | 19.06 | 47.21 | 132.5 | Decoded |
+| generate, 124 frames, a picture and three sounds | 28.05 | 16.35 | 44.20 | 141.1 | Decoded |
+| generate, 73 frames, a picture and a clip | 45.66 | 3.61 | 45.69 | 172.7 | Decoded |
+| generate, 124 frames, a picture and a clip | 45.96 | 3.27 | 48.97 | 274.8 | Decoded |
+| generate, 124 frames, a picture, a clip and a sound | 45.96 | 3.05 | 46.10 | 284.4 | Decoded |
+| generate, 124 frames, two keyframes, a picture, a clip and a sound | 45.98 | 3.44 | 46.92 | 301.4 | Decoded |
+| generate, 124 frames, 4 pictures, 2 clips and 2 sounds | 46.38 | 3.59 | 49.16 | 513.3 | Decoded |
+| edit a 5.17 s source, 124 frames, a picture, a clip and a sound | 46.55 | 3.75 | 44.48 | 517.1 | Decoded |
+
+Flash with 6 pictures, 3 clips and 3 sounds has no row: the calibration's watchdog stops a run when
+free memory falls under 3 GiB, and it stopped this one twice before the first step, at 38 s and at
+about 115 s.
 
 A Generate with a clip or a sound on the Mac names no memory figure yet, so admission does not
 check it. Several of these runs took more than the free memory admission reads before the run
