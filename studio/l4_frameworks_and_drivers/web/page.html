@@ -4269,13 +4269,19 @@
   </form>
   <div class="connect-body">
     <img id="connect-qr" alt="Pairing QR code" width="256" height="256" hidden>
-    <p id="connect-note" data-i18n="connect.note">Scan this code in the Open Imagine phone app. The code reaches the whole studio.</p>
+    <p id="connect-note" role="status" data-i18n="connect.note">Scan this code in the Open Imagine phone app. The code reaches the whole studio.</p>
     <div class="connect-devices" id="connect-devices" hidden>
       <p id="connect-device-summary"></p>
       <ul id="connect-device-list"></ul>
     </div>
+    <p id="connect-request" hidden></p>
     <div class="connect-actions">
-      <button type="button" id="connect-refresh" data-i18n="connect.refresh">New code</button>
+      <button type="button" id="connect-pair" data-i18n="connect.pair" hidden>Pair a phone</button>
+      <button type="button" id="connect-approve" data-i18n="connect.approve" hidden>Allow this phone</button>
+      <button type="button" id="connect-cancel" data-i18n="connect.cancel" hidden>Cancel pairing</button>
+      <button type="button" id="connect-start" data-i18n="connect.start" hidden>Start phone access</button>
+      <button type="button" id="connect-stop" data-i18n="connect.stop" hidden>Stop phone access</button>
+      <button type="button" id="connect-refresh" data-i18n="connect.refresh" hidden>New code</button>
       <button type="button" id="connect-close" data-i18n="ui.action.close">Close</button>
     </div>
   </div>
@@ -4289,12 +4295,26 @@
     const devices = document.getElementById('connect-devices');
     const deviceSummary = document.getElementById('connect-device-summary');
     const deviceList = document.getElementById('connect-device-list');
+    const {t} = window.studioI18n;
+    const pair = document.getElementById('connect-pair');
+    const approve = document.getElementById('connect-approve');
+    const cancel = document.getElementById('connect-cancel');
+    const phone = document.getElementById('connect-request');
+    const start = document.getElementById('connect-start');
+    const stop = document.getElementById('connect-stop');
+    const refresh = document.getElementById('connect-refresh');
+    const actions = [start, stop, refresh, pair, approve, cancel];
+    let pendingId = '';
+    let approvedHere = false;
     let deviceTimer = null;
-    const loadDevices = async () => {
+    let requestId = 0;
+    let displayedState = '';
+    const loadDevices = async (id) => {
       try {
         const answer = await fetch('/connect/devices?t=' + Date.now());
         if (!answer.ok) throw new Error();
         const data = await answer.json();
+        if (id !== requestId) return;
         devices.hidden = false;
         if (!data.total) {
           deviceSummary.textContent = 'No device has connected yet.';
@@ -4314,44 +4334,118 @@
           return item;
         }));
       } catch {
-        devices.hidden = true;
+        if (id === requestId) devices.hidden = true;
       }
     };
-    const load = async () => {
-      image.hidden = true;
-      note.hidden = false;
-      note.textContent = 'Loading the pairing code...';
-      try {
-        const answer = await fetch('/connect/qr.svg?t=' + Date.now());
-        if (!answer.ok) throw new Error((await answer.text()).trim() || 'The phone connection is off.');
-        image.src = URL.createObjectURL(await answer.blob());
+    const hideControls = () => {
+      for (const action of actions) action.hidden = true;
+      image.hidden = devices.hidden = phone.hidden = true;
+      pendingId = '';
+    };
+    const showStatus = (connection, invitation, force) => {
+      const {available, running, hasDevices} = connection;
+      const pending = invitation.state === 'pending';
+      const waiting = invitation.state === 'waiting';
+      let message = 'connect.off';
+      if (!available) message = 'connect.disabled';
+      else if (running) message = approvedHere ? 'connect.approved' : 'connect.note';
+      else if (pending) message = 'connect.compare';
+      else if (waiting) message = 'connect.scan';
+      else if (invitation.state === 'expired') message = 'connect.expired';
+      else if (!hasDevices) message = invitation.state === 'forbidden' ? 'connect.local' : 'connect.first';
+      const state = [message, hasDevices, invitation.invitationId, invitation.requestId, invitation.state].join('/');
+      if (!force && state === displayedState) return;
+      hideControls();
+      displayedState = state;
+      note.textContent = t(message);
+      stop.hidden = refresh.hidden = !running;
+      if (!available) return;
+      if (running) {
+        // The just-approved phone already holds its ticket; the code stays up for a reconnect.
+        image.src = '/connect/qr.svg?t=' + Date.now();
         image.hidden = false;
-        note.hidden = true;
+      } else if (waiting) {
+        image.src = '/connect/pair/qr.svg?t=' + Date.now();
+        image.hidden = false;
+      } else if (pending) {
+        pendingId = invitation.requestId;
+        phone.textContent = invitation.label + ' (' + invitation.fingerprint + ')';
+        phone.hidden = approve.hidden = false;
+      }
+      cancel.hidden = !waiting && !pending;
+      if (!running && !waiting && !pending) {
+        start.hidden = !hasDevices;
+        pair.hidden = invitation.state === 'forbidden';
+      }
+    };
+    const load = async (force = false) => {
+      const id = ++requestId;
+      try {
+        const answer = await fetch('/connect/status', {cache: 'no-store'});
+        if (!answer.ok) throw new Error(t('connect.unavailable'));
+        const connection = await answer.json();
+        let invitation = {state: 'idle'};
+        if (connection.available && !connection.running) {
+          const reply = await fetch('/connect/pair/status', {cache: 'no-store'});
+          if (reply.status === 403) invitation = {state: 'forbidden'};
+          else if (reply.ok) invitation = await reply.json();
+          else throw new Error(t('connect.unavailable'));
+        }
+        if (id !== requestId) return;
+        if (!connection.running) approvedHere = false;
+        showStatus(connection, invitation, force);
+        if (connection.running) await loadDevices(id);
       } catch (error) {
+        if (id !== requestId) return;
+        displayedState = '';
+        hideControls();
         note.textContent = error.message;
       }
     };
     document.addEventListener('click', (event) => {
       if (!event.target.closest?.('#settings-phone-open')) return;
+      hideControls();
+      approvedHere = false;
+      note.textContent = t('connect.loading');
       dialog.showModal();
-      load();
-      loadDevices();
-      deviceTimer = setInterval(loadDevices, 5000);
+      load(true);
+      deviceTimer = setInterval(() => { if (!start.disabled) load(); }, 2000);
     });
     dialog.addEventListener('close', () => {
+      ++requestId;
       clearInterval(deviceTimer);
       deviceTimer = null;
     });
     document.getElementById('connect-close').addEventListener('click', () => dialog.close());
-    document.getElementById('connect-refresh').addEventListener('click', async () => {
-      const answer = await fetch('/connect/refresh', {method: 'POST'});
-      if (!answer.ok) {
-        note.hidden = false;
-        note.textContent = (await answer.text()).trim() || 'The code could not be refreshed.';
-        return;
-      }
-      await load();
-    });
+    for (const [button, action] of [
+      [start, 'start'], [stop, 'stop'], [refresh, 'refresh'],
+      [pair, 'pair/start'], [approve, 'pair/approve'], [cancel, 'pair/cancel'],
+    ]) {
+      button.addEventListener('click', async () => {
+        ++requestId;
+        for (const control of actions) control.disabled = true;
+        try {
+          const options = {method: 'POST'};
+          if (button === approve) {
+            options.headers = {'Content-Type': 'application/json'};
+            options.body = JSON.stringify({requestId: pendingId});
+          }
+          const answer = await fetch('/connect/' + action, options);
+          if (!answer.ok) {
+            const error = answer.headers.get('Content-Type')?.startsWith('application/json')
+              ? (await answer.json()).error : (await answer.text()).trim();
+            throw new Error(error || t('connect.unavailable'));
+          }
+          approvedHere = button === approve;
+          await load(true);
+        } catch (error) {
+          await load();
+          note.textContent = error.message;
+        } finally {
+          for (const control of actions) control.disabled = false;
+        }
+      });
+    }
   })();
 </script>
 </body>

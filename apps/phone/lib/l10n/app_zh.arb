@@ -23,5 +23,15 @@
   "inputUnavailable": "無法開啟此輸入。請再試一次。",
   "microphoneDenied": "無法使用麥克風。請在 Android 設定中允許存取，再試一次。",
   "pageSetupFailed": "頁面設定未完成，請重新載入再試。",
-  "retry": "再試一次"
+  "reconnecting": "正在重新連線…",
+  "backToConnections": "返回連線畫面",
+  "retry": "再試一次",
+  "pairDevice": "配對這支手機",
+  "pairAgain": "邀請已過期或遭拒。請在電腦上開啟新邀請。",
+  "pairFailed": "無法驗證或連接電腦。請連到相同區域網路，再掃描新配對碼。",
+  "pairCompare": "請核對電腦顯示的指紋，再於電腦上允許配對。",
+  "pairRequesting": "正在連接電腦…",
+  "pastePairLink": "貼上配對連結",
+  "usePairLink": "使用連結",
+  "invalidPairLink": "請輸入此應用程式的配對連結。"
 }

@@ -64,7 +64,7 @@ class Config:
     # The encrypted bytes private results may hold on disk. They are age-pruned, and a
     # caller that keeps writing large ones would otherwise fill the disk first.
     private_results_max_bytes: int = 512 * 1024 * 1024
-    # load_config supplies the connection default and its identity path together.
+    # Enabled controls startup. An absent identity path disables access for the entire run.
     connect_enabled: bool = False
     connect_transport: str = "dumbpipe"
     connect_studio_port: int = 8765
@@ -211,7 +211,7 @@ def load_config(
         connect_transport=transport,
         connect_studio_port=connect_port,
         connect_dumbpipe_path=dumbpipe_path,
-        connect_identity_path=identity_path,
+        connect_identity_path=None if connect_enabled is False else identity_path,
         connect_allow=tuple(allow),
         settings_path=settings_path,
         default_voice_backend=default_voice,

@@ -404,8 +404,7 @@ def create_studio(
     if config.memory_policy == "boundary":
         total_memory_gib = STUB_MEMORY_GIB if stub else memory_headroom()[0] / GIB
     connect = None
-    if config.connect_enabled:
-        assert config.connect_identity_path is not None  # load_config always resolves it
+    if config.connect_identity_path is not None:
         connect = DumbpipeTransport(
             config.connect_dumbpipe_path or None,
             config.connect_identity_path,

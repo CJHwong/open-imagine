@@ -284,11 +284,16 @@ def main():
             print(rewriters, flush=True)
         print(f"\nReady on http://{args.host}:{args.port}", flush=True)
         try:
-            connection = studio.start_connect()
+            connection = studio.start_connect() if config.connect_enabled else None
         except StudioError as error:
             sys.exit(f"The phone connection is enabled, but it cannot start: {error}")
         if connection is not None and not connection.running:
             sys.exit(f"The phone connection is enabled, but it cannot start: {connection.error}")
+        if config.connect_enabled and connection is None:
+            print(
+                "\nNo phone is paired yet. Open Settings, Phone, Manage phone access, Pair a phone on the page.\n",
+                flush=True,
+            )
         if connection is not None:
             print("\nScan this code with the Open Imagine phone app:\n", flush=True)
             print(qr_terminal(pair_url(connection)), flush=True)

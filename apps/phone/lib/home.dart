@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'l10n/app_localizations.dart';
 import 'notifications.dart';
+import 'enrollment.dart';
+import 'enrollment_page.dart';
 import 'pairing.dart';
 import 'pipe.dart';
 import 'probe.dart';
@@ -130,11 +132,15 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _pushStudio(Pairing pairing) async {
     if (!mounted) return;
-    await Navigator.of(context).push(
+    final leaveOffline = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => StudioPage(port: pairing.port, onLost: _lost),
+        builder: (_) => StudioPage(
+          port: pairing.port,
+          restart: () => _pipe.start(pairing.ticket, pairing.port),
+        ),
       ),
     );
+    if (leaveOffline == true && mounted) await _lost();
   }
 
   Future<void> _lost() async {
@@ -149,10 +155,57 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _scan() async {
-    final pairing = await Navigator.of(
+    final raw = await Navigator.of(
       context,
-    ).push<Pairing>(MaterialPageRoute(builder: (_) => const ScannerPage()));
-    if (pairing == null) return;
+    ).push<String>(MaterialPageRoute(builder: (_) => const ScannerPage()));
+    if (mounted && raw != null) await _acceptCode(raw);
+  }
+
+  Future<void> _paste() async {
+    final text = AppLocalizations.of(context);
+    var value = '';
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.pastePairLink),
+        content: TextField(
+          autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (input) => value = input,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, value),
+            child: Text(text.usePairLink),
+          ),
+        ],
+      ),
+    );
+    if (mounted && raw != null) await _acceptCode(raw);
+  }
+
+  Future<void> _acceptCode(String raw) async {
+    Pairing? pairing = Pairing.parse(raw);
+    if (pairing == null) {
+      final invite = EnrollmentInvitation.parse(raw);
+      if (invite == null) {
+        final text = AppLocalizations.of(context);
+        setState(() => _problem = text.invalidPairLink);
+        return;
+      }
+      pairing = await Navigator.of(context).push<Pairing>(
+        MaterialPageRoute(
+          builder: (_) =>
+              EnrollmentPage(invite: invite, deviceKey: _pipe.deviceKey),
+        ),
+      );
+    }
+    if (!mounted || pairing == null) return;
     await _storage.write(key: _key, value: _pairingUri(pairing));
     if (!mounted) return;
     setState(() => _pairing = pairing);
@@ -282,6 +335,10 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ],
+              TextButton(
+                onPressed: _busy ? null : _paste,
+                child: Text(text.pastePairLink),
+              ),
               if (pipe is FFIPipeTransport)
                 TextButton(
                   onPressed: _busy ? null : () => _showDeviceKey(pipe),

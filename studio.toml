@@ -59,7 +59,7 @@ max_megabytes = 512
 [connect]
 enabled = false
 transport = "dumbpipe"
-# Copy each phone's device public key here before enabling the tunnel.
+# Settings can pair a phone. Add public keys here for manual enrollment.
 allow = []
 # The port the phone must reach. Keep it equal to the studio's --port.
 studio_port = 8765

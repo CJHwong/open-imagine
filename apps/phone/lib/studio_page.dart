@@ -11,6 +11,7 @@ import 'l10n/app_localizations.dart';
 import 'notifications.dart';
 import 'incoming_download.dart';
 import 'probe.dart';
+import 'connection_recovery.dart';
 import 'studio_inputs.dart';
 
 PlatformWebViewWidgetCreationParams studioWebViewParameters(
@@ -109,28 +110,11 @@ const _safeAreaStyle =
     " + ':root{--safe-top:0px;--safe-right:0px;--safe-bottom:0px;--safe-left:0px;}';"
     "document.head.appendChild(style); })()";
 
-/// How many probes in a row without an answer mark the studio gone.
-///
-/// The probe is the only liveness check, so this is also how long a phone tolerates a
-/// studio that is slow to answer. Three was too few: freeing a large model, or a radio
-/// that stalls for a moment, cut a connection that would have recovered.
-const int missesBeforeLost = 10;
-
-bool studioIsGone(int misses) => misses >= missesBeforeLost;
-
-/// Whether a probe can say anything about the studio now.
-///
-/// Android blocks the network of an app that is not on screen, the image picker included, so
-/// every probe there missed, and a minute in another app ended a connection that was fine.
-/// Only a probe made on screen counts.
-bool probeCounts(AppLifecycleState? state) =>
-    state == AppLifecycleState.resumed;
-
 class StudioPage extends StatefulWidget {
-  const StudioPage({super.key, required this.port, this.onLost});
+  const StudioPage({super.key, required this.port, required this.restart});
 
   final int port;
-  final VoidCallback? onLost;
+  final Future<void> Function() restart;
 
   @override
   State<StudioPage> createState() => _StudioPageState();
@@ -143,14 +127,11 @@ class _StudioPageState extends State<StudioPage> {
   late final StudioInputs _inputs;
   IncomingDownload? _download;
   bool _loading = true;
-  bool _checking = false;
   bool _reading = false;
-  int _misses = 0;
   // Bumped when the page goes away. A read that finishes afterwards must not post a
   // notification for a run nobody is watching any more.
   int _epoch = 0;
   String? _error;
-  Timer? _heartbeat;
   Timer? _progress;
   late final LoadWatchdog _watchdog;
 
@@ -254,7 +235,6 @@ class _StudioPageState extends State<StudioPage> {
             ),
           );
     unawaited(_open());
-    _heartbeat = Timer.periodic(const Duration(seconds: 3), (_) => _check());
     // Android can suspend the WebView while a run continues on the Mac.
     _progress = Timer.periodic(const Duration(seconds: 1), (_) => _read());
   }
@@ -269,8 +249,8 @@ class _StudioPageState extends State<StudioPage> {
         await platform.setMediaPlaybackRequiresUserGesture(false);
         // The page keeps its own pinch zoom in the image viewer. Browser zoom
         // would scale the whole menu instead.
-        await platform.enableZoom(false);
       }
+      await _controller.enableZoom(false);
       // Armed before the request: a document that never answers starts no page either.
       _watchdog.started();
       await _controller.loadRequest(Uri.parse(_origin));
@@ -304,31 +284,6 @@ class _StudioPageState extends State<StudioPage> {
       await RunNotifications.observe(progress, outcome: outcome);
     } finally {
       _reading = false;
-    }
-  }
-
-  Future<void> _check() async {
-    if (_checking) return;
-    if (!probeCounts(WidgetsBinding.instance.lifecycleState)) {
-      _misses = 0;
-      return;
-    }
-    _checking = true;
-    try {
-      if (await probeStudio(widget.port, timeout: const Duration(seconds: 5))) {
-        _misses = 0;
-        return;
-      }
-      _misses++;
-      // A probe that misses is not a studio that is gone. The studio frees a model
-      // while a workspace switch runs, and the phone's own radio can stall too, so a
-      // few misses are normal. Only a minute of them ends the connection.
-      if (!studioIsGone(_misses)) return;
-      _heartbeat?.cancel();
-      widget.onLost?.call();
-      if (mounted) Navigator.of(context).pop();
-    } finally {
-      _checking = false;
     }
   }
 
@@ -378,7 +333,6 @@ class _StudioPageState extends State<StudioPage> {
   void dispose() {
     _epoch++;
     _inputs.dispose();
-    _heartbeat?.cancel();
     _progress?.cancel();
     _watchdog.dispose();
     unawaited(RunNotifications.clear());
@@ -424,6 +378,17 @@ class _StudioPageState extends State<StudioPage> {
                     ],
                   ),
                 ),
+              ConnectionRecovery(
+                probe: () => probeStudio(
+                  widget.port,
+                  timeout: const Duration(seconds: 5),
+                ),
+                restart: widget.restart,
+                reconnecting: AppLocalizations.of(context).reconnecting,
+                offline: AppLocalizations.of(context).couldNotReach,
+                retry: AppLocalizations.of(context).retry,
+                leave: AppLocalizations.of(context).backToConnections,
+              ),
             ],
           ),
         ),

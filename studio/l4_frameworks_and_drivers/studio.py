@@ -53,6 +53,9 @@ class Studio:
         if self.connect is None:
             return None
         self.connect.preflight()
+        if not self.connect.has_devices():
+            # Approving the first phone on the page starts the listener with its key.
+            return None
         return self.connect.start()
 
     def expire(self) -> None:

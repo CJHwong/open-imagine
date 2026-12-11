@@ -37,5 +37,15 @@
   "inputUnavailable": "Cannot open this input. Please try again.",
   "microphoneDenied": "Microphone access is off. Allow it in Android Settings, then try again.",
   "pageSetupFailed": "The page could not finish setting up. Reload to try again.",
-  "retry": "Try again"
+  "reconnecting": "Reconnecting…",
+  "backToConnections": "Back to connections",
+  "retry": "Try again",
+  "pairDevice": "Pair this phone",
+  "pairAgain": "This invitation expired or was declined. Open a new invitation on the computer.",
+  "pairFailed": "Could not verify the computer or reach it. Join its local network and scan a fresh code.",
+  "pairCompare": "Compare this fingerprint with the one on the computer, then approve this phone there.",
+  "pairRequesting": "Contacting the computer…",
+  "pastePairLink": "Paste pairing link",
+  "usePairLink": "Use link",
+  "invalidPairLink": "Enter a valid pairing link for this app."
 }

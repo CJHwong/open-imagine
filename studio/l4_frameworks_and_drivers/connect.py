@@ -14,6 +14,7 @@ import secrets
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
@@ -22,6 +23,7 @@ import qrcode
 import qrcode.image.svg
 
 from studio.l1_entities.errors import StudioError
+from studio.l4_frameworks_and_drivers.enrollment import Enrollment, EnrollmentError
 
 TICKET = re.compile(r"\b(?:endpoint|node)[A-Za-z0-9]+")
 TICKET_MIN_LENGTH = 40
@@ -60,6 +62,12 @@ class ConnectStatus:
 
 
 class ConnectTransport(Protocol):
+    def has_devices(self) -> bool: ...
+    def pairing_start(self) -> None: ...
+    def pairing_status(self) -> dict: ...
+    def pairing_uri(self) -> str: ...
+    def pairing_approve(self, request_id: str) -> None: ...
+    def pairing_cancel(self) -> None: ...
     def devices(self) -> list[dict[str, object]]: ...
     def preflight(self) -> None: ...
     def start(self) -> ConnectStatus: ...
@@ -87,6 +95,8 @@ class DumbpipeTransport:
         self._identity_path = identity_path
         self._studio_port = studio_port
         self._allow = allow
+        self._device_dir = identity_path.with_name(identity_path.name + ".phones")
+        self._enrollment: Enrollment | None = None
         self._settle = settle
         self._wait = wait
         self._lock = threading.RLock()
@@ -96,48 +106,142 @@ class DumbpipeTransport:
         self._ticket = ""
         self._error = ""
 
-    def start(self) -> ConnectStatus:
+    @contextlib.contextmanager
+    def _device_directory(self, *, create: bool = False) -> Iterator[int | None]:
+        if create:
+            self._device_dir.mkdir(mode=0o700, exist_ok=True)
+        try:
+            fd = os.open(self._device_dir, os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            yield None
+            return
+        try:
+            attrs = os.fstat(fd)
+            if attrs.st_uid != os.getuid() or attrs.st_mode & 0o077:
+                raise StudioError("The paired phone directory must be owner-only.")
+            yield fd
+        finally:
+            os.close(fd)
+
+    def _known_keys(self) -> tuple[str, ...]:
+        try:
+            with self._device_directory() as fd:
+                saved = os.listdir(fd) if fd is not None else []
+        except OSError as error:
+            raise StudioError("Studio could not read or create its paired phone key store.") from error
+        if any(not re.fullmatch(r"[0-9a-f]{64}", key) for key in saved):
+            raise StudioError("The paired phone directory contains an invalid public key.")
+        return (*self._allow, *sorted(saved))
+
+    def has_devices(self) -> bool:
+        return bool(self._known_keys())
+
+    def pairing_status(self) -> dict:
+        with self._lock:
+            return self._enrollment.dashboard() if self._enrollment else {"state": "idle", "expiresIn": 0}
+
+    def pairing_start(self) -> None:
         with self._lock:
             if self._running():
-                return self.status()
-            self._error = ""
-            self._ticket = ""
-            self._devices = {}
+                raise StudioError("Stop phone access before pairing a phone.")
+            if self.pairing_status()["state"] in {"waiting", "pending"}:
+                return
+            self.pairing_cancel()
             try:
-                self._require_device_allowlist()
-                secret = self._identity()
-                self._ticket = self._stable_ticket(secret)
-                self._listener = subprocess.Popen(
-                    [
-                        self._binary,
-                        "listen",
-                        "--port",
-                        str(self._studio_port),
-                        "--identity",
-                        str(self._identity_path),
-                        "--allow",
-                        ",".join(self._allow),
-                    ],
-                    env={
-                        **os.environ,
-                        "IROH_SECRET": secret,
-                        "RUST_LOG": "error",
-                        "OPENIMAGINE_PIPE_LOG": str(self._pipe_log()),
-                    },
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                )
-                self._reader = threading.Thread(target=self._read_status, args=(self._listener,), daemon=True)
-                self._reader.start()
-                time.sleep(self._settle)
-                if self._listener.poll() is not None:
-                    raise StudioError(f"dumbpipe stopped at once with code {self._listener.returncode}.")
-            except (OSError, subprocess.SubprocessError, StudioError) as error:
-                self.stop()
-                self._error = str(error)
+                self._enrollment = Enrollment.start(PAIR_SCHEME)
+            except EnrollmentError as error:
+                raise StudioError(str(error)) from error
+
+    def pairing_uri(self) -> str:
+        with self._lock:
+            if self._enrollment is None or self._running():
+                raise StudioError("Open a new pairing invitation.")
+            try:
+                return self._enrollment.uri
+            except EnrollmentError as error:
+                raise StudioError(str(error)) from error
+
+    def pairing_cancel(self) -> None:
+        with self._lock:
+            if self._enrollment is not None:
+                self._enrollment.close()
+                self._enrollment = None
+
+    def pairing_approve(self, request_id: str) -> None:
+        with self._lock:
+            if self._enrollment is None or self._running():
+                raise StudioError("No phone is waiting for approval.")
+            try:
+                self._enrollment.approve(request_id, self._grant_device)
+            except EnrollmentError as error:
+                raise StudioError(str(error)) from error
+
+    def _grant_device(self, key: str) -> str:
+        # Bring up the listener before recording the key. A failed start remains retryable.
+        status = self._start_listener((key,))
+        if not status.running:
+            raise StudioError(status.error)
+        try:
+            # Each empty file names one approved public key. Exclusive creation is atomic
+            # and adding one phone cannot overwrite keys saved by another studio.
+            with self._device_directory(create=True) as fd:
+                if fd is None:
+                    raise StudioError("The paired phone directory disappeared.")
+                with contextlib.suppress(FileExistsError):
+                    os.close(os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd))
+        except (OSError, StudioError) as error:
+            self._stop_listener()
+            raise StudioError("Could not save the phone key. Phone access stayed off.") from error
+        return pair_url(status)
+
+    def start(self) -> ConnectStatus:
+        with self._lock:
+            if self.pairing_status()["state"] in {"waiting", "pending"}:
+                raise StudioError("Finish or cancel phone pairing before starting access.")
+            return self._start_listener(())
+
+    def _start_listener(self, additional_keys: tuple[str, ...]) -> ConnectStatus:
+        if self._running():
             return self.status()
+        self._error = ""
+        self._ticket = ""
+        self._devices = {}
+        try:
+            allow = (*self._known_keys(), *additional_keys)
+            self._require_device_allowlist(allow)
+            secret = self._identity()
+            self._ticket = self._stable_ticket(secret)
+            self._listener = subprocess.Popen(
+                [
+                    self._binary,
+                    "listen",
+                    "--port",
+                    str(self._studio_port),
+                    "--identity",
+                    str(self._identity_path),
+                    "--allow",
+                    ",".join(dict.fromkeys(allow)),
+                ],
+                env={
+                    **os.environ,
+                    "IROH_SECRET": secret,
+                    "RUST_LOG": "error",
+                    "OPENIMAGINE_PIPE_LOG": str(self._pipe_log()),
+                },
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            self._reader = threading.Thread(target=self._read_status, args=(self._listener,), daemon=True)
+            self._reader.start()
+            time.sleep(self._settle)
+            if self._listener.poll() is not None:
+                raise StudioError(f"dumbpipe stopped at once with code {self._listener.returncode}.")
+        except (OSError, subprocess.SubprocessError, StudioError) as error:
+            self._stop_listener()
+            self._error = str(error)
+        return self.status()
 
     def devices(self) -> list[dict[str, object]]:
         """Every endpoint that reached this listener, newest activity first."""
@@ -186,15 +290,21 @@ class DumbpipeTransport:
 
     def preflight(self) -> None:
         """Refuse to turn the feature on when this machine cannot run the pipe."""
-        self._require_device_allowlist()
+        # No allowlist check here: the first phone pairs from the page, so an empty list is a
+        # studio waiting for its first phone, not a broken one.
+        self._known_keys()
+        self._require_transport()
         self._stable_ticket(self._identity())
 
-    def _require_device_allowlist(self) -> None:
+    def _require_device_allowlist(self, allow: tuple[str, ...]) -> None:
+        self._require_transport()
+        if not allow:
+            raise StudioError("Pair a phone in Settings on the page, or add its public key to connect.allow.")
+
+    def _require_transport(self) -> None:
         binary = Path(self._binary)
         if not binary.is_file():
             raise StudioError(f"The phone transport is missing at {binary}.")
-        if not self._allow:
-            raise StudioError("Set connect.allow to at least one phone device public key.")
         try:
             result = subprocess.run(
                 [self._binary, "device-allowlist-version"], capture_output=True, text=True, timeout=self._wait
@@ -207,6 +317,8 @@ class DumbpipeTransport:
     def refresh(self) -> ConnectStatus:
         """Rotate the identity, restart the listener and invalidate every old phone."""
         with self._lock:
+            if not self._running():
+                raise StudioError("Start phone access before creating a new code.")
             self.stop()
             try:
                 self._identity_path.unlink(missing_ok=True)
@@ -217,17 +329,21 @@ class DumbpipeTransport:
 
     def stop(self) -> None:
         with self._lock:
-            listener = self._listener
-            self._listener = None
-            if listener is None:
-                return
-            if listener.stdin is not None:
-                listener.stdin.close()
-            # A rotate must drop established connections at once. The listener
-            # holds no state that needs a graceful exit.
-            if listener.poll() is None:
-                listener.kill()
-            listener.wait()
+            self.pairing_cancel()
+            self._stop_listener()
+
+    def _stop_listener(self) -> None:
+        listener = self._listener
+        self._listener = None
+        if listener is None:
+            return
+        if listener.stdin is not None:
+            listener.stdin.close()
+        # A rotate must drop established connections at once. The listener
+        # holds no state that needs a graceful exit.
+        if listener.poll() is None:
+            listener.kill()
+        listener.wait()
 
     def status(self) -> ConnectStatus:
         with self._lock:
