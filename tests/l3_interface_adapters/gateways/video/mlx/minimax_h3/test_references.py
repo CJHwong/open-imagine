@@ -1035,3 +1035,20 @@ def test_an_mlx_edit_with_keyframes_clips_and_sounds_names_each_as_the_worker_do
         "<Video 2>",
         "<Audio 3>",
     ]
+
+
+def test_a_lora_without_pictures_makes_a_roleless_track_the_soundtrack():
+    # Generate names a reference as its default (decision D3), and a reference needs a picture.
+    # A LoRA that takes the pictures away leaves only the drive a track can serve.
+    from studio.l1_entities.lora import Lora, LoraUse
+    from studio.l1_entities.video_capabilities import DRIVE
+    from studio.l3_interface_adapters.gateways.lora_files import LoraFile, LoraFiles
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction import offer
+
+    style = Lora("style", "Style", modes=("generate",), pictures=False)
+    record = offer(LoraFiles((LoraFile(style, "style.safetensors", transformer="fl2va"),), max_loras=1), CAPABILITIES)
+
+    mode = record.with_loras(record.mode("generate"), (LoraUse("style", 1.0),))
+
+    assert (mode.default_audio_role, mode.reference_audio) == (DRIVE, False)

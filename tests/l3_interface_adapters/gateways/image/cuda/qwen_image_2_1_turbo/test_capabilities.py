@@ -1,5 +1,6 @@
 import pytest
 
+from studio.l1_entities.errors import InvalidJob
 from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.capabilities import qwen21_cuda_capabilities
 
 
@@ -53,7 +54,7 @@ def test_edit_takes_references_on_the_turbo_schedule():
 
     assert (mode.min_references, mode.max_references) == (1, 10)
     steps = next(param for param in mode.params if param.id == "steps")
-    guidance = next(param for param in mode.params if param.id == "guidance")
+    guidance = next(param for param in mode.params if param.id == "cfg")
     resolution = next(param for param in mode.params if param.id == "resolution")
     assert (steps.default, guidance.default) == (8, 1.0)
     assert resolution.default == "match"
@@ -65,11 +66,17 @@ def test_edit_offers_a_marked_region_and_each_reference_on_its_own():
     assert (mode.region_marking, mode.each_reference) == (True, True)
 
 
-def test_edit_offers_no_looks_until_they_are_sampled_on_this_engine():
-    mode = qwen21_cuda_capabilities("nvfp4").mode("edit")
+def test_edit_offers_only_the_templates_that_worked_on_this_engine():
+    # PROMPT_EVALUATION.md beside the backend: on the CUDA engine no edit Look changed the
+    # picture, and five of eight edit templates did not either.
+    mode = qwen21_cuda_capabilities("bf16").mode("edit")
 
     assert mode.looks == ()
-    assert mode.templates == ()
+    assert [template.name for template in mode.templates] == [
+        "Change a color or material",
+        "Add text",
+        "Add an object",
+    ]
 
 
 def test_a_run_from_a_picture_reads_its_measured_time():
@@ -79,3 +86,30 @@ def test_a_run_from_a_picture_reads_its_measured_time():
     # Five steps at 0.59 MP, strength 0.4, took 4.38 s; two steps at 1 MP, strength 0.75, 4.35 s.
     assert 5 * start.step_cost * 0.5625**start.exponent + start.overhead == pytest.approx(4.38, abs=0.4)
     assert 2 * start.step_cost + start.overhead == pytest.approx(4.35, abs=0.5)
+
+
+def test_an_edit_reads_the_former_guidance_field_as_cfg():
+    # Spark Edit took `guidance` before it took `cfg`, as true CFG under the child's name.
+    mode = qwen21_cuda_capabilities("bf16").mode("edit")
+
+    assert mode.parse_options({"guidance": "4"})["cfg"] == 4.0
+
+
+def test_a_former_guidance_below_one_reads_as_one():
+    # The engine ran no true CFG at or below 1, so 0.5 then and 1.0 now make the same image.
+    mode = qwen21_cuda_capabilities("bf16").mode("edit")
+
+    assert mode.parse_options({"guidance": "0.5"})["cfg"] == 1.0
+
+
+def test_cfg_wins_over_the_former_guidance_field():
+    mode = qwen21_cuda_capabilities("bf16").mode("edit")
+
+    assert mode.parse_options({"guidance": "4", "cfg": "2"})["cfg"] == 2.0
+
+
+def test_a_former_guidance_that_is_not_a_number_is_refused_as_cfg():
+    mode = qwen21_cuda_capabilities("bf16").mode("edit")
+
+    with pytest.raises(InvalidJob, match="cfg must be a number"):
+        mode.parse_options({"guidance": "strong"})

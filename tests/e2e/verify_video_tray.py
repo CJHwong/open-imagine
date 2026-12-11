@@ -204,6 +204,30 @@ def check_pictures_only(browser, files):
     page.close()
 
 
+def check_served_sound_default(browser, files):
+    """MiniMax H3 on MLX as the stub serves it: a dropped sound beside a picture is a reference
+    for new sound, as on CUDA (decision D3), and its switch still makes it the soundtrack."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page, _sent, errors = open_page(browser)
+    add(page, files["a.png"], count=1)
+    page.locator("#video-media-upload").set_input_files([files["rain.wav"]])
+    page.wait_for_function(
+        "() => { const s = document.getElementById('video-studio'); return s.audio || s.trayEntries.length === 2; }",
+        timeout=10000,
+    )
+    state = tray(page)
+    check(
+        "a dropped sound is a reference on the Mac, as on CUDA",
+        state["drive"] is None and [e["kind"] for e in state["entries"]] == ["picture", "audio"],
+        str(state["entries"]),
+    )
+    if state["drive"] is None:
+        page.locator('#video-pictures .video-picture[data-kind="audio"] [data-action=sound-to-drive]').click()
+        check("its switch still makes it the soundtrack", tray(page)["drive"] == "rain.wav", str(tray(page)["drive"]))
+    check("no page error (served sound default)", not errors, str(errors))
+    page.close()
+
+
 def check_multimodal(browser, files):
     page, sent, errors = open_page(browser, record=True)
     add(page, files["a.png"], count=1)
@@ -516,7 +540,8 @@ def check_gallery_doors(browser, files):
         str(listed),
     )
     role = page.evaluate("() => videoAudioRole()")
-    check("a model that takes a track in two roles offers the other one", role == "reference", role)
+    # A dropped track is a reference on both machines (D3), so the other door is the soundtrack.
+    check("a model that takes a track in two roles offers the other one", role == "drive", role)
     check("an image can go in as a picture here", page.evaluate("() => videoTakesPictures()") is True)
     check("no page error (gallery)", not errors, str(errors))
     page.close()
@@ -540,14 +565,14 @@ def check_gallery_doors(browser, files):
     other = voice.locator("#voice-selected-video-role")
     check(
         "the voice menu offers the other role by name",
-        other.count() == 1 and other.inner_text() == "Use as audio reference in Video",
+        other.count() == 1 and other.inner_text() == "Use as soundtrack in Video",
         other.all_inner_texts(),
     )
     other.click()
     voice.wait_for_function("() => document.getElementById('media-video-mode').getAttribute('aria-pressed') === 'true'")
-    voice.wait_for_function("() => videoStudio.trayEntries.some(e => e.kind === 'audio')", timeout=10000)
+    voice.wait_for_function("() => Boolean(videoStudio.audio)", timeout=10000)
     held = voice.evaluate("() => ({drive: Boolean(videoStudio.audio), sounds: videoStudio.trayEntries.length})")
-    check("the take lands in the tray, not the soundtrack", held == {"drive": False, "sounds": 1}, str(held))
+    check("the take lands in the soundtrack, not the tray", held == {"drive": True, "sounds": 0}, str(held))
     check("no page error (voice)", not voice_errors, str(voice_errors))
     context.close()
 
@@ -567,16 +592,16 @@ def check_gallery_doors(browser, files):
     music.locator("#music-style").fill("English, warm piano pop, 88 BPM")
     music.locator("#music-generate").click()
     music.locator(".music-song").first.wait_for(timeout=60000)
-    door = music.locator(".music-output-details [data-music-send-role=reference]")
+    door = music.locator(".music-output-details [data-music-send-role=drive]")
     door.wait_for(state="attached", timeout=10000)
     check(
         "the music menu offers the other role by name",
-        door.inner_text() == "Use as audio reference in Video",
+        door.inner_text() == "Use as soundtrack in Video",
         door.inner_text(),
     )
     door.evaluate("(button) => button.click()")
-    music.wait_for_function("() => videoStudio.trayEntries.some(e => e.kind === 'audio')", timeout=10000)
-    check("the song lands in the tray", not music.evaluate("() => Boolean(videoStudio.audio)"))
+    music.wait_for_function("() => Boolean(videoStudio.audio)", timeout=10000)
+    check("the song lands in the soundtrack", music.evaluate("() => videoStudio.trayEntries.length") == 0)
     check("no page error (music)", not music_errors, str(music_errors))
     context.close()
 
@@ -1133,6 +1158,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     files = fixtures(Path(folder))
     browser = playwright.chromium.launch()
     check_pictures_only(browser, files)
+    check_served_sound_default(browser, files)
     check_multimodal(browser, files)
     check_model_switch(browser, files)
     check_source_sound(browser, files)

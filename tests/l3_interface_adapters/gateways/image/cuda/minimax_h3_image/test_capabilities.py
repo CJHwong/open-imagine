@@ -95,3 +95,53 @@ def test_edit_takes_up_to_four_references_at_all_generation_sizes():
 
 def test_a_batch_takes_four_images_as_the_mac_build_does():
     assert minimax_h3_image_cuda_capabilities().max_batch == 4
+
+
+def picked(rows):
+    return {row.name: [name for name, _ in row.options] for row in rows}
+
+
+def test_generate_offers_the_aids_that_worked_on_this_engine():
+    # PROMPT_EVALUATION.md beside the backend. Color is out: Warm and Cool turned the photo
+    # into an illustration. Each row keeps the Mac's picks only where every tested option worked.
+    mode = minimax_h3_image_cuda_capabilities().mode("generate")
+
+    assert picked(mode.looks) == {
+        "Medium": ["Watercolor", "3D render", "Skeleton"],
+        "Film": ["Portra 400", "Ektachrome", "Black and white"],
+        "Light": ["Golden hour", "Studio", "Night with neon"],
+        "Camera": ["Close-up 85mm", "Wide 24mm"],
+        "Room for text": ["Left"],
+        "Realism": ["Real person"],
+        "Portrait": ["Over the shoulder", "Candid glance"],
+    }
+    assert [template.name for template in mode.templates] == [
+        "Portrait photo",
+        "Product shot",
+        "Landscape",
+        "Poster with text",
+        "Illustration",
+        "Deadpan absurdity",
+        "Banner",
+    ]
+
+
+def test_edit_offers_the_aids_that_worked_on_this_engine():
+    # Telephoto kept the source framing, so Lens offers only the option that worked. Retouch is
+    # out: its sentence names a marked area, and this model takes no mask.
+    mode = minimax_h3_image_cuda_capabilities().mode("edit")
+
+    assert picked(mode.looks) == {
+        "Exposure": ["Brighter", "Darker"],
+        "White balance": ["Cooler", "Warmer"],
+        "Grade": ["Teal and orange", "Muted filmic"],
+        "Lens": ["Shallow depth"],
+        "Finish": ["Film grain", "Vignette", "Halation"],
+    }
+    assert [template.name for template in mode.templates] == [
+        "Replace the background",
+        "Add text",
+        "Add an object",
+        "Turn into a skeleton",
+        "Turn into a pose figure",
+    ]

@@ -186,11 +186,11 @@ def test_a_plan_reads_a_source_on_the_canvas_the_gateway_reads_it_on(source):
     assert CAPABILITIES.source_canvas(*source) == _scaled_canvas(*source)
 
 
-def test_a_track_without_a_role_stays_a_drive_once_the_mode_takes_audio_references_in_any_order():
+def test_a_track_without_a_role_is_a_reference_whatever_the_order_of_the_kinds():
     sound = ReferenceKind(AUDIO, 0, 3, role=REFERENCE)
     for references in ((sound, *GENERATE.references), (*GENERATE.references, sound)):
         declared = replace(GENERATE, references=references, lists_media=True)
-        assert replace(CAPABILITIES, modes=(declared,)).mode("generate").default_audio_role == DRIVE
+        assert replace(CAPABILITIES, modes=(declared,)).mode("generate").default_audio_role == REFERENCE
 
 
 def _kinds(mode):
@@ -210,7 +210,7 @@ def test_generate_takes_clips_and_sounds_up_to_the_engine_s_limits_beside_its_ke
         ("audio", DRIVE, 0, 1),
     ]
     assert generate.max_media_references == references.MAX_REFERENCES and generate.lists_media
-    assert generate.clips_with_keyframes and generate.default_audio_role == DRIVE
+    assert generate.clips_with_keyframes and generate.default_audio_role == REFERENCE
     # diffusers refuses a sound alone, so a sound needs a picture or a clip.
     from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import (
         REFERENCE_CLIPS,

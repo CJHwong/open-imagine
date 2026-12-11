@@ -16,7 +16,7 @@ def job(**options):
 
 
 def edit_job(**options):
-    merged = {"resolution": "match", "steps": 8, "guidance": 1.0, "negative": ""}
+    merged = {"resolution": "match", "steps": 8, "cfg": 1.0, "negative": ""}
     merged.update(options)
     return ImageJob(
         mode="edit",
@@ -89,6 +89,12 @@ def test_an_edit_payload_aims_at_the_reference_area_when_it_matches():
     assert payload["output_resolution"] == 544
     assert payload["steps"] == 8 and payload["guidance"] == 1.0
     assert payload["references"] == [base64.b64encode(b"one").decode(), base64.b64encode(b"two").decode()]
+
+
+def test_an_edit_sends_the_form_s_cfg_as_the_child_s_true_cfg_scale():
+    payload = edit_payload(edit_job(cfg=3.5, negative="blur"))
+
+    assert payload["guidance"] == 3.5 and payload["negative"] == "blur"
 
 
 def test_an_edit_payload_takes_a_named_resolution_as_its_area_side():

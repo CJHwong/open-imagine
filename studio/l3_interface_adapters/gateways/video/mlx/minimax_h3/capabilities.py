@@ -82,9 +82,9 @@ GENERATE = VideoMode(
     references=(KEYFRAMES, ReferenceKind(PICTURE, 0, MAX_PICTURES), REFERENCE_CLIPS, REFERENCE_SOUNDS, DRIVE_TRACK),
     lists_media=True,
     max_media_references=MAX_REFERENCES,
-    # A track sent without a role drives the clip, as it always has here, even once the mode takes
-    # audio references too.
-    default_audio_role=DRIVE,
+    # A track sent without a role is a reference for new sound, as on CUDA: the user's decision D3
+    # on 2026-12-11. The page still lets each file be set to drive the clip instead.
+    default_audio_role=REFERENCE,
     pictures_with_keyframes=True,
     # The keyframes ride the target's own rows after the references, in the layout
     # references.build_layout draws, so a clip can sit beside them.
@@ -518,6 +518,8 @@ FLASH_CAPABILITIES = replace(
         replace(
             GENERATE,
             references=(KEYFRAMES, DRIVE_TRACK),
+            # Without the pack no sound is a reference, so the one track drives the clip.
+            default_audio_role=DRIVE,
             pictures_with_keyframes=False,
             clips_with_keyframes=False,
             lists_media=False,

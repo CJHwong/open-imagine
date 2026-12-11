@@ -1,7 +1,115 @@
-# Qwen-Image-2.1-Turbo on CUDA: marked regions and one picture per reference
+# Qwen-Image-2.1-Turbo on CUDA: prompt aids, marked regions and one picture per reference
 
-The CUDA backend offers no Looks or templates yet. This page records the two edit features it
-shares with the Mac backend, measured on the DGX Spark through the Studio API.
+This page records which prompt aids work on this engine, and the two edit features this
+backend shares with the Mac backend. Everything here ran on the DGX Spark through the Studio API.
+
+## The prompt aids
+
+Sampled 2026-12-12 on the DGX Spark GB10, bf16, through the studio API. The nvfp4 build was
+not sampled and takes the same record: eight steps, seed 7,
+768 x 768, and the form's own guidance (cfg 1.0 on an edit). Each prompt went through the
+page's own composition (`prepare_prompt`) against the Mac record, then ran as plain text, so
+the engine read exactly what the page would send. Each option ran beside its bare control,
+one contact sheet per row, and I looked at every image.
+
+The generate fixture is "a cat wearing a suit". Realism and Portrait use "a woman in her
+thirties reading at a cafe window" instead. The edit fixtures are a street with a man in a
+yellow raincoat and the cafe woman. Retouch and "Mark a region" also send an orange ellipse
+over the face as the mark.
+
+### Generate: every tested option works
+
+| Row | Option | Result |
+|---|---|---|
+| Medium | Watercolor | Works: soft washes on paper, the suit kept |
+| Medium | Ink drawing | Works: black linework and hatching on white |
+| Medium | Skeleton | Works: bones for the body, the suit still on |
+| Film | Portra 400 | Works: warm film color, a lived-in room |
+| Film | Black and white | Works: monochrome with contrast |
+| Color | Warm | Works: amber light, a brown suit |
+| Color | Muted | Works: desaturated grey tones |
+| Light | Golden hour | Works: low warm sun across the floor |
+| Light | Studio | Works: even light on a plain backdrop |
+| Light | Night with neon | Works: neon signs and a wet street |
+| Camera | Close-up 85mm | Works: a tighter frame, a soft background |
+| Camera | Top-down | Works: the camera looks down on the cat |
+| Camera | Wide 24mm | Works: more of the room in frame |
+| Room for text | Left | Works: the subject moves right, plain space on the left |
+| Room for text | Right | Works: the subject moves left, plain space on the right |
+| Realism | Real person | Works: plainer clothes, natural skin |
+| Portrait | Over the shoulder | Works: she looks back at the camera over her shoulder |
+| Portrait | Candid glance | Works: she looks away from the camera |
+| Medium | Documentary | Inferred from the row |
+| Medium | Phone snapshot | Inferred from the row |
+| Medium | 3D render | Inferred from the row |
+| Film | Fuji 400H | Inferred from the row |
+| Film | Ektachrome | Inferred from the row |
+| Color | Cool | Inferred from the row |
+| Color | Vivid | Inferred from the row |
+| Light | Soft window light | Inferred from the row |
+| Light | Overcast | Inferred from the row |
+| Camera | Low angle | Inferred from the row |
+| Camera | Telephoto | Inferred from the row |
+| Camera | Deep focus | Inferred from the row |
+| Room for text | Top | Inferred from the row |
+
+Step 5 of AGENTS.md samples two or three options per row. The generate record offers all 31
+options of the shared catalog: 18 tested here, and 13 inferred from the row. An option is
+inferred only when every tested option of its row worked. "Inferred from the row" marks an
+option that this engine has not run.
+
+The avoid part of Realism "Real person" ran against the neutral negative "low quality" at the
+same guidance of 2.5, on seeds 7 and 11. It wins on both: the faces read less retouched, with
+natural skin texture. The avoid part stays.
+
+Every generate template works with its first fill-in: Portrait photo, Product shot,
+Landscape, Illustration and Deadpan absurdity follow their slots. Poster with text and Banner
+render their lettering exactly ("Midnight Sessions", "Friday, doors at eight", "The Old Ship,
+Hackney"; "BUILD FASTER", "Ship every Friday", "New").
+
+### Edit: no Look works, three templates do
+
+Every edit on this engine sharpens the picture hard and raises its saturation, whatever the
+prompt asks. Measured against the source at 256 x 256, each output moves by 21 to 30 of 255
+on average. Between two options the outputs move by only 3 to 17, and the asked-for change
+does not show at full size. All 15 edit options work through the MLX engine at the same cfg (the Mac's
+PROMPT_EVALUATION.md), these 12 included.
+
+The sharpening and the saturation are an engine-path issue to look at separately. This sample
+did not measure the MLX path for them. Whole frames keep the source's framing and scale, so
+the edit does not zoom.
+
+| Row | Option | Result |
+|---|---|---|
+| Exposure | Brighter | Does not work: no brighter than Darker |
+| Exposure | Darker | Does not work: no darker than the source |
+| White balance | Cooler | Does not work: no blue cast |
+| White balance | Warmer | Does not work: no golden cast |
+| Grade | Teal and orange | Does not work: no grade |
+| Grade | Muted filmic | Does not work: more saturated, not less |
+| Lens | Shallow depth | Does not work: the background stays sharp |
+| Lens | Wider view | Does not work: the source framing |
+| Finish | Film grain | Does not work: no grain |
+| Finish | Vignette | Does not work: the corners stay bright |
+| Retouch | Smooth the skin | Does not work: the skin gains texture |
+| Retouch | Brighten the eyes | Does not work: no visible change to the eyes |
+
+Telephoto, Halation and Clear a blemish were not tested. Every tested option failed, so no
+edit Look is offered, and none is inferred.
+
+| Template | Result |
+|---|---|
+| Change a color or material | Works: the raincoat turns red, the cut kept |
+| Add text | Works: a legible "Bakery" sign above the shopfront |
+| Add an object | Works: a small dog on the cobbles beside him |
+| Replace the background | Does not work: the cafe stays |
+| Alternate reality | Does not work: the same street, only sharpened |
+| Turn into a skeleton | Does not work: the woman stays a woman |
+| Turn into a pose figure | Does not work: the woman stays a woman |
+| Mark a region | Does not work: the eyes do not change |
+
+The backend offers no edit Look and the three templates that work. Region marking stays: the
+measurement below proves it with a colour change, and a colour change is what works here.
 
 ## A marked region
 

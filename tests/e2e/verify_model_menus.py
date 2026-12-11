@@ -188,6 +188,15 @@ with sync_playwright() as tool:
     page.wait_for_timeout(400)
     check("AU-15 a reset returns to the record's default mode", page.locator("#voice-mode-clone").is_checked())
 
+    note = page.evaluate("() => document.getElementById('voice-studio').capabilities?.loading?.note || ''")
+    check("AU-06 the Mac AuK Flash names its own download, not the CUDA 18 GB", "18 GB" not in note and note, note)
+    page.goto(URL + "/?workspace=voice&lang=zh-TW")
+    page.wait_for_selector('input[name="voice-mode"]')
+    note = page.evaluate("() => document.getElementById('voice-studio').capabilities?.loading?.note || ''")
+    check("AU-06 the note reads in Chinese, for this build", "快取" in note and "18 GB" not in note, note)
+    page.goto(URL + "/?workspace=voice&lang=en")
+    page.wait_for_selector('input[name="voice-mode"]')
+
     check("no page errors", not errors, errors)
     browser.close()
 

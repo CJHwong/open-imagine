@@ -39,6 +39,23 @@ class ParamSpec:
     # raises it to while a negative prompt is set. None means no dependence.
     with_negative: float | None = None
     match_first_reference_dimensions: bool = False
+    # The name this setting had before, which an older caller may still send. Its value counts
+    # only when the request leaves `id` out, and a number below `minimum` is raised to it: the
+    # engine read such a value as the minimum. Empty means the setting had no other name.
+    former_id: str = ""
+
+    def raw_value(self, raw: Mapping[str, str]) -> str | None:
+        """The request's value for this setting, under its own name or else its former one."""
+        if self.id in raw or not self.former_id or self.former_id not in raw:
+            return raw.get(self.id)
+        return self._raised(raw[self.former_id])
+
+    def _raised(self, text: str) -> str:
+        try:
+            number = float(text)
+        except ValueError:
+            return text
+        return str(self.minimum) if self.minimum is not None and number < self.minimum else text
 
     def parse(self, raw: str | None) -> OptionValue:
         """A raw form value as this setting's value. A blank value takes the default."""
@@ -240,7 +257,7 @@ class ModeSpec:
 
     def parse_options(self, raw: Mapping[str, str]) -> dict[str, OptionValue]:
         """The mode's settings from a form. Fields the mode does not declare are ignored."""
-        return {param.id: param.parse(raw.get(param.id)) for param in self.params}
+        return {param.id: param.parse(param.raw_value(raw)) for param in self.params}
 
     def parse_loras(self, raw: object) -> tuple[LoraUse, ...]:
         """The LoRAs a request picks, checked against the ones this mode offers."""

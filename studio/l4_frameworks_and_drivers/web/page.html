@@ -756,9 +756,10 @@
       if (capabilities.audio_track_note && typeof capabilities.audio_track_note === 'string' && typeof backend === 'string') {
         capabilities.audio_track_note = label('audiotrack', noteId, capabilities.audio_track_note);
       }
-      // The note a model shows before its first load belongs to the backend that wrote it.
+      // The note a model shows before its first load belongs to the build that wrote it: one id
+      // names an MLX and a CUDA build with different downloads, so the engine joins the key.
       if (capabilities.loading && typeof capabilities.loading.note === 'string' && typeof backend === 'string') {
-        capabilities.loading.note = label('loading', backend + '.note', capabilities.loading.note);
+        capabilities.loading.note = label('loading', backend + '.' + capabilities.engine + '.note', capabilities.loading.note);
       }
     }
     function translateBackends(list) {
