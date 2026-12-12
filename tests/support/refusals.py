@@ -17,7 +17,12 @@ def unwritable(error) -> list[str]:
         if key not in table:
             problems.append(f"{locale} has no {key}")
             continue
-        unsent = set(re.findall(r"\{(\w+)\}", table[key])) - set(error.values) - {"setting"}
+        unsent = set(re.findall(r"\{(\w+)\}", table[key])) - set(error.values)
         if unsent:
             problems.append(f"{locale} {key} names {sorted(unsent)}, which the refusal does not send")
     return problems
+
+
+def english_page_sentence(error) -> str:
+    """The sentence the English page shows for this refusal, with the setting named by its id."""
+    return re.sub(r"\{(\w+)\}", lambda match: str(error.values[match.group(1)]), TABLES["en"][f"error.{error.code}"])

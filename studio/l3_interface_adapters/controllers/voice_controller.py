@@ -28,7 +28,9 @@ class VoiceController:
 
     def _backend_id(self, payload):
         backend_id = payload.get("backend", self.active_id())
-        if not isinstance(backend_id, str) or not backend_id:
+        if not isinstance(backend_id, str):
+            raise InvalidJob("backend must be a nonempty Voice model id", "voice.backend")
+        if not backend_id:
             raise InvalidJob("backend must be a nonempty Voice model id", "voice.backend_empty")
         return backend_id
 
@@ -113,7 +115,9 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     text = payload.get("text", payload.get("prompt", ""))
     if template is not None and template.target == "text":
         text = text_template
-    if not isinstance(text, str) or not text.strip() or len(text) > 20000:
+    if not isinstance(text, str):
+        raise InvalidJob("text must contain between 1 and 20000 characters", "setting.text", setting="text")
+    if not text.strip() or len(text) > 20000:
         raise InvalidJob(
             "text must contain between 1 and 20000 characters", "setting.length", setting="text", low="1", high="20000"
         )

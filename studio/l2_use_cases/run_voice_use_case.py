@@ -31,10 +31,10 @@ class RunVoiceUseCase:
 
     def execute_batch(self, jobs, completed, started, backend_id="auk_flash"):
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.")
+            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.", "model.busy")
         try:
             if self._catalog is not None and backend_id != self._catalog.active_id():
-                raise BackendChanged("The Voice model changed in another tab. Reload the page.")
+                raise BackendChanged("The Voice model changed in another tab. Reload the page.", "voice.model_changed")
             if self._catalog is not None:
                 self._backend = self._catalog.get(backend_id)
             self._progress.clear_cancel()

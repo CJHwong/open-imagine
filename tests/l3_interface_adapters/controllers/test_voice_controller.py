@@ -7,7 +7,7 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import
     auk_capabilities,
     auk_cuda_capabilities,
 )
-from tests.support.refusals import unwritable
+from tests.support.refusals import english_page_sentence, unwritable
 from tests.support.voice_audio import wav
 
 
@@ -557,6 +557,14 @@ EDIT = {"mode": "edit", "reference": _reference()}
             "setting.length",
             {"setting": "text", "low": "1", "high": "20000"},
         ),
+        # Text of the wrong type is named as a type fault, not as a length fault.
+        (
+            {**DESIGN, "text": 5},
+            None,
+            "text must contain between 1 and 20000 characters",
+            "setting.text",
+            {"setting": "text"},
+        ),
         ({**DESIGN, "voice": 4}, None, "voice must contain text", "setting.text", {"setting": "voice"}),
         ({**DESIGN, "voice": " "}, None, "Describe the voice to build in Voice description.", "voice.design_voice", {}),
         (
@@ -753,6 +761,7 @@ def test_the_controller_s_own_refusals_carry_a_code():
     for attempt in (
         lambda: controller.model_capabilities(4),
         lambda: controller.run({**DESIGN, "backend": ""}),
+        lambda: controller.run({**DESIGN, "backend": 4}),
         lambda: controller.run_batch([DESIGN] * 17, Mock(), Mock(), Mock()),
     ):
         with pytest.raises(InvalidJob) as refused:
@@ -762,5 +771,16 @@ def test_the_controller_s_own_refusals_carry_a_code():
     assert refusals == [
         ("backend must be a Voice model id", "voice.backend", {}),
         ("backend must be a nonempty Voice model id", "voice.backend_empty", {}),
+        ("backend must be a nonempty Voice model id", "voice.backend", {}),
         ("A Voice batch takes at most 16 takes.", "voice.batch", {"high": "16"}),
     ]
+
+
+def test_the_english_page_writes_a_text_refusal_as_the_server_does():
+    """setting.text has no limits to add, so the English page shows the server's own sentence."""
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+
+    with pytest.raises(InvalidJob) as refused:
+        parse({**DESIGN, "voice": 4}, auk_capabilities("flash"))
+
+    assert english_page_sentence(refused.value) == str(refused.value) == "voice must contain text"

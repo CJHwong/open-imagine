@@ -409,6 +409,7 @@ def check_video(page):
     reason = page.locator("#video-go-sub").inner_text().strip()
     check("Extend's run reason uses the panel's words", reason == "Add the source clip", reason)
     switch(page, "video", "LTX-2.5")
+    video_mode(page, "generate")
     check("LTX Generate's verb is Generate video", run_label(page) == "Generate video", run_label(page))
     video_mode(page, "edit")
     check("LTX Edit's verb is Edit video", run_label(page) == "Edit video", run_label(page))
