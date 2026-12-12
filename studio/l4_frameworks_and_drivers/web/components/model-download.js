@@ -15,14 +15,14 @@
 // as the solid run button: nothing in it can be pressed.
 
 import { LitElement, html } from '/page/vendor/lit.js';
-import { t, number } from '../lib/i18n.js';
+import { t, number, refusal as refusalText } from '../lib/i18n.js';
 
 const POLL_MS = 1500;
 const WORKSPACES = ['image', 'video', 'voice', 'music'];
 const ENDED = ['succeeded', 'failed', 'cancelled'];
 // Why the run that waited on a prepare is not sent. A prepare that succeeded sends it.
 const ENDED_REASONS = {
-  failed: operation => operation.error || t('page.download.failed'),
+  failed: operation => refusalText(operation.error_code, operation.error_values, operation.error) || t('page.download.failed'),
   cancelled: () => t('page.download.cancelled'),
 };
 
@@ -233,7 +233,7 @@ class ModelDownload extends LitElement {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request),
       });
       const body = await answer.json();
-      if (!answer.ok) throw new Error(body.error || String(answer.status));
+      if (!answer.ok) throw new Error(refusalText(body.error_code, body.error_values, body.error) || String(answer.status));
       this.follow(body.id);
     } catch (error) {
       this.stage = '';
@@ -271,7 +271,7 @@ class ModelDownload extends LitElement {
       this.following = '';
       this.stage = '';
       this.position = 0;
-      if (operation.status === 'failed') this.error = operation.error || t('page.download.failed');
+      if (operation.status === 'failed') this.error = refusalText(operation.error_code, operation.error_values, operation.error) || t('page.download.failed');
       const pressed = this.cancelledOperation === operationId;
       this.cancelledOperation = '';
       await this.refresh();

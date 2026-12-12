@@ -160,15 +160,50 @@ def voice_refusal(page):
 
 
 def music_refusal(page):
-    """A coded music refusal, as the API would answer one, read from the toast."""
+    """Start a song with a step count no form offers, the way a stale form would, and read the
+    toast. The server refuses the start at once, so its code travels in the 400 body."""
     open_workspace(page, "music", "zh-TW")
-    answer = {"error": "temperature must be between 0 and 5", "error_code": "setting.range",
-              "error_values": {"setting": "temperature", "low": "0", "high": "5"}}  # fmt: skip
-    page.route("**/music/operations", lambda route: route.fulfill(status=400, json=answer))
+
+    def stale(route):
+        body = json.loads(route.request.post_data)
+        body["steps"] = 9
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/music/operations", stale)
     page.locator("#music-style").fill("輕快的吉他流行樂")
     page.locator("#music-generate").click()
     page.wait_for_function("document.querySelector('#toasts')?.innerText.trim()", timeout=20000)
     page.unroute("**/music/operations")
+    return page.locator("#toasts").inner_text().strip()
+
+
+def form_refusal(page):
+    """An image form value the server refuses with no code keeps its English sentence, after
+    the page's own words for the prefix."""
+    open_workspace(page, "image", "zh-TW")
+    page.locator("#prompt").fill("a red bicycle")
+    page.evaluate(
+        "() => document.body.addEventListener('htmx:configRequest', event => {"
+        " if (event.detail.path === '/generate') event.detail.parameters.count = 'two'; }, {once: true})"
+    )
+    page.locator("#go").click()
+    page.wait_for_function("document.querySelector('#toasts')?.innerText.trim()", timeout=20000)
+    return page.locator("#toasts").inner_text().strip()
+
+
+def video_refusal(page):
+    """A coded video start refusal, as the server answers one, read from the toast. No video
+    refusal carries a code yet, so the answer is faked; this proves the page's path."""
+    open_workspace(page, "video", "zh-TW")
+    answer = {"error": "steps must be between 1 and 8", "error_code": "setting.range",
+              "error_values": {"setting": "steps", "low": "1", "high": "8"}}  # fmt: skip
+    page.route("**/video/operations", lambda route: route.fulfill(status=400, json=answer))
+    page.fill("#video-prompt", "池塘上的紙船")
+    page.dispatch_event("#video-prompt", "input")
+    page.wait_for_function("() => !document.getElementById('video-generate').disabled", timeout=10000)
+    page.locator("#video-generate").click()
+    page.wait_for_function("document.querySelector('#toasts')?.innerText.trim()", timeout=20000)
+    page.unroute("**/video/operations")
     return page.locator("#toasts").inner_text().strip()
 
 
@@ -178,7 +213,15 @@ def check_panel_refusals(page):
         "a coded voice refusal reads in zh-TW on the panel", "中文發音處理" in voice and "must be" not in voice, voice
     )
     music = music_refusal(page)
-    check("a coded music refusal reads in zh-TW", "溫度" in music and "must be" not in music, music)
+    check("a refused music start reads in zh-TW", "音質" in music and "must be" not in music, music)
+    video = video_refusal(page)
+    check("a coded video start refusal reads in zh-TW", "步數" in video and "must be" not in video, video)
+    form = form_refusal(page)
+    check(
+        "a refused form value with no code reads the prefix in zh-TW",
+        form.startswith("表單值有誤") and "Bad form value" not in form,
+        form,
+    )
 
 
 def latin(text):

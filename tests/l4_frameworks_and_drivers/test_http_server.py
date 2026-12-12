@@ -635,7 +635,7 @@ def test_a_form_the_engine_refuses_arrives_as_one_error_line(served):
     """A bad form value is the page's fault, not the server's, so it answers 200
     with a fragment the page can show."""
     status, _, body = call(served[1], "/generate", b"prompt=a cat&count=two")
-    assert status == 200 and body == '<div class="err">Bad form value: count must be a whole number</div>'
+    assert status == 200 and body == '<div class="err" data-form="1">count must be a whole number</div>'
 
 
 def test_the_cancel_route_answers_with_no_content(served):

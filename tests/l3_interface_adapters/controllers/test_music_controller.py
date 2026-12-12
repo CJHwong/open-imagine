@@ -191,3 +191,171 @@ def test_a_music_plan_makes_the_run_s_checks_and_runs_nothing():
     run.execute.assert_not_called()
     with pytest.raises(InvalidJob, match="steps must be"):
         controller.plan({**PAYLOAD, "steps": 7})
+
+
+def _music(**values):
+    return {**values, "workspace": "music"}
+
+
+AUDIO = base64.b64encode(b"audio").decode()
+
+
+# Each refusal keeps its English for an API client and carries a code with its values, so a
+# page writes the same rule in its own language.
+@pytest.mark.parametrize(
+    ("patch", "english", "code", "values"),
+    [
+        ({"backend": "other"}, "backend must be yue_2", "music.backend_match", {"backend": "yue_2"}),
+        ({"mode": "edit"}, "Music mode must be generate, plan, transcribe or cover.", "music.mode", {}),
+        (
+            {"instrumental": "yes"},
+            "instrumental must be true or false",
+            "setting.boolean",
+            _music(setting="instrumental"),
+        ),
+        (
+            {"style": ""},
+            "style must contain 1 to 4000 characters",
+            "setting.length",
+            _music(setting="style", low="1", high="4000"),
+        ),
+        (
+            {"abc": 3},
+            "abc must contain 0 to 100000 characters",
+            "setting.length",
+            _music(setting="abc", low="0", high="100000"),
+        ),
+        (
+            {"mode": "cover", "abc": "X:1"},
+            "Reference audio and a supplied ABC score cannot be used together. "
+            "Render the reviewed score in Create song instead.",
+            "music.reference_score",
+            {},
+        ),
+        ({"cot": "bad"}, "cot must be full, melody or off", "setting.choice", _music(setting="cot")),
+        (
+            {"cot": "off", "abc": "X:1"},
+            "A supplied score needs full or melody planning.",
+            "music.score_planning",
+            {},
+        ),
+        (
+            {"mode": "plan", "cot": "off"},
+            "Compose score needs melody or full planning.",
+            "music.plan_planning",
+            {},
+        ),
+        (
+            {"instrumental": True, "cot": "off"},
+            "Instrumental music needs melody or full planning.",
+            "music.instrumental_planning",
+            {},
+        ),
+        ({"steps": 9}, "steps must be 8, 16 or 32", "setting.choice", _music(setting="steps")),
+        (
+            {"cfg_scale": 6},
+            "cfg_scale must be a number between 0 and 5",
+            "setting.range",
+            _music(setting="cfg_scale", low="0", high="5"),
+        ),
+        (
+            {"transcription_task": "all"},
+            "transcription_task must be full, melody-full or melody-vocal",
+            "setting.choice",
+            _music(setting="transcription_task"),
+        ),
+        (
+            {"seed": -1},
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.range",
+            _music(setting="seed", low="0", high="4294967295"),
+        ),
+        ({"sampling": "1.0"}, "sampling must be an object", "setting.object", _music(setting="sampling")),
+        (
+            {"sampling": {"unknown": 1}},
+            "sampling has no field named unknown",
+            "setting.field",
+            _music(setting="sampling", field="unknown"),
+        ),
+        (
+            {"sampling": {"temperature": "1"}},
+            "sampling.temperature must be a number",
+            "setting.number",
+            _music(setting="sampling.temperature"),
+        ),
+        (
+            {"sampling": {"top_k": 1.5}},
+            "sampling.top_k must be a whole number",
+            "setting.whole",
+            _music(setting="sampling.top_k"),
+        ),
+        (
+            {"sampling": {"temperature": 6}},
+            "sampling.temperature must be between 0 and 5",
+            "setting.range",
+            _music(setting="sampling.temperature", low="0", high="5"),
+        ),
+        (
+            {"reference_name": 4},
+            "reference_name must be a filename of at most 255 characters",
+            "music.reference_name",
+            {},
+        ),
+        (
+            {"mode": "cover", "reference_audio": 3},
+            "Reference audio must be base64 and no larger than 32 MiB",
+            "music.reference_encoded",
+            {},
+        ),
+        (
+            {"mode": "cover", "reference_audio": "!!!!"},
+            "Reference audio must be valid base64",
+            "music.reference_base64",
+            {},
+        ),
+        ({"mode": "cover"}, "Choose a reference audio file for this mode", "music.reference_missing", {}),
+        (
+            {"reference_audio": AUDIO},
+            "Reference audio requires Cover song or Transcribe audio mode",
+            "music.reference_mode",
+            {},
+        ),
+    ],
+)
+def test_each_refusal_keeps_its_english_and_carries_a_code(patch, english, code, values):
+    with pytest.raises(InvalidJob) as refused:
+        music_job({**PAYLOAD, **patch}, CAPS)
+
+    assert (str(refused.value), refused.value.code, refused.value.values) == (english, code, values)
+
+
+def test_a_decoded_reference_past_the_limit_carries_a_code():
+    with pytest.raises(InvalidJob) as refused:
+        music_job({**PAYLOAD, "mode": "cover", "reference_audio": "YWI="}, replace(CAPS, max_reference_bytes=1))
+
+    assert (str(refused.value), refused.value.code) == (
+        "Reference audio must be no larger than 32 MiB",
+        "music.reference_size",
+    )
+
+
+def test_the_controller_s_own_refusals_carry_a_code():
+    catalog = Mock()
+    catalog.active_id.return_value = "yue_2"
+    catalog.get.return_value.capabilities.return_value = replace(CAPS, max_batch=1)
+    controller = MusicController(Mock(), catalog, Mock())
+    refusals = []
+    for attempt in (
+        lambda: controller.model_capabilities(4),
+        lambda: controller.run({**PAYLOAD, "backend": ""}),
+        lambda: controller.run_batch([PAYLOAD, PAYLOAD], Mock(), Mock(), Mock()),
+    ):
+        with pytest.raises(InvalidJob) as refused:
+            attempt()
+        refusals.append((str(refused.value), refused.value.code, refused.value.values))
+
+    assert refusals == [
+        ("backend must be a Music model id", "music.backend", {}),
+        ("backend must be a nonempty Music model id", "music.backend_empty", {}),
+        ("A Music batch takes at most 1 songs.", "music.batch", {"high": "1"}),
+    ]

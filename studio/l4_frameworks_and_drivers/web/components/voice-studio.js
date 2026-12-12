@@ -820,7 +820,7 @@ class VoiceStudio extends LitElement {
         const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId), {cache: 'no-store'});
         if (!answer.ok) {
           const failure = await answer.json().catch(() => ({}));
-          throw new Error(failure.error || t('voice.error.statusFailed'));
+          throw new Error(refusal(failure.error_code, failure.error_values, failure.error) || t('voice.error.statusFailed'));
         }
         state = await answer.json();
         const position = state.status === 'queued' ? Number(state.queue_position) || 0 : 0;

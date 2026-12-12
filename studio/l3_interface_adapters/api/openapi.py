@@ -80,6 +80,23 @@ TINY_PNG = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
 
+# A refusal names its rule by a stable code beside the English sentence, so a client can
+# match on the code and write the rule in its own language.
+REFUSAL_PROPERTIES = {
+    "error_code": {
+        "type": "string",
+        "description": "Present on a refusal that has a stable code, such as setting.range, setting.choice "
+        "or music.reference_missing. Match on the code, not on the English of error, which stays as it was.",
+    },
+    "error_values": {
+        "type": "object",
+        "description": "The values error_code names, as strings, such as the setting and its limits. A "
+        "value past a voice model's noted maximum adds note, the model's English limit note, and "
+        "note_key, its stable key: the backend and the setting, such as auk_base.seconds.",
+        "additionalProperties": {"type": "string"},
+    },
+}
+
 
 def openapi_document() -> dict[str, Any]:
     document: dict[str, Any] = {
@@ -220,7 +237,7 @@ def openapi_document() -> dict[str, Any]:
                 "Error": {
                     "type": "object",
                     "required": ["error"],
-                    "properties": {"error": {"type": "string"}},
+                    "properties": {"error": {"type": "string"}, **REFUSAL_PROPERTIES},
                     "examples": [{"error": "size must be one of 1024x1024, 768x768, match"}],
                 },
                 "ImageRequest": {
@@ -942,18 +959,7 @@ def operation_schemas() -> dict[str, Any]:
             },
             "started_at": {"type": "number", "description": "Unix seconds"},
             "finished_at": {"type": ["number", "null"]},
-            "error_code": {
-                "type": "string",
-                "description": "Present on a refused setting: setting.choice, setting.number, setting.whole, "
-                "setting.range, setting.min or setting.max. error keeps the English sentence.",
-            },
-            "error_values": {
-                "type": "object",
-                "description": "The setting and its limits that error_code names, as strings. A value past "
-                "a voice model's noted maximum adds note, the model's English limit note, and note_key, "
-                "its stable key: the backend and the setting, such as auk_base.seconds.",
-                "additionalProperties": {"type": "string"},
-            },
+            **REFUSAL_PROPERTIES,
             "backend": {"type": "string"},
             "model": {"type": "string"},
             "prompt": {"type": "string"},

@@ -633,6 +633,33 @@
       const text = strings['label.' + kind + '.' + id] ?? fallback['label.' + kind + '.' + id];
       return text === undefined ? english : text;
     }
+    // A refusal with a code reads in the page's language. Its English text is the API's, and
+    // the page falls back to it for a code it has no sentence for. A refusal names its setting
+    // by the word the form shows for it: a field of the workspace's own form, a run field, a
+    // model setting or a template blank. A nested id such as sampling.temperature names its
+    // last part. cfg is the guidance scale under the engine's own id; the others are Music's.
+    const SETTING_WORDS = {cfg: 'guidance', cfg_scale: 'cfg', cot: 'planning', repetition_penalty: 'repetition',
+      transcription_task: 'keep'};
+    function settingName(id, workspace) {
+      if (typeof id !== 'string') return id;
+      const word = Object.hasOwn(SETTING_WORDS, id) ? SETTING_WORDS[id] : id.split('.').pop();
+      const keys = ['run.field.' + word, 'label.param.' + word, 'label.templatefield.' + word];
+      if (workspace) keys.unshift(workspace + '.field.' + word);
+      const key = keys.find(function (candidate) { return (strings[candidate] ?? fallback[candidate]) !== undefined; });
+      return key ? t(key) : id;
+    }
+    // Only a value past the maximum carries the model's note on where a larger one fits.
+    const NOTED_CODES = new Set(['setting.range', 'setting.max']);
+    function refusal(code, values, english) {
+      if (!code) return english;
+      const key = 'error.' + code;
+      const text = t(key, Object.assign({}, values, {setting: settingName(values?.setting, values?.workspace)}));
+      if (text === key) return english;
+      if (!values?.note || !NOTED_CODES.has(code)) return text;
+      // The note is found by its key, as the voice form finds it, and its English is the fallback.
+      const note = values.note_key ? label('limit', values.note_key, values.note) : values.note;
+      return t('error.withNote', {message: text, note});
+    }
     document.querySelectorAll('[data-i18n]').forEach(function (node) {
       const text = t(node.dataset.i18n);
       if (text !== node.dataset.i18n) node.textContent = text;
@@ -646,14 +673,15 @@
       });
     });
     document.documentElement.classList.remove('locale-pending');
-    return {t: t, plural: plural, number: number, date: date, seconds: seconds, clock: clock, locale: locale, label: label};
+    return {t: t, plural: plural, number: number, date: date, seconds: seconds, clock: clock, locale: locale, label: label,
+      refusal: refusal};
   })();
 </script>
 
 <script>
   // The copy helpers, taken from the classic script above: `t` fills a key's values, and
   // `plural` picks the form a count takes in the chosen language.
-  const {t, plural, seconds: secondsText} = window.studioI18n;
+  const {t, plural, seconds: secondsText, refusal} = window.studioI18n;
 
   // What the backend offers. The page reads every mode, param, limit, Look,
   // template and estimate from here, and hides or disables what is missing.
@@ -2669,7 +2697,7 @@
         const answer = await response.json().catch(function () { return null; });
         if (token !== videoPlanToken) return;
         if (order && response.ok && answer) videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
-        else if (order && answer && answer.error) videoStudio.setPlanError(answer.error);
+        else if (order && answer && answer.error) videoStudio.setPlanError(refusal(answer.error_code, answer.error_values, answer.error));
         const seconds = answer && answer.estimate ? answer.estimate.total_seconds : 0;
         videoPlanText = response.ok && seconds && formApi && formApi.spell
           ? t('form.estimate.about', {time: formApi.spell(seconds)})
@@ -2862,7 +2890,7 @@
       }
       if (!started.ok) {
         const failure = await started.json().catch(() => ({}));
-        throw new Error(failure.error || t('page.error.videoRequestFailed'));
+        throw new Error(refusal(failure.error_code, failure.error_values, failure.error) || t('page.error.videoRequestFailed'));
       }
       const operation = await started.json();
       settings.operationId = operation.id;
@@ -2881,7 +2909,7 @@
         return;
       }
       if (outcome.status !== 'succeeded' || !outcome.result_url) {
-        throw new Error(outcome.error || t('page.error.videoFailed'));
+        throw new Error(refusal(outcome.error_code, outcome.error_values, outcome.error) || t('page.error.videoFailed'));
       }
       const response = await readVideoResult(outcome.result_url);
       const contentType = response.headers.get('content-type') || '';

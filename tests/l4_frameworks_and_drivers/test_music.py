@@ -258,3 +258,17 @@ def test_cover_batch_never_exposes_reference_audio_in_public_item_settings(serve
     for item in manifest["items"]:
         assert "reference_audio" not in item["settings"]
         assert item["settings"]["reference_name"] == "source.wav"
+
+
+def test_a_refused_start_carries_the_code_a_page_translates(server):
+    """The start refuses at once, so the code travels in the 400 body, beside the English."""
+    status, _, body = server("/music/operations", {**PAYLOAD, "steps": 9})
+
+    assert (status, body) == (
+        400,
+        {
+            "error": "steps must be 8, 16 or 32",
+            "error_code": "setting.choice",
+            "error_values": {"setting": "steps", "workspace": "music"},
+        },
+    )
