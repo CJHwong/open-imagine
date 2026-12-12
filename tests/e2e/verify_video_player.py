@@ -118,6 +118,23 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
             check(f"{width}: the desktop bar keeps its menu", listed == {"nofullscreen"} and not menu["pip"], menu)
         page.close()
     page = open_clip(browser, 1440, clip)
+    # Resize one small source through narrow, split and wide layouts. The player
+    # fills the inner screen and keeps the clip's shape even above its native size.
+    for width, height in [(970, 884), (1180, 994), (2274, 1318), (800, 850), (390, 844)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(150)
+        fit = page.evaluate("""() => {
+          const video = document.querySelector('#video-preview');
+          const screen = video.closest('.video-tv-screen');
+          return [video.clientWidth - screen.clientWidth, video.clientHeight - screen.clientHeight,
+            video.clientWidth - video.clientHeight * video.videoWidth / video.videoHeight,
+            getComputedStyle(video).objectFit];
+        }""")
+        check(
+            f"{width}: the clip fits its frame without cropping",
+            max(map(abs, fit[:3])) <= 2 and fit[3] == "contain",
+            fit,
+        )
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(500)
     menu = page.evaluate(MENU)
