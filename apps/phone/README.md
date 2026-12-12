@@ -62,8 +62,9 @@ To enroll a phone in `[connect].allow`, select **Device public key** in the app 
 Android WebView draws a large grey play image over a video until its first frame.
 `VideoPoster.kt` wraps the plugin's `WebChromeClient` and returns a blank default poster.
 The wrapper forwards each callback that webview_flutter_android 4.14.1 overrides.
-After a plugin upgrade, check that list again. The page's own poster and play button
-do not change.
+The app pins that version. Before an upgrade, check that list again.
+The blank poster holds only while nothing calls `setWebChromeClient` after
+`blankVideoPoster`. The page's own poster and play button do not change.
 
 `PipeTransport` is the transport boundary. A Tailcat adapter can replace the iroh one
 without touching the scanner or the browser.

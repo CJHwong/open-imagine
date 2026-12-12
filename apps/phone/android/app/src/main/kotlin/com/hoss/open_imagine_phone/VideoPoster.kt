@@ -1,6 +1,5 @@
 package com.hoss.open_imagine_phone
 
-import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
@@ -36,6 +35,8 @@ class BlankPosterChromeClient(
 
     override fun getDefaultVideoPoster(): Bitmap = blank
 
+    // The plugin marks this parameter @NonNull, so Kotlin allows no nullable override. Its only
+    // caller, WebViewPlatformView, passes a client it creates in its constructor.
     override fun setWebViewClient(webViewClient: WebViewClient) {
         super.setWebViewClient(webViewClient)
         plugin.setWebViewClient(webViewClient)
@@ -82,8 +83,6 @@ class BlankPosterChromeClient(
         result: JsPromptResult?,
     ): Boolean = plugin.onJsPrompt(view, url, message, defaultValue, result)
 
-    // The app declares no core-ktx, and one plain call does not need it.
-    @SuppressLint("UseKtx")
     private companion object {
         // A new bitmap holds transparent pixels, so the page shows through until the first frame.
         val blank: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }

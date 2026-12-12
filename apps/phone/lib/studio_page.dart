@@ -72,6 +72,27 @@ Future<void> blankVideoPoster(int webViewIdentifier) async {
   }
 }
 
+/// Sets up the native view of `platform`, the controller's platform object, then loads the
+/// studio. The poster call lands before the first load, so no clip on the first page shows
+/// the WebView's grey play image.
+Future<void> openStudio({
+  required Object platform,
+  required Future<List<String>> Function(FileSelectorParams params) pickFiles,
+  required Future<void> Function() disableZoom,
+  required Future<void> Function() load,
+}) async {
+  if (platform is AndroidWebViewController) {
+    await platform.setOnShowFileSelector(pickFiles);
+    await platform.setMediaPlaybackRequiresUserGesture(false);
+    // The controller's constructor sends the plugin's chrome client without awaiting it.
+    // The awaited calls above use the same messenger, so that client is in place and the
+    // native side wraps it, not the WebView's default one.
+    await blankVideoPoster(platform.webViewIdentifier);
+  }
+  await disableZoom();
+  await load();
+}
+
 /// How long one load of the page may take before it counts as stuck.
 const Duration pageLoadLimit = Duration(seconds: 20);
 
@@ -294,21 +315,18 @@ class _StudioPageState extends State<StudioPage> {
     // Native setup and the load both fail with a PlatformException, and an unhandled
     // asynchronous error leaves the page on a spinner with nothing to press.
     try {
-      final platform = _controller.platform;
-      if (platform is AndroidWebViewController) {
-        await platform.setOnShowFileSelector(_inputs.pickFiles);
-        await platform.setMediaPlaybackRequiresUserGesture(false);
-        // The controller's constructor sends the plugin's chrome client without awaiting it.
-        // The awaited calls above use the same messenger, so that client is in place and the
-        // native side wraps it, not the WebView's default one.
-        await blankVideoPoster(platform.webViewIdentifier);
+      await openStudio(
+        platform: _controller.platform,
+        pickFiles: _inputs.pickFiles,
         // The page keeps its own pinch zoom in the image viewer. Browser zoom
         // would scale the whole menu instead.
-      }
-      await _controller.enableZoom(false);
-      // Armed before the request: a document that never answers starts no page either.
-      _watchdog.started();
-      await _controller.loadRequest(Uri.parse(_origin));
+        disableZoom: () => _controller.enableZoom(false),
+        load: () {
+          // Armed before the request: a document that never answers starts no page either.
+          _watchdog.started();
+          return _controller.loadRequest(Uri.parse(_origin));
+        },
+      );
     } catch (error) {
       _watchdog.ended(loaded: false);
       if (!mounted) return;

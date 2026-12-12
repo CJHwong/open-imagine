@@ -42,7 +42,9 @@ dependencies:
   mobile_scanner: ^7.5.0
   flutter_secure_storage: ^11.2.0
   path_provider: ^2.1.6
-  webview_flutter_android: ^4.14.1
+  # Exact: VideoPoster.kt forwards each callback that this version's chrome client
+  # overrides. Before any upgrade, check that list against the new version.
+  webview_flutter_android: 4.14.1
   ffi: ^2.2.0
   # 23.x wants compileSdk 37 and AGP 9.1.1. This app is on compileSdk 36.
   flutter_local_notifications: 22.3.3
