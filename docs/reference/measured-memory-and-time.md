@@ -782,8 +782,7 @@ capability record's `speech_rate` gives the page. In these three scripts the cli
 a last call of one or two characters still takes the 1.5 s floor, so the clip of such a script
 runs up to about 1.5 s longer than the predicted length. A line through the short and the long rows
 gives design 1.87 s plus 0.281 s per audio second, and clone 0.28 s plus 0.289; the middle
-rows read within 0.13 s of it. The record still declares 2.0 s plus 1.3, from an M1 Pro, so
-it reads these runs about 4x long.
+rows read within 0.13 s of it. Design and Clone now use these M5 Pro rates for both fixed and automatic lengths. An M1 Pro can take about four times the displayed time. Edit keeps the M1 Pro estimate.
 
 ##### AuK clone and edit refit, 2026-12-06
 
@@ -2418,8 +2417,7 @@ out.
 | clone | 698 | 61.03 | 61.46 | 3 | 11.43 |
 
 A line through the short and the long rows gives design 0.89 s plus 0.184 s per audio second,
-and clone 0.45 s plus 0.179; the middle rows read within 0.11 s of it. The record declares
-2.0 s plus 0.3 from the short calls of 2026-11-28, so it reads a 30 s script about 1.7x long.
+and clone 0.45 s plus 0.179; the middle rows read within 0.11 s of it. Design and Clone now use these Spark rates for both fixed and automatic lengths. Edit keeps the earlier 2.0 s plus 0.3 s per audio second.
 
 #### The weights at BF16, 2026-12-05
 

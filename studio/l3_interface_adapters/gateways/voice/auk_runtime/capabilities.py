@@ -301,7 +301,10 @@ EDIT_TEMPLATES = translate_templates(EDIT_TEMPLATES, TRANSLATIONS, locale="zh-TW
 
 
 def _modes(
-    estimate: Estimate, design_estimate: Estimate | None = None, call_seconds: ParamSpec = SECONDS
+    estimate: Estimate,
+    design_estimate: Estimate | None = None,
+    call_seconds: ParamSpec = SECONDS,
+    clone_estimate: Estimate | None = None,
 ) -> tuple[ModeSpec, ...]:
     # The text-only mode leads, as Generate does on Drama-3: the form opens on it. Design and
     # Clone fit their speech into a length computed from the script when `seconds` is 0, so
@@ -310,7 +313,7 @@ def _modes(
     # measured for Flash only (docs/reference/measured-memory-and-time.md, 2026-12-12); Base
     # applies its fixed-length constants to it.
     design_estimate = replace(design_estimate or estimate, speech_rate=AUK_SPEECH_RATE)
-    clone_estimate = replace(estimate, speech_rate=AUK_SPEECH_RATE)
+    clone_estimate = replace(clone_estimate or estimate, speech_rate=AUK_SPEECH_RATE)
     return (
         ModeSpec(
             id="design",
@@ -370,7 +373,14 @@ def auk_capabilities(variant: str) -> Capabilities:
         ),
         max_batch=16,
         default_mode="design",
-        modes=_modes(estimate),
+        # Office M5 Pro, warm, 8-bit. See the 2026-12-12 automatic-length rows.
+        modes=_modes(
+            estimate,
+            design_estimate=Estimate(rtf=0.281, overhead=1.87),
+            clone_estimate=Estimate(rtf=0.289, overhead=0.28),
+        )
+        if variant == "flash"
+        else _modes(estimate),
     )
 
 
@@ -380,7 +390,7 @@ def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
     Flash, through the API, warm: design 4s in 3.3s, and clone and edit 3s in 1.4 and 1.3s.
     Direct engine calls, warm: design 4s in 1.6s, 7s in 1.3s and 12s in 1.9s; clone 4s in
     1.9s and 12s in 3.2s. The first audio call of a process adds about 7s. Loading takes
-    9.8s; the model held 21.4 GiB idle and a 4s run peaked at 25.3 GiB. The estimate
+    9.8s; the model held 21.4 GiB idle and a 4s run peaked at 25.3 GiB. The Edit estimate
     allows rtf 0.3 and 2s overhead, which covers the API figures with room.
 
     Base, through the API, warm: design 4s of audio in 28.5s, and clone and edit 4s in 12.0
@@ -410,7 +420,12 @@ def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
         description="Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes.",
         max_batch=16,
         default_mode="design",
-        modes=_modes(estimate),
+        # Spark, warm, BF16. See the 2026-12-12 automatic-length rows.
+        modes=_modes(
+            estimate,
+            design_estimate=Estimate(rtf=0.184, overhead=0.89),
+            clone_estimate=Estimate(rtf=0.179, overhead=0.45),
+        ),
         load_seconds=9.8,
         engine="cuda",
     )

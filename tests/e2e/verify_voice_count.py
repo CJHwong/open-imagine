@@ -114,7 +114,7 @@ with sync_playwright() as tool:
     check("AuK: the count offers 1 to its max_batch of 16", offered == ["1", "2", "4", "8", "16"], offered)
     page.locator("#voice-text").fill("The first sentence. The second sentence.")
     page.locator("#voice-description").fill("A calm, low voice.")
-    page.locator("#voice-seconds").fill("8")
+    page.locator("#voice-seconds").fill("20")
     page.locator("#voice-seconds").dispatch_event("change")
     page.locator("#voice-seed").fill("5")
     page.wait_for_function("() => /^about /.test(document.getElementById('voice-go-sub').innerText)")

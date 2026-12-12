@@ -29,7 +29,7 @@ ENGLISH = (
     "The morning train leaves from platform three at seven. Please keep your ticket ready. "
     "Coffee and tea are served in the second carriage, and the journey takes two hours."
 )
-CHINESE = "今天早上的列車將從三號月台出發，請準備好您的車票。第二節車廂提供咖啡和茶，前往海邊的車程大約兩個小時。" * 3
+CHINESE = "今天早上的列車將從三號月台出發，請準備好您的車票。第二節車廂提供咖啡和茶，前往海邊的車程大約兩個小時。" * 5
 
 
 @contextmanager

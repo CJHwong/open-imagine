@@ -134,3 +134,14 @@ def test_an_automatic_length_is_priced_from_the_speech_the_engine_fits(capabilit
         assert estimate.speech_rate.seconds(text) == estimate_seconds(text)
     edit = capabilities.mode("edit").estimate
     assert edit is not None and edit.speech_rate is None
+
+
+def test_flash_prices_design_and_clone_separately_and_keeps_edit():
+    for model, expected in (
+        (auk_capabilities("flash"), [(1.87, 0.281), (0.28, 0.289), (2.0, 1.3)]),
+        (auk_cuda_capabilities("flash"), [(0.89, 0.184), (0.45, 0.179), (2.0, 0.3)]),
+    ):
+        for mode, pair in zip(("design", "clone", "edit"), expected, strict=True):
+            estimate = model.mode(mode).estimate
+            assert estimate is not None
+            assert (estimate.overhead, estimate.rtf) == pair
