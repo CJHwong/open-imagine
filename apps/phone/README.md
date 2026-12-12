@@ -45,6 +45,7 @@ flutter run
 The pairing code expires after two minutes. The host starts its normal listener only
 after approval. The phone saves the connection details for future launches.
 Existing version 1 codes still work for phone keys already enrolled in `[connect].allow`.
+To enroll a phone in `[connect].allow`, select **Device public key** in the app and copy the key.
 
 ## How it works
 
@@ -63,11 +64,23 @@ without touching the scanner or the browser.
 
 With a session open, the phone checks the connection when you return to the app.
 During an outage, the page stays open while the app retries the saved connection.
-If recovery stops, select **Try again** or **Back to connections**.
+If recovery stops, select **Try again** or **Show options**.
+**Show options** leaves the page for a screen with **Try again**, **Scan a new code**
+and **Disconnect**. The stored pairing stays.
 
-Disconnect stays available while the app connects. It stops the transport and
-removes the stored pairing. A cancelled attempt cannot open the studio later.
+The studio page is the app's main screen, and **Back** leaves the app.
+Inside the app, **Settings → Phone** on the page shows a **This phone** row.
+The row says whether the studio answers, and its **Connection options** button opens the
+connection sheet. A browser does not show the row.
+The sheet offers **Scan a new code**, **Copy connection code** and **Disconnect**.
+During an outage, the row and the sheet say that the phone reconnects.
+**Copy connection code** copies this phone's saved code. Another phone cannot use it
+unless its own key is allowed.
+**Disconnect** stops the transport and removes the stored pairing.
 Scan the code again to reconnect.
+
+While the app connects, **Cancel** stops the transport and keeps the pairing.
+A cancelled attempt cannot open the studio later.
 
 ## Microphone, files and clipboard
 

@@ -2,6 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+/// What the recovery knows about the studio, for the owner's own status.
+enum StudioReach {
+  /// The last probe answered, or no outage has begun.
+  reachable,
+
+  /// The banner shows an outage, or a retry waits for its first answer.
+  reconnecting,
+
+  /// The probes stopped: the banner says the studio could not be reached.
+  unreachable,
+}
+
 /// Monitors an already open console. Recovery only operates on the transport.
 class ConnectionRecovery extends StatefulWidget {
   const ConnectionRecovery({
@@ -12,11 +24,18 @@ class ConnectionRecovery extends StatefulWidget {
     required this.offline,
     required this.retry,
     required this.leave,
+    this.onLeave,
+    this.onState,
   });
 
   final Future<bool> Function() probe;
   final Future<void> Function() restart;
   final String reconnecting, offline, retry, leave;
+  final VoidCallback? onLeave;
+
+  /// Hears each change of [StudioReach], so the owner's own status says the
+  /// same thing as the banner.
+  final ValueChanged<StudioReach>? onState;
 
   @override
   State<ConnectionRecovery> createState() => _ConnectionRecoveryState();
@@ -30,6 +49,7 @@ class _ConnectionRecoveryState extends State<ConnectionRecovery>
   bool _active = false;
   int _generation = 0;
   int _misses = 0;
+  StudioReach _reach = StudioReach.reachable;
 
   @override
   void initState() {
@@ -50,8 +70,28 @@ class _ConnectionRecoveryState extends State<ConnectionRecovery>
     if (active) _retry();
   }
 
+  void _report(StudioReach reach) {
+    if (_reach == reach) return;
+    _reach = reach;
+    widget.onState?.call(reach);
+  }
+
+  // The banner shows from the second miss and gives up at the last attempt. An
+  // outage already reported stays reported until a probe answers.
+  void _setMisses(int misses, {required bool online}) {
+    if (_misses != misses) setState(() => _misses = misses);
+    if (online) {
+      _report(StudioReach.reachable);
+    } else if (misses >= _lastAttempt) {
+      _report(StudioReach.unreachable);
+    } else if (misses >= 2 || _reach != StudioReach.reachable) {
+      _report(StudioReach.reconnecting);
+    }
+  }
+
   void _retry() {
-    setState(() => _misses = 0);
+    if (_misses != 0) setState(() => _misses = 0);
+    if (_reach == StudioReach.unreachable) _report(StudioReach.reconnecting);
     _schedule(Duration.zero);
   }
 
@@ -68,7 +108,7 @@ class _ConnectionRecoveryState extends State<ConnectionRecovery>
       final online = await widget.probe();
       if (!mounted || generation != _generation) return;
       final misses = online ? 0 : _misses + 1;
-      if (_misses != misses) setState(() => _misses = misses);
+      _setMisses(misses, online: online);
       // Give a stalled radio time to recover before replacing the forward.
       if (misses == 3 || misses == 7) {
         try {
@@ -129,7 +169,8 @@ class _ConnectionRecoveryState extends State<ConnectionRecovery>
                 TextButton(onPressed: _retry, child: Text(widget.retry)),
               if (exhausted)
                 TextButton(
-                  onPressed: () => Navigator.of(context).pop(true),
+                  onPressed:
+                      widget.onLeave ?? () => Navigator.of(context).pop(true),
                   child: Text(widget.leave),
                 ),
             ],

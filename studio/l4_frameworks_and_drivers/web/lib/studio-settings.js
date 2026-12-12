@@ -25,7 +25,7 @@ dialog.innerHTML = `<header class="settings-header"><h2 id="settings-title">${tr
 <section role="tabpanel" id="settings-panel-generation" aria-labelledby="settings-tab-generation" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("generationTitle")}</h3><p>${tr("generationNote")}</p></div><div class="settings-card"><div><h4>${tr("memoryTitle")}</h4><p>${t("settings.memory.help")}</p></div><button type="button" id="require-memory-estimate-toggle" role="switch" aria-checked="true" aria-label="${t("settings.memory.require")}" class="settings-switch" disabled></button></div><div class="settings-card"><div><h4>${tr("release.title")}</h4><p id="release-memory-state" aria-live="polite"></p></div><button type="button" id="release-memory" class="btn" disabled>${tr("release.action")}</button></div></section>
 <section role="tabpanel" id="settings-panel-library" aria-labelledby="settings-tab-library" hidden><div class="settings-section-heading"><span class="settings-scope">${tr("browser")}</span><h3>${tr("libraryTitle")}</h3><p>${tr("libraryNote")}</p></div><div id="settings-library-controls" class="settings-tools"></div></section>
 <section role="tabpanel" id="settings-panel-storage" aria-labelledby="settings-tab-storage" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("storageTitle")}</h3><p>${tr("storageNote")}</p></div><div class="settings-storage-summary"><div><span>${tr("diskUsage")}</span><strong id="settings-storage-total">${tr("loading")}</strong></div><button type="button" id="settings-storage-refresh">${tr("refresh")}</button></div><div id="settings-storage-models"></div><label class="settings-runtime"><span>${tr("includeRuntime")}</span><input type="checkbox" role="switch" id="settings-include-runtime" class="settings-switch"></label><p class="settings-note">${tr("protectedNote")}</p><button type="button" class="settings-primary" id="settings-review" disabled>${tr("review")}</button><div id="settings-cleanup-preview" hidden><h4>${tr("reviewTitle")}</h4><div id="settings-cleanup-items"></div><p class="settings-note">${tr("reinstallNote")}</p><button type="button" class="settings-danger" id="settings-remove">${tr("remove")}</button><button type="button" id="settings-back">${tr("back")}</button></div></section>
-<section role="tabpanel" id="settings-panel-phone" aria-labelledby="settings-tab-phone" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("phoneTitle")}</h3><p>${tr("phoneNote")}</p></div><div class="settings-card"><div><h4>${tr("phoneCode")}</h4><p>${tr("phoneCodeNote")}</p></div><button type="button" id="settings-phone-open">${tr("phoneOpen")}</button></div></section>
+<section role="tabpanel" id="settings-panel-phone" aria-labelledby="settings-tab-phone" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("phoneTitle")}</h3><p>${tr("phoneNote")}</p></div><div class="settings-card"><div><h4>${tr("phoneCode")}</h4><p>${tr("phoneCodeNote")}</p></div><button type="button" id="settings-phone-open">${tr("phoneOpen")}</button></div><div class="settings-card" id="settings-phone-app" hidden><div><h4><span class="settings-phone-app-dot" aria-hidden="true"></span>${tr("phoneAppTitle")}</h4><p id="settings-phone-app-state" aria-live="polite"></p></div><button type="button" id="settings-phone-app-options" class="btn">${tr("phoneAppOptions")}</button></div></section>
 <p id="settings-status" role="status" aria-live="polite"></p><p id="settings-error" role="alert" hidden></p></div></div>
 <footer class="settings-footer"><div id="settings-api"></div><button type="button" id="settings-done">${tr("done")}</button></footer>`;
 document.body.append(dialog);
@@ -201,6 +201,28 @@ release.addEventListener("click", async () => {
   }
   await refreshResident();
 });
+// The Android app sets data-phone-app while it shows this page: "reachable" while the studio
+// answers, "reconnecting" during an outage, "unreachable" once its recovery gives up. A browser sets neither the flag nor the bridge, so
+// the card stays hidden there. Options opens the app's own connection sheet.
+const phoneApp = find("#settings-phone-app");
+const phoneAppState = find("#settings-phone-app-state");
+const PHONE_APP_WORDS = {
+  reachable: "phoneAppReachable",
+  reconnecting: "phoneAppReconnecting",
+  unreachable: "phoneAppUnreachable",
+};
+function showPhoneApp() {
+  const words = PHONE_APP_WORDS[document.documentElement.dataset.phoneApp];
+  phoneApp.hidden = !(words && window.PhoneBridge);
+  if (words) phoneAppState.textContent = tr(words);
+}
+new MutationObserver(showPhoneApp).observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ["data-phone-app"],
+});
+showPhoneApp();
+find("#settings-phone-app-options").addEventListener("click", () => window.PhoneBridge?.postMessage("connection"));
+
 function open() {
   closeMenus();
   dialog.showModal();

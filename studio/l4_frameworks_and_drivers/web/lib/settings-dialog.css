@@ -538,6 +538,26 @@
   padding: 8px;
   font-size: 10px;
 }
+/* The Android app's row is a touch control at every width, since a tablet shows it wide. */
+#settings-dialog #settings-phone-app-options {
+  min-height: 44px;
+}
+/* The same green and amber as the app's own connection sheet. The words beside it carry the state. */
+.settings-phone-app-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: #3b6b4a;
+}
+:root[data-phone-app="reconnecting"] .settings-phone-app-dot {
+  background: #9a6b2f;
+}
+:root[data-phone-app="unreachable"] .settings-phone-app-dot {
+  background: var(--danger-fill);
+}
 #settings-api .icon {
   display: none;
 }

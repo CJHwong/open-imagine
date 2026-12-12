@@ -15,10 +15,22 @@ import 'scanner.dart';
 import 'studio_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.transport, this.probe});
+  const HomePage({
+    super.key,
+    this.transport,
+    this.probe,
+    this.scanCode,
+    this.studioPage,
+  });
 
   final PipeTransport? transport;
   final Future<bool> Function(int)? probe;
+
+  /// Tests replace the camera and the WebView, which do not run under
+  /// flutter test. The app leaves both null.
+  final Future<String?> Function(BuildContext context)? scanCode;
+  final Widget Function(Pairing pairing, Future<void> Function() restart)?
+  studioPage;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -34,39 +46,13 @@ class _HomePageState extends State<HomePage> {
   bool _loading = true;
   bool _busy = false;
   bool _connected = false;
-  String _problem = "";
-  final TextEditingController _debugTicket = TextEditingController();
-  final TextEditingController _debugPort = TextEditingController(text: "8877");
+  String _problem = '';
+  String _detail = '';
 
   @override
   void initState() {
     super.initState();
     _load();
-  }
-
-  Future<void> _showDeviceKey(FFIPipeTransport pipe) async {
-    final text = AppLocalizations.of(context);
-    String message;
-    try {
-      message = await pipe.deviceKey();
-    } catch (error) {
-      debugPrint('Could not derive the device public key: $error');
-      message = text.deviceKeyUnavailable;
-    }
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(text.deviceKey),
-        content: SelectableText(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _load() async {
@@ -92,12 +78,14 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _connect(Pairing pairing, {bool open = false}) async {
     final version = ++_connectionVersion;
+    final text = AppLocalizations.of(context);
     // A pairing is the first moment this app has a studio worth a notice about.
     unawaited(RunNotifications.requestPermission());
     setState(() {
       _busy = true;
       _connected = false;
-      _problem = "";
+      _problem = '';
+      _detail = '';
     });
     try {
       await _pipe.start(pairing.ticket, pairing.port);
@@ -105,11 +93,11 @@ class _HomePageState extends State<HomePage> {
       final reachable = await _reachable(pairing);
       if (!_current(version)) return;
       if (!reachable) {
-        throw StateError("The studio did not answer.");
+        throw StateError('The studio did not answer.');
       }
-      if (mounted) setState(() => _connected = true);
+      setState(() => _connected = true);
       if (open) await _pushStudio(pairing);
-    } catch (error) {
+    } on Object catch (error) {
       if (!_current(version)) return;
       if (kDebugMode) debugPrint('Connect failed: $error');
       await _pipe.stop();
@@ -118,13 +106,17 @@ class _HomePageState extends State<HomePage> {
       // cannot use at all is worth deleting.
       final refused = error is PipeRefused && error.permanent;
       if (refused) await _storage.delete(key: _key);
-      if (_current(version)) {
-        setState(() {
-          if (refused) _pairing = null;
-          _connected = false;
-          _problem = AppLocalizations.of(context).couldNotReach;
-        });
-      }
+      if (!_current(version)) return;
+      setState(() {
+        if (refused) _pairing = null;
+        _connected = false;
+        _problem = refused ? text.ticketInvalid : text.couldNotReach;
+        _detail = refused
+            ? ''
+            : error is StateError
+            ? text.pageNoAnswer
+            : text.noAnswer;
+      });
     } finally {
       if (_current(version)) setState(() => _busy = false);
     }
@@ -132,33 +124,66 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _pushStudio(Pairing pairing) async {
     if (!mounted) return;
-    final leaveOffline = await Navigator.of(context).push<bool>(
+    final action = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => StudioPage(
-          port: pairing.port,
-          restart: () => _pipe.start(pairing.ticket, pairing.port),
-        ),
+        builder: (_) {
+          Future<void> restart() => _pipe.start(pairing.ticket, pairing.port);
+          return widget.studioPage?.call(pairing, restart) ??
+              StudioPage(
+                port: pairing.port,
+                restart: restart,
+                pairingUri: _pairingUri(pairing),
+              );
+        },
       ),
     );
-    if (leaveOffline == true && mounted) await _lost();
+    if (!mounted) return;
+    if (action == 'scan') {
+      await _scan(resume: pairing);
+    } else if (action == 'disconnect') {
+      await _forget();
+    } else if (action == 'offline' || action == null) {
+      await _lost();
+    }
   }
 
   Future<void> _lost() async {
     await _pipe.stop();
     if (!mounted) return;
+    final text = AppLocalizations.of(context);
     // A dropped connection is not a lost studio. Keep the pairing so the next
-    // launch, and the card here, can reconnect.
+    // launch can reconnect.
     setState(() {
       _connected = false;
-      _problem = AppLocalizations.of(context).connectionEnded;
+      _problem = text.connectionEnded;
+      _detail = text.connectionEndedDetail;
     });
   }
 
-  Future<void> _scan() async {
-    final raw = await Navigator.of(
-      context,
-    ).push<String>(MaterialPageRoute(builder: (_) => const ScannerPage()));
-    if (mounted && raw != null) await _acceptCode(raw);
+  Future<void> _cancel() async {
+    _connectionVersion++;
+    await _pipe.stop();
+    if (!mounted) return;
+    final text = AppLocalizations.of(context);
+    setState(() {
+      _busy = false;
+      _connected = false;
+      _problem = text.connectionCancelled;
+      _detail = text.cancelledDetail;
+    });
+  }
+
+  Future<String?> _openScanner(BuildContext context) => Navigator.of(
+    context,
+  ).push<String>(MaterialPageRoute(builder: (_) => const ScannerPage()));
+
+  Future<void> _scan({Pairing? resume}) async {
+    final raw = await (widget.scanCode ?? _openScanner)(context);
+    if (!mounted) return;
+    if (raw != null && await _acceptCode(raw)) return;
+    // No code, or the user left the enrollment page: go back to the studio
+    // they came from.
+    if (mounted && resume != null) await _connect(resume, open: true);
   }
 
   Future<void> _paste() async {
@@ -189,14 +214,20 @@ class _HomePageState extends State<HomePage> {
     if (mounted && raw != null) await _acceptCode(raw);
   }
 
-  Future<void> _acceptCode(String raw) async {
+  /// Returns false when the user left the enrollment page without a pairing.
+  Future<bool> _acceptCode(String raw) async {
     Pairing? pairing = Pairing.parse(raw);
     if (pairing == null) {
       final invite = EnrollmentInvitation.parse(raw);
       if (invite == null) {
         final text = AppLocalizations.of(context);
-        setState(() => _problem = text.invalidPairLink);
-        return;
+        setState(() {
+          _problem = text.invalidPairLink;
+          _detail = '';
+          _connected = false;
+          _busy = false;
+        });
+        return true;
       }
       pairing = await Navigator.of(context).push<Pairing>(
         MaterialPageRoute(
@@ -205,11 +236,17 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
-    if (!mounted || pairing == null) return;
+    if (!mounted) return true;
+    if (pairing == null) {
+      // The studio page is gone, so this screen no longer shows a live connection.
+      setState(() => _connected = false);
+      return false;
+    }
     await _storage.write(key: _key, value: _pairingUri(pairing));
-    if (!mounted) return;
+    if (!mounted) return true;
     setState(() => _pairing = pairing);
     await _connect(pairing, open: true);
+    return true;
   }
 
   Future<void> _forget() async {
@@ -218,159 +255,52 @@ class _HomePageState extends State<HomePage> {
       _pairing = null;
       _busy = false;
       _connected = false;
-      _problem = "";
+      _problem = '';
+      _detail = '';
     });
     await _pipe.stop();
     await _storage.delete(key: _key);
   }
 
-  Future<void> _open() async {
-    final pairing = _pairing;
-    if (pairing == null || _busy) return;
-    if (!_connected) await _connect(pairing);
-    if (!mounted || _pairing != pairing || !_connected) return;
-    await _pushStudio(_pairing!);
+  // An operator who enrolls a phone in connect.allow, instead of pairing it from
+  // the page, reads the phone's key here.
+  Future<void> _showDeviceKey() async {
+    final text = AppLocalizations.of(context);
+    String message;
+    try {
+      message = await _pipe.deviceKey();
+    } on Object catch (error) {
+      debugPrint('Could not derive the device public key: $error');
+      message = text.deviceKeyUnavailable;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.deviceKey),
+        content: SelectableText(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          ),
+        ],
+      ),
+    );
   }
 
-  Future<void> _useDebugCode() async {
-    final pairing = Pairing.parse(
-      'openimagine://pair?v=1&ticket=${_debugTicket.text.trim()}&port=${_debugPort.text.trim()}',
+  Widget _deviceKeyButton(AppLocalizations text) {
+    return TextButton(
+      onPressed: _busy ? null : _showDeviceKey,
+      child: Text(text.deviceKey),
     );
-    if (pairing == null) return;
-    await _storage.write(key: _key, value: _pairingUri(pairing));
-    if (!mounted) return;
-    setState(() => _pairing = pairing);
-    await _connect(pairing, open: true);
   }
 
   @override
   void dispose() {
     _connectionVersion++;
     _pipe.stop();
-    _debugTicket.dispose();
-    _debugPort.dispose();
     super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pairing = _pairing;
-    final theme = Theme.of(context);
-    final text = AppLocalizations.of(context);
-    final pipe = _pipe;
-    if (_loading) {
-      return Scaffold(
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(28, 36, 28, 28),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_brand(theme)],
-            ),
-          ),
-        ),
-      );
-    }
-    return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(28, 36, 28, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _brand(theme),
-              const SizedBox(height: 44),
-              Text(
-                pairing == null ? text.connectAStudio : text.yourStudio,
-                style: theme.textTheme.headlineMedium,
-              ),
-              const SizedBox(height: 12),
-              if (pairing == null) ...[
-                Text(
-                  _problem.isEmpty ? text.scanHint : _problem,
-                  style: theme.textTheme.bodyLarge?.copyWith(color: _ink2),
-                ),
-                const SizedBox(height: 32),
-                FilledButton(
-                  onPressed: _busy ? null : _scan,
-                  child: Text(text.scanTheCode),
-                ),
-              ] else ...[
-                _StudioCard(
-                  label: _busy
-                      ? text.connecting
-                      : _connected
-                      ? text.connected
-                      : text.notConnected,
-                  busy: _busy,
-                  connected: _connected,
-                  onTap: _busy ? null : _open,
-                ),
-                if (_problem.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _problem,
-                    style: theme.textTheme.bodySmall?.copyWith(color: _ink2),
-                  ),
-                ],
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TextButton(
-                      onPressed: _busy ? null : _scan,
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      ),
-                      child: Text(text.scanNewCode),
-                    ),
-                    Container(width: 1, height: 14, color: _line),
-                    TextButton(
-                      onPressed: _forget,
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      ),
-                      child: Text(text.disconnect),
-                    ),
-                  ],
-                ),
-              ],
-              TextButton(
-                onPressed: _busy ? null : _paste,
-                child: Text(text.pastePairLink),
-              ),
-              if (pipe is FFIPipeTransport)
-                TextButton(
-                  onPressed: _busy ? null : () => _showDeviceKey(pipe),
-                  child: Text(text.deviceKey),
-                ),
-              if (kDebugMode) ...[
-                const SizedBox(height: 40),
-                const Divider(height: 1, color: _line),
-                const SizedBox(height: 20),
-                TextField(
-                  controller: _debugTicket,
-                  decoration: const InputDecoration(
-                    labelText: 'Ticket (debug)',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _debugPort,
-                  decoration: const InputDecoration(labelText: 'Port (debug)'),
-                  keyboardType: TextInputType.number,
-                ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: _useDebugCode,
-                  child: const Text('Use this code'),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _brand(ThemeData theme) {
@@ -389,6 +319,291 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget _scaffold(ThemeData theme, Widget child) {
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _brand(theme),
+              const SizedBox(height: 28),
+              Expanded(child: child),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _onboarding(ThemeData theme, AppLocalizations text) {
+    return _scaffold(
+      theme,
+      Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      text.connectAStudio,
+                      style: theme.textTheme.headlineMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _problem.isNotEmpty ? _problem : text.scanHint,
+                      style: theme.textTheme.bodyLarge?.copyWith(color: _ink2),
+                      textAlign: TextAlign.center,
+                    ),
+                    if (_detail.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _detail,
+                        style: theme.textTheme.bodySmall,
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                    const SizedBox(height: 28),
+                    FilledButton.icon(
+                      onPressed: _busy ? null : () => _scan(),
+                      icon: const Icon(Icons.qr_code_2, size: 20),
+                      label: Text(text.scanTheCode),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton(
+                      onPressed: _busy ? null : _paste,
+                      child: Text(text.pastePairLink),
+                    ),
+                    _deviceKeyButton(text),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          _stepsCard(theme, text),
+        ],
+      ),
+    );
+  }
+
+  Widget _stepsCard(ThemeData theme, AppLocalizations text) {
+    Widget step(String number, String label) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 18,
+              height: 18,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: _line),
+              ),
+              child: Text(
+                number,
+                style: theme.textTheme.bodySmall?.copyWith(fontSize: 10),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(label, style: theme.textTheme.bodySmall)),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: _line),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            text.onTheComputer,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 10,
+              letterSpacing: 1.1,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          step('1', text.stepOpenSettings),
+          step('2', text.stepTurnOnAccess),
+          step('3', text.stepScanCode),
+        ],
+      ),
+    );
+  }
+
+  Widget _connecting(ThemeData theme, AppLocalizations text) {
+    return _scaffold(
+      theme,
+      Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 34,
+              height: 34,
+              child: CircularProgressIndicator(strokeWidth: 2, color: _green),
+            ),
+            const SizedBox(height: 24),
+            Text(text.connecting, style: theme.textTheme.bodyLarge),
+            const SizedBox(height: 8),
+            Text(
+              text.connectingHint,
+              style: theme.textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            TextButton(onPressed: _cancel, child: Text(text.cancel)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _checklist(ThemeData theme, AppLocalizations text) {
+    Widget check(String label) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          children: [
+            Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(
+                border: Border.all(color: _line),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(label, style: theme.textTheme.bodySmall)),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          text.check,
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontSize: 10,
+            letterSpacing: 1.1,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        check(text.checkStudioAwake),
+        check(text.checkPhoneAccess),
+        check(text.checkNetwork),
+      ],
+    );
+  }
+
+  Widget _errorView(ThemeData theme, AppLocalizations text) {
+    return _scaffold(
+      theme,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Icon(Icons.error_outline, size: 42, color: _amber),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      _problem.isEmpty ? text.couldNotReach : _problem,
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontSize: 26,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: Border.all(color: _line),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        _detail.isEmpty ? text.noAnswer : _detail,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: _busy || _pairing == null
+                          ? null
+                          : () => _connect(_pairing!, open: true),
+                      child: Text(text.retry),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _scan(),
+                      child: Text(text.scanNewCode),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : _forget,
+                      child: Text(text.disconnect),
+                    ),
+                    _deviceKeyButton(text),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _checklist(theme, text),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = AppLocalizations.of(context);
+    if (_loading) {
+      return Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_brand(theme)],
+            ),
+          ),
+        ),
+      );
+    }
+    if (_pairing == null) return _onboarding(theme, text);
+    if (_busy || _connected) return _connecting(theme, text);
+    return _errorView(theme, text);
+  }
+
   String _pairingUri(Pairing pairing) =>
       'openimagine://pair?v=1&ticket=${pairing.ticket}&port=${pairing.port}';
 }
@@ -397,71 +612,3 @@ const _ink2 = Color(0xFF4D4D4D);
 const _line = Color(0xFFC7C1B8);
 const _green = Color(0xFF3B6B4A);
 const _amber = Color(0xFF9A6B2F);
-
-/// The paired studio is the page's one control. Tap it to open the studio.
-class _StudioCard extends StatelessWidget {
-  const _StudioCard({
-    required this.label,
-    required this.busy,
-    required this.connected,
-    this.onTap,
-  });
-
-  final String label;
-  final bool busy;
-  final bool connected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: _line),
-          ),
-          child: Row(
-            children: [
-              if (busy)
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.6,
-                    color: _amber,
-                  ),
-                )
-              else
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: connected ? _green : _line,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Text(
-                  label,
-                  style: theme.textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-              if (!busy)
-                const Icon(Icons.chevron_right, size: 20, color: _ink2),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
