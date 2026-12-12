@@ -1207,6 +1207,25 @@ EDIT = {"mode": "edit", "adapter": "relight", "clip": clip_payload()}
             "setting.range",
             {"setting": "seed", "low": "0", "high": "4294967295"},
         ),
+        # A value of the wrong type is named as a type fault, not as a range fault.
+        (
+            {"seed": 1.5},
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.whole",
+            {"setting": "seed"},
+        ),
+        (
+            {"references": [_keyframe(frame_index=1.5)]},
+            "frame_index must be between 0 and 144",
+            "setting.whole",
+            {"setting": "frame_index"},
+        ),
+        (
+            {"references": [_keyframe(strength="1")]},
+            "strength must be between 0.05 and 1",
+            "setting.number",
+            {"setting": "strength"},
+        ),
         ({"enhance": "yes"}, "enhance must be a boolean", "setting.boolean", {"setting": "enhance"}),
         ({"references": {}}, "references must be a list", "setting.list", {"setting": "references"}),
         ({"references": [None]}, "Each video reference must be an object", "video.reference_object", {}),
@@ -1308,3 +1327,22 @@ def test_a_plan_with_has_audio_on_an_edit_carries_the_track_code():
         "An edit changes a clip. Audio is a Generate input.",
         "video.track_on_edit",
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "english"),
+    [
+        ("reference_count", "reference_count must be between 0 and 8"),
+        ("picture_count", "picture_count must be between 0 and 0"),
+    ],
+)
+def test_a_plan_count_of_the_wrong_type_is_a_type_fault(field, english):
+    with pytest.raises(InvalidJob) as refused:
+        plan_request({**payload(), field: 1.5}, "video-fake", editing_capabilities())
+
+    assert (str(refused.value), refused.value.code, refused.value.values) == (
+        english,
+        "setting.whole",
+        {"setting": field},
+    )
+    assert unwritable(refused.value) == []

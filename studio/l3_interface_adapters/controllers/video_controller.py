@@ -689,7 +689,9 @@ def _reference_count(
         raise InvalidJob("Send references or reference_count, not both.", "video.references_or_count")
     count = payload["reference_count"]
     most = _most_keyframes(mode, capabilities)
-    if type(count) is not int or not 0 <= count <= most:
+    if type(count) is not int:
+        raise InvalidJob(f"reference_count must be between 0 and {most}", "setting.whole", setting="reference_count")
+    if not 0 <= count <= most:
         raise InvalidJob(
             f"reference_count must be between 0 and {most}",
             "setting.range",
@@ -709,7 +711,11 @@ def _picture_count(payload: Mapping, mode: VideoMode) -> int:
     if merged:
         raise InvalidJob("Send pictures or picture_count, not both.", "video.pictures_or_count")
     count = payload["picture_count"]
-    if type(count) is not int or not 0 <= count <= mode.max_pictures:
+    if type(count) is not int:
+        raise InvalidJob(
+            f"picture_count must be between 0 and {mode.max_pictures}", "setting.whole", setting="picture_count"
+        )
+    if not 0 <= count <= mode.max_pictures:
         raise InvalidJob(
             f"picture_count must be between 0 and {mode.max_pictures}",
             "setting.range",
@@ -1100,7 +1106,11 @@ def _seed(value, capabilities: VideoCapabilities) -> int | None:
         return minimum + secrets.randbelow(maximum - minimum + 1)
     if minimum is None or maximum is None:
         raise InvalidJob("This video model does not support a seed", "video.no_seed")
-    if type(value) is not int or not minimum <= value <= maximum:
+    if type(value) is not int:
+        raise InvalidJob(
+            f"seed must be a whole number between {minimum} and {maximum}", "setting.whole", setting="seed"
+        )
+    if not minimum <= value <= maximum:
         raise InvalidJob(
             f"seed must be a whole number between {minimum} and {maximum}",
             "setting.range",
@@ -1287,7 +1297,9 @@ def _reference(value, num_frames: int, capabilities: VideoCapabilities, plan: bo
     if not declared and (not isinstance(name, str) or not name.strip()):
         raise InvalidJob("Each video reference needs a name", "video.reference_name")
     frame_index = value.get("frame_index")
-    if type(frame_index) is not int or not 0 <= frame_index < num_frames:
+    if type(frame_index) is not int:
+        raise InvalidJob(f"frame_index must be between 0 and {num_frames - 1}", "setting.whole", setting="frame_index")
+    if not 0 <= frame_index < num_frames:
         raise InvalidJob(
             f"frame_index must be between 0 and {num_frames - 1}",
             "setting.range",
@@ -1305,7 +1317,9 @@ def _reference(value, num_frames: int, capabilities: VideoCapabilities, plan: bo
 def _strength(value, capabilities: VideoCapabilities) -> float:
     minimum = capabilities.min_reference_strength
     maximum = capabilities.max_reference_strength
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not minimum <= value <= maximum:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvalidJob(f"strength must be between {minimum:g} and {maximum:g}", "setting.number", setting="strength")
+    if not minimum <= value <= maximum:
         raise InvalidJob(
             f"strength must be between {minimum:g} and {maximum:g}",
             "setting.range",
