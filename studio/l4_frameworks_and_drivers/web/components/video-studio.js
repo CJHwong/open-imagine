@@ -1619,8 +1619,8 @@ class VideoStudio extends LitElement {
     if (!tray || !list) return;
     this.roleChoice();
     tray.hidden = this.needsClip || !this.audio;
-    // A mode that also reads a sound as a reference names this slot the soundtrack, so the two
-    // read apart. Elsewhere it keeps the words it always had.
+    // Both slots read Soundtrack. A mode that also takes audio references
+    // explains the difference in the hint.
     const named = this.trayKinds.audio ? 'page.video.soundtrack' : 'page.video.audio';
     const head = tray.querySelector('.video-audio-head strong');
     const hint = tray.querySelector('.video-audio-head span');

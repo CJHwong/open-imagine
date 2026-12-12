@@ -69,7 +69,11 @@ def check_clip_sound(entries: list, mode: VideoMode) -> None:
     clips = [entry for entry in entries if entry.get("kind") == VIDEO]
     for number, entry in enumerate(clips, start=1):
         if with_sound(entry):
-            raise InvalidJob(f"This video model reads reference clip {number} without its sound. Turn its sound off.")
+            raise InvalidJob(
+                f"This video model reads reference clip {number} without its sound. Turn its sound off.",
+                "video.clip_without_sound",
+                number=str(number),
+            )
 
 
 MEDIA_FIELDS = ("image", "data")
@@ -86,7 +90,7 @@ def with_sound(entry: Mapping) -> bool:
     """Whether a reference clip brings its own sound. It has none unless the request says so."""
     value = entry.get("with_sound", False)
     if type(value) is not bool:
-        raise InvalidJob("with_sound must be a boolean")
+        raise InvalidJob("with_sound must be a boolean", "setting.boolean", setting="with_sound")
     return value
 
 
@@ -104,22 +108,33 @@ def track_role(value: Mapping, mode: VideoMode) -> str:
     always done on this mode."""
     role = value.get("role")
     if role is None:
-        check_role_named(mode, TRACK_ON_EDIT)
+        check_role_named(mode, track_on_edit())
         return REFERENCE if mode.reference_audio else DRIVE
     if role not in ROLES:
-        raise InvalidJob('The audio role must be "drive" or "reference".')
+        raise InvalidJob('The audio role must be "drive" or "reference".', "video.audio_role")
     if mode.kind(AUDIO, role) is None:
         if role == DRIVE:
-            raise InvalidJob('This video model does not follow an audio track. Send it with "role": "reference".')
-        raise InvalidJob('This video model does not read an audio reference. Send the track with "role": "drive".')
+            raise InvalidJob(
+                'This video model does not follow an audio track. Send it with "role": "reference".',
+                "video.no_drive_track",
+            )
+        raise InvalidJob(
+            'This video model does not read an audio reference. Send the track with "role": "drive".',
+            "video.no_audio_reference",
+        )
     return role
 
 
-def check_role_named(mode: VideoMode, refusal: str) -> None:
+def track_on_edit() -> InvalidJob:
+    """The refusal a track on an edit has always had, with its code."""
+    return InvalidJob(TRACK_ON_EDIT, "video.track_on_edit")
+
+
+def check_role_named(mode: VideoMode, refusal: InvalidJob) -> None:
     """Refuse a track without a role on a mode whose one role is not what such a track means. The
     refusal is the caller's: the text the same request got before the mode took a track at all."""
     if mode.audio_role_required:
-        raise InvalidJob(refusal)
+        raise refusal
 
 
 def track_start(value: Mapping, mode: VideoMode, role: str) -> float:
@@ -130,10 +145,14 @@ def track_start(value: Mapping, mode: VideoMode, role: str) -> float:
     start = value["start_seconds"]
     kind = mode.kind(AUDIO, role)
     if kind is None or not kind.start_offset:
-        raise InvalidJob("This video model starts every track at its beginning. Leave out start_seconds.")
+        raise InvalidJob(
+            "This video model starts every track at its beginning. Leave out start_seconds.", "video.track_start_fixed"
+        )
     seconds = _seconds(start)
     if seconds is None or seconds < 0:
-        raise InvalidJob("start_seconds must be a number of seconds at or above 0")
+        raise InvalidJob(
+            "start_seconds must be a number of seconds at or above 0", "setting.min", setting="start_seconds", low="0"
+        )
     return seconds
 
 
@@ -153,10 +172,10 @@ def source_clip(value, mode: VideoMode, capabilities: VideoCapabilities) -> Vide
     """The clip the run keeps, on a mode that takes one."""
     if mode.kind(SOURCE) is None:
         if value is not None:
-            raise InvalidJob("A source clip belongs to an extend or a video-to-audio run.")
+            raise InvalidJob("A source clip belongs to an extend or a video-to-audio run.", "video.source_unwanted")
         return None
     if value is None:
-        raise InvalidJob("This run needs a source clip.")
+        raise InvalidJob("This run needs a source clip.", "video.source_missing")
     data, name = decode_media(value, "source clip", capabilities.max_clip_megabytes)
     return VideoSource(name, data)
 
@@ -180,11 +199,19 @@ def check_counts(mode: VideoMode, counts: MediaCounts) -> None:
     picture."""
     clip_kind = mode.kind(VIDEO)
     if clip_kind is not None and counts.clips > clip_kind.maximum:
-        raise InvalidJob(f"A video can use at most {clip_kind.maximum} reference clips")
+        raise InvalidJob(
+            f"A video can use at most {clip_kind.maximum} reference clips",
+            "video.max_clips",
+            high=str(clip_kind.maximum),
+        )
     sounds = counts.sounds + counts.reference_track
     sound_kind = mode.kind(AUDIO, REFERENCE)
     if counts.sounds and sound_kind is not None and sounds > sound_kind.maximum:
-        raise InvalidJob(f"A video can use at most {sound_kind.maximum} audio references")
+        raise InvalidJob(
+            f"A video can use at most {sound_kind.maximum} audio references",
+            "video.max_audio_references",
+            high=str(sound_kind.maximum),
+        )
     present = {KEYFRAME: counts.keyframes, PICTURE: counts.pictures, VIDEO: counts.clips, AUDIO: sounds}
     for kind in mode.references:
         counted = _kind_counts(kind, counts)
@@ -192,12 +219,22 @@ def check_counts(mode: VideoMode, counts: MediaCounts) -> None:
             continue
         total, listed = counted
         if total < kind.minimum:
-            raise InvalidJob(f"This run needs at least {kind.minimum} {_plural(kind, kind.minimum)}.")
+            kinds = _plural(kind, kind.minimum)
+            raise InvalidJob(
+                f"This run needs at least {kind.minimum} {kinds}.",
+                "video.kind_minimum",
+                count=str(kind.minimum),
+                kinds=kinds,
+            )
         if listed:
             _check_requires(kind, present)
     total = counts.pictures + counts.clips + sounds
     if mode.max_media_references is not None and total > mode.max_media_references:
-        raise InvalidJob(f"A video can use at most {mode.max_media_references} references together")
+        raise InvalidJob(
+            f"A video can use at most {mode.max_media_references} references together",
+            "video.max_references",
+            high=str(mode.max_media_references),
+        )
 
 
 def check_track(mode: VideoMode, counts: MediaCounts) -> None:
@@ -210,7 +247,10 @@ def check_track(mode: VideoMode, counts: MediaCounts) -> None:
         return
     present = {KEYFRAME: counts.keyframes, PICTURE: counts.pictures + counts.keyframes, VIDEO: counts.clips}
     if _required(kind, present) and not _required(kind, {**present, PICTURE: 1}):
-        raise InvalidJob("This video model needs a picture with an audio track. Add a picture of who or what to show.")
+        raise InvalidJob(
+            "This video model needs a picture with an audio track. Add a picture of who or what to show.",
+            "video.track_needs_picture",
+        )
     _check_requires(kind, present)
 
 
@@ -263,7 +303,12 @@ def _check_requires(kind: ReferenceKind, present: Mapping[str, int]) -> None:
     if missing:
         subject = _subject(kind)
         article = "An" if subject[0] in "aeiou" else "A"
-        raise InvalidJob(f"{article} {subject} needs {missing} beside it.")
+        raise InvalidJob(
+            f"{article} {subject} needs {missing} beside it.",
+            "video.requires",
+            subject=f"{article} {subject}",
+            missing=missing,
+        )
 
 
 def budgets_media(mode: VideoMode) -> bool:
@@ -279,19 +324,24 @@ def check_budget(capabilities: VideoCapabilities, sizes: list[int]) -> None:
     declares for media it has not sent. A run that carries a clip, an audio reference or a
     source clip checks the stills again as decoded, because a still grows when it is decoded."""
     if sum(sizes) > capabilities.max_media_megabytes * MEGABYTE:
-        raise InvalidJob(f"The media of one video run add up to more than {capabilities.max_media_megabytes:g} MB.")
+        megabytes = f"{capabilities.max_media_megabytes:g}"
+        raise InvalidJob(
+            f"The media of one video run add up to more than {megabytes} MB.", "video.media_budget", megabytes=megabytes
+        )
 
 
 def decode_media(value, what: str, megabytes: float) -> tuple[bytes, str]:
     """The bytes and the name of a clip sent as an object with a name and base64 data."""
     if not isinstance(value, Mapping):
-        raise InvalidJob(f"The {what} must be an object with a name and data")
+        raise InvalidJob(f"The {what} must be an object with a name and data", "video.media_object", what=what)
     name = value.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise InvalidJob(f"The {what} needs a name")
-    data = _base64(value.get("data"), f"Could not read that {what}.")
+        raise InvalidJob(f"The {what} needs a name", "video.media_name", what=what)
+    data = _base64(value.get("data"), what)
     if len(data) > int(megabytes * MEGABYTE):
-        raise InvalidJob(f"The {what} is larger than {megabytes:g} MB.")
+        raise InvalidJob(
+            f"The {what} is larger than {megabytes:g} MB.", "video.media_size", what=what, megabytes=f"{megabytes:g}"
+        )
     return data, name.strip()
 
 
@@ -302,25 +352,29 @@ def decode_track(value, capabilities: VideoCapabilities) -> VideoAudio:
     content and the name a browser sends is not a fact about the format.
     """
     if not isinstance(value, Mapping):
-        raise InvalidJob("audio must be an object with a name and data")
+        raise InvalidJob("audio must be an object with a name and data", "video.audio_object")
     name = value.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise InvalidJob("The audio track needs a name")
-    data = _base64(value.get("data"), "Could not read that audio track.")
+        raise InvalidJob("The audio track needs a name", "video.audio_name")
+    data = _base64(value.get("data"), "audio track")
     if len(data) > int(capabilities.max_audio_megabytes * MEGABYTE):
-        raise InvalidJob(f"The audio track is larger than {capabilities.max_audio_megabytes:g} MB.")
+        megabytes = f"{capabilities.max_audio_megabytes:g}"
+        raise InvalidJob(f"The audio track is larger than {megabytes} MB.", "video.audio_size", megabytes=megabytes)
     if not is_audio(data):
-        raise InvalidJob("That file is not audio this model reads. Use WAV, MP3, FLAC, OGG, M4A or AIFF.")
+        raise InvalidJob(
+            "That file is not audio this model reads. Use WAV, MP3, FLAC, OGG, M4A or AIFF.", "video.audio_format"
+        )
     return VideoAudio(data=data, name=name.strip())
 
 
-def _base64(encoded, message: str) -> bytes:
+def _base64(encoded, what: str) -> bytes:
+    """The bytes of a medium's base64 data. The refusal names the medium, such as "audio track"."""
     if not isinstance(encoded, str) or not encoded:
-        raise InvalidJob(message)
+        raise InvalidJob(f"Could not read that {what}.", "video.media_unreadable", what=what)
     try:
         return base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
-        raise InvalidJob(message) from None
+        raise InvalidJob(f"Could not read that {what}.", "video.media_unreadable", what=what) from None
 
 
 def is_audio(data: bytes) -> bool:
@@ -382,19 +436,20 @@ def check_declared(entry: Mapping, mode: VideoMode, frame_rate: int, *, track_ro
     track has no kind of its own, so its role names the kind its length is checked against."""
     for name in DECLARED_NUMBERS:
         if name in entry and not _declared_number(entry[name], name):
-            raise InvalidJob(
-                f"{name} must be a number at or above 0"
-                if name == "seconds"
-                else f"{name} must be a whole number at or above 0"
-            )
+            if name == "seconds":
+                raise InvalidJob(f"{name} must be a number at or above 0", "setting.number_min", setting=name, low="0")
+            raise InvalidJob(f"{name} must be a whole number at or above 0", "setting.whole_min", setting=name, low="0")
     if "has_audio" in entry and type(entry["has_audio"]) is not bool:
-        raise InvalidJob("has_audio must be a boolean")
+        raise InvalidJob("has_audio must be a boolean", "setting.boolean", setting="has_audio")
     result_id = entry.get("result_id")
     if "result_id" in entry and (not isinstance(result_id, str) or not result_id):
-        raise InvalidJob("result_id must be an operation id")
+        raise InvalidJob("result_id must be an operation id", "video.result_id")
     kind = AUDIO if track_role else entry.get("kind")
     if kind == VIDEO and with_sound(entry) and entry.get("has_audio") is False:
-        raise InvalidJob("That reference clip has no sound. Send with_sound false, or use a clip with sound.")
+        raise InvalidJob(
+            "That reference clip has no sound. Send with_sound false, or use a clip with sound.",
+            "video.clip_has_no_sound",
+        )
     if "seconds" in entry:
         _check_declared_length(entry["seconds"], kind, mode, frame_rate, track_role or REFERENCE)
 

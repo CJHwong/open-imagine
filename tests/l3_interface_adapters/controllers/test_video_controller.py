@@ -23,6 +23,7 @@ from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gatew
     InMemoryVideoBackendCatalogGateway,
 )
 from tests.support.fakes import FakeVideoBackendGateway, fake_video_capabilities
+from tests.support.refusals import unwritable
 
 
 class UnusedVideoRun(RunVideoUseCase):
@@ -1169,3 +1170,179 @@ def test_an_effect_edit_keeps_the_body_cap_as_its_only_media_bound():
     # Together they pass the 64 MB a media budget would hold.
     assert job.edit is not None and len(job.edit.clip) == int(63.9 * 1024 * 1024)
     assert len(job.edit.clip) + len(buffer.getvalue()) > caps.max_media_megabytes * 1024 * 1024
+
+
+def _keyframe(**overrides):
+    return {"name": "frame", "image": png_data(), "frame_index": 0, "strength": 1, **overrides}
+
+
+EDIT = {"mode": "edit", "adapter": "relight", "clip": clip_payload()}
+
+
+# Each refusal keeps its English for an API client and carries a code with its values, so a
+# page writes the same rule in its own language. tests/test_refusal_codes.py checks every
+# refusal in the module statically; these cases run the refusals that build their code or
+# their raise at run time, and one of each shared setting code.
+@pytest.mark.parametrize(
+    ("overrides", "english", "code", "values"),
+    [
+        ({"prompt": " "}, "A video prompt is required.", "video.prompt_missing", {}),
+        ({"width": "960"}, "width must be a whole number", "setting.whole", {"setting": "width"}),
+        (
+            {"width": 970},
+            "width must be between 256 and 1280, on a 32-pixel grid",
+            "video.dimension",
+            {"setting": "width", "low": "256", "high": "1280", "step": "32"},
+        ),
+        (
+            {"num_frames": 146},
+            "num_frames must be 8k + 1, between 9 and 361",
+            "video.frames",
+            {"step": "8", "offset": "1", "low": "9", "high": "361"},
+        ),
+        ({"frame_rate": 25}, "frame_rate must be 24", "video.frame_rate", {"rate": "24"}),
+        (
+            {"seed": -1},
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.range",
+            {"setting": "seed", "low": "0", "high": "4294967295"},
+        ),
+        # A value of the wrong type is named as a type fault, not as a range fault.
+        (
+            {"seed": 1.5},
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.whole",
+            {"setting": "seed"},
+        ),
+        (
+            {"references": [_keyframe(frame_index=1.5)]},
+            "frame_index must be between 0 and 144",
+            "setting.whole",
+            {"setting": "frame_index"},
+        ),
+        (
+            {"references": [_keyframe(strength="1")]},
+            "strength must be between 0.05 and 1",
+            "setting.number",
+            {"setting": "strength"},
+        ),
+        ({"enhance": "yes"}, "enhance must be a boolean", "setting.boolean", {"setting": "enhance"}),
+        ({"references": {}}, "references must be a list", "setting.list", {"setting": "references"}),
+        ({"references": [None]}, "Each video reference must be an object", "video.reference_object", {}),
+        (
+            {"references": [_keyframe(frame_index=145)]},
+            "frame_index must be between 0 and 144",
+            "setting.range",
+            {"setting": "frame_index", "low": "0", "high": "144"},
+        ),
+        (
+            {"references": [_keyframe(strength=1.1)]},
+            "strength must be between 0.05 and 1",
+            "setting.range",
+            {"setting": "strength", "low": "0.05", "high": "1"},
+        ),
+        (
+            {"references": [_keyframe(name=str(index)) for index in range(9)]},
+            "A video can use at most 8 image references",
+            "video.max_keyframes",
+            {"high": "8"},
+        ),
+        (
+            {"references": [{"kind": "audio", "name": "a.wav", "data": "AA=="}]},
+            "This mode takes its audio as a track. Send it in audio, not in references.",
+            "video.audio_as_track",
+            {},
+        ),
+        (
+            {"references": [{"kind": "clip", "name": "a.mp4", "data": "AA=="}]},
+            "This mode takes no clip to edit. Remove it from references.",
+            "video.clip_not_taken",
+            {},
+        ),
+        (
+            {**EDIT, "references": [{"kind": "clip", "name": "a.mp4", "data": "AA=="}]},
+            "The clip to edit goes in clip, not in references. Move it there.",
+            "video.clip_elsewhere",
+            {},
+        ),
+        (
+            {"references": [{"kind": "source", "name": "a.mp4", "data": "AA=="}]},
+            "This mode takes no source clip. Remove it from references.",
+            "video.source_not_taken",
+            {},
+        ),
+        (
+            {"references": [{"kind": "image", "name": "a.png", "image": png_data()}]},
+            "A video takes no image reference. Send it as a keyframe, or remove it from references.",
+            "video.image_not_taken",
+            {},
+        ),
+        (
+            {"references": [{"kind": "sticker"}]},
+            "references kind must be keyframe or picture.",
+            "video.reference_kind",
+            {"named": ""},
+        ),
+        (
+            {**EDIT, "audio": audio_payload()},
+            "An edit changes a clip. Audio is a Generate input.",
+            "video.track_on_edit",
+            {},
+        ),
+        ({**EDIT, "clip": None}, "An edit needs a clip to change.", "video.clip_missing", {}),
+        ({**EDIT, "adapter": "nope"}, "adapter must be one of relight", "setting.choice", {"setting": "adapter"}),
+        (
+            {**EDIT, "adapter_strength": "x"},
+            "adapter_strength must be a number",
+            "setting.number",
+            {"setting": "adapter_strength"},
+        ),
+        ({"mode": 4}, "mode must be a string", "setting.string", {"setting": "mode"}),
+        (
+            {"adapter": "relight"},
+            'An adapter or a clip belongs to an edit. Send "mode": "edit" with them.',
+            "video.edit_needs_mode",
+            {},
+        ),
+    ],
+)
+def test_each_refusal_keeps_its_english_and_carries_a_code(overrides, english, code, values):
+    from studio.l3_interface_adapters.controllers.video_controller import video_mode
+
+    body = payload(**overrides)
+    with pytest.raises(InvalidJob) as refused:
+        video_mode(body)
+        video_job(body, editing_capabilities())
+
+    assert (str(refused.value), refused.value.code, refused.value.values) == (english, code, values)
+    assert unwritable(refused.value) == []
+
+
+def test_a_plan_with_has_audio_on_an_edit_carries_the_track_code():
+    """The plan's stand-in for a track gets the refusal a track on an edit always had."""
+    with pytest.raises(InvalidJob) as refused:
+        plan_request({**payload(**EDIT), "has_audio": True}, "video-fake", editing_capabilities())
+
+    assert (str(refused.value), refused.value.code) == (
+        "An edit changes a clip. Audio is a Generate input.",
+        "video.track_on_edit",
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "english"),
+    [
+        ("reference_count", "reference_count must be between 0 and 8"),
+        ("picture_count", "picture_count must be between 0 and 0"),
+    ],
+)
+def test_a_plan_count_of_the_wrong_type_is_a_type_fault(field, english):
+    with pytest.raises(InvalidJob) as refused:
+        plan_request({**payload(), field: 1.5}, "video-fake", editing_capabilities())
+
+    assert (str(refused.value), refused.value.code, refused.value.values) == (
+        english,
+        "setting.whole",
+        {"setting": field},
+    )
+    assert unwritable(refused.value) == []

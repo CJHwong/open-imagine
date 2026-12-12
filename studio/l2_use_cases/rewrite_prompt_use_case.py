@@ -151,7 +151,9 @@ class RewritePromptUseCase:
         if request.mode not in rewriter.modes():
             raise InvalidJob(f"This backend rewrites no {request.mode} prompt.")
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with a run in another tab. Wait for it, or cancel it there.")
+            raise BackendBusy(
+                "The model is busy with a run in another tab. Wait for it, or cancel it there.", "model.busy_elsewhere"
+            )
         started = 0.0
         progress_started = False
         host = None

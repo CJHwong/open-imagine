@@ -512,7 +512,7 @@ class VideoCapabilities:
         """The LoRAs a request picks, checked against the ones this model offers in this mode."""
         picks = parse_loras(raw, self.loras, self.max_loras, mode)
         if picks and not self.mode(mode).takes_loras:
-            raise InvalidJob("This mode takes no LoRAs.")
+            raise InvalidJob("This mode takes no LoRAs.", "video.no_loras")
         return picks
 
     def with_loras(self, mode: VideoMode, picks: tuple[LoraUse, ...]) -> VideoMode:
@@ -530,7 +530,10 @@ class VideoCapabilities:
             fewest = max(low for low, _ in added)
             most = min(high for _, high in added)
             if fewest > most:
-                raise InvalidJob("The picked LoRAs need keyframe counts that do not overlap. Pick one of them.")
+                raise InvalidJob(
+                    "The picked LoRAs need keyframe counts that do not overlap. Pick one of them.",
+                    "video.lora_keyframes",
+                )
             references += (ReferenceKind(KEYFRAME, fewest, most),)
         role = mode.default_audio_role
         if not kept and mode.kind(AUDIO, DRIVE) is not None:
@@ -557,7 +560,11 @@ class VideoCapabilities:
         if min(grid) < self.min_dimension:
             raise InvalidJob(
                 f"This model takes a source clip whose short side is at least {self.min_dimension} pixels once "
-                f"it fits in {self.max_dimension} pixels a side and {most} pixels."
+                f"it fits in {self.max_dimension} pixels a side and {most} pixels.",
+                "video.source_too_small",
+                low=str(self.min_dimension),
+                high=str(self.max_dimension),
+                pixels=str(most),
             )
         return grid[0], grid[1]
 
@@ -568,7 +575,7 @@ class VideoCapabilities:
         for mode in self.modes:
             if mode.id == mode_id:
                 return mode
-        raise UnsupportedMode(f"This video model has no {mode_id} mode.")
+        raise UnsupportedMode(f"This video model has no {mode_id} mode.", "video.mode_unsupported", mode=mode_id)
 
     def adapters_for(self, mode_id: str) -> tuple[VideoAdapter, ...]:
         return tuple(adapter for adapter in self.adapters if adapter.mode == mode_id)

@@ -63,7 +63,7 @@ class PrepareModelUseCase:
         if model is None:
             raise UnknownBackend(f"No model is offered under the id {backend_id!r}.")
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.")
+            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.", "model.busy")
         try:
             self._stop_if_asked(should_stop)
             self._readiness.mark_unfinished(backend_id)

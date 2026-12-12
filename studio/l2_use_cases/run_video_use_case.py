@@ -27,10 +27,12 @@ class RunVideoUseCase:
 
     def execute(self, job: VideoJob, backend_id: str, request_id: str) -> VideoResult:
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with a run in another tab. Wait for it, or cancel it there.")
+            raise BackendBusy(
+                "The model is busy with a run in another tab. Wait for it, or cancel it there.", "model.busy_elsewhere"
+            )
         try:
             if backend_id != self._catalog.active_id():
-                raise BackendChanged("The video model changed in another tab. Reload the page.")
+                raise BackendChanged("The video model changed in another tab. Reload the page.", "video.model_changed")
             backend: VideoBackendGateway = self._catalog.get(backend_id)
             self._progress.clear_cancel()
             self._progress.begin("", kind="video", request_id=request_id)
@@ -68,10 +70,12 @@ class RunVideoUseCase:
         cancelled: Callable[[], bool],
     ) -> list[VideoResult]:
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with a run in another tab. Wait for it, or cancel it there.")
+            raise BackendBusy(
+                "The model is busy with a run in another tab. Wait for it, or cancel it there.", "model.busy_elsewhere"
+            )
         try:
             if backend_id != self._catalog.active_id():
-                raise BackendChanged("The video model changed in another tab. Reload the page.")
+                raise BackendChanged("The video model changed in another tab. Reload the page.", "video.model_changed")
             self._progress.clear_cancel()
             self._progress.begin("Preparing clips", kind="video", request_id=request_id)
             self._residency.claim(backend_id)

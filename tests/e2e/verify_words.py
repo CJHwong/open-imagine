@@ -278,12 +278,16 @@ def form_refusal(page):
 
 
 def video_refusal(page):
-    """A coded video start refusal, as the server answers one, read from the toast. No video
-    refusal carries a code yet, so the answer is faked; this proves the page's path."""
+    """Start a video with an enhance value no form sends, the way a stale form would, and read
+    the toast. The server refuses the start at once, so its code travels in the 400 body."""
     open_workspace(page, "video", "zh-TW")
-    answer = {"error": "steps must be between 1 and 8", "error_code": "setting.range",
-              "error_values": {"setting": "steps", "low": "1", "high": "8"}}  # fmt: skip
-    page.route("**/video/operations", lambda route: route.fulfill(status=400, json=answer))
+
+    def stale(route):
+        body = json.loads(route.request.post_data)
+        body["enhance"] = "yes"
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/video/operations", stale)
     page.fill("#video-prompt", "池塘上的紙船")
     page.dispatch_event("#video-prompt", "input")
     page.wait_for_function("() => !document.getElementById('video-generate').disabled", timeout=10000)
@@ -317,7 +321,7 @@ def check_panel_refusals(page):
     music = music_refusal(page)
     check("a refused music start reads in zh-TW", "音質" in music and "must be" not in music, music)
     video = video_refusal(page)
-    check("a coded video start refusal reads in zh-TW", "步數" in video and "must be" not in video, video)
+    check("a refused video start reads in zh-TW", "提示詞強化" in video and "must be" not in video, video)
     uncoded = uncoded_video_refusal(page)
     check(
         "a video start refusal with no code shows the server's English",

@@ -113,7 +113,9 @@ class RunImageUseCase:
         """
         started = self._clock()
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with a run in another tab. Wait for it, or cancel it there.")
+            raise BackendBusy(
+                "The model is busy with a run in another tab. Wait for it, or cancel it there.", "model.busy_elsewhere"
+            )
         try:
             return self._execute(request, started)
         finally:
@@ -121,7 +123,9 @@ class RunImageUseCase:
 
     def execute_batch(self, requests, completed, started, cancelled) -> list[RunImageResponse]:
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with a run in another tab. Wait for it, or cancel it there.")
+            raise BackendBusy(
+                "The model is busy with a run in another tab. Wait for it, or cancel it there.", "model.busy_elsewhere"
+            )
         try:
             self._progress.clear_cancel()
             return self._execute_batch(requests, completed, started, cancelled)
@@ -199,7 +203,7 @@ class RunImageUseCase:
         if request.total != 1 or request.index != 1 or request.reference_token or request.each_reference:
             raise InvalidJob("Each batch item must request one image without a legacy reference token.")
         if request.backend and request.backend != backend_id:
-            raise BackendChanged("The model changed in another tab. Reload the page.")
+            raise BackendChanged("The model changed in another tab. Reload the page.", "model.changed")
         mode = backend.capabilities().mode(request.mode)
         images, token = self._load_references(request, mode)
         self._drop(token)
@@ -211,7 +215,7 @@ class RunImageUseCase:
     def _execute(self, request: RunImageRequest, started: float) -> RunImageResponse:
         backend_id = self._catalog.active_id()
         if request.backend and request.backend != backend_id:
-            raise BackendChanged("The model changed in another tab. Reload the page.")
+            raise BackendChanged("The model changed in another tab. Reload the page.", "model.changed")
         backend = self._catalog.get(backend_id)
         capabilities = backend.capabilities()
         mode = capabilities.mode(request.mode)

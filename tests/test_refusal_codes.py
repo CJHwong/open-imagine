@@ -23,10 +23,13 @@ REFUSALS = {
 
 # The modules whose every refusal reads in the page's language.
 TRANSLATED = [
+    "studio/l1_entities/video_capabilities.py",
     "studio/l1_entities/voice_capabilities.py",
     "studio/l2_use_cases/run_music_use_case.py",
     "studio/l2_use_cases/run_voice_use_case.py",
     "studio/l3_interface_adapters/controllers/music_controller.py",
+    "studio/l3_interface_adapters/controllers/video_controller.py",
+    "studio/l3_interface_adapters/controllers/video_media.py",
     "studio/l3_interface_adapters/controllers/voice_controller.py",
     "studio/l3_interface_adapters/gateways/music/cuda/yue_2/yue2_cuda_backend_gateway.py",
     "studio/l3_interface_adapters/gateways/music/mlx/yue_2/yue2_backend_gateway.py",
@@ -162,3 +165,18 @@ def test_every_locale_names_only_values_its_refusal_sends(path):
     ]
 
     assert unsent == []
+
+
+def test_model_conflicts_have_translated_messages():
+    tables = _tables()
+    conflicts = []
+    for path in (ROOT / "studio/l2_use_cases").glob("*.py"):
+        for call in ast.walk(ast.parse(path.read_text())):
+            if isinstance(call, ast.Call) and getattr(call.func, "id", "") in {"BackendBusy", "BackendChanged"}:
+                conflicts.append((path.name, call))
+    assert conflicts
+    for name, call in conflicts:
+        assert len(call.args) == 2, (name, call.lineno)
+        key = "error." + ast.literal_eval(call.args[1])
+        assert tables["en"][key] == ast.literal_eval(call.args[0])
+        assert all(table[key] for table in tables.values())
