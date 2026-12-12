@@ -1,7 +1,7 @@
 # Qwen-Image-2.1-Turbo on CUDA: prompt aids, marked regions and one picture per reference
 
 This page records which prompt aids work on this engine, and the two edit features this
-backend shares with the Mac backend. Everything here ran on the DGX Spark through the Studio API.
+backend shares with the Mac backend. The prompt tests ran through the Studio API. The noise comparison below also uses direct engine probes.
 
 ## The prompt aids
 
@@ -72,13 +72,12 @@ Hackney"; "BUILD FASTER", "Ship every Friday", "New").
 
 ### Edit: no Look works, three templates do
 
-Every edit on this engine sharpens the picture hard and raises its saturation, whatever the
-prompt asks. Measured against the source at 256 x 256, each output moves by 21 to 30 of 255
+The seed 7 CUDA edits in this sample sharpen the picture and raise its saturation across prompts. Measured against the source at 256 x 256, each output moves by 21 to 30 of 255
 on average. Between two options the outputs move by only 3 to 17, and the asked-for change
 does not show at full size. All 15 edit options work through the MLX engine at the same cfg (the Mac's
 PROMPT_EVALUATION.md), these 12 included.
 
-The sharpening and the saturation come from this engine's path. Measured 2026-12-12 at
+The two engines draw different starting noise for the same seed. Measured 2026-12-12 at
 768, seed 7, cfg 1.0, eight steps, on the street fixture. The sharpness is the Laplacian
 variance of the output over that of the source, and the saturation is the mean HSV saturation
 over the source's:
@@ -92,12 +91,55 @@ over the source's:
 | The VAE in fp32 | 3.26, 1.39 | 3.71, 1.29 |
 | A fresh load with the transformer not compiled | 3.26, 1.39 | 3.69, 1.28 |
 
-The variants ran in a script that loads the pipeline through the child's own functions. Its
-unchanged run matched the studio's output byte for byte. The VAE, the KV cache, its precision
-and the compile are not the cause. The schedule, the reference resize, the vision input and
-the prompt template match the MLX engine in the code. What is left is the transformer's
-forward on this engine: diffusers' QwenImage21 transformer or the kernels it runs. Whole
-frames keep the source's framing and scale, so the edit does not zoom.
+#### Starting noise explains the seed 7 difference
+
+On 2026-12-12 at revision `c81140b6`, the same street and unchanged prompt gave the
+following sharpness and saturation ratios. Each column uses one starting noise tensor.
+The diagonal uses each engine's own generator. The other cells swap only the noise.
+
+| Engine | PyTorch CUDA noise, seed 7 | MLX noise, seed 7 |
+|---|---|---|
+| Spark bf16 | 3.26, 1.39 | 0.88, 0.96 |
+| Office MLX 8-bit | 3.29, 1.38 | 0.89, 0.96 |
+
+Spark ran the Studio child's load and run functions with compilation off. Its baseline
+matched the previous uncompiled PNG byte for byte. Math attention gave 3.27, 1.39.
+For the swap, capture the final 2,304 tokens of the first CUDA transformer input and
+unpack to 1 × 64 × 1 × 48 × 48 for the MLX noise draw. In reverse, seed MLX on CPU,
+draw a standard normal of that shape, cast to bf16, flatten spatial dimensions and
+transpose to 1 × 2,304 × 64. Replace only the target noise returned by CUDA
+`prepare_latents`. Keep each engine's own prompt encoding, reference and sampler.
+The Brighter prompt on CUDA with MLX noise also tracked Office at 1.45, 0.99.
+
+A separate first-step replay supplied identical prompt embeddings, reference latents,
+noise and timestep. The target predictions had cosine similarity 0.99994. Sampling
+every 64th token at the output of each of the 32 blocks gave a minimum cosine of
+0.99873. This corrects the earlier attribution to the CUDA transformer.
+
+| CUDA child, unchanged prompt | Seed 1 | Seed 42 | Seed 123 |
+|---|---|---|---|
+| Sharpness, saturation | 1.01, 1.04 | 0.99, 1.05 | 0.92, 0.78 |
+
+A separate Studio API run on Spark with seed 1 gave 1.02, 1.05 for the unchanged
+prompt and 1.77, 1.00 for Brighter. Mean grayscale rose from 98 to 132 out of 255
+(source 100). This particular seed stayed closer to the source on the unchanged prompt
+and responded to exposure. The brighter result still increased edge energy.
+
+Compute sharpness from the four-neighbour Laplacian variance on a 512 × 512
+grayscale BOX resize, excluding the border. Compute saturation from the mean HSV
+S channel after a 256 × 256 RGB BOX resize. Divide each by its source value.
+CPU remeasurement of the seven archived PNGs gave mean absolute RGB differences at
+256 × 256 of 31.32/255 between native seed 7 outputs, 1.03 with CUDA noise on both
+engines and 0.55 with MLX noise on both. Relative to the input, the unchanged CUDA
+edit moved 24.86 with seed 7 and 3.92 with seed 1. The original PNG lacks a recorded
+source seed. The swap isolates the noise draw, but cannot prove replay caused every
+failure, or distinguish replay from an unlucky draw on this input.
+
+These samples establish seed sensitivity for this fixture. They do not establish
+how often it happens or whether other seeds recover each Look. Keep the original
+seed 7 verdicts below pending a multi-seed evaluation.
+
+#### Seed 7 edit results
 
 | Row | Option | Result |
 |---|---|---|
