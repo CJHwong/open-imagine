@@ -73,6 +73,26 @@ with sync_playwright() as tool:
         "a wide window keeps the form and the stage",
         page.locator("#form").is_visible() and page.locator("#image-stage").count() >= 0,
     )
+    # Touch browsers can leave :hover on the last button tapped.
+    for width, touch in ((600, True), (800, False), (900, True)):
+        middle = browser.new_page(viewport={"width": width, "height": 900}, has_touch=touch)
+        middle.goto(BASE + "/?workspace=video")
+        toggle = middle.locator("#controls-toggle")
+        toggle.wait_for()
+        panel = middle.locator("#controls-panel")
+        press = toggle.tap if touch else toggle.click
+        for shown in (False, True):
+            press()
+            toggle.evaluate("el => el.getAnimations().forEach(animation => animation.finish())")
+            fill = toggle.evaluate("el => getComputedStyle(el).backgroundColor")
+            check(
+                f"at {width}px the Controls highlight follows the panel (shown={shown})",
+                panel.is_visible() == shown
+                and toggle.get_attribute("aria-pressed") == str(shown).lower()
+                and (fill != "rgba(0, 0, 0, 0)") == shown,
+                fill,
+            )
+        middle.close()
     browser.close()
 
 if failures:

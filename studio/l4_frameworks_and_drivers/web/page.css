@@ -2068,7 +2068,8 @@
     .pane-switch { display: none; }
     aside { border-top: 0; border-left: 1px solid var(--line); min-width: 0; }
     .readout #controls-toggle { display: inline-flex; }
-    #controls-toggle[aria-pressed=true] { background: var(--chrome-3); }
+    /* A tap can leave :hover behind. Reserve the fill for the open panel. */
+    #controls-toggle[aria-pressed=false]:hover { background: transparent; }
     body[data-controls=hidden] .app { grid-template-columns: minmax(0, 1fr); }
     body[data-controls=hidden] aside { display: none; }
     body[data-pane] #form { display: flex; position: static; height: 100%; padding: 0; overflow: hidden; }
@@ -2196,6 +2197,12 @@
   }
   .stage-bar > .control-help { flex-basis: 100%; margin-top: 0; }
   .topbar .icon-btn.labeled-action { width: auto; height: 44px; min-height: 44px; padding: 0 10px; }
+  /* Keep the model picker clear of Controls when the panel shares the width. */
+  @media (min-width: 600px) and (max-width: 760px) {
+    body:not([data-controls=hidden]) .readout .icon-btn.labeled-action {
+      flex-direction: column; gap: 2px; padding: 0 4px;
+    }
+  }
   #workspace-toggle.labeled-action { position: relative; width: max-content; height: auto;
     min-width: 52px; min-height: 44px; padding: 3px 22px 3px 10px; }
   .workspace-symbols { display: contents; }
