@@ -139,6 +139,11 @@ function entriesFor(workspace, capabilities) {
 
 function stepsFor(workspace, capabilities) {
   const steps = STEPS[workspace] || STEPS.image;
+  // An image model with no Looks gets no step that offers one, as its reference rows do.
+  if (workspace === 'image') {
+    const looks = (capabilities.modes || []).some(mode => mode.looks?.length);
+    return looks ? steps : steps.filter(([nameKey]) => nameKey !== 'guide.steps.image.look.name');
+  }
   if (workspace !== 'video') return steps;
   const edit = capabilities.modes?.some(mode => mode.id === 'edit');
   // A model without an edit mode gets no step about editing, and no sentence
