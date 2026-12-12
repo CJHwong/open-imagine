@@ -45,7 +45,7 @@ def distance(first: Image.Image, second: Image.Image) -> float:
 
 @pytest.mark.live
 def test_live_qwen21_cuda_generates_a_picture_and_starts_from_one():
-    config = load_config(Path(__file__).resolve().parents[6] / "studio.toml")
+    config = load_config(Path(__file__).resolve().parents[6] / "studio.cuda.toml")
     gateway = qwen21_cuda_backend(config)
     studio = assemble_studio(
         {"qwen_image_2_1_turbo": gateway},
