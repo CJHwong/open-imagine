@@ -1,0 +1,203 @@
+"""One language model on mlx-vlm, in this process, on the GPU thread.
+
+mlx-vlm 0.7.3 loads both kinds the POC needs through one call: a native multimodal model
+such as Gemma 3, whose vision tower reads the pictures, and a text-only model such as Qwen3,
+which has no tower. The runtime is one inference mechanism; the model's identity and what it
+reads come from its capability record, never from a branch here.
+
+Two costs dominate a request: reading the guide (prefill) and writing the answer (decode).
+The guide is the same for every request of one profile mode, so the gateway keeps a prefix
+cache of the last request's tokens and their KV state. mlx-vlm trims the cache back to the
+shared prefix and reads only the new suffix. A request with pictures neither reads nor writes
+the cache, and it empties the cache: mlx-vlm compares token ids only, and two pictures of the
+same size give the same ids, so a kept cache could answer with the last caller's picture. A model whose attention window wraps,
+such as Gemma 3's sliding layers past 1024 tokens, cannot trim back, and mlx-vlm reads the
+whole prompt again; the reply reports the cached tokens it used, so a measurement shows it.
+
+The cache holds the last prompt in memory only, and it goes with the weights on release.
+"""
+
+import contextlib
+import gc
+import io
+import math
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, cast
+
+from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l1_entities.image_job import ReferenceImage
+from studio.l1_entities.language_capabilities import LanguageCapabilities
+from studio.l1_entities.prompt_assistance import LanguageReply
+from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
+
+# A picture costs vision tokens by its size on some towers. The language model reads a
+# picture to know what it shows, so about a megapixel is enough, and a 12 MP phone photo
+# would cost many times the tokens for no better prompt.
+PICTURE_PIXELS = 1024 * 1024
+
+# The most tokens one picture adds beside its placeholder text, for the context check. Gemma 3
+# spends 256; a tower that tiles a megapixel can spend more, and the check is an estimate.
+IMAGE_TOKENS = 1024
+
+
+def smaller_picture(png: bytes, pixels: int = PICTURE_PIXELS):
+    """The picture as an RGB PIL image of about `pixels`, with its shape kept."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as found:
+        picture = found.convert("RGB")
+    width, height = picture.size
+    if width * height <= pixels:
+        return picture
+    scale = math.sqrt(pixels / (width * height))
+    return picture.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.Resampling.LANCZOS)
+
+
+class MlxVlmLanguageModelGateway(LanguageModelGateway):
+    def __init__(
+        self,
+        capabilities: LanguageCapabilities,
+        repo: str,
+        sampling: Mapping[str, Any],
+        prefix_cache: bool = True,
+        clock: Callable[[], float] = time.perf_counter,
+    ):
+        self._capabilities = capabilities
+        self._repo = repo
+        self._sampling = dict(sampling)
+        self._prefix_cache = prefix_cache
+        self._clock = clock
+        self._resident: tuple[Any, Any, dict] | None = None
+        self._cache_state: Any = None
+
+    def capabilities(self) -> LanguageCapabilities:
+        return self._capabilities
+
+    def is_loaded(self) -> bool:
+        return self._resident is not None
+
+    def load(self) -> None:
+        if self._resident is not None:
+            return
+        from huggingface_hub import logging as hub_logging
+        from huggingface_hub.utils import disable_progress_bars
+        from mlx_vlm import load
+        from mlx_vlm.utils import load_config
+
+        # The server keeps its terminal quiet; the hub prints a bar even for a cached model.
+        disable_progress_bars()
+        hub_logging.set_verbosity_error()
+        repo = str(Path(self._repo).expanduser())
+        config = load_config(repo)
+        if self._capabilities.reads_images and "vision_config" not in config:
+            raise InvalidJob(f"{self._capabilities.name} declares image input, but {self._repo} has no vision tower.")
+        model, processor = load(repo)
+        self._resident = (model, processor, config)
+        self._cache_state = self._new_cache_state()
+
+    def prepare(self) -> None:
+        try:
+            self.load()
+        finally:
+            self.release()
+
+    def release(self) -> None:
+        if self._resident is None:
+            return
+        self._resident = None
+        self._cache_state = None
+        import mlx.core as mx
+
+        gc.collect()
+        mx.clear_cache()
+
+    def generate(
+        self,
+        system: str,
+        user: str,
+        images: tuple[ReferenceImage, ...],
+        max_tokens: int,
+        should_stop: Callable[[], bool],
+    ) -> LanguageReply:
+        if images and not self._capabilities.reads_images:
+            # The use case refuses this first; this line keeps the promise for any caller.
+            raise InvalidJob(f"{self._capabilities.name} reads text only.")
+        import mlx.core as mx
+        from mlx_vlm import stream_generate
+        from mlx_vlm.prompt_utils import apply_chat_template
+
+        # The load runs inside this one GPU-thread call, so no release from another request
+        # can land between the load and the first token.
+        loading = self._clock()
+        cold = self._resident is None
+        self.load()
+        load_seconds = self._clock() - loading if cold else 0.0
+        model, processor, config = cast(tuple[Any, Any, dict], self._resident)
+        pictures = [smaller_picture(image.png) for image in images]
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        formatted = cast(str, apply_chat_template(processor, config, messages, num_images=len(pictures)))
+        self._refuse_overflow(processor, formatted, len(pictures), max_tokens)
+        # The peak counter is process-wide; without a reset it reports an earlier image run.
+        mx.reset_peak_memory()
+        started = self._clock()
+        first = None
+        written: list[str] = []
+        last = None
+        # The sampler settings come first, so they can never replace the answer budget.
+        options: dict[str, Any] = {**self._sampling, "max_tokens": max_tokens, "verbose": False}
+        if pictures:
+            self._cache_state = self._new_cache_state()
+        elif self._cache_state is not None:
+            options["prompt_cache_state"] = self._cache_state
+        for segment in stream_generate(
+            model,
+            processor,
+            formatted,
+            # mlx-vlm passes a PIL image straight through, so no picture reaches the disk.
+            image=pictures or None,
+            **options,
+        ):
+            if first is None:
+                first = self._clock()
+            if should_stop():
+                raise Cancelled("stopped while writing the prompt")
+            written.append(segment.text)
+            last = segment
+        finished = self._clock()
+        if last is None or first is None:
+            raise InvalidJob(f"{self._capabilities.name} wrote nothing.")
+        return LanguageReply(
+            text="".join(written),
+            prompt_tokens=int(last.prompt_tokens),
+            generated_tokens=int(last.generation_tokens),
+            prefill_seconds=first - started,
+            generate_seconds=finished - first,
+            cached_prompt_tokens=int(last.cached_tokens),
+            peak_memory_gib=float(last.peak_memory) * 1e9 / 1024**3,
+            load_seconds=load_seconds,
+            truncated=last.finish_reason == "length",
+        )
+
+    def _refuse_overflow(self, processor, formatted: str, pictures: int, max_tokens: int) -> None:
+        """Refuse a prompt that leaves no room for the answer, before any token is read.
+
+        A picture's tokens are not in the text; IMAGE_TOKENS is the most one costs here.
+        """
+        tokenizer = getattr(processor, "tokenizer", processor)
+        needed = len(tokenizer.encode(formatted)) + pictures * IMAGE_TOKENS + max_tokens
+        if needed > self._capabilities.context_tokens:
+            raise InvalidJob(
+                f"{self._capabilities.name} holds {self._capabilities.context_tokens} tokens; this request needs about "
+                f"{needed}, the guide and the answer included."
+            )
+
+    def _new_cache_state(self):
+        if not self._prefix_cache:
+            return None
+        with contextlib.suppress(ImportError):
+            from mlx_vlm.generate.common import PromptCacheState
+
+            return PromptCacheState()
+        return None

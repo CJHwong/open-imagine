@@ -463,6 +463,7 @@ def test_the_full_precision_flag_reaches_the_settings_file(tmp_path, monkeypatch
         visible=None,
         visible_video=None,
         visible_voice=None,
+        visible_language=None,
         memory_policy=None,
         memory_boundary_percent=None,
         queue_max_size=None,
@@ -493,6 +494,7 @@ def test_the_all_backends_flag_offers_every_model_the_studio_can_build(tmp_path,
         visible=None,
         visible_video=None,
         visible_voice=None,
+        visible_language=None,
         memory_policy=None,
         memory_boundary_percent=None,
         queue_max_size=None,
@@ -501,6 +503,7 @@ def test_the_all_backends_flag_offers_every_model_the_studio_can_build(tmp_path,
         seen["visible"] = visible
         seen["visible_video"] = visible_video
         seen["visible_voice"] = visible_voice
+        seen["visible_language"] = visible_language
         raise SystemExit(0)
 
     monkeypatch.setattr(entry, "load_config", fake_load_config)
@@ -513,6 +516,7 @@ def test_the_all_backends_flag_offers_every_model_the_studio_can_build(tmp_path,
     assert "qwen_image_2_1_turbo" in seen["visible"]
     assert seen["visible_video"] == tuple(entry.VIDEO_BACKEND_FACTORIES)
     assert seen["visible_voice"] == tuple(entry.VOICE_BACKEND_FACTORIES)
+    assert seen["visible_language"] == tuple(entry.LANGUAGE_MODEL_FACTORIES)
 
 
 def test_the_all_backends_flag_includes_installed_plugins(tmp_path, monkeypatch):
@@ -531,6 +535,7 @@ def test_the_all_backends_flag_includes_installed_plugins(tmp_path, monkeypatch)
         visible=None,
         visible_video=None,
         visible_voice=None,
+        visible_language=None,
         memory_policy=None,
         memory_boundary_percent=None,
         queue_max_size=None,
@@ -539,6 +544,7 @@ def test_the_all_backends_flag_includes_installed_plugins(tmp_path, monkeypatch)
         seen["visible"] = visible
         seen["visible_video"] = visible_video
         seen["visible_voice"] = visible_voice
+        seen["visible_language"] = visible_language
         raise SystemExit(0)
 
     monkeypatch.setattr(entry, "load_config", fake_load_config)
@@ -551,6 +557,7 @@ def test_the_all_backends_flag_includes_installed_plugins(tmp_path, monkeypatch)
     assert "qwen_image_2_1_turbo" in seen["visible"]
     assert seen["visible_video"] == (*entry.VIDEO_BACKEND_FACTORIES, "external_video")
     assert seen["visible_voice"] == (*entry.VOICE_BACKEND_FACTORIES, "external_voice")
+    assert seen["visible_language"] == (*entry.LANGUAGE_MODEL_FACTORIES, "external_language")
 
 
 def test_without_the_flag_the_settings_file_decides_what_is_offered(tmp_path, monkeypatch):
@@ -563,6 +570,7 @@ def test_without_the_flag_the_settings_file_decides_what_is_offered(tmp_path, mo
         visible=None,
         visible_video=None,
         visible_voice=None,
+        visible_language=None,
         memory_policy=None,
         memory_boundary_percent=None,
         queue_max_size=None,
@@ -571,6 +579,7 @@ def test_without_the_flag_the_settings_file_decides_what_is_offered(tmp_path, mo
         seen["visible"] = visible
         seen["visible_video"] = visible_video
         seen["visible_voice"] = visible_voice
+        seen["visible_language"] = visible_language
         raise SystemExit(0)
 
     monkeypatch.setattr(entry, "load_config", fake_load_config)
@@ -582,6 +591,7 @@ def test_without_the_flag_the_settings_file_decides_what_is_offered(tmp_path, mo
     assert seen["visible"] is None
     assert seen["visible_video"] is None
     assert seen["visible_voice"] is None
+    assert seen["visible_language"] is None
 
 
 def test_a_named_list_of_backends_is_what_the_page_offers(tmp_path):

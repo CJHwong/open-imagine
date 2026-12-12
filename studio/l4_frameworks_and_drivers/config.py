@@ -19,6 +19,8 @@ HOST_KEYS = frozenset(
         "visible_voice_backends",
         "default_music_backend",
         "visible_music_backends",
+        "default_language_model",
+        "visible_language_models",
         "require_memory_estimate",
         "settings_path",
     }
@@ -50,6 +52,10 @@ class Config:
 
     default_music_backend: str = "yue_2"
     visible_music_backends: tuple[str, ...] = ("yue_2",)
+
+    default_language_model: str = "qwen3_4b_instruct"
+    visible_language_models: tuple[str, ...] = ("qwen3_4b_instruct", "gemma_3_12b")
+    """The Prompt Assistant's language models. A file without the key offers both built-ins."""
 
     require_memory_estimate: bool = False
     memory_policy: str = "immediate"
@@ -114,6 +120,7 @@ def load_config(
     visible: tuple[str, ...] | None = None,
     visible_video: tuple[str, ...] | None = None,
     visible_voice: tuple[str, ...] | None = None,
+    visible_language: tuple[str, ...] | None = None,
     memory_policy: str | None = None,
     memory_boundary_percent: int | None = None,
     queue_max_size: int | None = None,
@@ -134,6 +141,14 @@ def load_config(
     visible_voice = _offered(visible_voice, raw, "visible_voice_backends", default_voice)
     default_music = raw.get("default_music_backend", "yue_2")
     visible_music = _offered(None, raw, "visible_music_backends", default_music)
+    default_language = raw.get("default_language_model", Config.default_language_model)
+    if not isinstance(default_language, str) or not default_language.strip():
+        raise ConfigError("default_language_model in studio.toml must be a model id")
+    visible_language = (
+        _offered(visible_language, raw, "visible_language_models", default_language)
+        if visible_language is not None or "visible_language_models" in raw
+        else tuple(dict.fromkeys((default_language, *Config.visible_language_models)))
+    )
     required = raw.get("require_memory_estimate", False)
     if not isinstance(required, bool):
         raise ConfigError("require_memory_estimate in studio.toml must be true or false")
@@ -218,6 +233,8 @@ def load_config(
         visible_voice_backends=visible_voice,
         default_music_backend=default_music,
         visible_music_backends=visible_music,
+        default_language_model=default_language,
+        visible_language_models=visible_language,
     )
 
 
