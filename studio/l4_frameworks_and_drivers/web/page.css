@@ -729,6 +729,10 @@
   /* The preview draws its own labelled play button. A phone WebView also draws one in the
      middle of a paused clip, and the two stacked on top of each other. */
   #video-preview::-webkit-media-controls-overlay-play-button { display: none; }
+  /* A phone has its own volume keys, so the player's bar keeps only time and position. */
+  @media (max-width: 599px) {
+    #video-preview::-webkit-media-controls-mute-button { display: none; }
+  }
   .video-render-placeholder { position: relative; display: grid; place-items: center;
     align-self: center; justify-self: center; align-items: center; width: min(100%, 1200px);
     height: auto; max-height: 100%; aspect-ratio: var(--video-render-ratio);
@@ -760,10 +764,12 @@
   @keyframes video-render-sweep { from { transform: translateX(-110%); } to { transform: translateX(320%); } }
   .video-render-percent { color: #b7aaa0; font: 12px/1 var(--mono); letter-spacing: .14em;
     font-variant-numeric: lining-nums tabular-nums; }
-  .video-play-overlay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
+  /* The selector outranks .labeled-action.icon-only, which sets position: relative further down:
+     at its weight the button fell out of the video into the page flow, below the content. */
+  .video-preview-pane > .video-play-overlay.labeled-action { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
     display: grid; place-items: center; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%;
     background: #000000a6; color: #fff; cursor: pointer; }
-  .video-play-overlay[hidden] { display: none; }
+  .video-preview-pane > .video-play-overlay[hidden] { display: none; }
   .video-play-overlay .icon { width: 28px; height: 28px; fill: currentColor; stroke: none; }
   .video-play-overlay:hover { background: #000000c7; }
   .video-preview-pane { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;

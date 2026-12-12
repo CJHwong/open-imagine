@@ -191,6 +191,13 @@ def verify_phone_app(browser, width, locale, in_app):
         check(case + ": the model name shows in full", not name["truncated"], name)
         check(case + ": the header holds no phone control", page.locator(".topbar #phone-connection").count() == 0)
         open_settings(page, "phone")
+        pair = page.locator("#settings-panel-phone .settings-card:has(#settings-phone-open)")
+        check(case + ": one pairing card exists", pair.count() == 1, pair.count())
+        # The pairing code stays on a computer: never in the app, and not at phone width.
+        if in_app or width < 600:
+            check(case + ": the pairing card is hidden", pair.is_hidden())
+        else:
+            check(case + ": the pairing card shows", pair.is_visible())
         row = page.locator("#settings-phone-app")
         if not in_app:
             check(case + ": the app's connection row is absent", row.is_hidden())
@@ -232,12 +239,14 @@ def verify_phone_app(browser, width, locale, in_app):
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     try:
-        for width, locale in product((1440, 390), ("en", "zh-TW")):
-            verify_case(browser, width, locale)
+        # A phone never opens the pairing dialog, so its layout is checked at desktop width.
+        for locale in ("en", "zh-TW"):
+            verify_case(browser, 1440, locale)
         verify_first_pairing(browser)
         for locale, in_app in product(("en", "zh-TW"), (False, True)):
             verify_phone_app(browser, 390, locale, in_app)
         verify_phone_app(browser, 1440, "en", True)
+        verify_phone_app(browser, 1440, "en", False)
     finally:
         browser.close()
 
