@@ -999,6 +999,11 @@
   let videoPlanTimer = null;
   let videoPlanToken = 0;
   let videoPlanKey = '';
+  // A plan was asked for a form that no longer matches the answer yet. The run waits for it
+  // before it submits, so a label the plan is about to move names the still it was written for.
+  let videoPlanPending = false;
+  // One press waits at a time, so two quick presses after a reorder cannot make two runs.
+  let videoSubmitWaiting = false;
 
   // The references are the page's array, not the form's, because a run posts it
   // and `verify_capabilities.py` reads it by name out of the page's global
@@ -2685,12 +2690,15 @@
     let order;
     try {
       body = videoPlanBody(videoRunSettings());
-      // The ids the plan will name, in the order it names them, taken with the body.
+      // The ids the plan will name, in the order it names them, taken with the body. Timed
+      // stills are packed by frame, so a label belongs to frame order, not the order the person
+      // added the stills. Insertion order here named the wrong still's bytes.
       const mode = videoModeInForce();
-      const keyframes = mode.max_references > 0 ? videoStudio.imageReferences : [];
+      const keyframes = mode.max_references > 0 ? videoStudio.sortedReferences() : [];
       order = videoStudio.planOrder ? videoStudio.planOrder(Boolean(mode.source_label), keyframes) : null;
     } catch (error) {
       // The form is not a run yet. The button says why, and no figure is owed.
+      videoPlanPending = false;
       return;
     }
     // A seed changes the run, not its cost, so it stays out of the key. The order of the ids is
@@ -2698,6 +2706,7 @@
     const key = JSON.stringify(Object.assign({}, body, {seed: undefined, order: order}));
     if (key === videoPlanKey) return;
     videoPlanKey = key;
+    videoPlanPending = true;
     videoPlanText = '';
     clearTimeout(videoPlanTimer);
     const token = ++videoPlanToken;
@@ -2730,12 +2739,26 @@
         // makes a new key and asks once more.
         videoPlanText = '';
       }
+      if (token === videoPlanToken) videoPlanPending = false;
       syncVideoGenerateButton();
     }, 400);
   }
 
-  // The media a plan leaves unpriced, by the name the plan gives it. A run with one of them
-  // has no time at all, and the button says so and names it, rather than showing nothing.
+  // The run waits, within a bound, for the plan it has just asked for. That answer rewrites
+  // the prompt's labels to their new owners; a submission before it names the previous still.
+  function waitForVideoPlan(limitMilliseconds) {
+    if (!videoPlanPending) return Promise.resolve();
+    const started = performance.now();
+    return new Promise(function (resolve) {
+      const poll = function () {
+        if (!videoPlanPending || performance.now() - started >= limitMilliseconds) resolve();
+        else window.setTimeout(poll, 25);
+      };
+      window.setTimeout(poll, 25);
+    });
+  }
+
+  // The media a plan leaves unpriced, by the name the plan gives it. A run with one of them  // has no time at all, and the button says so and names it, rather than showing nothing.
   const VIDEO_UNPRICED = {
     'Reference clips': 'page.video.unpriced.referenceClips',
     'Audio references': 'page.video.unpriced.audioReferences',
@@ -2813,7 +2836,18 @@
   }
 
   document.getElementById('video-generate').addEventListener('click', async function () {
-    if (videoRunState !== 'idle') return;
+    if (videoRunState !== 'idle' || videoSubmitWaiting) return;
+    // A label in the prompt is only as good as the plan that named it. Wait for the answer to
+    // a plan this form just asked for, or the run names a still that moved.
+    if (videoPlanPending && /<(Picture|Video|Audio) \d+>/.test(document.getElementById('video-prompt').value)) {
+      videoSubmitWaiting = true;
+      try {
+        await waitForVideoPlan(3000);
+      } finally {
+        videoSubmitWaiting = false;
+      }
+      if (videoRunState !== 'idle') return;
+    }
     const status = document.getElementById('video-request-status');
     // An edit runs at the clip's own geometry, since the shape and duration controls belong
     // to Generate; a generate run reads them off the form as it always has.
