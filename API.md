@@ -850,6 +850,11 @@ The constants are in the `estimate` field of each video model's capabilities.
 A voice or music figure is the figure that the voice or music form shows beside its run button.
 A voice plan needs the run's whole body, with its reference when the mode needs one, because the plan makes the run's own checks.
 A voice figure reads the length of speech in `estimate.audio_seconds`: the mode's `seconds`, or the length that the script produces.
+A mode whose `seconds` of 0 sizes the clip from the script declares `speech_rate` in its capability
+`estimate`: `han_per_second`, `words_per_second` and `minimum_seconds`. The length is the Han
+characters over the first rate plus the English words over the second, and at least the minimum.
+AuK's Design and Clone declare it, so their plans and the form price an automatic length. AuK's Edit
+does not: its 0 keeps the reference's length.
 A song figure grows with the lyrics only. The engine picks the song's length.
 `effective_options` holds the settings of the voice mode, such as `voice` and `ref_text`, or the settings of the song.
 It leaves out the script, the style, the lyrics, the score, the media and a drawn seed.

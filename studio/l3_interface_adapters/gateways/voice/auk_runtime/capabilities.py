@@ -4,6 +4,8 @@ Edit templates retain their measured instructions. Design templates adapt the
 upstream cookbook and demo descriptions. They expose separate voice attributes.
 """
 
+from dataclasses import replace
+
 from studio.l1_entities.voice_capabilities import (
     Capabilities,
     Choice,
@@ -14,6 +16,7 @@ from studio.l1_entities.voice_capabilities import (
     Template,
 )
 from studio.l3_interface_adapters.gateways.template_translations import translate_templates
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import AUK_SPEECH_RATE
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.template_translations import TRANSLATIONS
 
 SECONDS = ParamSpec(
@@ -300,7 +303,14 @@ EDIT_TEMPLATES = translate_templates(EDIT_TEMPLATES, TRANSLATIONS, locale="zh-TW
 def _modes(
     estimate: Estimate, design_estimate: Estimate | None = None, call_seconds: ParamSpec = SECONDS
 ) -> tuple[ModeSpec, ...]:
-    # The text-only mode leads, as Generate does on Drama-3: the form opens on it.
+    # The text-only mode leads, as Generate does on Drama-3: the form opens on it. Design and
+    # Clone fit their speech into a length computed from the script when `seconds` is 0, so
+    # their estimates carry the rates of that length. Edit keeps the reference's length. The
+    # length is the engine's own rule. The time per audio second of an automatic run was
+    # measured for Flash only (docs/reference/measured-memory-and-time.md, 2026-12-12); Base
+    # applies its fixed-length constants to it.
+    design_estimate = replace(design_estimate or estimate, speech_rate=AUK_SPEECH_RATE)
+    clone_estimate = replace(estimate, speech_rate=AUK_SPEECH_RATE)
     return (
         ModeSpec(
             id="design",
@@ -309,7 +319,7 @@ def _modes(
             text_hint="What the voice should say. Describe the voice in Voice description.",
             text_required="Write what the voice should say.",
             templates=DESIGN_TEMPLATES,
-            estimate=design_estimate or estimate,
+            estimate=design_estimate,
         ),
         ModeSpec(
             id="clone",
@@ -319,7 +329,7 @@ def _modes(
             text_required="Write what the voice should say.",
             min_references=1,
             max_references=1,
-            estimate=estimate,
+            estimate=clone_estimate,
         ),
         ModeSpec(
             id="edit",
