@@ -719,7 +719,7 @@
   .video-tv-frame { display: grid; grid-template-rows: minmax(0, 1fr) 28px; flex: none; min-width: 0; min-height: 0;
     padding: 8px 9px 0; overflow: hidden; border: 1px solid #55514c; border-radius: 10px;
     background: linear-gradient(145deg, #282522, #121110); box-shadow: 0 18px 42px rgba(0, 0, 0, .48); }
-  .video-tv-screen { display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden;
+  .video-tv-screen { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-width: 0; min-height: 0; overflow: hidden;
     border: 1px solid rgba(255, 255, 255, .09); border-radius: 3px; background: #050505;
     color-scheme: dark; }
   .video-tv-screen > .video-preview-pane { width: 100%; height: 100%; }
@@ -780,7 +780,7 @@
   .video-preview-pane > .video-play-overlay.labeled-action:hover { background: #000000c7; }
   .video-preview-pane { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 8px; width: 100%; height: 100%; min-height: 0; }
-  .video-preview-pane video { display: block; max-width: 100%; max-height: 100%; background: #0b0b0b;
+  .video-preview-pane video { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; background: #0b0b0b;
     box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
   .video-preview-pane video[hidden], .video-preview-stub[hidden] { display: none; }
   .video-source-label { max-width: 100%; color: #d8d0c8; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1657,7 +1657,7 @@
   .music-stub-note { margin: 0 0 12px; }
   .music-song .music-song-title { margin: 0 0 12px; font: 500 clamp(22px, 2.6vw, 34px)/1.2 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere; }
   .music-song-style { margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-  .music-artwork { max-width: min(360px, calc(100cqh - 142px)); min-width: 0; min-height: 0; justify-self: center; position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; align-self: start;
+  .music-artwork { container: artwork / inline-size; max-width: min(360px, calc(100cqh - 142px)); min-width: 0; min-height: 0; justify-self: center; position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; align-self: start;
     overflow: hidden; border: 1px solid var(--line-strong); border-radius: 8px; background: linear-gradient(145deg, #7b6153, #302b35 75%); box-shadow: 0 16px 36px #0003; }
   .music-artwork > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .music-artwork.has-cover .music-turntable { position: absolute; bottom: 12px; right: 12px; transform: scale(.6); transform-origin: right bottom; }
@@ -1805,15 +1805,24 @@
     .music-artwork:not(.has-cover) .music-turntable { transform: scale(.65); }
     .music-playback-label { top: 6px; left: 6px; padding: 4px 6px; font-size: 9px; white-space: nowrap; }
   }
-  @container music-preview (max-width: 600px) and (max-height: 320px) {
-    .music-song:not(.is-score) { grid-template-columns: 80px minmax(0, 1fr);
+  /* In a short preview the cover and title share the row above the transport. */
+  @container music-preview (max-width: 600px) and (max-height: 480px) {
+    .music-song:not(.is-score) { grid-template-columns: min(40%, 200px, max(72px, 100cqh - 140px)) minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr) auto; gap: 8px 16px; }
     .music-song:not(.is-score) .music-track-body { grid-column: 2; grid-row: 1; }
     .music-song:not(.is-score) .music-player { grid-column: 1 / -1; grid-row: 2; }
     .music-song.shows-lyrics .music-track-body { grid-column: 1 / -1; }
     .music-song .music-song-title { font-size: 22px; margin-bottom: 6px; }
-    .music-artwork:not(.has-cover) .music-turntable { transform: scale(.5); }
-    .music-playback-label { display: none; }
+    .music-song:not(.is-score) .music-artwork { width: 100%; }
+  }
+  @container artwork (max-width: 220px) {
+    .music-playback-label, .music-artwork.has-cover .music-turntable { display: none; }
+  }
+  @container artwork (min-width: 164px) and (max-width: 220px) {
+    .music-artwork:not(.has-cover) .music-turntable { transform: scale(.9); }
+  }
+  @container artwork (max-width: 112px) {
+    .music-artwork:not(.has-cover) .music-turntable { transform: scale(.44); }
   }
   /* A narrow window shows one pane at a time: the preview, the gallery or the controls.
      The switch floats above all three, and a page opens on the preview. */

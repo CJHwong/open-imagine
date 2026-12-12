@@ -469,7 +469,7 @@ class VideoStudio extends LitElement {
     this.renderImageReferences();
     this.renderSourceVideos();
     this.renderSelectedClip();
-    const preview = this.querySelector('#video-preview-root');
+    const preview = this.querySelector('#video-preview-content-root');
     if (preview) {
       this.previewResizeObserver = new ResizeObserver(() => this.fitVideoMonitor());
       this.previewResizeObserver.observe(preview);
@@ -3823,10 +3823,14 @@ class VideoStudio extends LitElement {
     const preview = this.querySelector('#video-preview-content-root');
     if (!monitor || !preview || !preview.clientWidth || !preview.clientHeight) return;
     const ratio = Number(monitor.dataset.mediaRatio) || 16 / 9;
-    const screenWidth = Math.min(1180, preview.clientWidth - 20, (preview.clientHeight - 38) * ratio);
-    if (screenWidth <= 0) return;
-    monitor.style.width = Math.floor(screenWidth + 20) + 'px';
-    monitor.style.height = Math.floor(screenWidth / ratio + 38) + 'px';
+    // Include the screen borders and the actual footer row, which collapses on phones.
+    const screen = monitor.querySelector('.video-tv-screen');
+    const insetX = monitor.offsetWidth - screen.clientWidth;
+    const insetY = monitor.offsetHeight - screen.clientHeight;
+    const width = Math.min(1180, preview.clientWidth - insetX, (preview.clientHeight - insetY) * ratio);
+    if (width <= 0) return;
+    monitor.style.width = Math.floor(width + insetX) + 'px';
+    monitor.style.height = Math.floor(width / ratio + insetY) + 'px';
   }
 
   // Sampler steps cover denoising. Decoding and saving still follow the last step,

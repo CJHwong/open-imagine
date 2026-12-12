@@ -74,6 +74,39 @@ def main():
             assert abs(bounds["title"]["top"] - bounds["artwork"]["top"]) <= 2, bounds
             assert bounds["lyrics"]["height"] >= 64, bounds
             assert bounds["lyrics"]["bottom"] <= bounds["player"]["top"] + 1, bounds
+        # At a short phone height the cover and title can share a row. Neither a
+        # generated cover nor the default record player should be clipped or obscured.
+        for width, height in [(500, 594), (390, 580), (320, 540)]:
+            page.set_viewport_size({"width": width, "height": height})
+            for has_cover in (True, False):
+                current.evaluate(
+                    """(card, cover) => {
+                  const art = card.querySelector('.music-artwork');
+                  art.classList.toggle('has-cover', cover);
+                  art.querySelector('img').hidden = !cover;
+                }""",
+                    has_cover,
+                )
+                bounds = current.evaluate("""card => {
+                  const box = selector => card.querySelector(selector).getBoundingClientRect();
+                  const art = box('.music-artwork'), deck = box('.music-turntable');
+                  return {width: art.width, height: art.height, right: art.right,
+                    title: box('.music-song-title').left, label: box('.music-playback-label').width,
+                    complete: deck.left >= art.left && deck.right <= art.right &&
+                      deck.top >= art.top && deck.bottom <= art.bottom,
+                    player: box('.music-player').top, bottom: art.bottom,
+                    play: box('.music-play').bottom, pane: card.closest('.music-preview-pane').getBoundingClientRect().bottom};
+                }""")
+                assert bounds["width"] >= min(160, (width - 36) * 0.35), bounds
+                assert abs(bounds["height"] - bounds["width"]) <= 1, bounds
+                assert bounds["right"] <= bounds["title"] and bounds["bottom"] <= bounds["player"], bounds
+                assert bounds["label"] == 0 and (has_cover or bounds["complete"]), bounds
+                assert bounds["play"] <= bounds["pane"], bounds
+        current.evaluate("""card => {
+          const art = card.querySelector('.music-artwork');
+          art.classList.add('has-cover');
+          art.querySelector('img').hidden = false;
+        }""")
         for width, height in [(390, 844), (360, 740)]:
             page.set_viewport_size({"width": width, "height": height})
             page.locator(".music-preview-pane").evaluate("pane => pane.scrollTop = 0")
