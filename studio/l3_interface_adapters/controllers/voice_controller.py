@@ -143,7 +143,9 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     seed = payload.get("seed")
     if seed is None or seed == "":
         seed = secrets.randbelow(2**32)
-    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**32:
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise InvalidJob("seed must be a whole number between 0 and 4294967295", "setting.whole", setting="seed")
+    if not 0 <= seed < 2**32:
         raise InvalidJob(
             "seed must be a whole number between 0 and 4294967295",
             "setting.range",

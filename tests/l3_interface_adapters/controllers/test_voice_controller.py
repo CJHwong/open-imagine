@@ -607,6 +607,14 @@ EDIT = {"mode": "edit", "reference": _reference()}
             "setting.range",
             {"setting": "seed", "low": "0", "high": "4294967295"},
         ),
+        # A value of the wrong type is named as a type fault, not as a range fault.
+        (
+            {**DESIGN, "seed": 1.5},
+            None,
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.whole",
+            {"setting": "seed"},
+        ),
         (
             {**EDIT, "template": "missing"},
             None,

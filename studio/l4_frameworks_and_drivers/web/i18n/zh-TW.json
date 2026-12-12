@@ -1907,7 +1907,7 @@
   "error.voice.template_locale": "範本語言必須是語言代碼。",
   "error.voice.template_blank": "請填寫範本的「{setting}」欄位。",
   "error.voice.reference_wav": "參考錄音缺少 WAV 資料。",
-  "error.voice.reference_size": "參考錄音超過 32 MB。",
+  "error.voice.reference_size": "參考錄音超過 32 MiB。",
   "error.voice.reference_unreadable": "無法讀取參考錄音的音訊。",
   "error.voice.reference_length": "參考錄音必須是 120 秒以內的有效音訊。",
   "error.voice.seconds_calls": "長度只能設定單次生成，但這段文字需要分成 {count} 次。請把長度設為 0，或縮短文字。",
