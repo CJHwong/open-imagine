@@ -640,6 +640,85 @@ def check_plan_before_submit(browser, files):
     page.close()
 
 
+def check_stale_plan_is_dropped(browser, files):
+    """Two plans are in flight for different forms. The newer answer must own the labels and
+    the figure, even when the older answer arrives last."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    hold = {"next": 0}
+    held = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        if hold["next"] > 0:
+            hold["next"] -= 1
+            held.append((route, body))
+            return
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '73';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    add(page, files["a.png"], count=1)
+    page.locator("#video-pictures [data-action=picture-to-keyframe]").first.click()
+    page.wait_for_function("() => videoStudio.imageReferences.length === 1", timeout=10000)
+    page.wait_for_function("() => videoStudio.planLabels.size === 1", timeout=8000)
+    hold["next"] = 2
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '121';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    page.wait_for_timeout(700)
+    add(page, files["b.png"], count=1)
+    page.locator("#video-pictures [data-action=picture-to-keyframe]").first.click()
+    page.wait_for_function("() => videoStudio.imageReferences.length === 2", timeout=10000)
+    page.wait_for_timeout(700)
+    check("both forms asked the plan", len(held) == 2, str(len(held)))
+    for route, body in reversed(held):  # the newer answer lands first
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+    page.wait_for_timeout(500)
+    state = page.evaluate(
+        """() => ({
+          labels: videoStudio.planLabels.size,
+          buttons: document.querySelectorAll('.video-keyframe-labels .video-picture-label').length,
+        })"""
+    )
+    check(
+        "the newer plan owns both labels after the older one lands",
+        state["labels"] == 2 and state["buttons"] == 2,
+        str(state),
+    )
+    check("no page error (stale plan)", not errors, str(errors))
+    page.close()
+
+
 def served_kinds(mode_id):
     """The reference kinds the served MiniMax H3 record declares on one mode."""
     with urllib.request.urlopen(BASE + "/api/v1/state", timeout=30) as answer:
@@ -1395,6 +1474,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_hidden_keyframes(browser, files)
     check_keyframe_label_owners(browser, files)
     check_plan_before_submit(browser, files)
+    check_stale_plan_is_dropped(browser, files)
     check_heading(browser, files)
     check_edit_extras(browser, files)
     check_gallery_doors(browser, files)

@@ -38,7 +38,7 @@ SHELL = """<!doctype html><html><body>
 window.studioI18n = {t: key => key, plural: (count, forms) => (typeof forms === 'string' ? forms : forms.other),
   number: value => String(value), date: value => String(value), locale: () => 'en',
   seconds: value => value + ' s', clock: value => String(value),
-  label: (kind, id, english) => english};
+  label: (kind, id, english) => english, refusal: () => ''};
 window.importedImages = [];
 window.notices = [];
 document.addEventListener('operations-ready', event => {
