@@ -24,6 +24,7 @@ from studio.l1_entities.errors import (
     StudioError,
     UnreadableImage,
     UploadBusy,
+    refusal_fields,
 )
 from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.video_capabilities import MAX_CLIP_MEGABYTES
@@ -378,7 +379,7 @@ def make_handler(
             try:
                 form = self._read_form()
             except InvalidJob as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
             except UploadBusy as error:
                 self._send_busy(error)
@@ -453,7 +454,7 @@ def make_handler(
                     }
                 )
             except StudioError as error:
-                self._send_json({"error": str(error)}, status=503)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=503)
 
         def _local_operator(self) -> bool:
             host = self.headers.get("Host", "")
@@ -488,9 +489,9 @@ def make_handler(
                     connect.pairing_cancel()
                 self._send_json(connect.pairing_status())
             except InvalidJob as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
             except StudioError as error:
-                self._send_json({"error": str(error)}, status=409)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=409)
 
         def _connect_qr(self) -> None:
             if connect is None or not connect.status().running:
@@ -877,19 +878,19 @@ def make_handler(
             try:
                 return action(), 200
             except OperationMissing as error:
-                return {"error": str(error)}, 404
+                return {"error": str(error), **refusal_fields(error)}, 404
             except Cancelled:
                 return {"error": "Cancelled"}, 409
             except (InvalidJob, UnreadableImage) as error:
-                return {"error": str(error)}, 400
+                return {"error": str(error), **refusal_fields(error)}, 400
             except ModelNotReady as error:
                 return _not_ready(error, str(error)), 409
             except BackendBusy as error:
-                return {"error": str(error)}, 409
+                return {"error": str(error), **refusal_fields(error)}, 409
             except QueueFull as error:
-                return {"error": str(error)}, 429
+                return {"error": str(error), **refusal_fields(error)}, 429
             except StudioError as error:
-                return {"error": str(error)}, 503
+                return {"error": str(error), **refusal_fields(error)}, 503
             except Exception:
                 return unexpected_answer(self.path), 500
 
@@ -924,19 +925,19 @@ def make_handler(
                 self._send_busy(error)
                 return
             except (InvalidJob, UnreadableImage) as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
             except OperationMissing as error:
-                self._send_json({"error": str(error)}, status=404)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=404)
                 return
             except ModelNotReady as error:
                 self._send_json(_not_ready(error, str(error)), status=409)
                 return
             except BackendBusy as error:
-                self._send_json({"error": str(error)}, status=409)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=409)
                 return
             except StudioError as error:
-                self._send_json({"error": str(error)}, status=503)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=503)
                 return
             except Exception:
                 self._send_json(unexpected_answer(self.path), status=500)
@@ -957,13 +958,13 @@ def make_handler(
                 else:
                     cancelled = video_controller.cancel(payload)
             except OperationMissing as error:
-                self._send_json({"error": str(error)}, status=404)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=404)
                 return
             except BackendBusy as error:
-                self._send_json({"error": str(error)}, status=409)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=409)
                 return
             except InvalidJob as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
             if not cancelled:
                 self._send_json({"error": "This video render is no longer active."}, status=409)
@@ -1007,7 +1008,10 @@ def make_handler(
             except Exception as error:  # every failure reaches the page as one line
                 if as_json:
                     line = f"{type(error).__name__}: {error}"
-                    document = _not_ready(error, line) if isinstance(error, ModelNotReady) else {"error": line}
+                    if isinstance(error, ModelNotReady):
+                        document = _not_ready(error, line)
+                    else:
+                        document = {"error": line, **refusal_fields(error)}
                     return json.dumps(document, ensure_ascii=False)
                 return presenter.failure(error)
 
@@ -1019,7 +1023,7 @@ def make_handler(
                 self._send_busy(error)
                 return
             except StudioError as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
             self._send_bytes(image, 200, media_type)
 
@@ -1176,7 +1180,7 @@ def make_handler(
         def _send_busy(self, error: UploadBusy) -> None:
             """A body refused for room to be read. It is the answer a full queue gets, so
             a client treats both the same way: wait for the studio, then ask again."""
-            self._send_json({"error": str(error)}, status=429)
+            self._send_json({"error": str(error), **refusal_fields(error)}, status=429)
 
         def _send_json(self, payload: dict, status: int = 200, headers: dict[str, str] | None = None) -> None:
             self._send_bytes(

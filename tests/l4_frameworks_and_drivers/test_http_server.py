@@ -635,7 +635,7 @@ def test_a_form_the_engine_refuses_arrives_as_one_error_line(served):
     """A bad form value is the page's fault, not the server's, so it answers 200
     with a fragment the page can show."""
     status, _, body = call(served[1], "/generate", b"prompt=a cat&count=two")
-    assert status == 200 and body == '<div class="err">Bad form value: count must be a whole number</div>'
+    assert status == 200 and body == '<div class="err" data-form="1">count must be a whole number</div>'
 
 
 def test_the_cancel_route_answers_with_no_content(served):
@@ -682,6 +682,23 @@ def test_a_failed_rewrite_is_json_too(served):
     status, content_type, body = call(served[1], "/rewrite", b"prompt=&mode=generate")
     assert status == 200 and content_type == "application/json"
     assert json.loads(body)["error"] == "InvalidJob: Write something to rewrite first."
+
+
+def test_a_coded_rewrite_refusal_carries_its_code_in_the_json(served, monkeypatch):
+    """The rewrite route answers in JSON, so its refusal carries the code the other routes send."""
+    from studio.l3_interface_adapters.controllers.form_controller import FormController
+
+    def refuse(self, form):
+        raise StudioError("prompt must be a string", "setting.string", setting="prompt")
+
+    monkeypatch.setattr(FormController, "rewrite", refuse)
+    status, content_type, body = call(served[1], "/rewrite", b"prompt=a pear&mode=generate")
+    assert (status, content_type) == (200, "application/json")
+    assert json.loads(body) == {
+        "error": "StudioError: prompt must be a string",
+        "error_code": "setting.string",
+        "error_values": {"setting": "prompt"},
+    }
 
 
 def test_a_post_to_an_unknown_path_is_a_plain_not_found(served):

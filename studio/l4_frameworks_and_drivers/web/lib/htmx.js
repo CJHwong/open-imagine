@@ -285,7 +285,7 @@ async function submitBatch(parameters, headers) {
       headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
     if (!answer.ok) {
       const body = await answer.json().catch(() => ({}));
-      throw new Error(body.error || t('form.error.batchStart'));
+      throw new Error(refusal(body.error_code, body.error_values, body.error) || t('form.error.batchStart'));
     }
     const operation = await answer.json();
     nativeOperationId = operation.id;
@@ -473,8 +473,12 @@ function harvest() {
   page.renderStage();
 }
 
+// A refused form value with no sentence in the page's language keeps the server's English,
+// after the page's own words for the prefix.
 function refusalText(node) {
-  return refusal(node.dataset.code, JSON.parse(node.dataset.values || '{}'), node.textContent);
+  const text = refusal(node.dataset.code, JSON.parse(node.dataset.values || '{}'), '');
+  if (text) return text;
+  return node.dataset.form ? t('error.badForm', {message: node.textContent}) : node.textContent;
 }
 
 const handle = {

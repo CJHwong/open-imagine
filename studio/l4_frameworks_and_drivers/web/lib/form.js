@@ -13,7 +13,7 @@
 // modules for the same reason, and every later door is handed on to it.
 
 import './focus-editor.js';
-import {t, plural} from './i18n.js';
+import {t, plural, refusal} from './i18n.js';
 import {navigate} from './navigation.js';
 import {isImageFile, readImageFile} from './image-import.js';
 import {spell} from './time-format.js';
@@ -1485,7 +1485,7 @@ async function askRewriter(prompt, pictures) {
     result = null;
   }
   if (!result) throw new Error(t('form.error.rewriteUnavailable'));
-  if (!answer.ok || result.error) throw new Error(result.error || t('form.error.rewriteUnavailable'));
+  if (!answer.ok || result.error) throw new Error(refusal(result.error_code, result.error_values, result.error) || t('form.error.rewriteUnavailable'));
   return result;
 }
 

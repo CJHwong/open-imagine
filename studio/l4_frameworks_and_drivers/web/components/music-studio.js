@@ -2192,7 +2192,7 @@ class MusicStudio extends HTMLElement {
   async planCover(request) {
     const answer = await document.getElementById('model-download').post('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)});
     let operation = await answer.json();
-    if (!answer.ok) throw new Error(operation.error || t('music.cover.error.prepare'));
+    if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.cover.error.prepare'));
     if (!operation.id || !operation.status_url) throw new Error(t('music.cover.error.invalid_operation'));
     this.setOperation(operation);
     const owned = {id: operation.id, clientId: operation.client_id};
@@ -2213,7 +2213,7 @@ class MusicStudio extends HTMLElement {
         operation = await status.json();
       } catch (error) { if (Date.now() >= deadline) return timeout(); throw error; }
     }
-    if (operation.status !== 'succeeded') throw new Error(operation.error || (operation.status === 'cancelled' ? t('music.cover.error.artwork_cancelled') : t('music.cover.error.prepare')));
+    if (operation.status !== 'succeeded') throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || (operation.status === 'cancelled' ? t('music.cover.error.artwork_cancelled') : t('music.cover.error.prepare')));
     if (!operation.result_url) throw new Error(t('music.cover.error.unavailable'));
     if (Date.now() >= deadline) return timeout();
     let brief;
@@ -2252,7 +2252,7 @@ class MusicStudio extends HTMLElement {
       const answer = await document.getElementById('model-download').post('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({...parameters, kind: 'image', prompt, client_id: clientId})});
       const operation = await answer.json();
-      if (!answer.ok) throw new Error(operation.error || t('music.cover.error.start_failed'));
+      if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.cover.error.start_failed'));
       this.setOperation(operation);
     } catch (error) {
       try { await this.updateSong(song.id, item => item?.coverClientId === clientId ? {...item, coverError: error.message} : null); } catch (_) { /* Report the initiating error too. */ }
@@ -2306,7 +2306,7 @@ class MusicStudio extends HTMLElement {
       cover = {coverBlob: await response.blob(), coverPrompt: image.prompt, coverModel: operation.model, coverSeed: image.seed};
     }
     await this.updateSong(song.id, current => current?.coverClientId === clientId
-      ? {...current, ...cover, coverClientId: '', coverError: operation.status === 'succeeded' ? '' : operation.error || t('music.cover.error.cancelled')} : null);
+      ? {...current, ...cover, coverClientId: '', coverError: operation.status === 'succeeded' ? '' : refusal(operation.error_code, operation.error_values, operation.error) || t('music.cover.error.cancelled')} : null);
   }
   setTextView(id, mode) {
     const card = this.querySelector('.music-song[data-song-id="' + CSS.escape(id) + '"]');

@@ -199,7 +199,7 @@ async function cancelHidden() {
     if (answer.status === 409) page.notify('info', t('operation.hidden.none'));
     else if (!answer.ok) {
       const body = await answer.json().catch(() => ({}));
-      throw new Error(body.error || t('operation.error.notStopped'));
+      throw new Error(refusal(body.error_code, body.error_values, body.error) || t('operation.error.notStopped'));
     } else hiddenStopUntil = performance.now() + HIDDEN_STOP_MS;
     await poll();
   } catch (error) {
@@ -217,7 +217,7 @@ async function cancelActive() {
     const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId) + '/cancel', {method: 'POST'});
     if (!answer.ok) {
       const body = await answer.json().catch(() => ({}));
-      throw new Error(body.error || t('operation.error.notStopped'));
+      throw new Error(refusal(body.error_code, body.error_values, body.error) || t('operation.error.notStopped'));
     }
     await poll();
   } catch (error) {

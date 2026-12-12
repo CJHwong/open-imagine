@@ -10,7 +10,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict
 
-from studio.l1_entities.errors import Cancelled, InvalidJob, InvalidSetting, StudioError
+from studio.l1_entities.errors import Cancelled, InvalidJob, StudioError
 from studio.l1_entities.rewrite_progress import RewriteProgress
 from studio.l1_entities.run_progress import RunProgress
 from studio.l2_use_cases.describe_studio_use_case import StudioView
@@ -205,19 +205,15 @@ class HtmlPresenter:
     def failure(error: Exception) -> str:
         if isinstance(error, Cancelled):
             return f'<div class="hint">Cancelled ({html.escape(str(error))}).</div>'
-        if isinstance(error, InvalidSetting):
+        if not isinstance(error, StudioError):
+            return f'<div class="err">{html.escape(f"{type(error).__name__}: {error}")}</div>'
+        # The page writes a coded refusal in its own language, and puts its own words for
+        # "Bad form value:" before a refused form value it has no sentence for.
+        attributes = ' data-form="1"' if isinstance(error, InvalidJob) else ""
+        if error.code:
             values = html.escape(json.dumps(error.values), quote=True)
-            return (
-                f'<div class="err" data-code="{error.code}" data-values="{values}">'
-                f"{html.escape(f'Bad form value: {error}')}</div>"
-            )
-        if isinstance(error, InvalidJob):
-            message = f"Bad form value: {error}"
-        elif isinstance(error, StudioError):
-            message = str(error)
-        else:
-            message = f"{type(error).__name__}: {error}"
-        return f'<div class="err">{html.escape(message)}</div>'
+            attributes += f' data-code="{html.escape(error.code, quote=True)}" data-values="{values}"'
+        return f'<div class="err"{attributes}>{html.escape(str(error))}</div>'
 
     @staticmethod
     def progress(state: RunProgress) -> str:

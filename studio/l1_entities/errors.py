@@ -1,5 +1,19 @@
 class StudioError(Exception):
-    """A failure the page can explain to the user in one line."""
+    """A failure the page can explain to the user in one line. The message stays English for
+    an API client; `code` and `values` let a page write the same rule in its own language."""
+
+    def __init__(self, message: str = "", code: str = "", **values: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.values = values
+
+
+def refusal_fields(error: BaseException) -> dict[str, object]:
+    """The code and values a refusal carries for a page to translate, or nothing."""
+    code = getattr(error, "code", "")
+    if not isinstance(error, StudioError) or not code:
+        return {}
+    return {"error_code": code, "error_values": dict(error.values)}
 
 
 class InvalidJob(StudioError, ValueError):
@@ -7,13 +21,10 @@ class InvalidJob(StudioError, ValueError):
 
 
 class InvalidSetting(InvalidJob):
-    """A form value outside its setting's choices or range. The message stays English for an
-    API client; `code` and `values` let the page write the same rule in its own language."""
+    """A form value outside its setting's choices or range. It always carries a code."""
 
     def __init__(self, message: str, code: str, **values: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.values = values
+        super().__init__(message, code, **values)
 
 
 class RejectedInput(InvalidJob):
