@@ -720,7 +720,11 @@ class MusicStudio extends HTMLElement {
       if (index < 0) return;
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
         : event.key === 'ArrowRight' ? galleryStepIndex(buttons.length, index, 1) : event.key === 'ArrowLeft' ? galleryStepIndex(buttons.length, index, -1) : null;
-      if (next !== null) { event.preventDefault(); buttons[next].click(); buttons[next].focus(); }
+      if (next === null) return;
+      event.preventDefault();
+      if (next === index) return;
+      buttons[next].click();
+      buttons[next].focus();
     });
     window.addEventListener('storage', event => {
       if (event.key === 'studio-music-changed' && this.keeping) {

@@ -100,6 +100,7 @@ with sync_playwright() as playwright:
       window.motionStart = performance.now(); window.motionCounts = [];
       const watchMotion = () => {
         const count = [...grid.querySelectorAll('video-gallery-preview')].filter(item => item.frameIndex >= 0).length;
+        if (count && !window.firstMotion) window.firstMotion = performance.now() - motionStart;
         window.motionCounts.push(count);
         if (count < 16) requestAnimationFrame(watchMotion);
       };
@@ -120,7 +121,7 @@ with sync_playwright() as playwright:
       const brightness = Array.from({length:16},(_,i)=>context.getImageData(i*128,0,128,72).data.filter((_,i)=>i%4!==3).reduce((a,b)=>a+b,0)/(128*72*3));
       bitmap.close();
 
-      return {brightness, motionCounts:[...new Set(motionCounts)], frameIndices:previews.map(item => item.frameIndex), captureSeconds:(performance.now()-motionStart)/1000, sheetBytes:sizes,
+      return {brightness, firstMotionMs: firstMotion, motionCounts:[...new Set(motionCounts)], frameIndices:previews.map(item => item.frameIndex), captureSeconds:(performance.now()-motionStart)/1000, sheetBytes:sizes,
         peakDecoders, released:captures.every(video=>!video.getAttribute('src')),
         loopSeconds:previews.map(item=>item.seconds),
         animations:previews.map(item=>Boolean(item.stopMotion))};
@@ -134,7 +135,8 @@ with sync_playwright() as playwright:
     )
     metrics["decodedSheetMiB"] = 16 * 2048 * 72 * 4 / 1024**2
     assert metrics["peakDecoders"] == 2, metrics
-    assert set(metrics["motionCounts"]) <= {0, 16}, metrics
+    print("First motion (ms)", metrics["firstMotionMs"], "all ready (s)", metrics["captureSeconds"], flush=True)
+    assert any(0 < count < 16 for count in metrics["motionCounts"]), metrics
     assert len(set(metrics["frameIndices"])) == 1, metrics
     assert metrics["released"] and all(value == 2 for value in metrics["loopSeconds"]), metrics
     assert all(metrics["animations"]), metrics
@@ -201,7 +203,7 @@ with sync_playwright() as playwright:
     )
     assert not errors, errors
     print(
-        "PASS sixteen 1080p sources: simultaneous two-second loops; no network; two bounded decoders; synchronized reveal and animation; visibility, cache and reduced-motion checks"
+        "PASS sixteen 1080p sources: simultaneous two-second loops; no network; two bounded decoders; progressive reveal and synchronized animation; visibility, cache and reduced-motion checks"
     )
     print(json.dumps(metrics))
     browser.close()

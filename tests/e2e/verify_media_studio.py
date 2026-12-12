@@ -2208,7 +2208,7 @@ with sync_playwright() as playwright:
         settled == {"monitor": False, "selected": picked},
         str(settled),
     )
-    # Each strip wraps at both ends. Return to the newest clip for the pixel proof.
+    # Each strip stops at both ends. Return to the newest clip for the pixel proof.
     page.locator("#video-gallery .video-clip").nth(0).click()
     page.keyboard.press("ArrowRight")
     previous_clip = page.evaluate(
@@ -2223,7 +2223,7 @@ with sync_playwright() as playwright:
         """() => document.querySelector('#video-gallery .video-clip[aria-pressed=true]')?.dataset.clipId"""
     )
     page.keyboard.press("ArrowLeft")
-    left_wrap = page.evaluate(
+    back_at_first = page.evaluate(
         """() => ({
           selected: document.querySelector('#video-gallery .video-clip[aria-pressed=true]')?.dataset.clipId,
           focused: document.activeElement?.dataset.clipId,
@@ -2237,16 +2237,18 @@ with sync_playwright() as playwright:
         })"""
     )
     check(
-        "Video gallery arrows wrap at both ends and keep focus",
+        "Video gallery arrows stop at both ends and keep focus",
         len(previous_clip["clips"]) == 2
         and previous_clip["selected"] == previous_clip["clips"][1]
         and previous_clip["focused"] == previous_clip["clips"][1]
-        and first_clip_edge == previous_clip["clips"][0]
-        and left_wrap["selected"] == previous_clip["clips"][1]
-        and left_wrap["focused"] == previous_clip["clips"][1]
+        and first_clip_edge == previous_clip["clips"][1]
+        and back_at_first["selected"] == previous_clip["clips"][0]
+        and back_at_first["focused"] == previous_clip["clips"][0]
         and next_clip["selected"] == previous_clip["clips"][0]
         and next_clip["focused"] == previous_clip["clips"][0],
-        json.dumps({"previous": previous_clip, "rightWrap": first_clip_edge, "leftWrap": left_wrap, "next": next_clip}),
+        json.dumps(
+            {"previous": previous_clip, "rightEdge": first_clip_edge, "backAtFirst": back_at_first, "next": next_clip}
+        ),
     )
     wait_for_video_thumbnail(page)
     check(
