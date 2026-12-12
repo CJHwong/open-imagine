@@ -397,8 +397,8 @@ class MusicStudio extends HTMLElement {
         ${recordPlayer()}
         <strong class="music-generation-label">${t('music.generation.generating')}</strong>
         <div class="music-timeline music-generation-timeline">
-          <input type="range" min="0" max="100" step="1" value="0" disabled aria-label="${t('music.generation.progress')}">
-          <div class="music-times num"><span class="music-generation-elapsed">0:00</span><span class="music-generation-percent"></span></div>
+          <progress aria-label="${t('music.generation.progress')}"></progress>
+          <span class="music-generation-elapsed num">0:00</span>
         </div>
         <span class="music-generation-detail"></span>
       </div>
@@ -1539,18 +1539,11 @@ class MusicStudio extends HTMLElement {
     this.querySelector('.music-generation-label').textContent = this.operation?.status === 'stopping' ? t('music.generation.stopping')
       : progress.stage === 'preparing' ? t('music.generation.loading') : progress.stage === 'transcribing' ? t('music.generation.transcribing_reference') : this.runVerb(this.operation?.mode || draft.mode);
     const model = this.operation?.model || this.capabilities?.name;
-    const progressText = progress.total > 0 ? t('music.generation.steps', {step: progress.step, total: progress.total})
+    const progressText = ['preparing', 'transcribing'].includes(progress.stage) ? ''
+      : progress.total > 0 ? t('music.generation.steps', {step: progress.step, total: progress.total})
       : progress.step > 0 ? plural(progress.step, t('music.generation.tokens')) : t('music.generation.composing_recording');
     this.querySelector('.music-generation-detail').textContent = generating
-      ? (model ? t('music.generation.detail', {model, progress: progressText}) : progressText) : '';
-    // A run in progress borrows the player's own timeline: the bar fills with the sampler's
-    // share, and the line under it reads elapsed and percent instead of position and length.
-    const bar = this.querySelector('.music-generation-timeline input');
-    const percent = progress.total > 0 ? Math.min(100, Math.round(progress.step / progress.total * 100)) : null;
-    bar.value = percent === null ? 0 : percent;
-    bar.style.setProperty('--music-progress', (percent === null ? 0 : percent) + '%');
-    bar.setAttribute('aria-valuetext', percent === null ? t('music.generation.no_progress') : percent + '%');
-    this.querySelector('.music-generation-percent').textContent = percent === null ? '' : percent + '%';
+      ? (model && progressText ? t('music.generation.detail', {model, progress: progressText}) : progressText || model || '') : '';
     const started = Number(this.operation?.started_at) || 0;
     const elapsed = started ? Math.max(0, Math.floor(Date.now() / 1000 - started)) : 0;
     this.querySelector('.music-generation-elapsed').textContent =

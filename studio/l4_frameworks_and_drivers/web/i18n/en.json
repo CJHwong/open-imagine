@@ -690,10 +690,9 @@
   "music.generation.covering": "Creating cover song",
   "music.generation.generating": "Generating music",
   "music.generation.loading": "Loading music model",
-  "music.generation.no_progress": "Progress not reported yet",
   "music.generation.progress": "Generation progress",
   "music.generation.show_label": "Show music generation",
-  "music.generation.steps": "{step} / {total} steps",
+  "music.generation.steps": "Current stage · Step {step} / {total}",
   "music.generation.stopping": "Stopping music generation",
   "music.generation.tokens": {
     "one": "{count} token generated",

@@ -40,8 +40,8 @@ with sync_playwright() as tool:
     )
     check("the footer uses the shared caption classes", page.locator("#music-go-sub.sub.num").count() == 1)
     check("the idle run verb is the shared Generate", page.locator("#music-run-labels").inner_text() == "Generate")
-    # The caption is the run's estimate wherever the backend prices the run, as every
-    # backend does here; the mode's own sentence is only the fallback.
+    expect(page.locator("#music-go-sub")).to_have_text("Describe the music style")
+    page.locator("#music-style").fill("Piano pop")
     check(
         "the run caption gives the run's estimate",
         page.locator("#music-go-sub").inner_text().startswith("about "),
@@ -240,16 +240,16 @@ with sync_playwright() as tool:
         page.locator("#music-run-labels").inner_text() == "Generate" and page.locator("#music-generate").is_disabled(),
     )
     check(
-        "a running operation keeps its estimate",
-        page.locator("#music-go-sub").inner_text().startswith("about "),
+        "a running operation names the activity",
+        page.locator("#music-go-sub").inner_text() == "Generating music",
     )
     check(
-        "a run draws the player's own timeline",
-        page.locator(".music-generation-timeline input[type=range]").count() == 1
-        and page.locator(".music-generation-timeline input").is_disabled(),
+        "a run has no invented overall percentage",
+        page.locator(".music-generation-timeline progress:indeterminate").count() == 1,
     )
     check(
-        "the timeline fills with the sampler's share", page.locator(".music-generation-percent").inner_text() == "50%"
+        "the sampler reports its current stage",
+        "Current stage · Step 50 / 100" in page.locator(".music-generation-detail").inner_text(),
     )
     page.locator("#shared-operation:not([hidden])").wait_for(timeout=10000)
     # The server is what marks a run as stopping; this fake state has to say so too.

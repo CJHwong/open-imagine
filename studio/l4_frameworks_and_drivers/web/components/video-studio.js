@@ -3843,7 +3843,7 @@ class VideoStudio extends LitElement {
     const elapsed = formatTime(Math.floor(progress.elapsedSeconds || 0));
     const total = Number(progress.total) || 0;
     const step = Number(progress.step) || 0;
-    const percent = total > 0 ? Math.max(0, Math.min(99, Math.round(step / total * 100))) : null;
+    const percent = total > 0 ? Math.max(0, Math.min(99, Math.floor(step / total * 100))) : null;
     // The progress bar keeps one name for the whole render: a name that changes under a
     // screen reader is read twice. The headline under it names the moment instead.
     const name = progress.stopping ? t('video.progress.stopping') : t('video.progress.generating');

@@ -688,10 +688,9 @@
   "music.generation.covering": "正在製作翻唱",
   "music.generation.generating": "正在生成音樂",
   "music.generation.loading": "正在載入音樂模型",
-  "music.generation.no_progress": "尚未回報進度",
   "music.generation.progress": "生成進度",
   "music.generation.show_label": "顯示音樂生成",
-  "music.generation.steps": "{step} / {total} 步",
+  "music.generation.steps": "目前階段 · {step} / {total} 步",
   "music.generation.stopping": "正在停止音樂生成",
   "music.generation.tokens": {
     "other": "已生成 {count} 個詞元"

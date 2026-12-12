@@ -161,15 +161,16 @@ function render(operation) {
   panel.hidden = false;
   document.getElementById('shared-operation-details').hidden = false;
   const state = operation.progress || {};
-  // Music reports separate phase totals, with unknown token counts between them.
-  if (progressId !== operation.id || operation.kind === 'music') { progressId = operation.id; overallPercent = null; }
-  if (state.total > 0) overallPercent = Math.max(overallPercent || 0, Math.min(99, Math.floor(state.step / state.total * 100)));
+  // Music can finish one stage and start another with a different unit.
+  if (progressId !== operation.id) { progressId = operation.id; overallPercent = null; }
+  const counted = operation.kind !== 'music' && state.total > 0;
+  if (counted) overallPercent = Math.max(overallPercent || 0, Math.min(99, Math.floor(state.step / state.total * 100)));
   const percent = overallPercent;
   const labels = {rewrite: t('operation.label.rewrite'), video: t('operation.label.video'), music: t('operation.label.music'), voice: t('operation.label.voice'), image: t('operation.label.image')};
   const name = operation.kind === 'image' && operation.mode === 'edit' ? t('operation.label.editImage') : labels[operation.kind] || t('operation.label.media');
   const stopping = operation.status === 'stopping';
   const phase = stopping ? t('operation.phase.stopping') : state.stage === 'preparing' ? t('operation.phase.loading')
-    : state.total && state.step >= state.total ? t('operation.phase.finishing') : name;
+    : counted && state.step >= state.total ? t('operation.phase.finishing') : name;
   // Music already names its model without the quantisation in its own header and stage, so
   // the shared line reads the same name rather than the longer server label beside it.
   const model = operation.kind === 'music'

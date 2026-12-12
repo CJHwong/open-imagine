@@ -629,7 +629,9 @@ class JsonApi:
             )
         else:
             operation["progress"] = {"running": False, "stage": operation["status"], "step": 0, "total": 0}
-        if operation.get("batch_total"):
+        # Music alternates token counts and stage-local steps. Scaling either by
+        # the batch size invents a total and can put the step past the end.
+        if operation.get("batch_total") and operation["kind"] != "music":
             progress = operation["progress"]
             total = progress.get("total") or 1
             index = operation.get("batch_index", 1)
