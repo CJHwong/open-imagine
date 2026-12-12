@@ -9,6 +9,12 @@ from playwright.sync_api import sync_playwright
 
 URL = f"http://127.0.0.1:{sys.argv[1]}"
 with sync_playwright() as tool:
+    # The test edits the step count. Turbo fixes that control at eight.
+    request = tool.request.new_context()
+    try:
+        assert request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1"}).ok
+    finally:
+        request.dispose()
     browser = tool.chromium.launch()
     for reference_count, count in ((10, 1), (8, 2)):
         page = browser.new_page(viewport={"width": 1280, "height": 900})

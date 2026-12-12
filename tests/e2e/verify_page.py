@@ -832,6 +832,17 @@ with sync_playwright() as playwright:
         f"the summary says {made!r}; the page says: "
         + (page.locator("#toasts").inner_text().strip().replace("\n", " ") or "nothing"),
     )
+    # Observe the first view before navigating away. Returning opens at 50%.
+    page.wait_for_function("window.splits.at(-1) === '50%'")
+    splits = [float(value.rstrip("%")) for value in page.evaluate("window.splits")]
+    # The whole of the before picture first, then the divider walks back to the middle, so
+    # what a person sees first is what the edit started from. It used to sweep the other
+    # way, from the whole of the after picture, and that showed the result first.
+    check(
+        "the divider sweeps from the whole before to the middle",
+        splits[:1] == [100] and len(splits) > 2 and splits[-1:] == [50] and splits == sorted(splits, reverse=True),
+        str(splits),
+    )
     page.get_by_role("button", name=f"Show image {source}").click()
     # LEFT: the film frame's numbers again.
     check("the source link shows that frame", page.inner_text(".shot .edge span:last-child") == source)
@@ -840,16 +851,6 @@ with sync_playwright() as playwright:
         "compare slider on the edit",
         page.get_by_label("Compare before and after").count() == 1
         and page.get_by_role("img", name="The image before the edit").count() == 1,
-    )
-    time.sleep(2)
-    splits = [float(value.rstrip("%")) for value in page.evaluate("window.splits")]
-    # The whole of the before picture first, then the divider walks back to the middle, so
-    # what a person sees first is what the edit started from. It used to sweep the other
-    # way, from the whole of the after picture, and that showed the result first.
-    check(
-        "the divider sweeps from the whole before to the middle",
-        splits[:1] == [100] and splits[-1:] == [50] and splits == sorted(splits, reverse=True),
-        str(splits),
     )
     page.screenshot(path=OUT + "3-compare.png")
     # LEFT: the print's own box, and the tags drawn in its corners. A role has no

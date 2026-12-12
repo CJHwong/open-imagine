@@ -55,6 +55,7 @@ with sync_playwright() as tool:
     check("the empty pane offers one action", empty.locator(".btn").count() == 1)
     check("the empty pane holds no record player", empty.locator(".music-turntable").count() == 0)
     check("an empty stage hides the gallery", page.locator(".music-gallery").is_hidden())
+    page.locator("#music-style").blur()  # Compare the resting heights of both editors.
     check(
         "the Lyrics box shows its whole placeholder",
         int(page.locator("#music-lyrics").get_attribute("rows")) >= 5

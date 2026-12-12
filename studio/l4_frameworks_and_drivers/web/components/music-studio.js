@@ -753,12 +753,11 @@ class MusicStudio extends HTMLElement {
     this.options = options;
     this.capabilities = options.capabilities;
     const caps = this.capabilities;
-    this.controls.querySelector('#music-style').maxLength = caps.max_style_characters;
+    // Native maxlength counts UTF-16 units and silently truncates pasted text.
     // Lyrics over the limit stay whole, so nothing is cut without a word: the count beside
     // the field turns red and the run waits. A paste from a model with a longer limit, such
     // as 20000 characters on the Mac against 600 on CUDA, meets the same rule.
     this.controls.querySelector('#music-lyrics').removeAttribute('maxlength');
-    this.controls.querySelector('#music-abc').maxLength = caps.max_score_characters;
     this.controls.querySelector('#music-loading-note').textContent = caps.loading_note;
     if (this.keeping === undefined) this.setKeeping(options.keeping());
     this.sync();
@@ -775,7 +774,7 @@ class MusicStudio extends HTMLElement {
     const cursor = lyrics.selectionStart ?? lyrics.value.length;
     const before = lyrics.value.slice(0, cursor);
     const insertion = (before && !before.endsWith('\n') ? '\n' : '') + tag + '\n';
-    if (lyrics.maxLength > 0 && lyrics.value.length + insertion.length > lyrics.maxLength) {
+    if (Array.from(lyrics.value + insertion).length > this.capabilities.max_lyrics_characters) {
       this.options.notify('error', t('music.error.lyrics_too_long')); return;
     }
     lyrics.focus();
@@ -821,7 +820,7 @@ class MusicStudio extends HTMLElement {
     const rowPhrases = new Set(row.options.flatMap(([, sentence, legacy]) => [sentence.toLowerCase(), legacy.toLowerCase()]));
     const remaining = parts.filter(part => !rowPhrases.has(part.toLowerCase()));
     const next = (picked ? remaining : [...remaining, sentence]).join(', ').replace(/\.\s*,\s*/g, '.\n');
-    if (input.maxLength > 0 && next.length > input.maxLength) { this.options.notify('error', t('music.error.style_too_long')); return; }
+    if (Array.from(next).length > this.capabilities.max_style_characters) { this.options.notify('error', t('music.error.style_too_long')); return; }
     input.value = next; input.dispatchEvent(new Event('input', {bubbles: true}));
   }
   draft() {
@@ -1268,6 +1267,11 @@ class MusicStudio extends HTMLElement {
       pane.textContent = t('music.error.engraving_source');
     });
   }
+  scoreLimitError(score) {
+    const count = Array.from(score).length;
+    const limit = this.capabilities.max_score_characters;
+    return count > limit ? t('music.run.score_too_long', {count: number(count), limit: number(limit)}) : '';
+  }
   async engraveAbc() {
     const dialog = this.controls.querySelector('#music-abc-dialog');
     const pane = this.controls.querySelector('#music-abc-notation');
@@ -1279,7 +1283,13 @@ class MusicStudio extends HTMLElement {
       do {
         this.engravePending = false;
         const score = this.controls.querySelector('#music-abc').value;
-        if (!score.trim()) { pane.replaceChildren(); this.setAbcFacts(''); status.textContent = ''; break; }
+        const error = this.scoreLimitError(score);
+        if (error || !score.trim()) {
+          pane.replaceChildren();
+          this.setAbcFacts('');
+          status.textContent = error;
+          break;
+        }
         this.setAbcFacts(score);
         status.textContent = '';
         try {
@@ -1404,7 +1414,7 @@ class MusicStudio extends HTMLElement {
   estimateText(draft) {
     const estimate = this.capabilities?.estimate;
     if (!estimate) return '';
-    const lyrics = (draft.lyrics || '').length;
+    const lyrics = Array.from((draft.lyrics || '').trim()).length;
     let figure = null;
     if (draft.mode === 'plan') figure = estimate.plan_seconds;
     else if (draft.mode === 'cover') figure = estimate.cover_seconds;
@@ -1413,7 +1423,8 @@ class MusicStudio extends HTMLElement {
       figure = estimate.generate_base_seconds + estimate.generate_seconds_per_lyric_character * lyrics;
       if (draft.instrumental) figure += estimate.instrumental_extra_seconds;
     }
-    return figure ? t('form.estimate.about', {time: spell(figure)}) : '';
+    const count = draft.mode === 'transcribe' ? 1 : Number(draft.count);
+    return figure ? t('form.estimate.about', {time: spell(figure * count)}) : '';
   }
   sync() {
     const draft = this.draft();
@@ -1485,12 +1496,14 @@ class MusicStudio extends HTMLElement {
       seed ? t('music.summary.seed', {value: seed}) : t('music.summary.random_seed'),
     ].filter(Boolean).join(t('ui.list.separator'));
     const lyricsLimit = this.capabilities?.max_lyrics_characters || Infinity;
-    const lyricsOver = !transcribe && draft.lyrics.length > lyricsLimit;
+    // The API counts Unicode code points before trimming, including emoji.
+    const characters = Array.from(draft.lyrics).length;
+    const lyricsOver = !transcribe && characters > lyricsLimit;
     const lyricsCount = this.controls.querySelector('#music-lyrics-count');
     lyricsCount.textContent = Number.isFinite(lyricsLimit)
-      ? t('music.lyrics.count', {count: number(draft.lyrics.length), limit: number(lyricsLimit)}) : '';
+      ? t('music.lyrics.count', {count: number(characters), limit: number(lyricsLimit)}) : '';
     lyricsCount.classList.toggle('is-over', lyricsOver);
-    const missing = this.missingInput(draft, transcribe, needsReference, lyricsOver ? lyricsLimit : 0);
+    const missing = this.missingInput(draft, transcribe, needsReference, characters, lyricsOver ? lyricsLimit : 0);
     const ready = !this.recording && !this.recordingPending && !missing;
     this.controls.disabled = this.busy || this.hidden;
     this.querySelectorAll('[data-music-send]').forEach(button => { button.disabled = this.busy || button.dataset.stub === 'true'; });
@@ -1555,10 +1568,19 @@ class MusicStudio extends HTMLElement {
     this.syncBackgroundPlayback();
   }
   // What the run still needs, in the order a person fills the form, or empty when it is ready.
-  missingInput(draft, transcribe, needsReference, lyricsLimit) {
+  missingInput(draft, transcribe, needsReference, characters, lyricsLimit) {
     if (transcribe) return this.reference ? '' : t('music.run.need_recording');
     if (!draft.style.trim()) return t('music.run.need_style');
-    if (lyricsLimit) return t('music.run.lyrics_too_long', {count: number(draft.lyrics.length), limit: number(lyricsLimit)});
+    const style = Array.from(draft.style).length;
+    if (style > this.capabilities.max_style_characters) {
+      return t('music.run.style_too_long', {count: number(style), limit: number(this.capabilities.max_style_characters)});
+    }
+    const scoreError = draft.mode === 'cover' ? '' : this.scoreLimitError(draft.abc);
+    if (scoreError) return scoreError;
+    const maximum = 2 ** 32 - Number(draft.count);
+    const seed = Number(draft.seed);
+    if (!Number.isInteger(seed) || seed < 0 || seed > maximum) return t('music.run.seedRange', {maximum});
+    if (lyricsLimit) return t('music.run.lyrics_too_long', {count: number(characters), limit: number(lyricsLimit)});
     if (needsReference && !this.reference) return t('music.run.need_recording');
     return '';
   }
@@ -1632,7 +1654,7 @@ class MusicStudio extends HTMLElement {
         seed: draft.mode === 'transcribe' || draft.seed === '' ? null : Number(draft.seed), kind: 'music',
         backend: this.capabilities.backend_id, client_id: this.options.clientId, library_id: this.options.libraryId};
       const count = draft.mode === 'transcribe' ? 1 : Number(draft.count);
-      if (count > 1) payload.items = Array.from({length: count}, (_, index) => ({seed: payload.seed === null ? null : (payload.seed + index) >>> 0}));
+      if (count > 1) payload.items = Array.from({length: count}, (_, index) => ({seed: payload.seed === null ? null : payload.seed + index}));
       this.submittedRun = payload;
       const answer = await document.getElementById('model-download').post('/music/operations', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),

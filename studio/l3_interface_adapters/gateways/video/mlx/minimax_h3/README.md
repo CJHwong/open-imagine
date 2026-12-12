@@ -28,8 +28,8 @@ The built-in integration drives Phosphene's staged runner at commit
   22 frames at 24 fps, and must be within 4:1; `with_sound` adds its soundtrack. A sound needs a
   picture or a clip beside it, because the model has no layout for a sound alone. Keyframes and a
   drive track go beside them. The gateway reads each clip and sound before the worker starts and
-  refuses one it cannot take by its number. No run has measured these inputs yet, so the counts
-  are what the model takes, not a measured envelope. An edit takes them after its source, one
+  refuses one it cannot take by its number. The [measured runs](../../../../../../docs/reference/measured-memory-and-time.md) cover selected combinations.
+  Generate allows 21,438 listed rows on Base or 14,430 on Flash. Edit allows 9,216. An edit takes them after its source, one
   clip fewer, and takes keyframes as Generate does.
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
   its sound. WAV, MP3, FLAC, OGG, M4A and AIFF decode in memory, including an M4A that keeps
@@ -179,7 +179,7 @@ adds one transformer pack, `h3-flash-dit-q8`, in the same model folder. It reads
 
 Flash takes text, up to three keyframes and an audio track, at the sizes and lengths of base H3.
 With the [picture pack](#install-the-flash-picture-pack) it also takes up to nine pictures,
-beside the keyframes, as base H3 does.
+beside the keyframes, reference clips and sounds, as Base does.
 It offers the LoRAs of the `[[minimax_h3.loras]]` tables, with the limits in [LoRAs](#loras).
 No run tried a LoRA on the Flash weights, so one can fail or make a poor clip. A
 LoRA trained on base H3 can fit the distilled weights badly. Flash refuses Fast mode.

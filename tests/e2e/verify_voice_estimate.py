@@ -23,7 +23,7 @@ from studio.l4_frameworks_and_drivers.main import IMAGE_BACKEND_FACTORIES, creat
 @contextmanager
 def stub():
     config = load_config(Path("studio.toml"), backend="qwen_image_2_1", visible=tuple(IMAGE_BACKEND_FACTORIES))
-    config = replace(config, visible_voice_backends=("drama_3",))
+    config = replace(config, default_voice_backend="drama_3", visible_voice_backends=("drama_3",))
     studio = create_studio(config, stub=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

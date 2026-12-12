@@ -279,7 +279,7 @@ class VoiceStudio extends LitElement {
   // whole recording, so a switch to a model with a shorter limit and back leaves it whole, and
   // only the copy a run sends is cut. A model may say where a longer reference fits whole.
   get referenceClipSeconds() {
-    return this.capabilities.max_seconds || 120;
+    return this.capabilities.max_reference_seconds ?? this.capabilities.max_seconds ?? 120;
   }
 
   get referenceLimitNote() {
@@ -626,7 +626,7 @@ class VoiceStudio extends LitElement {
     this.openRecordSheet();
     this.requestUpdate();
     this.capture = startRecording({
-      maxSeconds: this.capabilities.max_seconds || 120,
+      maxSeconds: this.referenceClipSeconds,
       onStart: () => {
         // The microphone can arrive after the mode or the workspace moved on.
         if (this.hidden || this.locked || !this.needsReference) {
@@ -1331,7 +1331,7 @@ class VoiceStudio extends LitElement {
           </button>`}
           ${this.recording || this.recordingPending ? html`<p class="caption voice-note voice-recording-status" id="voice-recording-status"></p>` : nothing}
           ${this.referencePending ? html`<p class="caption voice-note" role="status">${t('voice.status.preparingReference')}</p>` : nothing}
-          <p class="caption voice-note">${editing ? t('voice.reference.chooseEdit') : t('voice.reference.useHint', {seconds: this.capabilities.max_seconds || 120})}${' ' + t('voice.reference.trimHint', {seconds: this.referenceClipSeconds})}</p>
+          <p class="caption voice-note">${editing ? t('voice.reference.chooseEdit') : t('voice.reference.useHint', {seconds: this.referenceClipSeconds})}${' ' + t('voice.reference.trimHint', {seconds: this.referenceClipSeconds})}</p>
           ${this.hasParam('ref_text') ? html`<label class="field" for="voice-reference-text">${t('voice.reference.transcriptLabel')}
             <textarea id="voice-reference-text" rows="3" aria-required="true" .value=${this.referenceTranscript}
               ?disabled=${this.locked || !this.reference} placeholder=${t('voice.reference.transcriptPlaceholder')}

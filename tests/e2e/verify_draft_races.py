@@ -9,6 +9,8 @@ with sync_playwright() as tool:
     page = browser.new_page()
     page.route("**/draft-check", lambda route: route.fulfill(body="<html></html>", content_type="text/html"))
     page.goto("http://127.0.0.1:" + sys.argv[1] + "/draft-check")
+    # Only the error path needs translation in this isolated storage harness.
+    page.evaluate("window.studioI18n = {t: key => key}")
     results = page.evaluate("""async () => {
       let configure;
       document.addEventListener('drafts-ready', event => { configure = event.detail.configure; });

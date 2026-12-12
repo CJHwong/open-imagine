@@ -4159,10 +4159,12 @@
             // no time at all, so its sheet showed every field except the one that costs.
             elapsed: image.elapsed ?? (((operation.finished_at || 0) - (operation.started_at || 0)) || null),
             typed: image.prompt, look: null, negative: operation.settings.negative || '', sources: [], before: null});
-          // JSON numbers cannot retain seeds above 2^53; batch item settings
-          // keep the exact decimal text submitted by the form.
-          if (operation.batch_total && typeof operation.settings.seed === 'string'
-              && /^\d+$/.test(operation.settings.seed.trim())) entry.seed = BigInt(operation.settings.seed.trim()).toString();
+          // Older browsers cannot read the integer token. A form or API
+          // decimal string still carries the exact starting seed.
+          const seed = operation.settings.seed;
+          if (typeof seed === 'string' && /^\d+$/.test(seed.trim()) && !Number.isSafeInteger(image.seed)) {
+            entry.seed = String(BigInt(seed.trim()) + BigInt(index));
+          }
           run?.decorateImage(operation, image, entry, index + offset);
           const admitted = admit(entry);
           if (!admitted) continue;

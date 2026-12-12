@@ -181,7 +181,7 @@ def main():
             style_menu(page, row).get_by_role("menuitemradio", name="Rock", exact=True).click()
             expect(style).to_have_value("My own warm piano, dreamy, " + descriptions["Rock"])
             expect(rows.nth(1).locator(".look-pick")).to_have_text("Dreamy")
-            maximum = int(style.get_attribute("maxlength"))
+            maximum = page.locator("#music-studio").evaluate("s => s.capabilities.max_style_characters")
             full = "x" * (maximum - len(", pop")) + ", pop"
             style.fill(full)
             row.locator(".look-row-toggle").click()

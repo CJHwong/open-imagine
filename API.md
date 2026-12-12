@@ -319,6 +319,13 @@ The server checks expiry during requests and once per minute in the background.
 Requests reject expired results immediately. Background deletion can follow expiry by about one minute while the server runs.
 Startup removes expired private results.
 
+For Qwen Turbo Edit, `avoid_reference_seed` describes a browser precaution. The page
+keeps a gallery reference's seed and model id in its draft. A random draw skips
+collisions with the applicable reference for each output. An explicit seed still
+runs, with a warning when it matches. Direct API calls keep their normal seed
+semantics. Omit the seed for a random draw or set one for reproducibility. The API
+does not infer a seed from uploaded pixels.
+
 A browser Image batch submits ordered items to the same prepared batch use case as this API. One reservation covers preparation and every image; completed items appear incrementally and survive reload or cancellation. Per-reference UI edits expand into one-reference items with their own prompts and consecutive seeds. Single-image form requests retain their compatibility transport.
 Prepared UI and asynchronous API batches run entirely on the server, including after their tab closes.
 Only legacy compatibility batches that wait for a client continuation cancel after a 30-second continuation timeout.
@@ -415,8 +422,8 @@ A Voice reference must contain WAV bytes. Renaming an MP3 file does not convert 
 
 ## Prepare a model
 
-A model's first load downloads its weights, builds any pack of quantized weights and its
-engine environment. A run never does that, so each model is prepared once, by a person or a
+A prepare fetches managed weights and builds the required packs and engine environments.
+Some models need [manual setup](docs/how-to/set-up-models.md) first. A run never does that, so each model is prepared once, by a person or a
 program. One prepare covers everything that model's selection needs: Generate, Edit and its
 prompt rewriter. That includes each script engine's environment, the LTX enhancer's Gemma on
 the Mac, the LTX Edit adapters and the Layout to Render upsampler on CUDA, and the YuE2
@@ -823,6 +830,12 @@ A video plan lists `reference_labels`, one entry per reference, as `{"kind", "la
 3. The pictures of the `pictures` field, or `picture_count` of them.
 4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`. A video kind whose `with_sound` is false takes its clips without their sound, and refuses `with_sound: true` with `400`, naming the clip.
 5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
+
+On H3 Generate with two keyframes and one listed picture, MLX names the listed
+picture `<Picture 3>`. CUDA names it `<Picture 1>` and splices both keyframes into
+the target at their own times. Moving a prompt between hosts requires replanning
+and matching labels by input, even with the same backend id. The page moves labels
+when it knows their owners and flags ambiguous or removed labels for review.
 
 For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.
 

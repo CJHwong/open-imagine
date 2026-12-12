@@ -68,6 +68,16 @@ function openPicker(menu, trigger, title, temporary = false) {
   trigger.setAttribute('aria-expanded', 'true');
   dialog.addEventListener('cancel', event => { event.preventDefault(); closePicker(true); });
   // Native selects open on pointerdown. Ignore the click that completes that same tap.
+  // Touch browsers can retarget that click to the newly opened option under
+  // the finger. Only a new pointer press in the dialog can choose an item.
+  let opening = temporary;
+  dialog.addEventListener('pointerdown', () => { opening = false; }, {capture: true, once: true});
+  dialog.addEventListener('click', event => {
+    if (opening && event.detail > 0) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
   let backdropPressed = false;
   dialog.addEventListener('pointerdown', event => { backdropPressed = isBackdrop(event); });
   dialog.addEventListener('pointercancel', () => { backdropPressed = false; });

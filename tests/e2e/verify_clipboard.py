@@ -357,9 +357,10 @@ def verify_import_progress(browser, width):
         NATIVE
         + """
       window.pendingEncoding = [];
-      const encode = HTMLCanvasElement.prototype.toBlob;
-      HTMLCanvasElement.prototype.toBlob = function(callback, ...options) {
-        pendingEncoding.push(() => encode.call(this, callback, ...options));
+      // Original-size PNGs skip canvas conversion. Hold the actual async read.
+      const encode = FileReader.prototype.readAsDataURL;
+      FileReader.prototype.readAsDataURL = function(blob) {
+        pendingEncoding.push(() => encode.call(this, blob));
       };
     """
     )

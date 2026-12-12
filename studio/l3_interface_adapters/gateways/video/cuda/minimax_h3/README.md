@@ -239,9 +239,8 @@ picture and without it, on both models and both seeds, so the stills carry what 
 ## HyperFlow H3 Flash
 
 `minimax_h3_flash` runs [HyperFlow H3 Flash](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash),
-Video Rebirth's pruned H3, on this child with `--flash`. It takes the same inputs as base H3 here:
-text, a first or last frame, up to nine pictures, and pictures with a track. It runs six steps and
-has no Fast mode.
+Video Rebirth's pruned H3, on this child with `--flash`. Generate takes the same keyframes, listed media and drive track as Base under the limits above.
+Flash runs six steps and has no Fast mode. Viggle Remake requires Base.
 
 The time estimate is fitted on the five text runs in the measurement table, including the
 345-frame clip, and reads each within 7.2%. It counts six forwards; the tail pays 0.66 s per

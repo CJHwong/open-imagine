@@ -109,15 +109,7 @@ function moveButtons(entry, position, count) {
   return box;
 }
 
-function entryRow(entry, position, count, {labels, unused, soundFor, switchFor}) {
-  const item = document.createElement('div');
-  item.className = `video-audio video-picture video-tray-${entry.kind}`;
-  item.dataset.entryId = entry.id;
-  item.dataset.kind = entry.kind;
-  item.setAttribute('role', 'group');
-  item.setAttribute('aria-label', entry.name);
-  const text = document.createElement('div');
-  text.className = 'video-picture-text';
+function entryLabels(entry, labels) {
   const names = document.createElement('div');
   names.className = 'video-tray-labels';
   (labels.get(entry.id) || []).forEach((label) => names.append(labelButton(label, entry.name)));
@@ -127,9 +119,44 @@ function entryRow(entry, position, count, {labels, unused, soundFor, switchFor})
     pending.textContent = t('video.tray.labelPending');
     names.append(pending);
   }
+  return names;
+}
+
+// A plan response only changes the names. Replacing the entire tray interrupts
+// a playing clip and starts another metadata read for every video.
+export function updateTrayLabels(list, entries, labels) {
+  for (const row of list.querySelectorAll('.video-picture')) {
+    const entry = entries.find(one => one.id === row.dataset.entryId);
+    if (!entry) continue;
+    const names = row.querySelector('.video-tray-labels');
+    const next = entryLabels(entry, labels);
+    if (names.isEqualNode(next)) continue;
+    const focused = names.querySelector('button:focus')?.dataset.label;
+    names.replaceWith(next);
+    if (focused) Array.from(next.children).find(button =>
+      tokenKind(button.dataset.label || '') === tokenKind(focused))?.focus({preventScroll: true});
+  }
+}
+
+function entryRow(entry, position, count, {labels, unused, soundFor, switchFor}) {
+  const item = document.createElement('div');
+  item.className = `video-audio video-picture video-tray-${entry.kind}`;
+  item.dataset.entryId = entry.id;
+  item.dataset.kind = entry.kind;
+  item.setAttribute('role', 'group');
+  item.setAttribute('aria-label', entry.name);
+  const text = document.createElement('div');
+  text.className = 'video-picture-text';
+  const names = entryLabels(entry, labels);
   const title = document.createElement('span');
   title.className = 'video-audio-name';
-  title.textContent = entry.name;
+  // Keep the take number and extension visible when a long common prefix is clipped.
+  const letters = Array.from(entry.name);
+  if (letters.length > 14) {
+    const prefix = document.createElement('span');
+    prefix.textContent = letters.slice(0, -9).join('');
+    title.append(prefix, letters.slice(-9).join(''));
+  } else title.textContent = entry.name;
   title.title = entry.name;
   text.append(title, facts(entry), names);
   item.append(THUMBS[entry.kind](entry), text, removeButton(entry));
@@ -176,7 +203,7 @@ export function renderReferenceTray(tray, {entries, busy, labels = new Map(), un
     const {action, step, label} = focused.dataset;
     const row = list.querySelector(`.video-picture[data-entry-id="${CSS.escape(entryId)}"]`);
     const replacement = Array.from(row?.querySelectorAll('button') || []).find(({dataset}) =>
-      dataset.action === action && dataset.step === step && dataset.label === label);
+      dataset.action === action && dataset.step === step && tokenKind(dataset.label || '') === tokenKind(label || ''));
     replacement?.focus({preventScroll: true});
   }
   if (busy) list.append(busy);
@@ -210,7 +237,7 @@ function tokenKind(label) {
 // longer has that kind of name (a clip whose sound was switched off), or that two entries shared,
 // cannot be moved safely: the prompt keeps it and the caller flags it. Every label moves in one
 // pass, so two pictures that swap places swap their labels too.
-export function relabelPrompt(text, before, after) {
+export function relabelPrompt(text, before, after, unresolved = []) {
   const owners = new Map();
   before.forEach((labels, id) => labels.forEach((label) => {
     owners.set(label, owners.has(label) ? null : id);
@@ -218,6 +245,11 @@ export function relabelPrompt(text, before, after) {
   const current = new Set([...after.values()].flat());
   const flagged = new Set();
   const moved = text.replace(TOKEN, (token) => {
+    // A later plan may reuse a deleted input's number. Never silently adopt that new owner.
+    if (unresolved.includes(token)) {
+      flagged.add(token);
+      return token;
+    }
     const owner = owners.get(token);
     const next = owner ? (after.get(owner) || []).find((label) => tokenKind(label) === tokenKind(token)) : undefined;
     if (next) return next;

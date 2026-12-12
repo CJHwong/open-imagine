@@ -978,7 +978,8 @@
   /* With the choice on screen it names the kind, so each tray drops its own heading and the
      count moves beside Media. */
   #video-source-panel[data-kind-choice] :is(#video-picture-tray, #video-reference-tray) > .video-reference-head { display: none; }
-  #video-media-count { margin-left: 8px; color: var(--text-3); font-size: 11px; }
+  #video-media-count:empty { display: none; }
+  #video-media-count { color: var(--text-3); font-size: 11px; }
   .video-picture .video-audio-remove { align-self: start; }
   /* A sound that can also be a reference has the picture's switch, so it takes the picture's
      four columns and keeps Remove on its row. */
@@ -993,6 +994,13 @@
     border: 1px solid var(--line-strong); }
   .video-picture .video-audio-name { width: 100%; overflow: hidden; white-space: nowrap;
     text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--text); }
+  .video-picture .video-audio-name:has(span) { display: flex; }
+  .video-picture .video-audio-name > span { overflow: hidden; text-overflow: ellipsis; }
+  #video-pictures:has(> :nth-child(5)) .video-picture {
+    grid-template-columns: 52px minmax(0, 1fr) 44px; gap: 0 6px; padding: 5px 6px 2px; }
+  #video-pictures:has(> :nth-child(5)) :is(.video-source-thumb, .video-audio-badge) { width: 52px; height: 52px; }
+  #video-pictures:has(> :nth-child(5)) .video-picture-text { gap: 0; }
+  #video-pictures:has(> :nth-child(5)) .video-tray-tools { border: 0; padding: 0; }
   .video-picture .video-audio-remove { background: transparent; border-color: transparent; }
   .video-picture .video-audio-remove .icon { width: 15px; height: 15px; }
   .video-picture :is(.video-source-thumb, .video-audio-badge) { width: 68px; height: 68px;
@@ -1164,6 +1172,7 @@
   .control-help-cell > .control-help { grid-area: 1 / 1; }
   .control-help-room { visibility: hidden; }
   .prompt-field textarea:focus, .prompt-field textarea.expanded-editor { min-height: 160px; scroll-margin-block: 16px; }
+  .voice-script-group textarea:is(:focus, .expanded-editor) { min-height: max(160px, 6lh + 26px); }
   input[type=range] { width: 100%; margin: 0; accent-color: var(--accent-fill); }
   ::placeholder { color: var(--text-3); }
 

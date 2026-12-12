@@ -99,10 +99,10 @@ Studio's environment and remove its old `--with` option to avoid a duplicate mod
 
 H3 Flash is a second model on the same engine, and Video opens on it. It needs the base H3
 setup and one more transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack).
-`studio.toml` already offers `minimax_h3_flash`, so the pack is all it needs. A Flash clip with
-pictures needs a second, optional pack: see [Install the Flash picture pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-picture-pack).
+`studio.toml` already offers `minimax_h3_flash`, so the pack is all it needs. Flash needs a second pack for
+pictures, reference clips, listed sounds and Edit. See [Install the Flash picture pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-picture-pack).
 
-## Default Voice: Drama-3
+## Voice: Drama-3
 
 The child pins MLX Audio commit `2209e6d76c18d0a24f7ff64d35b4176258acd909` and checkpoint revision `fedc7cc92bab5a180709cbaae6208d10b390bb97`. Its separate environment is declared in the script. To download the weights into the default Hugging Face cache before a run:
 

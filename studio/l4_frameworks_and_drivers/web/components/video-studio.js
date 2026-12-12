@@ -16,7 +16,7 @@ import {t, plural} from '../lib/i18n.js';
 import {seconds as formatTime} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
 import {importBusyTile, isImageFile, readImageFile} from '../lib/image-import.js';
-import {insertLabel, labelButton, relabelPrompt, renderReferenceTray, strayLabels} from './video-picture-tray.js';
+import {insertLabel, labelButton, relabelPrompt, renderReferenceTray, strayLabels, updateTrayLabels} from './video-picture-tray.js';
 import {clipFacts, clipHasSound, trackSeconds} from '../lib/media-facts.js';
 import './audio-card.js';
 
@@ -727,7 +727,8 @@ class VideoStudio extends LitElement {
     const clip = this.clips.find(item => item.id === this.editTargetId);
     // `pictures` stays beside `tray` so a draft read by an older page still finds them.
     const tray = this.trayEntries.map(({url, thumbnailUrl, thumbnailError, previewing, ...kept}) => kept);
-    return {imageReferences: this.imageReferences, pictures: this.pictures, tray, audio: this.audio, audioRole: this.audioRole,
+    return {planLabels: [...this.planLabels], labelFlags: this.labelFlags,
+      imageReferences: this.imageReferences, pictures: this.pictures, tray, audio: this.audio, audioRole: this.audioRole,
       clip: clip ? {id: clip.id, kind: clip.kind, name: clip.name, duration: clip.duration,
         metadata: clip.metadata, createdAt: clip.createdAt, nativeMetadata: clip.nativeMetadata,
         stub: clip.stub, file: clip.file || clip.mp4Blob} : null};
@@ -755,9 +756,9 @@ class VideoStudio extends LitElement {
     [...this.imageReferences, ...this.trayEntries, ...(target ? [target] : [])].forEach(item => {
       nextClipId = Math.max(nextClipId, Number(item.id.split('-').at(-1)) + 1 || 1);
     });
-    // The labels belonged to the form that was here; the plan names the restored one.
-    this.planLabels = new Map();
-    this.labelFlags = [];
+    // The next plan can renumber pictures across backends. Keep the old owners for that transition.
+    this.planLabels = new Map(snapshot.planLabels || []);
+    this.labelFlags = snapshot.labelFlags || [];
     this.renderImageReferences();
     this.renderAudio();
     this.renderPictures();
@@ -1089,7 +1090,10 @@ class VideoStudio extends LitElement {
     hint.append(' ', button);
   }
 
-  handlePromptInput = () => this.renderPictureHint();
+  handlePromptInput = (event) => {
+    this.labelFlags = this.labelFlags.filter(label => event.target.value.includes(label));
+    this.renderPictureHint();
+  };
 
   // Where the model mixes the kinds, a switch moves the one image. Where a run takes one kind,
   // it moves every image of that kind, because the two cannot stand side by side.
@@ -1287,8 +1291,7 @@ class VideoStudio extends LitElement {
     const tray = document.getElementById('video-picture-tray');
     if (!tray) return;
     const busy = this.importingPicture ? importBusyTile(this.importingPicture) : null;
-    // An engine that hides keyframes from its vision tower beside pictures names only the
-    // pictures, so the keyframes' labels go while a picture is in the tray.
+    // Some engines omit keyframe labels beside any listed media.
     const labels = this.referencesPanel?.querySelector('.video-keyframe-labels');
     if (labels) labels.hidden = !this.keyframesNumbered();
     // A model that mixes the kinds switches one picture from its row. One that takes a kind per
@@ -1872,15 +1875,18 @@ class VideoStudio extends LitElement {
       return;
     }
     const prompt = document.getElementById('video-prompt');
-    if (prompt && this.planLabels.size) {
-      const {text, flagged} = relabelPrompt(prompt.value, this.planLabels, next);
+    const previous = this.planLabels;
+    this.planLabels = next;
+    // Drafts snapshot the form synchronously on input. Save the new owners
+    // with their new text, or a reload applies a reorder twice.
+    if (prompt && JSON.stringify([...previous]) !== JSON.stringify([...next])) {
+      const {text, flagged} = relabelPrompt(prompt.value, previous, next, this.labelFlags);
+      if (previous.size) this.labelFlags = flagged;
       if (text !== prompt.value) {
         prompt.value = text;
         prompt.dispatchEvent(new Event('input', {bubbles: true}));
-      }
-      this.labelFlags = flagged;
+      } else this.inputsChanged();
     }
-    this.planLabels = next;
     this.labelNotes = notes || [];
     this.planError = '';
     this.renderLabels();
@@ -1893,9 +1899,13 @@ class VideoStudio extends LitElement {
   }
 
   renderLabels() {
-    this.renderPictures();
+    updateTrayLabels(document.getElementById('video-pictures'), this.trayEntries, this.planLabels);
+    this.renderPictureHint();
     const keyframeRow = this.referencesPanel?.querySelector('.video-keyframe-labels');
-    if (keyframeRow) keyframeRow.replaceWith(this.keyframeLabels());
+    if (keyframeRow) {
+      const next = this.keyframeLabels();
+      if (!keyframeRow.isEqualNode(next)) keyframeRow.replaceWith(next);
+    }
     this.renderSourceVideos();
   }
 
@@ -1903,7 +1913,7 @@ class VideoStudio extends LitElement {
   // in the order the request lists them.
   // Whether the prompt names the keyframes as <Picture n>, as the plan's labels do.
   keyframesNumbered() {
-    return this.numberedKeyframes && (this.numberedKeyframesBesidePictures || !this.pictures.length);
+    return this.numberedKeyframes && (this.numberedKeyframesBesidePictures || !this.sentEntries().length);
   }
 
   keyframeLabels() {

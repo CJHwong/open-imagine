@@ -1,6 +1,6 @@
 """Workspace-aware guidance on a fresh stub, including model changes and mobile.
 
-uv run studio --stub --port <port>
+uv run studio --stub --all-backends --port <port>
 uv run --with playwright python tests/e2e/verify_workspace_guide.py <port>
 """
 
@@ -25,6 +25,9 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    # Exercise the models offering Fast mode and Token limit, then switch away below.
+    for workspace, model in [("video", "ltx_2_5"), ("voice", "drama_3")]:
+        assert page.request.post(f"{URL}/{workspace}/backend", form={"backend": model}).ok
     page.goto(URL)
     toggle = page.locator("#guide-toggle")
     sheet = page.locator("#guide-sheet")

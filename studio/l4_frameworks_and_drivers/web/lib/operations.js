@@ -247,6 +247,14 @@ async function importVideo(operation, answer, identity = operation.id) {
   else page.video().addStubClip(await answer.json(), settings);
 }
 
+// JSON numbers lose the low bits of a large seed. Preserve the integer
+// token when the browser exposes it, including for numeric API requests.
+async function imageResult(response) {
+  return JSON.parse(await response.text(), (key, value, context) =>
+    key === 'seed' && typeof value === 'number' && !Number.isSafeInteger(value) && context?.source
+      ? context.source : value);
+}
+
 async function importBatch(operation, answer) {
   const manifest = await answer.json();
   for (const item of manifest.items || []) {
@@ -260,7 +268,7 @@ async function importBatch(operation, answer) {
       finished_at: item.completed_at || operation.finished_at};
     if (operation.kind === 'video') await importVideo(record, response, record.id);
     else if (operation.kind === 'image') {
-      const result = await response.json();
+      const result = await imageResult(response);
       await page.addImages(record, result.images || [], item.index - 1);
     }
     batchItems.add(identity);
@@ -336,11 +344,10 @@ async function deliver(operation) {
     await importBatch(operation, answer);
   } else if (operation.kind === 'video') {
     await importVideo(operation, answer);
-  } else {
-    const result = await answer.json();
-    if (operation.kind === 'image') await page.addImages(operation, result.images || []);
-    else page.showRewrite(operation, result);
-  }
+  } else if (operation.kind === 'image') {
+    const result = await imageResult(answer);
+    await page.addImages(operation, result.images || []);
+  } else page.showRewrite(operation, await answer.json());
   if (terminalFailure) page.notify(operation.status === 'failed' ? 'error' : 'info', message);
   if (partialBatch) batchCounts.set(operation.id, operation.batch_completed);
   else remember(operation.id);

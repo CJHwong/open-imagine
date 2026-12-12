@@ -84,4 +84,69 @@ with sync_playwright() as tool:
     assert [item["seed"] for item in batch.value.post_data_json["items"]] == ["8", "9"]
     page.wait_for_function("!busy() && !sharedOperation && gallery.length === 5", timeout=45000)
     print("PASS single and batch collisions, explicit seed override and cross-model references")
+    # One result per reference interleaves the references. Seed 7 at offset 1
+    # is safe for reference 0, but seed 7 at offset 0 must move.
+    page.evaluate("referFrom({...gallery[0], seed:'91'})")
+    expect(page.locator("#thumbs .thumb")).to_have_count(2)
+    page.locator("label[for=each-each]").click()
+    seed.fill("6")
+    expect(warning).to_be_hidden()
+    seed.fill("7")
+    expect(warning).to_be_visible()
+    assert (
+        page.evaluate("""() => {
+      window.testDraw = 7;
+      const args = {seed:'', count:formApi.imageCount()};
+      formApi.avoidSeedReplay(args);
+      return args.seed;
+    }""")
+        == "8"
+    )
+    large = "9007199254740993"
+    page.evaluate("seed => editThis({...gallery[0], seed})", large)
+    expect(page.locator("#thumbs .thumb")).to_have_count(1)
+    seed.fill("9007199254740992")
+    expect(warning).to_be_hidden()
+    seed.fill("00" + large)
+    expect(warning).to_be_visible()
+    page.evaluate("strip.drop(gallery[0].id)")
+    page.evaluate("drafts.flushed()")
+    page.goto(base + "/?lang=zh-TW")
+    expect(page.locator("#thumbs .thumb")).to_have_count(1)
+    assert page.evaluate("imageDraft().references.map(r=>[r.sourceBackend,r.sourceSeed])") == [
+        ["qwen_image_2_1_turbo", large]
+    ]
+    expect(warning).to_be_visible()
+    expect(warning).to_contain_text("過度銳化")
+    print("PASS per-reference order, large decimal seeds and retained provenance after removal and reload")
+    if page.evaluate("STUDIO.backends.some(model => model[0] === 'qwen_image_2_1')"):
+        for name, backend in [("Qwen-Image-2.1", "qwen_image_2_1"), ("Qwen-Image-2.1-Turbo", "qwen_image_2_1_turbo")]:
+            page.locator("#backend-toggle").click()
+            page.get_by_role("menuitemradio", name=name, exact=True).click()
+            page.wait_for_function("id => STUDIO.backend.id === id && !drafts.loading()", arg=backend)
+            expect(page.locator("#thumbs .thumb")).to_have_count(1)
+            assert page.evaluate("imageDraft().references[0].sourceSeed") == large
+            if backend == "qwen_image_2_1":
+                expect(warning).to_be_hidden()
+            else:
+                expect(warning).to_be_visible()
+        print("PASS Turbo provenance follows model switches and warns only on Turbo")
+    # A public API seed is returned as a JSON integer. Verify its entire journey
+    # through the gallery and back into an edit, including the low bit.
+    response = page.request.post(
+        base + "/api/v1/operations",
+        data={
+            "kind": "image",
+            "prompt": "A blue square",
+            "size": "512x512",
+            "seed": large,
+        },
+    )
+    assert response.status == 202, response.text()
+    operation = response.json()["id"]
+    page.wait_for_function("id => gallery.some(entry => entry.operationId === id)", arg=operation)
+    result = page.request.get(base + "/api/v1/operations/" + operation + "/result")
+    assert result.json()["images"][0]["seed"] == int(large)
+    assert page.evaluate("id => String(gallery.find(entry => entry.operationId === id).seed)", operation) == large
+    print("PASS an explicit public API seed reaches the gallery without rounding")
     browser.close()
