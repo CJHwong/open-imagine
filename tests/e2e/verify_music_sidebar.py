@@ -55,7 +55,7 @@ def main():
             show_controls(page)
             expect(lyrics).to_have_value(saved)
             page.locator(".music-tag-guide summary").click()
-            maximum = int(lyrics.get_attribute("maxlength"))
+            maximum = page.locator("#music-studio").evaluate("s => s.capabilities.max_lyrics_characters")
             full = "x" * maximum
             lyrics.fill(full)
             page.get_by_role("button", name="[Outro]", exact=True).click()

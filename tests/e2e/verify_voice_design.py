@@ -3,6 +3,7 @@
 import sys
 
 from playwright.sync_api import sync_playwright
+from style_controls import show_controls
 from voice_helpers import choose_voice_profile
 
 URL = "http://127.0.0.1:" + sys.argv[1]
@@ -173,6 +174,7 @@ with sync_playwright() as tool:
         narrow = compact.new_page()
         narrow.goto(URL + "/?workspace=voice")
         narrow.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
+        show_controls(narrow)
         narrow.locator('label[for="voice-mode-edit"]').click()
         narrow.locator("#voice-templates-toggle").click()
         compact_menu = narrow.locator("#voice-templates")

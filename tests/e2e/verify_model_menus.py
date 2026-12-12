@@ -29,7 +29,7 @@ IMAGE_ORDER = [
 ]
 VOICE_ORDER = ["AuK", "AuK Flash", "Drama-3"]
 VIDEO_MODES = ["generate", "edit", "extend", "video_to_audio"]
-RATIOS = ["1:1", "match", "16:9", "9:16", "4:3", "3:4"]
+RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4"]
 failures = []
 
 
@@ -157,7 +157,7 @@ with sync_playwright() as tool:
     check("IMG-12 FLUX3 orders its ratio chips like every other model", ratios == RATIOS, ratios)
     pick_model(page, TURBO)
     ratios = page.eval_on_selector_all("#size-chips .chip", "chips => chips.map(chip => chip.dataset.ratio)")
-    check("IMG-12 Turbo keeps the same order", ratios[: len(RATIOS)] == RATIOS, ratios)
+    check("IMG-12 Turbo keeps the same order", ratios == [*RATIOS, "3:2", "2:3"], ratios)
 
     page.goto(URL + "/?workspace=video")
     page.wait_for_selector("#video-modes input")

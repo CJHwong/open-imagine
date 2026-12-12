@@ -38,6 +38,8 @@ def header_geometry(page):
         return {
             name: name.textContent, verticalInsets: [text.top - clip.top, clip.bottom - text.bottom],
             workspace: shown ? {
+                iconOnly: innerWidth < 600, captionVisible: caption.width > 0,
+                iconBounds: bounds('.workspace-icon').right <= caret.left,
                 button: center(bounds('#workspace-toggle')), icon: center(bounds('.workspace-icon')),
                 caption: center(bounds('#workspace-caption')), caret: center(bounds('.workspace-caret')),
                 rightInset: workspaceBounds.right - caret.right, captionInsets, separated
@@ -51,6 +53,21 @@ def check_header(page, case, failures):
     record(failures, min(geometry["verticalInsets"]) >= -0.5, case + "/model-text-height", geometry)
     workspace = geometry["workspace"]
     if not workspace:
+        return
+    if workspace["iconOnly"]:
+        button = page.locator("#workspace-toggle")
+        caption = page.locator("#workspace-caption").text_content()
+        kind = page.locator("#workspace-toggle-kind").text_content()
+        expect(button).to_have_accessible_name(f"{caption} {kind}")
+        record(
+            failures,
+            not workspace["captionVisible"]
+            and workspace["iconBounds"]
+            and abs(workspace["icon"]["vertical"] - workspace["caret"]["vertical"]) <= 1
+            and workspace["rightInset"] >= 1,
+            case + "/phone-workspace",
+            workspace,
+        )
         return
     # The caption sits beside the icon, on its line.
     record(
@@ -81,7 +98,8 @@ def choice_geometry(group):
         const labels = buttons.map(button => {
             const box = button.getBoundingClientRect();
             let row = rows.find(row => Math.abs(row.top - box.top) <= 1);
-            if (!row) { row = {top: box.top, left: box.left, right: box.right}; rows.push(row); }
+            if (!row) { row = {top: box.top, left: box.left, right: box.right, widths: []}; rows.push(row); }
+            row.widths.push(box.width);
             row.left = Math.min(row.left, box.left); row.right = Math.max(row.right, box.right);
             const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
             const textBounds = [];
@@ -105,8 +123,20 @@ def check_group(page, selector, case, failures):
         return
     geometry = choice_geometry(group)
     record(failures, geometry["overflow"] <= 1, case + selector + "/overflow", geometry)
-    widths = [label["width"] for label in geometry["labels"]]
-    record(failures, max(widths) - min(widths) <= 1, case + selector + "/equal-width", geometry)
+    if selector == "#edit-sizes" and len(geometry["labels"]) == 5:
+        counts = [len(row["widths"]) for row in geometry["rows"]]
+        record(failures, counts in ([5], [3, 2]), case + selector + "/balanced", geometry)
+        for row in geometry["rows"]:
+            widths = row["widths"]
+            record(
+                failures,
+                max(widths) - min(widths) <= 1 and abs(row["right"] - geometry["end"]) <= 1,
+                case + selector + "/full-equal-row",
+                geometry,
+            )
+    else:
+        widths = [label["width"] for label in geometry["labels"]]
+        record(failures, max(widths) - min(widths) <= 1, case + selector + "/equal-width", geometry)
     first = geometry["rows"][0]
     full = abs(first["left"] - geometry["start"]) <= 1 and abs(first["right"] - geometry["end"]) <= 1
     record(failures, full, case + selector + "/full-first-row", geometry)
@@ -119,7 +149,7 @@ def check_group(page, selector, case, failures):
 
 
 def check_workspace(page, base, workspace, width, locale, failures):
-    page.goto(base + "/?workspace=" + workspace)
+    page.goto(base + "/?workspace=" + workspace + "&lang=" + locale)
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     show_controls(page)
     look = page.locator("#look" if workspace == "image" else "#video-look")
@@ -162,8 +192,15 @@ def check_case(browser, base, width, locale, failures):
         viewport={"width": width, "height": 1000}, locale=locale, is_mobile=width <= 900, has_touch=width <= 900
     )
     page = context.new_page()
-    for workspace in ("image", "video"):
-        check_workspace(page, base, workspace, width, locale, failures)
+    check_workspace(page, base, "image", width, locale, failures)
+    assert context.request.post(base + "/video/backend", form={"backend": "minimax_h3_flash"}).ok
+    page.goto(base + "/?workspace=video&lang=" + locale)
+    show_controls(page)
+    expect(page.locator("#video-look")).to_be_hidden()
+    assert page.evaluate("videoModeInForce().looks.length === 0")
+    check_header(page, "flash/" + locale + "/" + str(width), failures)
+    assert context.request.post(base + "/video/backend", form={"backend": "ltx_2_5"}).ok
+    check_workspace(page, base, "video", width, locale, failures)
     context.close()
 
 

@@ -25,10 +25,15 @@ def flush(page):
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    # Switchable step counts require the full model.
+    assert context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1"}).ok
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
+    # The bracket migration below needs the templates of LTX.
+    switched = context.request.post(URL + "/api/v1/videos/backend", data={"backend": "ltx_2_5"})
+    assert switched.ok, switched.text()
     page.goto(URL)
     ready(page)
     page.fill("#prompt", "A blue ceramic bowl")

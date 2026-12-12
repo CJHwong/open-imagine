@@ -125,7 +125,7 @@ def check_contrast(page, selectors, where):
 
 def check_hold(page):
     page.fill("#prompt", "A quiet harbour at dawn.")
-    held = "#tier-sizes button, input[name=mode], #prompt"
+    held = "#tier-sizes button, input[name=mode]"
     before = page.eval_on_selector_all(
         held, "nodes => nodes.map(n => [n.getAttribute('aria-disabled'), n.getAttribute('tabindex')])"
     )
@@ -133,13 +133,21 @@ def check_hold(page):
     page.wait_for_function("() => document.getElementById('form').dataset.panelHeld === 'true'", timeout=10000)
     during = page.eval_on_selector_all(
         held,
-        "nodes => nodes.map(n => [n.getAttribute('aria-disabled'), n.tagName === 'TEXTAREA' || n.getAttribute('tabindex') === '-1'])",
+        "nodes => nodes.map(n => [n.getAttribute('aria-disabled'), n.getAttribute('tabindex') === '-1'])",
     )
     check(
         "a run marks each held control unavailable, and keeps the keys off the ones readonly cannot hold",
         len(during) > 2 and all(state == ["true", True] for state in during),
         str(during[:4]),
     )
+    prompt = page.locator("#prompt")
+    check(
+        "the running prompt is editable and announced as available",
+        prompt.is_editable()
+        and prompt.get_attribute("aria-disabled") != "true"
+        and prompt.evaluate("el => el.tabIndex >= 0"),
+    )
+    prompt.fill("A quieter harbour at sunset.")
     door = page.locator("#refs-empty")
     chooser = []
     page.on("filechooser", lambda opened: chooser.append(opened))
@@ -153,6 +161,7 @@ def check_hold(page):
     )
     wait_idle(page)
     page.wait_for_function("() => !document.getElementById('form').dataset.panelHeld", timeout=60000)
+    check("words typed during the run survive completion", prompt.input_value() == "A quieter harbour at sunset.")
     after = page.eval_on_selector_all(
         held, "nodes => nodes.map(n => [n.getAttribute('aria-disabled'), n.getAttribute('tabindex')])"
     )

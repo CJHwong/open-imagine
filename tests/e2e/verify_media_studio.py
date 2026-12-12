@@ -1,7 +1,7 @@
 """Check image and video handoffs against the local stub server.
 
 Run against `uv run studio --stub --port <port>`. Do not pass `--all-backends`: this suite
-checks that each workspace shows its one model with no picker.
+checks the shipped picker defaults, including the single Image model.
 uv run --with playwright python tests/e2e/verify_media_studio.py <port>
 """
 

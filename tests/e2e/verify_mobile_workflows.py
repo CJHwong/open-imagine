@@ -399,6 +399,7 @@ with sync_playwright() as playwright:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    assert context.request.post(BASE + "/video/backend", form={"backend": "ltx_2_5"}).ok
     check_shortcuts(page)
     check_prompt_aids(page)
     check_image(page)
