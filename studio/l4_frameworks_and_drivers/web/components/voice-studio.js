@@ -19,6 +19,7 @@ import {t, plural, label, refusal} from '../lib/i18n.js';
 import {seconds as secondsText, spell} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
 import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
+import './audio-card.js';
 
 const DEFAULT_CAPABILITIES = {name: 'Drama-3', modes: []};
 
@@ -349,6 +350,15 @@ class VoiceStudio extends LitElement {
 
   // The record is read at once, so a later reload cannot find it, but it waits for this
   // page's model before it is adopted: the page learns its model after the read.
+  removeReference() {
+    this.referenceVersion += 1;
+    this.referencePending = false;
+    this.releaseReferenceAudio();
+    this.reference = null;
+    this.editSegmentId = null;
+    this.persist(true);
+  }
+
   async takeSwitchInputs() {
     this.carried = await takeCarry('voice', false);
     this.adoptCarry();
@@ -1271,18 +1281,11 @@ class VoiceStudio extends LitElement {
           <input id="voice-reference" type="file" accept="audio/*" hidden ?disabled=${this.locked || this.recording}
             @change=${event => { this.chooseReference(event.target.files[0]); event.target.value = ''; }}>
           ${this.reference ? html`<div class="voice-reference-card video-audios">
-            <div class="video-audio">
-              <div class="video-audio-picture">
-                <button type="button" class="video-audio-badge voice-reference-play labeled-action icon-only" id="voice-reference-play"
-                  aria-label=${this.referencePlaying ? t('audio.preview.pause') : t('audio.preview.play')}
-                  @click=${() => this.toggleReferencePlayback()}>
-                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=${this.referencePlaying ? 'M9 6v12M15 6v12' : 'M9 5l11 7-11 7z'}></path></svg><span class="control-label">${this.referencePlaying ? t('ui.action.pause') : t('ui.action.play')}</span></button>
-              </div>
-              <div><span class="video-audio-name">${this.reference.name}</span><span class="caption">${this.referenceClipped ? t('voice.reference.trimmed', {duration: durationLabel(this.reference.duration), seconds: this.referenceClipSeconds}) : durationLabel(this.reference.duration)}</span>${this.referenceClipped && this.referenceLimitNote ? html`<span class="caption">${this.referenceLimitNote}</span>` : nothing}</div>
-              <button type="button" class="video-audio-remove labeled-action icon-only" aria-label=${t('voice.reference.clearAria')} ?disabled=${this.locked}
-                @click=${() => { this.referenceVersion += 1; this.referencePending = false; this.releaseReferenceAudio(); this.reference = null; this.editSegmentId = null; this.persist(true); }}>
-                <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.remove')}</span></button>
-            </div>
+            <audio-card .name=${this.reference.name} .seconds=${this.reference.duration}
+              .lengthText=${this.referenceClipped ? t('voice.reference.trimmed', {duration: durationLabel(this.reference.duration), seconds: this.referenceClipSeconds}) : ''}
+              .notes=${this.referenceClipped ? [this.referenceLimitNote] : []} .playing=${this.referencePlaying} .disabled=${this.locked}
+              .playId=${'voice-reference-play'} .removeLabel=${t('voice.reference.clearAria')}
+              @card-play=${() => this.toggleReferencePlayback()} @card-remove=${() => this.removeReference()}></audio-card>
           </div>` : html`<button type="button" class="refs" id="voice-reference-choose" ?disabled=${this.locked || this.recording}
             aria-label=${t('voice.reference.add')} @click=${() => document.getElementById('voice-reference').click()}>
             <span class="refs-empty"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>

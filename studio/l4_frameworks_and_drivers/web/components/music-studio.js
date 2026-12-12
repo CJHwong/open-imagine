@@ -11,6 +11,8 @@ import {musicScore, musicCoverPrompt, musicCoverImagePrompt, musicCoverNeedsRewr
 import {rememberGalleryView, preferredGalleryId, galleryBatch, neighbourOf} from '../lib/gallery-view.js';
 import {openSheet, dismissSheet} from '../lib/sheet.js';
 import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
+import {trackSeconds} from '../lib/media-facts.js';
+import './audio-card.js';
 import {openRunSheet} from '../lib/run-sheet.js';
 import {navigate, bindSwipe} from '../lib/navigation.js';
 import {html, nothing, render} from '/page/vendor/lit.js';
@@ -372,6 +374,7 @@ class MusicStudio extends HTMLElement {
     this.detailsBodies = new Map();
     this.capture = null;
     this.referencePlayer = null;
+    this.referenceSeconds = new WeakMap();
     // Resolves when the reference recording is in the source store. Submit waits for it,
     // so a song never loses the recording it was made from to a slow hash.
     this.referenceReady = null;
@@ -457,13 +460,7 @@ class MusicStudio extends HTMLElement {
             <span class="refs-empty"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
               <span><strong>${t('music.reference.add')}</strong><span id="music-reference-note"></span></span></span></button>
           <div class="music-reference-preview video-audios" hidden>
-            <div class="video-audio"><div class="video-audio-picture">
-              <button type="button" class="video-audio-badge music-reference-play labeled-action icon-only" id="music-reference-play"
-                aria-label="${t('audio.preview.play')}">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l11 7-11 7z"></path></svg><span class="control-label">${t('ui.action.play')}</span></button>
-            </div><span class="video-audio-name" id="music-reference-name"></span>
-              <button type="button" class="video-audio-remove labeled-action icon-only" id="music-reference-remove" aria-label="${t('music.reference.remove_label')}">
-                <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.remove')}</span></button></div>
+            <audio-card id="music-reference-card"></audio-card>
           </div>
         </div>
         <p class="caption control-help" id="music-reference-action-help"></p>
@@ -640,7 +637,10 @@ class MusicStudio extends HTMLElement {
       const file = referenceInput.files[0];
       if (file) this.setReference(file, file.name || 'reference.wav');
     });
-    this.controls.querySelector('#music-reference-remove').addEventListener('click', () => this.setReference(null));
+    const card = this.controls.querySelector('#music-reference-card');
+    Object.assign(card, {playId: 'music-reference-play', nameId: 'music-reference-name', removeId: 'music-reference-remove',
+      removeLabel: t('music.reference.remove_label')});
+    card.addEventListener('card-remove', () => this.setReference(null));
     this.controls.querySelector('#music-reference-record').addEventListener('click', () => this.toggleRecording());
     const recordSheet = this.controls.querySelector('#music-record-sheet');
     this.controls.querySelector('#music-record-cancel').addEventListener('click', () => this.cancelRecording());
@@ -650,7 +650,7 @@ class MusicStudio extends HTMLElement {
     recordSheet.addEventListener('close', () => {
       if (this.recording || this.recordingPending) this.cancelRecording();
     });
-    this.controls.querySelector('#music-reference-play').addEventListener('click', () => this.toggleReferencePlayback());
+    card.addEventListener('card-play', () => this.toggleReferencePlayback());
     const drop = this.controls.querySelector('#music-reference-drop');
     drop.addEventListener('dragover', event => { if (!this.busy) { event.preventDefault(); drop.classList.add('dragover'); } });
     drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
@@ -1000,12 +1000,8 @@ class MusicStudio extends HTMLElement {
     else this.referencePlayer.pause();
   }
   paintReferencePlayback(playing) {
-    const button = this.controls?.querySelector('#music-reference-play');
-    if (!button) return;
-    const text = playing ? t('audio.preview.pause') : t('audio.preview.play');
-    button.setAttribute('aria-label', text);
-    button.querySelector('.control-label').textContent = playing ? t('ui.action.pause') : t('ui.action.play');
-    button.querySelector('path')?.setAttribute('d', playing ? 'M9 6v12M15 6v12' : 'M9 5l11 7-11 7z');
+    const card = this.controls?.querySelector('#music-reference-card');
+    if (card) card.playing = playing;
   }
   releaseReferenceAudio() {
     if (!this.referencePlayer) return;
@@ -1020,7 +1016,18 @@ class MusicStudio extends HTMLElement {
     preview.hidden = !attached;
     this.controls.querySelector('#music-reference-choose').hidden = attached;
     this.controls.querySelector('#music-reference-replace').hidden = !attached;
-    this.controls.querySelector('#music-reference-name').textContent = this.reference?.name || '';
+    const card = this.controls.querySelector('#music-reference-card');
+    card.name = this.reference?.name || '';
+    card.seconds = 0;
+    if (attached) this.measureReference(this.reference.blob, card);
+  }
+  // A draft, a switch and a recording each hand over a blob and no length, so the length is
+  // read off the blob each time the card shows it. The reading is kept per blob.
+  measureReference(blob, card) {
+    if (!this.referenceSeconds.has(blob)) this.referenceSeconds.set(blob, trackSeconds(blob));
+    this.referenceSeconds.get(blob)
+      .then(seconds => { if (this.reference?.blob === blob) card.seconds = seconds; })
+      .catch(error => console.warn('The reference length could not be read:', error));
   }
   // The microphone hands back WebM, which the transcription may not read. The Voice
   // workspace normalises its takes the same way, so both reach the engine as WAV.

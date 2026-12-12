@@ -651,7 +651,7 @@ def main():
         expect(page.locator("#music-mode")).to_have_value("cover")
         expect(page.locator("#music-go-sub")).to_have_text("about 20 s")
         expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
-        expect(page.locator(".music-reference-preview.video-audios > .video-audio")).to_be_visible()
+        expect(page.locator(".music-reference-preview.video-audios > audio-card > .video-audio")).to_be_visible()
         expect(page.locator("#music-reference-remove.video-audio-remove")).to_be_visible()
         expect(page.locator("#music-reference-choose")).to_be_hidden()
         expect(page.locator(".music-reference-scope")).to_be_visible()
