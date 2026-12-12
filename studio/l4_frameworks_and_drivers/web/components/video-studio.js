@@ -218,6 +218,7 @@ function withEntryUrl(entry) {
 
 function releaseEntryUrl(entry) {
   if (entry.url) URL.revokeObjectURL(entry.url);
+  if (entry.thumbnailUrl) URL.revokeObjectURL(entry.thumbnailUrl);
 }
 
 function videoExportMetadata(clip, file) {
@@ -559,6 +560,23 @@ class VideoStudio extends LitElement {
     });
   }
 
+  // A reference clip's thumb is a <video> that a browser may leave blank until it plays, so
+  // it gets the source slot's first frame as its poster (V-19).
+  createEntryThumbnail(entry) {
+    if (entry.thumbnailPending) return;
+    entry.thumbnailPending = true;
+    createVideoThumbnail(entry.url).then((thumbnail) => {
+      entry.thumbnailPending = false;
+      if (!this.trayEntries.includes(entry)) return;
+      entry.thumbnailUrl = URL.createObjectURL(thumbnail);
+      this.renderPictures();
+    }).catch((error) => {
+      entry.thumbnailPending = false;
+      entry.thumbnailError = true;
+      console.warn('The reference clip has no thumbnail:', error);
+    });
+  }
+
   createThumbnail(clip) {
     // A source clip wants one too, and a redraw arrives per state change, so the flag
     // keeps a second capture off a clip whose first one is still running.
@@ -699,7 +717,7 @@ class VideoStudio extends LitElement {
   inputSnapshot() {
     const clip = this.clips.find(item => item.id === this.editTargetId);
     // `pictures` stays beside `tray` so a draft read by an older page still finds them.
-    const tray = this.trayEntries.map(({url, thumbnailUrl, previewing, ...kept}) => kept);
+    const tray = this.trayEntries.map(({url, thumbnailUrl, thumbnailPending, thumbnailError, previewing, ...kept}) => kept);
     return {imageReferences: this.imageReferences, pictures: this.pictures, tray, audio: this.audio, audioRole: this.audioRole,
       clip: clip ? {id: clip.id, kind: clip.kind, name: clip.name, duration: clip.duration,
         metadata: clip.metadata, createdAt: clip.createdAt, nativeMetadata: clip.nativeMetadata,
@@ -1266,6 +1284,8 @@ class VideoStudio extends LitElement {
     // run switches every image with the choice above the trays.
     const mixes = this.picturesWithKeyframes && !this.needsClip;
     const unused = this.unusedEntries();
+    this.trayEntries.filter((entry) => entry.kind === 'video' && entry.url && !entry.thumbnailUrl && !entry.thumbnailError)
+      .forEach((entry) => this.createEntryThumbnail(entry));
     renderReferenceTray(tray, {entries: this.trayEntries, busy, labels: this.planLabels, unused,
       soundFor: (entry) => this.soundSwitchFor(entry),
       switchFor: (entry) => {
