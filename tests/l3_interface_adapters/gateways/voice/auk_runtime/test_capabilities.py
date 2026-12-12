@@ -2,7 +2,12 @@ import re
 
 import pytest
 
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import EDIT_TEMPLATES, auk_capabilities
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import (
+    EDIT_TEMPLATES,
+    auk_capabilities,
+    auk_cuda_capabilities,
+)
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import estimate_seconds
 
 
 def test_flash_and_base_are_two_backends():
@@ -106,3 +111,37 @@ def test_design_offers_six_general_templates_with_editable_defaults(variant):
         assert set(re.findall(r"\{(\w+)\}", template.text)) == {field.id for field in template.fields}
         assert all(field.kind == "text" and field.default for field in template.fields)
         assert template.text.format(**{field.id: field.default for field in template.fields})
+
+
+@pytest.mark.parametrize(
+    "capabilities",
+    [
+        auk_capabilities("flash"),
+        auk_capabilities("base"),
+        auk_cuda_capabilities("flash"),
+        auk_cuda_capabilities("base"),
+    ],
+    ids=["mlx-flash", "mlx-base", "cuda-flash", "cuda-base"],
+)
+def test_an_automatic_length_is_priced_from_the_speech_the_engine_fits(capabilities):
+    # AuK fills the length it is given, and with seconds at 0 that length comes from the
+    # script through chunks.estimate_seconds. The estimate reads the same rates, so the page
+    # can price the run. Edit with seconds at 0 keeps the reference's length instead.
+    for mode in ("design", "clone"):
+        estimate = capabilities.mode(mode).estimate
+        assert estimate is not None and estimate.speech_rate is not None
+        text = "今天早上的列車從三號月台出發。 The morning train leaves from platform three at seven."
+        assert estimate.speech_rate.seconds(text) == estimate_seconds(text)
+    edit = capabilities.mode("edit").estimate
+    assert edit is not None and edit.speech_rate is None
+
+
+def test_flash_prices_design_and_clone_separately_and_keeps_edit():
+    for model, expected in (
+        (auk_capabilities("flash"), [(1.87, 0.281), (0.28, 0.289), (2.0, 1.3)]),
+        (auk_cuda_capabilities("flash"), [(0.89, 0.184), (0.45, 0.179), (2.0, 0.3)]),
+    ):
+        for mode, pair in zip(("design", "clone", "edit"), expected, strict=True):
+            estimate = model.mode(mode).estimate
+            assert estimate is not None
+            assert (estimate.overhead, estimate.rtf) == pair

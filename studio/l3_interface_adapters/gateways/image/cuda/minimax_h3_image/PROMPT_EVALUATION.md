@@ -14,24 +14,25 @@ thirties reading at a cafe window" instead. The edit fixtures are a street with 
 yellow raincoat and the cafe woman.
 
 Step 5 of AGENTS.md samples two or three options per row and keeps only the options that
-visibly work, so this engine offers only an option it ran. "Untested, offer after a GPU run"
-marks a Mac pick that this engine has not run. It is not offered.
+visibly work, so this engine offers only an option it ran. The first sample left four Mac
+picks untested. A second run on 2026-12-12 tested them with the same fixtures and settings,
+beside a new bare control: three work and are offered, and Ektachrome is not.
 
-## Generate Looks: 14 tested, 12 work, 3 untested, 12 offered
+## Generate Looks: 17 tested, 14 work, 14 offered
 
 | Row | Option | Result |
 |---|---|---|
 | Medium | Watercolor | Works: washes and paper texture |
 | Medium | Skeleton | Works: a cat skeleton replaces the figure, which is the option's intent (as on the Mac) |
-| Medium | 3D render | Untested, offer after a GPU run |
+| Medium | 3D render | Works: a stylized 3D cartoon cat, rounded shapes, soft studio light |
 | Film | Portra 400 | Works: warm film color, a window behind |
 | Film | Black and white | Works: neutral monochrome with contrast |
-| Film | Ektachrome | Untested, offer after a GPU run |
+| Film | Ektachrome | Does not work: it draws a slide mount around the picture, with "SHOT ON KODAK EKTACHROME 64" lettered on it |
 | Color | Warm | Does not work: the palette turns amber, but the photo becomes an illustration |
 | Color | Cool | Does not work: the palette turns teal, but the photo becomes an illustration |
 | Light | Golden hour | Works: low sun and long shadows outdoors |
 | Light | Night with neon | Works: neon and a wet street. The sign lettering is invented, as on the Mac |
-| Light | Studio | Untested, offer after a GPU run |
+| Light | Studio | Works: even light on a plain seamless backdrop |
 | Camera | Close-up 85mm | Works: the face fills the frame |
 | Camera | Wide 24mm | Works: more of the room in frame |
 | Room for text | Left | Works: the subject moves right, plain space on the left |
@@ -47,7 +48,7 @@ Portrait photo, Product shot, Landscape, Illustration and Deadpan absurdity foll
 slots. Poster with text spells "MIDNIGHT SESSIONS", "Friday, doors at eight" and "The Old
 Ship, Hackney" correctly. Banner spells "BUILD FASTER", "Ship every Friday" and "New".
 
-## Edit Looks: 12 tested, 11 work, 1 untested, 9 offered
+## Edit Looks: 13 tested, 12 work, 10 offered
 
 | Row | Option | Result |
 |---|---|---|
@@ -61,7 +62,7 @@ Ship, Hackney" correctly. Banner spells "BUILD FASTER", "Ship every Friday" and 
 | Lens | Telephoto | Does not work: the framing matches the source |
 | Finish | Film grain | Works: visible grain on the facade at full size |
 | Finish | Halation | Works: a glow on the bright edges |
-| Finish | Vignette | Untested, offer after a GPU run |
+| Finish | Vignette | Works: the corners fall from 139 to 62 in mean brightness, the centre stays at 89, no visible circle |
 | Retouch | Smooth the skin | Works with the clause cut. Not offered: see below |
 | Retouch | Brighten the eyes | Works with the clause cut. Not offered: see below |
 

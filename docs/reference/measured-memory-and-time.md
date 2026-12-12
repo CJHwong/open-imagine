@@ -759,6 +759,31 @@ The 4.4-second edit with a 4.5-second reference and a short instruction measured
 a 4-second edit 16.68 to 16.95 at the headroom drop (below). A longer edit or instruction has no
 estimate until it is measured.
 
+##### AuK Flash at an automatic length, 2026-12-12
+
+Measured on the office M5 Pro, 64 GiB, 8-bit, through the Studio API of a studio on port 18790
+at `6440d90e`, warm, seed 7, `seconds: 0`, with 8765 idle. Each script mixes English sentences
+and their Chinese translations. A first design ran to warm the child; it is left out, and its
+6.18 s clip is the clone reference. Each row is one run. "Speech calls" counts the calls that
+speak the script; a design also makes one voice-sample call before them.
+
+| Request | Script (characters) | Predicted length (s) | Audio (s) | Speech calls | Time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| design | 71 | 6.16 | 6.18 | 1 | 3.60 |
+| design | 328 | 29.11 | 29.54 | 3 | 10.04 |
+| design | 698 | 61.03 | 62.08 | 6 | 19.28 |
+| clone | 71 | 6.16 | 6.18 | 1 | 2.07 |
+| clone | 328 | 29.11 | 29.54 | 3 | 8.74 |
+| clone | 698 | 61.03 | 62.08 | 6 | 18.24 |
+
+The predicted length is `chunks.estimate_seconds` over the whole script, the figure the
+capability record's `speech_rate` gives the page. In these three scripts the clips ran up to
+1.7% longer, by the 0.2 s gaps between calls and each call's own rounding. That is not a bound:
+a last call of one or two characters still takes the 1.5 s floor, so the clip of such a script
+runs up to about 1.5 s longer than the predicted length. A line through the short and the long rows
+gives design 1.87 s plus 0.281 s per audio second, and clone 0.28 s plus 0.289; the middle
+rows read within 0.13 s of it. Design and Clone now use these M5 Pro rates for both fixed and automatic lengths. An M1 Pro can take about four times the displayed time. Edit keeps the M1 Pro estimate.
+
 ##### AuK clone and edit refit, 2026-12-06
 
 At `295438ba` on port 18766, with the memory check off, every model released before each case.
@@ -2374,6 +2399,25 @@ allocated 21.4 GiB after the load and peaked at 25.3 GiB during a 4 s clip; the 
 did not sample it. A cold studio on 2026-11-28 moved MemAvailable by 30.29 GiB for the same 4 s
 design, which is the whole-machine footprint that admission uses. The weights on disk are
 about 18 GB.
+
+#### Automatic length, 2026-12-12
+
+Measured on the DGX Spark through the Studio API of a studio on port 18790 at `6440d90e`, warm,
+seed 7, `seconds: 0`, with 8766 idle and nothing else on the GPU. The scripts and the method
+are those of the Mac rows under AuK Flash. A first design took 22.47 s with the load and is left
+out.
+
+| Request | Script (characters) | Predicted length (s) | Audio (s) | Speech calls | Time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| design | 71 | 6.16 | 6.18 | 1 | 2.03 |
+| design | 328 | 29.11 | 29.34 | 2 | 6.35 |
+| design | 698 | 61.03 | 61.46 | 3 | 12.19 |
+| clone | 71 | 6.16 | 6.18 | 1 | 1.55 |
+| clone | 328 | 29.11 | 29.34 | 2 | 5.59 |
+| clone | 698 | 61.03 | 61.46 | 3 | 11.43 |
+
+A line through the short and the long rows gives design 0.89 s plus 0.184 s per audio second,
+and clone 0.45 s plus 0.179; the middle rows read within 0.11 s of it. Design and Clone now use these Spark rates for both fixed and automatic lengths. Edit keeps the earlier 2.0 s plus 0.3 s per audio second.
 
 #### The weights at BF16, 2026-12-05
 

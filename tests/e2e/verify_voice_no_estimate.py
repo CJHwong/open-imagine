@@ -5,7 +5,7 @@ uv run --with playwright python tests/e2e/verify_voice_no_estimate.py <port>
 
 Image, Video and Music put an estimate under the run button. Voice put "One continuous clip"
 there whenever it had no figure, so a person could not tell a missing estimate from a fact
-about the clip. AuK has no measured seconds per character, so automatic length has no figure.
+about the clip. AuK estimates automatic length from the script.
 """
 
 import sys
@@ -47,8 +47,8 @@ with sync_playwright() as tool:
     page.wait_for_function("() => !document.getElementById('voice-generate').disabled")
     text = subtitle(page)
     check(
-        "AuK, automatic length: the button says why it has no estimate",
-        text == "No estimate for automatic length",
+        "AuK, automatic length: the button gives the estimate",
+        text.startswith("about "),
         text,
     )
     page.locator(".voice-advanced summary").click()

@@ -103,13 +103,14 @@ def picked(rows):
 
 def test_generate_offers_the_aids_that_worked_on_this_engine():
     # PROMPT_EVALUATION.md beside the backend. Color is out: Warm and Cool turned the photo
-    # into an illustration. Only an option this engine ran and that worked is offered.
+    # into an illustration. Only an option this engine ran and that worked is offered:
+    # Ektachrome drew a slide mount with the film name lettered on it, so Film keeps two.
     mode = minimax_h3_image_cuda_capabilities().mode("generate")
 
     assert picked(mode.looks) == {
-        "Medium": ["Watercolor", "Skeleton"],
+        "Medium": ["Watercolor", "3D render", "Skeleton"],
         "Film": ["Portra 400", "Black and white"],
-        "Light": ["Golden hour", "Night with neon"],
+        "Light": ["Golden hour", "Studio", "Night with neon"],
         "Camera": ["Close-up 85mm", "Wide 24mm"],
         "Room for text": ["Left"],
         "Realism": ["Real person"],
@@ -136,7 +137,7 @@ def test_edit_offers_the_aids_that_worked_on_this_engine():
         "White balance": ["Cooler", "Warmer"],
         "Grade": ["Teal and orange", "Muted filmic"],
         "Lens": ["Shallow depth"],
-        "Finish": ["Film grain", "Halation"],
+        "Finish": ["Film grain", "Vignette", "Halation"],
     }
     assert [template.name for template in mode.templates] == [
         "Replace the background",

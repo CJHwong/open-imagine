@@ -17,7 +17,7 @@ thirties reading at a cafe window" instead. The edit fixtures are a street with 
 yellow raincoat and the cafe woman. Retouch and "Mark a region" also send an orange ellipse
 over the face as the mark.
 
-### Generate: every tested option works
+### Generate: 30 of 31 options work
 
 | Row | Option | Result |
 |---|---|---|
@@ -39,25 +39,27 @@ over the face as the mark.
 | Realism | Real person | Works: plainer clothes, natural skin |
 | Portrait | Over the shoulder | Works: she looks back at the camera over her shoulder |
 | Portrait | Candid glance | Works: she looks away from the camera |
-| Medium | Documentary | Inferred from the row |
-| Medium | Phone snapshot | Inferred from the row |
-| Medium | 3D render | Inferred from the row |
-| Film | Fuji 400H | Inferred from the row |
-| Film | Ektachrome | Inferred from the row |
-| Color | Cool | Inferred from the row |
-| Color | Vivid | Inferred from the row |
-| Light | Soft window light | Inferred from the row |
-| Light | Overcast | Inferred from the row |
-| Camera | Low angle | Inferred from the row |
-| Camera | Telephoto | Inferred from the row |
-| Camera | Deep focus | Inferred from the row |
-| Room for text | Top | Inferred from the row |
+| Medium | Documentary | Works: a real room, natural light and texture |
+| Medium | Phone snapshot | Works: a casual room, a ceiling lamp, loose framing |
+| Medium | 3D render | Works: a stylized 3D cat, rounded shapes, large eyes |
+| Film | Fuji 400H | Works: cool pastel blues |
+| Film | Ektachrome | Works: high contrast, a deep red backdrop |
+| Color | Cool | Works: a blue and teal palette |
+| Color | Vivid | Works: rich, deep browns and reds |
+| Light | Soft window light | Works: a window on the left, soft shadows |
+| Light | Overcast | Works: a grey sky, diffuse light |
+| Camera | Low angle | Works: the camera looks up, buildings lean in |
+| Camera | Telephoto | Works: the subject small and distant, the background compressed and soft |
+| Camera | Deep focus | Does not work: the street behind the subject stays as soft as in the bare control |
+| Room for text | Top | Works: the subject low in the frame, plain space above |
 
-Step 5 of AGENTS.md samples two or three options per row. The generate record offers all 31
-options of the shared catalog: 18 tested here, and 13 inferred from the row. An option is
-inferred only when every tested option of its row worked. "Inferred from the row" marks an
-option that this engine has not run. The record offered these 13 before this sample, so they
-stay until a GPU run tests them. A new option on this engine needs a run of its own.
+Step 5 of AGENTS.md samples two or three options per row. The first sample tested 18 of
+the catalog's 31 options, and the record offered the other 13 as inferred from their rows. A
+second run on 2026-12-12 tested those 13 with the same fixture and settings, beside a new bare
+control. Twelve work. Deep focus showed nothing in front of the plain wall the cat fixture
+puts behind the subject, so it ran once more on "a cat wearing a suit on a long street that
+runs into the distance": the trees and the car behind the cat stayed as soft as in the bare
+control. Generate offers the other 30 options.
 
 The avoid part of Realism "Real person" ran against the neutral negative "low quality" at the
 same guidance of 2.5, on seeds 7 and 11. It wins on both: the faces read less retouched, with
@@ -76,9 +78,26 @@ on average. Between two options the outputs move by only 3 to 17, and the asked-
 does not show at full size. All 15 edit options work through the MLX engine at the same cfg (the Mac's
 PROMPT_EVALUATION.md), these 12 included.
 
-The sharpening and the saturation are an engine-path issue to look at separately. This sample
-did not measure the MLX path for them. Whole frames keep the source's framing and scale, so
-the edit does not zoom.
+The sharpening and the saturation come from this engine's path. Measured 2026-12-12 at
+768, seed 7, cfg 1.0, eight steps, on the street fixture. The sharpness is the Laplacian
+variance of the output over that of the source, and the saturation is the mean HSV saturation
+over the source's:
+
+| Run | "Keep the picture unchanged" | Brighter |
+|---|---|---|
+| This engine, through the studio | sharpness 3.27, saturation 1.39 | 3.70, 1.29 |
+| The MLX engine on the M5 Pro, 8-bit, through the studio | 0.89, 0.96 | 1.46, 0.98 |
+| VAE encode and decode only, bf16 and fp32 | 0.89, 0.98 | |
+| The KV cache off | 3.27, 1.39 | 3.70, 1.28 |
+| The VAE in fp32 | 3.26, 1.39 | 3.71, 1.29 |
+| A fresh load with the transformer not compiled | 3.26, 1.39 | 3.69, 1.28 |
+
+The variants ran in a script that loads the pipeline through the child's own functions. Its
+unchanged run matched the studio's output byte for byte. The VAE, the KV cache, its precision
+and the compile are not the cause. The schedule, the reference resize, the vision input and
+the prompt template match the MLX engine in the code. What is left is the transformer's
+forward on this engine: diffusers' QwenImage21 transformer or the kernels it runs. Whole
+frames keep the source's framing and scale, so the edit does not zoom.
 
 | Row | Option | Result |
 |---|---|---|
