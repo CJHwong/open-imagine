@@ -42,10 +42,16 @@ More detail in the blockout buys precision and demands more prompt constraints. 
 ## Stage it on one timeline
 
 - Save one scene file. It holds the room, the props, the characters, the cameras and the world times.
-- Mark every camera on the plan: `C1`, `C2`.
+- Keep camera IDs such as `CAM1` distinct from cast IDs such as `C1`.
 - Give a moving camera timed keys: start, each turn, end. The tool moves position and aim between the keys.
 - Give a moving actor timed keys: start, each turn, end, facing and pose.
 - Keep one timeline for the whole scene. Two clips from one scene export from the same timeline, so the positions agree.
+
+## Rehearse in Three.js
+
+Use an editable Three.js scene for a camera move or interacting actors. The existing layout tool below also works for simple paths. Keep set geometry rigid. Put each actor on a separate transform, attach the head and limbs to it, and animate the intended gesture independently of camera position, aim and lens. A still proxy cannot test a moving hand. A fixed-camera test can still need an actor rehearsal.
+
+Sample by integer frame, with time equal to frame index divided by fps. Use the same pose function for the overhead view and the taking camera. Show IDs and the camera path on the overhead map only. Check start, contact, maximum occlusion, reappearance and end before rendering. For an offline viewer bundle the library locally, include its license, and make the frame function deterministic. Capture each camera frame in order in a browser with WebGL 2, encode a silent MP4 at the target rate, and verify the decoded length. Screen recording can skip frames. Save the editable scene, clean guide, overhead plan and camera timings beside the project. Send a clean guide as movement reference, keeping the approved color frame and actor portraits separate.
 
 ## Check the preview
 

@@ -615,6 +615,20 @@ class ProfileTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SH01"):
             review.validate(project)
 
+    def test_comparisons_cannot_embed_external_or_missing_files(self):
+        project, path = make_project(self.root)
+        project["exports"] = [{"path": "SH01.png"}]
+        for item in [project["shots"][0]["versions"][0], project["exports"][0]]:
+            alternate = {"label": "Other", "path": "../outside.mp4"}
+            item["comparisons"] = [alternate]
+            with self.assertRaisesRegex(ValueError, "external"):
+                review.build(project, path)
+            alternate["path"] = "missing.mp4"
+            with self.assertRaisesRegex(ValueError, "missing"):
+                review.build(project, path)
+            alternate["path"] = "SH02.png"
+            review.build(project, path)
+
     def test_build_fills_the_profile_aspect_when_unset(self):
         project, path = make_creator_project(self.root)
         page = review.build(project, path).read_text()

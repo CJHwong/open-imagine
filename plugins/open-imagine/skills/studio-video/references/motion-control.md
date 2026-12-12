@@ -96,6 +96,20 @@ Use this route when the result needs visible singing or speech:
 
 Not yet measured on this route: takes longer than five seconds, other framings, joins between two spoken or sung shots, and whether Cantonese and Japanese pronunciation is correct. The ear decides the language; the eye decides the sync.
 
+### The CUDA route (2026-11-30)
+
+LTX-2.5 on a CUDA studio encodes the supplied track to the audio VAE's latent space and passes it to the pipeline as `audio_latents` with `freeze_audio`. The audio stream stays clean while the video branch cross-attends to it, so the mouth follows the track. The clip keeps the supplied samples; the studio muxes them unchanged (envelope correlation 1.0).
+
+The mel front end is the checkpoint's own `AudioProcessor`: torchaudio at 16 kHz, n_fft 1024, hop 160, 64 slaney bins, power 1.0, then log, then a permute to `[batch, channels, time, bins]`. The vocoder's mel runs at hop 80 for bandwidth extension and is not this front end.
+
+Measured on a DGX Spark: one 1280x704, 121-frame close single with 5.04 s of speech took 147.7 s on the distilled eight-step pipeline, with no dev transformer. A controlled pair used the same seed, keyframe and prompt: with the track the mouth articulates and closes at a pause onset; without it the mouth holds one expression. Judge the result in motion. A still at a later 0.47 s pause showed an open-mouth smile, and a wide or small mouth hides the articulation.
+
+When the global voice or song plays over the assembled film, keep the clip's own audio silent in the edit, or the voice doubles.
+
+In the H3 reference-audio test below, the supplied track did not lock timing. That workflow treats the audio as a reference for the generated sound and places it before the clip on its own clock; measured envelope correlations were 0.27 to 0.40 and the mouth stayed open through pauses.
+
+This is the route to use on a CUDA studio. The 2026-11-04 route remains the MLX path.
+
 Pin the selected recording and each guide's hash, original sample interval, leading handle, picture in-frame and fps. Place the real audio within the handles before generation; keep the selected picture aligned to that same source interval. Record the audio input in the reviewed submission specification and immutable take inputs, alongside the image. Run the actual video gate immediately before every pilot or retake submission. Preserve the original recording when that is the chosen soundtrack.
 
 Test one representative phrase before expanding: a single singer with a clear, adequately sized mouth and simple framing. Compare the actual output to the original phrase at normal speed with sound, then inspect articulations, closures, sustained vowels and pauses. Check identity, drawn captions and both edited joins. Record the observed sync quality and interval. Audio conditioning alone is not a pass, and still sheets or waveform equality cannot judge articulation. If audiovisual assessment is unavailable, lip sync stays unassessed and expansion waits.

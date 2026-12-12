@@ -285,6 +285,25 @@ def card_problems(p):
     return problems
 
 
+def submission_media_hashes(root, card):
+    """Bind approval to the bytes behind each path, including alternate takes."""
+    hashes = {}
+    for spec in card.get("submission_specs", [card.get("submission_spec")]):
+        if not spec:
+            continue
+        media = list(spec.get("references") or [])
+        if "audio" in spec:
+            media.append(spec["audio"])
+        for item in media:
+            name = item["path"]
+            path = (root / name).resolve()
+            if not path.is_relative_to(root) or ".env" in path.name:
+                raise ValueError(f"Not a project-local media path: {name}")
+            if name not in hashes:
+                hashes[name] = file_sha256(root, path)
+    return hashes
+
+
 def shot_digests(p, path):
     """Hash what the producer sees and approves: frame pixels, timing, purpose, inputs and staging."""
     root = path.resolve().parent
@@ -298,6 +317,8 @@ def shot_digests(p, path):
         if not frame:
             raise ValueError(f"{s['id']} has no storyboard frame")
         card = copy.deepcopy(s.get("staging"))
+        if card and (media := submission_media_hashes(root, card)):
+            card["submission_media_sha256"] = media
         if card and card.get("layout"):
             try:
                 card["layout_sha256"] = file_sha256(root, card["layout"])
@@ -690,7 +711,17 @@ def validate_media_paths(p, path):
         paths.append(p["storyboard"])
     if p.get("staging", {}).get("map"):
         paths.append(p["staging"]["map"])
-    paths.extend(x["path"] for x in p.get("exports", []) if x.get("path"))
+
+    def comparisons(media):
+        for alternate in media.get("comparisons", []):
+            if not isinstance(alternate, dict) or not alternate.get("path") or not alternate.get("label"):
+                raise ValueError("Each comparison needs a local path and a label")
+            paths.append(alternate["path"])
+
+    for export in p.get("exports", []):
+        if export.get("path"):
+            paths.append(export["path"])
+        comparisons(export)
     media_keys = (
         "image",
         "reference",
@@ -703,6 +734,7 @@ def validate_media_paths(p, path):
     )
     for node in p["assets"] + p["shots"]:
         for version in node["versions"]:
+            comparisons(version)
             paths.extend(version[k] for k in media_keys if version.get(k))
             paths.extend(guide["image"] for guide in version.get("guides", []) if guide.get("image"))
             paths.extend(view["image"] for view in version.get("reference_views", []) if view.get("image"))

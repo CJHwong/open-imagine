@@ -3,7 +3,8 @@
 
 Queue paths resolve from project.json, never the current directory. Each job has
 name, request, out, allowance_seconds, and optional references [{path, ...API fields}].
-Video jobs additionally name shot and must match staging.submission_spec exactly.
+Video jobs additionally name shot, may supply audio {path, role, ...}, and must
+match a reviewed staging submission specification exactly.
 No submission is retried automatically, including a timed-out POST.
 """
 
@@ -193,7 +194,27 @@ class Slot:
 
 
 def job_spec(job):
-    return {key: job.get(key) for key in ("request", "references")}
+    spec = {key: job.get(key) for key in ("request", "references")}
+    if "audio" in job:
+        spec["audio"] = job["audio"]
+    return spec
+
+
+def read_input(root, ref):
+    if not isinstance(ref, dict) or not ref.get("path"):
+        raise ValueError("Expected a media object with a project-local path")
+    if {"data", "image", "png_base64", "wav_base64", "clip"} & ref.keys():
+        raise ValueError("Inline media is not allowed in input metadata")
+    return local(root, ref["path"]).read_bytes()
+
+
+def encode_input(record, stem, ref, data, key):
+    path = Path(ref["path"])
+    (record / (stem + path.suffix)).write_bytes(data)
+    fields = {k: v for k, v in ref.items() if k != "path"}
+    fields.setdefault("name", path.name)
+    fields[key] = base64.b64encode(data).decode()
+    return fields
 
 
 def gate_job(project, job):
@@ -241,18 +262,26 @@ def run_job(slot, project, job):
     root = project.parent
     if job["request"].get("count", 1) != 1 or "items" in job["request"]:
         raise ValueError("Each immutable attempt must submit exactly one result")
-    if any(field in job["request"] for field in ("references", "reference", "audio", "clip")):
+    if {"references", "reference", "pictures", "audio", "clip", "source"} & job["request"].keys():
         raise ValueError("Inline media is not allowed; use saved local reference paths")
     out = local(root, job["out"])
     record = out.with_suffix(out.suffix + ".run")
     spec = job_spec(job)
-    references = []
-    for ref in job.get("references", []):
-        data = local(root, ref["path"]).read_bytes()
-        references.append((ref, data))
-    signature = digest(
-        json.dumps({"spec": spec, "inputs": [digest(b) for _, b in references]}, sort_keys=True).encode()
-    )
+    video = job["request"]["kind"] == "video"
+    inputs = []
+    for index, ref in enumerate(job.get("references", [])):
+        data = read_input(root, ref)
+        kind = ref.get("kind", "keyframe")
+        if kind not in ("keyframe", "picture", "video") or (kind == "video" and not video):
+            raise ValueError("Unsupported reference kind for this job")
+        key = ("data" if kind == "video" else "image") if video else "png_base64"
+        inputs.append((f"reference-{index:02}", ref, data, key))
+    if "audio" in job:
+        if not video:
+            raise ValueError("Separate audio tracks require a video job")
+        inputs.append(("audio", job["audio"], read_input(root, job["audio"]), "data"))
+    hashes = [digest(data) for _, _, data, _ in inputs]
+    signature = digest(json.dumps({"spec": spec, "inputs": hashes}, sort_keys=True).encode())
     marker = record / "complete.json"
     if marker.exists():
         completed = json.loads(marker.read_text())
@@ -270,16 +299,15 @@ def run_job(slot, project, job):
     body = dict(job["request"])
     body["client_id"] = f"{json.loads(project.read_text())['id']}-{uuid.uuid4()}"
     save(record / "client.json", {"client_id": body["client_id"]})
-    if references:
-        body["references"] = []
-        for index, (ref, data) in enumerate(references):
-            (record / f"reference-{index:02}.png").write_bytes(data)
-            fields = {k: v for k, v in ref.items() if k != "path"}
-            fields["image" if body["kind"] == "video" else "png_base64"] = base64.b64encode(data).decode()
-            body["references"].append(fields)
+    for stem, ref, data, key in inputs:
+        fields = encode_input(record, stem, ref, data, key)
+        if stem == "audio":
+            body["audio"] = fields
+        else:
+            body.setdefault("references", []).append(fields)
     # Transport bytes come from saved input snapshots. Recheck the live bytes and
     # gate after all preparation, directly before the only POST boundary.
-    for ref, data in references:
+    for _, ref, data, _ in inputs:
         if local(root, ref["path"]).read_bytes() != data:
             raise RuntimeError("Input changed during preparation")
     if body["kind"] == "video":
@@ -293,6 +321,12 @@ def run_job(slot, project, job):
             raise RuntimeError("Video attempt budget exhausted; no submission")
     slot.assert_owned()
     gate_job(project, job)
+    _submit_and_collect(slot, job, body, out, record, signature)
+    print(f"Completed {job['name']} -> {out.relative_to(root)}", flush=True)
+
+
+def _submit_and_collect(slot, job, body, out, record, signature):
+    """Run one prepared request after the caller has checked ownership and permissions."""
     started = time.monotonic()
     save(
         record / "submitted.json",
@@ -323,7 +357,7 @@ def run_job(slot, project, job):
         stream.write(payload)
     validate_media(out, kind)
     save(
-        marker,
+        record / "complete.json",
         {
             "signature": signature,
             "sha256": digest(payload),
@@ -331,7 +365,6 @@ def run_job(slot, project, job):
             "elapsed": round(time.monotonic() - started, 2),
         },
     )
-    print(f"Completed {job['name']} -> {out.relative_to(root)}", flush=True)
 
 
 def register_export(project, path, label, kind):

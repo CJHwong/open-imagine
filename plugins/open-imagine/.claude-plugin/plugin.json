@@ -1,8 +1,8 @@
 {
   "name": "open-imagine",
   "displayName": "Open Imagine",
-  "version": "0.8.2",
-  "description": "Create images and songs with your own Open Imagine studio.",
+  "version": "0.8.9",
+  "description": "Create images, videos, dialogue and songs with your own Open Imagine studio.",
   "author": {
     "name": "CJHwong",
     "url": "https://github.com/CJHwong"
@@ -13,6 +13,8 @@
   "keywords": [
     "image-generation",
     "music-generation",
+    "video-generation",
+    "lip-sync",
     "songwriting",
     "lyrics",
     "photography",

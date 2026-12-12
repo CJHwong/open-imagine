@@ -1,7 +1,7 @@
 {
   "name": "open-imagine",
-  "version": "0.8.2",
-  "description": "Create images and songs with your own Open Imagine studio.",
+  "version": "0.8.9",
+  "description": "Create images, videos, dialogue and songs with your own Open Imagine studio.",
   "author": {
     "name": "CJHwong",
     "url": "https://github.com/CJHwong"
@@ -12,6 +12,8 @@
   "keywords": [
     "image-generation",
     "music-generation",
+    "video-generation",
+    "lip-sync",
     "songwriting",
     "lyrics",
     "photography",
@@ -21,8 +23,8 @@
   "skills": "./skills",
   "interface": {
     "displayName": "Open Imagine",
-    "shortDescription": "Make images and songs",
-    "longDescription": "Turns a brief into still images or a song on your own Open Imagine studio, a local image, video, voice and music studio for Apple Silicon. It plans the shot or the arrangement, writes the prompt or the sectioned lyrics, generates, inspects the result and refines it with edits.",
+    "shortDescription": "Make images, videos and songs",
+    "longDescription": "Create and refine images, videos and songs on your own Open Imagine studio. Plan a shot, rehearse camera movement, test dialogue, write a prompt or arrange sectioned lyrics. Generate a first take, inspect the result and revise it.",
     "developerName": "CJHwong",
     "category": "Creativity",
     "capabilities": [],
@@ -31,6 +33,7 @@
       "make a phone wallpaper of my cat",
       "shoot a product photo set for this mug",
       "restore this old family photo",
+      "test a short Mandarin dialogue scene with Drama-3 and H3 Flash",
       "make a warm piano pop song about leaving home"
     ],
     "composerIcon": "./assets/icon.png",

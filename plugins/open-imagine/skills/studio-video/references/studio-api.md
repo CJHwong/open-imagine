@@ -43,10 +43,20 @@ approval hash. List intended seed choices before review. Each entry has the shap
 checks the real gate immediately before each POST, including direct helper calls.
 It requires `settings.video_attempt_limit` and `settings.video_attempts_per_shot`;
 uncertain submitted requests count toward the ceiling. Inline media and multi-result
-batches are refused. The runner does not queue audio-conditioned jobs; for a
-singing clip, submit the `audio` field through the API directly, as
-[quick-clip.md](quick-clip.md) shows. Driving-clip transport is not implemented in
-this runner yet. Keep both out of its queues.
+batches are refused. For video, put the files beside `request` in the reviewed job spec. Use a separate `audio` object for a track. List pictures, video and keyframes in the intended order. A compatible CUDA Flash example uses these fields alongside the shot request.
+
+```json
+{
+  "references": [
+    {"kind": "video", "path": "guide.mp4", "with_sound": false},
+    {"kind": "picture", "path": "C1.png"},
+    {"kind": "keyframe", "path": "join.png", "frame_index": 0, "strength": 1}
+  ],
+  "audio": {"path": "lines.wav", "role": "drive"}
+}
+```
+
+Include the paths and reviewed file hashes in the shot’s staging record. The runner snapshots bytes and verifies the inputs before submission. Check limits and reference labels on the actual server. The API name for a video reference’s payload is `data`, while a picture or keyframe uses `image`. A separate track uses `audio.data`. The runner supports a reference clip on Generate, not source-based editing.
 
 Video frame counts can follow a grid such as `frames % 8 == 1`; conform the edit to the intended duration. Some backends rewrite prompts even when asked not to, so save the enhanced prompt with the take.
 
@@ -56,6 +66,6 @@ For endpoint/intermediate-frame references and motion-onset defects, read [motio
 
 ## Request fields that differ between media
 
-A video reference is `{"name", "image", "frame_index", "strength"}`. `image` takes the PNG bytes as base64. An image reference takes `png_base64` instead. Do not swap the two: the video parser rejects `png_base64` with "Could not read that video reference image". `frame_index` is zero-based, and `strength` must be between 0.05 and 1.0.
+A video keyframe uses `{"name", "image", "frame_index", "strength"}`. `image` takes the PNG bytes as base64. An image reference takes `png_base64` instead. Do not swap the two: the video parser rejects `png_base64` with "Could not read that video reference image". `frame_index` is zero-based, and `strength` must be between 0.05 and 1.0.
 
 Between jobs, `POST /api/v1/memory/release`. The server refuses a media request when it has no safe memory estimate. [limits.md](limits.md#the-servers-memory-gate) lists the measured sizes for a 64 GiB machine.

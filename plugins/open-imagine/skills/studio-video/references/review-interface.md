@@ -22,6 +22,25 @@ Notes and take decisions persist per project/revision and per version. Preserve 
 
 Use clear time scopes: assembled-edit playhead timestamps vs individual source-clip timestamps. Do not add the shot's timeline start to a raw source time unless an actual source-to-edit mapping supports it. Keep per-take source ranges and available handles in provenance.
 
+## Compare takes without changing the selected version
+
+Use the comma and period keys or the frame buttons to step through motion at the declared preview frame rate. Half speed also applies after a switch. Left and right continue to navigate shots. Use **Jump to cut** when a zero-based `join_frame` has been recorded.
+
+Add a `comparisons` list to a shot version or assembled export for aligned files, including a rehearsal or another edit. Each entry requires a project-local file and label. The example below uses frame 50 from the automatic [moving edit](moving-edit.md) and frame 61 from a manual alternate.
+
+```json
+{
+  "video": "take.mp4",
+  "join_frame": 50,
+  "comparisons": [
+    {"label": "Other cut", "path": "alternate.mp4", "join_frame": 61},
+    {"label": "Rehearsal", "path": "guide.mp4"}
+  ]
+}
+```
+
+Comparisons keep the playhead and source selection. Playhead notes identify the displayed comparison. Return to the take to record a decision. Use separate versions for independently selectable takes. The version selector preserves position on the same shot. For a set of independent clips without an assembled edit, `settings.start_in_shots` opens on the first available take when the first shot has video.
+
 ## Verify changes once
 
 Check a storyboard-only project, portrait motion edit and landscape motion edit against the same template. Verify media loads, active-item and version changes, local note restoration, feedback export/import roundtrip, empty assets, video seeking and voice playback controls. Exercise the narrow mobile layout and inspect screenshots. Verify no cross-project media or storage mixing. Test schema/helper behaviour separately from artistic quality; interface validation cannot approve film content.

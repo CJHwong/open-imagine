@@ -2,20 +2,18 @@
 
 A clip is one shot of a few seconds. Do not create a project, a storyboard or a board.
 
-Before you agree the clip, check its camera. If the camera travels a named path, passes a person, or the frame must hide and reveal a hand, the clip needs a blockout. Read [blockout.md](blockout.md) and propose the blockout first, before the shot design and the prompt. You draw it from the scene file. It needs no 3D program and no work from the producer. A blockout is a flat grey preview, not a film; the clip keeps its three-take limit and has no board or gate.
+## Direct the clip
 
-## Agree the clip
-
-Ask at most two questions, and give a recommendation with each.
+When the producer has specified enough, ask no questions and proceed. Otherwise ask at most two questions that change what the viewer will see or hear, and give a recommendation with each. A routine request for one clip needs no separate “go”. Keep the reply short. Leave out project setup, take budgets and technical options unless they matter to the decision.
 
 - **Action and viewpoint.** What the person or object does, and where the camera stands. One action reads better than three.
-- **Shape and length.** Offer two shapes from the backend's list. A phone clip is 9:16; a screen or a film insert is 16:9.
+- **Shape and length.** Keep the requested shape and duration. If undecided, recommend vertical 9:16 for a phone or horizontal 16:9 for a film insert, subject to the backend’s supported sizes.
 
 Carry every other choice as a proposal and start. Do not ask the producer to choose model names, frame counts or sampler settings.
 
 ## A clip with a path
 
-A clip is not too small for a blockout. If the camera travels a named path, passes a person, or the frame must hide and reveal a hand, read [blockout.md](blockout.md). Build the camera keys and one proxy at the action's scale, check the start, middle and end, then use the layout as the clip's first frame. The blockout does not make the clip a production. The clip keeps its three-take limit and has no board or gate.
+For camera travel, a pass behind a person or revealing a hidden hand, propose [a blockout](blockout.md) before shot design. Animate the camera and stand-ins at the action’s scale. Inspect the opening, contact or maximum occlusion, and recovery. Use the silent rehearsal for motion. For live action, make a photographic opening frame that matches the layout before pinning it to frame zero. A raw proxy pinned there can carry its appearance through the shot. Keep this a single clip within the same attempt limit.
 
 ## Discover before you write
 
@@ -24,8 +22,8 @@ Read `GET /api/v1/videos/backends/{id}`. Use its modes, shapes, frame grid, refe
 ## Build the request
 
 - **Prompt.** Subject, one action, camera and sound in two or three sentences. Describe how the action changes over the clip.
-- **Reference.** One image at `frame_index: 0` when identity or a supplied place must hold. A later index guides a later moment in the clip. A video reference is `{"name", "image", "frame_index", "strength"}`; `image` takes the PNG bytes as base64. An image reference uses `png_base64` instead.
-- **Audio.** When supplied, send `{"name", "data"}` with the actual bytes. The engine returns that track with the clip, and a close single can lip-sync to it. Read [the audio route](motion-control.md#the-audio-route-that-passed-2026-11-04) before you promise sync, and watch the clip.
+- **Reference.** Use a picture for [who the actor is](character-continuity.md) when the mode supports it. A frame at `frame_index: 0` fixes the opening composition. Pin it only when the actual pose, clothes and setting belong there. A later index guides a later moment. A video keyframe is `{"name", "image", "frame_index", "strength"}`; `image` takes the PNG bytes as base64. A motion clip on a compatible H3 mode uses `kind: video` and `data`. For multiple inputs see [source recasting](source-recast.md). A still-image job uses `png_base64`.
+- **Audio.** When recasting, keep the original track unless a change was requested. For exact new speech, prefer an auditioned Drama-3 recording. When supplied, send `{"name", "data"}` with the actual bytes. Check the selected mode’s audio contract. For H3, choose `role: "drive"` for timed speech if supported, or `role: "reference"` for timbre. Check raw audio and mouth movement separately. Read [the audio route](motion-control.md#the-audio-route-that-passed-2026-11-04) before you promise sync, and watch the clip.
 - **Seed.** A null seed draws one. Record the seed you sent, or the clip cannot be repeated.
 
 Read [studio-api.md](studio-api.md) for the current request fields and [motion-control.md](motion-control.md) for camera and motion wording.
@@ -44,7 +42,7 @@ Watch it at normal speed with sound.
 - The camera does what you asked: fixed, or one move held steady.
 - No drawn text unless the clip needs it. When a voice track is present, the model sometimes draws the words into the picture. Take frames from the clip with `ffmpeg` and look at them. `edit_check.py` gives the same reading for a one-clip edit manifest.
 - When speech is visible, watch the mouth. A moving mouth is not proof of sync.
-- Identity matches the reference when one was used.
+- Compare a returning face to the original portrait at the first clear view, during the turn and at the finish. Check the requested action and the new look separately.
 
 Retake only for an observed defect, within three takes. A different seed is not a repair for a staging fault.
 

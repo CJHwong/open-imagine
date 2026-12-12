@@ -1,5 +1,6 @@
 """No model, network or real GPU-token access in these checks."""
 
+import base64
 import copy
 import json
 import sys
@@ -7,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -23,7 +25,7 @@ class ProductionRunnerTests(unittest.TestCase):
         self.data, self.project = make_project(self.root)
         self.data["settings"].update(video_attempt_limit=6, video_attempts_per_shot=2)
         self.project.write_text(json.dumps(self.data))
-        self.job = {
+        self.job: dict[str, Any] = {
             "name": "proof",
             "shot": "SH01",
             "out": "take.mp4",
@@ -38,6 +40,78 @@ class ProductionRunnerTests(unittest.TestCase):
         self.data = review.record_verdict(self.data, self.project, PASSING_VERDICT)
         self.data = review.approve(self.data, self.project, "Synthetic test fixture approval")
         self.project.write_text(json.dumps(self.data))
+
+    def moving_job(self):
+        for name in ("camera.mp4", "line.wav", "portrait.png"):
+            (self.root / name).write_bytes(name.encode())
+        self.job["request"]["mode"] = "generate"
+        self.job["references"] = [
+            {"kind": "video", "path": "camera.mp4", "with_sound": False},
+            {"kind": "picture", "path": "portrait.png"},
+            {"kind": "keyframe", **self.job["references"][0]},
+        ]
+        self.job["audio"] = {"path": "line.wav", "role": "drive", "start_seconds": 0.5}
+
+    def test_movie_and_timed_audio_are_distinct_from_numbered_pictures(self):
+        self.moving_job()
+        self.approve_fixture()
+        self.slot.call.side_effect = TimeoutError("stop after capturing request")
+        with self.assertRaises(TimeoutError):
+            runner.run_job(self.slot, self.project, self.job)
+        body = self.slot.call.call_args.args[2]
+        clip, portrait, key = body["references"]
+        self.assertEqual(base64.b64decode(clip["data"]), b"camera.mp4")
+        self.assertNotIn("image", clip)
+        self.assertFalse(clip["with_sound"])
+        self.assertEqual(base64.b64decode(portrait["image"]), b"portrait.png")
+        self.assertEqual(key["frame_index"], 0)
+        self.assertEqual(base64.b64decode(body["audio"]["data"]), b"line.wav")
+        self.assertEqual(body["audio"]["role"], "drive")
+        self.assertEqual(body["audio"]["start_seconds"], 0.5)
+        self.assertNotIn("path", body["audio"])
+        attempt = self.root / "take.mp4.run"
+        self.assertEqual((attempt / "audio.wav").read_bytes(), b"line.wav")
+        self.assertEqual((attempt / "reference-00.mp4").read_bytes(), b"camera.mp4")
+
+    def test_track_role_and_media_bytes_are_reviewed(self):
+        self.moving_job()
+        self.approve_fixture()
+        job = copy.deepcopy(self.job)
+        job["audio"]["role"] = "reference"
+        with self.assertRaisesRegex(ValueError, "differs"):
+            runner.gate_job(self.project, job)
+        for name in ("camera.mp4", "line.wav", "portrait.png"):
+            with self.subTest(name=name):
+                p = self.root / name
+                p.write_bytes(b"replacement")
+                with self.assertRaisesRegex(RuntimeError, "gate closed"):
+                    runner.gate_job(self.project, self.job)
+                p.write_bytes(name.encode())
+        self.slot.call.assert_not_called()
+
+    def test_no_inline_or_external_audio(self):
+        for track in ({"path": "../elsewhere.wav"}, {"path": "SH01.png", "data": "inline"}):
+            with self.subTest(track=track), self.assertRaises(ValueError):
+                runner.run_job(self.slot, self.project, {**self.job, "audio": track})
+        self.slot.call.assert_not_called()
+
+    def test_source_and_reference_bytes_cannot_bypass_local_media(self):
+        for field in ("source", "pictures"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Inline media"):
+                request = {**self.job["request"], field: {"data": "inline"}}
+                runner.run_job(self.slot, self.project, {**self.job, "request": request})
+        ref = {"kind": "video", "path": "SH01.png", "data": "inline"}
+        with self.assertRaisesRegex(ValueError, "Inline media"):
+            runner.run_job(self.slot, self.project, {**self.job, "references": [ref]})
+        self.assertFalse((self.root / "take.mp4.run").exists())
+        self.slot.call.assert_not_called()
+
+    def test_alternate_spec_media_cannot_leave_the_project(self):
+        self.moving_job()
+        staging = self.data["shots"][0]["staging"]
+        staging["submission_specs"] = [runner.job_spec(self.job), {"audio": {"path": "../elsewhere.wav"}}]
+        with self.assertRaisesRegex(ValueError, "project-local"):
+            review.shot_digests(self.data, self.project)
 
     def test_two_token_contenders_have_one_owner(self):
         path = self.root / "token"
