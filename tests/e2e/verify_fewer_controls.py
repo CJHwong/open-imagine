@@ -115,6 +115,11 @@ def check_fixed_steps(context):
     show_controls(page)
     open_advanced(page)
     check("IMG-07 a model with a step range keeps its slider", page.locator("#steps").is_visible())
+    # The helper the other checks use must set a range's value even with Advanced closed,
+    # and skip only a count the model fixes.
+    page.evaluate("document.getElementById('advanced').open = false")
+    fill_steps(page, 3)
+    check("fill_steps sets a range with Advanced closed", page.input_value("#steps") == "3", page.input_value("#steps"))
     page.close()
 
 
@@ -243,6 +248,12 @@ def check_viewer(context):
         shown,
     )
     shoot(page, "SH-25-viewer-fits-at-100")
+    # Zoomed in, the button offers Fit. Fit hides it again, so focus moves to the picture.
+    page.locator("#image-viewer [data-zoom-action=in]").click()
+    page.locator("#image-viewer .image-zoom-level button").click()
+    page.wait_for_timeout(200)
+    focused = page.evaluate("document.activeElement?.className || document.activeElement?.tagName")
+    check("SH-25 Fit that hides its button leaves focus on the picture", "image-viewer-viewport" in focused, focused)
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(300)
@@ -320,6 +331,14 @@ def check_music(context):
         help_text != "Record a melody to use as a reference" and any(ch.isdigit() for ch in help_text),
         help_text,
     )
+    # A mode label whose words are a bare text node still fades when its mode is disabled,
+    # as Voice's and Music's are while a run holds them.
+    faded = page.evaluate(
+        """() => { const radio = document.getElementById('music-mode-plan'); radio.disabled = true;
+          const opacity = Number(getComputedStyle(document.querySelector('label[for=music-mode-plan]')).opacity);
+          radio.disabled = false; return opacity; }"""
+    )
+    check("a disabled mode with bare text still fades", faded < 1, faded)
     icon = page.locator("label[for=music-mode-plan] use").get_attribute("href")
     check("AU-20 Create score has the score icon", icon == "#i-score", icon)
     shoot(page, "AU-18-AU-20-music-generate")

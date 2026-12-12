@@ -295,7 +295,7 @@ def check_wide_lock(browser, base, failures):
     watched.goto(base + "/?workspace=image")
     owner = context.new_page()
     owner.goto(base + "/?workspace=image")
-    fill_steps(owner, 40)
+    # Turbo, the stub's default, fixes 8 steps; the stub's steps last long enough to watch.
     owner.locator("#prompt").fill("A run another tab holds.")
     owner.locator("#go").click()
     bar = watched.locator("#shared-operation")
@@ -305,8 +305,10 @@ def check_wide_lock(browser, base, failures):
     record(failures, bool(label), "lock-wide/bar-names-run", label)
     notice = watched.locator("#panel-notice")
     record(failures, not notice.is_visible(), "lock-wide/no-second-notice", notice.inner_text())
+    # The notice is hidden here, so the run button's sub line is the one place left that
+    # says why the button waits. It names the other run, not a missing prompt.
     reason = watched.locator("#go-sub").inner_text().strip()
-    record(failures, bool(reason), "lock-wide/run-button-reason", reason)
+    record(failures, reason == "Another operation is active", "lock-wide/run-button-reason", reason)
     owner.locator("#shared-operation-cancel").click()
     owner.wait_for_function("!sharedOperation && !busy()", timeout=15000)
     context.close()

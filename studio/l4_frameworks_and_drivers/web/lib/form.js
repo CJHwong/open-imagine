@@ -807,8 +807,11 @@ function blocker() {
   return '';
 }
 
+// `busy()` is true for any image run, this tab's or another client's. This tab's own run
+// draws the button itself, so only that one returns here. Another client's run says so:
+// on a wide screen the panel notice is hidden, and the sub line is the reason left.
 function renderRunButton() {
-  if (page.busy()) return;
+  if (page.busy() && !page.sharedBusy()) return;
   if (page.sharedBusy()) {
     page.el.go.disabled = true;
     page.el.goSub.textContent = t('form.busy.shared');

@@ -1286,9 +1286,11 @@
   /* Strength means something only when there is a reference to be strong about. */
   .strength-field { display: none; }
   form.has-ref .strength-field { display: flex; }
-  /* The faded parts are the label's own, so the tip that says why stays at full strength. */
-  .modes input:disabled + label { position: relative; cursor: not-allowed; }
-  .modes input:disabled + label > * { opacity: .4; }
+  .modes input:disabled + label { opacity: .4; cursor: not-allowed; }
+  /* A label with a tip fades its own parts instead, so the tip that says why stays at full
+     strength. Only the image form's labels carry one, and their words sit in a span. */
+  .modes input:disabled + label[data-tip] { position: relative; opacity: 1; }
+  .modes input:disabled + label[data-tip] > * { opacity: .4; }
   .modes label[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 30;
     top: calc(100% + 6px); right: 0; width: max-content; max-width: 220px;
     padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--chrome);

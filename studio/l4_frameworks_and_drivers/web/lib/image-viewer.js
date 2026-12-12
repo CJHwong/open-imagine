@@ -97,7 +97,11 @@ export function bindImageZoom(viewport, image, tools, hint, preview = null) {
   function drawSizeToggle() {
     const button = tools.querySelector('.image-zoom-level button');
     const fitted = state.scale <= 1.001;
-    button.hidden = fitted && Math.abs(state.width - image.naturalWidth) < 1;
+    const hide = fitted && Math.abs(state.width - image.naturalWidth) < 1;
+    // A press on Fit can hide the button it landed on. Focus moves to the picture, which
+    // takes the zoom keys, rather than falling to the page.
+    if (hide && !button.hidden && document.activeElement === button) viewport.focus({preventScroll: true});
+    button.hidden = hide;
     button.dataset.zoomAction = fitted ? 'actual' : 'fit';
     button.textContent = fitted ? '100%' : t('image.viewer.fit');
     button.setAttribute('aria-label', fitted ? t('image.viewer.actual') : t('image.viewer.fitLabel'));
