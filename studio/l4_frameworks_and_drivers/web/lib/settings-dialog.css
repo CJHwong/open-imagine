@@ -538,6 +538,26 @@
   padding: 8px;
   font-size: 10px;
 }
+/* A phone cannot scan its own screen, and the code would sit on a screen anyone nearby can
+   read, so the pairing card stays on a computer: hidden in the Android app at any width, and on
+   a touch screen at phone width. A narrow or zoomed window on the host keeps it, since only the
+   host can pair. A phone browser says where pairing happens instead. */
+:root[data-phone-app] #settings-phone-pair {
+  display: none;
+}
+#settings-phone-local {
+  display: none;
+  margin: 0;
+  color: var(--text-2);
+}
+@media (max-width: 599px) and (pointer: coarse) {
+  #settings-phone-pair {
+    display: none;
+  }
+  :root:not([data-phone-app]) #settings-phone-local {
+    display: block;
+  }
+}
 /* The Android app's row is a touch control at every width, since a tablet shows it wide. */
 #settings-dialog #settings-phone-app-options {
   min-height: 44px;

@@ -20,6 +20,9 @@ import {insertLabel, labelButton, relabelPrompt, renderReferenceTray, strayLabel
 import {clipFacts, clipHasSound, trackSeconds} from '../lib/media-facts.js';
 import './audio-card.js';
 
+const phonePlayer = window.matchMedia('(max-width: 599px)');
+const PHONE_CONTROLS = 'nofullscreen nodownload noplaybackrate noremoteplayback';
+
 let nextClipId = 1;
 // A public result stays on the server ten minutes at most, and less once its limits fill
 // (API.md, "Tabs and retained results"); its run's `references` record goes with it. A result
@@ -3995,7 +3998,9 @@ class VideoStudio extends LitElement {
       </div>`;
     }
     const preview = html`<div class="video-preview-pane">
-      <video id="video-preview" src=${clip.url} poster=${clip.thumbnailUrl || ''} ?hidden=${clip.stub} controls controlslist="nofullscreen" playsinline preload="metadata"></video>
+      <video id="video-preview" src=${clip.url} poster=${clip.thumbnailUrl || ''} ?hidden=${clip.stub} controls
+        controlslist=${phonePlayer.matches ? PHONE_CONTROLS : 'nofullscreen'} ?disablepictureinpicture=${phonePlayer.matches}
+        playsinline preload="metadata"></video>
       <button type="button" class="video-play-overlay labeled-action icon-only" data-action="toggle-video-playback"
         aria-label=${t('video.action.play')} ?hidden=${clip.stub}>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="control-label">${t('ui.action.play')}</span>
@@ -4029,3 +4034,9 @@ class VideoStudio extends LitElement {
 }
 
 customElements.define('video-studio', VideoStudio);
+// The phone layout's player drops its overflow menu: with no download, speed, cast or
+// picture-in-picture item left, the browser draws no menu button. A Fold that opens or closes
+// crosses the width, so the preview is drawn again.
+phonePlayer.addEventListener('change', () => {
+  for (const studio of document.querySelectorAll('video-studio')) studio.renderPreview();
+});

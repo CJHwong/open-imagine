@@ -175,13 +175,15 @@ MODEL_NAME = """() => {
 }"""
 
 
-def verify_phone_app(browser, width, locale, in_app):
+def verify_phone_app(browser, width, locale, in_app, touch=None):
     words = json.loads((I18N / f"{locale}.json").read_text(encoding="utf-8"))
-    context = browser.new_context(viewport={"width": width, "height": 780}, locale=locale)
+    # A phone is a touch screen at phone width. A narrow window on the host is not.
+    touch = width < 600 if touch is None else touch
+    context = browser.new_context(viewport={"width": width, "height": 780}, locale=locale, has_touch=touch)
     if in_app:
         context.add_init_script(BRIDGE)
     page = context.new_page()
-    case = f"{width}px {locale} {'in the app' if in_app else 'in a browser'}"
+    case = f"{width}px {locale} {'in the app' if in_app else 'in a browser'}{'' if touch == (width < 600) else ', no touch'}"
     try:
         page.goto(URL + "/?lang=" + locale)
         page.wait_for_function("!document.querySelector('#backend-toggle').disabled")
@@ -191,6 +193,20 @@ def verify_phone_app(browser, width, locale, in_app):
         check(case + ": the model name shows in full", not name["truncated"], name)
         check(case + ": the header holds no phone control", page.locator(".topbar #phone-connection").count() == 0)
         open_settings(page, "phone")
+        pair = page.locator("#settings-panel-phone .settings-card:has(#settings-phone-open)")
+        check(case + ": one pairing card exists", pair.count() == 1, pair.count())
+        # The pairing code stays on a computer: never in the app, and not on a touch phone.
+        phone = width < 600 and touch
+        if in_app or phone:
+            check(case + ": the pairing card is hidden", pair.is_hidden())
+        else:
+            check(case + ": the pairing card shows", pair.is_visible())
+        local = page.locator("#settings-phone-local")
+        if phone and not in_app:
+            check(case + ": a phone browser says where pairing happens", local.is_visible())
+            check(case + ": in the page's language", local.inner_text() == words["connect.local"], local.inner_text())
+        else:
+            check(case + ": no host-computer line", local.is_hidden())
         row = page.locator("#settings-phone-app")
         if not in_app:
             check(case + ": the app's connection row is absent", row.is_hidden())
@@ -232,12 +248,15 @@ def verify_phone_app(browser, width, locale, in_app):
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     try:
-        for width, locale in product((1440, 390), ("en", "zh-TW")):
-            verify_case(browser, width, locale)
+        # A phone never opens the pairing dialog, so its layout is checked at desktop width.
+        for locale in ("en", "zh-TW"):
+            verify_case(browser, 1440, locale)
         verify_first_pairing(browser)
         for locale, in_app in product(("en", "zh-TW"), (False, True)):
             verify_phone_app(browser, 390, locale, in_app)
         verify_phone_app(browser, 1440, "en", True)
+        verify_phone_app(browser, 1440, "en", False)
+        verify_phone_app(browser, 550, "en", False, touch=False)
     finally:
         browser.close()
 
