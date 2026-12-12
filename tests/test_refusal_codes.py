@@ -165,3 +165,18 @@ def test_every_locale_names_only_values_its_refusal_sends(path):
     ]
 
     assert unsent == []
+
+
+def test_model_conflicts_have_translated_messages():
+    tables = _tables()
+    conflicts = []
+    for path in (ROOT / "studio/l2_use_cases").glob("*.py"):
+        for call in ast.walk(ast.parse(path.read_text())):
+            if isinstance(call, ast.Call) and getattr(call.func, "id", "") in {"BackendBusy", "BackendChanged"}:
+                conflicts.append((path.name, call))
+    assert conflicts
+    for name, call in conflicts:
+        assert len(call.args) == 2, (name, call.lineno)
+        key = "error." + ast.literal_eval(call.args[1])
+        assert tables["en"][key] == ast.literal_eval(call.args[0])
+        assert all(table[key] for table in tables.values())
