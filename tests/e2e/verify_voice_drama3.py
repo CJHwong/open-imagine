@@ -89,8 +89,13 @@ with sync_playwright() as tool:
     preview.get_by_role("spinbutton", name="Selection start time", exact=True).fill("0.2")
     preview.get_by_role("spinbutton", name="Selection start time", exact=True).press("Tab")
     page.locator("#voice-track-toggle").click()
+    # The run kept its reference, by the user's decision of 2026-12-12, so the wait is for the
+    # new one to replace it.
+    page.evaluate("window.keptReference = voiceStudio.reference")
     page.locator("#voice-selected-clone").click()
-    page.wait_for_function("voiceStudio.reference && !voiceStudio.referencePending")
+    page.wait_for_function(
+        "voiceStudio.reference && voiceStudio.reference !== window.keptReference && !voiceStudio.referencePending"
+    )
     check("trimmed audio requires a corrected transcript", page.locator("#voice-reference-text").input_value() == "")
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as audio:

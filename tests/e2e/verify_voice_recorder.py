@@ -116,11 +116,20 @@ with sync_playwright() as tool:
         "the playhead seeks within the audio",
         page.evaluate("document.getElementById('voice-audio-preview').position") > 0.15,
     )
+    # The run keeps its recording, by the user's decision of 2026-12-12. Removing it brings back
+    # Add reference and Record.
     check(
-        "a successful generation restores Add reference",
+        "a successful generation keeps the recording",
+        page.get_by_role("button", name="Remove voice reference", exact=True).is_visible(),
+    )
+    page.get_by_role("button", name="Remove voice reference", exact=True).click()
+    check(
+        "removing the kept recording restores Add reference",
         page.get_by_role("button", name="Add reference recording", exact=True).is_visible(),
     )
-    check("a successful generation enables Record", page.get_by_role("button", name="Record", exact=True).is_enabled())
+    check(
+        "removing the kept recording enables Record", page.get_by_role("button", name="Record", exact=True).is_enabled()
+    )
     page.evaluate("""() => {
       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       window.originalMicrophone = original;

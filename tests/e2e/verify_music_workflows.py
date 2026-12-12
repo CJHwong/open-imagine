@@ -83,8 +83,9 @@ def verify_automatic_instrumental(browser, base):
         expect(page.locator("#music-generate")).to_be_enabled()
         page.locator("#music-generate").click()
         expect(page.locator(".music-song")).to_have_count(count)
-        expect(page.locator("#music-style")).to_have_value("")
-        expect(page.locator("#music-lyrics")).to_have_value("")
+        # The run keeps its words, by the user's decisions of 2026-12-11 and 2026-12-12.
+        expect(page.locator("#music-style")).to_have_value("Gentle acoustic piano")
+        expect(page.locator("#music-lyrics")).to_have_value(lyrics)
         assert submitted[-1]["instrumental"] is instrumental
         expect(page.locator("#music-instrumental")).to_have_count(0)
         expect(page.locator("#music-lyrics")).to_be_visible()

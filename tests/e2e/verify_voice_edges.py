@@ -85,9 +85,11 @@ with sync_playwright() as tool:
     observer.evaluate("document.getElementById('voice-studio').saved")
     owner.reload()
     owner.wait_for_function("document.getElementById('voice-studio').takesCount === 2")
+    # The run keeps its script, by the user's decisions of 2026-12-11 and 2026-12-12, so the
+    # observer's empty form must not replace the words the owner saved.
     check(
         "observer imports do not replace the saved script",
-        owner.locator("#voice-text").input_value() == "",
+        owner.locator("#voice-text").input_value() == "The same words.",
     )
 
     owner.locator('label[for="voice-mode-clone"]').click()
