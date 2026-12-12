@@ -109,6 +109,10 @@ function applyParams(preserveValues = false) {
       && (param.maximum === null || value <= param.maximum);
     if (!input.dataset.applied || (!preserveValues && !fits)) input.value = param.default;
     input.dataset.applied = '1';
+    // A value the model fixes, such as Turbo's 8 steps, reads as the caption beside the label.
+    // A slider that cannot move read as a minimum. The input stays in the form, hidden and not
+    // disabled, so the value is still sent.
+    input.hidden = param.minimum !== null && param.minimum === param.maximum;
   });
   if (preserveValues) return;
   currentMode().params.filter(function (param) { return param.kind === 'choice'; }).forEach(function (param) {
@@ -1149,7 +1153,9 @@ function applyMode(preserveParams = false) {
   raisedFrom = null;
 }
 
-// A mode the backend lacks stays in view, disabled, so the page keeps its shape.
+// A mode the backend lacks stays in view, disabled, so the page keeps its shape. The reason
+// is the tab's tip, and a sentence under the bar would push the form down. The mode bar's
+// description carries the same words for a screen reader, in a node the eye does not see.
 function setupModes() {
   const form = page.el.form;
   const unavailable = [];
@@ -1157,14 +1163,17 @@ function setupModes() {
     const spec = page.modes[radio.value];
     const label = form.querySelector('label[for=' + radio.id + ']');
     radio.disabled = !spec;
-    if (spec) label.lastChild.textContent = spec.label;
-    else unavailable.push(t('form.mode.missing', {
+    delete label.dataset.tip;
+    if (spec) {
+      label.lastChild.textContent = spec.label;
+      return;
+    }
+    label.dataset.tip = t('form.mode.missing', {
       backend: page.studio.backend.name, mode: label.textContent.trim().toLowerCase(),
-    }));
+    });
+    unavailable.push(label.dataset.tip);
   });
-  const help = document.getElementById('image-mode-help');
-  help.textContent = unavailable.join(' ');
-  help.hidden = !unavailable.length;
+  document.getElementById('image-mode-help').textContent = unavailable.join(' ');
   const first = form.querySelector('input[name=mode]:not(:disabled)');
   if (form.querySelector('input[name=mode]:checked').disabled) first.checked = true;
 }
@@ -1542,14 +1551,24 @@ async function rewriteImage(item) {
 //
 // The Run button is never locked: during a run it is Cancel, and locking it would
 // trap the user with no way out.
-const holds = new Set();
+//
+// A run's reason is `shown` when the shared status bar already names that run. The bar
+// sits above the stage on a wide screen, so there the notice drops those reasons, and the
+// stylesheet hides a notice left with nothing else. On the phone the bar and the panel
+// are different panes, so the notice keeps every reason.
+const holds = new Map();
 let held = [];
 
-function holdPanel(reason, on) {
-  if (on) holds.add(reason);
+function holdPanel(reason, on, shown = false) {
+  if (on) holds.set(reason, shown);
   else holds.delete(reason);
   const notice = document.getElementById('panel-notice');
-  notice.textContent = Array.from(holds).join(' ');
+  notice.replaceChildren(...Array.from(holds, function ([text, inBar], index) {
+    const part = document.createElement('span');
+    part.textContent = (index ? ' ' : '') + text;
+    part.classList.toggle('named-by-bar', inBar);
+    return part;
+  }));
   notice.hidden = !holds.size;
   if (holds.size && !held.length) applyHold();
   else if (!holds.size && held.length) releaseHold();
@@ -1914,7 +1933,7 @@ function wire() {
   // Watching the class the page already sets for a run keeps this out of the run's
   // own start and stop paths, which are easy to get wrong.
   new MutationObserver(function () {
-    holdPanel(t('form.hold.run'), page.busy());
+    holdPanel(t('form.hold.run'), page.busy(), true);
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 

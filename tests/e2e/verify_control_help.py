@@ -13,6 +13,7 @@ import json
 import re
 import sys
 
+from form_controls import fill_steps
 from help_controls import visible_description
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
@@ -244,7 +245,7 @@ def check_brush(page, stage, case, failures):
 
 def check_image_edit_actions(page, case, failures):
     page.locator("#advanced > summary").click()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced > summary").click()
     page.locator("#prompt").fill("A visible control help edit.")
     page.locator("#go").click()
@@ -285,6 +286,32 @@ def check_music_editor(page, case, failures):
     expect(edit).to_be_focused()
 
 
+def check_wide_lock(browser, base, failures):
+    """On a wide screen the shared bar above the stage names another tab's run, so the panel
+    does not say it a second time. The run button still carries the reason under its verb."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    watched = context.new_page()
+    watched.goto(base + "/?workspace=image")
+    owner = context.new_page()
+    owner.goto(base + "/?workspace=image")
+    fill_steps(owner, 40)
+    owner.locator("#prompt").fill("A run another tab holds.")
+    owner.locator("#go").click()
+    bar = watched.locator("#shared-operation")
+    expect(bar).to_be_visible(timeout=15000)
+    expect(watched.locator("#go")).to_be_disabled()
+    label = watched.locator("#shared-operation-label").inner_text().strip()
+    record(failures, bool(label), "lock-wide/bar-names-run", label)
+    notice = watched.locator("#panel-notice")
+    record(failures, not notice.is_visible(), "lock-wide/no-second-notice", notice.inner_text())
+    reason = watched.locator("#go-sub").inner_text().strip()
+    record(failures, bool(reason), "lock-wide/run-button-reason", reason)
+    owner.locator("#shared-operation-cancel").click()
+    owner.wait_for_function("!sharedOperation && !busy()", timeout=15000)
+    context.close()
+
+
 def check_lock_feedback(browser, base, failures):
     context = browser.new_context(viewport={"width": 390, "height": 1000}, is_mobile=True, has_touch=True)
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
@@ -304,6 +331,7 @@ def check_lock_feedback(browser, base, failures):
     owner.locator("#shared-operation-cancel").click()
     owner.wait_for_function("!sharedOperation && !busy()", timeout=15000)
     expect(notice).to_be_hidden(timeout=15000)
+    check_wide_lock(browser, base, failures)
     owner.route(
         "**/generate", lambda route: route.fulfill(status=400, content_type="text/plain", body="Rejected test request.")
     )
@@ -354,7 +382,7 @@ def check_workspace(browser, base, width, spec, failures):
         )
     if workspace == "image":
         page.locator("#advanced > summary").click()
-        page.locator("#steps").fill("1")
+        fill_steps(page, "1")
         page.locator("#advanced > summary").click()
     page.locator(field).fill("A visible control help preview.")
     page.locator(generate).click()

@@ -486,9 +486,9 @@ with sync_playwright() as playwright:
     toggle_look(page, "Light", "Overcast")
     page.focus("#prompt")
     page.keyboard.press("Meta+Enter")
-    # LEFT: the progress card's percentage is a span, and the card is the page's
-    # own drawing of a run. It has no role.
-    page.wait_for_selector(".card .percent:not(:empty)", timeout=300000)
+    # LEFT: the shared bar's percentage is a span. It fills at the step 0 notice, the
+    # same poll that once filled the plate's own percentage.
+    page.wait_for_selector("#shared-operation-percent:not(:empty)", timeout=300000)
     check("Cmd+Enter starts a run", True)
     # Before the first step the estimate is the only number and it never moves, so the
     # reading phase says how long it has been reading instead: a slow engine then looks
@@ -544,7 +544,7 @@ with sync_playwright() as playwright:
     check("the run button has no fill bar", page.locator("#go .fill").count() == 0)
     # LEFT: the card is the page's own drawing of a run, and has no role.
     check(
-        "the card keeps only the plate and the percentage",
+        "the card keeps only the plate, and an empty percentage the shared bar replaces",
         page.locator(".card [data-slot], .card .btn").count() == 0 and page.locator(".card .percent").count() == 1,
     )
     page.keyboard.press("Meta+Enter")
@@ -937,8 +937,8 @@ with sync_playwright() as playwright:
         "a second press cannot cancel the run it just started",
         not page.is_enabled("#go") and page.locator(RUN_STOPPING).count() == 0,
     )
-    # LEFT: the progress card's percentage again.
-    page.wait_for_selector(".card .percent:not(:empty)", timeout=300000)
+    # LEFT: the shared bar's percentage again.
+    page.wait_for_selector("#shared-operation-percent:not(:empty)", timeout=300000)
     page.wait_for_function("Date.now() - Number(document.getElementById('go').dataset.started) >= 750")
     page.locator("#shared-operation-cancel").click()
     # The status bar owns the stop signal. Its label turns once the poll sees the
@@ -1425,8 +1425,8 @@ with sync_playwright() as playwright:
         reference_count(page, 0) == 0 and mark.count() == 0 and region_rows(page).count() == 0,
     )
 
-    # LEFT: the progress card's percentage again.
-    page.wait_for_selector(".card .percent:not(:empty)", timeout=300000)
+    # LEFT: the shared bar's percentage again.
+    page.wait_for_selector("#shared-operation-percent:not(:empty)", timeout=300000)
     page.wait_for_function("Date.now() - Number(document.getElementById('go').dataset.started) >= 750")
     page.locator("#shared-operation-cancel").click()
     # The status bar owns the stop signal. Its label turns once the poll sees the

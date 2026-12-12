@@ -861,7 +861,7 @@
   "music.reference.record": "Record",
   "music.reference.remove_label": "Remove reference recording",
   "music.reference.title_busy": "Recording is unavailable while generation is in progress.",
-  "music.reference.title_idle": "Record a melody to use as a reference",
+  "music.reference.title_idle": "Record up to {time}.",
   "music.reference.title_stop": "Stop recording and use this recording as the reference",
   "music.row.genre": "Genre",
   "music.row.instrument": "Instruments",

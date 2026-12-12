@@ -218,7 +218,7 @@
           <input type="radio" name="mode" id="mode-edit" value="edit">
           <label for="mode-edit"><svg class="icon"><use href="#i-brush"/></svg><span data-i18n="page.mode.edit">Edit</span></label>
         </div>
-        <p class="control-help" id="image-mode-help" hidden></p>
+        <p class="visually-hidden" id="image-mode-help"></p>
 
         <div class="field prompt-field">
           <div class="field-head">
@@ -1112,7 +1112,7 @@
     const button = document.getElementById('video-generate');
     document.body.classList.toggle('video-busy', active);
     form.setAttribute('aria-busy', String(active));
-    if (formApi) formApi.holdPanel(t('page.lock.video'), active);
+    if (formApi) formApi.holdPanel(t('page.lock.video'), active, true);
     /* The button carries the video run's verbs: it starts the run, and it waits while one
        goes. The shared status bar owns Cancel, as in the other three workspaces. The labels
        are `run-button`, the same element the image form's button uses, so the two cannot
@@ -3943,8 +3943,8 @@
         form.setAttribute('aria-disabled', String(sharedBusy()));
         if (formApi) {
           // One wait gives one reason: an image run names itself, and only another task is "other".
-          formApi.holdPanel(t('page.lock.shared'), sharedBusy() && !busy());
-          formApi.holdPanel(t('page.lock.image'), busy());
+          formApi.holdPanel(t('page.lock.shared'), sharedBusy() && !busy(), true);
+          formApi.holdPanel(t('page.lock.image'), busy(), true);
         }
         if (operation && operation.kind === 'video' && sharedBusy()) observedVideo = true;
         if (observedVideo && (!operation || operation.kind !== 'video')) {
