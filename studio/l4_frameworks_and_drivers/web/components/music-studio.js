@@ -652,12 +652,31 @@ class MusicStudio extends HTMLElement {
     });
     card.addEventListener('card-play', () => this.toggleReferencePlayback());
     const drop = this.controls.querySelector('#music-reference-drop');
-    drop.addEventListener('dragover', event => { if (!this.busy) { event.preventDefault(); drop.classList.add('dragover'); } });
-    drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
-    drop.addEventListener('drop', event => {
-      event.preventDefault(); drop.classList.remove('dragover');
-      const file = event.dataTransfer.files[0];
-      if (!this.busy && file) this.setReference(file, file.name || 'reference.wav');
+    // A file dropped anywhere on the panel becomes the reference, as in Voice. The reference box
+    // lights up while a file is over the panel, so the drop says where it goes.
+    const carriesFile = event => Array.from(event.dataTransfer?.types || []).includes('Files');
+    this.controls.addEventListener('dragover', event => {
+      if (this.busy || !carriesFile(event)) return;
+      event.preventDefault();
+      drop.classList.add('dragover');
+    });
+    this.controls.addEventListener('dragleave', event => {
+      if (!this.controls.contains(event.relatedTarget)) drop.classList.remove('dragover');
+    });
+    this.controls.addEventListener('drop', event => {
+      drop.classList.remove('dragover');
+      const file = event.dataTransfer?.files[0];
+      if (this.busy || !file) return;
+      event.preventDefault();
+      this.setReference(file, file.name || 'reference.wav');
+    });
+    // A paste reaches the document, so only the Music panel on screen takes it, as Voice does.
+    document.addEventListener('paste', event => {
+      if (this.hidden || this.busy || this.controls.hidden) return;
+      const file = Array.from(event.clipboardData?.files || []).find(item => item.type.startsWith('audio/'));
+      if (!file) return;
+      event.preventDefault();
+      this.setReference(file, file.name || 'reference.wav');
     });
     this.querySelector('.music-background-pause').addEventListener('click', () => this.pausePlayback());
     this.querySelector('#music-download-all').addEventListener('click', event =>

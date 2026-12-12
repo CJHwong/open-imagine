@@ -8,6 +8,7 @@ audio slot showed a badge that could not play (AU-09). Each workspace keeps its 
 Voice still names the part a model hears.
 """
 
+import base64
 import io
 import struct
 import sys
@@ -157,6 +158,69 @@ def music_case(browser):
     context.close()
 
 
+def paste(page, name, seconds):
+    page.evaluate(
+        """([name, data]) => {
+          const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([bytes], name, {type: 'audio/wav'}));
+          document.dispatchEvent(new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true}));
+        }""",
+        [name, base64.b64encode(tone(seconds)).decode()],
+    )
+
+
+def drop(page, selector, name, seconds):
+    page.evaluate(
+        """([selector, name, data]) => {
+          const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([bytes], name, {type: 'audio/wav'}));
+          const target = document.querySelector(selector);
+          target.dispatchEvent(new DragEvent('dragover', {dataTransfer: transfer, bubbles: true, cancelable: true}));
+          target.dispatchEvent(new DragEvent('drop', {dataTransfer: transfer, bubbles: true, cancelable: true}));
+        }""",
+        [selector, name, base64.b64encode(tone(seconds)).decode()],
+    )
+
+
+def music_paste_case(browser):
+    """AU-11: Music takes a pasted audio file and a file dropped anywhere on its panel, as Voice
+    does. A paste reaches the document, so only the workspace on screen takes it."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, "music")
+    page.wait_for_function("() => document.getElementById('music-reference')")
+    paste(page, "pasted.wav", 3)
+    taken = becomes_true(page, "() => musicStudio.reference?.name === 'pasted.wav'")
+    check("music: a pasted audio file becomes the reference", taken, page.evaluate("() => musicStudio.reference?.name"))
+    page.evaluate("() => musicStudio.setReference(null)")
+    page.wait_for_function("() => !musicStudio.reference")
+    drop(page, "#music-style", "dropped.wav", 3)
+    taken = becomes_true(page, "() => musicStudio.reference?.name === 'dropped.wav'")
+    check(
+        "music: a file dropped on the panel becomes the reference",
+        taken,
+        page.evaluate("() => musicStudio.reference?.name"),
+    )
+    page.evaluate("() => musicStudio.setReference(null)")
+    page.wait_for_function("() => !musicStudio.reference")
+    context.close()
+
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    page = open_page(context, "voice")
+    page.wait_for_function("() => voiceStudio?.capabilities?.backend_id")
+    if page.evaluate("() => voiceStudio.capabilities.backend_id") != "auk_flash":
+        switch(page, "AuK Flash")
+    page.locator("label[for=voice-mode-clone]").click()
+    paste(page, "for-voice.wav", 3)
+    becomes_true(page, "() => voiceStudio.reference && !voiceStudio.referencePending")
+    leaked = page.evaluate("() => musicStudio.reference?.name || ''")
+    check("voice: a paste in Voice leaves Music alone", leaked == "", leaked)
+    context.close()
+
+
 def video_case(browser):
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
     page = open_page(context, "video")
@@ -175,7 +239,7 @@ def video_case(browser):
 
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
-    for case in (voice_case, music_case, video_case):
+    for case in (voice_case, music_case, music_paste_case, video_case):
         try:
             case(browser)
         except Exception as error:
