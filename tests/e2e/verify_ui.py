@@ -3127,10 +3127,13 @@ with sync_playwright() as playwright:
         == [words + ". a stone wall", words + ". warmer light", words + ". a stone wall", words + ". warmer light"],
         f"{prompts}",
     )
-    # A press right after a run, which is the state that run leaves: the pictures and their rows
-    # stay, by the user's decision of 2026-12-12. A run of `verify_batch.py` on the office once
-    # ended with a press that wrote nothing at all after a run, so the wiring is read here where
-    # it costs no GPU.
+    # A press right after a run, with the rows built again: the run keeps its pictures, by the
+    # user's decision of 2026-12-12, so they go and come back here. A run of `verify_batch.py`
+    # on the office once ended with a press that wrote nothing at all after this sequence, so the
+    # wiring is read here where it costs no GPU.
+    per_image.locator("#clear-reference").click()
+    per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
+    per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
     per_image.locator("label[for=each-each]").click()
     per_image.fill("#prompt", words)
     per_image.dispatch_event("#prompt", "input")
