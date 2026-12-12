@@ -59,6 +59,24 @@ const STEPS = {
   ],
 };
 
+// The rows follow the model, as the Video and Voice Help do: a model that only generates gets
+// no Edit, a model without Looks no Look row, and one that marks no regions no marking rows.
+const REGION_ROWS = new Set(['guide.image.markRegion.name', 'guide.image.whatChanges.name', 'guide.image.brush.name']);
+
+function imageGuide(capabilities) {
+  const modes = capabilities.modes || [];
+  const edit = modes.some(mode => mode.id === 'edit');
+  const looks = modes.some(mode => mode.looks?.length);
+  const regions = modes.some(mode => mode.region_marking);
+  return IMAGE_GUIDE.filter(([nameKey]) => {
+    if (REGION_ROWS.has(nameKey)) return regions;
+    if (nameKey === 'guide.image.look.name') return looks;
+    if (nameKey === 'guide.image.wait.name') return edit;
+    return true;
+  }).map(([nameKey, textKey]) => (!edit && nameKey === 'guide.image.generateOrEdit.name'
+    ? ['guide.image.generate.name', 'guide.image.generate.text'] : [nameKey, textKey]));
+}
+
 function musicGuide(_capabilities) {
   return MUSIC_GUIDE;
 }
@@ -116,7 +134,7 @@ function entriesFor(workspace, capabilities) {
   if (workspace === 'voice') return voiceGuide(capabilities);
   if (workspace === 'video') return videoGuide(capabilities);
   if (workspace === 'music') return musicGuide(capabilities);
-  return IMAGE_GUIDE;
+  return imageGuide(capabilities);
 }
 
 function stepsFor(workspace, capabilities) {
