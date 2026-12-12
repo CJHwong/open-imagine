@@ -152,6 +152,9 @@ first part, and the reference shows "(First N s)". Give Drama-3 the words of tha
 
 Turn on **Keep in this browser** to retain drafts, references, and saved gallery items across reloads.
 A completed operation clears its submitted inputs; newer input drafts are preserved.
+The Image and Video prompt is the exception: it stays in the box during a run and after it,
+so one more seed or a small change needs no retyping. You can edit the prompt while a run
+goes. The run button still waits, so runs go one at a time.
 Download media to keep it outside browser storage. Audio selection downloads include the selected time range in the filename.
 Turn Keep off to clear saved browser media and drafts.
 

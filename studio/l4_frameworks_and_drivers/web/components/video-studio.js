@@ -314,6 +314,7 @@ class VideoStudio extends LitElement {
   // Whether the empty stage may offer the templates. The page sets it from the mode and the
   // capabilities: an edit's prompt is the effect's own words, so templates stay away there.
   templateShortcut = false;
+  takesClip = true;
   galleryStore = null;
   keepEnabled = true;
   // Whether the browser promised to keep the store. `null` is "not asked yet"; the gallery's
@@ -3717,6 +3718,15 @@ class VideoStudio extends LitElement {
     }));
   }
 
+  // The empty stage asks for what the mode starts from: a clip for a mode that reads one, and
+  // a prompt for a Generate, which has no source to select.
+  setTakesClip(takes) {
+    const next = Boolean(takes);
+    if (this.takesClip === next) return;
+    this.takesClip = next;
+    this.renderPreview();
+  }
+
   // The empty stage's template shortcut follows the mode, so the page sets it the way it
   // sets needsClip, and the stage redraws when the answer changes.
   setTemplateShortcut(offered) {
@@ -3925,7 +3935,7 @@ class VideoStudio extends LitElement {
       return html`<div class="video-empty empty">
         <div class="video-empty-mark">${t('video.mark.video')}</div>
         <strong>${t('video.empty.preview')}</strong>
-        <span>${t('video.empty.select')}</span>
+        <span>${this.takesClip ? t('video.empty.select') : t('video.empty.generate')}</span>
         ${this.templateShortcut ? html`<button type="button" class="btn" data-action="browse-video-templates">
           <svg class="icon" aria-hidden="true"><use href="#i-layout"/></svg>${t('video.empty.browseTemplates')}</button>` : ''}
       </div>`;

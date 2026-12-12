@@ -1634,7 +1634,13 @@ with sync_playwright() as playwright:
           label: document.querySelector('#video-generate').innerText,
           panelHeld: document.querySelector('#form').dataset.panelHeld === 'true',
           durationPointerLocked: document.querySelector('#video-duration').style.pointerEvents === 'none',
-          controlsOpacity: getComputedStyle(document.querySelector('.controls')).opacity,
+          // The prompt stays editable during a run, so the panel dims around it: the lock is
+          // read on a held control, as the product of its ancestors' opacity.
+          heldShade: (() => {
+            let node = document.getElementById('video-duration'), shade = 1;
+            while (node) { shade *= Number(getComputedStyle(node).opacity); node = node.parentElement; }
+            return shade;
+          })(),
           statusVisuallyHidden: document.querySelector('#video-request-status').classList.contains('visually-hidden'),
         })"""
     )
@@ -1644,7 +1650,7 @@ with sync_playwright() as playwright:
         and starting_locked["label"] == "Generate video"
         and starting_locked["panelHeld"]
         and starting_locked["durationPointerLocked"]
-        and float(starting_locked["controlsOpacity"]) < 1
+        and starting_locked["heldShade"] < 1
         and starting_locked["statusVisuallyHidden"],
         str(starting_locked),
     )
@@ -1677,9 +1683,9 @@ with sync_playwright() as playwright:
         })"""
     )
     check(
-        "video generation locks the sidebar and the status bar owns Cancel",
+        "video generation locks the sidebar but the prompt, and the status bar owns Cancel",
         cancel_state
-        and cancel_locked["promptReadOnly"]
+        and not cancel_locked["promptReadOnly"]
         and cancel_locked["durationPointerLocked"]
         and cancel_locked["modeLocked"]
         and cancel_locked["cancelAvailable"]
@@ -1830,9 +1836,8 @@ with sync_playwright() as playwright:
         f"video clips: {page.locator('#video-gallery .video-clip').count()}",
     )
     check(
-        "a successful video run clears its prompt and image references",
-        page.locator("#video-prompt").input_value() == ""
-        and page.locator("#video-generate").is_disabled()
+        "a successful video run keeps its prompt and clears its image references",
+        page.locator("#video-prompt").input_value() == "A kite rises as the camera pans across the shore"
         and page.locator("#video-source-panel .video-reference").count() == 0
         and page.locator("#video-reference-count").text_content() == "0 images"
         and page.locator("#video-source-list .video-source").count() == 0

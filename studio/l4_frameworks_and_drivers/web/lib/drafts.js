@@ -27,12 +27,29 @@ function createDrafts(page) {
   }
   function changed(workspace, force = false) {
     if (applying || stateDepth || !page.keeping()) return;
-    if (!force && (paused.has(workspace) || page.blocked())) return;
+    if (!force && paused.has(workspace)) return;
     const name = key(workspace);
+    // A run that started with Keep off left no record; Keep turned on during it saves the form
+    // as it stands, so the words typed in that run survive a reload.
+    if (!force && page.blocked() && records[name]?.submitted) return keepRunPrompt(workspace);
     const next = record(page.snapshot(workspace));
     records[name] = next;
     const version = epoch;
     queue(() => version === epoch && page.keeping() ? saveDraft(name, next) : undefined);
+  }
+  // During a run the record holds the submitted form, which a failed run gives back. The
+  // prompt stays editable, so its live words go into that record, and a reload keeps them.
+  // The id stays, so the run's finish still finds the record it submitted.
+  function keepRunPrompt(workspace) {
+    const name = key(workspace);
+    const current = records[name];
+    if (!current?.submitted) return;
+    const prompt = page.snapshot(workspace).prompt;
+    if (current.inputs.prompt === prompt) return;
+    const next = {...current, updatedAt: stamp(), inputs: {...current.inputs, prompt}};
+    records[name] = next;
+    const version = epoch;
+    queue(() => version === epoch && page.keeping() ? saveDraft(name, next, current.id) : undefined);
   }
   async function restore(workspace) {
     const name = key(workspace);
@@ -70,7 +87,7 @@ function createDrafts(page) {
     const name = key(workspace);
     const version = epoch;
     try {
-      const next = record(operation.status === 'succeeded' ? page.empty(workspace, submitted.inputs) : submitted.inputs);
+      const next = record(page.afterRun(workspace, submitted.inputs, operation.status === 'succeeded'));
       const saved = await queue(() => version === epoch && page.keeping() ? saveDraft(name, next, submitted.id) : false);
       if (!saved || version !== epoch || name !== key(workspace) || records[name]?.id !== submitted.id) return;
       records[name] = next;

@@ -959,15 +959,27 @@
     document.getElementById('share-references-video').hidden = mediaMode !== 'image' || !references.length;
   }
 
+  function workspaceLockTitle() {
+    if (workspaceSwitchPending || backendSwitchPending) return t('page.tab.switching');
+    const kind = sharedOperation?.kind || (busy() ? 'image' : videoRunState !== 'idle' ? 'video'
+      : voiceStudio.busy ? 'voice' : musicStudio.busy ? 'music' : 'media');
+    const editing = kind === 'image' && (sharedOperation ? sharedOperation.mode === 'edit' : formApi?.editing());
+    return t('page.tab.locked', {run: t(editing ? 'operation.label.editImage' : 'operation.label.' + kind)});
+  }
+
   function setWorkspaceControlsDisabled() {
     // A model switch owns the slot until it finishes. A tab pressed during it would
     // reach the studio, be refused as busy, and leave the tab where it was.
     const disabled = workspaceSwitchPending || backendSwitchPending || Boolean(sharedOperation) || busy()
       || videoRunState !== 'idle' || Boolean(voiceStudio.busy) || Boolean(musicStudio.busy);
-    document.getElementById('media-image-mode').disabled = disabled;
-    document.getElementById('media-video-mode').disabled = disabled;
-    document.getElementById('media-voice-mode').disabled = disabled;
-    document.getElementById('media-music-mode').disabled = disabled;
+    // A held tab looks held, and its title names what holds it, because one GPU serves every
+    // workspace and the run goes on whichever tab is pressed.
+    const title = disabled ? workspaceLockTitle() : '';
+    ['media-image-mode', 'media-video-mode', 'media-voice-mode', 'media-music-mode'].forEach(function (id) {
+      const tab = document.getElementById(id);
+      tab.disabled = disabled;
+      if (title) tab.title = title; else tab.removeAttribute('title');
+    });
     document.getElementById('workspace-toggle').disabled = disabled;
     // Words typed while a model switch is pending would miss the carried record.
     document.getElementById('controls-panel').inert = backendSwitchPending;
@@ -1138,6 +1150,7 @@
       voiceStudio.pausePlayback?.();
     }
     if (mediaMode !== next) guide?.close(false);
+    if (mediaMode !== next) toastHost?.clearNotices();
     mediaMode = next;
     const address = new URL(location.href);
     address.searchParams.set('workspace', next);
@@ -1673,11 +1686,12 @@
     // panel's own Add button goes, because the zone is the door.
     const mediaZone = document.getElementById('video-media-empty');
     // A clip the mode reads is its source clip, whichever model reads it.
+    // A Generate that takes clips, such as H3's, names them, because the chooser offers them.
     mediaZone.querySelector('strong').textContent = source ? t('page.video.addSource') : mode.min_references ? t('page.video.addLayoutClip') : mode.needs_clip
-      ? t('page.video.addSource') : t('page.video.addRefOrAudio');
+      ? t('page.video.addSource') : tray.video ? t('page.video.addRefClipOrAudio') : t('page.video.addRefOrAudio');
     mediaZone.querySelector('span').textContent = source && source.max_seconds
       ? t('page.video.sourceLimit', {seconds: secondsText(source.max_seconds, 2)}) : mode.needs_clip
-      ? t('page.video.dropPasteClip') : t('page.video.addMediaHint');
+      ? t('page.video.dropPasteClip') : tray.video ? t('page.video.addMediaClipHint') : t('page.video.addMediaHint');
     const panelHead = document.getElementById('video-source-panel').querySelector('.video-source-panel-head strong');
     document.querySelector('label[for="video-duration"]').textContent = source && mode.adds_frames ? t('page.video.addedLength') : t('page.video.duration');
     panelHead.textContent = source || mode.needs_clip ? t('page.video.sourceClip') : t('page.video.media');
@@ -1949,6 +1963,8 @@
     const capabilities = videoCapabilities();
     const offered = !videoModeInForce().needs_clip && Boolean(capabilities && capabilities.templates.length);
     if (typeof videoStudio.setTemplateShortcut === 'function') videoStudio.setTemplateShortcut(offered);
+    const mode = videoModeInForce();
+    if (typeof videoStudio.setTakesClip === 'function') videoStudio.setTakesClip(Boolean(mode.needs_clip || mode.source));
   }
 
   function videoShapeInFront() {
@@ -2076,7 +2092,6 @@
 
   function syncVideoFastMode() {
     const supported = Boolean(videoCapabilities()?.fast_mode);
-    document.getElementById('video-fast-field').hidden = !supported;
     const backend = videoCapabilities()?.backend_id ?? null;
     if (backend !== fastModeBackend) {
       document.getElementById('video-fast-mode').setAttribute('aria-pressed', 'false');
@@ -2088,12 +2103,15 @@
     syncVideoLoras();
   }
 
-  // A mode without Fast mode, such as a source mode on H3, keeps the switch in view and
-  // disabled, and its note says why in the words the run's refusal uses. The switch keeps the
-  // person's choice for the next mode that takes it; this mode's plan and run leave it out.
+  // A mode without Fast mode, such as a source mode on H3, hides the switch: a pressed switch
+  // the user cannot turn off, with a note that says to turn it off, told the user nothing
+  // true. The switch keeps the person's choice for the next mode that takes it; this mode's
+  // plan, run and Advanced summary leave it out.
   function syncVideoFastReason() {
     const reason = videoModeInForce().no_fast || '';
+    document.getElementById('video-fast-field').hidden = !videoCapabilities()?.fast_mode || Boolean(reason);
     setWorkspaceControlsDisabled();
+    if (videoCapabilities()) syncVideoSeedSummary();
     const note = videoCapabilities()?.fast_mode_note;
     document.getElementById('video-fast-note').textContent =
       reason || (typeof note === 'string' && note ? note : window.studioI18n.t('page.video.fastModeNote'));
@@ -2255,7 +2273,8 @@
     }
     const addOns = videoLoraPicks().length ? videoLoraDoor.summary('video') : '';
     document.getElementById('video-seed-summary').textContent = (seed ? t('page.seed.value', {seed: seed}) : t('page.seed.randomSeed'))
-      + (document.getElementById('video-fast-mode').getAttribute('aria-pressed') === 'true' ? t('page.video.fastModeSummary') : '')
+      + (document.getElementById('video-fast-mode').getAttribute('aria-pressed') === 'true' && !videoModeInForce().no_fast
+        ? t('page.video.fastModeSummary') : '')
       + (addOns ? ', ' + addOns : '');
   }
 
@@ -2651,7 +2670,8 @@
         else if (order && answer && answer.error) videoStudio.setPlanError(answer.error);
         const seconds = answer && answer.estimate ? answer.estimate.total_seconds : 0;
         videoPlanText = response.ok && seconds && formApi && formApi.spell
-          ? t('form.estimate.about', {time: formApi.spell(seconds)}) : '';
+          ? t('form.estimate.about', {time: formApi.spell(seconds)})
+          : response.ok && answer?.estimate?.basis === 'unavailable' ? videoNoEstimateText(answer.estimate) : '';
       } catch (error) {
         if (token !== videoPlanToken) return;
         // The key stays, so a failure is not asked again on every redraw. The next change
@@ -2660,6 +2680,23 @@
       }
       syncVideoGenerateButton();
     }, 400);
+  }
+
+  // The media a plan leaves unpriced, by the name the plan gives it. A run with one of them
+  // has no time at all, and the button says so and names it, rather than showing nothing.
+  const VIDEO_UNPRICED = {
+    'Reference clips': 'page.video.unpriced.referenceClips',
+    'Audio references': 'page.video.unpriced.audioReferences',
+    'Source clip': 'page.video.unpriced.sourceClip',
+    'Track role': 'page.video.unpriced.trackRole',
+  };
+
+  function videoNoEstimateText(estimate) {
+    const reasons = (estimate.excludes || []).filter(function (name) { return VIDEO_UNPRICED[name]; })
+      .map(function (name) { return t(VIDEO_UNPRICED[name]); });
+    if (!reasons.length) return t('page.video.noEstimate');
+    const list = new Intl.ListFormat(window.studioI18n.locale(), {type: 'conjunction'}).format(reasons);
+    return t('page.video.noEstimateFor', {reasons: list});
   }
 
   const VIDEO_POLL_MS = 1000;
@@ -2869,7 +2906,7 @@
         document.dispatchEvent(new CustomEvent('operation-imported', {detail: settings.operationId}));
         status.textContent = t('page.video.statusStub');
       }
-      setVideoPrompt('');
+      // The prompt stays, by the user's decision of 2026-12-11, so one more seed is a press.
       videoStudio.clearImageReferences();
       videoStudio.clearAudio();
       // A finished edit keeps its clip for the next effect, but not the effect: the next run on
@@ -3830,9 +3867,16 @@
         const upgraded = {...snapshot, prompt: studioUpgradeDraftBlanks(snapshot.prompt, draftBlankNames(workspace))};
         if (workspace === 'image') restoreImageDraft(upgraded); else restoreVideoDraft(upgraded);
       },
-      empty: function (workspace, snapshot) {
-        if (workspace === 'video') return {...snapshot, prompt: '', assets: {...snapshot.assets, imageReferences: [], pictures: [], audio: null}};
-        return emptyImageDraft(snapshot);
+      // The form a run leaves. A finished run empties it and a failed or stopped one gives
+      // the run's inputs back. Either way the prompt is the one in the box now: the user may
+      // have typed during the run, and those words are newer than the ones the run took.
+      afterRun: function (workspace, snapshot, succeeded) {
+        const prompt = document.getElementById(workspace === 'video' ? 'video-prompt' : 'prompt').value;
+        if (!succeeded) return {...snapshot, prompt};
+        if (workspace === 'video') {
+          return {...snapshot, prompt, assets: {...snapshot.assets, imageReferences: [], pictures: [], audio: null}};
+        }
+        return {...emptyImageDraft(snapshot), prompt};
       },
     });
     const savedWorkspace = keeping && localStorage.getItem('studio-draft-workspace');
@@ -3896,7 +3940,8 @@
         form.inert = sharedBusy();
         form.setAttribute('aria-disabled', String(sharedBusy()));
         if (formApi) {
-          formApi.holdPanel(t('page.lock.shared'), sharedBusy());
+          // One wait gives one reason: an image run names itself, and only another task is "other".
+          formApi.holdPanel(t('page.lock.shared'), sharedBusy() && !busy());
           formApi.holdPanel(t('page.lock.image'), busy());
         }
         if (operation && operation.kind === 'video' && sharedBusy()) observedVideo = true;

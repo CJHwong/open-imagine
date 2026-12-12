@@ -672,16 +672,13 @@ with sync_playwright() as playwright:
     )
     page.get_by_role("button", name="0.9 MP", exact=True).click()
 
-    # Match asks for pixels and not for a shape, so there is no shape whose sizes
-    # could be offered. The pick is put back after it, so the size the later runs
-    # submit is the one they submitted before this check.
-    page.get_by_role("button", name="Match", exact=True).click()
+    # A Generate has no shape to match until a starting picture is in, so it offers no Match
+    # chip. verify_honest_states.py checks Match once a picture is in, and that Match hides
+    # the sizes then.
     check(
-        "Match hides the sizes, because the shape is not a choice then",
-        page.locator("#tier-sizes").is_hidden() and page.locator("#size").input_value() == "match",
-        page.locator("#size").input_value(),
+        "Generate offers no Match chip without a picture",
+        page.get_by_role("button", name="Match", exact=True).count() == 0,
     )
-    page.get_by_role("button", name="3:2", exact=True).click()
 
     # The aid checks read the base model, so the suite switches to it explicitly: that
     # makes the run the same whether the server opened on it or on the default backend.
@@ -871,10 +868,11 @@ with sync_playwright() as playwright:
         and page.get_by_role("button", name=re.compile("change the count")).is_disabled(),
     )
     # A rewrite writes into the form a run is using, and the rewriter does not fit beside an
-    # engine, so the press waits for the run. Nothing asked for here: the state is read.
+    # engine, so the press waits for the run. Nothing asked for here: the state is read. The
+    # prompt stays in the box through the run, by the user's decision of 2026-12-11.
     check(
-        "the press waits for a run, with no words put in the box",
-        page.locator("#rewrite-toggle").is_disabled() and not page.locator("#prompt").input_value().strip(),
+        "the press waits for a run, with the prompt left as it was",
+        page.locator("#rewrite-toggle").is_disabled() and page.locator("#prompt").input_value() == "a pear on a table",
         f"disabled {page.locator('#rewrite-toggle').is_disabled()}, box {page.locator('#prompt').input_value()[:20]!r}",
     )
     wait_until_idle(page)
@@ -892,7 +890,7 @@ with sync_playwright() as playwright:
         and posted[-1]["prompt"].startswith("a pear on a table"),
         posted[-1].get("prompt", "")[:70] if posted else "no run was posted",
     )
-    check("the form resets after a run", page.locator("#prompt").input_value() == "")
+    check("a run keeps the prompt for the next one", page.locator("#prompt").input_value() == "a pear on a table")
 
     # Cancel stops a run and keeps nothing. A 20 step stub run takes about 22s, so
     # ending well inside that is the cancel and not the run finishing on its own.
@@ -3042,6 +3040,9 @@ with sync_playwright() as playwright:
     )
     # A batch whose every image carries words of its own is a whole instruction with an empty
     # box, which is what a marked run already allows. One row still empty holds the run back.
+    # The run above left its words in the box, so the box is emptied here by hand.
+    per_image.fill("#prompt", "")
+    per_image.dispatch_event("#prompt", "input")
     per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
     per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
     per_image.locator("label[for=each-each]").click()
@@ -3382,8 +3383,9 @@ with sync_playwright() as playwright:
     keys_page.close()
 
     # An icon-only control shows no words, so its name lives in aria-label alone, and a tip
-    # shows that name on hover and focus. Each workspace is read with the work it made above,
-    # so the preview's actions and each gallery row are on screen.
+    # shows that name on hover and focus. Each workspace is read with the work it made above.
+    # Only Image is sure to show one here: Video, Voice and Music showed none of their own,
+    # and passed on the Image toasts' Dismiss buttons until a workspace switch cleared them.
     for workspace in ("image", "video", "voice", "music"):
         page.locator(f"#media-{workspace}-mode").click()
         page.wait_for_timeout(600)
@@ -3400,7 +3402,7 @@ with sync_playwright() as playwright:
         tipless = [one for one in icons if one["label"] and one["tip"] in ("none", "normal", "")]
         check(
             f"{workspace}: every icon-only control has a name, a tip and a 44 px target",
-            any(one["shown"] for one in icons) and not unnamed and not small and not tipless,
+            (workspace != "image" or any(one["shown"] for one in icons)) and not unnamed and not small and not tipless,
             f"{sum(one['shown'] for one in icons)} shown, unnamed {unnamed}, small {small}, tipless {tipless}",
         )
 

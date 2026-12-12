@@ -89,13 +89,15 @@ function snapshotInputs() {
 
 // The form clears while a run uses its inputs. A failed or cancelled run restores them.
 // A successful run leaves the form ready for new inputs. Batch links keep their settings.
+// The prompt is the exception, by the user's decision of 2026-12-11: it stays through the run
+// and after it, and it takes typing while the run goes, so one more seed or a small change is
+// a press and not a retype.
 //
 // The defaults come from the mode, through the same call a mode switch makes,
 // rather than from a value named here that could drift away from the backend.
 function clearInputs() {
   const el = page.el;
   const region = page.region();
-  el.promptInput.value = '';
   document.getElementById('negative').value = '';
   document.getElementById('seed').value = '';
   el.countInput.value = '1';
@@ -216,7 +218,8 @@ function stopWork() {
   if (cancelRestore) {
     const snapshot = cancelRestore;
     cancelRestore = null;
-    restoreInputs(snapshot);
+    // The prompt never left the box, and words typed during the run are newer than the copy.
+    restoreInputs({...snapshot, prompt: page.el.promptInput.value});
   } else cleared = null;
 }
 
