@@ -284,6 +284,7 @@ class VideoStudio extends LitElement {
   // The clip or track that plays in its tray row, one at a time.
   trayPlayer = null;
   slotPlayer = null;
+  entryThumbnailsPending = new Set();
   audioSeconds = new WeakMap();
   // On an empty form of a one-kind model, what the next image becomes.
   intakeKind = 'picture';
@@ -562,17 +563,22 @@ class VideoStudio extends LitElement {
 
   // A reference clip's thumb is a <video> that a browser may leave blank until it plays, so
   // it gets the source slot's first frame as its poster (V-19).
+  // A sound toggle or a stale result replaces the entry with a copy while the frame is read,
+  // so the capture is keyed by the entry's id and lands on the entry that holds it now.
   createEntryThumbnail(entry) {
-    if (entry.thumbnailPending) return;
-    entry.thumbnailPending = true;
+    const id = entry.id;
+    if (this.entryThumbnailsPending.has(id)) return;
+    this.entryThumbnailsPending.add(id);
     createVideoThumbnail(entry.url).then((thumbnail) => {
-      entry.thumbnailPending = false;
-      if (!this.trayEntries.includes(entry)) return;
-      entry.thumbnailUrl = URL.createObjectURL(thumbnail);
+      this.entryThumbnailsPending.delete(id);
+      const current = this.trayEntries.find((one) => one.id === id);
+      if (!current) return;
+      current.thumbnailUrl = URL.createObjectURL(thumbnail);
       this.renderPictures();
     }).catch((error) => {
-      entry.thumbnailPending = false;
-      entry.thumbnailError = true;
+      this.entryThumbnailsPending.delete(id);
+      const current = this.trayEntries.find((one) => one.id === id);
+      if (current) current.thumbnailError = true;
       console.warn('The reference clip has no thumbnail:', error);
     });
   }
@@ -717,7 +723,7 @@ class VideoStudio extends LitElement {
   inputSnapshot() {
     const clip = this.clips.find(item => item.id === this.editTargetId);
     // `pictures` stays beside `tray` so a draft read by an older page still finds them.
-    const tray = this.trayEntries.map(({url, thumbnailUrl, thumbnailPending, thumbnailError, previewing, ...kept}) => kept);
+    const tray = this.trayEntries.map(({url, thumbnailUrl, thumbnailError, previewing, ...kept}) => kept);
     return {imageReferences: this.imageReferences, pictures: this.pictures, tray, audio: this.audio, audioRole: this.audioRole,
       clip: clip ? {id: clip.id, kind: clip.kind, name: clip.name, duration: clip.duration,
         metadata: clip.metadata, createdAt: clip.createdAt, nativeMetadata: clip.nativeMetadata,

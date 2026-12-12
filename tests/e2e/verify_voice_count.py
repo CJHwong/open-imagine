@@ -71,6 +71,40 @@ def run_batch(page, label, count, seed):
     check(f"{label}: each result lands as one take", takes(page) == before + count, takes(page))
 
 
+def seed_case(browser):
+    """A seed that does not fit every take is refused on the page, and nothing is sent. The
+    server takes 0 to 4294967295, so the last take's seed must fit too."""
+    page = open_voice(browser, "auk_flash")
+    posts = []
+    page.on(
+        "request",
+        lambda request: (
+            posts.append(request.url)
+            if request.url.endswith("/voice/operations") and request.method == "POST"
+            else None
+        ),
+    )
+    page.locator(".voice-advanced summary").click()
+    page.locator("#voice-text").fill("The first sentence.")
+    page.locator("#voice-description").fill("A calm, low voice.")
+    for seed, count in (("-1", "1"), ("-1", "2"), ("4294967295", "2"), ("5.5", "2")):
+        page.locator("#voice-seed").fill(seed)
+        page.locator("#voice-count").select_option(count)
+        page.wait_for_timeout(200)
+        refused = page.locator("#voice-generate").is_disabled()
+        sub = page.locator("#voice-go-sub").inner_text().strip()
+        check(f"seed {seed} with {count} takes is refused on the page", refused and "seed" in sub.lower(), sub)
+    page.locator("#voice-generate").click(force=True)
+    page.keyboard.press("Control+Enter")
+    page.wait_for_timeout(500)
+    check("a refused seed sends nothing", not posts, posts)
+    page.locator("#voice-seed").fill("4294967294")
+    page.locator("#voice-count").select_option("2")
+    page.wait_for_timeout(200)
+    check("seed 4294967294 with 2 takes fits", not page.locator("#voice-generate").is_disabled())
+    page.close()
+
+
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
 
@@ -107,6 +141,8 @@ with sync_playwright() as tool:
     page.wait_for_function("() => !document.getElementById('voice-generate').disabled")
     run_batch(page, "Drama 3", 2, 9)
     page.close()
+
+    seed_case(browser)
     browser.close()
 
 check("no page raised an error", not errors, errors)

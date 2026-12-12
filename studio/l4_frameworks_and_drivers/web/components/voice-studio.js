@@ -44,6 +44,8 @@ function durationLabel(seconds) {
   return Number.isFinite(seconds) ? secondsText(seconds) : '';
 }
 
+const SEED_MAXIMUM = 4294967295;
+
 class VoiceStudio extends LitElement {
   static properties = {
     script: {state: true}, segments: {state: true}, mode: {state: true}, voice: {state: true},
@@ -297,6 +299,8 @@ class VoiceStudio extends LitElement {
     if (this.referenceBusy) return this.recordingPending ? t('voice.status.openingMicrophone') : t('voice.status.preparingReference');
     if (this.needsReference && !this.reference) return t('voice.reason.addReference');
     if (this.hasParam('ref_text') && !this.referenceTranscript.trim()) return t('voice.reason.transcribeReference');
+    const seedProblem = this.seedReason();
+    if (seedProblem) return seedProblem;
     for (const param of this.currentMode?.params || []) {
       if (param.kind !== 'number') continue;
       // The duration has its own control, so its value lives beside the other options.
@@ -349,8 +353,6 @@ class VoiceStudio extends LitElement {
       withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
   }
 
-  // The record is read at once, so a later reload cannot find it, but it waits for this
-  // page's model before it is adopted: the page learns its model after the read.
   removeReference() {
     this.referenceVersion += 1;
     this.referencePending = false;
@@ -360,6 +362,8 @@ class VoiceStudio extends LitElement {
     this.persist(true);
   }
 
+  // The record is read at once, so a later reload cannot find it, but it waits for this
+  // page's model before it is adopted: the page learns its model after the read.
   async takeSwitchInputs() {
     this.carried = await takeCarry('voice', false);
     this.adoptCarry();
@@ -772,7 +776,7 @@ class VoiceStudio extends LitElement {
         // Each take is one batch item. A set seed s gives s, s+1 and so on, as Music's count
         // does; with no seed, each item draws its own.
         payload.items = Array.from({length: count}, (_, index) => ({...items[0],
-          ...(this.seed === '' ? {} : {seed: (Number(this.seed) + index) >>> 0})}));
+          ...(this.seed === '' ? {} : {seed: Number(this.seed) + index})}));
       } else if (items.length === 1) Object.assign(payload, items[0]);
       else payload.items = items;
       this.submittedRun = payload;
@@ -1395,6 +1399,15 @@ class VoiceStudio extends LitElement {
   noEstimateText() {
     const automatic = this.hasParam('seconds') && !(Number(this.seconds) > 0);
     return automatic ? t('voice.footer.noEstimateAutomatic') : t('voice.footer.noEstimate');
+  }
+
+  // The server takes a seed from 0 to 2^32 - 1, and the last take adds one per take, so the
+  // page refuses a seed that does not fit every take rather than wrapping it.
+  seedReason() {
+    if (String(this.seed).trim() === '') return '';
+    const seed = Number(this.seed);
+    const maximum = SEED_MAXIMUM - (this.takeCount - 1);
+    return Number.isInteger(seed) && seed >= 0 && seed <= maximum ? '' : t('voice.reason.seedRange', {maximum});
   }
 
   // The takes one press makes. Edit makes one take of the selected clip.

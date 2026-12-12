@@ -13,7 +13,13 @@ import sys
 from playwright.sync_api import sync_playwright
 
 URL = "http://127.0.0.1:" + sys.argv[1]
-HEDGES = ("If this model offers", "If the model supports", "When the brush is available", "If Edit is available")
+HEDGES = (
+    "If this model offers",
+    "If the model supports",
+    "When the brush is available",
+    "If Edit is available",
+    "If Look is available",
+)
 CASES = [
     (
         "krea_2",
@@ -54,7 +60,7 @@ def help_for(page, model_id, label):
     sheet = page.locator("#guide-sheet")
     sheet.wait_for(state="visible")
     entries = set(sheet.locator("dt").all_inner_texts()) | set(sheet.locator(".guide-steps strong").all_inner_texts())
-    texts = sheet.locator("dd").all_inner_texts()
+    texts = sheet.locator("dd").all_inner_texts() + sheet.locator(".guide-steps p").all_inner_texts()
     page.keyboard.press("Escape")
     return entries, texts
 

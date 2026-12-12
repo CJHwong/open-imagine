@@ -78,12 +78,46 @@ def clip_case(browser):
     context.close()
 
 
+def copied_entry_case(browser):
+    """A redraw can copy the tray entry while its frame is still being read, as a sound toggle
+    or a stale result does. The frame must still reach the entry with that id."""
+    clip = make_clip()
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"{BASE}/?lang=en&workspace=video")
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.locator("#video-media-upload").set_input_files([str(clip)])
+    page.wait_for_function(
+        """() => {
+          const studio = document.getElementById('video-studio');
+          if (!studio.trayEntries.some(entry => entry.kind === 'video')) return false;
+          studio.trayEntries = studio.trayEntries.map(entry => ({...entry}));
+          studio.renderPictures();
+          return true;
+        }""",
+        polling=10,
+    )
+    with contextlib.suppress(PlaywrightTimeout):
+        page.wait_for_function(
+            "() => document.querySelector('#video-pictures .video-picture video')?.getAttribute('poster')",
+            timeout=15000,
+        )
+    poster = poster_of(page)
+    check("V-19 a copied entry still gets its frame", bool(poster), poster)
+    context.close()
+
+
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     try:
         clip_case(browser)
     except Exception as error:
         check("clip_case runs to the end", False, repr(error))
+    try:
+        copied_entry_case(browser)
+    except Exception as error:
+        check("copied_entry_case runs to the end", False, repr(error))
     browser.close()
 
 check("no page raised an error", not errors, errors)

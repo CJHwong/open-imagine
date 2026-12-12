@@ -231,6 +231,16 @@ def video_case(browser):
     page.wait_for_timeout(800)
     same_card("video", card_state(page, "#video-audio-tray"), "score.wav", 4)
     check("video: play turns to Pause", plays(page, "#video-audio-tray"))
+    # The soundtrack plays in a detached player, so leaving Video must stop it, as leaving
+    # Voice or Music stops theirs.
+    page.locator("#video-audio-tray audio-card .video-audio-badge").click()
+    page.wait_for_function("() => document.getElementById('video-studio').slotPlaying()")
+    page.locator("#media-image-mode").click()
+    page.wait_for_function("() => document.getElementById('media-image-mode').getAttribute('aria-pressed') === 'true'")
+    playing = page.evaluate("() => document.getElementById('video-studio').slotPlaying()")
+    check("video: leaving Video stops the soundtrack", not playing)
+    page.locator("#media-video-mode").click()
+    page.wait_for_function("() => document.getElementById('media-video-mode').getAttribute('aria-pressed') === 'true'")
     page.locator("#video-audio-tray audio-card .video-audio-remove").click()
     gone = becomes_true(page, "() => document.getElementById('video-studio').audio === null")
     check("video: remove takes the track off", gone)

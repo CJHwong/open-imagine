@@ -1344,12 +1344,14 @@ class MusicStudio extends HTMLElement {
       withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
   }
   async takeSwitchInputs() {
+    const before = this.reference;
     const carried = await takeCarry('music', false);
     if (!carryFits(carried, this.capabilities?.backend_id)) return;
     const draft = carried.inputs;
     if (draft) {
       this.applyDraftFields(draft);
-      if (draft.reference?.blob instanceof Blob) {
+      // A paste or a drop that landed during the read is newer than the carried recording.
+      if (draft.reference?.blob instanceof Blob && this.reference === before) {
         this.reference = {blob: draft.reference.blob, name: draft.reference.name || 'reference.wav', sourceId: ''};
         this.updateReference();
       }
