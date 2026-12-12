@@ -11,6 +11,7 @@ from studio.l1_entities.lora import Lora
 from studio.l1_entities.reference import AUDIO, KEYFRAME, PICTURE, SOURCE, VIDEO, ReferenceKind
 from studio.l1_entities.video_capabilities import VideoMode
 from studio.l1_entities.video_job import VideoAudio, VideoClipReference, VideoPicture, VideoSource
+from studio.l3_interface_adapters.controllers import video_media as media
 from studio.l3_interface_adapters.controllers.video_controller import (
     SOURCE_SOUND_NOTE,
     plan_request,
@@ -18,6 +19,7 @@ from studio.l3_interface_adapters.controllers.video_controller import (
     video_mode,
 )
 from tests.support.fakes import fake_video_capabilities
+from tests.support.refusals import unwritable
 
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
 MP4 = b"\x00\x00\x00\x18ftypmp42"
@@ -1737,3 +1739,226 @@ def test_a_plan_weighs_a_clip_beside_a_keyframe_it_is_not_sent():
     planned = plan_request(body(references=[keyframe, clip()]), "video-fake", capabilities(both))
 
     assert planned.references == 1
+
+
+def _refused(check, *arguments):
+    with pytest.raises(InvalidJob) as refused:
+        check(*arguments)
+    return refused.value
+
+
+AUDIO_REFERENCE_ONLY = VideoMode(
+    "generate", "Generate", references=(ReferenceKind(AUDIO, 0, 1, role="reference", requires=(PICTURE,)),)
+)
+DRIVE_ONLY = VideoMode("generate", "Generate", references=(ReferenceKind(AUDIO, 0, 1, role="drive"),))
+NAMED_ROLE = VideoMode("edit", "Edit", references=(ReferenceKind(AUDIO, 0, 1, role="drive"),), audio_role_required=True)
+TWO_PICTURES = VideoMode("generate", "Generate", references=(ReferenceKind(PICTURE, 2, 9),))
+SILENT_CLIPS = VideoMode("generate", "Generate", references=(ReferenceKind(VIDEO, 0, 3, with_sound=False),))
+
+
+# Each refusal keeps its English for an API client and carries a code with its values, so a
+# page writes the same rule in its own language.
+@pytest.mark.parametrize(
+    ("attempt", "english", "code", "values"),
+    [
+        (
+            lambda: media.check_clip_sound([clip(), clip(with_sound=True)], SILENT_CLIPS),
+            "This video model reads reference clip 2 without its sound. Turn its sound off.",
+            "video.clip_without_sound",
+            {"number": "2"},
+        ),
+        (
+            lambda: media.with_sound({"with_sound": "yes"}),
+            "with_sound must be a boolean",
+            "setting.boolean",
+            {"setting": "with_sound"},
+        ),
+        (
+            lambda: media.track_role({"role": "lead"}, REFERENCE_GENERATE),
+            'The audio role must be "drive" or "reference".',
+            "video.audio_role",
+            {},
+        ),
+        (
+            lambda: media.track_role({"role": "drive"}, AUDIO_REFERENCE_ONLY),
+            'This video model does not follow an audio track. Send it with "role": "reference".',
+            "video.no_drive_track",
+            {},
+        ),
+        (
+            lambda: media.track_role({"role": "reference"}, DRIVE_ONLY),
+            'This video model does not read an audio reference. Send the track with "role": "drive".',
+            "video.no_audio_reference",
+            {},
+        ),
+        (
+            lambda: media.track_role({}, NAMED_ROLE),
+            "An edit changes a clip. Audio is a Generate input.",
+            "video.track_on_edit",
+            {},
+        ),
+        (
+            lambda: media.track_start({"start_seconds": 2}, DRIVE_ONLY, "drive"),
+            "This video model starts every track at its beginning. Leave out start_seconds.",
+            "video.track_start_fixed",
+            {},
+        ),
+        (
+            lambda: media.track_start(
+                {"start_seconds": -1},
+                VideoMode(
+                    "generate", "Generate", references=(ReferenceKind(AUDIO, 0, 1, role="drive", start_offset=True),)
+                ),
+                "drive",
+            ),
+            "start_seconds must be a number of seconds at or above 0",
+            "setting.min",
+            {"setting": "start_seconds", "low": "0"},
+        ),
+        (
+            lambda: media.source_clip({"name": "a.mp4"}, REFERENCE_GENERATE, capabilities()),
+            "A source clip belongs to an extend or a video-to-audio run.",
+            "video.source_unwanted",
+            {},
+        ),
+        (
+            lambda: media.source_clip(None, SCORE_MODE, capabilities()),
+            "This run needs a source clip.",
+            "video.source_missing",
+            {},
+        ),
+        (
+            lambda: media.check_counts(REFERENCE_GENERATE, media.MediaCounts(clips=4)),
+            "A video can use at most 3 reference clips",
+            "video.max_clips",
+            {"high": "3"},
+        ),
+        (
+            lambda: media.check_counts(REFERENCE_GENERATE, media.MediaCounts(pictures=1, sounds=4)),
+            "A video can use at most 3 audio references",
+            "video.max_audio_references",
+            {"high": "3"},
+        ),
+        (
+            lambda: media.check_counts(TWO_PICTURES, media.MediaCounts(pictures=1)),
+            "This run needs at least 2 pictures.",
+            "video.kind_minimum",
+            {"count": "2", "kinds": "pictures"},
+        ),
+        (
+            lambda: media.check_counts(AUDIO_REFERENCE_ONLY, media.MediaCounts(sounds=1)),
+            "An audio reference needs a picture beside it.",
+            "video.requires",
+            {"subject": "An audio reference", "missing": "a picture"},
+        ),
+        (
+            lambda: media.check_counts(REFERENCE_GENERATE, media.MediaCounts(pictures=9, clips=3, sounds=1)),
+            "A video can use at most 12 references together",
+            "video.max_references",
+            {"high": "12"},
+        ),
+        (
+            lambda: media.check_track(AUDIO_REFERENCE_ONLY, media.MediaCounts(reference_track=True)),
+            "This video model needs a picture with an audio track. Add a picture of who or what to show.",
+            "video.track_needs_picture",
+            {},
+        ),
+        (
+            lambda: media.check_budget(capabilities(), [65 * media.MEGABYTE]),
+            "The media of one video run add up to more than 64 MB.",
+            "video.media_budget",
+            {"megabytes": "64"},
+        ),
+        (
+            lambda: media.decode_media("clip", "source clip", 64),
+            "The source clip must be an object with a name and data",
+            "video.media_object",
+            {"what": "source clip"},
+        ),
+        (
+            lambda: media.decode_media({"name": " "}, "reference clip", 64),
+            "The reference clip needs a name",
+            "video.media_name",
+            {"what": "reference clip"},
+        ),
+        (
+            lambda: media.decode_media({"name": "a.mp4", "data": "!!"}, "source clip", 64),
+            "Could not read that source clip.",
+            "video.media_unreadable",
+            {"what": "source clip"},
+        ),
+        (
+            lambda: media.decode_media({"name": "a.mp4", "data": encoded(MP4)}, "source clip", 0),
+            "The source clip is larger than 0 MB.",
+            "video.media_size",
+            {"what": "source clip", "megabytes": "0"},
+        ),
+        (
+            lambda: media.decode_track([], capabilities()),
+            "audio must be an object with a name and data",
+            "video.audio_object",
+            {},
+        ),
+        (
+            lambda: media.decode_track({"name": ""}, capabilities()),
+            "The audio track needs a name",
+            "video.audio_name",
+            {},
+        ),
+        (
+            lambda: media.decode_track({"name": "a.wav"}, capabilities()),
+            "Could not read that audio track.",
+            "video.media_unreadable",
+            {"what": "audio track"},
+        ),
+        (
+            lambda: media.decode_track({"name": "a.wav", "data": encoded(WAV)}, capabilities(max_audio_megabytes=0)),
+            "The audio track is larger than 0 MB.",
+            "video.audio_size",
+            {"megabytes": "0"},
+        ),
+        (
+            lambda: media.decode_track({"name": "a.txt", "data": encoded(b"plain text")}, capabilities()),
+            "That file is not audio this model reads. Use WAV, MP3, FLAC, OGG, M4A or AIFF.",
+            "video.audio_format",
+            {},
+        ),
+        (
+            lambda: media.check_declared({"seconds": -1}, REFERENCE_GENERATE, 24),
+            "seconds must be a number at or above 0",
+            "setting.number_min",
+            {"setting": "seconds", "low": "0"},
+        ),
+        (
+            lambda: media.check_declared({"width": 1.5}, REFERENCE_GENERATE, 24),
+            "width must be a whole number at or above 0",
+            "setting.whole_min",
+            {"setting": "width", "low": "0"},
+        ),
+        (
+            lambda: media.check_declared({"has_audio": "no"}, REFERENCE_GENERATE, 24),
+            "has_audio must be a boolean",
+            "setting.boolean",
+            {"setting": "has_audio"},
+        ),
+        (
+            lambda: media.check_declared({"result_id": ""}, REFERENCE_GENERATE, 24),
+            "result_id must be an operation id",
+            "video.result_id",
+            {},
+        ),
+        (
+            lambda: media.check_declared(
+                {"kind": "video", "with_sound": True, "has_audio": False}, REFERENCE_GENERATE, 24
+            ),
+            "That reference clip has no sound. Send with_sound false, or use a clip with sound.",
+            "video.clip_has_no_sound",
+            {},
+        ),
+    ],
+)
+def test_each_media_refusal_keeps_its_english_and_carries_a_code(attempt, english, code, values):
+    error = _refused(attempt)
+
+    assert (str(error), error.code, error.values) == (english, code, values)
+    assert unwritable(error) == []

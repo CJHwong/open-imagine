@@ -428,3 +428,46 @@ def test_a_mode_names_its_source_sound_by_a_known_rule_and_names_its_source(fiel
 
     with pytest.raises(ValueError, match=message):
         replace(capabilities(), modes=(edit,))
+
+
+def _video_refusal(attempt):
+    from studio.l1_entities.errors import InvalidJob
+
+    with pytest.raises(InvalidJob) as refused:
+        attempt()
+    return refused.value
+
+
+def test_each_capability_refusal_keeps_its_english_and_carries_a_code():
+    from types import SimpleNamespace
+
+    from studio.l1_entities.lora import Lora
+    from tests.support.refusals import unwritable
+
+    loras = (Lora("early", "Early", keyframes=(1, 1)), Lora("late", "Late", keyframes=(2, 3)))
+    offered = replace(
+        fake_video_capabilities(),
+        modes=(VideoMode("generate", "Generate"), VideoMode("extend", "Extend", takes_loras=False)),
+        loras=loras,
+        max_loras=2,
+    )
+    attempts = [
+        lambda: offered.mode("sing"),
+        lambda: offered.parse_loras([{"id": "early"}], "extend"),
+        lambda: offered.with_loras(offered.mode("generate"), (SimpleNamespace(id="early"), SimpleNamespace(id="late"))),
+        lambda: fake_video_capabilities().source_canvas(2560, 400),
+    ]
+    refusals = [_video_refusal(attempt) for attempt in attempts]
+
+    assert [(str(error), error.code, error.values) for error in refusals] == [
+        ("This video model has no sing mode.", "video.mode_unsupported", {"mode": "sing"}),
+        ("This mode takes no LoRAs.", "video.no_loras", {}),
+        ("The picked LoRAs need keyframe counts that do not overlap. Pick one of them.", "video.lora_keyframes", {}),
+        (
+            "This model takes a source clip whose short side is at least 256 pixels once it fits in 1280 pixels "
+            "a side and 589824 pixels.",
+            "video.source_too_small",
+            {"low": "256", "high": "1280", "pixels": "589824"},
+        ),
+    ]
+    assert [unwritable(error) for error in refusals] == [[]] * 4

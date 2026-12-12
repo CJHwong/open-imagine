@@ -638,9 +638,16 @@
     // by the word the form shows for it: a field of the workspace's own form, a run field, a
     // model setting or a template blank. A nested id such as sampling.temperature names its
     // last part, and a word with a dot is a whole key. cfg is the guidance scale under the
-    // engine's own id; cfg_scale to transcription_task are Music's, the last two Voice's.
+    // engine's own id; cfg_scale to transcription_task are Music's, ref_text and
+    // template_values Voice's, and the rest Video's.
     const SETTING_WORDS = {cfg: 'guidance', cfg_scale: 'cfg', cot: 'planning', repetition_penalty: 'repetition',
-      transcription_task: 'keep', ref_text: 'voice.reference.transcriptLabel', template_values: 'template'};
+      transcription_task: 'keep', ref_text: 'voice.reference.transcriptLabel', template_values: 'template',
+      num_frames: 'frames', adapter: 'page.effect.label', adapter_strength: 'strength', fast_mode: 'page.video.fastMode',
+      include_audio: 'page.video.sound', with_sound: 'page.video.sound', source_has_audio: 'page.video.sound',
+      has_audio: 'page.video.audioTrack', pictures: 'video.kind.pictures', picture_count: 'video.kind.pictures',
+      references: 'page.video.keyframes', reference_count: 'page.video.keyframes', width: 'video.field.width',
+      height: 'video.field.height', frame_rate: 'video.field.frame_rate', enhance: 'video.field.enhance',
+      frame_index: 'video.field.frame_index', start_seconds: 'video.field.start_seconds'};
     function settingName(id, workspace) {
       if (typeof id !== 'string') return id;
       const last = id.split('.').pop();

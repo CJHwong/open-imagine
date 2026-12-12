@@ -46,7 +46,6 @@ from studio.l3_interface_adapters.controllers.image_import_controller import (
     decode_image_base64,
 )
 from studio.l3_interface_adapters.controllers.video_media import (
-    TRACK_ON_EDIT,
     ListedMedia,
     MediaCounts,
     budgets_media,
@@ -61,6 +60,7 @@ from studio.l3_interface_adapters.controllers.video_media import (
     listed_media,
     sent_sizes,
     source_clip,
+    track_on_edit,
     track_role,
     track_start,
     with_sound,
@@ -90,7 +90,7 @@ class VideoController:
         request_id = _request_id(payload.get("request_id"))
         backend_id = payload.get("backend") or self._catalog.active_id()
         if not isinstance(backend_id, str):
-            raise InvalidJob("backend must be a video model id")
+            raise InvalidJob("backend must be a video model id", "video.backend")
         backend = self._catalog.get(backend_id)
         return self._run.execute(video_job(payload, backend.capabilities()), backend_id, request_id)
 
@@ -112,7 +112,7 @@ class VideoController:
         switches nothing, so the model need not be the active one."""
         backend_id = payload.get("backend") or ""
         if not isinstance(backend_id, str):
-            raise InvalidJob("backend must be a video model id")
+            raise InvalidJob("backend must be a video model id", "video.backend")
         backend_id, capabilities = self._plan.capabilities(backend_id)
         return self._plan.execute(plan_request(payload, backend_id, capabilities))
 
@@ -127,19 +127,19 @@ class VideoController:
         cancelled: Callable[[], bool],
     ) -> list[VideoResult]:
         if not payloads:
-            raise InvalidJob("The video batch cannot be empty.")
+            raise InvalidJob("The video batch cannot be empty.", "video.batch_empty")
         backend_id = payloads[0].get("backend") or self._catalog.active_id()
         if not isinstance(backend_id, str):
-            raise InvalidJob("backend must be a video model id")
+            raise InvalidJob("backend must be a video model id", "video.backend")
         if any((payload.get("backend") or self._catalog.active_id()) != backend_id for payload in payloads):
-            raise InvalidJob("Each video batch item must use the same backend.")
+            raise InvalidJob("Each video batch item must use the same backend.", "video.batch_backend")
         capabilities = self._catalog.get(backend_id).capabilities()
         jobs = [video_job(payload, capabilities) for payload in payloads]
         if len({job.fast_mode for job in jobs}) != 1:
-            raise InvalidJob("Each video batch item must use the same fast_mode.")
+            raise InvalidJob("Each video batch item must use the same fast_mode.", "video.batch_fast")
         # A batch may keep one pipeline for every clip, and its LoRAs are set when it loads.
         if len({job.loras for job in jobs}) != 1:
-            raise InvalidJob("Each video batch item must use the same LoRAs.")
+            raise InvalidJob("Each video batch item must use the same LoRAs.", "video.batch_loras")
         request_id = _request_id(payloads[0].get("request_id"))
         return self._run.execute_batch(jobs, backend_id, request_id, completed, started, cancelled)
 
@@ -162,7 +162,11 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
     references = _references(keyframes, num_frames, capabilities, mode)
     if adapter is not None and not adapter.min_references <= len(references) <= adapter.max_references:
         raise InvalidJob(
-            f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
+            f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references.",
+            "video.effect_references",
+            effect=adapter.label,
+            low=str(adapter.min_references),
+            high=str(adapter.max_references),
         )
     _check_frames(references, num_frames, mode, adapter)
     pictures = _pictures(_merged_pictures(payload, picture_entries), mode)
@@ -200,7 +204,9 @@ def video_job(payload: Mapping, capabilities: VideoCapabilities) -> VideoJob:
         check_budget(capabilities, _media_sizes(references, pictures, audio, listed, source))
     # An audio reference of the list follows the same rule as a track in either role.
     if loras and (audio is not None or listed.sounds) and not mode.loras_with_audio:
-        raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
+        raise InvalidJob(
+            "This video model cannot apply LoRAs to a clip that follows an audio track.", "video.loras_with_audio"
+        )
     return VideoJob(
         # No trigger words here: a video gateway enhances the prompt first, and an exact
         # Rewrite output must still match. The gateway adds them after, with `with_triggers`.
@@ -247,7 +253,9 @@ def _geometry(
         _shape(width, height, capabilities, adapter)
     num_frames = _frame_count(payload.get("num_frames"), mode, capabilities)
     if adapter is not None and adapter.num_frames and num_frames != adapter.num_frames:
-        raise InvalidJob(f"This effect renders {adapter.num_frames} frames.")
+        raise InvalidJob(
+            f"This effect renders {adapter.num_frames} frames.", "video.effect_frames", frames=str(adapter.num_frames)
+        )
     return width, height, num_frames, _frame_rate(payload.get("frame_rate"), capabilities)
 
 
@@ -256,7 +264,11 @@ def _source_geometry(payload: Mapping, mode: VideoMode, capabilities: VideoCapab
     if not mode.adds_frames and payload.get("num_frames") is not None:
         sent.append("num_frames")
     if sent:
-        raise InvalidJob(f"This run takes its {', '.join(sent)} from the source clip. Leave them out.")
+        raise InvalidJob(
+            f"This run takes its {', '.join(sent)} from the source clip. Leave them out.",
+            "video.source_fields",
+            fields=", ".join(sent),
+        )
     num_frames = _frame_count(payload.get("num_frames"), mode, capabilities) if mode.adds_frames else 0
     return 0, 0, num_frames, capabilities.frame_rate
 
@@ -314,7 +326,11 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     _check_fewest_keyframes(references, mode)
     if adapter is not None and not adapter.min_references <= references <= adapter.max_references:
         raise InvalidJob(
-            f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references."
+            f"{adapter.label} needs between {adapter.min_references} and {adapter.max_references} image references.",
+            "video.effect_references",
+            effect=adapter.label,
+            low=str(adapter.min_references),
+            high=str(adapter.max_references),
         )
     pictures = _picture_count(payload, mode)
     audio = _has_audio(payload, mode, capabilities)
@@ -331,7 +347,9 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     if budgets_media(mode):
         check_budget(capabilities, sent_sizes(payload, declared=True))
     if loras and (audio or counts.sounds) and not mode.loras_with_audio:
-        raise InvalidJob("This video model cannot apply LoRAs to a clip that follows an audio track.")
+        raise InvalidJob(
+            "This video model cannot apply LoRAs to a clip that follows an audio track.", "video.loras_with_audio"
+        )
     labels, notes = _labels(payload, mode, counts, _shows_keyframes_as_pictures(loras, capabilities))
     if mode.max_reference_rows is not None and counts.pictures:
         notes = (*notes, *_budget_notes(payload, mode))
@@ -428,9 +446,9 @@ def _sent_source_sound(payload: Mapping, mode: VideoMode) -> bool | None:
     """`source_has_audio` as the client read it off the clip, or None when it sent none."""
     sent = payload.get("source_has_audio")
     if sent is not None and type(sent) is not bool:
-        raise InvalidJob("source_has_audio must be a boolean")
+        raise InvalidJob("source_has_audio must be a boolean", "setting.boolean", setting="source_has_audio")
     if sent is not None and mode.kind(SOURCE) is None:
-        raise InvalidJob("This mode takes no source_has_audio. Leave it out.")
+        raise InvalidJob("This mode takes no source_has_audio. Leave it out.", "video.source_sound_unwanted")
     return sent
 
 
@@ -537,7 +555,7 @@ def _declared_size(entry: Mapping) -> tuple[int, int] | None:
     if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
         return None
     if width * height > MAX_IMAGE_IMPORT_PIXELS:
-        raise InvalidJob("Choose an image with at most 64 megapixels.")
+        raise InvalidJob("Choose an image with at most 64 megapixels.", "video.image_pixels")
     return width, height
 
 
@@ -596,7 +614,10 @@ def _plan_role(payload: Mapping, mode: VideoMode) -> str:
     audio = payload.get("audio")
     if "audio_role" in payload:
         if payload.get("has_audio") is not True:
-            raise InvalidJob("audio_role stands in with has_audio: true. Send the role inside audio otherwise.")
+            raise InvalidJob(
+                "audio_role stands in with has_audio: true. Send the role inside audio otherwise.",
+                "video.audio_role_plan",
+            )
         return track_role({"role": payload["audio_role"]}, mode)
     if not (isinstance(audio, Mapping) and mode.accepts_audio):
         if payload.get("has_audio") is True:
@@ -632,12 +653,17 @@ def _source_size(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilit
         return None
     kind = mode.kind(SOURCE)
     if kind is None or mode.sized_source:
-        raise InvalidJob(f"This mode takes no {', '.join(sent)}. Leave them out.")
+        raise InvalidJob(
+            f"This mode takes no {', '.join(sent)}. Leave them out.", "video.fields_unwanted", fields=", ".join(sent)
+        )
     if len(sent) < len(SOURCE_SIZE):
-        raise InvalidJob("A plan names the source's size with source_width, source_height and source_frames together.")
+        raise InvalidJob(
+            "A plan names the source's size with source_width, source_height and source_frames together.",
+            "video.source_size_together",
+        )
     for name in SOURCE_SIZE:
         if type(payload[name]) is not int or payload[name] < 1:
-            raise InvalidJob(f"{name} must be a whole number above 0")
+            raise InvalidJob(f"{name} must be a whole number above 0", "setting.positive", setting=name)
     kind.check_length(payload["source_frames"], capabilities.frame_rate)
     width, height = capabilities.source_canvas(payload["source_width"], payload["source_height"])
     return width, height, payload["source_frames"]
@@ -660,11 +686,17 @@ def _reference_count(
         _check_frames(references, num_frames, mode, adapter)
         return len(references)
     if keyframes:
-        raise InvalidJob("Send references or reference_count, not both.")
+        raise InvalidJob("Send references or reference_count, not both.", "video.references_or_count")
     count = payload["reference_count"]
     most = _most_keyframes(mode, capabilities)
     if type(count) is not int or not 0 <= count <= most:
-        raise InvalidJob(f"reference_count must be between 0 and {most}")
+        raise InvalidJob(
+            f"reference_count must be between 0 and {most}",
+            "setting.range",
+            setting="reference_count",
+            low="0",
+            high=str(most),
+        )
     return count
 
 
@@ -675,10 +707,16 @@ def _picture_count(payload: Mapping, mode: VideoMode) -> int:
     if "picture_count" not in payload:
         return len(_pictures(merged, mode, plan=True))
     if merged:
-        raise InvalidJob("Send pictures or picture_count, not both.")
+        raise InvalidJob("Send pictures or picture_count, not both.", "video.pictures_or_count")
     count = payload["picture_count"]
     if type(count) is not int or not 0 <= count <= mode.max_pictures:
-        raise InvalidJob(f"picture_count must be between 0 and {mode.max_pictures}")
+        raise InvalidJob(
+            f"picture_count must be between 0 and {mode.max_pictures}",
+            "setting.range",
+            setting="picture_count",
+            low="0",
+            high=str(mode.max_pictures),
+        )
     return count
 
 
@@ -687,10 +725,14 @@ def _check_mix(mode: VideoMode, counts: MediaCounts) -> None:
     as two workflows, and a reference track against what its kind needs beside it."""
     if counts.pictures and counts.keyframes and not mode.pictures_with_keyframes:
         raise InvalidJob(
-            "This video model takes pictures or keyframes, not both. Remove the keyframes or the pictures."
+            "This video model takes pictures or keyframes, not both. Remove the keyframes or the pictures.",
+            "video.pictures_or_keyframes",
         )
     if counts.clips and counts.keyframes and not mode.clips_with_keyframes:
-        raise InvalidJob("This video model takes reference clips or keyframes, not both. Remove one of them.")
+        raise InvalidJob(
+            "This video model takes reference clips or keyframes, not both. Remove one of them.",
+            "video.clips_or_keyframes",
+        )
     check_track(mode, counts)
 
 
@@ -708,7 +750,10 @@ def _check_frames(
             if reference.frame_index not in (0, last):
                 raise InvalidJob(
                     f"This video model places a still only on the first or the last frame. "
-                    f"Move the still at frame {reference.frame_index} to frame 0 or {last}."
+                    f"Move the still at frame {reference.frame_index} to frame 0 or {last}.",
+                    "video.still_at_ends",
+                    frame=str(reference.frame_index),
+                    last=str(last),
                 )
     keyframe = mode.kind(KEYFRAME)
     if keyframe is not None and keyframe.positions is not None and not mode.keyframes_at_ends:
@@ -718,7 +763,11 @@ def _check_frames(
         and adapter.reference_frame_index is not None
         and any(reference.frame_index != adapter.reference_frame_index for reference in references)
     ):
-        raise InvalidJob(f"The look image must use frame_index {adapter.reference_frame_index}.")
+        raise InvalidJob(
+            f"The look image must use frame_index {adapter.reference_frame_index}.",
+            "video.look_frame",
+            frame=str(adapter.reference_frame_index),
+        )
 
 
 def _check_positions(references: tuple[VideoReference, ...], num_frames: int, positions: tuple[int, ...]) -> None:
@@ -727,7 +776,10 @@ def _check_positions(references: tuple[VideoReference, ...], num_frames: int, po
         if reference.frame_index not in allowed:
             frames = " or ".join(str(frame) for frame in allowed)
             raise InvalidJob(
-                f"This run places a still only on frame {frames}. Move the still at frame {reference.frame_index}."
+                f"This run places a still only on frame {frames}. Move the still at frame {reference.frame_index}.",
+                "video.still_positions",
+                frames=frames,
+                frame=str(reference.frame_index),
             )
 
 
@@ -739,34 +791,36 @@ def _has_audio(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilitie
             return True
         return _audio(audio, mode, capabilities) is not None
     if payload.get("audio") is not None:
-        raise InvalidJob("Send audio or has_audio, not both.")
+        raise InvalidJob("Send audio or has_audio, not both.", "video.audio_or_has_audio")
     if type(payload["has_audio"]) is not bool:
-        raise InvalidJob("has_audio must be a boolean")
+        raise InvalidJob("has_audio must be a boolean", "setting.boolean", setting="has_audio")
     if payload["has_audio"] and not mode.accepts_audio:
-        raise InvalidJob(_no_track(mode))
+        raise _no_track(mode)
     return payload["has_audio"]
 
 
-def _no_track(mode: VideoMode) -> str:
+def _no_track(mode: VideoMode) -> InvalidJob:
     """What a plan with `has_audio` is told on a mode that takes no track."""
-    return TRACK_ON_EDIT if mode.needs_clip else "This video model takes no audio track."
+    return (
+        track_on_edit() if mode.needs_clip else InvalidJob("This video model takes no audio track.", "video.no_track")
+    )
 
 
 def _enhance(value, mode: VideoMode) -> bool:
     """Generate enhances unless the request says false. An Edit is never enhanced: the
     effect's prompt is part of its recipe, and the page sends true for every mode."""
     if type(value) is not bool:
-        raise InvalidJob("enhance must be a boolean")
+        raise InvalidJob("enhance must be a boolean", "setting.boolean", setting="enhance")
     return value and not mode.needs_clip
 
 
 def _fast_mode(value, capabilities: VideoCapabilities, mode: VideoMode) -> bool:
     if type(value) is not bool:
-        raise InvalidJob("fast_mode must be a boolean")
+        raise InvalidJob("fast_mode must be a boolean", "setting.boolean", setting="fast_mode")
     if value and not capabilities.fast_mode:
-        raise InvalidJob("This video model does not support Fast mode.")
+        raise InvalidJob("This video model does not support Fast mode.", "video.no_fast_model")
     if value and mode.no_fast:
-        raise InvalidJob(mode.no_fast)
+        raise InvalidJob(mode.no_fast, "video.no_fast", mode=mode.id)
     return value
 
 
@@ -775,14 +829,20 @@ def _include_audio(value, mode: VideoMode, capabilities: VideoCapabilities, has_
     and a clip that takes audio, a track or an audio reference, keeps it. A model that can
     never leave it out shows no sound switch, so its refusal names the field, not a switch."""
     if type(value) is not bool:
-        raise InvalidJob("include_audio must be a boolean")
+        raise InvalidJob("include_audio must be a boolean", "setting.boolean", setting="include_audio")
     if not value:
         if not capabilities.can_skip_audio:
-            raise InvalidJob("This video model always makes its sound. Send include_audio true, or leave it out.")
+            raise InvalidJob(
+                "This video model always makes its sound. Send include_audio true, or leave it out.",
+                "video.always_sound",
+            )
         if not mode.can_skip_audio:
-            raise InvalidJob("This mode keeps its sound. Turn the sound on.")
+            raise InvalidJob("This mode keeps its sound. Turn the sound on.", "video.keeps_sound")
         if has_audio:
-            raise InvalidJob("A clip that takes audio keeps its sound. Turn the sound on, or remove the audio.")
+            raise InvalidJob(
+                "A clip that takes audio keeps its sound. Turn the sound on, or remove the audio.",
+                "video.audio_keeps_sound",
+            )
     return value
 
 
@@ -791,10 +851,10 @@ def run_video_mode(payload: Mapping) -> str:
     it would be charged for a track and then render without one. The source's size stands in for
     the clip only in a plan too, and so does whether it has sound: a run reads the clip itself."""
     if "has_audio" in payload:
-        raise InvalidJob("has_audio only plans a run; send audio")
+        raise InvalidJob("has_audio only plans a run; send audio", "video.has_audio_plan_only")
     sent = next((name for name in (*SOURCE_SIZE, "source_has_audio") if name in payload), None)
     if sent:
-        raise InvalidJob(f"{sent} only plans a run; send the source")
+        raise InvalidJob(f"{sent} only plans a run; send the source", "video.plan_only", field=sent)
     return video_mode(payload)
 
 
@@ -807,12 +867,17 @@ def video_mode(payload: Mapping) -> str:
     value = payload.get("mode")
     if value is None or value == "":
         if payload.get("adapter") or payload.get("clip"):
-            raise InvalidJob('An adapter or a clip belongs to an edit. Send "mode": "edit" with them.')
+            raise InvalidJob(
+                'An adapter or a clip belongs to an edit. Send "mode": "edit" with them.', "video.edit_needs_mode"
+            )
         if payload.get("source") is not None:
-            raise InvalidJob('A source clip belongs to an extend or a video-to-audio run. Send "mode" with it.')
+            raise InvalidJob(
+                'A source clip belongs to an extend or a video-to-audio run. Send "mode" with it.',
+                "video.source_needs_mode",
+            )
         return "generate"
     if not isinstance(value, str):
-        raise InvalidJob("mode must be a string")
+        raise InvalidJob("mode must be a string", "setting.string", setting="mode")
     return value
 
 
@@ -821,11 +886,15 @@ def _adapter(payload: Mapping, mode: VideoMode, capabilities: VideoCapabilities)
     adapter from the other mode is a request the form never makes."""
     adapters = capabilities.adapters_for(mode.id)
     if not adapters:
-        raise InvalidJob(f"This video model offers no {mode.label.lower()} adapter.")
+        raise InvalidJob(
+            f"This video model offers no {mode.label.lower()} adapter.", "video.no_adapter", kind=mode.label.lower()
+        )
     wanted = payload.get("adapter")
     adapter = next((one for one in adapters if one.id == wanted), None)
     if adapter is None:
-        raise InvalidJob("adapter must be one of " + ", ".join(one.id for one in adapters))
+        raise InvalidJob(
+            "adapter must be one of " + ", ".join(one.id for one in adapters), "setting.choice", setting="adapter"
+        )
     return adapter
 
 
@@ -845,20 +914,24 @@ def _edit(payload: Mapping, adapter: VideoAdapter, capabilities: VideoCapabiliti
 
 def _clip(value, capabilities: VideoCapabilities) -> tuple[bytes, str]:
     if not isinstance(value, Mapping):
-        raise InvalidJob("An edit needs a clip to change.")
+        raise InvalidJob("An edit needs a clip to change.", "video.clip_missing")
     name = value.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise InvalidJob("The clip needs a name")
+        raise InvalidJob("The clip needs a name", "video.clip_name")
     encoded = value.get("data")
     if not isinstance(encoded, str) or not encoded:
-        raise InvalidJob("Could not read that clip.")
+        raise InvalidJob("Could not read that clip.", "video.clip_unreadable")
     try:
         data = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
-        raise InvalidJob("Could not read that clip.") from None
+        raise InvalidJob("Could not read that clip.", "video.clip_unreadable") from None
     limit = int(capabilities.max_clip_megabytes * 1024 * 1024)
     if len(data) > limit:
-        raise InvalidJob(f"The clip is larger than {capabilities.max_clip_megabytes:g} MB.")
+        raise InvalidJob(
+            f"The clip is larger than {capabilities.max_clip_megabytes:g} MB.",
+            "video.clip_size",
+            megabytes=f"{capabilities.max_clip_megabytes:g}",
+        )
     return data, name.strip()
 
 
@@ -873,7 +946,7 @@ def _audio(value, mode: VideoMode, capabilities: VideoCapabilities) -> VideoAudi
     if value is None:
         return None
     if not mode.accepts_audio:
-        raise InvalidJob(TRACK_ON_EDIT)
+        raise track_on_edit()
     return decode_track(value, capabilities)
 
 
@@ -881,31 +954,42 @@ def _adapter_strength(value, adapter: VideoAdapter) -> float:
     if value is None or value == "":
         return adapter.strength
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise InvalidJob("adapter_strength must be a number")
+        raise InvalidJob("adapter_strength must be a number", "setting.number", setting="adapter_strength")
     if not adapter.min_strength <= value <= adapter.max_strength:
-        raise InvalidJob(f"adapter_strength must be between {adapter.min_strength:g} and {adapter.max_strength:g}")
+        raise InvalidJob(
+            f"adapter_strength must be between {adapter.min_strength:g} and {adapter.max_strength:g}",
+            "setting.range",
+            setting="adapter_strength",
+            low=f"{adapter.min_strength:g}",
+            high=f"{adapter.max_strength:g}",
+        )
     return float(value)
 
 
 def _request_id(value) -> str:
     if not isinstance(value, str) or not value or len(value) > 128:
-        raise InvalidJob("request_id must be a non-empty string up to 128 characters")
+        raise InvalidJob("request_id must be a non-empty string up to 128 characters", "video.request_id")
     return value
 
 
 def _prompt(value) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise InvalidJob("A video prompt is required.")
+        raise InvalidJob("A video prompt is required.", "video.prompt_missing")
     return value.strip()
 
 
 def _dimension(value, name: str, capabilities: VideoCapabilities) -> int:
     if type(value) is not int:
-        raise InvalidJob(f"{name} must be a whole number")
+        raise InvalidJob(f"{name} must be a whole number", "setting.whole", setting=name)
     if not capabilities.min_dimension <= value <= capabilities.max_dimension or value % capabilities.dimension_step:
         raise InvalidJob(
             f"{name} must be between {capabilities.min_dimension} and {capabilities.max_dimension}, "
-            f"on a {capabilities.dimension_step}-pixel grid"
+            f"on a {capabilities.dimension_step}-pixel grid",
+            "video.dimension",
+            setting=name,
+            low=str(capabilities.min_dimension),
+            high=str(capabilities.max_dimension),
+            step=str(capabilities.dimension_step),
         )
     return value
 
@@ -920,7 +1004,12 @@ def _adapter_dimensions(payload: Mapping, adapter: VideoAdapter) -> tuple[int, i
     height = payload.get("height")
     allowed = {(adapter.width, adapter.height), (adapter.height, adapter.width)}
     if type(width) is not int or type(height) is not int or (width, height) not in allowed:
-        raise InvalidJob(f"This effect renders at {adapter.width} by {adapter.height}, in either orientation.")
+        raise InvalidJob(
+            f"This effect renders at {adapter.width} by {adapter.height}, in either orientation.",
+            "video.effect_size",
+            width=str(adapter.width),
+            height=str(adapter.height),
+        )
     return width, height
 
 
@@ -939,7 +1028,9 @@ def _shape(width: int, height: int, capabilities: VideoCapabilities, adapter: Vi
         return
     raise InvalidJob(
         f"width x height must be at most {_most_pixels(capabilities)} pixels, "
-        "the size of the largest supported video shape"
+        "the size of the largest supported video shape",
+        "video.most_pixels",
+        pixels=str(_most_pixels(capabilities)),
     )
 
 
@@ -977,19 +1068,26 @@ def _most_doubled_pixels(capabilities: VideoCapabilities) -> int:
 
 def _frame_count(value, mode: VideoMode, capabilities: VideoCapabilities) -> int:
     if type(value) is not int:
-        raise InvalidJob("num_frames must be a whole number")
+        raise InvalidJob("num_frames must be a whole number", "setting.whole", setting="num_frames")
     frame_offset = capabilities.min_frames % capabilities.frame_step
     most = mode.max_frames or capabilities.max_frames
     if not capabilities.min_frames <= value <= most or (value - frame_offset) % capabilities.frame_step:
         raise InvalidJob(
-            f"num_frames must be {capabilities.frame_step}k + {frame_offset}, between {capabilities.min_frames} and {most}"
+            f"num_frames must be {capabilities.frame_step}k + {frame_offset}, between {capabilities.min_frames} and {most}",
+            "video.frames",
+            step=str(capabilities.frame_step),
+            offset=str(frame_offset),
+            low=str(capabilities.min_frames),
+            high=str(most),
         )
     return value
 
 
 def _frame_rate(value, capabilities: VideoCapabilities) -> int:
     if type(value) is not int or value != capabilities.frame_rate:
-        raise InvalidJob(f"frame_rate must be {capabilities.frame_rate}")
+        raise InvalidJob(
+            f"frame_rate must be {capabilities.frame_rate}", "video.frame_rate", rate=str(capabilities.frame_rate)
+        )
     return value
 
 
@@ -1001,9 +1099,15 @@ def _seed(value, capabilities: VideoCapabilities) -> int | None:
             return None
         return minimum + secrets.randbelow(maximum - minimum + 1)
     if minimum is None or maximum is None:
-        raise InvalidJob("This video model does not support a seed")
+        raise InvalidJob("This video model does not support a seed", "video.no_seed")
     if type(value) is not int or not minimum <= value <= maximum:
-        raise InvalidJob(f"seed must be a whole number between {minimum} and {maximum}")
+        raise InvalidJob(
+            f"seed must be a whole number between {minimum} and {maximum}",
+            "setting.range",
+            setting="seed",
+            low=str(minimum),
+            high=str(maximum),
+        )
     return value
 
 
@@ -1014,7 +1118,7 @@ def _merged_pictures(payload: Mapping, picture_entries: list) -> list:
     if top is None:
         return list(picture_entries)
     if not isinstance(top, list):
-        raise InvalidJob("pictures must be a list")
+        raise InvalidJob("pictures must be a list", "setting.list", setting="pictures")
     return [*top, *picture_entries]
 
 
@@ -1027,7 +1131,7 @@ def _split_references(values, mode: VideoMode) -> tuple[list, list, list]:
     an audio reference belong in the array only on a mode that lists them.
     """
     if not isinstance(values, list):
-        raise InvalidJob("references must be a list")
+        raise InvalidJob("references must be a list", "setting.list", setting="references")
     keyframes, pictures, listed = [], [], []
     for value in values:
         kind = value.get("kind") if isinstance(value, Mapping) else None
@@ -1039,15 +1143,21 @@ def _split_references(values, mode: VideoMode) -> tuple[list, list, list]:
         elif _lists(mode, kind):
             listed.append(value)
         elif kind == AUDIO:
-            raise InvalidJob(AUDIO_AS_TRACK if mode.accepts_audio else NO_AUDIO_REFERENCE)
+            if mode.accepts_audio:
+                raise InvalidJob(AUDIO_AS_TRACK, "video.audio_as_track")
+            raise InvalidJob(NO_AUDIO_REFERENCE, "video.audio_not_in_references")
         elif isinstance(kind, str) and kind in _OWN_FIELD:
             refusal = _OWN_FIELD[kind]
-            raise InvalidJob(refusal.taken if _takes_own_field(mode, kind) else refusal.not_taken)
+            if _takes_own_field(mode, kind):
+                raise InvalidJob(refusal.taken, f"video.{kind}_elsewhere")
+            raise InvalidJob(refusal.not_taken, f"video.{kind}_not_taken")
         else:
             # Name the kind only when it is one of the studio's own words: a client's value can be
             # any size, and the refusal must not echo it.
             named = f", not {kind!r}" if isinstance(kind, str) and kind in KINDS else ""
-            raise InvalidJob(f"references kind must be keyframe or picture{named}.")
+            raise InvalidJob(
+                f"references kind must be keyframe or picture{named}.", "video.reference_kind", named=named
+            )
     return keyframes, pictures, listed
 
 
@@ -1105,7 +1215,7 @@ def _refuse_keyframes(count: int, mode: VideoMode, adapter: VideoAdapter | None)
     its own image references, so an edit with one is checked by the effect."""
     declared = mode.references and not mode.derived_references
     if count > 0 and declared and adapter is None and mode.kind(KEYFRAME) is None:
-        raise InvalidJob("This mode takes no keyframes. Remove them.")
+        raise InvalidJob("This mode takes no keyframes. Remove them.", "video.no_keyframes")
 
 
 def _references(
@@ -1113,7 +1223,7 @@ def _references(
 ) -> tuple[VideoReference, ...]:
     most = _most_keyframes(mode, capabilities)
     if len(values) > most:
-        raise InvalidJob(f"A video can use at most {most} image references")
+        raise InvalidJob(f"A video can use at most {most} image references", "video.max_keyframes", high=str(most))
     # A mode that keeps its source's length pins its keyframes on the source's timeline. Only
     # the source's own limit bounds them here; the gateway checks them against the decoded clip.
     frames = num_frames or _source_frames(mode, capabilities)
@@ -1129,7 +1239,12 @@ def _most_keyframes(mode: VideoMode, capabilities: VideoCapabilities) -> int:
 def _check_fewest_keyframes(count: int, mode: VideoMode) -> None:
     keyframe = mode.kind(KEYFRAME)
     if keyframe is not None and count < keyframe.minimum:
-        raise InvalidJob(f"This run needs at least {keyframe.minimum} keyframe{'' if keyframe.minimum == 1 else 's'}.")
+        raise InvalidJob(
+            f"This run needs at least {keyframe.minimum} keyframe{'' if keyframe.minimum == 1 else 's'}.",
+            "video.keyframes_minimum",
+            count=str(keyframe.minimum),
+            keyframes="keyframe" if keyframe.minimum == 1 else "keyframes",
+        )
 
 
 def _source_frames(mode: VideoMode, capabilities: VideoCapabilities) -> int:
@@ -1141,8 +1256,10 @@ def _source_frames(mode: VideoMode, capabilities: VideoCapabilities) -> int:
 def _pictures(values, mode: VideoMode, plan: bool = False) -> tuple[VideoPicture, ...]:
     if len(values) > mode.max_pictures:
         if not mode.max_pictures:
-            raise InvalidJob("This video model takes no pictures. Use keyframes instead.")
-        raise InvalidJob(f"A video can use at most {mode.max_pictures} pictures")
+            raise InvalidJob("This video model takes no pictures. Use keyframes instead.", "video.no_pictures")
+        raise InvalidJob(
+            f"A video can use at most {mode.max_pictures} pictures", "video.max_pictures", high=str(mode.max_pictures)
+        )
     return tuple(_picture(value, plan) for value in values)
 
 
@@ -1150,12 +1267,12 @@ def _picture(value, plan: bool = False) -> VideoPicture:
     """A picture, decoded. A plan takes a picture it is not sent, such as one that names an
     earlier result, without its bytes."""
     if not isinstance(value, Mapping):
-        raise InvalidJob("Each picture must be an object")
+        raise InvalidJob("Each picture must be an object", "video.picture_object")
     if plan and is_declared(value):
         return VideoPicture(str(value.get("name") or ""), b"")
     name = value.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise InvalidJob("Each picture needs a name")
+        raise InvalidJob("Each picture needs a name", "video.picture_name")
     png, _, _ = _decode_png(value.get("image"))
     return VideoPicture(name.strip(), png)
 
@@ -1164,14 +1281,20 @@ def _reference(value, num_frames: int, capabilities: VideoCapabilities, plan: bo
     """A keyframe, decoded. A plan checks the place and the strength of a keyframe it is not
     sent, such as one that names an earlier result, and takes it without its bytes."""
     if not isinstance(value, Mapping):
-        raise InvalidJob("Each video reference must be an object")
+        raise InvalidJob("Each video reference must be an object", "video.reference_object")
     declared = plan and is_declared(value)
     name = value.get("name")
     if not declared and (not isinstance(name, str) or not name.strip()):
-        raise InvalidJob("Each video reference needs a name")
+        raise InvalidJob("Each video reference needs a name", "video.reference_name")
     frame_index = value.get("frame_index")
     if type(frame_index) is not int or not 0 <= frame_index < num_frames:
-        raise InvalidJob(f"frame_index must be between 0 and {num_frames - 1}")
+        raise InvalidJob(
+            f"frame_index must be between 0 and {num_frames - 1}",
+            "setting.range",
+            setting="frame_index",
+            low="0",
+            high=str(num_frames - 1),
+        )
     strength = _strength(value.get("strength"), capabilities)
     if declared:
         return VideoReference(str(name or ""), b"", frame_index, strength)
@@ -1183,7 +1306,13 @@ def _strength(value, capabilities: VideoCapabilities) -> float:
     minimum = capabilities.min_reference_strength
     maximum = capabilities.max_reference_strength
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not minimum <= value <= maximum:
-        raise InvalidJob(f"strength must be between {minimum:g} and {maximum:g}")
+        raise InvalidJob(
+            f"strength must be between {minimum:g} and {maximum:g}",
+            "setting.range",
+            setting="strength",
+            low=f"{minimum:g}",
+            high=f"{maximum:g}",
+        )
     return float(value)
 
 
