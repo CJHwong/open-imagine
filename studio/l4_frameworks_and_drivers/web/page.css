@@ -204,12 +204,18 @@
     .voice-output-actions { gap: 4px; }
   }
   /* The camera's top plate: model dial, workspaces, and studio tools. */
-  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; height: 52px; min-width: 0;
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 16px; height: 52px; min-width: 0;
     padding: 0 16px 0 22px; background-color: var(--chrome); border-bottom: 1px solid var(--line); }
   .workspace-tabs { display: flex; justify-self: center; align-items: center; gap: 2px; padding: 3px;
     border: 1px solid var(--line); border-radius: 8px; background: var(--chrome-2); }
   .workspace-tabs button { min-width: 76px; height: 32px; padding: 0 12px; border: 0; border-radius: 4px;
     background: none; color: var(--text-3); cursor: pointer; font-size: 12px; }
+  /* A narrow desktop still shows all four tabs beside the model and tools. */
+  @media (min-width: 901px) and (max-width: 1100px) {
+    .topbar { gap: 10px; padding-inline: 12px; }
+    .workspace-tabs button { min-width: 56px; padding-inline: 6px; }
+    .topbar .readout { gap: 2px; }
+  }
   .workspace-tabs button[aria-pressed=true] { background: var(--chrome); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
   .workspace-tabs button:focus-visible { outline: 1.5px solid var(--accent); }
   .workspace-tabs button:disabled { cursor: progress; }
@@ -1276,6 +1282,13 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(6ch + 16px)), 1fr)); }
   :is(#tier-sizes, #edit-sizes, #video-resolutions) > button {
     inline-size: auto; min-inline-size: 0; }
+  /* Five resolutions fit in one row on desktop. Below that, share the available
+     width between three choices and then two, keeping the last choice with its peers. */
+  #edit-sizes:has(> button:nth-child(5):last-child) { display: flex; container: edit-sizes / inline-size; }
+  #edit-sizes > button { padding-inline: 4px; flex: 1 0 0; }
+  @container edit-sizes (width < 24em) {
+    #edit-sizes > button { flex-basis: 30%; }
+  }
   /* The each-choice is a segmented control whose two parts are a radio group the form posts,
      so its labels take the shape the size buttons have. Only this control: the labels carry
      the radios' state through the sibling they sit beside. */
