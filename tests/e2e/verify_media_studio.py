@@ -1634,7 +1634,13 @@ with sync_playwright() as playwright:
           label: document.querySelector('#video-generate').innerText,
           panelHeld: document.querySelector('#form').dataset.panelHeld === 'true',
           durationPointerLocked: document.querySelector('#video-duration').style.pointerEvents === 'none',
-          controlsOpacity: getComputedStyle(document.querySelector('.controls')).opacity,
+          // The prompt stays editable during a run, so the panel dims around it: the lock is
+          // read on a held control, as the product of its ancestors' opacity.
+          heldShade: (() => {
+            let node = document.getElementById('video-duration'), shade = 1;
+            while (node) { shade *= Number(getComputedStyle(node).opacity); node = node.parentElement; }
+            return shade;
+          })(),
           statusVisuallyHidden: document.querySelector('#video-request-status').classList.contains('visually-hidden'),
         })"""
     )
@@ -1644,7 +1650,7 @@ with sync_playwright() as playwright:
         and starting_locked["label"] == "Generate video"
         and starting_locked["panelHeld"]
         and starting_locked["durationPointerLocked"]
-        and float(starting_locked["controlsOpacity"]) < 1
+        and starting_locked["heldShade"] < 1
         and starting_locked["statusVisuallyHidden"],
         str(starting_locked),
     )
