@@ -380,3 +380,14 @@ def test_the_api_document_names_the_product_open_imagine():
 
     assert document["info"]["title"] == "Open Imagine"
     assert "Open Imagine page" in document["info"]["description"]
+
+
+def test_every_image_door_documents_the_decimal_string_seed_a_large_seed_needs():
+    """A JSON number above 2^53 loses digits in a client that stores it as a double. The
+    image doors also take the digits as a string, so the reference must say so. The answer
+    still names an integer, which keeps the value the server used."""
+    schemas = openapi_document()["components"]["schemas"]
+    exact = [{"type": "integer"}, {"type": "string", "pattern": "^[0-9]+$"}]
+    for name in ("ImageRequest", "ImageEditRequest", "ImagePlanRequest"):
+        assert schemas[name]["properties"]["seed"]["anyOf"] == exact, name
+    assert schemas["Image"]["properties"]["seed"]["type"] == "integer"

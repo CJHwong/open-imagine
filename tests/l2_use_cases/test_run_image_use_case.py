@@ -130,6 +130,14 @@ def test_a_bad_seed_is_refused(studio):
         use_case.execute(request(seed="4.2"))
 
 
+def test_a_seed_above_two_to_the_fifty_third_keeps_every_digit(studio):
+    """The API also takes the digits as a string, so a client whose numbers lose precision
+    after 2^53 can name the seed exactly. The job must carry that whole number."""
+    use_case, backend, _, _ = studio
+    use_case.execute(request(seed="9007199254740993"))
+    assert backend.jobs[0].seed == 9007199254740993
+
+
 def test_a_batch_walks_the_seed(studio):
     use_case, _, _, _ = studio
     response = use_case.execute(request(total=3, options={"steps": "2", "guidance": "2", "cfg": "9"}))
