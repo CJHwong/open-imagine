@@ -2789,6 +2789,7 @@
     videoStudio.clearError();
     status.textContent = '';
     videoRunRequestId = studioIdentity();
+    const submittedTuning = videoDraft();
     const submittedDraftId = drafts?.submit('video');
     setVideoRunState('starting');
     setPane('preview');
@@ -2914,6 +2915,11 @@
       // that clip is a new choice. A failed or stopped run keeps it, to try again. A Generate
       // run leaves a pick made in Edit alone.
       if (editing) clearVideoAdapter();
+      if (settings.backend === videoCapabilities()?.backend_id) {
+        applyVideoTuning(videoAfterRun(submittedTuning, videoDraft()));
+        syncVideoMode();
+        syncVideoFrameCount();
+      }
       // The form the run leaves is saved now. A later poll sees the run end too, and without a
       // newer draft it would apply the submitted one again and move the selection off this clip.
       if (drafts) drafts.changedNow('video');
@@ -3591,12 +3597,7 @@
     formApi.refreshForm();
   }
 
-  function restoreVideoDraft(snapshot) {
-    chooseVideoMode(snapshot.mode);
-    videoAdapter = snapshot.adapter;
-    videoAdapterSeed = snapshot.adapterSeed;
-    document.getElementById('video-prompt').value = snapshot.prompt;
-    document.getElementById('video-seed').value = snapshot.seed;
+  function applyVideoTuning(snapshot) {
     document.getElementById('video-fast-mode').setAttribute('aria-pressed', String(Boolean(videoCapabilities()?.fast_mode && snapshot.fastMode)));
     // A draft saved before the Sound row existed keeps the model's own audio.
     document.getElementById('video-audio-track').setAttribute('aria-pressed', String(snapshot.includeAudio ?? true));
@@ -3606,8 +3607,28 @@
     });
     videoResolutionRung = snapshot.rung;
     renderVideoResolutions();
-    formApi.setVideoLook(snapshot.look);
     if (videoLoraDoor) videoLoraDoor.setPicks('video', snapshot.loras || []);
+  }
+
+  // Preserve a change made while the clip was running. Apply only tuning to the live
+  // form so that the result stays selected and its media never needs to be reloaded.
+  function videoAfterRun(submitted, live) {
+    const defaults = resetVideoDraft(submitted);
+    const next = {...live};
+    for (const key of ['fastMode', 'includeAudio', 'frames', 'ratio', 'rung', 'loras']) {
+      if (JSON.stringify(live[key]) === JSON.stringify(submitted[key])) next[key] = defaults[key];
+    }
+    return next;
+  }
+
+  function restoreVideoDraft(snapshot) {
+    chooseVideoMode(snapshot.mode);
+    videoAdapter = snapshot.adapter;
+    videoAdapterSeed = snapshot.adapterSeed;
+    document.getElementById('video-prompt').value = snapshot.prompt;
+    document.getElementById('video-seed').value = snapshot.seed;
+    applyVideoTuning(snapshot);
+    formApi.setVideoLook(snapshot.look);
     videoStudio.restoreInputs(snapshot.assets);
     if (sharedOperation?.kind === 'video') chooseVideoMode(sharedOperation.mode);
     syncVideoMode();
@@ -3634,6 +3655,26 @@
     const empty = emptyImageDraft(snapshot);
     return {...empty, view, seed: snapshot.seed, look: snapshot.look, references: snapshot.references,
       eachReference: snapshot.eachReference, eachText: snapshot.eachText};
+  }
+
+  // A Keep-on run's end rebuilds the form from the copy the run submitted. A field the user
+  // changed after the submit, such as an Edit this pressed during the run, is newer than that
+  // copy, so it stays as it is. Only a field that still holds what was sent takes the value
+  // the run leaves.
+  function imageFormAfterRun(submitted, live) {
+    const after = imageDraftAfterRun(submitted);
+    const same = function (key) {
+      if (key === 'references') {
+        const ids = list => (list || []).map(reference => reference.id).join(' ');
+        return ids(live.references) === ids(submitted.references);
+      }
+      return JSON.stringify(live[key]) === JSON.stringify(submitted[key]);
+    };
+    const merged = {};
+    Object.keys(after).forEach(function (key) {
+      merged[key] = key === 'view' || same(key) ? after[key] : live[key];
+    });
+    return merged;
   }
 
   // The reset clears the settings too, so it is a fuller state than the one a finished run
@@ -3884,8 +3925,9 @@
       // ones the run took.
       afterRun: function (workspace, snapshot, succeeded) {
         const prompt = document.getElementById(workspace === 'video' ? 'video-prompt' : 'prompt').value;
-        if (!succeeded || workspace === 'video') return {...snapshot, prompt};
-        return {...imageDraftAfterRun(snapshot), prompt};
+        if (!succeeded) return {...snapshot, prompt};
+        if (workspace === 'video') return {...videoAfterRun(snapshot, videoDraft()), prompt};
+        return {...imageFormAfterRun(snapshot, imageDraft()), prompt};
       },
     });
     const savedWorkspace = keeping && localStorage.getItem('studio-draft-workspace');

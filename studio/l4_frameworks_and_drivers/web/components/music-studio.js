@@ -1629,6 +1629,8 @@ class MusicStudio extends HTMLElement {
       }
       const payload = {...draft, ...reference, sampling, steps: scoreOnly ? 32 : Number(draft.steps), cfg_scale: scoreOnly ? 1 : Number(draft.cfg_scale), count: 1,
         abc: ['generate', 'plan'].includes(draft.mode) ? draft.abc : '',
+        // Transcribe hides Style and Lyrics, so words a run kept there stay off the wire.
+        style: draft.mode === 'transcribe' ? '' : draft.style, lyrics: draft.mode === 'transcribe' ? '' : draft.lyrics,
         cot: ['transcribe', 'cover'].includes(draft.mode) ? (draft.transcription_task === 'full' ? 'full' : 'melody') : draft.cot, instrumental: draft.mode === 'transcribe' ? false : draft.instrumental,
         seed: draft.mode === 'transcribe' || draft.seed === '' ? null : Number(draft.seed), kind: 'music',
         backend: this.capabilities.backend_id, client_id: this.options.clientId, library_id: this.options.libraryId};
