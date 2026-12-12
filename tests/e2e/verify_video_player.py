@@ -101,9 +101,14 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         check(f"{width}: a paused clip shows the play button", place["paused"] and place["shown"], place)
         check(f"{width}: the play button sits on the middle of the clip", place["centred"], place)
         check(f"{width}: nothing covers the play button", place["onTop"], place)
+        page.locator(".video-play-overlay").hover()
+        shade = page.evaluate("getComputedStyle(document.querySelector('.video-play-overlay')).backgroundColor")
+        if width >= 600:
+            check(f"{width}: the play button darkens under the pointer", shade == "rgba(0, 0, 0, 0.78)", shade)
         page.locator(".video-play-overlay").click()
-        page.wait_for_function("() => !document.querySelector('#video-preview').paused", timeout=5000)
-        check(f"{width}: the play button plays the clip", True)
+        page.wait_for_timeout(1000)
+        playing = page.evaluate("() => !document.querySelector('#video-preview').paused")
+        check(f"{width}: the play button plays the clip", playing)
         menu = page.evaluate(MENU)
         listed = set((menu["list"] or "").split())
         if width < 600:
@@ -116,7 +121,11 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(500)
     menu = page.evaluate(MENU)
-    check("a window narrowed to a phone drops the menu items", "nodownload" in (menu["list"] or ""), menu)
+    check(
+        "a window narrowed to a phone drops the menu items",
+        "nodownload" in (menu["list"] or "") and menu["pip"],
+        menu,
+    )
     page.close()
     browser.close()
 
