@@ -12,6 +12,7 @@ import 'notifications.dart';
 import 'incoming_download.dart';
 import 'probe.dart';
 import 'connection_recovery.dart';
+import 'connection_sheet.dart';
 import 'studio_inputs.dart';
 
 PlatformWebViewWidgetCreationParams studioWebViewParameters(
@@ -110,11 +111,25 @@ const _safeAreaStyle =
     " + ':root{--safe-top:0px;--safe-right:0px;--safe-bottom:0px;--safe-left:0px;}';"
     "document.head.appendChild(style); })()";
 
+/// Tells the studio page that it runs inside this app, and what the recovery
+/// knows: reachable, reconnecting or unreachable. The page shows its "This phone" row in Settings > Phone only while
+/// the flag is set, and the row's Options button posts to PhoneBridge, which
+/// opens the native connection sheet. The page owns the row's words, so they
+/// follow the page's language.
+String phoneAppFlag(StudioReach reach) =>
+    "document.documentElement.dataset.phoneApp = '${reach.name}';";
+
 class StudioPage extends StatefulWidget {
-  const StudioPage({super.key, required this.port, required this.restart});
+  const StudioPage({
+    super.key,
+    required this.port,
+    required this.restart,
+    required this.pairingUri,
+  });
 
   final int port;
   final Future<void> Function() restart;
+  final String pairingUri;
 
   @override
   State<StudioPage> createState() => _StudioPageState();
@@ -134,6 +149,11 @@ class _StudioPageState extends State<StudioPage> {
   String? _error;
   Timer? _progress;
   late final LoadWatchdog _watchdog;
+  // The recovery banner's state, which the sheet and the page's Settings row repeat.
+  final ValueNotifier<StudioReach> _reach = ValueNotifier(
+    StudioReach.reachable,
+  );
+  final ConnectionSheetDoor _sheet = ConnectionSheetDoor();
 
   String get _origin => 'http://127.0.0.1:${widget.port}';
 
@@ -188,6 +208,12 @@ class _StudioPageState extends State<StudioPage> {
               _receive(message.message);
             },
           )
+          ..addJavaScriptChannel(
+            'PhoneBridge',
+            onMessageReceived: (message) {
+              if (message.message == 'connection') _showConnection();
+            },
+          )
           ..setNavigationDelegate(
             NavigationDelegate(
               onPageStarted: (_) {
@@ -213,6 +239,7 @@ class _StudioPageState extends State<StudioPage> {
                       ? AppLocalizations.of(context).pageSetupFailed
                       : null;
                 });
+                unawaited(_tellPage(phoneAppFlag(_reach.value)));
               },
               onWebResourceError: (error) {
                 if (error.isForMainFrame ?? true) {
@@ -237,6 +264,15 @@ class _StudioPageState extends State<StudioPage> {
     unawaited(_open());
     // Android can suspend the WebView while a run continues on the Mac.
     _progress = Timer.periodic(const Duration(seconds: 1), (_) => _read());
+  }
+
+  Future<void> _tellPage(String script) async {
+    try {
+      await _controller.runJavaScript(script);
+    } on Object catch (error) {
+      // The studio still works; only the Settings row stays hidden.
+      debugPrint('The page did not take the app flag (${error.runtimeType}).');
+    }
   }
 
   Future<void> _open() async {
@@ -329,67 +365,99 @@ class _StudioPageState extends State<StudioPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  void _showConnection() {
+    // The bridge can deliver a message after the page has gone.
+    if (!mounted) return;
+    final text = AppLocalizations.of(context);
+    unawaited(
+      _sheet.show(
+        context,
+        state: _reach,
+        copy: () async {
+          await Clipboard.setData(ClipboardData(text: widget.pairingUri));
+          _notify(text.connectionCodeCopied);
+        },
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _epoch++;
     _inputs.dispose();
     _progress?.cancel();
     _watchdog.dispose();
+    _reach.dispose();
     unawaited(RunNotifications.clear());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark.copyWith(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: Colors.transparent,
-      ),
-      child: Scaffold(
-        body: SafeArea(
-          child: Stack(
-            children: [
-              WebViewWidget.fromPlatformCreationParams(
-                params: studioWebViewParameters(_controller),
-              ),
-              if (_loading) const Center(child: CircularProgressIndicator()),
-              if (_error != null)
-                Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyLarge,
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () {
-                          setState(() {
-                            _loading = true;
-                            _error = null;
-                          });
-                          unawaited(_open());
-                        },
-                        child: Text(AppLocalizations.of(context).retry),
-                      ),
-                    ],
+    final text = AppLocalizations.of(context);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        // The studio is the root experience. Back leaves the app instead of
+        // showing a launcher behind it.
+        await SystemNavigator.pop();
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark.copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Colors.transparent,
+        ),
+        child: Scaffold(
+          body: SafeArea(
+            child: Stack(
+              children: [
+                WebViewWidget.fromPlatformCreationParams(
+                  params: studioWebViewParameters(_controller),
+                ),
+                if (_loading) const Center(child: CircularProgressIndicator()),
+                if (_error != null)
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyLarge,
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () {
+                            setState(() {
+                              _loading = true;
+                              _error = null;
+                            });
+                            unawaited(_open());
+                          },
+                          child: Text(text.retry),
+                        ),
+                      ],
+                    ),
                   ),
+                ConnectionRecovery(
+                  probe: () => probeStudio(
+                    widget.port,
+                    timeout: const Duration(seconds: 5),
+                  ),
+                  restart: widget.restart,
+                  reconnecting: text.reconnecting,
+                  offline: text.couldNotReach,
+                  retry: text.retry,
+                  leave: text.showOptions,
+                  onLeave: () => Navigator.of(context).pop('offline'),
+                  onState: (reach) {
+                    _reach.value = reach;
+                    unawaited(_tellPage(phoneAppFlag(reach)));
+                  },
                 ),
-              ConnectionRecovery(
-                probe: () => probeStudio(
-                  widget.port,
-                  timeout: const Duration(seconds: 5),
-                ),
-                restart: widget.restart,
-                reconnecting: AppLocalizations.of(context).reconnecting,
-                offline: AppLocalizations.of(context).couldNotReach,
-                retry: AppLocalizations.of(context).retry,
-                leave: AppLocalizations.of(context).backToConnections,
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

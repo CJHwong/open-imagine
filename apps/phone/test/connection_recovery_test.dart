@@ -85,4 +85,123 @@ void main() {
     expect(find.text('Reconnecting'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('Leave hands the outage to its owner instead of popping', (
+    tester,
+  ) async {
+    var leaves = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConnectionRecovery(
+            probe: () async => false,
+            restart: () async {},
+            reconnecting: 'Reconnecting',
+            offline: 'Offline',
+            retry: 'Retry',
+            leave: 'Leave',
+            onLeave: () => leaves++,
+          ),
+        ),
+      ),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(seconds: 20));
+    }
+    await tester.tap(find.text('Leave'));
+    await tester.pump();
+    expect(leaves, 1);
+    // The studio page stays; the home screen decides what to show next.
+    expect(find.text('Offline'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  Future<void> mountRecovery(
+    WidgetTester tester,
+    Future<bool> Function() probe,
+    List<StudioReach> heard,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConnectionRecovery(
+            probe: probe,
+            restart: () async {},
+            reconnecting: 'Reconnecting',
+            offline: 'Offline',
+            retry: 'Retry',
+            leave: 'Leave',
+            onState: heard.add,
+          ),
+        ),
+      ),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
+
+  // Each probe after the first miss runs within 20 s.
+  Future<void> exhaust(WidgetTester tester) async {
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(seconds: 20));
+    }
+  }
+
+  testWidgets('the owner hears the state the banner shows', (tester) async {
+    var online = false;
+    final heard = <StudioReach>[];
+    await mountRecovery(tester, () async => online, heard);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Reconnecting'), findsNothing);
+    expect(heard, isEmpty);
+    for (var i = 0; i < 3 && heard.isEmpty; i++) {
+      await tester.pump(const Duration(seconds: 15));
+    }
+    expect(find.text('Reconnecting'), findsOneWidget);
+    expect(heard, [StudioReach.reconnecting]);
+    online = true;
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump(Duration.zero);
+    expect(find.text('Reconnecting'), findsNothing);
+    expect(heard, [StudioReach.reconnecting, StudioReach.reachable]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the owner hears when recovery gives up', (tester) async {
+    final heard = <StudioReach>[];
+    await mountRecovery(tester, () async => false, heard);
+    await exhaust(tester);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(heard, [StudioReach.reconnecting, StudioReach.unreachable]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Retry says reconnecting until a probe answers', (tester) async {
+    final heard = <StudioReach>[];
+    var answer = Completer<bool>()..complete(false);
+    await mountRecovery(tester, () => answer.future, heard);
+    await exhaust(tester);
+    expect(heard.last, StudioReach.unreachable);
+    answer = Completer<bool>();
+    await tester.tap(find.text('Retry'));
+    await tester.pump(const Duration(seconds: 4));
+    expect(heard.last, StudioReach.reconnecting);
+    expect(heard, isNot(contains(StudioReach.reachable)));
+    answer.complete(true);
+    await tester.pump(Duration.zero);
+    await tester.pump(Duration.zero);
+    expect(heard.last, StudioReach.reachable);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a failed Retry gives up again', (tester) async {
+    final heard = <StudioReach>[];
+    await mountRecovery(tester, () async => false, heard);
+    await exhaust(tester);
+    await tester.tap(find.text('Retry'));
+    await tester.pump(Duration.zero);
+    expect(heard.last, StudioReach.reconnecting);
+    await exhaust(tester);
+    expect(heard.last, StudioReach.unreachable);
+    expect(heard, isNot(contains(StudioReach.reachable)));
+    await tester.pumpWidget(const SizedBox());
+  });
 }
