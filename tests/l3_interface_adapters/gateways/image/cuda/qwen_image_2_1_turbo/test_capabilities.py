@@ -131,3 +131,9 @@ def test_generate_offers_every_shared_look_but_deep_focus():
 
     assert [name for name, _ in camera.options] == ["Close-up 85mm", "Wide 24mm", "Top-down", "Low angle", "Telephoto"]
     assert sum(len(row.options) for row in looks) == 30
+
+
+def test_turbo_edit_avoids_the_reference_seed():
+    caps = qwen21_cuda_capabilities("bf16")
+    assert caps.mode("edit").avoid_reference_seed
+    assert not caps.mode("generate").avoid_reference_seed

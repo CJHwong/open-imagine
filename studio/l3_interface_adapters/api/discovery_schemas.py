@@ -326,6 +326,10 @@ def discovery_schemas() -> dict[str, Any]:
                 "reference_estimate": {"$ref": "#/components/schemas/Estimate"},
                 "region_marking": boolean,
                 "each_reference": boolean,
+                "avoid_reference_seed": {
+                    "type": "boolean",
+                    "description": "Prefer fresh noise when editing a result. An explicit seed is still accepted.",
+                },
                 "loras": {"type": "array", "items": {"$ref": "#/components/schemas/Lora"}},
                 "max_loras": {"type": "integer", "description": "How many LoRAs one request can pick."},
             },

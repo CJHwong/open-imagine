@@ -697,6 +697,7 @@ function listen() {
     // reference gets, so the batch costs that many times the references, and the server's bound
     // is on the images it makes. Posting the product keeps the two the same number.
     event.detail.parameters.count = String(page.imageCount());
+    page.avoidSeedReplay(event.detail.parameters);
     if (page.paramSpec('negative')) event.detail.parameters.negative = page.negativeText();
     // A marked region rides as the last image, and the prompt names that image,
     // so the model is told which one carries the mask.

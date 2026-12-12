@@ -96,6 +96,12 @@ Select one gallery item, then use its Edit action to prepare the input. Viewing 
 Use the action menu to reuse its prompt, script, voice, or seed where offered.
 Removing an input reference clears that input; deleting gallery media is a separate action.
 
+With Qwen-Image-2.1-Turbo, **Edit this** leaves a blank seed random and clears a seed
+that matches the source result. A different seed stays in place. Reusing the original
+noise can make an edit too sharp or oversaturated. If you enter the same seed again,
+Studio warns you and lets you keep it or choose **Use a random seed**. Studio can
+check seeds for gallery references. An uploaded file has no known seed.
+
 Image and Video accept HEIC and HEIF photos, including from paste and drag-and-drop.
 The importer converts them to PNG copies in memory.
 For images above a 2048-pixel long edge, the importer offers a recommended resize before adding the reference.

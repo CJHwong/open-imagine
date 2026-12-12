@@ -127,3 +127,9 @@ def test_official_turbo_keeps_the_base_models_reference_edit_support():
 
     assert generate.max_references == 1  # mflux's generate_image takes one image_path
     assert (edit.min_references, edit.max_references) == (1, 10)
+
+
+def test_only_turbo_edit_avoids_the_reference_seed():
+    assert turbo().mode("edit").avoid_reference_seed
+    assert not turbo().mode("generate").avoid_reference_seed
+    assert not qwen21_capabilities("8-bit").mode("edit").avoid_reference_seed

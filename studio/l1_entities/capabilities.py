@@ -226,6 +226,9 @@ class ModeSpec:
     """The reference contract this mode exposes to the API and the page. A backend may
     declare it, or the two counts above derive one image kind."""
 
+    avoid_reference_seed: bool = False
+    """A gallery edit should start with fresh noise when reusing the source seed can degrade it."""
+
     def __post_init__(self) -> None:
         if self.references:
             image = next((kind for kind in self.references if kind.kind == IMAGE), None)
