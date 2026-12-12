@@ -259,6 +259,10 @@ def check_gallery_gestures(page, case, failures):
     bitmap = page.locator("#image-stage .pic > img:not(.before)")
     expect(bitmap).to_have_attribute("alt", "A second inline zoom result.", timeout=30000)
     page.wait_for_function("!busy() && !sharedOperation")
+    # The run keeps its picture to edit, by the user's decision of 2026-12-12, and that picture's
+    # own frame then arms the brush. These gestures are the viewer's, so the picture goes.
+    page.evaluate("document.getElementById('clear-reference').click()")
+    page.wait_for_function("imageDraft().references.length === 0")
     bitmap.evaluate(
         "async image => await Promise.all(image.closest('.shot').getAnimations({subtree:true}).map(animation => animation.finished))"
     )

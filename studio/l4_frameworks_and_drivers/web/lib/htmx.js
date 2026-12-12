@@ -87,11 +87,12 @@ function snapshotInputs() {
   };
 }
 
-// The form clears while a run uses its inputs. A failed or cancelled run restores them.
-// A successful run leaves the form ready for new inputs. Batch links keep their settings.
-// The prompt is the exception, by the user's decision of 2026-12-11: it stays through the run
-// and after it, and it takes typing while the run goes, so one more seed or a small change is
-// a press and not a retype.
+// A run keeps what says what to make, so the next run is one press: the prompt, by the user's
+// decision of 2026-12-11, and the seed, the Look and the pictures with their per-image words,
+// by the decision of 2026-12-12. The prompt also takes typing while the run goes. What tunes
+// one run goes back to its default: the negative, the count, the LoRAs and the mode's params.
+// A marked region goes too, because it belongs to the frame it was drawn on, and the run puts
+// its result on the stage. A failed or cancelled run restores all of it.
 //
 // The defaults come from the mode, through the same call a mode switch makes,
 // rather than from a value named here that could drift away from the backend.
@@ -99,12 +100,9 @@ function clearInputs() {
   const el = page.el;
   const region = page.region();
   document.getElementById('negative').value = '';
-  document.getElementById('seed').value = '';
   el.countInput.value = '1';
-  page.setLook({});
   page.setLoraPicks([]);
   region.clearText();
-  page.setReferences([]);
   region.putDown();
   page.currentMode().params.forEach(function (param) {
     const node = document.getElementById(param.id);
@@ -113,7 +111,6 @@ function clearInputs() {
   page.applyParams();
   page.clampCount();
   page.growPrompt();
-  page.pushLook();
   page.renderReferences();
   page.refreshForm();
 }

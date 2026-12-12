@@ -341,17 +341,18 @@ def main():
             and page.inner_text(".prompt-line .look-said").startswith("Overcast sky"),
             f"{page.inner_text('.prompt-line')!r} vs {sent.prompt!r}",
         )
-        # A run takes everything the form held, so the Look and the negative are already
-        # gone here, and there is nothing to unpick. The prompt stays in the box, by the
-        # user's decision of 2026-12-11, so the next run is one press.
+        # The prompt and the Look stay, by the user's decisions of 2026-12-11 and 2026-12-12,
+        # so the next run is one press. The negative tunes one run, so it goes.
         check(
-            "a run empties the form it sent, apart from the prompt",
+            "a run keeps the prompt and the Look, and empties the negative",
             page.input_value("#prompt") == "a lighthouse"
             and page.input_value("#negative") == ""
-            and tail.locator(".chip").count() == 0
-            and tail.is_hidden(),
+            and tail.locator(".chip").all_inner_texts() == [f"Overcast {TIMES}", f"Real person {TIMES}"],
             f"{page.input_value('#prompt')!r}, {tail.inner_text()!r}, {page.input_value('#negative')!r}",
         )
+        # Unpicked here, so Reuse prompt has the Look to bring back.
+        page.evaluate("formApi.setLook({})")
+        check("the Look unpicks", tail.locator(".chip").count() == 0, tail.inner_text())
         page.get_by_role("button", name="More actions").click()
         page.get_by_role("menuitem", name="Reuse prompt").click()
         check(

@@ -102,11 +102,11 @@ def main():
         expect(page.locator("#music-studio")).to_be_hidden()
         page.locator("#media-music-mode").click()
         expect(page.locator(".music-song")).to_have_count(1)
-        # Default Keep is on: saved recordings survive a reload, and Run already emptied
-        # the draft it sent.
+        # Default Keep is on: saved recordings survive a reload, and so does the style the run
+        # kept, by the user's decision of 2026-12-12.
         page.reload()
         page.locator("#media-music-mode").click()
-        expect(page.locator("#music-style")).to_have_value("")
+        expect(page.locator("#music-style")).to_have_value("English, warm piano pop, 88 BPM")
         expect(page.locator(".music-song")).to_have_count(1)
         # Use this score copies the saved score into the form and leaves the editor shut.
         bar = page.locator(".music-output-details:not([hidden])")
@@ -148,7 +148,7 @@ def main():
             return window.musicPut.apply(this, args);
           };
         }""")
-        # A retry sends the words again, because the failed run emptied them.
+        # A retry sends the words again.
         page.locator("#music-style").fill("English, warm piano pop, 88 BPM")
         with page.expect_response(lambda response: response.url.endswith("/music/operations")) as response:
             page.locator("#music-generate").click()
@@ -171,7 +171,7 @@ def main():
         delayed = []
         other.route("**/operations/*/metadata", lambda route: delayed.append(route))
         other.goto(base + "/?workspace=music")
-        # The draft arrives empty because the last run emptied it.
+        # The draft arrives with the words the last run kept; the fill sets the same ones.
         other.locator("#music-style").fill("English, warm piano pop, 88 BPM")
         expect(other.locator("#music-generate")).to_be_enabled()
         with page.expect_response(lambda response: response.url.endswith("/music/operations")) as response:

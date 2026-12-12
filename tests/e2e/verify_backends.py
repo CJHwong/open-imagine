@@ -12,6 +12,7 @@ configured default (Turbo), and the check would have nothing to switch to.
 It makes three small images and loads both models, so it takes a few minutes.
 """
 
+import re
 import sys
 import time
 
@@ -130,6 +131,12 @@ with sync_playwright() as playwright:
     # Keeping is on by default, so the reload the switch makes leaves the strip as it
     # was. verify_ui.py checks that on its own, with the theme switch either way.
     check("the switch keeps the strip", frames(page) == held, f"{frames(page)} of {held}")
+    # The switch carries Edit and its picture. The final check runs Generate.
+    references = page.locator("#thumbs").get_by_role("button", name=re.compile(r"^Remove "))
+    references.first.wait_for(state="attached")
+    check("the switch carries the edit picture", page.locator("#mode-edit").is_checked() and references.count() == 1)
+    references.first.click()
+    page.click("label[for=mode-generate]")
     small_run(page, "A red apple on a wooden table, soft window light.")
     check(
         "qwen21 adds an image after the switch, and it names qwen21",

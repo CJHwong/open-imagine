@@ -1835,11 +1835,13 @@ with sync_playwright() as playwright:
         and page.get_by_text("Test mode returns run details only. It does not create a video file.").is_visible(),
         f"video clips: {page.locator('#video-gallery .video-clip').count()}",
     )
+    # The run keeps its prompt and its references, by the user's decisions of 2026-12-11 and
+    # 2026-12-12, so the next run is one press.
     check(
-        "a successful video run keeps its prompt and clears its image references",
+        "a successful video run keeps its prompt and its image references",
         page.locator("#video-prompt").input_value() == "A kite rises as the camera pans across the shore"
-        and page.locator("#video-source-panel .video-reference").count() == 0
-        and page.locator("#video-reference-count").text_content() == "0 images"
+        and page.locator("#video-source-panel .video-reference").count() == 2
+        and page.locator("#video-reference-count").text_content() == "2 images"
         and page.locator("#video-source-list .video-source").count() == 0
         and page.locator("#video-duration").input_value() == "241"
         and page.locator("#video-seed").input_value() == "",
@@ -2737,7 +2739,9 @@ with sync_playwright() as playwright:
     )
     switch_workspace(page, "video")
     # An edit takes a clip, not an image reference. The chooser offers video files only, and an
-    # image that arrives by drop or paste is refused by the component's one door.
+    # image that arrives by drop or paste is refused by the component's one door. The pictures
+    # the Generate run kept stay; the refused image must not join them.
+    kept = page.evaluate("() => document.querySelectorAll('#video-references .video-reference').length")
     page.locator("#video-media-upload").set_input_files(str(REFERENCE))
     page.wait_for_timeout(300)
     refused = page.evaluate(
@@ -2751,7 +2755,7 @@ with sync_playwright() as playwright:
     check(
         "an edit refuses an image and offers video files only",
         refused["accept"] == ".mp4,.m4v,.mov,.webm,.ogv"
-        and refused["references"] == 0
+        and refused["references"] == kept
         and "Add the source clip" in refused["zone"]
         and "choose a video file" in refused["error"],
         json.dumps(refused),
@@ -2791,6 +2795,12 @@ with sync_playwright() as playwright:
         page.locator("#video-go-sub").inner_text(),
     )
     page.fill("#video-prompt", "")
+    # The Generate run kept its pictures, which Edit does not use, so the run would wait on them
+    # too. One press removes them, the way the form offers.
+    if kept:
+        page.locator("#video-prompt").evaluate("(prompt) => prompt.blur()")
+        page.locator("[data-action=remove-unused-inputs]").click()
+        page.wait_for_function("() => !document.querySelectorAll('#video-references .video-reference').length")
     page.locator("#video-adapters-toggle").click()
     page.get_by_role("menuitem", name="Day to night").click()
     adapter_chosen = page.evaluate(
@@ -2925,8 +2935,16 @@ with sync_playwright() as playwright:
         and record.get("audio") == "theme.wav",
         json.dumps({"audioSent": track_sent.get("name"), "bytes": len(track_sent.get("data", "")), **record}),
     )
+    # The run keeps the track it used, by the user's decision of 2026-12-12. It goes here, so the
+    # Sound row below is the one a form without a soundtrack shows.
     check(
-        "the run clears the track it used",
+        "the run keeps the track it used",
+        page.evaluate("() => document.getElementById('video-studio').audio?.name") == "theme.wav"
+        and page.locator("#video-audios .video-audio").count() == 1,
+    )
+    page.locator("[data-action=remove-audio]").first.click()
+    check(
+        "removing the kept track empties the soundtrack",
         page.evaluate("() => document.getElementById('video-studio').audio") is None
         and page.locator("#video-audios .video-audio").count() == 0
         and page.locator("#video-audio-tray").is_hidden(),

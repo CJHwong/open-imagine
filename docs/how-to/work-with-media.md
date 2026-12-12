@@ -151,10 +151,20 @@ first part, and the reference shows "(First N s)". Give Drama-3 the words of tha
 ## Keep drafts and results
 
 Turn on **Keep in this browser** to retain drafts, references, and saved gallery items across reloads.
-A completed operation clears its submitted inputs; newer input drafts are preserved.
-The Image and Video prompt is the exception: it stays in the box during a run and after it,
-so one more seed or a small change needs no retyping. You can edit the prompt while a run
-goes. The run button still waits, so runs go one at a time.
+A finished run keeps what says what to make, so the next run is one press:
+
+- Image: the prompt, the seed, the Look and the pictures with their per-image words. The
+  negative, the count, the LoRAs, steps, guidance and a marked region go back to their defaults.
+- Video: the prompt, the seed, the Look and the media (pictures, keyframes and the soundtrack),
+  with the other settings as you left them. A finished edit drops its effect.
+- Voice: the script, the voice description, the edit words and template, the seed and the
+  reference. The take count, the length, the conversion and the engine settings go back to
+  their defaults.
+- Music: Style with its Look picks, Lyrics, the seed and the reference recording. The song
+  count, the sampler settings, the transcription task and the score go back to their defaults.
+
+A failed or stopped run puts back everything it sent. In Image and Video you can edit the
+prompt while a run goes. The run button still waits, so runs go one at a time.
 Download media to keep it outside browser storage. Audio selection downloads include the selected time range in the filename.
 Turn Keep off to clear saved browser media and drafts.
 

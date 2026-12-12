@@ -3051,11 +3051,14 @@ with sync_playwright() as playwright:
     )
     # A batch whose every image carries words of its own is a whole instruction with an empty
     # box, which is what a marked run already allows. One row still empty holds the run back.
-    # The run above left its words in the box, so the box is emptied here by hand.
+    # The run above left its words and its two pictures, so the box is emptied here by hand.
     per_image.fill("#prompt", "")
     per_image.dispatch_event("#prompt", "input")
-    per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
-    per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
+    check(
+        "a run keeps its two pictures for the next one",
+        per_image.locator("#refs .thumb:not(.import-busy)").count() == 2,
+        per_image.locator("#refs .thumb:not(.import-busy)").count(),
+    )
     per_image.locator("label[for=each-each]").click()
     per_image.wait_for_timeout(300)
     rows = per_image.locator("#each-rows textarea")
@@ -3094,9 +3097,8 @@ with sync_playwright() as playwright:
     )
     # A count above one asks for several results from every image, so the requests outnumber
     # the images and the place comes back around. Two images and a count of two is four
-    # requests over two rows, and the third takes the first row's words again.
-    per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
-    per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
+    # requests over two rows, and the third takes the first row's words again. The two pictures
+    # are the ones the last run kept.
     per_image.locator("label[for=each-each]").click()
     per_image.wait_for_timeout(300)
     per_image.click("#count-toggle")
@@ -3125,10 +3127,11 @@ with sync_playwright() as playwright:
         == [words + ". a stone wall", words + ". warmer light", words + ". a stone wall", words + ". warmer light"],
         f"{prompts}",
     )
-    # A press right after a run, which is the state that run leaves: the form is emptied, the
-    # references go with it, and the rows are built again from the pictures that come back. That
-    # sequence was missing here and a run of `verify_batch.py` on the office ended with a press
-    # that wrote nothing at all, so the wiring is read here where it costs no GPU.
+    # A press right after a run, with the rows built again: the run keeps its pictures, by the
+    # user's decision of 2026-12-12, so they go and come back here. A run of `verify_batch.py`
+    # on the office once ended with a press that wrote nothing at all after this sequence, so the
+    # wiring is read here where it costs no GPU.
+    per_image.locator("#clear-reference").click()
     per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
     per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
     per_image.locator("label[for=each-each]").click()

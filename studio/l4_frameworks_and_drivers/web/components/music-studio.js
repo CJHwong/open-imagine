@@ -826,18 +826,15 @@ class MusicStudio extends HTMLElement {
       .map(key => [key.replaceAll('-', '_'), this.controls.querySelector('#music-' + key).value]));
     return {...values, instrumental: !values.lyrics.trim()};
   }
-  // Run empties what it sent, as the Image workspace does: the words, the reference
-  // recording and the Advanced settings. A cancelled or failed run puts them back. The
-  // recording is not lost: the song it makes points at it, and that song's menu restores
-  // it. The stored record and the link to it stay until the import claims them.
-  blankInputs(resetMode = false) {
+  // Run keeps what says what to make, so the next song is one press: the style with its Look
+  // picks and the lyrics, by the user's decision of 2026-12-11 that the prompt stays, and the
+  // seed and the reference recording, by the decision of 2026-12-12. The rest of Advanced goes
+  // back to its defaults, as before: the song count, the sampler settings, the transcription
+  // task and the score. The score hides while a recording is in, so a kept one could ride
+  // along unseen. A cancelled or failed run puts all of it back.
+  blankAfterRun() {
     const field = id => this.controls.querySelector('#music-' + id);
-    if (resetMode) {
-      const workflow = this.controls.querySelector('input[name="music-workflow"]');
-      if (workflow) workflow.checked = true;
-    }
     const defaults = {
-      seed: '',
       count: '1',
       steps: String(this.capabilities?.default_steps || 32),
       'cfg-scale': '1',
@@ -846,18 +843,25 @@ class MusicStudio extends HTMLElement {
       'transcription-task': 'melody-full',
       temperature: '', 'top-p': '', 'top-k': '', 'repetition-penalty': '', 'penalty-window': '', 'max-tokens': '',
     };
+    for (const [id, value] of Object.entries(defaults)) field(id).value = value;
+    this.syncEngineMode();
+    this.controls.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  // A reset empties the whole form and returns to the first workflow. The recording is not
+  // lost: a song made from it points at it, and that song's menu restores it. No sweep here:
+  // the link and the draft decide what survives.
+  blankInputs() {
+    const field = id => this.controls.querySelector('#music-' + id);
+    const workflow = this.controls.querySelector('input[name="music-workflow"]');
+    if (workflow) workflow.checked = true;
     field('style').value = '';
     field('lyrics').value = '';
-    for (const [id, value] of Object.entries(defaults)) field(id).value = value;
-    // The form drops the recording; the store keeps it for the song this run makes. No
-    // sweep here: the link and the draft already decided what survives, and the run has
-    // not imported yet.
+    field('seed').value = '';
     this.releaseReferenceAudio();
     this.reference = null;
     this.referenceReady = null;
     this.updateReference();
-    this.syncEngineMode();
-    this.controls.dispatchEvent(new Event('input', {bubbles: true}));
+    this.blankAfterRun();
   }
   clearInputs() {
     const field = id => this.controls.querySelector('#music-' + id);
@@ -870,13 +874,13 @@ class MusicStudio extends HTMLElement {
       advanced: Object.fromEntries(advanced.map(id => [id, field(id).value])),
     };
     this.rememberCleared(this.operation?.id);
-    this.blankInputs();
+    this.blankAfterRun();
   }
   // A reset is the person's own choice, so it keeps nothing to put back.
   resetInputs() {
     this.clearedInputs = null;
     this.forgetCleared();
-    this.blankInputs(true);
+    this.blankInputs();
   }
   // A reload loses this tab's own copy, so the submit writes one to sessionStorage. It
   // holds the reference's stored id, not its bytes.
@@ -1625,6 +1629,8 @@ class MusicStudio extends HTMLElement {
       }
       const payload = {...draft, ...reference, sampling, steps: scoreOnly ? 32 : Number(draft.steps), cfg_scale: scoreOnly ? 1 : Number(draft.cfg_scale), count: 1,
         abc: ['generate', 'plan'].includes(draft.mode) ? draft.abc : '',
+        // Transcribe hides Style and Lyrics, so words a run kept there stay off the wire.
+        style: draft.mode === 'transcribe' ? '' : draft.style, lyrics: draft.mode === 'transcribe' ? '' : draft.lyrics,
         cot: ['transcribe', 'cover'].includes(draft.mode) ? (draft.transcription_task === 'full' ? 'full' : 'melody') : draft.cot, instrumental: draft.mode === 'transcribe' ? false : draft.instrumental,
         seed: draft.mode === 'transcribe' || draft.seed === '' ? null : Number(draft.seed), kind: 'music',
         backend: this.capabilities.backend_id, client_id: this.options.clientId, library_id: this.options.libraryId};

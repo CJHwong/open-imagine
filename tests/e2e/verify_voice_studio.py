@@ -77,6 +77,8 @@ with sync_playwright() as tool:
     page.get_by_role("button", name="Select audio 1", exact=True).click()
     generate_another_take(page)
     page.wait_for_function("document.getElementById('voice-studio').takesCount === 3", timeout=120000)
+    kept = page.locator("#voice-text").input_value()
+    check("a finished run keeps its script", kept != "")
     check(
         "reuse preserves every previous recording",
         page.locator(".voice-clip[data-take-id]").count() == 3,
@@ -91,8 +93,8 @@ with sync_playwright() as tool:
     page.get_by_role("button", name="Voice", exact=True).click()
     page.wait_for_function("document.getElementById('voice-studio').takesCount === 3")
     check(
-        "reload preserves the cleared form after success",
-        page.locator("#voice-text").input_value() == "",
+        "reload preserves the script a finished run kept",
+        page.locator("#voice-text").input_value() == kept,
     )
     # Reset clears the script and leaves the form empty through a refresh.
     page.fill("#voice-text", "A voice reset probe")
