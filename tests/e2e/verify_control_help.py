@@ -1,4 +1,8 @@
-"""Operate controls without native tooltips or hover-only explanations.
+"""Operate controls without native tooltips, and name every one of them.
+
+A control shows its words, except an icon-only one: close, remove, play, More, and a preview's
+download and delete. That one names itself in aria-label, and shows the name as a tip on hover
+and keyboard focus.
 
 Run against a fresh all-backend stub:
 uv run --with playwright python tests/e2e/verify_control_help.py <port> [width ...] [--webkit]
@@ -9,11 +13,13 @@ import json
 import re
 import sys
 
+from form_controls import fill_steps
 from help_controls import visible_description
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
 from style_controls import show_controls
+from voice_helpers import pin_voice_backend
 
 WORKSPACES = (
     ("image", "#prompt", "#go", "#image-stage", ".pic img"),
@@ -55,8 +61,27 @@ def visible_words(control):
     }""")
 
 
+def is_icon_only(control):
+    return control.evaluate("button => button.classList.contains('icon-only')")
+
+
+def check_icon_only(control, case, failures):
+    detail = control.evaluate("""button => ({name: (button.getAttribute('aria-label') || '').trim(),
+        tip: getComputedStyle(button, '::after').content, box: button.getBoundingClientRect().toJSON()})""")
+    named = bool(detail["name"]) and detail["tip"] not in ("none", "normal", "")
+    record(
+        failures,
+        named and min(detail["box"]["width"], detail["box"]["height"]) >= 43.5,
+        case + "/icon-only-named",
+        detail,
+    )
+
+
 def check_caption(control, case, failures):
     expect(control).to_be_visible()
+    if is_icon_only(control):
+        check_icon_only(control, case, failures)
+        return
     record(failures, bool(visible_words(control)), case + "/visible-label", control.get_attribute("aria-label"))
 
 
@@ -71,6 +96,8 @@ def check_result_actions(actions, case, failures):
         expect(control).to_have_accessible_name(re.compile(r"\S"))
         check_caption(control, case, failures)
         expect(control.locator("svg")).to_be_visible()
+        if is_icon_only(control):
+            continue
         expect(control.locator(".control-label")).to_be_visible()
         geometry = control.evaluate("""button => {
             const icon = button.querySelector('svg').getBoundingClientRect();
@@ -79,8 +106,18 @@ def check_result_actions(actions, case, failures):
             return {centerGap: Math.abs(icon.left + icon.width / 2 - caption.left - caption.width / 2),
                 verticalGap: caption.top - icon.bottom, bottomInset: bounds.bottom - caption.bottom};
         }""")
-        stacked = geometry["centerGap"] <= 1 and geometry["verticalGap"] >= -0.5 and geometry["bottomInset"] >= -0.5
-        record(failures, stacked, case + "/caption-below-icon", geometry)
+        # The one-column layout puts the caption under the icon. A wider one puts it beside.
+        if control.page.viewport_size["width"] <= 900:
+            stacked = geometry["centerGap"] <= 1 and geometry["verticalGap"] >= -0.5 and geometry["bottomInset"] >= -0.5
+            record(failures, stacked, case + "/caption-below-icon", geometry)
+        else:
+            beside = control.evaluate("""button => {
+                const icon = button.querySelector('svg').getBoundingClientRect();
+                const caption = button.querySelector('.control-label').getBoundingClientRect();
+                return caption.left >= icon.right - 0.5
+                    && Math.abs(caption.top + caption.height / 2 - icon.top - icon.height / 2) <= 2;
+            }""")
+            record(failures, beside, case + "/caption-beside-icon", geometry)
     separators = actions.evaluate("""row => {
         const controls = [...row.querySelectorAll('button, a')].filter(button => button.getClientRects().length)
             .map(button => button.getBoundingClientRect());
@@ -92,7 +129,7 @@ def check_result_actions(actions, case, failures):
 
 
 def check_image_actions(actions, case, failures):
-    expect(actions.get_by_role("button", name="Open the image viewer", exact=True)).to_be_visible()
+    expect(actions.get_by_role("button", name="Zoom", exact=True)).to_be_visible()
     compare = actions.get_by_role("button", name="Compare", exact=True)
     if compare.count():
         record(
@@ -172,7 +209,14 @@ def check_details(page, actions, case, failures):
     sheet = page.locator("dialog[open]")
     expect(sheet.locator("dl")).to_be_visible()
     text = sheet.inner_text()
-    record(failures, "A visible control help preview." in text and "Seed" in text, case + "/metadata-preserved", text)
+    # The voice sheet labels it "Random seed" and shows "Random" when it has none, so the
+    # check asks for the number itself.
+    record(
+        failures,
+        "A visible control help preview." in text and re.search(r"\bseed\b\s+\d", text, re.I) is not None,
+        case + "/metadata-preserved",
+        text,
+    )
     check_titles(page, case + "/details", failures)
     sheet.get_by_role("button", name=re.compile("close", re.I)).first.click()
 
@@ -201,7 +245,7 @@ def check_brush(page, stage, case, failures):
 
 def check_image_edit_actions(page, case, failures):
     page.locator("#advanced > summary").click()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced > summary").click()
     page.locator("#prompt").fill("A visible control help edit.")
     page.locator("#go").click()
@@ -242,6 +286,34 @@ def check_music_editor(page, case, failures):
     expect(edit).to_be_focused()
 
 
+def check_wide_lock(browser, base, failures):
+    """On a wide screen the shared bar above the stage names another tab's run, so the panel
+    does not say it a second time. The run button still carries the reason under its verb."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script("localStorage.setItem('studio-keep', 'off')")
+    watched = context.new_page()
+    watched.goto(base + "/?workspace=image")
+    owner = context.new_page()
+    owner.goto(base + "/?workspace=image")
+    # Turbo, the stub's default, fixes 8 steps; the stub's steps last long enough to watch.
+    owner.locator("#prompt").fill("A run another tab holds.")
+    owner.locator("#go").click()
+    bar = watched.locator("#shared-operation")
+    expect(bar).to_be_visible(timeout=15000)
+    expect(watched.locator("#go")).to_be_disabled()
+    label = watched.locator("#shared-operation-label").inner_text().strip()
+    record(failures, bool(label), "lock-wide/bar-names-run", label)
+    notice = watched.locator("#panel-notice")
+    record(failures, not notice.is_visible(), "lock-wide/no-second-notice", notice.inner_text())
+    # The notice is hidden here, so the run button's sub line is the one place left that
+    # says why the button waits. It names the other run, not a missing prompt.
+    reason = watched.locator("#go-sub").inner_text().strip()
+    record(failures, reason == "Another operation is active", "lock-wide/run-button-reason", reason)
+    owner.locator("#shared-operation-cancel").click()
+    owner.wait_for_function("!sharedOperation && !busy()", timeout=15000)
+    context.close()
+
+
 def check_lock_feedback(browser, base, failures):
     context = browser.new_context(viewport={"width": 390, "height": 1000}, is_mobile=True, has_touch=True)
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
@@ -261,6 +333,7 @@ def check_lock_feedback(browser, base, failures):
     owner.locator("#shared-operation-cancel").click()
     owner.wait_for_function("!sharedOperation && !busy()", timeout=15000)
     expect(notice).to_be_hidden(timeout=15000)
+    check_wide_lock(browser, base, failures)
     owner.route(
         "**/generate", lambda route: route.fulfill(status=400, content_type="text/plain", body="Rejected test request.")
     )
@@ -286,6 +359,8 @@ def check_workspace(browser, base, width, spec, failures):
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
     page = context.new_page()
     page.goto(base + "/?workspace=" + workspace)
+    if workspace == "voice":
+        page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     expect(page.locator("body")).to_have_attribute("data-media", workspace)
     show_controls(page)
     case = workspace + "/" + str(width)
@@ -297,22 +372,19 @@ def check_workspace(browser, base, width, spec, failures):
     if workspace in ("image", "video"):
         rewrite = page.locator("#rewrite-toggle" if workspace == "image" else "#video-rewrite-toggle")
         expect(rewrite).to_be_disabled()
-        guidance = page.get_by_text("Write a prompt to rewrite first", exact=True)
+        # The reason is the button's description, read by a screen reader and said by a press.
+        # It is not drawn under the button.
+        described = rewrite.evaluate("""button => (button.getAttribute('aria-describedby') || '').split(/\\s+/)
+            .map(id => document.getElementById(id)?.textContent.trim() || '').join(' ')""")
         record(
             failures,
-            any(item.is_visible() for item in guidance.all()),
-            case + "/inline-rewrite-reason",
-            "empty Rewrite has a visible reason",
-        )
-        record(
-            failures,
-            "Write a prompt to rewrite first" in visible_description(rewrite),
+            "Write a prompt to rewrite first" in described and not visible_description(rewrite),
             case + "/associated-rewrite-reason",
-            visible_description(rewrite),
+            {"described": described, "drawn": visible_description(rewrite)},
         )
     if workspace == "image":
         page.locator("#advanced > summary").click()
-        page.locator("#steps").fill("1")
+        fill_steps(page, "1")
         page.locator("#advanced > summary").click()
     page.locator(field).fill("A visible control help preview.")
     page.locator(generate).click()
@@ -360,6 +432,8 @@ def check_workspace(browser, base, width, spec, failures):
 
 def main():
     failures = []
+    # Generate with a script alone needs Drama-3; AuK Flash, the default, opens in Design.
+    pin_voice_backend("http://127.0.0.1:" + sys.argv[1], "drama_3")
     arguments = sys.argv[2:]
     widths = tuple(int(argument) for argument in arguments if argument != "--webkit") or (280, 390, 768, 1024, 1440)
     engine = "webkit" if "--webkit" in arguments else "chromium"

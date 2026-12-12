@@ -12,11 +12,13 @@ from studio.l4_frameworks_and_drivers.connect import (
 )
 
 TICKET = "endpoint" + "a" * 60
+DEVICE_KEY = "a" * 64
 
 
-def fake_binary(tmp_path, body: str):
+def fake_binary(tmp_path, body: str, *, allowlist_support=True):
     path = tmp_path / "dumbpipe"
-    path.write_text("#!/bin/sh\n" + body)
+    capability = 'if [ "$1" = device-allowlist-version ]; then printf "1\\n"; exit; fi\n'
+    path.write_text("#!/bin/sh\n" + (capability if allowlist_support else "") + body)
     path.chmod(0o755)
     return path
 
@@ -56,6 +58,7 @@ def scripted(tmp_path, listener_exit: int = 0) -> DumbpipeTransport:
         str(binary),
         tmp_path / "identity",
         8765,
+        allow=(DEVICE_KEY,),
         settle=0.05,
         wait=1.0,
     )
@@ -94,7 +97,7 @@ def test_the_listener_watches_the_identity_file_it_was_given(tmp_path):
         f'  listen) printf "%s\\n" "$@" > "{recorded}"; exec sleep 30;;\n'
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
 
     transport.start()
 
@@ -104,6 +107,8 @@ def test_the_listener_watches_the_identity_file_it_was_given(tmp_path):
         "8765",
         "--identity",
         str(tmp_path / "identity"),
+        "--allow",
+        DEVICE_KEY,
     ]
     transport.stop()
 
@@ -116,10 +121,33 @@ def test_preflight_accepts_a_working_transport(tmp_path):
     assert (tmp_path / "identity").exists()
 
 
+def test_preflight_accepts_a_transport_with_no_phone_paired_yet(tmp_path):
+    """Preflight checks the machine, not the allowlist: the first phone pairs from the page."""
+    transport = scripted(tmp_path)
+    transport._allow = ()
+
+    transport.preflight()
+
+    assert not transport.has_devices()
+    assert (tmp_path / "identity").exists()
+
+
+def test_preflight_refuses_a_transport_without_device_authorization(tmp_path):
+    from studio.l1_entities.errors import StudioError
+
+    binary = fake_binary(tmp_path, "exit 2\n", allowlist_support=False)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.01)
+
+    with pytest.raises(StudioError, match="device authorization"):
+        transport.preflight()
+
+
 def test_preflight_refuses_a_missing_binary(tmp_path):
     from studio.l1_entities.errors import StudioError
 
-    transport = DumbpipeTransport(str(tmp_path / "missing"), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(
+        str(tmp_path / "missing"), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01
+    )
 
     with pytest.raises(StudioError, match="missing"):
         transport.preflight()
@@ -135,6 +163,22 @@ def test_refresh_reports_an_identity_it_cannot_rotate(tmp_path):
     assert not status.running and "could not rotate" in status.error
 
 
+def test_refresh_while_stopped_keeps_the_identity_and_listener_off(tmp_path):
+    from studio.l1_entities.errors import StudioError
+
+    transport = scripted(tmp_path)
+    transport.start()
+    identity = (tmp_path / "identity").read_bytes()
+    transport.stop()
+    with pytest.raises(StudioError, match="Start phone access"):
+        transport.refresh()
+    assert not transport.status().running
+    assert (tmp_path / "identity").read_bytes() == identity
+    assert transport.start().running
+    assert (tmp_path / "identity").read_bytes() == identity
+    transport.stop()
+
+
 def test_refresh_rotates_the_identity_and_the_ticket(tmp_path):
     transport = scripted(tmp_path)
     transport.start()
@@ -148,7 +192,9 @@ def test_refresh_rotates_the_identity_and_the_ticket(tmp_path):
 
 
 def test_a_missing_binary_is_reported_without_stopping_the_studio(tmp_path):
-    transport = DumbpipeTransport(str(tmp_path / "missing"), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(
+        str(tmp_path / "missing"), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01
+    )
 
     status = transport.start()
 
@@ -157,7 +203,7 @@ def test_a_missing_binary_is_reported_without_stopping_the_studio(tmp_path):
 
 def test_a_failed_ticket_is_reported(tmp_path):
     binary = fake_binary(tmp_path, 'case "$1" in generate-ticket) echo "no ticket" >&2; exit 4;; esac\n')
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01)
 
     status = transport.start()
 
@@ -207,7 +253,8 @@ def test_an_existing_identity_is_reused_across_restarts(tmp_path):
 def test_an_identity_that_cannot_be_created_is_reported(tmp_path):
     blocker = tmp_path / "blocker"
     blocker.write_text("a file, not a folder")
-    transport = DumbpipeTransport(str(tmp_path / "dumbpipe"), blocker / "identity", 8765, settle=0.01)
+    binary = fake_binary(tmp_path, "")
+    transport = DumbpipeTransport(str(binary), blocker / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01)
 
     status = transport.start()
 
@@ -216,7 +263,7 @@ def test_an_identity_that_cannot_be_created_is_reported(tmp_path):
 
 def test_dumbpipe_that_prints_no_ticket_is_reported(tmp_path):
     binary = fake_binary(tmp_path, 'case "$1" in generate-ticket) echo "nothing useful";; esac\n')
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.01)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.01)
 
     status = transport.start()
 
@@ -228,7 +275,7 @@ def test_stop_kills_a_listener_that_ignores_termination(tmp_path):
         tmp_path,
         f'case "$1" in\n  generate-ticket) echo "{TICKET}";;\n  listen) trap \'\' TERM; exec sleep 30;;\nesac\n',
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     assert transport.start().running
 
     transport.stop()
@@ -248,7 +295,7 @@ def test_devices_report_a_connection_from_the_listener(tmp_path):
         f" sleep 30;;\n"
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     transport.start()
     try:
         found = []
@@ -274,7 +321,7 @@ def test_a_device_seen_long_ago_is_not_active(tmp_path):
         f" sleep 30;;\n"
         f"esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     transport.start()
     try:
         found = []
@@ -302,7 +349,7 @@ def test_device_status_ignores_lines_it_cannot_read(tmp_path):
         " sleep 30;;\n"
         "esac\n",
     )
-    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, settle=0.05, wait=1.0)
+    transport = DumbpipeTransport(str(binary), tmp_path / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=1.0)
     transport.start()
     try:
         found = []
@@ -348,7 +395,12 @@ def logging_listener(tmp_path) -> DumbpipeTransport:
         f'  listen) echo "$OPENIMAGINE_PIPE_LOG" > "{seen}"; exec sleep 30;;\n'
         f"esac\n",
     )
-    return DumbpipeTransport(str(binary), tmp_path / "state" / "identity", 8765, settle=0.05, wait=1.0)
+    # The log moves aside only once a ticket exists, so a one second ticket deadline made these
+    # checks fail whenever a loaded runner was slow to run a freshly written script. The deadline
+    # only bounds a hang; a passing run never waits on it.
+    return DumbpipeTransport(
+        str(binary), tmp_path / "state" / "identity", 8765, allow=(DEVICE_KEY,), settle=0.05, wait=30.0
+    )
 
 
 def test_the_listener_logs_its_connections_next_to_its_identity(tmp_path):
@@ -368,9 +420,10 @@ def test_a_full_log_is_moved_aside_before_the_listener_starts(tmp_path):
     log.write_text("x" * (connect.PIPE_LOG_LIMIT + 1))
     transport = logging_listener(tmp_path)
 
-    transport.start()
+    status = transport.start()
     transport.stop()
 
+    assert status.running, status.error
     assert not log.exists()
     assert (tmp_path / "state" / "pipe.log.1").stat().st_size == connect.PIPE_LOG_LIMIT + 1
 
@@ -386,3 +439,176 @@ def test_a_log_under_the_limit_keeps_growing_in_place(tmp_path):
 
     assert log.read_text() == "one line\n"
     assert not (tmp_path / "state" / "pipe.log.1").exists()
+
+
+def test_the_transport_checks_for_enrollment_before_creating_an_identity(tmp_path):
+    binary = fake_binary(tmp_path, "")
+    identity = tmp_path / "identity"
+    transport = DumbpipeTransport(str(binary), identity, 8765)
+
+    status = transport.start()
+
+    assert not status.running
+    assert "connect.allow" in status.error
+    assert not identity.exists()
+
+
+def test_the_transport_checks_binary_authorization_support(tmp_path):
+    binary = fake_binary(tmp_path, "exit 2\n", allowlist_support=False)
+    identity = tmp_path / "identity"
+    transport = DumbpipeTransport(str(binary), identity, 8765, allow=(DEVICE_KEY,))
+
+    status = transport.start()
+
+    assert not status.running
+    assert "device authorization" in status.error
+    assert not identity.exists()
+
+
+def test_the_transport_reports_that_the_authorization_check_cannot_run(tmp_path):
+    binary = fake_binary(tmp_path, "")
+    binary.chmod(0o600)
+    identity = tmp_path / "identity"
+    transport = DumbpipeTransport(str(binary), identity, 8765, allow=(DEVICE_KEY,))
+
+    status = transport.start()
+
+    assert not status.running
+    assert "could not check phone transport device authorization" in status.error
+    assert not identity.exists()
+
+
+def test_scanned_key_becomes_authorized_only_after_desktop_approval(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport = scripted(tmp_path)
+    transport._allow = ()
+    assert not transport.has_devices()
+    assert transport.pairing_status()["state"] == "idle"
+    with pytest.raises(StudioError):
+        transport.pairing_uri()
+    with pytest.raises(StudioError):
+        transport.pairing_approve("stale")
+    transport.pairing_start()
+    try:
+        assert transport.pairing_uri().startswith("openimagine://pair?")
+        invite = transport._enrollment
+        assert invite is not None
+        transport.pairing_start()
+        assert transport._enrollment is invite
+        request = invite._request({"token": invite._token, "publicKey": DEVICE_KEY, "label": "Phone"})
+        assert not transport.has_devices()
+        assert not transport.status().running
+        with pytest.raises(StudioError, match="pair"):
+            transport.start()
+        with pytest.raises(StudioError):
+            transport.pairing_approve("wrong")
+        transport.pairing_approve(request["requestId"])
+        assert transport.status().running
+        assert request["receipt"] not in repr(transport.pairing_status())
+        assert invite._status(request)["pairUri"] == pair_url(transport.status())
+        assert transport.has_devices()
+        restored = DumbpipeTransport(str(tmp_path / "dumbpipe"), tmp_path / "identity", 8765)
+        assert restored.has_devices()
+        with pytest.raises(StudioError):
+            transport.pairing_start()
+    finally:
+        transport.stop()
+    assert transport.pairing_status()["state"] == "idle"
+
+
+def test_failed_approval_preserves_the_invitation_and_listener_off(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport = scripted(tmp_path, listener_exit=3)
+    transport._allow = ()
+    transport.pairing_start()
+    invite = transport._enrollment
+    assert invite is not None
+    request = invite._request({"token": invite._token, "publicKey": DEVICE_KEY, "label": "Phone"})
+    with pytest.raises(StudioError):
+        transport.pairing_approve(request["requestId"])
+    assert invite._status(request) == {"state": "pending"}
+    assert not transport.has_devices()
+    transport.pairing_cancel()
+    assert invite.dashboard()["state"] == "expired"
+
+
+def test_the_paired_device_store_requires_a_private_real_directory(tmp_path):
+    from studio.l1_entities.errors import StudioError
+
+    transport = scripted(tmp_path)
+    device_dir = transport._device_dir
+    other = tmp_path / "other"
+    other.mkdir(mode=0o700)
+    device_dir.symlink_to(other, target_is_directory=True)
+    with pytest.raises(StudioError, match="key store"):
+        transport.has_devices()
+    device_dir.unlink()
+    device_dir.mkdir(mode=0o700)
+    device_dir.chmod(0o755)
+    with pytest.raises(StudioError, match="owner-only"):
+        transport.has_devices()
+    device_dir.chmod(0o700)
+    (device_dir / "invalid").touch()
+    with pytest.raises(StudioError, match="invalid public key"):
+        transport.has_devices()
+
+
+def test_an_invitation_that_cannot_open_or_has_expired_cannot_supply_a_qr(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    transport = scripted(tmp_path)
+
+    def unavailable():
+        raise OSError("route down")
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", unavailable)
+    with pytest.raises(StudioError, match="Could not open pairing"):
+        transport.pairing_start()
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport.pairing_start()
+    assert transport._enrollment is not None
+    transport._enrollment.close()
+    with pytest.raises(StudioError, match="expired"):
+        transport.pairing_uri()
+
+
+def test_an_enrollment_that_cannot_persist_stops_its_listener(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    transport = scripted(tmp_path)
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    real_open = connect.os.open
+
+    def directory_removed(path, *args, **kwargs):
+        if path == transport._device_dir:
+            raise FileNotFoundError(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(connect.os, "open", directory_removed)
+    transport.pairing_start()
+    try:
+        assert transport._enrollment is not None
+        request = transport._enrollment._request(
+            {"token": transport._enrollment._token, "publicKey": DEVICE_KEY, "label": "Phone"}
+        )
+        with pytest.raises(StudioError, match="Could not save"):
+            transport.pairing_approve(request["requestId"])
+        assert transport.pairing_status()["state"] == "pending"
+        assert not transport.status().running
+    finally:
+        transport.stop()
+
+
+def test_an_unreadable_identity_file_stops_the_listener(tmp_path):
+    transport = scripted(tmp_path)
+    transport._identity_path.mkdir()
+    status = transport.start()
+    assert not status.running and "could not read or create its dumbpipe identity" in status.error

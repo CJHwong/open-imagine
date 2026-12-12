@@ -8,8 +8,10 @@ from studio.l1_entities.prompt_rewrite import PromptRewrite
 class PromptRewriterGateway(ABC):
     """One model that lengthens a prompt. Not an image backend, and not part of one.
 
-    It is a second model, so it cannot be resident beside an image engine: the
-    caller frees the engines before it runs and frees it before an engine loads.
+    It is a second model. By default the caller frees the engines before it runs and
+    frees it before an engine loads. Under the boundary memory policy, a rewriter with
+    a measured footprint stays resident beside the engines in its own residency slot,
+    and is refused when that slot does not fit.
     A rewriter that runs inside a model the studio holds names that model through
     `resident_in`, and the caller claims it instead. Every call runs on the GPU
     thread, like every other model call.

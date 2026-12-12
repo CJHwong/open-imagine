@@ -44,6 +44,7 @@ import tempfile
 import time
 import urllib.parse
 
+from form_controls import fill_steps
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
@@ -445,15 +446,20 @@ with sync_playwright() as playwright:
     check("Escape closes the menu", page.locator("#templates").is_hidden())
     page.click("#templates-toggle")
     page.get_by_role("menuitem", name="Poster with text").click()
-    check("first placeholder selected", selection(page) == "[what]", selection(page))
+    check("first placeholder selected", selection(page) == "{{what}}", selection(page))
     page.keyboard.type("a night market")
     page.keyboard.press("Tab")
-    check("Tab selects the next placeholder", selection(page) == "[lettering style]", selection(page))
+    check("Tab selects the next placeholder", selection(page) == "{{lettering style}}", selection(page))
     check(
-        "run blocked while brackets remain",
-        page.is_disabled("#go") and "brackets" in page.inner_text("#go-sub"),
+        "run blocked while blanks remain",
+        page.is_disabled("#go") and "blank" in page.inner_text("#go-sub"),
         page.inner_text("#go-sub"),
     )
+    # Square brackets are some models' own syntax, so a typed [..] is the writer's words and
+    # the run takes them as they are.
+    page.fill("#prompt", "A ceramic teapot [style: ink wash] on a table.")
+    page.dispatch_event("#prompt", "input")
+    check("a typed [..] does not block the run", not page.is_disabled("#go"), page.inner_text("#go-sub"))
 
     # Generate two small images with Cmd+Enter
     page.fill("#prompt", "A ceramic teapot on a linen tablecloth, soft window light from the left.")
@@ -481,9 +487,9 @@ with sync_playwright() as playwright:
     toggle_look(page, "Light", "Overcast")
     page.focus("#prompt")
     page.keyboard.press("Meta+Enter")
-    # LEFT: the progress card's percentage is a span, and the card is the page's
-    # own drawing of a run. It has no role.
-    page.wait_for_selector(".card .percent:not(:empty)", timeout=300000)
+    # LEFT: the shared bar's percentage is a span. It fills at the step 0 notice, the
+    # same poll that once filled the plate's own percentage.
+    page.wait_for_selector("#shared-operation-percent:not(:empty)", timeout=300000)
     check("Cmd+Enter starts a run", True)
     # Before the first step the estimate is the only number and it never moves, so the
     # reading phase says how long it has been reading instead: a slow engine then looks
@@ -526,6 +532,11 @@ with sync_playwright() as playwright:
         page.locator("#count-toggle").evaluate("button => button.style.pointerEvents === 'none'"),
     )
     check("leave warning while running", leave_blocked(page))
+    # The bar fills from the shared operation poll and the title from the image's own poll, so
+    # the title may still lag the bar by one poll here.
+    deadline = time.time() + 10
+    while not page.title().startswith("(") and time.time() < deadline:
+        page.wait_for_timeout(200)
     check("tab title shows progress", page.title().startswith("("), page.title())
     page.locator("#shared-operation:not([hidden])").wait_for(timeout=30000)
     check(
@@ -539,7 +550,7 @@ with sync_playwright() as playwright:
     check("the run button has no fill bar", page.locator("#go .fill").count() == 0)
     # LEFT: the card is the page's own drawing of a run, and has no role.
     check(
-        "the card keeps only the plate and the percentage",
+        "the card keeps only the plate, and an empty percentage the shared bar replaces",
         page.locator(".card [data-slot], .card .btn").count() == 0 and page.locator(".card .percent").count() == 1,
     )
     page.keyboard.press("Meta+Enter")
@@ -597,13 +608,14 @@ with sync_playwright() as playwright:
              // escape so this file holds no ambiguous character of its own.
              const shape = text.match(/(\\d+)\\s*[\\u00d7x]\\s*(\\d+)/);
              const steps = text.match(/(\\d+) steps/);
-             const took = text.match(/Took (\\d+(?:\\.\\d+)?) s/);
+             // A run reads "Took 8.3 s", or "Took 1 min 5 s" from a minute on.
+             const took = text.match(/Took (?:(\\d+) min ?)?(?:(\\d+(?:\\.\\d+)?) s)?/);
              const picked = document.querySelector('input[name=mode]:checked');
              const mode = picked && STUDIO.modes.find(function (m) { return m.id === picked.value; });
              if (!shape || !steps || !took || !mode) return null;
              const pixels = Number(shape[1]) * Number(shape[2]);
              return {
-               elapsed: Number(took[1]) / Number(steps[1]),
+               elapsed: (Number(took[1] || 0) * 60 + Number(took[2] || 0)) / Number(steps[1]),
                learned: learnedCost[costKey()] * Math.pow(pixels / 1e6, mode.estimate.exponent),
              };
            }"""
@@ -652,7 +664,9 @@ with sync_playwright() as playwright:
     # Neither has a role, and the strip carries no aria-current.
     check(
         "image sits in a film frame with its number",
-        page.locator(".shot .edge").inner_text().endswith(page.locator("#strip .frame.selected .no").inner_text()),
+        page.locator(".shot .edge")
+        .inner_text()
+        .endswith(page.locator("#strip .frame.selected + .tile-words .no").inner_text()),
         page.locator(".shot .edge").inner_text(),
     )
     frames(page).nth(1).click()
@@ -756,14 +770,18 @@ with sync_playwright() as playwright:
     page.mouse.click(200, 200)
     check("outside click closes More", page.locator("#more-menu").is_hidden())
 
-    # Edit this
+    # Edit this. The words in the box are the person's: editing a frame adds the picture as
+    # the reference and leaves what they typed where it is.
+    words_before_edit = page.input_value("#prompt")
     button(page, "Edit this").click()
     check("Edit this switches to edit", page.get_by_role("radio", name="Edit", exact=True).is_checked())
     check("Edit this leaves one reference", reference_count(page, 1) == 1)
-    check("Edit this clears the prompt", page.input_value("#prompt") == "")
-    # LEFT: the summary line again.
-    seed = page.locator(".facts span", has_text="Seed").first.inner_text().split()[-1]
-    check("Edit this keeps the seed", page.input_value("#seed") == seed, seed)
+    check(
+        "Edit this keeps the words in the box",
+        words_before_edit and page.input_value("#prompt") == words_before_edit,
+        page.input_value("#prompt")[:40],
+    )
+    check("Turbo Edit this starts with fresh noise", page.input_value("#seed") == "", page.input_value("#seed"))
     page.get_by_role("button", name="More actions").click()
     page.get_by_role("menuitem", name="Use as reference").click()
     check("Use as reference adds a second", reference_count(page, 2) == 2)
@@ -814,6 +832,17 @@ with sync_playwright() as playwright:
         f"the summary says {made!r}; the page says: "
         + (page.locator("#toasts").inner_text().strip().replace("\n", " ") or "nothing"),
     )
+    # Observe the first view before navigating away. Returning opens at 50%.
+    page.wait_for_function("window.splits.at(-1) === '50%'")
+    splits = [float(value.rstrip("%")) for value in page.evaluate("window.splits")]
+    # The whole of the before picture first, then the divider walks back to the middle, so
+    # what a person sees first is what the edit started from. It used to sweep the other
+    # way, from the whole of the after picture, and that showed the result first.
+    check(
+        "the divider sweeps from the whole before to the middle",
+        splits[:1] == [100] and len(splits) > 2 and splits[-1:] == [50] and splits == sorted(splits, reverse=True),
+        str(splits),
+    )
     page.get_by_role("button", name=f"Show image {source}").click()
     # LEFT: the film frame's numbers again.
     check("the source link shows that frame", page.inner_text(".shot .edge span:last-child") == source)
@@ -822,16 +851,6 @@ with sync_playwright() as playwright:
         "compare slider on the edit",
         page.get_by_label("Compare before and after").count() == 1
         and page.get_by_role("img", name="The image before the edit").count() == 1,
-    )
-    time.sleep(2)
-    splits = [float(value.rstrip("%")) for value in page.evaluate("window.splits")]
-    # The whole of the before picture first, then the divider walks back to the middle, so
-    # what a person sees first is what the edit started from. It used to sweep the other
-    # way, from the whole of the after picture, and that showed the result first.
-    check(
-        "the divider sweeps from the whole before to the middle",
-        splits[:1] == [100] and splits[-1:] == [50] and splits == sorted(splits, reverse=True),
-        str(splits),
     )
     page.screenshot(path=OUT + "3-compare.png")
     # LEFT: the print's own box, and the tags drawn in its corners. A role has no
@@ -895,8 +914,11 @@ with sync_playwright() as playwright:
         edit_rows == ["Exposure", "White balance", "Color grading", "Lens", "Finish", "Retouch"],
         ", ".join(edit_rows),
     )
-    # The run that just finished cleared the box, so the words are written here: this pair
-    # is about the switch, not about what a run leaves behind.
+    # A finished edit keeps its pictures. Generate cannot use them, so remove them
+    # before testing the mode switch and the next run.
+    check("the finished edit keeps both pictures", reference_count(page, 2) == 2)
+    page.get_by_role("button", name="Remove all", exact=True).click()
+    reference_count(page, 0)
     page.fill("#prompt", "Keep these words through a switch")
     page.dispatch_event("#prompt", "input")
     page.click("label[for=mode-generate]")
@@ -923,8 +945,8 @@ with sync_playwright() as playwright:
         "a second press cannot cancel the run it just started",
         not page.is_enabled("#go") and page.locator(RUN_STOPPING).count() == 0,
     )
-    # LEFT: the progress card's percentage again.
-    page.wait_for_selector(".card .percent:not(:empty)", timeout=300000)
+    # LEFT: the shared bar's percentage again.
+    page.wait_for_selector("#shared-operation-percent:not(:empty)", timeout=300000)
     page.wait_for_function("Date.now() - Number(document.getElementById('go').dataset.started) >= 750")
     page.locator("#shared-operation-cancel").click()
     # The status bar owns the stop signal. Its label turns once the poll sees the
@@ -1362,9 +1384,10 @@ with sync_playwright() as playwright:
     expect(mark).to_have_count(0)
     check("the brush steps aside with two references", mark.count() == 0)
 
-    # Run empties the form, and Cancel puts it back. The region is part of what
-    # comes back: a marked run is the one case where the input is also a drawing,
-    # and losing it means drawing it again.
+    # Run keeps the prompt, the seed and the pictures, by the user's decisions of 2026-12-11 and
+    # 2026-12-12, and empties the rest. Cancel puts it back. The region is part of what comes
+    # back: a marked run is the one case where the input is also a drawing, and losing it means
+    # drawing it again.
     frames(page).first.click()
     page.get_by_role("button", name="Edit this", exact=True).click()
     mark.wait_for(state="visible", timeout=10000)
@@ -1377,8 +1400,7 @@ with sync_playwright() as playwright:
     page.fill("#prompt", "make the sky warmer")
     page.dispatch_event("#prompt", "input")
     page.fill("#seed", "1234")
-    page.fill("#steps", steps_max)
-    page.dispatch_event("#steps", "input")
+    fill_steps(page, steps_max)
     page.click("#count-toggle")
     page.get_by_role("menuitemradio", name="2 images").click()
     overlay = mark.bounding_box()
@@ -1394,9 +1416,11 @@ with sync_playwright() as playwright:
 
     page.click("#go")
     check(
-        "Run empties the prompt, the negative and the seed",
-        page.input_value("#prompt") == "" and page.input_value("#negative") == "" and page.input_value("#seed") == "",
-        repr(page.input_value("#prompt")),
+        "Run keeps the prompt and the seed, and empties the negative",
+        page.input_value("#prompt") == "make the sky warmer"
+        and page.input_value("#negative") == ""
+        and page.input_value("#seed") == "1234",
+        f"{page.input_value('#prompt')!r}, seed {page.input_value('#seed')!r}",
     )
     check(
         "Run puts the settings back to the mode's defaults",
@@ -1404,12 +1428,12 @@ with sync_playwright() as playwright:
         f"steps {page.input_value('#steps')} against {steps_default}, count {page.input_value('#count')}",
     )
     check(
-        "Run takes the references and the region with it",
-        reference_count(page, 0) == 0 and mark.count() == 0 and region_rows(page).count() == 0,
+        "Run keeps the reference and takes the region",
+        reference_count(page, 1) == 1 and mark.count() == 0 and region_rows(page).count() == 0,
     )
 
-    # LEFT: the progress card's percentage again.
-    page.wait_for_selector(".card .percent:not(:empty)", timeout=300000)
+    # LEFT: the shared bar's percentage again.
+    page.wait_for_selector("#shared-operation-percent:not(:empty)", timeout=300000)
     page.wait_for_function("Date.now() - Number(document.getElementById('go').dataset.started) >= 750")
     page.locator("#shared-operation-cancel").click()
     # The status bar owns the stop signal. Its label turns once the poll sees the
@@ -1456,8 +1480,9 @@ with sync_playwright() as playwright:
         page.inner_text("#region-preview")[-70:],
     )
 
-    # Leave the form as it was found: the mode switch clears the references, and
-    # the checks after this one start from an empty edit.
+    # The cancelled edit put its picture back. Clear it before returning to Generate.
+    page.locator("#thumbs").get_by_role("button", name=re.compile(r"^Remove ")).first.click()
+    reference_count(page, 0)
     page.click("label[for=mode-generate]")
     # LEFT: the theme is a data attribute on the document, not a role. The whole
     # theme block below reads it the same way, and reads the custom properties it
@@ -1646,7 +1671,7 @@ with sync_playwright() as playwright:
     page.locator("#tier-sizes").get_by_role("button").first.click()
     if not page.locator("#advanced").evaluate("panel => panel.open"):
         page.click("#advanced summary")
-    page.fill("#steps", "8")
+    fill_steps(page, "8")
     page.click("#count-toggle")
     page.get_by_role("menuitemradio", name="1 image", exact=True).click()
     page.click("#go")
@@ -1682,7 +1707,7 @@ with sync_playwright() as playwright:
     page.dispatch_event("#prompt", "input")
     if not page.locator("#advanced").evaluate("panel => panel.open"):
         page.click("#advanced summary")
-    page.fill("#steps", "8")
+    fill_steps(page, "8")
     page.click("#go")
     wait_idle(page)
     absent = [field for field in ("prompt", "mode", "size", "steps") if not posted.get(field)]

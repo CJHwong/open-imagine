@@ -8,7 +8,7 @@ controls local gallery storage. The server binds 127.0.0.1 by default.
 USAGE:
     uv run studio                      # http://127.0.0.1:8765, official Qwen Turbo
     uv run studio --port 9000
-    uv run studio --backend qwen21 -q 8
+    uv run studio --backend qwen_image_2_1 -q 8
     uv run studio --memory-policy boundary --memory-boundary-percent 84 --queue-max-size 8
     uv run studio --stub --port 8832   # the page on fake engines, for page work
     uv run studio --allow-origin https://my-mac.example.ts.net:8765   # behind a proxy
@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from studio.l1_entities.errors import StudioError
+from studio.l3_interface_adapters.gateways.model_catalog.registry import builtin_section_keys
 from studio.l3_interface_adapters.gateways.model_catalog.rewriter_cache_status import (
     rewriter_cache_line as rewriter_cache_line,
 )
@@ -155,7 +156,7 @@ def parse_args():
         default=None,
         type=connection_switch,
         metavar="on|off",
-        help="phone connection (on by default); --connect=off disables it for this start",
+        help="phone connection (off by default); --connect enables it for enrolled devices",
     )
     parser.add_argument(
         "--prepare",
@@ -235,6 +236,10 @@ def main():
             queue_max_size=args.queue_max_size,
             connect_enabled=args.connect,
         )
+        config.refuse_unknown_keys(
+            builtin_section_keys(),
+            plugin_sections={name for kind in ("image", "video", "voice") for name in plugins.ids(kind)},
+        )
         if args.prepare:
             if args.stub:
                 sys.exit("--prepare loads the real engines, so it cannot run with --stub")
@@ -279,11 +284,16 @@ def main():
             print(rewriters, flush=True)
         print(f"\nReady on http://{args.host}:{args.port}", flush=True)
         try:
-            connection = studio.start_connect()
+            connection = studio.start_connect() if config.connect_enabled else None
         except StudioError as error:
             sys.exit(f"The phone connection is enabled, but it cannot start: {error}")
         if connection is not None and not connection.running:
             sys.exit(f"The phone connection is enabled, but it cannot start: {connection.error}")
+        if config.connect_enabled and connection is None:
+            print(
+                "\nNo phone is paired yet. Open Settings, Phone, Manage phone access, Pair a phone on the page.\n",
+                flush=True,
+            )
         if connection is not None:
             print("\nScan this code with the Open Imagine phone app:\n", flush=True)
             print(qr_terminal(pair_url(connection)), flush=True)

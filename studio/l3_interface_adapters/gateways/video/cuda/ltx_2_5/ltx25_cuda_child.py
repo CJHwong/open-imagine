@@ -3,20 +3,22 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
 #   "diffusers==0.43.0",
-#   "transformers>=5.23.0",
-#   "accelerate>=1.0",
-#   "torchvision",
+#   "peft==0.22.0",
+#   "transformers==5.24.1",
+#   "accelerate==1.16.0",
+#   "torchvision==0.29.2",
+#   "torchaudio==2.11.1",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
-#   "huggingface-hub>=1.0",
-#   "pillow",
-#   "numpy",
-#   "safetensors",
-#   "sentencepiece",
-#   "protobuf",
-#   "imageio",
-#   "imageio-ffmpeg",
-#   "av",
+#   "huggingface-hub==2.5.0",
+#   "pillow==13.0.0",
+#   "numpy==2.5.5",
+#   "safetensors==0.8.0",
+#   "sentencepiece==0.2.3",
+#   "protobuf==7.36.2",
+#   "imageio==2.38.2",
+#   "imageio-ffmpeg==0.8.2",
+#   "av==19.0.2",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"
@@ -53,12 +55,34 @@ import json
 import os
 import sys
 import time
+from fractions import Fraction
+from math import ceil
 from pathlib import Path
+
+# The compile cache holds generated kernels, never a request's prompt or references. torch
+# puts it under /tmp by default, and a reboot drops it, so the first clip pays the compile
+# again. Measured on the DGX Spark on the Qwen child: a fresh server with a warm cache took
+# 25.59 s against 29.51 s with an empty cache, and the decoded pixels were identical. Keep
+# it in the user's cache. TORCHINDUCTOR_CACHE_DIR keeps a value the caller already chose.
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path.home() / ".cache" / "open-imagine" / "torchinductor"))
 
 PTXAS = Path("/usr/local/cuda/bin/ptxas")
 DISTILLED_STEPS = 8
 """`LTX2DFRPipeline` runs `DISTILLED_SIGMA_VALUES`, which holds eight values. The count is
 the schedule's, not a setting: the checkpoint is distilled to that schedule."""
+
+
+EDIT_EFFECTS = {
+    "day-to-night": ("Day-To-Night", "0.9", "efacd584eb2275c1cbf82c3d80093c428d4382cd", "Day to night"),
+    "deblur": ("Deblur", "0.9", "3cb83280c7559fbfd85a499a888f16728f548090", "Deblur"),
+    "decompression": ("Decompression", "0.9", "34d894589c9ae0e4e62646c8d3e24fe95862a033", "Decompression"),
+    "restore": ("Restore", "1.0", "edcc59233ba034620962fd0fd554a37abaf64c23", "Restore"),
+    "water-simulation": ("Water-Simulation", "0.9", "9e390ae5224c8416dc5e627e445c10fa9fca3ab6", "Water simulation"),
+    "upscale-2x": ("Pixel-Spatial-Upscaler", "1.0", "0d85601add8298d431507144d370c9aa00ac7863", "Upscale 2x"),
+    "clean-plate": ("Clean-Plate", "1.0", "87056fa96550168c92f69a4df911a83d8b2e003a", "Clean plate"),
+    "layout-to-render": ("Layout-To-Render", "1.0", "892901ee494ccc0b19b0928c68c12c230fa3a06b", "Layout to Render"),
+}
+"""Each Edit effect: its adapter card, version, pinned revision and label."""
 
 
 def prepare_environment() -> None:
@@ -73,6 +97,12 @@ def prepare_environment() -> None:
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 
+DEFAULT_MODEL = "Lightricks/LTX-2.5-Diffusers"
+# The snapshot every memory figure was measured on, read from the DGX Spark's cache on
+# 2026-12-06. The studio's storage_assets imports it.
+DEFAULT_REVISION = "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
+
+
 def say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
@@ -81,25 +111,33 @@ def answer(document: dict) -> None:
     print(json.dumps(document), flush=True)
 
 
-def local_snapshot(model: str) -> str:
+def local_snapshot(model: str, revision: str | None = None) -> str:
     """The cached directory of a model id, so the pipeline does not ask the Hub.
 
     Asking the Hub costs about 13 s per start on this machine even when every file is
     cached: the empty pipeline took 14.1 s to build from the id. The directory is found
     in the cache rather than through `snapshot_download(local_files_only=True)`, which
-    refuses a partial cache, and diffusers only fetches the files it needs.
+    refuses a partial cache, and diffusers only fetches the files it needs. A pinned
+    revision names its own snapshot; without one, the cache's main ref does.
     """
     from pathlib import Path
 
     from huggingface_hub import constants
 
     root = Path(constants.HF_HUB_CACHE) / f"models--{model.replace('/', '--')}"
-    reference = root / "refs" / "main"
-    if reference.is_file():
-        candidate = root / "snapshots" / reference.read_text().strip()
-        if candidate.is_dir():
-            return str(candidate)
-    return model
+    if not revision:
+        reference = root / "refs" / "main"
+        if not reference.is_file():
+            return model
+        revision = reference.read_text().strip()
+    candidate = root / "snapshots" / revision
+    return str(candidate) if candidate.is_dir() else model
+
+
+def resolved_revision(model: str, revision: str | None) -> str | None:
+    """The given revision, else the pin for the released repository. Another repository
+    has no pin."""
+    return revision or (DEFAULT_REVISION if model == DEFAULT_MODEL else None)
 
 
 def move_by_way_of_memory(module, device: str = "cuda") -> None:
@@ -120,12 +158,26 @@ def move_by_way_of_memory(module, device: str = "cuda") -> None:
             tensor.data = landed
 
 
-def load(model: str):
+def install_adapter(editor, weight, name: str) -> None:
+    """Install a LoRA from a file read into ordinary memory first.
+
+    safetensors' mmap-backed tensors reach the device at 128 MB/s, and the same tensors
+    from ordinary memory at 14 GiB/s. Restore took 9.88 to 10.35 s through the memory
+    map; the staged read took 0.60 to 0.91 s. Diffusers installs the same state dict it
+    would have read from the file.
+    """
+    from safetensors.torch import load
+
+    editor.load_lora_weights(load(weight.read_bytes()), adapter_name=name)
+
+
+def load(model: str, revision: str | None = None):
     import torch
     from diffusers import LTX2DFRPipeline
 
     started = time.time()
-    pipe = LTX2DFRPipeline.from_pretrained(local_snapshot(model), torch_dtype=torch.bfloat16)
+    pinned = {"revision": revision} if revision else {}
+    pipe = LTX2DFRPipeline.from_pretrained(local_snapshot(model, revision), torch_dtype=torch.bfloat16, **pinned)
     for component in pipe.components.values():
         if hasattr(component, "parameters"):
             move_by_way_of_memory(component, "cuda")
@@ -235,14 +287,259 @@ def reference_image(encoded: str):
         return found.convert("RGB")
 
 
+def edit_file(card: str, version: str, adapter: str) -> tuple[str, str]:
+    """The repository and file of one effect's adapter."""
+    name = "pixel-spatial-upscaler-x2" if adapter == "upscale-2x" else adapter
+    return f"Lightricks/LTX-2.5-22b-IC-LoRA-{card}", f"ltx-2.5-22b-ic-lora-{name}-{version}.safetensors"
+
+
+def fetch_edit_weights() -> None:
+    """Download every Edit adapter and the Layout to Render upsampler, so an edit stays offline."""
+    from huggingface_hub import hf_hub_download, snapshot_download
+    from layout import UPSAMPLER_REPOSITORY, UPSAMPLER_REVISION
+
+    for adapter, (card, version, revision, _) in EDIT_EFFECTS.items():
+        repository, filename = edit_file(card, version, adapter)
+        hf_hub_download(repo_id=repository, filename=filename, revision=revision)
+    # Layout to Render reads the official repository whatever model is configured.
+    snapshot_download(UPSAMPLER_REPOSITORY, revision=UPSAMPLER_REVISION, allow_patterns=["latent_upsampler/*"])
+
+
+def edit_weights(edit: dict) -> Path:
+    """Only the server's measured effect can select a cached adapter."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    effects = EDIT_EFFECTS
+    selected = effects.get(edit["adapter"])
+    if selected is None:
+        raise ValueError("The CUDA video edit selected an unsupported adapter.")
+    card, version, revision, label = selected
+    repository, filename = edit_file(card, version, edit["adapter"])
+    if (edit["card"], edit["lora_file"]) != (card, filename):
+        raise ValueError("The CUDA video edit selected an unsupported adapter.")
+    try:
+        return Path(
+            hf_hub_download(
+                repo_id=repository,
+                filename=filename,
+                revision=revision,
+                local_files_only=True,
+            )
+        )
+    except LocalEntryNotFoundError:
+        raise ValueError(f"Install the {label} weights from the LTX CUDA setup guide before editing.") from None
+
+
+def presentation_intervals(container, rate):
+    """Yield each frame and its end time, relative to the first displayed frame."""
+    if not container.streams.video:
+        raise ValueError("The edit clip has no video frames.")
+    decoded = iter(container.decode(video=0))
+    frame = next(decoded, None)
+    if frame is None:
+        raise ValueError("The edit clip has no video frames.")
+    period = 1 / Fraction(container.streams.video[0].average_rate or rate)
+    origin = frame.pts * frame.time_base if frame.pts is not None else 0
+    start = origin
+    for following in decoded:
+        duration = frame.duration * frame.time_base if frame.duration else period
+        end = following.pts * following.time_base if following.pts is not None else start + duration
+        end = max(start, end)
+        yield frame, end - origin
+        frame, start = following, end
+    duration = frame.duration * frame.time_base if frame.duration else period
+    yield frame, start + duration - origin
+
+
+def edit_frames(encoded: str, width: int, height: int, count: int, frame_rate: float):
+    """Sample the source on the output timeline and keep a 1 + 8k prefix for the video VAE."""
+    import av
+    from PIL import ImageOps
+
+    frames = []
+    rate = Fraction(str(frame_rate))
+    with av.open(io.BytesIO(base64.b64decode(encoded)), options={"protocol_whitelist": "pipe"}) as container:
+        for frame, end in presentation_intervals(container, rate):
+            repeat = min(count, ceil(end * rate)) - len(frames)
+            if repeat > 0:
+                frames.extend([ImageOps.fit(frame.to_image(), (width, height))] * repeat)
+            if len(frames) == count:
+                break
+    if len(frames) < 9:
+        raise ValueError("The edit clip must cover at least 9 frames at the output frame rate.")
+    usable = 1 + (len(frames) - 1) // 8 * 8
+    return frames[:usable]
+
+
+def shared_components(pipe) -> dict:
+    """Give an editor the resident components without a cast.
+
+    from_pipe always casts the new pipeline, to float32 by default. A BF16 cast turned ten
+    float32 rotary buffers of the text encoder and the enhancer into BF16, so a later Generate
+    with the same seed drew different pixels. The constructor keeps every tensor as loaded.
+    """
+    return {name: component for name, component in pipe.components.items() if name != "duration_head"}
+
+
+def run_edit(pipe, edit: dict, arguments: dict):
+    weight = edit_weights(edit)
+    factor = 2 if edit["adapter"] == "upscale-2x" else 1
+    frames = edit_frames(
+        edit["clip"],
+        arguments["width"] // factor,
+        arguments["height"] // factor,
+        arguments["num_frames"],
+        arguments["frame_rate"],
+    )
+    if edit["adapter"] == "layout-to-render":
+        from layout import layout_edit
+
+        return layout_edit(pipe, edit, arguments, weight, frames, install_adapter, move_by_way_of_memory)
+    from diffusers import LTX2InContextPipeline
+    from diffusers.pipelines.ltx2.pipeline_ltx2_ic_lora import LTX2ReferenceCondition
+    from diffusers.pipelines.ltx2.utils import DISTILLED_SIGMA_VALUES
+
+    editor = LTX2InContextPipeline(**shared_components(pipe))
+    try:
+        install_adapter(editor, weight, "edit")
+        editor.set_adapters("edit", edit["strength"])
+        return editor(
+            **arguments,
+            reference_conditions=[LTX2ReferenceCondition(frames=frames, strength=1.0)],
+            reference_downscale_factor=factor,
+            sigmas=DISTILLED_SIGMA_VALUES,
+            guidance_scale=1.0,
+            stg_scale=0.0,
+            modality_scale=1.0,
+            guidance_rescale=0.0,
+            audio_guidance_scale=1.0,
+            audio_stg_scale=0.0,
+            audio_modality_scale=1.0,
+            audio_guidance_rescale=0.0,
+        )
+    finally:
+        # A failed load can install some layers. The next job reuses this transformer.
+        editor.unload_lora_weights()
+
+
+def decode_track(encoded: str, rate: int, limit: int):
+    """The track as stereo float samples at the given rate, decoded in memory and only as
+    far as the clip. Every track is stereo because the audio VAE's first convolution takes
+    two channels."""
+    samples = decoded_samples(encoded, rate, limit)
+    if samples is None:
+        raise ValueError("The audio track holds no sound this child can decode.")
+    return samples
+
+
+def decoded_samples(encoded: str, rate: int, limit: int):
+    """The first audio stream as stereo float samples at `rate`, cut to `limit`; None when it
+    decodes to no sound."""
+    import av
+    import numpy as np
+
+    pieces, kept = [], 0
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        resampler = av.AudioResampler(format="fltp", layout="stereo", rate=rate)
+        for frame in container.decode(audio=0):
+            for resampled in resampler.resample(frame):
+                piece = resampled.to_ndarray()
+                pieces.append(piece)
+                kept += piece.shape[1]
+            if kept >= limit:
+                break
+        else:
+            pieces.extend(resampled.to_ndarray() for resampled in resampler.resample(None))
+    if not pieces:
+        return None
+    return np.concatenate(pieces, axis=1)[:, :limit].astype("float32")
+
+
+def source_track(encoded: str, rate: int, limit: int):
+    """The source clip's first audio track as stereo samples at `rate`, cut to `limit`.
+
+    None when the clip has no audio stream, or one that decodes to no sound, so a silent source
+    gives a silent result. Layout to Render keeps this track instead of the one the model
+    generates, as the Mac runner does.
+    """
+    import av
+
+    with av.open(io.BytesIO(base64.b64decode(encoded))) as container:
+        if not container.streams.audio:
+            return None
+    return decoded_samples(encoded, rate, limit)
+
+
+def fitted_track(samples, length: int):
+    """The samples padded with silence or cut to `length`, as a tensor the encoder takes."""
+    import numpy as np
+    import torch
+
+    if samples.shape[1] < length:
+        samples = np.pad(samples, ((0, 0), (0, length - samples.shape[1])))
+    return torch.from_numpy(np.ascontiguousarray(samples[:, :length]))
+
+
+def waveform_to_mel(pipe, waveform):
+    """The official AudioProcessor front end: torchaudio mel, then the log the VAE reads.
+
+    Its parameters are the audio VAE's, not the vocoder's: the vocoder's own mel runs at hop
+    80 for bandwidth extension, while the VAE was trained at hop 160, n_fft 1024.
+    """
+    import torch
+    import torchaudio
+
+    config = pipe.audio_vae.config
+    device = pipe.audio_vae.device
+    rate = int(config.sample_rate)
+    fft_size = int(config.get("n_fft", 1024) or 1024)
+    # Reflection padding must be shorter than the decoded track on each side.
+    minimum_samples = fft_size // 2 + 1
+    if waveform.shape[-1] < minimum_samples:
+        duration_ms = minimum_samples * 1000 / rate
+        raise ValueError(
+            f"LTX-2.5 on CUDA needs at least {minimum_samples} audio samples at {rate} Hz "
+            f"after resampling (about {duration_ms:.1f} ms). Use a longer track."
+        )
+    transform = torchaudio.transforms.MelSpectrogram(
+        sample_rate=rate,
+        n_fft=fft_size,
+        win_length=fft_size,
+        hop_length=int(config.mel_hop_length),
+        f_min=0.0,
+        f_max=rate / 2.0,
+        n_mels=int(config.mel_bins),
+        window_fn=torch.hann_window,
+        center=True,
+        pad_mode="reflect",
+        power=1.0,
+        mel_scale="slaney",
+        norm="slaney",
+    ).to(device=device)
+    signal = torch.from_numpy(waveform)[None].to(device=device)
+    mel = torch.log(torch.clamp(transform(signal), min=1e-5))
+    return mel.permute(0, 1, 3, 2).contiguous()
+
+
+def encode_track(pipe, waveform):
+    """The track's audio latents, frozen so the video branch cross-attends to it."""
+    import torch
+
+    mel = waveform_to_mel(pipe, waveform).to(pipe.audio_vae.dtype)
+    with torch.no_grad():
+        return pipe.audio_vae.encode(mel).latent_dist.mean
+
+
 def run(pipe, job: dict) -> dict:
     import torch
 
     seen = {"count": 0}
+    steps = 11 if (job.get("edit") or {}).get("adapter") == "layout-to-render" else DISTILLED_STEPS
 
     def on_step(_pipe, index, _timestep, callback_kwargs):
         seen["count"] = index + 1
-        say(f"step {seen['count']}/{DISTILLED_STEPS}")
+        say(f"step {seen['count']}/{steps}")
         return callback_kwargs
 
     arguments = {
@@ -256,6 +553,21 @@ def run(pipe, job: dict) -> dict:
         "return_dict": False,
         "callback_on_step_end": on_step,
     }
+    seconds = arguments["num_frames"] / arguments["frame_rate"]
+    track = None
+    output_rate = int(pipe.vocoder.config.output_sampling_rate)
+    if job.get("audio"):
+        # A track is frozen audio conditioning: the video branch cross-attends to the
+        # supplied speech, and the clip keeps that track instead of generated sound.
+        vae_rate = int(pipe.audio_vae.config.sample_rate)
+        arguments["audio_latents"] = encode_track(pipe, decode_track(job["audio"], vae_rate, round(seconds * vae_rate)))
+        arguments["freeze_audio"] = True
+        track = torch.from_numpy(decode_track(job["audio"], output_rate, round(seconds * output_rate)))
+    source = None
+    layout = (job.get("edit") or {}).get("adapter") == "layout-to-render"
+    if layout and job.get("include_audio", True):
+        # Read before the render, so a source whose track cannot be decoded costs no GPU time.
+        source = source_track(job["edit"]["clip"], output_rate, round(seconds * output_rate))
     if job.get("enhance"):
         arguments["enable_prompt_enhancement"] = True
     if job.get("references"):
@@ -271,14 +583,22 @@ def run(pipe, job: dict) -> dict:
             )
             for entry in job["references"]
         ]
-    result = pipe(**arguments)
+    result = run_edit(pipe, job["edit"], arguments) if job.get("edit") else pipe(**arguments)
     frames = unpack(result[0])
     audio, audio_sample_rate = None, None
-    if job.get("include_audio", True):
-        if result[1] is None:
-            raise ValueError("LTX-2.5 returned no audio for a clip that requires audio.")
-        audio = result[1][0]
-        audio_sample_rate = int(pipe.vocoder.config.output_sampling_rate)
+    if layout:
+        if source is not None:
+            # The clip can be shorter than asked: the source keeps a 1 + 8k prefix of frames.
+            audio = fitted_track(source, round(len(frames) / arguments["frame_rate"] * output_rate))
+            audio_sample_rate = output_rate
+    elif job.get("include_audio", True):
+        if track is not None:
+            audio, audio_sample_rate = track, output_rate
+        else:
+            if result[1] is None:
+                raise ValueError("LTX-2.5 returned no audio for a clip that requires audio.")
+            audio = result[1][0]
+            audio_sample_rate = output_rate
     payload = encode(frames, int(arguments["frame_rate"]), audio, audio_sample_rate)
     return {
         "mp4": base64.b64encode(payload).decode("ascii"),
@@ -286,21 +606,26 @@ def run(pipe, job: dict) -> dict:
         "width": arguments["width"],
         "height": arguments["height"],
         "frames": len(frames),
-        "steps": seen["count"] or DISTILLED_STEPS,
+        "steps": seen["count"] or steps,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="Lightricks/LTX-2.5-Diffusers")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--revision", default=None)
+    parser.add_argument("--fetch-edit", action="store_true", help="Download the Edit weights, then exit.")
     arguments = parser.parse_args()
     prepare_environment()
+    if arguments.fetch_edit:
+        fetch_edit_weights()
+        return 0
     import torch
 
     if not torch.cuda.is_available():
         say("CUDA is not available in this environment")
         return 2
-    pipe = load(arguments.model)
+    pipe = load(arguments.model, resolved_revision(arguments.model, arguments.revision))
     say("ready")
     for line in sys.stdin:
         line = line.strip()

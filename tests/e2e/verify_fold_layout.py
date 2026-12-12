@@ -8,7 +8,9 @@ Widths exercise layout behavior, not a claimed device viewport.
 import json
 import sys
 
+from form_controls import fill_steps
 from playwright.sync_api import expect, sync_playwright
+from voice_helpers import choose_voice_profile
 
 WORKSPACES = (
     ("image", "#prompt", "#go", "#image-stage", ".pic img"),
@@ -55,9 +57,12 @@ def seed_result(page, workspace, field, generate, result):
     page.locator('.pane-switch [data-pane="controls"]').tap()
     if workspace == "image":
         page.locator("#advanced > summary").tap()
-        page.locator("#steps").fill("1")
+        fill_steps(page, "1")
         page.locator("#advanced > summary").tap()
     page.locator(field).fill("A short fold layout preview.")
+    if workspace == "voice":
+        # Voice opens in Design, whose run also needs the voice described.
+        choose_voice_profile(page)
     page.locator(generate).tap()
     expect(page.locator(result).first).to_be_visible(timeout=20000)
     page.wait_for_function("!busy() && !sharedOperation && !sharedBusy()", timeout=30000)
@@ -266,7 +271,9 @@ def check_long_picker(browser, base, failures):
     page.set_viewport_size({"width": 768, "height": 748})
     page.locator(".music-advanced-fields > summary").tap()
     native = page.locator("#music-count")
+    expect(native).to_have_value("1")
     native.tap()
+    expect(native).to_have_value("1")
     picker = check_picker(page, 768, 748, "native-select", failures)
     picker.get_by_role("menuitemradio", name="2", exact=True).tap()
     expect(native).to_have_value("2")

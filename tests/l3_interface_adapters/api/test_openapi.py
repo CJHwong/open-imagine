@@ -97,6 +97,26 @@ def test_discovery_schemas_describe_fields_clients_need_to_build_a_request():
     assert schemas["Studio"]["properties"]["video"]["properties"]["capabilities"]["$ref"].endswith("/VideoCapabilities")
 
 
+def test_the_template_schema_names_the_blank_syntax_the_api_fills():
+    text = openapi_document()["components"]["schemas"]["Template"]["properties"]["text"]["description"]
+    assert "{{field}}" in text and "[field]" not in text
+
+
+def test_each_media_workspace_publishes_where_to_check_templates_before_generation():
+    document = openapi_document()
+    schemas = document["components"]["schemas"]
+    for name in ("ImageMode", "VideoCapabilities", "VoiceMode", "MusicCapabilities"):
+        assert schemas[name]["properties"]["templates"]["type"] == "array", name
+
+    operations = {
+        operation["operationId"]: operation for path in document["paths"].values() for operation in path.values()
+    }
+    for name in ("readStudio", "startOperation", "generateImage", "generateVideo", "generateVoice", "generateMusic"):
+        description = operations[name]["description"].lower()
+        assert "read the selected model's templates" in description, name
+        assert "custom request" in description, name
+
+
 def test_a_queued_operation_is_typed_and_reports_its_position():
     operation = openapi_document()["components"]["schemas"]["Operation"]["properties"]
     assert "queued" in operation["status"]["enum"]
@@ -353,3 +373,10 @@ def test_the_reference_offers_the_model_list_and_the_prepare_operation():
     assert "prepare" in kinds
     assert set(schemas["OperationPrepareRequest"]["properties"]) == {"workspace", "backend"}
     assert "never downloads" in document["paths"]["/api/v1/operations"]["post"]["description"]
+
+
+def test_the_api_document_names_the_product_open_imagine():
+    document = openapi_document()
+
+    assert document["info"]["title"] == "Open Imagine"
+    assert "Open Imagine page" in document["info"]["description"]

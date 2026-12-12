@@ -52,12 +52,15 @@ from studio.l3_interface_adapters.api.openapi import openapi_document
 from studio.l3_interface_adapters.api.prompt_builder import prepare_prompt
 from studio.l3_interface_adapters.api.request_mapper import image_form, next_form, rewrite_form
 from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+from studio.l3_interface_adapters.api.result_media import ORIGINS, ResultReads, reference_record, resolve_request
 from studio.l3_interface_adapters.controllers.form_controller import FormController
-from studio.l3_interface_adapters.controllers.video_controller import VideoController
+from studio.l3_interface_adapters.controllers.video_controller import VideoController, run_video_mode, video_mode
+from studio.l3_interface_adapters.controllers.video_media import carries_new_media, track_role
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
 from studio.l3_interface_adapters.presenters.json_presenter import (
     image_document,
     lora_document,
+    lora_skip_document,
     native_image_progress,
     operation_document,
     plan_document,
@@ -65,6 +68,8 @@ from studio.l3_interface_adapters.presenters.json_presenter import (
     rewrite_document,
     studio_document,
 )
+
+COMMON_VIDEO_MODES = ("generate", "edit")
 
 
 class JsonApi:
@@ -83,6 +88,7 @@ class JsonApi:
         remove_assets=None,
         resource_admission: ResourceAdmission | None = None,
         memory_status: Callable[[], dict[str, object]] | None = None,
+        mlx_status: Callable[[], dict[str, int] | None] | None = None,
         build: dict[str, object] | None = None,
         prepare: PrepareModelUseCase | None = None,
         readiness: ModelReadinessGateway | None = None,
@@ -99,6 +105,7 @@ class JsonApi:
         self._inspect_storage = inspect_storage
         self._remove_assets = remove_assets
         self._memory_status = memory_status
+        self._mlx_status = mlx_status
         self._build = build or {}
         self._prepare = prepare
         self._readiness = readiness
@@ -160,6 +167,7 @@ class JsonApi:
             operation = self.reserve({**form, "kind": "image"}, source="ui")
             operation_id = operation["id"]
         try:
+            self._prepare_resource(operation, form)
             response = self._controller.run(form)
             image = image_document(response)
             result = self._operations.append_image(operation_id, image)
@@ -192,7 +200,7 @@ class JsonApi:
         source: str = "api",
     ):
         operation = self.reserve({**payload, "kind": kind}, source=source)
-        return self.complete(operation["id"], action, serialize)
+        return self.complete(operation["id"], action, serialize, payload=payload)
 
     def _refuse_plaintext_engine(self, backend: str) -> None:
         """Refuse a private image run on a model whose engine reads its inputs from files."""
@@ -206,6 +214,35 @@ class JsonApi:
                 f"{capabilities.name} does not take private operations. "
                 "Its engine reads the prompt and the references from plaintext files. "
                 "Send the request without X-Studio-Private-Key, or use another model."
+            )
+
+    def _refuse_undeclared_mode(self, backend: str, mode: str) -> None:
+        """Refuse a mode beyond Generate and Edit on a runtime that does not declare it, in the
+        words every mode the workspace does not offer is refused in."""
+        if mode in COMMON_VIDEO_MODES:
+            return
+        try:
+            modes = self._video_backend().capabilities(backend).modes
+        except UnknownBackend:
+            # The run itself reports a model that does not exist.
+            return
+        if mode not in (one.id for one in modes):
+            raise InvalidJob("This mode is not offered for the selected workspace")
+
+    def _refuse_private_media(self, backend: str, requests) -> None:
+        """Refuse a private run that carries a reference clip, a listed audio reference or a
+        source clip, on a runtime whose path for them has not passed the privacy review."""
+        if not any(carries_new_media(request) for request in requests):
+            return
+        try:
+            capabilities = self._video_backend().capabilities(backend)
+        except UnknownBackend:
+            # The run itself reports a model that does not exist.
+            return
+        if not capabilities.private_media_reviewed:
+            raise InvalidJob(
+                f"{capabilities.name} does not take reference clips, audio references or source clips "
+                "in a private operation. Send the request without X-Studio-Private-Key, or leave them out."
             )
 
     def reserve(
@@ -227,6 +264,11 @@ class JsonApi:
             else "generate"
         )
         allowed_modes = ("generate", "clone", "design", "edit") if kind == "voice" else ("generate", "edit")
+        if kind == "video":
+            # A mode beyond Generate and Edit is offered only where the model's record
+            # declares it, which is read once the model is known below. With no video model
+            # configured, no record declares one.
+            allowed_modes = (*COMMON_VIDEO_MODES, mode) if self._video is not None else COMMON_VIDEO_MODES
         if kind == "music":
             allowed_modes = self._music_backend().model_capabilities(payload.get("backend", "")).modes
         if mode not in allowed_modes:
@@ -249,6 +291,8 @@ class JsonApi:
         document = self.studio().get(workspace)
         backend = payload.get("backend") or (document["active"] if document else "")
         model = next((one["name"] for one in document["backends"] if one["id"] == backend), "") if document else ""
+        if kind == "video":
+            self._refuse_undeclared_mode(str(backend), str(mode))
         if self._readiness is not None:
             # Refused here, before a queue slot is taken, and again where the run claims
             # the model, because the files can go while a request waits.
@@ -260,6 +304,14 @@ class JsonApi:
         if "items" in payload:
             batch_items = self._batches.execute({**payload, "backend": backend})
             batch_metadata["batch_total"] = len(batch_items)
+        if kind == "video":
+            # The mode is settled here, so a request that leaves it out but sends an edit's
+            # adapter or clip is refused now, not dropped by a Generate later.
+            for request in batch_items or [payload]:
+                run_video_mode(request)
+                self._refuse_undeclared_mode(str(backend), str(request.get("mode") or mode))
+            if owner:
+                self._refuse_private_media(str(backend), batch_items or [payload])
         if self._resource_admission is not None and kind != "rewrite":
             if not queued and self._operations.busy():
                 raise BackendBusy("The studio is busy. Read its state or cancel the active operation.")
@@ -273,14 +325,27 @@ class JsonApi:
             if batch_items is not None:
                 resource_payload["items"] = batch_items
             self._validate_resource_requests(str(kind), resource_payload)
+            # A queued request checks its headroom when its turn comes. A request this machine
+            # can never hold is refused now, before it takes a slot.
             if queued:
-                # A queued request checks its headroom when its turn comes. Whether a
-                # measurement exists at all is decided now, so an unmeasurable setup
-                # still fails at push time.
-                self._resource_admission.require(resource_payload)
+                self._resource_admission.refuse_never_fits(resource_payload)
             else:
                 self._resource_admission(resource_payload)
-        excluded = {"references", "reference", "clip", "audio", "reference_audio", "reference_token", "items"}
+            coverage = self._resource_admission.coverage(resource_payload)
+            if coverage is not None:
+                batch_metadata["memory_check"] = coverage
+        excluded = {
+            "references",
+            "reference",
+            "pictures",
+            "clip",
+            "source",
+            "audio",
+            "reference_audio",
+            "reference_token",
+            "items",
+            ORIGINS,
+        }
         settings = {key: value for key, value in payload.items() if key not in excluded}
         # A queued request holds its media until its turn. The gateway counts that against
         # one budget, so a hundred pushed clips cannot sit in memory waiting. A studio with
@@ -306,6 +371,7 @@ class JsonApi:
                     "client_id": payload.get("client_id", ""),
                     "library_id": "" if owner else payload.get("library_id", ""),
                     "owner": owner_digest(owner),
+                    **self._reference_metadata(kind, payload, owner),
                 },
                 private_key=owner,
                 queued=queued,
@@ -329,9 +395,79 @@ class JsonApi:
             "mode": operation["mode"],
         }
         if "items" in payload:
-            resource_payload["items"] = self._batches.execute({**payload, "backend": operation["backend"]})
+            resource_payload["items"] = self._batches.execute(
+                {**payload, "kind": operation["kind"], "backend": operation["backend"]}
+            )
         self._validate_resource_requests(operation["kind"], resource_payload)
         self._resource_admission(resource_payload)
+
+    def _prepare_resource(self, operation: Mapping[str, Any], payload: Mapping[str, object]) -> None:
+        if self._resource_admission is None or operation["kind"] in ("rewrite", "prepare"):
+            return
+        if self._operations.get(operation["id"])["status"] == "stopping":
+            raise Cancelled("The operation was cancelled before it started.")
+        resource_payload = {
+            **payload,
+            "kind": operation["kind"],
+            "workspace": operation["workspace"],
+            "backend": operation["backend"],
+            "mode": operation["mode"],
+        }
+        token = payload.get("reference_token")
+        if operation["kind"] == "image" and isinstance(token, str) and token:
+            references = self._controller.continuation_references(token)
+            mode = self._controller.capabilities(operation["backend"]).mode(operation["mode"])
+            if references and payload.get("each_reference") and mode.each_reference and not payload.get("mask"):
+                index = int(str(payload.get("index") or "1"))
+                references = [references[(index - 1) % len(references)]]
+            resource_payload["references"] = references
+        if "items" in payload:
+            resource_payload["items"] = self._batches.execute(
+                {**payload, "kind": operation["kind"], "backend": operation["backend"]}
+            )
+        if operation["kind"] == "video" and self._video is not None:
+            resource_payload = self._recheck_decoded(resource_payload)
+        self._resource_admission.prepare(
+            resource_payload,
+            should_stop=lambda: self._operations.get(operation["id"])["status"] == "stopping",
+        )
+
+    def _recheck_decoded(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Check a video run again on what its model decodes of the media, in memory: the request
+        names no clip's size or length, so the check before held it at the most it can be. A
+        batch's items are each read the same way."""
+        assert self._resource_admission is not None and self._video is not None
+        items = payload.get("items")
+        if isinstance(items, list):
+            decoded = self._decoded_items(payload, items)
+        else:
+            decoded = {**self._video.media_facts(payload)}
+        if decoded != payload:
+            self._resource_admission.check(decoded)
+        return decoded
+
+    def _decoded_items(self, payload: Mapping[str, Any], items: list) -> dict[str, Any]:
+        """A batch with each item read as one run: the shared fields and the item together, as
+        admission prices them. A shared field the reading dropped, a fact the request claimed,
+        leaves the shared part too, so it cannot return under an item."""
+        assert self._video is not None
+        shared = {key: value for key, value in payload.items() if key != "items"}
+        decoded = [
+            {**self._video.media_facts({**shared, **item})} if isinstance(item, Mapping) else item for item in items
+        ]
+        runs = [item for item in decoded if isinstance(item, Mapping)]
+        kept = {key: value for key, value in shared.items() if all(key in item for item in runs)}
+        return {**kept, "items": decoded}
+
+    def _forget_media_facts(self, operation_id: str, payload: Mapping[str, object] | None) -> None:
+        """Drop what the memory check read of a video operation's media, once it ends: a run that
+        never came, a refusal or a cancel included, so no fact of a private clip waits behind it."""
+        if payload is None or self._video is None or self._resource_admission is None:
+            return
+        operation = self._operations.get(operation_id)
+        if operation["kind"] != "video":
+            return
+        self._video.forget_media_facts({"backend": operation["backend"]})
 
     def _validate_resource_requests(self, kind: str, payload: Mapping[str, object]) -> None:
         requests = payload.get("items")
@@ -357,17 +493,29 @@ class JsonApi:
                 self._voice_backend().validate(voice_request)
 
     def complete(
-        self, operation_id: str, action: Callable, serialize: Callable | None = None, observed: dict | None = None
+        self,
+        operation_id: str,
+        action: Callable,
+        serialize: Callable | None = None,
+        observed: dict | None = None,
+        payload: Mapping[str, object] | None = None,
     ):
         def adapted_action():
             try:
+                if payload is not None:
+                    self._prepare_resource(self._operations.get(operation_id), payload)
                 result = action()
-            except ModelOutOfDate:
+            except ModelOutOfDate as error:
                 # The files are there, so only the engine could tell. Until a prepare
-                # builds them again, the model reads as missing and the page offers it.
+                # builds them again, the model reads as missing and the page prepares it on
+                # the next run. The engine knows only its display name, so the id comes from here.
+                backend = self._operations.get(operation_id)["backend"]
+                error.backend_id = error.backend_id or backend
                 if self._readiness is not None:
-                    self._readiness.mark_unprepared(self._operations.get(operation_id)["backend"])
+                    self._readiness.mark_unprepared(backend)
                 raise
+            finally:
+                self._forget_media_facts(operation_id, payload)
             return OperationOutput(result, serialize(result) if serialize else result)
 
         completed = self._completion.execute(operation_id, adapted_action)
@@ -432,10 +580,29 @@ class JsonApi:
                 return self._run_prepare(operation["id"], str(body["backend"]))
             return rewrite_document(self._controller.rewrite(rewrite_form(body, operation["workspace"])))
 
-        return self.complete(operation["id"], action, observed=operation)
+        return self.complete(operation["id"], action, observed=operation, payload=payload)
 
     def operation(self, operation_id: str, viewer: str = "") -> dict[str, Any]:
         return self._operation_document(self._readable(operation_id, viewer), viewer)
+
+    def _reference_metadata(self, kind, request: Mapping[str, Any], owner: str) -> dict[str, Any]:
+        """The record of the media a video run reads, under `references`, or nothing. A private
+        operation keeps none: not its media, not a digest of them. A batch keeps one per item."""
+        if kind != "video" or owner or "items" in request:
+            return {}
+        record = reference_record(request, self._audio_role(request))
+        return {"references": record} if record else {}
+
+    def _audio_role(self, request: Mapping[str, Any]) -> str:
+        """The role the run gives its audio track: the one it names, or its mode's default."""
+        audio = request.get("audio")
+        if not isinstance(audio, Mapping):
+            return ""
+        try:
+            capabilities = self._video_backend().capabilities(str(request.get("backend") or ""))
+            return track_role(audio, capabilities.mode(video_mode(request)))
+        except StudioError:
+            return ""
 
     def _readable(self, operation_id: str, viewer: str) -> dict[str, Any]:
         """A private record answers only its owner. Anyone else gets the answer for an
@@ -462,7 +629,9 @@ class JsonApi:
             )
         else:
             operation["progress"] = {"running": False, "stage": operation["status"], "step": 0, "total": 0}
-        if operation.get("batch_total"):
+        # Music alternates token counts and stage-local steps. Scaling either by
+        # the batch size invents a total and can put the step past the end.
+        if operation.get("batch_total") and operation["kind"] != "music":
             progress = operation["progress"]
             total = progress.get("total") or 1
             index = operation.get("batch_index", 1)
@@ -559,6 +728,44 @@ class JsonApi:
         if operation_id is not None:
             entry.update(state=PREPARING, operation=operation_id)
         return entry
+
+    def resolve_sources(self, payload: Mapping[str, object], viewer: str = "") -> dict[str, Any]:
+        """The run body with each medium that names an earlier result replaced by that
+        result's bytes, for the request and for each batch item. The input is left as it was.
+        A source, a listed reference, a picture, a keyframe and the audio track can each name one.
+
+        A result is read as `operation_result` reads it for this caller: a private result
+        answers only the key that owns it, and anyone else, like an expired or unknown id,
+        gets the answer for an operation that does not exist. A private result is decrypted
+        in memory, here, while the caller's key is at hand; the studio never keeps the key.
+
+        Only a video body is read, and a batch only within the batch limit: each read holds a
+        whole clip, so a body that reserve will refuse reads none. The body and its items share
+        one set of reads, so a result that sixteen items name is read once and held once. Each
+        item keeps its own byte budget, as on main.
+        """
+        if payload.get("kind", "video") != "video":
+            # A page route runs any body as a video, so even a body that names no video kind
+            # loses the origins only the resolver may write.
+            return _without_origins(payload)
+        reads = self._result_reads(viewer)
+        resolved = resolve_request(payload, reads)
+        items = payload.get("items")
+        if isinstance(items, list) and len(items) <= BATCH_LIMIT:
+            resolved["items"] = [
+                _with_item_source(item, resolved, reads) if isinstance(item, Mapping) else item for item in items
+            ]
+        elif isinstance(items, list):
+            resolved["items"] = [_without_origins(item) if isinstance(item, Mapping) else item for item in items]
+        return resolved
+
+    def _result_reads(self, viewer: str) -> ResultReads:
+        def read(operation_id: str, item: int | None):
+            if item is None:
+                return self.operation_result(operation_id, viewer)
+            return self.item_result(operation_id, item, viewer)
+
+        return ResultReads(read)
 
     def operation_result(self, operation_id: str, viewer: str = ""):
         self._readable(operation_id, viewer)
@@ -666,6 +873,9 @@ class JsonApi:
         document["settings"] = self.settings()
         if self._memory_status is not None:
             document["memory"] = self._memory_status()
+            mlx = self._mlx_status() if self._mlx_status is not None else None
+            if mlx is not None:
+                document["memory"]["mlx"] = mlx
         if self._voice is not None:
             document["voice"] = {
                 "active": self._voice.active_id(),
@@ -745,21 +955,35 @@ class JsonApi:
                 "settings": {
                     key: value
                     for key, value in item.items()
-                    if key not in ("references", "reference", "audio", "reference_audio", "clip")
+                    if key
+                    not in (
+                        "references",
+                        "reference",
+                        "pictures",
+                        "audio",
+                        "reference_audio",
+                        "clip",
+                        "source",
+                        ORIGINS,
+                    )
                 },
                 "completed_at": time.time(),
+                **self._reference_metadata(operation["kind"], item, ""),
             }
             if operation.get("private"):
                 del metadata["prompt"], metadata["settings"]
+                metadata.pop("references", None)
             if isinstance(result, VideoResult):
                 metadata.update(
                     width=result.width,
                     height=result.height,
                     num_frames=result.num_frames,
                     frame_rate=result.frame_rate,
+                    duration=round(result.seconds, 4),
                     seed=result.seed,
                     stub=result.stub,
                     loras=lora_document(result.loras),
+                    lora_skips=lora_skip_document(result.lora_skips),
                 )
             if isinstance(result, MusicResult):
                 metadata.update(
@@ -865,7 +1089,9 @@ class JsonApi:
     def video_plan(self, payload: Mapping[str, object]) -> dict[str, Any]:
         """What the run of this body would do, on the video model it names or the active one.
         Like an image plan, it switches nothing and records no operation."""
-        mode = str(payload.get("mode") or "generate")
+        mode = video_mode(payload)
+        # A plan refuses a mode the model does not declare, as its run would.
+        self._refuse_undeclared_mode(str(payload.get("backend") or ""), mode)
         return self._plan_document(self._video_backend().plan(self._plan_payload(payload, mode, "video")))
 
     def voice_plan(self, payload: Mapping[str, object]) -> dict[str, Any]:
@@ -982,6 +1208,27 @@ class JsonApi:
         if self._video is None:
             raise StudioError("Video generation is not configured.")
         return self._video
+
+
+def _with_item_source(item: Mapping[str, object], body: Mapping[str, Any], reads: ResultReads) -> dict[str, Any]:
+    """A batch item resolved, with the origins of the body's own media that it inherits. An
+    item takes each field it leaves out from the body, so it takes that field's origin too."""
+    resolved = resolve_request(item, reads)
+    if ORIGINS in body:
+        # Set even when empty: the batch merges the body into each item, and an item that
+        # replaces a field must not take the body's origin for it.
+        inherited = {field: origin for field, origin in body[ORIGINS].items() if field not in item}
+        resolved[ORIGINS] = {**inherited, **resolved.get(ORIGINS, {})}
+    return resolved
+
+
+def _without_origins(body: Mapping[str, Any]) -> dict[str, Any]:
+    """A body as sent, less the origins a client may not write, at its top and in each item."""
+    stripped = {key: value for key, value in body.items() if key != ORIGINS}
+    items = body.get("items")
+    if isinstance(items, list):
+        stripped["items"] = [_without_origins(item) if isinstance(item, Mapping) else item for item in items]
+    return stripped
 
 
 def visible(record: Mapping[str, Any], viewer: str) -> bool:

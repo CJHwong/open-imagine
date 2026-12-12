@@ -226,7 +226,11 @@ with sync_playwright() as tool:
             set(gallery.locator(".voice-clip").evaluate_all("tiles => tiles.map(tile => tile.dataset.takeId)"))
         ),
     )
-    check("a successful generation clears its script", page.locator("#voice-text").input_value() == "")
+    # The run keeps its script, by the user's decisions of 2026-12-11 and 2026-12-12.
+    check(
+        "a successful generation keeps its script",
+        page.locator("#voice-text").input_value() == "A third gallery sentence.",
+    )
     choose_voice_profile(page)
     page.locator("#voice-text").fill("A third gallery sentence.")
     gallery.locator(f'.voice-clip[data-take-id="{old_ids[0]}"]').click()

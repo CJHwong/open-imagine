@@ -8,6 +8,9 @@ from PIL import Image
 
 from studio.l1_entities.errors import StudioError
 from studio.l1_entities.image_estimate import estimate_image
+from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image import (
+    minimax_h3_image_backend_gateway as h3_image_module,
+)
 from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabilities import (
     EDIT_SIZES,
     SIZES,
@@ -459,3 +462,22 @@ def test_a_look_this_model_refused_is_not_offered():
     camera = next(row for row in capabilities.mode("generate").looks if row.name == "Camera")
     assert "Top-down" not in dict(camera.options)
     assert all(template.name != "Mark a region" for template in capabilities.mode("edit").templates)
+
+
+def test_a_prepare_checks_the_weights_then_builds_the_stage_child_environment(tmp_path, monkeypatch):
+    built = []
+    monkeypatch.setattr(h3_image_module, "build_script_environment", built.append)
+
+    gateway(None, tmp_path).prepare()
+
+    assert built == [Path(h3_image_module.__file__).with_name("minimax_h3_image_child.py")]
+    assert built[0].is_file()
+
+
+def test_a_prepare_with_missing_weights_refuses_before_any_build(tmp_path, monkeypatch):
+    built = []
+    monkeypatch.setattr(h3_image_module, "build_script_environment", built.append)
+
+    with pytest.raises(InvalidJob, match="weights are missing"):
+        MinimaxH3ImageBackendGateway(str(tmp_path / "missing"), None).prepare()
+    assert built == []

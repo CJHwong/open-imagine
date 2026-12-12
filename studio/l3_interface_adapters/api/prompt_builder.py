@@ -1,9 +1,9 @@
 """Compose the prompt aids declared by the selected model."""
 
-import re
 from collections.abc import Mapping
 from typing import Any
 
+from studio.l1_entities.capabilities import REGION_MARKER, TEMPLATE_BLANK
 from studio.l1_entities.errors import InvalidJob
 
 ENDINGS = ".!?\u3002\uff01\uff1f"
@@ -59,7 +59,7 @@ def _template(body: dict[str, Any], mode: Mapping[str, Any]) -> str:
     if template is None:
         raise InvalidJob("Choose a template offered by this model and mode")
     if not isinstance(values, Mapping):
-        raise InvalidJob("template_values must map each bracket name to text")
+        raise InvalidJob("template_values must map each {{blank}} name to text")
 
     if not isinstance(locale, str):
         raise InvalidJob("template_locale must be a language code")
@@ -68,13 +68,16 @@ def _template(body: dict[str, Any], mode: Mapping[str, Any]) -> str:
     )
     text = translated["text"] if translated else template["text"]
 
-    def substitute(match: re.Match) -> str:
-        value = values.get(match.group(1))
+    def filled(name: str) -> str:
+        value = values.get(name)
         if not isinstance(value, str) or not value.strip():
-            raise InvalidJob("Fill template field: " + match.group(1))
+            raise InvalidJob("Fill template field: " + name)
         return value.strip()
 
-    return re.sub(r"\[([^\]\n]+)\]", substitute, text)
+    text = TEMPLATE_BLANK.sub(lambda match: filled(match.group(1)), text)
+    if REGION_MARKER in text:
+        text = text.replace(REGION_MARKER, filled(REGION_MARKER[1:-1]))
+    return text
 
 
 def _looks(selections: object, mode: Mapping[str, Any]) -> tuple[str, str]:

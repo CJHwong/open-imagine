@@ -16,6 +16,7 @@ def test_layout_recipe_keeps_virtual_look_time_samples_both_stages_and_loads_rea
     class Pipeline:
         model_dir = tmp_path
         upsampler = None
+        generate_audio = True
 
         def load(self):
             events.append("original load")
@@ -62,4 +63,5 @@ def test_layout_recipe_keeps_virtual_look_time_samples_both_stages_and_loads_rea
     pipeline.load()
     pipeline.load()
     assert pipeline.upsampler == "trained upscaler"
+    assert pipeline.generate_audio is False
     assert events == ["cli", 7, 9, "weights loaded", "original load", "original load"]

@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from studio.l2_use_cases.boundaries.model_readiness_gateway import ModelReadinessGateway
 from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewriterGateway
@@ -34,7 +35,7 @@ from studio.l2_use_cases.switch_music_backend_use_case import SwitchMusicBackend
 from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackendUseCase
 from studio.l2_use_cases.switch_voice_backend_use_case import SwitchVoiceBackendUseCase
 from studio.l3_interface_adapters.api.json_api import JsonApi
-from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+from studio.l3_interface_adapters.api.resource_admission import OS_RESERVE_GIB, ResourceAdmission
 from studio.l3_interface_adapters.controllers.form_controller import FormController
 from studio.l3_interface_adapters.controllers.music_controller import MusicController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController
@@ -74,6 +75,8 @@ from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions imp
     storage_definitions,
 )
 from studio.l3_interface_adapters.gateways.model_registration.installed_model_catalog import InstalledModelCatalog
+from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
+from studio.l3_interface_adapters.gateways.rewriter_lifecycle_gateway import RewriterLifecycle
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
 from studio.l3_interface_adapters.gateways.stub.music_backend_gateway import StubMusicBackendGateway
 from studio.l3_interface_adapters.gateways.stub.video_backend_gateway import StubVideoBackendGateway
@@ -96,7 +99,7 @@ from studio.l4_frameworks_and_drivers.model_readiness_gateway import (
 from studio.l4_frameworks_and_drivers.python_entry_points import entry_points
 from studio.l4_frameworks_and_drivers.studio import Studio as Studio
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
-from studio.l4_frameworks_and_drivers.system_memory import memory_headroom
+from studio.l4_frameworks_and_drivers.system_memory import memory_headroom, mlx_allocation
 
 IMAGE_BACKEND_FACTORIES = backend_factories("image", SubprocessRunner().execute)
 VIDEO_BACKEND_FACTORIES = backend_factories("video", SubprocessRunner().execute)
@@ -127,9 +130,19 @@ def _configured(config) -> set[str]:
     }
 
 
+# Beside the private results: one empty file per model whose prepare has not finished.
+UNFINISHED_PREPARES = Path.home() / ".local" / "share" / "open-imagine" / "unfinished-prepares"
+
+
 def model_readiness(config) -> FileModelReadinessGateway:
     """Each configured built-in model's files, read from disk on every question."""
-    return FileModelReadinessGateway(model_bundles(host_providers(), config, _configured(config)), hub_cache())
+    providers = host_providers()
+    return FileModelReadinessGateway(
+        model_bundles(providers, config, _configured(config)),
+        hub_cache(),
+        unfinished_dir=UNFINISHED_PREPARES,
+        setups={provider.backend_id: provider.setup for provider in providers if provider.setup},
+    )
 
 
 def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, float]]:
@@ -141,6 +154,7 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
     """
     services = ModelServices(SubprocessRunner().execute)
     configured = _configured(config)
+    available = available_engines()
     targets = [
         (
             provider.backend_id,
@@ -148,16 +162,88 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
             provider.rewriter(config, provider.backend_id, services=services) if provider.rewriter else None,
         )
         for provider in host_providers()
-        if provider.backend_id in configured
+        if provider.backend_id in configured and provider.engine in {"", *available}
     ]
     return PrepareModelsUseCase(model_readiness(config)).execute(targets, on_start)
 
 
-def resident_memory() -> dict[str, float]:
-    """The idle footprint of each built-in model that declares one."""
+def resident_memory(config: Config) -> dict[str, float]:
+    """The boundary budget of each built-in model that declares one, and of each rewriter
+    that declares one, under the rewriter's own slot. This is the most a model can hold."""
+    providers = host_providers()
     return {
-        provider.backend_id: provider.resident_gib for provider in host_providers() if provider.resident_gib is not None
+        **{
+            provider.backend_id: footprint
+            for provider in providers
+            if (
+                footprint := _declared_footprint(
+                    provider.resident_gib_for_config(config)
+                    if provider.resident_gib_for_config is not None
+                    else provider.resident_gib
+                )
+            )
+            is not None
+        },
+        **{
+            rewriter_slot(provider.backend_id): footprint
+            for provider in providers
+            if (
+                footprint := _rewriter_footprint(
+                    provider.rewriter_resident_gib_for_config, config, provider.rewriter_resident_gib
+                )
+            )
+            is not None
+        },
     }
+
+
+def resident_credits(config: Config) -> dict[str, float]:
+    """The memory each built-in model certainly holds while loaded, for an admission credit
+    and a reclaim, under the rewriter's own slot. Only a declared lower bound counts; a
+    boundary budget is never a credit by default."""
+    providers = host_providers()
+
+    def declared(provider):
+        if provider.resident_credit_gib_for_config is not None:
+            return provider.resident_credit_gib_for_config(config)
+        return provider.resident_credit_gib
+
+    return {
+        **{
+            provider.backend_id: credit
+            for provider in providers
+            if (credit := _declared_footprint(declared(provider))) is not None
+        },
+        **{
+            rewriter_slot(provider.backend_id): credit
+            for provider in providers
+            if (
+                credit := _rewriter_footprint(
+                    provider.rewriter_credit_gib_for_config, config, provider.rewriter_credit_gib
+                )
+            )
+            is not None
+        },
+    }
+
+
+def _declared_footprint(declared: float | Callable[[], float | None] | None) -> float | None:
+    if callable(declared):
+        return cast(Callable[[], float | None], declared)()
+    return declared
+
+
+def _rewriter_footprint(
+    for_config: Callable[[Config], float | None] | None, config: Config, static: float | None
+) -> float | None:
+    """The rewriter figure for this configuration, or the static figure when the build
+    does not change it."""
+    return for_config(config) if for_config is not None else static
+
+
+def rewriter_slot(backend_id: str) -> str:
+    """The residency's name for a backend's prompt rewriter."""
+    return f"{backend_id}:rewriter"
 
 
 def build_image_backends(config: Config, plugins: InstalledModelCatalog | None = None, stub: bool = False) -> dict:
@@ -318,12 +404,12 @@ def create_studio(
     if config.memory_policy == "boundary":
         total_memory_gib = STUB_MEMORY_GIB if stub else memory_headroom()[0] / GIB
     connect = None
-    if config.connect_enabled:
-        assert config.connect_identity_path is not None  # load_config always resolves it
+    if config.connect_identity_path is not None:
         connect = DumbpipeTransport(
             config.connect_dumbpipe_path or None,
             config.connect_identity_path,
             port or config.connect_studio_port,
+            allow=config.connect_allow,
         )
     return assemble_studio(
         backends,
@@ -361,7 +447,8 @@ def create_studio(
             if config.settings_path is not None and not stub
             else InMemoryStudioSettingsGateway(config.require_memory_estimate)
         ),
-        resident_memory=resident_memory(),
+        resident_memory=resident_memory(config),
+        resident_credits=resident_credits(config),
         readiness=None if stub else model_readiness(config),
         memory_policy=config.memory_policy,
         memory_boundary_percent=config.memory_boundary_percent,
@@ -397,6 +484,7 @@ def assemble_studio(
     settings: StudioSettingsGateway | None = None,
     model_storage=None,
     resident_memory: dict[str, float] | None = None,
+    resident_credits: dict[str, float] | None = None,
     memory_policy: str = "immediate",
     memory_boundary_percent: int = 84,
     total_memory_gib: float | None = None,
@@ -446,11 +534,21 @@ def assemble_studio(
     boundary_gib = None
     if memory_policy == "boundary" and total_memory_gib is not None:
         boundary_gib = total_memory_gib * memory_boundary_percent / 100
+    # A rewriter with a measured footprint gets a slot, so the residency counts it while it
+    # stays loaded between presses. Its release runs on the GPU thread, like its rewrite.
+    kept_rewriters = {
+        rewriter_slot(backend_id): RewriterLifecycle(ThreadConfinedPromptRewriter(one, gpu))
+        for backend_id, one in rewriters.items()
+        if rewriter_slot(backend_id) in (resident_memory or {})
+    }
     residency = InMemoryModelResidencyGateway(
-        runtimes,
+        {**runtimes, **kept_rewriters},
         policy=memory_policy,
         boundary_gib=boundary_gib,
         footprints=resident_memory,
+        credits=resident_credits,
+        expendable=tuple(kept_rewriters),
+        free_gib=(lambda: resource_memory_headroom()[1] / GIB - OS_RESERVE_GIB) if resource_memory_headroom else None,
     )
     # A run claims through the gate, so it never loads a model a prepare has not proved.
     gated = ReadyModelResidency(residency, readiness)
@@ -460,6 +558,13 @@ def assemble_studio(
             memory_estimates if memory_estimates is not None else CatalogMemoryEstimateGateway({}),
             settings,
             residency.resident_gib,
+            residency.reclaimable_gib,
+            residency.expendable_gib,
+            residency.release_expendable,
+            residency.evictable_gib,
+            residency.release_evictable,
+            residency.warm_release_gib,
+            residency.free,
         )
         if resource_memory_headroom
         else None
@@ -489,6 +594,7 @@ def assemble_studio(
             engine_lock=engine_lock,
             rewriter=rewriter,
             residency=gated,
+            rewriter_slots=tuple(kept_rewriters),
         ),
         read_progress=ReadProgressUseCase(progress),
         cancel=cancel,
@@ -500,6 +606,11 @@ def assemble_studio(
             video_rewriter=video_rewriter,
             engine_lock=engine_lock,
             residency=gated,
+            rewriter_slot=lambda workspace: (
+                rewriter_slot(catalog.active_id())
+                if workspace == "image" and rewriter_slot(catalog.active_id()) in kept_rewriters
+                else None
+            ),
         ),
         read_rewrite_progress=ReadRewriteProgressUseCase(rewrite_progress),
         cancel_rewrite=CancelRewriteUseCase(rewrite_progress),
@@ -544,6 +655,7 @@ def assemble_studio(
         inspect_storage=InspectModelStorageUseCase(model_storage) if model_storage else None,
         remove_assets=RemoveModelAssetsUseCase(model_storage, engine_lock, residency) if model_storage else None,
         memory_status=residency.status,
+        mlx_status=mlx_allocation,
         build=build_identity(),
         prepare=PrepareModelUseCase(
             engine_lock,
@@ -554,6 +666,8 @@ def assemble_studio(
                 for backend_id, one in {**rewriters, **(video_rewriters or {})}.items()
             },
             readiness,
+            PREPARE_PROCESSES,
+            rewriter_slot=rewriter_slot,
         ),
         readiness=readiness,
     )

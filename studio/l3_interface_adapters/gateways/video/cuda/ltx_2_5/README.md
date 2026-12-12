@@ -8,6 +8,60 @@ For normalized video, it converts one frame at a time. This avoids the exporter'
 
 For other values, it passes the original array to the exporter. This preserves its warnings and error behavior.
 
+## Edit
+
+The effects use pinned official IC-LoRAs and `LTX2InContextPipeline`. The editor shares
+the resident generator's components. It unloads the adapter after each request, including failures.
+The editor comes from the pipeline constructor, not `from_pipe`. `from_pipe` always casts the
+new pipeline. A BF16 cast turned the text encoder's float32 rotary buffers into BF16, so a later
+Generate with the same seed drew different pixels.
+The reference uses source timestamps at the output frame rate and stays in memory.
+The reference keeps a prefix of 1 + 8k frames. A short reference does not shorten the output.
+
+Layout uses a look image before frame zero, the trained latent upsampler, and three refinement
+steps. It retains the source clip and the effect adapter in both stages. Upscale 2x uses a
+reference at half the output size. Custom remains unavailable: repaint and snow prompts did not
+change their test clips.
+
+On 2026-12-02, isolated Studio API runs on a DGX Spark measured the system memory below its
+available-memory baseline. Times include the cold model load. Each output ran at 24 fps.
+
+| Effect | Output | Time (s) | Peak (GiB) | Visible result |
+|---|---|---:|---:|---|
+| Day to night | 768 x 448 x 97 | 110.60 to 125.69 | 87.73 | Night lighting, same car and motion |
+| Water simulation | 1280 x 704 x 97 | 236.30 | 91.37 | Water, reflections and splashes |
+| Clean plate | 1024 x 576 x 49 | 99.36 to 125.63 | 87.21 | Removed moving passengers, kept a parked motorcycle |
+| Deblur | 960 x 544 x 121 | 164.74 | 92.07 | Sharper cup, spoon and wood grain |
+| Decompression | 960 x 544 x 121 | 165.97 | 90.90 | Removed blocks, changed some fine detail |
+| Restore | 960 x 544 x 97 | 156.80 | 91.83 | Removed scratches and flicker, guessed color |
+| Upscale 2x | 768 x 768 x 49 | 89.24 | 84.60 | Doubled dimensions, added detail |
+| Layout to Render | 1920 x 1088 x 65 | 300.74 | 97.92 | Added the look to moving clay geometry |
+
+Memory admission uses a separate bound for each measured effect and output geometry. Other
+geometries remain unmeasured. A Generate after Day to night used the same child and returned daylight.
+
+## Audio track
+
+A supplied track is audio conditioning, not generated sound. The child encodes it to the
+audio VAE's latent space and passes it to `LTX2DFRPipeline` as `audio_latents` with
+`freeze_audio`, so the audio stream stays clean while the video branch cross-attends to it.
+With sound enabled, the child resamples the supplied track to the output rate and trims it to
+the clip. The exporter encodes that track as AAC in the MP4.
+
+The mel front end is the official `ltx_core.model.audio_vae.AudioProcessor`: torchaudio
+`MelSpectrogram` at the VAE's own settings (16 kHz, n_fft 1024, hop 160, 64 slaney bins,
+power 1.0), then `log(clamp(mel, 1e-5))`, then a permute to `[batch, channels, time,
+bins]`. The vocoder's own mel runs at hop 80 for bandwidth extension and is not this front
+end; using it puts the conditioning at the wrong frame rate.
+The centered transform needs at least 513 samples per channel after resampling to 16 kHz.
+This is about 32.1 ms of audio.
+
+Measured on the DGX Spark on 2026-11-30, seed 7250, a 1280 x 704, 121-frame clip with a
+keyframe and 5.04 s of speech: 147.7 s for the distilled eight-step run, load excluded. The
+supplied track returns at envelope correlation 0.901 at zero offset. With the same seed,
+keyframe and prompt but no track, the mouth holds one expression through the line; with the
+track it opens and closes with the speech and closes at the pause onset.
+
 The child compiles the transformer's repeated block once it is on the GPU
 (`compile_repeated_blocks`, static shapes). Each new size or frame count compiles again on its
 first run, and later runs at that shape reuse it.

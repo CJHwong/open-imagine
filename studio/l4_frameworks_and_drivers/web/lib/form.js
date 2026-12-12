@@ -13,7 +13,7 @@
 // modules for the same reason, and every later door is handed on to it.
 
 import './focus-editor.js';
-import {t, plural} from './i18n.js';
+import {t, plural, refusal} from './i18n.js';
 import {navigate} from './navigation.js';
 import {isImageFile, readImageFile} from './image-import.js';
 import {spell} from './time-format.js';
@@ -88,8 +88,9 @@ function followModeChoices(preserveValues) {
 // its default the first time a mode applies it, because a range input never
 // starts empty: it reads as the middle of its range, and the new range clamps
 // that to a value that fits, such as 10 for a guidance of 1 to 10. A
-// choice param takes the mode's default on every switch, because a mode
-// switch starts over: an edit keeps the image's shape, a generate is square.
+// choice param takes the mode's default here. Size and resolution then follow
+// openModeChoices: a press on a mode tab gives each mode back its own last pick,
+// and its default only until it has one.
 function applyParams(preserveValues = false) {
   const form = page.el.form;
   form.querySelectorAll('[data-param]').forEach(function (node) {
@@ -108,6 +109,10 @@ function applyParams(preserveValues = false) {
       && (param.maximum === null || value <= param.maximum);
     if (!input.dataset.applied || (!preserveValues && !fits)) input.value = param.default;
     input.dataset.applied = '1';
+    // A value the model fixes, such as Turbo's 8 steps, reads as the caption beside the label.
+    // A slider that cannot move read as a minimum. The input stays in the form, hidden and not
+    // disabled, so the value is still sent.
+    input.hidden = param.minimum !== null && param.minimum === param.maximum;
   });
   if (preserveValues) return;
   currentMode().params.filter(function (param) { return param.kind === 'choice'; }).forEach(function (param) {
@@ -133,6 +138,12 @@ function referenceLimit() {
   return maxReferences();
 }
 
+// Pictures a model switch brought for a mode this model lacks, such as Edit pictures on a
+// model with no Edit. They stay on the form, and nothing else joins them, until they go.
+function heldReferences() {
+  return page.references().filter(function (one) { return one.heldFor && one.heldFor !== currentMode().id; });
+}
+
 function firstReference() {
   return page.references()[0];
 }
@@ -147,6 +158,7 @@ function renderReferences() {
   const count = page.references().length;
   const form = page.el.form;
   form.classList.toggle('has-ref', count > 0);
+  document.getElementById('reference-field').hidden = !maxReferences() && !count;
   renderEachChoice();
   page.el.referenceInput.multiple = editing();
   document.getElementById('clear-reference').hidden = count < 2;
@@ -172,25 +184,33 @@ function probeSize(entry) {
   probe.src = studioImageDataUrl(entry.b64);
 }
 
-// `source` is the id of the frame the image came from; an upload has none.
-function addReference(b64, name, source, dimensions) {
+// `source` is the id of the frame the image came from; an upload has none. A refusal returns
+// false after its one notice, so a drop of many files stops at the first file refused.
+function addReference(b64, name, source, metadata) {
+  const held = heldReferences();
+  if (held.length) {
+    page.notify('info', plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel));
+    return false;
+  }
   if (referenceLimit() === 1) page.setReferences([]);
   if (!referenceLimit()) {
     // A paste or a drop still reaches here when the field is hidden.
     page.notify('info', t('form.reference.none'));
-    return;
+    return false;
   }
   if (page.references().length >= referenceLimit()) {
     page.notify('info', plural(maxReferences(), t('form.reference.limit')));
-    return;
+    return false;
   }
   const entry = {
     id: 'reference-' + nextReferenceId++,
     b64: b64,
     name: name,
-    width: dimensions?.width || 0,
-    height: dimensions?.height || 0,
+    width: metadata?.width || 0,
+    height: metadata?.height || 0,
     source: source || null,
+    sourceSeed: metadata?.seed,
+    sourceBackend: metadata?.backendId,
   };
   page.references().push(entry);
   probeSize(entry);
@@ -208,7 +228,7 @@ async function addFiles(files) {
     try {
       store?.set('importing', file.name);
       const reference = await readImageFile(file);
-      if (reference) addReference(reference.b64, reference.name, null, reference);
+      if (reference && addReference(reference.b64, reference.name, null, reference) === false) return;
     } catch (error) {
       page.notify('error', error.message);
     } finally {
@@ -223,6 +243,7 @@ async function addFiles(files) {
 // The size chips hold these two arrays, so a new list goes into the same arrays.
 const sizeOptions = [];
 const ratios = [];
+const RATIO_ORDER = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'];
 const resolutionOptions = [];
 
 function readSizes() {
@@ -241,6 +262,10 @@ function readSizes() {
   sizeOptions.forEach(function (option) {
     if (ratios.indexOf(option.ratio) < 0) ratios.push(option.ratio);
   });
+  // One chip order for every model, whatever order a model declares its sizes in. A ratio
+  // outside the list keeps its declared place after the listed ones.
+  const rank = ratio => (RATIO_ORDER.includes(ratio) ? RATIO_ORDER.indexOf(ratio) : RATIO_ORDER.length);
+  ratios.sort((a, b) => rank(a) - rank(b));
 }
 
 function currentOption() {
@@ -267,6 +292,32 @@ function redrawSizes() {
   document.querySelectorAll('size-chips, tier-sizes, edit-sizes, size-caption').forEach(function (node) {
     if (node.requestUpdate) node.requestUpdate();
   });
+}
+
+// The size and resolution each mode last showed. A press on a mode tab opens that mode's own
+// pick, or the mode's default when it has none yet: an edit keeps the reference's shape, so a
+// square picked for a Generate does not follow the pictures into Edit. A restore or a model
+// switch sets the size after the mode, so they keep their own value.
+const choicesByMode = {};
+let shownMode = null;
+
+function rememberModeChoices(preserveParams) {
+  if (!preserveParams) Object.keys(choicesByMode).forEach(function (mode) { delete choicesByMode[mode]; });
+  else if (shownMode) choicesByMode[shownMode] = {size: page.el.sizeSelect.value, resolution: page.el.resolutionSelect.value};
+  shownMode = currentMode().id;
+}
+
+function openModeChoices() {
+  const chosen = choicesByMode[currentMode().id] || {};
+  [page.el.sizeSelect, page.el.resolutionSelect].forEach(function (select) {
+    const spec = paramSpec(select.name);
+    if (!spec) return;
+    const offered = Array.from(select.options).map(function (option) { return option.value; });
+    const value = offered.indexOf(chosen[select.name]) >= 0 ? chosen[select.name] : String(spec.default);
+    if (offered.indexOf(value) >= 0) select.value = value;
+  });
+  pushForm();
+  redrawSizes();
 }
 
 function setSelect(select, value) {
@@ -494,7 +545,7 @@ function openCount() {
   const help = document.createElement('p');
   help.className = 'control-help menu-help';
   help.id = 'count-help';
-  help.textContent = t('page.count.title');
+  help.textContent = t(editing() ? 'page.count.titleEdit' : 'page.count.title');
   countMenu.append(help);
   page.el.countToggle.setAttribute('aria-describedby', help.id);
   for (let count = 1; count <= countLimit(); count++) {
@@ -524,8 +575,49 @@ function renderStrength() {
     t('form.strength.hint', {run: stepsToRun(), steps: steps});
 }
 
+// A result can outlive its gallery entry in a saved draft. Keep its seed with
+// the reference, and compare digits exactly even beyond Number.MAX_SAFE_INTEGER.
+function seedForEdit(entry) {
+  const field = document.getElementById('seed');
+  const value = field.value.trim();
+  if (!currentMode().avoid_reference_seed) {
+    if (!value) field.value = entry.seed;
+  } else if ((!entry.backendId || entry.backendId === page.studio.backend.id)
+      && /^\d+$/.test(value) && /^\d+$/.test(entry.seed) && BigInt(value) === BigInt(entry.seed)) {
+    field.value = '';
+  }
+  refreshForm();
+}
+
+function replaysSeed(seed, count) {
+  const each = chosenEach();
+  const refs = page.references();
+  return refs.some(function (ref, index) {
+    if (ref.sourceBackend && ref.sourceBackend !== page.studio.backend.id) return false;
+    if (!/^\d+$/.test(ref.sourceSeed)) return false;
+    const offset = BigInt(ref.sourceSeed) - seed;
+    return offset >= 0n && offset < BigInt(count) && (!each || Number(offset) % refs.length === index);
+  });
+}
+
+function avoidSeedReplay(parameters) {
+  if (!currentMode().avoid_reference_seed || String(parameters.seed || '').trim()) return;
+  if (!page.references().some(ref => ref.sourceSeed != null)) return;
+  // Keep the field random across runs, including if the random draw collides
+  // with a reference later in a sequential batch.
+  let seed = BigInt(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000001);
+  while (replaysSeed(seed, parameters.count)) seed = (seed + 1n) % 1000000001n;
+  parameters.seed = String(seed);
+}
+
 function renderClearSeed() {
-  document.getElementById('clear-seed').hidden = !document.getElementById('seed').value.trim();
+  const field = document.getElementById('seed');
+  const value = field.value.trim();
+  document.getElementById('clear-seed').hidden = !value;
+  const warn = currentMode().avoid_reference_seed && /^\d+$/.test(value) && replaysSeed(BigInt(value), imageCount());
+  document.getElementById('seed-replay').hidden = !warn;
+  if (warn) field.setAttribute('aria-describedby', 'seed-replay-text');
+  else field.removeAttribute('aria-describedby');
 }
 
 // mflux skips the start of the schedule for a starting image:
@@ -614,6 +706,27 @@ function targetPixels() {
   return current ? current.width * current.height : 1024 * 1024;
 }
 
+// The reference pixels one image attends to, for an engine that resizes each reference's
+// short edge into the estimate's `reference_short_edge`. A batch of one result each carries
+// one picture a run, so it takes the mean. A picture that did not load yet adds nothing.
+function referencePixels(model) {
+  if (!model || !model.reference_short_edge) return 0;
+  const low = model.reference_short_edge[0];
+  const high = model.reference_short_edge[1];
+  const total = page.references().filter((entry) => entry.width && entry.height).reduce((sum, entry) => {
+    const short = Math.min(entry.width, entry.height);
+    const scale = Math.min(Math.max(short, low), high) / short;
+    return sum + entry.width * entry.height * scale * scale;
+  }, 0);
+  return chosenEach() && page.references().length ? total / page.references().length : total;
+}
+
+// The pixels the step cost reads: the output's, and the references' for an engine that
+// attends to them.
+function costPixels() {
+  return targetPixels() + referencePixels(estimateModel());
+}
+
 // Seconds per step for the form as it stands, from what this device has
 // shown so far or else from the backend's constants.
 function stepSeconds(estimate) {
@@ -625,7 +738,7 @@ function stepSeconds(estimate) {
   const learned = page.learnedCost[costKey()];
   const cost = learned === undefined
     ? costModel.step_cost * passes * referenceFactor(costModel) : learned;
-  return cost * Math.pow(targetPixels() / 1e6, costModel.exponent);
+  return cost * Math.pow((targetPixels() + referencePixels(costModel)) / 1e6, costModel.exponent);
 }
 
 function estimate() {
@@ -639,7 +752,9 @@ function estimate() {
   const measuredSteps = costModel.strength_scales_steps && page.references().length
     ? stepsToRun() : steps;
   const perStep = stepSeconds(costModel);
-  const overhead = costModel.overhead_per_image ? count * costModel.overhead : costModel.overhead;
+  // Each image pays the fixed cost of every reference it carries, such as its encode.
+  const encode = count * (costModel.per_reference_seconds || 0) * engineReferences();
+  const overhead = (costModel.overhead_per_image ? count * costModel.overhead : costModel.overhead) + encode;
   const time = t('form.estimate.about', {time: spell(count * measuredSteps * perStep + overhead)});
   return images ? t('form.estimate.both', {images: images, time: time}) : time;
 }
@@ -659,6 +774,18 @@ function areaName(colour) {
   return AREA_NAMES[name] ? t(AREA_NAMES[name]) : name;
 }
 
+// A model switch keeps every picture, so a form can hold more than this mode takes. The run
+// waits for the user to choose which go, rather than the page sending a subset. A rewrite
+// sends the same pictures, so it waits for the same reason.
+function pictureBlocker() {
+  const held = heldReferences();
+  if (held.length) return plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel);
+  const extra = page.references().length - (referenceLimit() || 0);
+  if (extra <= 0) return '';
+  return plural(extra, t(referenceLimit() ? 'form.reason.tooManyReferences' : 'form.reason.noReferencesHere'))
+    .replace('{max}', String(referenceLimit() || 0));
+}
+
 function blocker() {
   const region = page.region();
   // A press writes into this form, and a run frees the rewriter the press is writing with:
@@ -666,6 +793,8 @@ function blocker() {
   // a run waits for the press. The keyboard shortcut obeys this for free, since it asks the
   // button's own disabled state.
   if (rewriteStage !== 'idle') return t('form.reason.rewrite');
+  const pictures = pictureBlocker();
+  if (pictures) return pictures;
   if (editing() && !page.references().length) return t('form.reason.noReference');
   // With a region marked, the per area rows are the prompt, so the field is not
   // asked for one.
@@ -721,8 +850,11 @@ function blocker() {
   return '';
 }
 
+// `busy()` is true for any image run, this tab's or another client's. This tab's own run
+// draws the button itself, so only that one returns here. Another client's run says so:
+// on a wide screen the panel notice is hidden, and the sub line is the reason left.
 function renderRunButton() {
-  if (page.busy()) return;
+  if (page.busy() && !page.sharedBusy()) return;
   if (page.sharedBusy()) {
     page.el.go.disabled = true;
     page.el.goSub.textContent = t('form.busy.shared');
@@ -853,12 +985,18 @@ function pushGallery() {
 
 function growPrompt() {
   const promptInput = page.el.promptInput;
-  promptInput.style.height = 'auto';
-  promptInput.style.height = Math.min(promptInput.scrollHeight + 2, 320) + 'px';
+  // Measure the words alone, so the CSS min-height is the one floor: 112 px at rest, 160 px
+  // focused. An auto height reads the rows attribute, and a measure under the focused floor stays
+  // as the box's height after the focus leaves.
+  promptInput.style.minHeight = '0';
+  promptInput.style.height = '0';
+  const height = promptInput.scrollHeight + 2;
+  promptInput.style.minHeight = '';
+  promptInput.style.height = Math.min(height, 320) + 'px';
 }
 
 // Templates come from the backend, tuned on its model.
-const PLACEHOLDER = /\[[^\]\n]+\]/;
+const PLACEHOLDER = globalThis.STUDIO_TEMPLATE_BLANK;
 
 // The list is rebuilt on each open, because it follows the current mode. The
 // header and the hint are not items, so arrow keys and Tab skip them.
@@ -900,7 +1038,7 @@ function useTemplate(text) {
   selectPlaceholder(0);
 }
 
-// Selects the next [placeholder] at or after a position, so typing replaces
+// Selects the next {{blank}} at or after a position, so typing replaces
 // it. Returns false when none is left, and Tab then moves focus as usual.
 function selectPlaceholder(from) {
   const found = PLACEHOLDER.exec(page.el.promptInput.value.slice(from));
@@ -1039,6 +1177,7 @@ function setLoraPicks(picks) {
 
 function applyMode(preserveParams = false) {
   const form = page.el.form;
+  rememberModeChoices(preserveParams);
   form.classList.toggle('mode-edit', editing());
   form.classList.toggle('mode-generate', !editing());
   page.el.promptInput.placeholder = currentMode().prompt_hint;
@@ -1046,7 +1185,8 @@ function applyMode(preserveParams = false) {
   document.getElementById('look').hidden = !currentMode().looks.length;
   // A mode that takes no picture, such as Generate on a model without a starting image,
   // shows no place to add one.
-  document.getElementById('reference-field').hidden = !maxReferences();
+  // Pictures a model switch left on the form stay in sight, so they can be removed.
+  document.getElementById('reference-field').hidden = !maxReferences() && !page.references().length;
   renderLoras();
   // The choice is drawn only where the mode declares it, and the caption says which way it is
   // set, so a mode that composes and nothing else never shows the control or its note.
@@ -1059,7 +1199,9 @@ function applyMode(preserveParams = false) {
   raisedFrom = null;
 }
 
-// A mode the backend lacks stays in view, disabled, so the page keeps its shape.
+// A mode the backend lacks stays in view, disabled, so the page keeps its shape. The reason
+// is the tab's tip, and a sentence under the bar would push the form down. The mode bar's
+// description carries the same words for a screen reader, in a node the eye does not see.
 function setupModes() {
   const form = page.el.form;
   const unavailable = [];
@@ -1067,14 +1209,17 @@ function setupModes() {
     const spec = page.modes[radio.value];
     const label = form.querySelector('label[for=' + radio.id + ']');
     radio.disabled = !spec;
-    if (spec) label.lastChild.textContent = spec.label;
-    else unavailable.push(t('form.mode.missing', {
+    delete label.dataset.tip;
+    if (spec) {
+      label.lastChild.textContent = spec.label;
+      return;
+    }
+    label.dataset.tip = t('form.mode.missing', {
       backend: page.studio.backend.name, mode: label.textContent.trim().toLowerCase(),
-    }));
+    });
+    unavailable.push(label.dataset.tip);
   });
-  const help = document.getElementById('image-mode-help');
-  help.textContent = unavailable.join(' ');
-  help.hidden = !unavailable.length;
+  document.getElementById('image-mode-help').textContent = unavailable.join(' ');
   const first = form.querySelector('input[name=mode]:not(:disabled)');
   if (form.querySelector('input[name=mode]:checked').disabled) first.checked = true;
 }
@@ -1186,6 +1331,8 @@ function rewriteBlocker(items) {
   if (rewriteStage === 'writing') return '';
   if (page.sharedBusy()) return t('form.busy.shared');
   if (runInFlight()) return t('form.rewrite.waitRun');
+  const pictures = video() ? '' : pictureBlocker();
+  if (pictures) return pictures;
   return items.length ? '' : rewriteGuidance(items);
 }
 
@@ -1217,9 +1364,35 @@ function renderRewriteButton() {
     button.setAttribute('aria-disabled', String(Boolean(reason)));
     const help = document.getElementById(id + '-help');
     help.textContent = reason || (stage ? t(stage.key) : rewriteGuidance(items));
-    help.hidden = button.hidden;
+    // The line is the button's description either way. A blocked button's reason is not drawn:
+    // a press says why. The guidance and a running rewrite's stage stay, because they tell
+    // what a press will cost, such as one rewrite per image.
+    const blocked = Boolean(reason) && !stage;
+    // An empty box blocks with the guidance's own words. That line keeps its place undrawn,
+    // so the first letter shows it without pushing the panel down.
+    const unwritten = blocked && reason === rewriteGuidance(items);
+    help.hidden = button.hidden || (blocked && !unwritten);
+    help.classList.toggle('held', !button.hidden && unwritten);
+    const room = document.getElementById(id + '-room');
+    room.textContent = rewriteOtherLine(items);
+    room.hidden = help.hidden;
+    // With neither line shown, the cell goes too, or it keeps the field's gap for nothing.
+    help.parentElement.hidden = help.hidden;
   });
 
+}
+
+// The other text the Rewrite line can hold, which only sizes the line's cell: the empty box's
+// reason once there are words, and while the box is empty, the guidance its first words bring.
+function rewriteOtherLine(items) {
+  return items.length ? rewriteGuidance([]) : rewriteGuidance(firstWordItems());
+}
+
+// What the first words in the box make: one instruction per picture in a batch, else the prompt.
+function firstWordItems() {
+  if (video()) return [{kind: 'video'}];
+  if (eachOffered()) return page.references().map(function (_, place) { return {kind: 'image', place: place}; });
+  return [{kind: 'prompt'}];
 }
 
 // What the button promises, in the mode on screen. A generate run draws a picture and has
@@ -1344,7 +1517,7 @@ async function askRewriter(prompt, pictures) {
   body.set('workspace', inVideo ? 'video' : 'image');
   body.set('prompt', prompt);
   body.set('references', JSON.stringify(inVideo ? page.videoReferences() : images));
-  const answer = await fetch('/rewrite', { method: 'POST',
+  const answer = await document.getElementById('model-download').post('/rewrite', { method: 'POST',
     headers: {'X-Studio-Client': page.clientId, 'X-Studio-Library': page.libraryId}, body: body });
   const text = await answer.text();
   let result = null;
@@ -1355,7 +1528,7 @@ async function askRewriter(prompt, pictures) {
     result = null;
   }
   if (!result) throw new Error(t('form.error.rewriteUnavailable'));
-  if (!answer.ok || result.error) throw new Error(result.error || t('form.error.rewriteUnavailable'));
+  if (!answer.ok || result.error) throw new Error(refusal(result.error_code, result.error_values, result.error) || t('form.error.rewriteUnavailable'));
   return result;
 }
 
@@ -1424,17 +1597,46 @@ async function rewriteImage(item) {
 //
 // The Run button is never locked: during a run it is Cancel, and locking it would
 // trap the user with no way out.
-const holds = new Set();
+//
+// A run's reason is `shown` when the shared status bar already names that run. The bar
+// sits above the stage on a wide screen, so there the notice drops those reasons, and the
+// stylesheet hides a notice left with nothing else. On the phone the bar and the panel
+// are different panes, so the notice keeps every reason.
+const holds = new Map();
 let held = [];
 
-function holdPanel(reason, on) {
-  if (on) holds.add(reason);
+function holdPanel(reason, on, shown = false) {
+  if (on) holds.set(reason, shown);
   else holds.delete(reason);
   const notice = document.getElementById('panel-notice');
-  notice.textContent = Array.from(holds).join(' ');
+  notice.replaceChildren(...Array.from(holds, function ([text, inBar], index) {
+    const part = document.createElement('span');
+    part.textContent = (index ? ' ' : '') + text;
+    part.classList.toggle('named-by-bar', inBar);
+    return part;
+  }));
   notice.hidden = !holds.size;
   if (holds.size && !held.length) applyHold();
   else if (!holds.size && held.length) releaseHold();
+  holdPrompts(holds.has(t('form.hold.rewrite')));
+}
+
+// The prompt boxes take typing while a run goes, by the user's decision of 2026-12-11: the
+// run already took its words, and the run button still waits, so runs go one at a time. A
+// rewrite writes into the box itself, so only a rewrite holds them.
+const PROMPT_BOXES = ['prompt', 'video-prompt'];
+let promptsHeld = false;
+
+function holdPrompts(on) {
+  if (on === promptsHeld) return;
+  promptsHeld = on;
+  page.el.form.dataset.promptHeld = String(on);
+  PROMPT_BOXES.forEach(function (id) {
+    const box = document.getElementById(id);
+    box.readOnly = on;
+    if (on) box.setAttribute('aria-disabled', 'true');
+    else box.removeAttribute('aria-disabled');
+  });
 }
 
 // `disabled` is the obvious way to hold a field and it is the wrong one: the
@@ -1442,25 +1644,39 @@ function holdPanel(reason, on) {
 // that way once arrived at the server with no prompt, no mode and no size.
 // `readonly` keeps the value in the request, and a pointer-events block covers
 // the controls readonly cannot reach, which is the selects and the buttons.
+// Neither stops a key, and neither tells a screen reader, so each held control is also
+// `aria-disabled`, and the ones readonly cannot hold leave the tab order.
+function holdControl(control, kind) {
+  held.push([control, kind, control.getAttribute('aria-disabled'), control.getAttribute('tabindex')]);
+  control.setAttribute('aria-disabled', 'true');
+  if (kind === 'pointer') control.setAttribute('tabindex', '-1');
+}
+
+function restoreAttribute(control, name, value) {
+  if (value === null) control.removeAttribute(name);
+  else control.setAttribute(name, value);
+}
+
 function applyHold() {
   held = [];
   page.el.form.dataset.panelHeld = 'true';
-  page.el.form.querySelectorAll('input, textarea, select, button').forEach(function (control) {
+  page.el.form.querySelectorAll('input, textarea, select, button, #refs [role=button]').forEach(function (control) {
     // The Run button is Cancel while a run is going, and each rewrite button is
     // Cancel while its own rewrite is writing, so holding any of them would trap the
     // user with no way out. Rewrite also stays reachable to explain why it must wait.
     if (
       control.id === 'go' || control.id === 'rewrite-toggle'
       || control.id === 'video-generate' || control.id === 'video-rewrite-toggle'
+      || PROMPT_BOXES.indexOf(control.id) >= 0
     ) return;
     const text = control.tagName === 'TEXTAREA' || (control.tagName === 'INPUT' && control.type === 'text');
     if (text) {
       if (control.readOnly) return;
       control.readOnly = true;
-      held.push([control, 'readOnly']);
+      holdControl(control, 'readOnly');
     } else {
       control.style.pointerEvents = 'none';
-      held.push([control, 'pointer']);
+      holdControl(control, 'pointer');
     }
   });
 }
@@ -1471,6 +1687,8 @@ function releaseHold() {
     const control = entry[0];
     if (entry[1] === 'readOnly') control.readOnly = false;
     else control.style.pointerEvents = '';
+    restoreAttribute(control, 'aria-disabled', entry[2]);
+    restoreAttribute(control, 'tabindex', entry[3]);
   });
   held = [];
   // The page's own rules decide which controls stay disabled, so they are asked
@@ -1541,6 +1759,8 @@ const handle = {
   picksHere: picksHere,
   withLook: withLook,
   imageCount: imageCount,
+  seedForEdit,
+  avoidSeedReplay,
   eachPlan: eachPlan,
   typedNegative: typedNegative,
   negativeText: negativeText,
@@ -1550,7 +1770,7 @@ const handle = {
   followsReference: followsReference,
   editResolution: editResolution,
   targetRatio: targetRatio,
-  targetPixels: targetPixels,
+  costPixels: costPixels,
   costKey: costKey,
   estimateModel: estimateModel,
   stepSeconds: stepSeconds,
@@ -1591,6 +1811,7 @@ const handle = {
       editResolution: editResolution,
       followsReference: followsReference,
       lastReference: lastReference,
+      editing: editing,
     });
   },
   useAdvanced: function (detail) {
@@ -1660,8 +1881,13 @@ function wire() {
     el.referenceInput.value = '';
   });
   el.refsZone.addEventListener('click', function () { el.referenceInput.click(); });
+  // Only the zone's own button parts open the chooser. A key on a thumbnail's remove
+  // button bubbles here too, and must still remove that image.
   el.refsZone.addEventListener('keydown', function (event) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
+    // A run holds the references, and a picture that renders during the hold is not in it.
+    if (el.form.dataset.panelHeld === 'true') return;
+    if (!event.target.closest('#refs-empty, .add-tile, #refs-note[role=button]')) return;
     event.preventDefault();
     el.referenceInput.click();
   });
@@ -1689,6 +1915,10 @@ function wire() {
   });
 
   el.countToggle.addEventListener('click', openCount);
+  document.getElementById('seed-randomize').addEventListener('click', function () {
+    document.getElementById('clear-seed').click();
+    document.querySelector('#advanced > summary').focus();
+  });
   document.getElementById('clear-seed').addEventListener('click', function () {
     document.getElementById('seed').value = '';
     refreshForm();
@@ -1709,6 +1939,7 @@ function wire() {
   el.form.querySelectorAll('input[name=mode]').forEach(function (radio) {
     radio.addEventListener('change', function () {
       applyMode(true);
+      openModeChoices();
       page.menus().closeMenus();
       // Keep the current references and settings. A mode can hide an input, but switching
       // back must show the value the person entered.
@@ -1754,7 +1985,7 @@ function wire() {
   // Watching the class the page already sets for a run keeps this out of the run's
   // own start and stop paths, which are easy to get wrong.
   new MutationObserver(function () {
-    holdPanel(t('form.hold.run'), page.busy());
+    holdPanel(t('form.hold.run'), page.busy(), true);
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 

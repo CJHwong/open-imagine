@@ -4,6 +4,8 @@ Both packs use the same engine at 8 bits on Apple Silicon. Each pack declares it
 measured prompt aids and modes here.
 """
 
+from dataclasses import replace
+
 from studio.l1_entities.capabilities import Template
 from studio.l1_entities.video_capabilities import (
     VideoAdapter,
@@ -54,7 +56,25 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import 
 #   Water            1280 x 704 x 97     958.8 s    1142 s
 #
 # Upscale 2x sits off that fit: 986.1 s for a 768 x 1280 x 121 output, 0.62 of the fit's
-# 1598 s. Layout to Render has no timed run, so it takes the fit as it is.
+# 1598 s.
+#
+# Layout to Render has its own fit, from 2026-12-07 on the office M5 Pro with the q8 pack, a
+# fresh studio per run, so every run pays its child's cold load. It was fitted on 10 runs over
+# three output sizes, so its exponent is loosely held, and checked on four runs in two held-out
+# cases. The page shows the fit to the nearest 10 s:
+#
+#   output                               measured                fit
+#   512 x 320 x 49                        40.3, 41.5, 42.8 s      41.5 s
+#   768 x 448 x 49                        71.8 to 79.9 s          75.5 s
+#   1280 x 704 x 49                       200.5, 202.2 s         201.3 s
+#   held out: 768 x 448 x 49, 1920 look   70.0, 71.6 s            75.5 s
+#   held out: 768 x 448 x 97              130.9, 136.8 s         139.1 s
+#
+# The edit fit read 83 s, 318 s and 527 s for 768 x 448 x 49, 768 x 448 x 97 and
+# 1280 x 704 x 49. A straight line in the tokens missed the held-out rows by more, 77.9 s and
+# 142.5 s. The fit takes no pack factor: it was measured on the 8-bit pack, so it reads a 4-bit
+# pack a little long. 1920 x 1088 never finished on a 64 GiB Mac, so a time above
+# 1280 x 704 x 49 is the fit carried past what was measured.
 #
 # The 2026-11-12 sweep through the studio's API measured these, one seed each, the prompt
 # pass on:
@@ -72,6 +92,34 @@ from studio.l3_interface_adapters.gateways.video.ltx_runtime.prompt_aids import 
 # The fit was not refit from these. The audio run took 6.3 times its clip, against the
 # 2.5 factor below, while the keyframes landed near their clip. One factor cannot hold
 # both, and a second seed is needed before either moves.
+#
+# LTX-2.5 on the Mac takes its own Generate figures, from 2026-12-07 on the office M5 Pro
+# with the q8 pack, a fresh studio per run and the prompt pass off. The shape terms stay;
+# a least-squares fit of the seconds against the shape terms gives the scale and one
+# intercept. One intercept, because the runner starts a pipeline per clip, so every run pays
+# the load and no run is warm: a second run in the same studio took 17.9 s against 17.5 s.
+#
+#   output                     measured           fit
+#   384 x 384 x 25             17.5, 17.9 s       16.2 s
+#   768 x 448 x 49             38.1 s             36.3 s
+#   768 x 768 x 97             105.4 s           111.2 s
+#   768 x 768 x 121            132.3 s           141.0 s
+#   1280 x 704 x 97            184.0, 187.6 s    181.0 s
+#   held out: 768 x 768 x 49   58.9 s             56.9 s
+#   held out: 1920 x 1088 x 49 244.4 s           234.1 s
+#   768 x 768 x 97, audio      579.3 s            611.5 s at 5.5 times the clip
+#
+# The audio factor rests on that one run, 5.5 times the plain clip on the same request.
+# The factor multiplies the whole clip, so with the prompt pass on it multiplies those 15 s
+# as well; no audio run with the prompt pass was measured on this base.
+#
+# The old tree 78be854e ran 768 x 768 x 97 in 109.9 s on the same day, one run each, so the
+# speedup since the sweep above is not in this repo's code. The prompt pass, a LoRA and Fast
+# mode were not measured again and keep their figures. No Edit was run, so an Edit keeps
+# the old loads as its floor and setup. LTX-2.3 and the checkpoint packs keep the old fit.
+LTX25_MAC_SCALE = 0.8143
+LTX25_MAC_FIXED_SECONDS = 8.0 + 15.0
+LTX25_MAC_GUIDED_FACTOR = 5.5
 GENERATE_LOAD = (2.33, 0.874)
 GENERATE_STAGE_1 = (2.037, 0.1260)
 GENERATE_STAGE_2 = (2.628, 0.08134)
@@ -83,6 +131,7 @@ LORA_SECONDS = 10.0
 GUIDED_FACTOR = 2.5
 EDIT_SECONDS = (-190.5, 116.45)
 UPSCALE_COST = 0.62
+LAYOUT_SECONDS = (18.08, 20.458, 1.206)
 # The fit holds int4. An int8 pack, such as both base packs, takes 5.6% longer.
 PACK_FACTORS = {"int4": 1.0, "int8": 1.056}
 EXCLUDES = ("weight download", "queue wait")
@@ -112,31 +161,31 @@ def video_estimate(family: str, precision: str) -> VideoEstimate:
 # These three first fills reproduce the API probes from 2026-10-20. The sideways and
 # orbit probes also moved forward, so they do not earn separate templates.
 _CAMERA_SCENE = (
-    "[Subject] rests on [surface]. [Foreground object] stands closer to the camera, "
-    "and [background object] stands behind [subject name]. [light]. "
+    "{{Subject}} rests on {{surface}}. {{Foreground object}} stands closer to the camera, "
+    "and {{background object}} stands behind {{subject name}}. {{light}}. "
 )
 LTX25_TEMPLATES = (
     *VIDEO_TEMPLATES,
     Template(
         "Speak to camera",
         "One speaker, quoted words, fixed camera",
-        "A front-facing medium close-up shows [speaker] against [background]. [light]. "
-        '[Subject pronoun] looks into the lens and clearly says in [language], "[dialogue]" '
-        "[Possessive pronoun] lips and jaw move naturally with each word. "
+        "A front-facing medium close-up shows {{speaker}} against {{background}}. {{light}}. "
+        '{{Subject pronoun}} looks into the lens and clearly says in {{language}}, "{{dialogue}}" '
+        "{{Possessive pronoun}} lips and jaw move naturally with each word. "
         "The camera stays fixed throughout the continuous shot. "
-        "[Possessive pronoun] voice is clear over [sound].",
+        "{{Possessive pronoun}} voice is clear over {{sound}}.",
     ),
     Template(
         "Fixed composition",
         "A still subject with a fixed camera",
-        _CAMERA_SCENE + "The camera stays fixed, holding the same composition. One continuous shot with [sound].",
+        _CAMERA_SCENE + "The camera stays fixed, holding the same composition. One continuous shot with {{sound}}.",
     ),
     Template(
         "Slow push-in",
         "Move closer while the subject stays still",
         _CAMERA_SCENE
-        + "The camera slowly moves toward [subject name], ending in a closer view while [subject name] stays still. "
-        "One continuous shot with [sound].",
+        + "The camera slowly moves toward {{subject name}}, ending in a closer view while {{subject name}} stays still. "
+        "One continuous shot with {{sound}}.",
     ),
 )
 
@@ -349,7 +398,7 @@ def _capabilities(
         max_references=0,
         prompt_label="What to change",
         placeholder="Pick an effect, then describe the change.",
-        run_label="Edit clip",
+        run_label="Edit video",
     )
     return VideoCapabilities(
         backend_id=backend_id,
@@ -390,13 +439,31 @@ def _capabilities(
 
 
 def ltx25_mlx_capabilities() -> VideoCapabilities:
-    return _capabilities(
+    capabilities = _capabilities(
         "ltx_2_5",
         "LTX-2.5",
         "ltx25",
         edit=True,
         fast_mode=True,
-        description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio. Runs on MLX.",
+        description="Multishot clips up to 15 s that keep characters and light across cuts, with sound, guided by keyframes or audio.",
+    )
+    # Layout's own fit was measured on this backend only, so a checkpoint pack keeps the edit fit.
+    adapters = tuple(
+        replace(adapter, seconds=LAYOUT_SECONDS) if adapter.id == "layout-to-render" else adapter
+        for adapter in capabilities.adapters
+    )
+    assert capabilities.estimate is not None
+    return replace(capabilities, adapters=adapters, estimate=_ltx25_mac_estimate(capabilities.estimate))
+
+
+def _ltx25_mac_estimate(shared: VideoEstimate) -> VideoEstimate:
+    """The shared figures with this backend's own Generate fit. An Edit keeps the old loads."""
+    return replace(
+        shared,
+        scale=LTX25_MAC_SCALE,
+        fixed_seconds=LTX25_MAC_FIXED_SECONDS,
+        guided_factor=LTX25_MAC_GUIDED_FACTOR,
+        edit_setup_seconds=GENERATE_FIXED_SECONDS - ENHANCE_SECONDS,
     )
 
 
@@ -405,7 +472,7 @@ def ltx23_mlx_capabilities() -> VideoCapabilities:
         "ltx_2_3",
         "LTX-2.3",
         "ltx23",
-        description="The previous LTX: one continuous shot with sound, guided by keyframes or audio. Runs on MLX.",
+        description="The previous LTX: one continuous shot with sound, guided by keyframes or audio.",
     )
 
 

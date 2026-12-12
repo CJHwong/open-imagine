@@ -5,6 +5,8 @@ contract: the weights its variant fetches, the call it makes, and the JSON it an
 """
 
 import base64
+import builtins
+import ctypes
 import importlib.util
 import io
 import json
@@ -34,6 +36,143 @@ def load_child():
     return module
 
 
+class FakeTensor:
+    def __init__(self, dtype, cloned=False):
+        self.dtype = dtype
+        self.cloned = cloned
+
+    def to(self, dtype):
+        return FakeTensor(dtype)
+
+    def clone(self):
+        return FakeTensor(self.dtype, cloned=True)
+
+    def is_floating_point(self):
+        return self.dtype != "int64"
+
+
+class FakeParameter:
+    def __init__(self, dtype="f32"):
+        self.data = FakeTensor(dtype)
+
+    def is_floating_point(self):
+        return self.data.is_floating_point()
+
+
+class FakeLinear:
+    def __init__(self, bias=True, dtype="f32"):
+        self.weight = FakeParameter(dtype)
+        self.bias = FakeParameter("f32") if bias else None
+
+    def parameters(self, recurse=False):
+        return [self.weight] + ([self.bias] if self.bias is not None else [])
+
+    def buffers(self, recurse=False):
+        return []
+
+
+class FakeConv1d(FakeLinear):
+    pass
+
+
+class FakeEmbedding:
+    def __init__(self, dtype="f32"):
+        self.weight = FakeParameter(dtype)
+
+    def parameters(self, recurse=False):
+        return [self.weight]
+
+    def buffers(self, recurse=False):
+        return []
+
+
+class FakeNorm:
+    def __init__(self, dtype="f32"):
+        self.weight = FakeParameter(dtype)
+        self.bias = FakeParameter(dtype)
+
+    def parameters(self, recurse=False):
+        return [self.weight, self.bias]
+
+    def buffers(self, recurse=False):
+        return []
+
+
+class FakeBuffer:
+    def __init__(self, dtype="int64"):
+        self.data = FakeTensor(dtype)
+
+    def is_floating_point(self):
+        return self.data.is_floating_point()
+
+
+class FakeBufferModule:
+    def __init__(self, dtype="int64"):
+        self.buffer = FakeBuffer(dtype)
+
+    def parameters(self, recurse=False):
+        return []
+
+    def buffers(self, recurse=False):
+        return [self.buffer]
+
+
+class FakeParameterModule:
+    def __init__(self, dtype="int64"):
+        self.weight = FakeParameter(dtype)
+
+    def parameters(self, recurse=False):
+        return [self.weight]
+
+    def buffers(self, recurse=False):
+        return []
+
+
+class FakeThinker:
+    """The thinker's module tree: the two autocast types, an embedding, a norm, and the edges."""
+
+    def __init__(self):
+        self.linear = FakeLinear(dtype="bf16")
+        self.conv = FakeConv1d(dtype="bf16")
+        self.embedding = FakeEmbedding(dtype="bf16")
+        self.norm = FakeNorm(dtype="bf16")
+        self.biasless = FakeLinear(bias=False, dtype="bf16")
+        self.integer_parameter = FakeParameterModule("int64")
+        self.integer_buffer = FakeBufferModule("int64")
+        self.float_buffer = FakeBufferModule("f32")
+
+    def modules(self):
+        return [
+            self.linear,
+            self.conv,
+            self.embedding,
+            self.norm,
+            self.biasless,
+            self.integer_parameter,
+            self.integer_buffer,
+            self.float_buffer,
+        ]
+
+
+class FakeCFMEdit:
+    def __init__(self, *args, **kwargs):
+        self.text_encoder = FakeThinker()
+
+
+class FakeModel:
+    """The module tree the cast walks. Only the types matter, not the shapes."""
+
+    def __init__(self, transformer):
+        self.transformer = transformer
+        self.linear = FakeLinear()
+        self.conv = FakeConv1d()
+        self.embedding = FakeEmbedding()
+        self.norm = FakeNorm()
+
+    def modules(self):
+        return [self.linear, self.conv, self.embedding, self.norm]
+
+
 class FakeAuk:
     """The engine. generate() calls the DiT as the sampler would, and records its arguments."""
 
@@ -45,7 +184,7 @@ class FakeAuk:
         self.fail = None
         self.steps = SimpleNamespace(total=0, done=0)
         self.transformer = SimpleNamespace(forward=lambda *args, **kwargs: None, clear_cache=lambda: None)
-        self.model = SimpleNamespace(transformer=self.transformer)
+        self.model = FakeModel(self.transformer)
 
     def generate(self, messages, *, audio=None, gen_seconds=None, seed=None):
         if self.fail:
@@ -73,18 +212,37 @@ def engines(tmp_path):
     FakeAuk.built = []
     FakeConverter.built = 0
     downloads = []
+    settings = SimpleNamespace(integrated=True, emptied=0, seeds=[])
 
     def download(repo, revision=None):
         downloads.append((repo, revision))
         return str(tmp_path / repo.replace("/", "--"))
 
+    def empty_cache():
+        settings.emptied += 1
+
     stubs = {
         "huggingface_hub": {"snapshot_download": download},
-        "auk.infer.infer_auk": {"AukInfer": FakeAuk},
+        "auk.infer.infer_auk": {"AukInfer": FakeAuk, "CFMEdit": FakeCFMEdit},
         "opencc": {"OpenCC": FakeConverter},
+        "torch": {
+            "nn": SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d),
+            "bfloat16": "bf16",
+            "float32": "f32",
+            "manual_seed": settings.seeds.append,
+            "cuda": SimpleNamespace(
+                get_device_properties=lambda device: SimpleNamespace(is_integrated=settings.integrated),
+                empty_cache=empty_cache,
+            ),
+        },
     }
     with heavy_modules(stubs):
-        yield SimpleNamespace(downloads=downloads, weights=tmp_path)
+        yield SimpleNamespace(
+            downloads=downloads,
+            weights=tmp_path,
+            settings=settings,
+            engine_module=sys.modules["auk.infer.infer_auk"],
+        )
 
 
 def drive(monkeypatch, child, variant, lines):
@@ -184,6 +342,28 @@ def test_the_call_carries_the_length_the_seed_and_no_reference(engines):
     assert messages == [{"role": "user", "content": [{"type": "text", "text": "Say hi."}]}]
 
 
+def test_a_user_reference_seeds_the_draw_that_encodes_it_before_the_engine_runs(engines, monkeypatch, tmp_path):
+    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["flash"])
+    generate = engine.generate
+    engine.generate = lambda *args, **kwargs: (engines.settings.seeds.append("generate"), generate(*args, **kwargs))[1]
+    clip = base64.b64encode(wav(0.2)).decode()
+    child.answer(engine, json.loads(job(audio=clip, seed_reference=True)))
+    assert engines.settings.seeds == [7, "generate"]
+
+
+def test_a_reference_the_engine_made_itself_leaves_the_generator_as_it_was(engines, monkeypatch, tmp_path):
+    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["flash"])
+    clip = base64.b64encode(wav(0.2)).decode()
+    child.answer(engine, json.loads(job(audio=clip)))
+    child.answer(engine, json.loads(job(audio=clip, seed_reference=False)))
+    child.answer(engine, json.loads(job(audio=clip, seed_reference=True, seed=None)))
+    assert engines.settings.seeds == []
+
+
 def test_convert_turns_traditional_into_simplified_first(engines):
     child = load_child()
     engine = child.load_engine(child.VARIANTS["flash"])
@@ -213,6 +393,85 @@ def test_an_engine_error_is_answered_and_the_loop_goes_on(engines, monkeypatch):
         # than taking it as its answer.
         {"error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)", "request_id": ""},
     ]
+
+
+def test_shared_memory_holds_the_cast_weights_at_bf16_and_the_rest_at_f32(engines):
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["flash"])
+    model = engine.model
+
+    assert (model.linear.weight.data.dtype, model.conv.weight.data.dtype) == ("bf16", "bf16")
+    assert (model.linear.bias.data.dtype, model.conv.bias.data.dtype) == ("f32", "f32")
+    assert (model.embedding.weight.data.dtype, model.norm.weight.data.dtype) == ("f32", "f32")
+    assert engines.settings.emptied == 1
+
+
+def test_a_card_with_its_own_memory_keeps_every_weight_at_f32(engines):
+    engines.settings.integrated = False
+    child = load_child()
+    engine = child.load_engine(child.VARIANTS["base"])
+
+    assert {module.weight.data.dtype for module in engine.model.modules()} == {"f32"}
+    assert engines.settings.emptied == 0
+
+
+def test_shared_memory_skips_the_whole_model_upcast(engines):
+    child = load_child()
+    child.load_engine(child.VARIANTS["flash"])
+
+    assert issubclass(engines.engine_module.CFMEdit, FakeCFMEdit)
+    assert engines.engine_module.CFMEdit is not FakeCFMEdit
+
+
+def test_a_card_with_its_own_memory_keeps_the_upstream_upcast(engines):
+    engines.settings.integrated = False
+    child = load_child()
+    child.load_engine(child.VARIANTS["base"])
+
+    assert engines.engine_module.CFMEdit is FakeCFMEdit
+
+
+def test_the_upcast_override_keeps_the_autocast_weights_and_upcasts_the_rest():
+    child = load_child()
+    torch = SimpleNamespace(nn=SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d), float32="f32")
+    thinker = FakeThinker()
+
+    child.materialize_the_autocast_weights(thinker, torch)
+
+    assert (thinker.linear.weight.data.dtype, thinker.conv.weight.data.dtype) == ("bf16", "bf16")
+    assert thinker.linear.weight.data.cloned and thinker.conv.weight.data.cloned
+    assert thinker.linear.bias is not None and thinker.conv.bias is not None
+    assert (thinker.linear.bias.data.dtype, thinker.conv.bias.data.dtype) == ("f32", "f32")
+    assert (thinker.embedding.weight.data.dtype, thinker.norm.weight.data.dtype) == ("f32", "f32")
+    assert thinker.biasless.bias is None and thinker.biasless.weight.data.cloned
+    assert thinker.integer_parameter.weight.data.dtype == "int64"
+    assert thinker.integer_buffer.buffer.data.dtype == "int64"
+    assert thinker.float_buffer.buffer.data.dtype == "f32"
+
+
+def test_the_upcast_override_skips_only_a_dtype_only_conversion():
+    child = load_child()
+    torch = SimpleNamespace(nn=SimpleNamespace(Linear=FakeLinear, Conv1d=FakeConv1d), float32="f32")
+    seen = []
+
+    class Base:
+        def to(self, *args, **kwargs):
+            seen.append((args, kwargs))
+            return self
+
+    thinker = FakeThinker()
+    CFMEdit = child.hold_the_thinker_at_bf16(Base, torch)
+    model = CFMEdit()
+    model.text_encoder = thinker
+
+    assert model.to(torch.float32) is model
+    assert thinker.linear.weight.data.cloned
+    assert seen == []
+
+    model.to("cuda")
+    assert seen == [(("cuda",), {})]
+    model.to(dtype=torch.float32)
+    assert seen[-1] == ((), {"dtype": "f32"})
 
 
 def test_the_step_wrapper_leaves_the_module_clear_cache_alone(engines):
@@ -266,3 +525,83 @@ def test_what_the_engine_prints_goes_to_stderr_not_into_the_replies(engines, mon
     monkeypatch.setattr(child, "load_engine", noisy_load)
     answers, said = drive(monkeypatch, child, "flash", [job()])  # every stdout line must parse as a reply
     assert len(answers) == 1 and "Loading weights 100%" in said
+
+
+@pytest.mark.parametrize("variant", ["flash", "base"])
+def test_the_child_frees_the_allocator_pool_after_each_answer_and_each_failure(engines, monkeypatch, variant):
+    child = load_child()
+    after_load = []
+    original = child.load_engine
+
+    def load(release):
+        engine = original(release)
+        after_load.append(engines.settings.emptied)
+        return engine
+
+    monkeypatch.setattr(child, "load_engine", load)
+
+    answers, _ = drive(monkeypatch, child, variant, [job(), "", "not json", job()])
+
+    assert ["error" in answer for answer in answers] == [False, True, False]
+    assert engines.settings.emptied - after_load[0] == 3
+
+
+def test_the_cublas_wheel_loads_its_libraries_globally_lt_first(monkeypatch, tmp_path):
+    """The torch that loads after them finds both sonames taken and uses these copies."""
+    package = tmp_path / "nvidia" / "cublas"
+    (package / "lib").mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in [name for name in sys.modules if name == "nvidia" or name.startswith("nvidia.")]:
+        monkeypatch.delitem(sys.modules, name)
+    loaded = []
+    monkeypatch.setattr(ctypes, "CDLL", lambda path, mode: loaded.append((path, mode)))
+
+    load_child().load_the_newer_cublas()
+
+    assert loaded == [
+        (str(package / "lib" / "libcublasLt.so.12"), ctypes.RTLD_GLOBAL),
+        (str(package / "lib" / "libcublas.so.12"), ctypes.RTLD_GLOBAL),
+    ]
+
+
+@pytest.mark.parametrize("missing", ["no nvidia namespace", "no cublas package"])
+def test_without_the_cublas_wheel_torch_keeps_the_copy_it_carries(monkeypatch, missing):
+    def find_spec(name):
+        if missing == "no nvidia namespace":
+            raise ModuleNotFoundError(name)
+        return None
+
+    child = load_child()
+    monkeypatch.setattr(child.importlib.util, "find_spec", find_spec)
+    loaded = []
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: loaded.append(args))
+
+    child.load_the_newer_cublas()
+
+    assert loaded == []
+
+
+def test_the_engine_load_swaps_cublas_before_it_imports_torch(engines, monkeypatch):
+    """Once torch is imported its bundled cuBLAS holds the soname, and a later load is a
+    second copy nobody calls: the GEMMs would fall back to the SIMT kernel without an error."""
+    child = load_child()
+    events = []
+    monkeypatch.setattr(child, "load_the_newer_cublas", lambda: events.append("cublas"))
+    real_import = builtins.__import__
+
+    def recording_import(name, *args, **kwargs):
+        if name == "torch" or name.startswith("torch."):
+            events.append("torch")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", recording_import)
+    child.load_engine(child.VARIANTS["flash"])
+
+    assert events[:2] == ["cublas", "torch"]
+
+
+def test_the_header_pins_the_cublas_wheel_on_aarch64_only():
+    """Without the pin the preload finds nothing and torch keeps cuBLAS 12.8; on x86_64 the
+    torch wheel pins its own cuBLAS, and a second pin would not resolve."""
+    assert "#     \"nvidia-cublas-cu12==12.9.1.4; platform_machine == 'aarch64'\"," in CHILD_SCRIPT.read_text()

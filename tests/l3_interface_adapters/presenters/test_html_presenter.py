@@ -11,7 +11,14 @@ import re
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, MissingPrompt, ReferenceExpired
+from studio.l1_entities.errors import (
+    BackendBusy,
+    Cancelled,
+    InvalidJob,
+    InvalidSetting,
+    MissingPrompt,
+    ReferenceExpired,
+)
 from studio.l1_entities.image_job import ImageResult
 from studio.l1_entities.rewrite_progress import RewriteProgress
 from studio.l1_entities.run_progress import RunProgress
@@ -190,7 +197,11 @@ def test_the_rewrite_state_is_the_data_the_button_follows():
 @pytest.mark.parametrize(
     "error, text",
     [
-        (InvalidJob("steps must be at least 1"), '<div class="err">Bad form value: steps must be at least 1</div>'),
+        (InvalidJob("steps must be at least 1"), '<div class="err" data-form="1">steps must be at least 1</div>'),
+        (
+            BackendBusy("Wait", "studio.busy", workspace="video"),
+            '<div class="err" data-code="studio.busy" data-values="{&quot;workspace&quot;: &quot;video&quot;}">Wait</div>',
+        ),
         (MissingPrompt("A prompt is required."), '<div class="err">A prompt is required.</div>'),
         (
             ReferenceExpired("The reference image expired. Pick it again."),
@@ -203,6 +214,17 @@ def test_the_rewrite_state_is_the_data_the_button_follows():
 )
 def test_failures_become_one_line(error, text):
     assert presenter().failure(error) == text
+
+
+def test_a_setting_refusal_carries_its_code_and_numbers_for_the_page():
+    """The English stays for an API client; the page translates by the code."""
+    error = InvalidSetting("steps must be between 1 and 100", "setting.range", setting="steps", low="1", high="100")
+
+    assert presenter().failure(error) == (
+        '<div class="err" data-form="1" data-code="setting.range"'
+        ' data-values="{&quot;setting&quot;: &quot;steps&quot;, &quot;low&quot;: &quot;1&quot;, &quot;high&quot;: &quot;100&quot;}">'
+        "steps must be between 1 and 100</div>"
+    )
 
 
 def test_progress_carries_numbers_and_the_next_poll():

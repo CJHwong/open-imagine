@@ -16,12 +16,35 @@ The built-in integration drives Phosphene's staged runner at commit
 - Up to nine pictures of who or what to show, on no frame, beside the keyframes. The engine
   numbers the keyframes first, so with one keyframe the first picture is `<Picture 2>`, and the
   page's tray shows each label. Each picture is encoded at 512 pixels on its short edge and must be
-  within 4:1. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
+  within 4:1. A cutout goes on white. On 2026-11-24 two pictures at 512 x 288 and 73 frames took 99 s against 77 s for
   text; at the engine's default of 2048 they took 599 s and carried one picture's backdrop into
-  the scene. Two were run. Flash takes no picture.
+  the scene. Two were run. Flash takes pictures on its own picture pack: see [H3 Flash](#h3-flash).
+- Reference clips and audio references, listed in `references` beside the pictures, in the order
+  the prompt numbers them: up to 3 clips, 3 sounds and 12 references together, the engine's own
+  limits. A run with one of them sends its pictures in the same ordered list and runs on the
+  reference pack, `h3-ref-dit-q8` (Flash: `h3-flash-ref-dit-q8`), which it refuses by name when
+  the folder is incomplete. Text, keyframes and pictures alone keep the transformer and the request
+  they always had. A clip is read at 288 on its short edge and cut to the clip being made, needs
+  22 frames at 24 fps, and must be within 4:1; `with_sound` adds its soundtrack. A sound needs a
+  picture or a clip beside it, because the model has no layout for a sound alone. Keyframes and a
+  drive track go beside them. The gateway reads each clip and sound before the worker starts and
+  refuses one it cannot take by its number. The [measured runs](../../../../../../docs/reference/measured-memory-and-time.md) cover selected combinations.
+  Generate allows 21,438 listed rows on Base or 14,430 on Flash. Edit allows 9,216. An edit takes them after its source, one
+  clip fewer, and takes keyframes as Generate does.
 - An audio track drives the clip, for example a voice for lip sync. The clip keeps that track as
   its sound. WAV, MP3, FLAC, OGG, M4A and AIFF decode in memory, including an M4A that keeps
-  its index after its audio data.
+  its index after its audio data. A track sent without a role is a reference on Generate, as on
+  CUDA. It drives the clip on Flash without its picture pack and under a LoRA that takes no
+  pictures, because a reference needs a picture.
+- A drive track can start part way in, at its `start_seconds`. The engine reads the track from
+  there for the picture and for the delivered sound alike, and pads it with silence to the
+  clip's length. A start that leaves less than 0.25 s of sound is refused before the model
+  loads, with "The soundtrack ends before its start" when no sound is left at all. The worker
+  checks it on the samples the engine reads, so the check and the engine agree to the sample.
+- A Generate run can leave its sound out, with `include_audio` false or the page's audio switch.
+  The joint denoise runs as before, so the picture stays the same, and the run skips the audio
+  decode and writes an MP4 with no audio stream. A silent clip takes no audio track, and an
+  extend or a video-to-audio run cannot be silent. Each of these pairs is refused by name.
 - Landscape, portrait and square canvases. The initial landscape canvas is 512 x 288. The high
   quality class is 1280 x 704 and 704 x 1280, the same sizes as LTX's. On a 64 GiB Mac the
   memory gate takes them up to 158 frames. See "Memory gate" below.
@@ -30,15 +53,42 @@ The built-in integration drives Phosphene's staged runner at commit
   grid, and the clip has no more pixels than 1280 x 704. The memory gate estimates such a size
   by its packed rows, as it does for the sizes on the menu.
 - The base schedule uses nine sigma points and eight transformer evaluations.
-- Fast mode runs four on the same weights, for clips up to the size of 1024 x 576 at 124 frames with one keyframe. See
+- Fast mode runs four on the same weights. It was measured up to 1024 x 576 at 124 frames with one keyframe. See
   "Fast mode" below.
 - LoRA files that your settings list. See "LoRAs" below.
+- Extend: a source clip of up to 6.04 s (145 frames at 24 fps), plus 73 to 175 new frames in steps of 17, with an optional
+  ending frame on the last frame of the result. Fast mode is off for it. The engine reads the source on its own size, put on the 32-pixel
+  grid, at 24 fps. A 30 fps source keeps its duration. The engine re-encodes the source part,
+  and the result is the source and then the new frames.
+- Video to audio: a source clip of up to 5.17 s (124 frames at 24 fps) gets a new soundtrack. The result copies the
+  source's picture stream without a re-encode, at the source's own rate, and replaces only the
+  sound. In the measured runs the picture stream's MD5 matched the source's.
+- A source clip is read in memory. A clip that ffprobe cannot read is refused with "H3 could not
+  read the source clip.", which names no file.
+- A source larger than the largest canvas is scaled down to fit 1280 pixels a side and the pixels
+  of 1280 x 704, keeping its ratio, and then put on the 32-pixel grid, which can move the ratio a
+  few percent: a 1920 x 1080 phone clip is read at 1248 x 704. An extend delivers that size. A video-to-audio run reads the scaled copy and
+  still delivers the source's own picture. A source whose short side ends under 256 pixels is
+  refused. Time and memory follow the scaled size.
+- Edit: a source clip of 0.92 to 7.29 s is remade at the size and length the person picks, as on
+  Generate, with up to nine pictures. The source must be at least as long as the clip it makes.
+  The prompt opens with "The target video is an edited version of <Video 1>.", once. The edit
+  runs on the [reference pack](#the-reference-pack), and Flash's on its picture pack; without
+  the pack, the run is refused with the step that fetches it. Fast mode is off for it.
+- Remake: a LoRA whose table says `transformer = "fl2va"`, such as Viggle Remake, runs an edit
+  on the first pack, `h3-dit-q8`, with 1 to 4 painted keyframes and the source's own sound. It
+  runs six forwards and lets the keyframes go once the noise falls below 0.9. A source with no
+  sound makes a silent clip, as on CUDA, and not a sound the model invents. It runs on Base
+  only; Flash refuses it.
 - Ordered batches use Studio's sequential fallback. One child renders one clip.
 - Cancellation stops the owned process group, including its media encoder.
 
-Video edits, prompt rewriting, Looks, templates, clips longer than 175 frames and
+Prompt rewriting, Looks, templates, clips longer than 175 frames and
 distilled Fast adapters are not offered in this version. A keyframe has no strength setting.
-Base H3 publishes no time estimate: a single small smoke test is not a fit. H3 Flash has one.
+Base H3 and H3 Flash each publish a time estimate fitted to text runs on an M5 Pro
+with 64 GiB. Base H3's table is in `capabilities.py`. Its runs reach 1024 x 576 at 175 frames;
+past that, older runs took about 8% longer than its figure.
+Edit, Remake, Extend and Video to audio have their own constants in `capabilities.py`, with the runs they read. An extend or a video to audio is priced from the source's size and length, which the page reads off the clip. A Flash extend and video to audio each rest on two runs, and a Flash edit on three, at 512 x 288 or 1024 x 576 and at 1280 x 704, with Base's growth past them.
 See "H3 Flash" below.
 
 ## Install the engine
@@ -57,8 +107,9 @@ uv run python -m studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.down
 ```
 
 The worker declares the engine's packages in a PEP 723 header, pinned to the versions in
-`engine-requirements.txt`. `uv` builds and caches that environment on the first clip, so there is
-no `uv venv` and no `uv pip install`. The first run needs network access for the packages.
+`engine-requirements.txt`. `uv` builds and caches that environment in the model's prepare, which the first clip on the page
+starts, so there is no `uv venv` and no `uv pip install`. The prepare needs network access for the
+packages.
 The engine stays a source checkout, and the worker checks its commit and tracked source.
 
 The download utility pins every source revision and fetches the model terms. It downloads
@@ -68,6 +119,30 @@ quantized to eight bits and holds seven shards, its index, its config and its qu
 config. The utility also fetches the Q8 text encoder, the compact VAEs and tokenizer, and the
 upstream text configuration. It never loads a model. The engine's own download script follows
 branch tips, so use this utility for reproducibility.
+
+### The reference pack
+
+A clip or a sound as a reference, and an edit, run on a second transformer: MiniMax's own
+`Ref2VA/transformer`, which reads pictures, clips and sounds in order. Remake does not: its LoRA
+was trained on the first one, `h3-dit-q8`.
+Fetch the pack with `--reference`:
+
+```sh
+uv run python -m studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.download --reference
+```
+
+It downloads
+[`blackestk/MiniMax-H3-Ref2VA-MLX-pruned-Q8`](https://huggingface.co/blackestk/MiniMax-H3-Ref2VA-MLX-pruned-Q8/tree/01ae4a8369511dfe0c26f631ee9d6b67b83e2945)
+at revision `01ae4a8369511dfe0c26f631ee9d6b67b83e2945` into `h3-ref-dit-q8`: five shards, 21 GB,
+with its index, configs, `LICENSE`, `NOTICE` and model card. blackestk pruned the AdaLN
+projections onto a 64-wide timestep curve and quantized the core to eight bits; the files are
+modified, as the `NOTICE` says. The terms are the MiniMax H3 Community License, as for the other
+weights; its territory excludes the EU, the UK, the Republic of Korea and the USA.
+
+A reference clip reads at 288 on its short edge; an edit reads its source at the output's short
+edge, and Remake on the output's canvas. The vision tower reads a reference with the released
+processor's statistics, 0.5 and 0.5, where a keyframe outside references keeps the engine's CLIP
+statistics.
 
 ## Run in Studio
 
@@ -103,8 +178,10 @@ adds one transformer pack, `h3-flash-dit-q8`, in the same model folder. It reads
 `[minimax_h3]` settings and has no section of its own.
 
 Flash takes text, up to three keyframes and an audio track, at the sizes and lengths of base H3.
+With the [picture pack](#install-the-flash-picture-pack) it also takes up to nine pictures,
+beside the keyframes, reference clips and sounds, as Base does.
 It offers the LoRAs of the `[[minimax_h3.loras]]` tables, with the limits in [LoRAs](#loras).
-No run tried a track or a LoRA on the Flash weights, so either can fail or make a poor clip. A
+No run tried a LoRA on the Flash weights, so one can fail or make a poor clip. A
 LoRA trained on base H3 can fit the distilled weights badly. Flash refuses Fast mode.
 
 ### Install the Flash pack
@@ -131,7 +208,54 @@ uv run --no-project --python 3.11 \
   --out ~/Library/Caches/models/minimax-h3/h3-flash-dit-q8
 ```
 
-Then add `minimax_h3_flash` to `visible_video_backends` in `studio.toml`, or start with `--all-backends`.
+The shipped `studio.toml` already offers `minimax_h3_flash` and opens Video on it, so no config change is needed.
+
+### Install the Flash picture pack
+
+This pack is optional. Only a clip with pictures needs it. Base H3 reads pictures with the
+weights of every other clip, but HyperFlow distilled `ref2va` on its own, so Flash has a second
+transformer for pictures. It has one block fewer than base H3, where the first pack has three.
+
+Download it at the same revision. It is about 16 GB, and the converted pack is about 20 GB. The
+terms are the MiniMax H3 Community License, in the `LICENSE` that the Flash pack recipe downloads.
+
+```sh
+hf download VideoRebirthAI/hyperflow-h3-flash \
+  --revision 61f1311bb1c8fac290d1c5121f4ebbb44525f446 \
+  --include "ref2va_int8_convrot/*" \
+  --local-dir ~/Library/Caches/models/src/hyperflow-h3-flash
+```
+
+Convert it with the same converter, with Studio stopped and the GPU free. It took 368 s on an
+M5 Pro with 64 GiB.
+
+```sh
+uv run --no-project --python 3.11 \
+  --with-requirements studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/engine-requirements.txt \
+  python scripts/convert_h3_flash.py \
+  --engine ~/Library/Caches/open-imagine/engines/minimax-h3-63893b3 \
+  --src ~/Library/Caches/models/src/hyperflow-h3-flash/ref2va_int8_convrot \
+  --out ~/Library/Caches/models/minimax-h3/h3-flash-ref-dit-q8
+```
+
+Then restart Studio. Flash reads the folder at start: with the pack it reports `max_pictures: 9`
+and `pictures_with_keyframes: true`, and without it `max_pictures: 0`. A clip with pictures runs
+on this pack, and every other clip runs on the first one.
+
+Measured on 2026-12-01 on an M5 Pro with 64 GiB, through this integration's gateway and worker,
+with one picture, 73 frames and seed 42, one run at a time:
+
+| Size | Input | Picture pack | First pack |
+|---|---|---|---|
+| 512 x 288 | One picture | 77 s | 67 s |
+| 768 x 448 | One picture, four scenes | 134 to 151 s | 135 to 146 s |
+| 768 x 448 | A first frame and one picture | 151 s | not run |
+
+The first pack reads a picture too, but it does not hold the subject: in the four scenes it
+changed the subject's clothes in three, and the picture pack kept them in all four. So Studio
+never sends a picture to the first pack. Each 768 x 448 run peaked at 28.1 to 28.6 GiB in the
+worker, and macOS free memory fell by 26.4 to 27.8 GiB. No run gave Flash more than one picture,
+or a picture at a larger size or a longer clip.
 
 ### Time estimate
 
@@ -148,7 +272,8 @@ through the Studio API on an M5 Pro with 64 GiB, at Q8, one run at a time.
 
 The figure has no term for a keyframe. One first frame took 181 s at 512 x 512 and 124 frames.
 A first and a last frame took 277 s at 768 x 448 and 124 frames. Add about 6 to 12% for a clip
-with keyframes.
+with keyframes. It has no term for a picture either: see the table under
+[Install the Flash picture pack](#install-the-flash-picture-pack).
 
 ## Fast mode
 
@@ -164,12 +289,12 @@ with one still, at 1024 x 576, 124 frames and seed 42:
 | Eight evaluations | not recorded | 754 s, through the Studio API | about 29.3 GiB |
 | Four evaluations, seven scenes | 344 to 347 s | 413 to 450 s | 29.2 GiB |
 
-The memory gate keeps the base figure, because the peak did not change. Fast mode refuses a clip
-with more packed video rows than the measured clip: 1024 x 576 at 124 frames with one keyframe,
-which is 21,888 rows. Each keyframe adds one latent frame of rows, so the same clip with three
-keyframes is refused. The engine's own campaign found that a shorter schedule fails first on long clips: eight evaluations duplicated a subject at
-about 25,000 rows. That figure counts the text and audio rows too, so the margin is smaller than
-the difference suggests. 1280 x 704 takes Fast mode only at 73 frames.
+The memory gate keeps the base figure, because the peak did not change. The measured clip,
+1024 x 576 at 124 frames with one keyframe, is 21,888 packed video rows. Fast mode takes a clip
+with more rows too: the measured size is a guide for the quality and no limit of the machine, so
+the note of the mode names it and the person judges the clip. The engine's own campaign found that a shorter schedule
+fails first on long clips: eight evaluations duplicated a subject at about 25,000 rows. That
+figure counts the text and audio rows too. No run here tried four evaluations on a larger clip.
 
 No blind test compared four evaluations against eight. The seven clips at four looked coherent,
 but generated details and motion can differ.
@@ -182,8 +307,9 @@ same clip. It also burned the spoken line into the picture as a subtitle.
 
 H3 takes LoRA files for its DiT. List each file in a `[[minimax_h3.loras]]` table under the
 section. The keys are the ones of a built-in model's table, in
-[the configuration reference](../../../../../../docs/reference/configuration.md#loras), except `modes`:
-a video LoRA applies to every mode. `max_loras` sets how many LoRAs one clip can pick. It is 1
+[the configuration reference](../../../../../../docs/reference/configuration.md#loras), with
+`credit`. `modes` limits a LoRA to some of H3's modes; without it, a LoRA applies to every mode.
+`max_loras` sets how many LoRAs one clip can pick. It is 1
 when the section does not set it. Keep it at 1: the memory gate takes one LoRA per clip.
 
 ```toml
@@ -194,6 +320,19 @@ path = "~/Library/Caches/models/minimax-h3/loras/example-style.safetensors"
 strength = 0.7
 recommended = [0.5, 0.9]
 trigger = "example trigger"
+```
+
+A Remake LoRA names its transformer and its keyframes, and runs in the edit mode only:
+
+```toml
+[[minimax_h3.loras]]
+id = "viggle_remake"
+label = "Viggle Remake"
+path = "~/Library/Caches/models/minimax-h3/loras/viggle_remake_swap_r128.safetensors"
+modes = ["edit"]
+keyframes = [1, 4]
+pictures = false
+transformer = "fl2va"
 ```
 
 The page and the API show the id and the label, never the path. If the names of your LoRAs
@@ -241,11 +380,39 @@ bytes over stdout. None of them enters the process command line, and their file 
 the parent. The worker gives the engine each still, each picture and the track under a path that does not
 exist on disk, and it answers the engine's three reads from memory: the file check,
 `Image.open` and `read_audio`. A read that bypasses them fails.
-ffmpeg decodes the track from a pipe. A pipe reads forward only, so the worker first moves an
-M4A index that follows the audio data to the front, the way `qt-faststart` does. The adapter replaces the engine's
+PyAV decodes the track in memory, in one forward pass with no seek. A seek before the decode lands
+on a whole AAC frame, so a window would start up to 1024 samples late. Time 0 is the first moment
+any stream of the file presents, after the AAC priming: FFmpeg skips the priming itself when it
+applies the container's edit list, and the worker skips it for raw ADTS or an M4A without one.
+ffprobe reads the `initial_padding` that tells the two apart, from a pipe, because PyAV 18 does
+not report it. Where the edit list applies, the sound also ends where the stream's length says,
+before the encoder's tail padding, which PyAV 18 decodes and PyAV 19 does not.
+A sound that starts after the picture keeps its silence in front, and a window from the engine is
+that clock's samples from its start, sample for sample. The adapter replaces the engine's
 metrics writer with an in-memory recorder and disables persistent prompt caches.
-The encoder pipes video and WAV data into ffmpeg and returns a fragmented MP4.
-No prompt, still, picture, track, metrics, WAV, frames or MP4 file is written by this path.
+The encoder writes a conventional MP4 into memory with PyAV (`av==18.0.0` in the worker's script
+header, the newest that runs on the worker's Python 3.11), then moves its index to the front, so a browser starts to play before the end arrives.
+ffmpeg cannot write a conventional MP4 to a pipe, and WebKit plays the sound of a fragmented one
+about 67 ms early, because it ignores the edit list that skips the AAC encoder's 1024 priming
+samples. Every sample goes to the encoder, and the edit list skips the priming and the tail
+padding. The movie clock runs at 480000 ticks per second: at FFmpeg 8's default of 1000, the
+edit list ends the sound up to a millisecond late. The encoder writes no B-frames, so the
+picture's first frame shows at time 0.
+A source clip takes the same path. The worker answers the engine's probe and frame read of the
+source from memory, through ffmpeg pipes, and its audio read through PyAV, from the picture's
+first frame. The frame read starts at the source's first picture too, so a picture that starts
+after the sound gets no copies of its first frame in front. Its duration, size and crop appear on the ffmpeg command line while the run lasts,
+with its frame rate and frame count.
+An extension keeps every source frame at its own time: PyAV decodes the source again, one frame at
+a time, cover-scales each frame onto the canvas and hands it to the encoder, and the new frames
+follow at 24 fps from the end of the source's last frame. A 29.97 or 25 fps source keeps all of its
+frames, so the result has a variable frame rate. The sound is the source's own sound, then the
+engine's, from one frame before the seam, where the engine fades one into the other.
+Video-to-audio copies the source's picture packets as they are, and moves each one back by the time
+of the first frame shown, so the picture starts at 0 and keeps its own spacing. The new sound
+starts at 0 too and lasts as long as the picture. A B-frame source decodes its first frame before
+0, and the MP4 muxer keeps that with an edit list.
+No prompt, still, picture, track, source, metrics, WAV, frames or MP4 file is written by this path.
 Only numerical step and phase metrics cross stderr, with the index and layer counts of a LoRA
 that does not fit. Engine diagnostics are suppressed.
 The path of each picked LoRA goes to the worker over stdin with the rest of the request, so no
@@ -302,7 +469,8 @@ three stills. The text encoder sets the peak.
 
 The first frame matched its still at about 31 dB PSNR. A keyframe or a last frame steers the
 picture without copying it, at about 27 dB against 24 dB without one. The clip's sound followed
-the voice track after the AAC encoder's own 1024-sample lead-in. No run left a new file under
+the voice track. Those clips played the AAC encoder's 1024-sample lead-in first, because a
+fragmented MP4 had no edit list; a clip now carries one, and its sound starts with the track. No run left a new file under
 the temp folders or the caches. The private run stayed hidden from callers without its key.
 A cancel from the page's status bar stopped a real render 0.4 seconds after the press.
 
@@ -385,6 +553,16 @@ it takes these lengths:
 A 175 frame clip at 1280 x 704 with any still, and any clip longer than 175 frames, has no
 estimate, so the gate refuses it too. Neither measured run recorded its stills or its track.
 The estimate for stills and a track comes from the engine's row layout, not from a run.
+A picture counts as 2,048 rows: the 1,024 rows that one at 4:1 adds at 512, once from the VAE and
+once as vision tokens in the text. The gate counts pictures in both `references` and `pictures`.
+It uses the same row count for all picture sizes. At 512 x 288 and 73 frames, a run with one square
+picture at 1024 saw free memory fall by 30 GiB, and a run with two fell by 29 GiB. Both are under
+that clip's 35.6 GiB.
+
+An extend or video-to-audio request names no size, because the studio reads it from the source
+clip. The gate charges each mode one figure: its peak at 1280 x 704, the largest canvas H3 makes,
+plus 1 GiB. That is 41.5 GiB for an extend and 44.6 GiB for video to audio. It marks the figure
+bounded, not measured, because a smaller source needs less.
 
 CPU tests verify frame counts, stereo audio, memory transport, the in-memory keyframes and track,
 the M4A index move, private diagnostic suppression and cancellation.

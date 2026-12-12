@@ -6,18 +6,18 @@ For model capabilities and reference requirements, see [Models](../reference/mod
 
 ## Default Image: Qwen Image Turbo
 
-Press **Download** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). A generation never downloads.
+Press **Generate** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). The first Generate downloads the model, then runs. No later generation downloads.
 Set that directory before starting if you want another disk or already have the checkpoint.
 
 ## Video: LTX-2.5
 
-Video builds its own engine environment on the first run. The studio ships a wrapper,
+Video builds its own engine environment in its prepare, which the first run starts. The studio ships a wrapper,
 `studio/l3_interface_adapters/gateways/video/ltx_runtime/ltx_engine.py`, which declares the
 pinned [ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx) port and its exact package versions.
 The studio starts it as `uv run --script`. It reads `UV` first, then finds `uv` on `PATH`, so the
 engine uses the same `uv` binary as the studio.
 `uv` builds and caches that environment, so there is no clone and no `cli_path` to set.
-The first run needs network access for the packages, about 1 GB once.
+The prepare needs network access for the packages, about 1 GB once.
 
 Install `ffmpeg` as well (`brew install ffmpeg` on Homebrew); its configured path is `/opt/homebrew/bin/ffmpeg`.
 
@@ -28,8 +28,10 @@ The engine keeps its own environment because the port pins `mlx-vlm 0.4.3` and
 The prompt enhancer is a second script engine. `mlx_prompt_enhancement_child.py` declares
 its own environment with `mlx-vlm 0.7.3`, and the studio runs it with `uv run --script`.
 It uses the `uv` that started the studio, from the `UV` variable. A studio started another
-way falls back to `uv` on the server's `PATH`. It needs no `cli_path`. The first
-enhancement builds that environment, so it takes longer than a warm one.
+way falls back to `uv` on the server's `PATH`. It needs no `cli_path`. A prepare, the
+first run on the page or `--prepare`, builds both environments and fetches the enhancer's
+`mlx-community/gemma-3-12b-it-4bit`, about 8 GB, so no Generate or Rewrite installs or
+downloads. LTX reads `missing`, with `Rewriter`, until that Gemma is in the hub cache.
 
 An engine checkout you already have still works. Set `[mlx_video].cli_path` to its CLI, and the
 studio runs its rendering child scripts under that environment's `python`.
@@ -41,11 +43,23 @@ uv run hf auth login
 ```
 
 The video pack is about 72 GB. The shipped `model_ltx25` names the same cache the other models
-use, `~/Library/Caches/models/ltx-2.5-q8`. Fill it before the first run:
+use, `~/Library/Caches/models/ltx-2.5-q8`. The first run downloads the pack into that folder,
+at the revision the studio pins. When a file the run needs is missing, the prepare downloads the
+missing files only and leaves every file already there as it is, so a finetune keeps its own
+weights. A complete folder needs no network. To fill it ahead of time instead:
 
 ```sh
-uv run --with huggingface-hub hf download dgrauet/ltx-2.5-mlx-q8 --local-dir ~/Library/Caches/models/ltx-2.5-q8
+uv run --with huggingface-hub hf download dgrauet/ltx-2.5-mlx-q8 --revision 746ca9aacb697d2c739f544d68b584214dedcc75 --local-dir ~/Library/Caches/models/ltx-2.5-q8
 ```
+
+The memory figures, and the refusal of a clip the 64 GiB M5 Pro can never hold, apply only to the
+pack they were measured on. The studio knows that pack by the record the download writes beside
+each file, under `.cache/huggingface/download/` in the folder: each must name the revision above
+and be no older than its file. A folder filled another way, such as a copy, an older revision or a
+finetune written over a file, runs without a memory figure, and with the memory check on its runs
+read `unmeasured`. Run the download above into the folder to write the records again. A hub id
+in `model_ltx25`, even `dgrauet/ltx-2.5-mlx-q8`, has no memory figure either: the studio fetches
+a hub id at the repository's latest commit, not the measured one. Use the folder.
 
 The `--local-dir` form writes real files. The shared cache form can leave the large weights as Xet
 pointers on a client without Xet support, and a run then fails on the first file it opens.
@@ -53,6 +67,7 @@ Keep `transformer-dev.safetensors` in the pack. The audio track route uses CFG g
 with `Dev transformer not found` when only the distilled transformer is present. A text-only clip
 still runs without it.
 LTX-2.3 keeps a repository id, so its pack downloads on first use.
+The prepare takes only the files the pinned engine opens, 58.0 GB of the repository's 87.5 GB.
 
 To use Video Edit effects, accept each adapter’s terms and either place its file in `[mlx_video].lora_dir`
 or enable `[mlx_video].fetch_loras`. The default leaves adapter downloads disabled and reports the missing path.
@@ -68,7 +83,7 @@ The LTX-2.5 pack must include `spatial_upscaler_x2_v1_0.safetensors` and its `_c
 Studio checks both before this adapter runs; the pinned engine otherwise silently leaves the upscaler untrained.
 LTX-2.3 requires its own pack and is optional.
 
-## Optional Video: MiniMax H3
+## Default Video: MiniMax H3 Flash, and H3
 
 H3 ships with Studio. Follow its [pinned engine and weight setup](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-engine).
 It clones the engine at its pinned commit and downloads the pre-quantized MLX pack
@@ -82,11 +97,12 @@ The engine itself stays a source checkout. No model plugin installation is neede
 If you previously installed `open-imagine-minimax-h3`, remove that distribution from
 Studio's environment and remove its old `--with` option to avoid a duplicate model ID.
 
-H3 Flash is a second model on the same engine. It needs the base H3 setup and one more
-transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack),
-then add `minimax_h3_flash` to `visible_video_backends`, or use `--all-backends`.
+H3 Flash is a second model on the same engine, and Video opens on it. It needs the base H3
+setup and one more transformer pack. Follow [Install the Flash pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-pack).
+`studio.toml` already offers `minimax_h3_flash`, so the pack is all it needs. Flash needs a second pack for
+pictures, reference clips, listed sounds and Edit. See [Install the Flash picture pack](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#install-the-flash-picture-pack).
 
-## Default Voice: Drama-3
+## Voice: Drama-3
 
 The child pins MLX Audio commit `2209e6d76c18d0a24f7ff64d35b4176258acd909` and checkpoint revision `fedc7cc92bab5a180709cbaae6208d10b390bb97`. Its separate environment is declared in the script. To download the weights into the default Hugging Face cache before a run:
 
@@ -96,7 +112,7 @@ uv run --with huggingface-hub==2.2.0 hf download mlx-community/fish-audio-drama-
 ```
 
 `[drama_3].python_path` can select an environment with the script's exact dependencies; otherwise `uv` builds its pinned script environment. `[drama_3].child_script` selects the child script.
-Start a Voice request after the download. The first launch can still prepare its separate dependency environment.
+The first Voice run on the page prepares the model, its environment included, then runs. `uv run studio --prepare` does it ahead of time.
 Keep cold setup and warm generation time separate when assessing performance.
 
 ## Voice: AuK Flash and AuK
@@ -119,7 +135,7 @@ uv run --with huggingface-hub==0.35.3 hf download smcleod/AuK-MLX-8bit \
 `[auk].child_script` can select another copy of the pinned child script.
 Normal startup offers AuK Flash (`auk_flash`, the default) and Drama-3 (`drama_3`). With `--all-backends`, the Voice selector also offers base AuK (`auk_base`).
 Flash uses 4 steps. AuK uses the upstream 32-step schedule and guidance 2.
-Both offer the same clone, design, edit, and batch controls. A switch releases the previous model.
+Both offer the same design, clone, edit, and batch controls. A switch releases the previous model.
 The selected model loads on the next job. Selecting a model does not download its weights.
 Base AuK is optional and hidden from the default list. It shares the Flash encoder and
 decoder files, and its additional download is about 1.75 GB. To fetch its files before the
@@ -173,7 +189,7 @@ uv run --with huggingface-hub hf download Qwen/Qwen2.5-Omni-3B \
 
 ## Optional Image: Qwen and Viggle Turbo
 
-Use `uv run studio --backend qwen21` to open on full Qwen-Image-2.1. Its approximately 33 GB weights download when you prepare it into the default Hugging Face cache (`HF_HOME` changes the cache root).
+Use `uv run studio --backend qwen_image_2_1` to open on full Qwen-Image-2.1. Its approximately 33 GB weights download when you prepare it into the default Hugging Face cache (`HF_HOME` changes the cache root).
 Viggle Turbo shares that base and needs its separate adapter. Download the file to `[viggle_turbo].lora_path`:
 
 ```sh
@@ -223,15 +239,26 @@ uv run hf download black-forest-labs/flux-3-image-klein \
   --revision 337337621b8526e120f2275d250242f4a6bedd75 \
   --include 'transformer/*' --include 'text_encoder/*' --include 'vae/*' \
   --local-dir ~/Library/Caches/models/flux3-image-klein
-uv run studio --backend flux3
+uv run studio --backend flux_3_klein
 ```
 
 Set `[flux_3_klein].model_dir` if you install elsewhere. The defaults are eight-bit weights and 16 steps. Write a full scene caption, including for edits.
 
+The shipped `studio.toml` offers one LoRA for FLUX3 Edit: **Restore photo**, by ausboss. It redraws
+the reference with less blur, noise and compression damage, and it does not enlarge it. Download
+the file (161 MB) to the path that its `[[flux_3_klein.loras]]` table names:
+
+```sh
+uv run hf download ausboss/FLUX-3-Image-Klein-Restore-LoRA \
+  flux-3-image-klein-restore.safetensors \
+  --revision be1d0a1c5edf6655d0c370d531a8157815bb5469 \
+  --local-dir ~/Library/Caches/models/flux3-loras/klein-restore
+```
+
 ## Image: Krea 2 Turbo
 
 Krea 2 Turbo is optional. Add `krea_2` to `visible_backends` in `studio.toml`, select it with
-`--backend krea2`, or use `--all-backends` to expose it alongside the other optional models.
+`--backend krea_2`, or use `--all-backends` to expose it alongside the other optional models.
 Krea 2 runs on the mflux the studio already pins, so it needs no runtime of its own.
 Download the eight-bit weights (about 22 GB):
 
@@ -239,7 +266,7 @@ Download the eight-bit weights (about 22 GB):
 uv run hf download mflux-community/krea-2-turbo-mflux-q8 \
   --exclude .DS_Store \
   --local-dir ~/Library/Caches/models/krea-2-turbo-mflux-q8
-uv run studio --backend krea2
+uv run studio --backend krea_2
 ```
 
 Set `[krea_2].model_dir` if you install elsewhere. The weights are stored at eight bits, so the
@@ -316,27 +343,76 @@ uv run studio --config studio.cuda.toml
 `--prepare` loads each configured model and its prompt rewriter, builds its packs and engine
 environment, then releases it. It does not run inference. A first
 generation can still compile kernels for its shape. A model whose files are on disk is
-ready, however they got there. A model with a missing file refuses to run; the page offers a
-**Download** for it, which does the same prepare for that one model.
+ready, however they got there. A model with a missing file refuses to run through the API. On the page, its first run
+does the same prepare for that one model, then runs.
 
 `uv` must be on the server's PATH, because each engine runs as a PEP 723 script child with
 its own pinned environment; YuE2 moves that environment's torch to 2.15 so `mslk` will load.
 
-Weights download when a model is prepared, as on the Mac. Two backends keep a pack of quantized weights
+Three CUDA models load a pinned snapshot, the one their memory figures were measured on:
+
+| Model | Repository | Revision |
+|---|---|---|
+| Qwen-Image-2.1-Turbo | `Qwen/Qwen-Image-2.1-Turbo` | `fc13ba1986fcb905854dc8de2f52eee395f49b5b` |
+| LTX-2.5 | `Lightricks/LTX-2.5-Diffusers` | `4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3` |
+| Drama-3 | `fishaudio/drama-3` | `78e5ab79e49aa9a25abe8799eff2c4d73a1c3216` |
+
+LTX-2.5 CUDA Edit needs the adapter for the selected effect in the Studio user's Hugging Face cache.
+Accept the terms on the effect's Hugging Face page. For example, download Day to night with:
+
+```sh
+uv run --with huggingface-hub hf download Lightricks/LTX-2.5-22b-IC-LoRA-Day-To-Night \
+  ltx-2.5-22b-ic-lora-day-to-night-0.9.safetensors \
+  --revision efacd584eb2275c1cbf82c3d80093c428d4382cd
+```
+
+For another effect, replace the card, file suffix and revision with its row:
+
+| Effect | Card | File suffix | Revision |
+|---|---|---|---|
+| Day to night | Day-To-Night | day-to-night-0.9 | `efacd584eb2275c1cbf82c3d80093c428d4382cd` |
+| Water simulation | Water-Simulation | water-simulation-0.9 | `9e390ae5224c8416dc5e627e445c10fa9fca3ab6` |
+| Clean plate | Clean-Plate | clean-plate-1.0 | `87056fa96550168c92f69a4df911a83d8b2e003a` |
+| Deblur | Deblur | deblur-0.9 | `3cb83280c7559fbfd85a499a888f16728f548090` |
+| Decompression | Decompression | decompression-0.9 | `34d894589c9ae0e4e62646c8d3e24fe95862a033` |
+| Restore | Restore | restore-1.0 | `edcc59233ba034620962fd0fd554a37abaf64c23` |
+| Upscale 2x | Pixel-Spatial-Upscaler | pixel-spatial-upscaler-x2-1.0 | `0d85601add8298d431507144d370c9aa00ac7863` |
+| Layout to Render | Layout-To-Render | layout-to-render-1.0 | `892901ee494ccc0b19b0928c68c12c230fa3a06b` |
+
+Layout to Render also needs the trained latent upsampler:
+
+```sh
+uv run --with huggingface-hub hf download Lightricks/LTX-2.5-Diffusers \
+  --include 'latent_upsampler/*' --revision 4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3
+```
+
+The edit uses the source up to the requested duration. The source must cover at least nine frames
+at 24 frames per second. If it is shorter than the requested output, the model generates the remainder.
+Clean plate removed moving people in a test but kept a stationary motorcycle. Restore and Upscale 2x
+can invent details. Custom Edit remains unavailable on CUDA: two tested prompts did not change the scene.
+If `require_memory_estimate` is enabled, CUDA Edit checks the measured effect and geometry pairs; another pair runs unchecked.
+Other sizes and orientations have no measured memory estimate yet.
+
+Weights download when a model is prepared, as on the Mac. Three models keep a pack of quantized weights
 rather than quantizing on every start:
 
 | Pack | Size | First run | Later starts |
 |---|---|---|---|
 | MiniMax H3-Image, fp8 | 59 GiB | about 100 s to the first image, with the checkpoint on disk | 43 to 58 s to the first image |
 | YuE2, nvfp4 | 1.8 GB | about 2 minutes | 19.1 s |
+| Qwen Turbo prompt rewriter, fp8, per card | 10.9 GB | 70 to 93 s to build | 2.2 to 3.7 s to load, and about 54 s when a prepare checks its digest |
 
-Both sit under `~/.cache/open-imagine/` unless `pack_dir` says otherwise, and both are
-rebuilt when the torch, torchao or mslk versions change. Deleting one costs only its rebuild.
+All sit under `~/.cache/open-imagine/` unless `pack_dir` (`rewrite_pack_dir` for the
+rewriter) says otherwise. A pack is rebuilt when the torch, torchao or mslk versions change,
+or transformers for the rewriter. Deleting one costs only its rebuild.
 Each engine pins those versions exactly and refuses to start with others, so the studio
 compares a pack with them without starting the engine. An out-of-date pack reads as not
 out of date as soon as the model is picked, and Prepare again builds it.
 A run never builds a pack. If a pack is missing, made for another `quantize`, or out of date
 for the installed torch, the run fails and asks for a prepare, which builds it.
+
+The rewriter builds both cards in one prepare. A card's build lowered free memory by 36.0 GiB at
+its peak, and the bf16 cards it reads from stay on disk, about 18 GB each, for a later rebuild.
 
 MiniMax H3-Image needs about 65 GiB resident in fp8, and building its pack keeps at least 45
 GiB of a 121 GiB DGX Spark free. A pack built before fp8 multiplied in fp8 reads as out of date

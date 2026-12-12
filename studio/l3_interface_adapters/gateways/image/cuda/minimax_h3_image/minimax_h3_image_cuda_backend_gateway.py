@@ -95,6 +95,9 @@ class MinimaxH3ImageCudaBackendGateway(ImageBackendGateway):
         self._name = name
         self._badge = badge
 
+    def cancel_stops_worker(self) -> bool:
+        return True
+
     def capabilities(self):
         return minimax_h3_image_cuda_capabilities(self._backend_id, self._name, self._badge)
 
@@ -112,7 +115,7 @@ class MinimaxH3ImageCudaBackendGateway(ImageBackendGateway):
             if error.exit_code != PACK_NOT_READY_EXIT:
                 raise
             raise ModelOutOfDate(
-                f"{self._name}: {PACK_NOT_READY}. Prepare the model again: press Download, or run "
+                f"{self._name}: {PACK_NOT_READY}. Prepare the model again: run it again from the page, or run "
                 "`uv run studio --prepare`."
             ) from error
 

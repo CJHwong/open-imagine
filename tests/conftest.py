@@ -49,6 +49,9 @@ MLX_ONLY_TESTS = {
         "test_minimax_h3_image_takes_no_quantize_or_its_own_eight",
         "test_minimax_h3_image_names_a_missing_model_dir",
         "test_a_video_backend_offers_the_loras_of_its_own_section",
+        "test_the_rewriter_is_quantized_as_its_backend_section_says",
+        "test_a_rewrite_quantize_mlx_cannot_load_is_named_at_start",
+        "test_the_viggle_backend_offers_the_same_prompt_rewriters",
     },
     "test_music.py": {
         "test_music_config_and_worker_environment",

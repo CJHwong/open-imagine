@@ -4,17 +4,17 @@
 # dependencies = [
 #   "torch==2.15.0",
 #   "diffusers==0.43.0",
-#   "transformers>=5.23.0",
-#   "accelerate>=1.0",
-#   "torchvision",
+#   "transformers==5.24.1",
+#   "accelerate==1.16.0",
+#   "torchvision==0.29.2",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
-#   "huggingface-hub>=1.0",
-#   "pillow",
-#   "numpy",
-#   "safetensors",
-#   "sentencepiece",
-#   "protobuf",
+#   "huggingface-hub==2.5.0",
+#   "pillow==13.0.0",
+#   "numpy==2.5.5",
+#   "safetensors==0.8.0",
+#   "sentencepiece==0.2.3",
+#   "protobuf==7.36.2",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"
@@ -107,15 +107,6 @@ def component(pipe, name: str):
     if found is None:
         found = pipe.components[name]
     return found
-
-
-def supports(pipeline, keyword: str) -> bool:
-    import inspect
-
-    try:
-        return keyword in inspect.signature(pipeline.__call__).parameters
-    except (TypeError, ValueError):
-        return False
 
 
 def move_by_way_of_memory(module, device: str) -> None:
@@ -549,8 +540,8 @@ class PackNotReady(RuntimeError):
 def load(model: str, quantize: str, root: Path | None = None, may_build: bool = False):
     """Load from the pack. Only a child started by a prepare (`may_build`) builds a missing
     or out-of-date pack, because a build takes minutes and tens of GiB a run never pays."""
-    if quantize not in ("nvfp4", "fp8", "bf16"):
-        raise SystemExit(f"quantize must be nvfp4, fp8 or bf16, not {quantize}")
+    if quantize not in ("nvfp4", "fp8", "bf16", "fp8-encoder"):
+        raise SystemExit(f"quantize must be nvfp4, fp8, bf16 or fp8-encoder, not {quantize}")
     if quantize == "bf16" or root is None:
         return build(model, quantize)
     directory = pack_directory(root, model)
@@ -635,6 +626,10 @@ def build(model: str, quantize: str):
 
         move_by_way_of_memory(component(pipe, "transformer"), "cuda")
         quantize_(component(pipe, "transformer"), NVFP4DynamicActivationNVFP4WeightConfig())
+    elif quantize == "fp8-encoder":
+        # The encoder stays fp8 and the transformer stays bf16. Its GEMMs measured 1.1 to
+        # 3.3 times faster than the rowwise fp8 path at the transformer shapes.
+        move_by_way_of_memory(component(pipe, "transformer"), "cuda")
     else:
         land_in_fp8(component(pipe, "transformer"))
     move_by_way_of_memory(component(pipe, "vae"), "cuda")
@@ -644,6 +639,102 @@ def build(model: str, quantize: str):
     torch.cuda.synchronize()
     say(f"loaded {model} as {quantize} in {time.time() - started:.1f}s")
     return pipe
+
+
+PTXAS = Path("/usr/local/cuda/bin/ptxas")
+"""Triton's bundled ptxas rejects `sm_121a` on the DGX Spark; the CUDA one knows it."""
+
+
+def row_quantize_kernel():
+    """The fp8 row quantize as one Triton kernel, one program per row.
+
+    It computes what torchao's own path computes, in the same roundings: the row's largest
+    magnitude, divided by 448 and rounded to bf16 as the eager bf16 division does, then each
+    value divided by that scale in IEEE fp32, clamped to plus or minus 448 and rounded to
+    nearest even in e4m3. Eager torch spends seven kernels and about 37 bytes per value on it.
+    """
+    import triton
+    import triton.language as tl
+
+    @triton.jit
+    def quantize(source, target, scales, width, BLOCK: tl.constexpr):
+        row = tl.program_id(0).to(tl.int64)
+        start = source + row * width
+        peak = tl.zeros([BLOCK], dtype=tl.float32)
+        for offset in range(0, width, BLOCK):
+            columns = offset + tl.arange(0, BLOCK)
+            values = tl.load(start + columns, mask=columns < width, other=0.0).to(tl.float32)
+            peak = tl.maximum(peak, tl.abs(values), propagate_nan=tl.PropagateNan.ALL)
+        # tl.max drops a NaN lane; torchao's amax keeps it, and a NaN scale turns the row NaN.
+        nan = tl.max((peak != peak).to(tl.int32), axis=0) > 0
+        largest = tl.where(nan, float("nan"), tl.max(peak, axis=0)).to(tl.bfloat16).to(tl.float32)
+        scale = tl.div_rn(largest, 448.0).to(tl.bfloat16).to(tl.float32)
+        tl.store(scales + row, scale)
+        for offset in range(0, width, BLOCK):
+            columns = offset + tl.arange(0, BLOCK)
+            values = tl.load(start + columns, mask=columns < width, other=0.0).to(tl.float32)
+            clamped = tl.clamp(tl.div_rn(values, scale), -448.0, 448.0, propagate_nan=tl.PropagateNan.ALL)
+            rounded = clamped.to(tl.float8e4nv, fp_downcast_rounding="rtne")
+            tl.store(target + row * width + columns, rounded, mask=columns < width)
+
+    return quantize
+
+
+def quantize_activations_in_one_kernel() -> None:
+    """Quantize each fp8 activation in one Triton kernel instead of torchao's seven.
+
+    The fp8 build spent about 19% of its kernel time on this quantize. One kernel reads each
+    value twice and writes one byte: 5515 rows by 14336 took 1.50 ms against 11.31 ms on the
+    DGX Spark, byte-equal in data and scale at ten sizes, zero, -0, subnormal and clamped rows
+    among them. Any input the kernel does not cover takes torchao's own path.
+    """
+    import inspect
+
+    import torch
+    from torchao.quantization import Float8Tensor, PerRow
+    from torchao.quantization.quantize_.common.kernel_preference import KernelPreference
+
+    if PTXAS.is_file():
+        os.environ.setdefault("TRITON_PTXAS_PATH", str(PTXAS))
+    kernel = row_quantize_kernel()
+    torchao_path = Float8Tensor.from_hp.__func__
+    signature = inspect.signature(torchao_path)
+
+    def covered(hidden, settings) -> bool:
+        granularity = settings["granularity"]
+        return (
+            settings["kernel_preference"] == KernelPreference.TORCH
+            and isinstance(granularity, PerRow)
+            and granularity.dim in (-1, hidden.dim() - 1)
+            and settings["float8_dtype"] == torch.float8_e4m3fn
+            and settings["hp_value_lb"] is None
+            and settings["hp_value_ub"] is None
+            and hidden.dtype == torch.bfloat16
+            and hidden.is_cuda
+            and hidden.numel() > 0
+        )
+
+    def from_hp(cls, hidden, *args, **kwargs):
+        bound = signature.bind(cls, hidden, *args, **kwargs)
+        bound.apply_defaults()
+        settings = bound.arguments
+        if not covered(hidden, settings):
+            return torchao_path(cls, hidden, *args, **kwargs)
+        rows = hidden.reshape(-1, hidden.shape[-1]).contiguous()
+        data = torch.empty(rows.shape, dtype=torch.float8_e4m3fn, device=rows.device)
+        scale = torch.empty((rows.shape[0], 1), dtype=torch.float32, device=rows.device)
+        kernel[(rows.shape[0],)](rows, data, scale, rows.shape[1], BLOCK=1024)
+        return Float8Tensor(
+            data.reshape(hidden.shape),
+            scale.reshape(*hidden.shape[:-1], 1),
+            block_size=[1] * (hidden.dim() - 1) + [hidden.shape[-1]],
+            mm_config=settings["mm_config"],
+            act_quant_kwargs=settings["act_quant_kwargs"],
+            kernel_preference=settings["kernel_preference"],
+            dtype=hidden.dtype,
+        )
+
+    Float8Tensor.from_hp = classmethod(from_hp)
 
 
 def land_in_fp8(module, kept: tuple[str, ...] = ()) -> None:
@@ -682,14 +773,12 @@ def reference_image(encoded: str):
 def run(pipe, job: dict) -> dict:
     import torch
 
-    steps = int(job["steps"])
-    total = steps
+    total = int(job["steps"])
     seen = {"count": 0}
 
-    def on_step(_pipe, index, _timestep, callback_kwargs):
-        seen["count"] = index + 1
+    def on_step(_module, _arguments, _output):
+        seen["count"] += 1
         say(f"step {seen['count']}/{total}")
-        return callback_kwargs
 
     arguments = {
         "prompt": job["prompt"],
@@ -703,9 +792,14 @@ def run(pipe, job: dict) -> dict:
         # The pipeline's own condition input: with `image` set, the resize, text-encoder
         # and vae blocks switch to their image-conditioned paths.
         arguments["image"] = [reference_image(encoded) for encoded in job["references"]]
-    if supports(pipe, "callback_on_step_end"):
-        arguments["callback_on_step_end"] = on_step
-    output = pipe(**arguments)
+    # A modular pipeline takes no step callback, and the transformer runs once per step. A
+    # forward hook leaves `forward` and its signature alone, and the denoise block picks the
+    # transformer's inputs by that signature.
+    hook = component(pipe, "transformer").register_forward_hook(on_step)
+    try:
+        output = pipe(**arguments)
+    finally:
+        hook.remove()
     image = output[0] if isinstance(output, list) else output.images[0]
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
@@ -713,14 +807,14 @@ def run(pipe, job: dict) -> dict:
         "png_base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
         "width": image.width,
         "height": image.height,
-        "steps": seen["count"] or total,
+        "steps": seen["count"],
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="MiniMaxAI/MiniMax-H3-Image")
-    parser.add_argument("--quantize", default="nvfp4", choices=["nvfp4", "fp8", "bf16"])
+    parser.add_argument("--quantize", default="nvfp4", choices=["nvfp4", "fp8", "bf16", "fp8-encoder"])
     parser.add_argument("--pack-dir", default="")
     parser.add_argument("--may-build", action="store_true", help="build a missing pack; only a prepare passes it")
     arguments = parser.parse_args()
@@ -739,6 +833,8 @@ def main() -> int:
     except PackNotReady as error:
         say(str(error))
         return 3
+    if arguments.quantize == "fp8":
+        quantize_activations_in_one_kernel()
     say("ready")
     for line in sys.stdin:
         line = line.strip()
@@ -750,6 +846,12 @@ def main() -> int:
             answer({**run(pipe, job), "request_id": job.get("request_id", "")})
         except Exception as error:  # the parent turns this into a failed job
             answer({"error": f"{type(error).__name__}: {error}", "request_id": job.get("request_id", "")})
+        # The allocator keeps the largest job's pool: over edits up to four references at 2048
+        # the idle grew from 92.2 to 103.1 GiB on the mixed build and from 60.6 to 71.6 on fp8,
+        # with the weights flat. Freeing it after the answer keeps the idle at 93.6 and 62.3 or
+        # less; the warm times and the pictures stayed the same, and the call takes at most
+        # 0.13 s once the answer is out.
+        torch.cuda.empty_cache()
     return 0
 
 

@@ -1,6 +1,6 @@
 """Check external operations lock the generation form with the active workspace selected.
 
-Run against a fresh `uv run studio --stub --all-backends --backend qwen21 --port <port>`.
+Run against a fresh `uv run studio --stub --all-backends --backend qwen_image_2_1 --port <port>`.
 The payloads name step counts, which only a backend with an editable step count accepts.
 """
 
@@ -31,7 +31,9 @@ with sync_playwright() as tool:
     page.locator("#shared-operation:not([hidden])").wait_for()
     assert page.locator("#form").evaluate("element => element.inert")
     assert page.locator("#form").get_attribute("data-panel-held") == "true"
-    assert page.locator("#prompt").evaluate("element => element.readOnly")
+    # The prompt box itself takes typing during a run, by the user's decision of 2026-12-11.
+    # A run from another client still holds it, through the inert form above.
+    assert not page.locator("#prompt").evaluate("element => element.readOnly")
     assert page.locator("#go").is_disabled()
     assert page.locator("#backend-toggle").is_disabled()
     page.keyboard.press("Enter")

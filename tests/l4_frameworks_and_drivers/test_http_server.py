@@ -462,8 +462,10 @@ def test_video_stub_route_returns_metadata_only(served):
         "height": 768,
         "num_frames": 145,
         "frame_rate": 24,
+        "duration": round(145 / 24, 4),
         "seed": None,
         "loras": [],
+        "lora_skips": [],
     }
 
 
@@ -633,7 +635,7 @@ def test_a_form_the_engine_refuses_arrives_as_one_error_line(served):
     """A bad form value is the page's fault, not the server's, so it answers 200
     with a fragment the page can show."""
     status, _, body = call(served[1], "/generate", b"prompt=a cat&count=two")
-    assert status == 200 and body == '<div class="err">Bad form value: count must be a whole number</div>'
+    assert status == 200 and body == '<div class="err" data-form="1">count must be a whole number</div>'
 
 
 def test_the_cancel_route_answers_with_no_content(served):
@@ -680,6 +682,23 @@ def test_a_failed_rewrite_is_json_too(served):
     status, content_type, body = call(served[1], "/rewrite", b"prompt=&mode=generate")
     assert status == 200 and content_type == "application/json"
     assert json.loads(body)["error"] == "InvalidJob: Write something to rewrite first."
+
+
+def test_a_coded_rewrite_refusal_carries_its_code_in_the_json(served, monkeypatch):
+    """The rewrite route answers in JSON, so its refusal carries the code the other routes send."""
+    from studio.l3_interface_adapters.controllers.form_controller import FormController
+
+    def refuse(self, form):
+        raise StudioError("prompt must be a string", "setting.string", setting="prompt")
+
+    monkeypatch.setattr(FormController, "rewrite", refuse)
+    status, content_type, body = call(served[1], "/rewrite", b"prompt=a pear&mode=generate")
+    assert (status, content_type) == (200, "application/json")
+    assert json.loads(body) == {
+        "error": "StudioError: prompt must be a string",
+        "error_code": "setting.string",
+        "error_values": {"setting": "prompt"},
+    }
 
 
 def test_a_post_to_an_unknown_path_is_a_plain_not_found(served):
@@ -1865,7 +1884,9 @@ def test_a_malformed_private_key_is_refused_on_reads_and_writes(served, key):
     assert status == 400
 
 
-@pytest.mark.parametrize("path", ["/api/v1/images/generate", "/api/v1/images/backend", "/api/v1/memory/release"])
+@pytest.mark.parametrize(
+    "path", ["/api/v1/images/generate", "/api/v1/images/backend", "/api/v1/memory/release", "/api/v1/videos/generate"]
+)
 def test_a_private_key_is_refused_where_the_studio_cannot_keep_it_private(served, path):
     status, _, body = post_private(served[1], path, {"prompt": "pear", "backend": "fake"})
     assert status == 400 and "only with POST /api/v1/operations" in json.loads(body)["error"]
@@ -1983,6 +2004,19 @@ def test_the_server_checks_expiry_at_most_once_per_minute(monkeypatch):
         server.server_close()
 
 
+def test_the_studio_server_binds_without_a_reverse_dns_lookup(monkeypatch):
+    def refuse(host):
+        raise AssertionError(f"the server resolved {host}")
+
+    monkeypatch.setattr(socket, "getfqdn", refuse)
+    server = http_server.StudioHTTPServer(("127.0.0.1", 0), cast(Any, None))
+    try:
+        assert server.server_name == "127.0.0.1"
+        assert server.server_port == server.server_address[1]
+    finally:
+        server.server_close()
+
+
 def test_app_settings_apply_to_other_callers_and_discovery(served):
     server = served[1]
     assert json.loads(call(server, "/api/v1/settings")[2]) == {"require_memory_estimate": False}
@@ -2030,10 +2064,11 @@ def test_app_policy_changes_admission_without_a_restart(tmp_path):
     try:
         payload = {"kind": "image", "prompt": "a pear", "seed": 12}
         status, _, body = post_json(server, "/api/v1/operations", payload)
-        assert status == 503 and "Settings > Generation" in json.loads(body)["error"]
-        assert studio.operations.recent() == []
+        assert status == 202 and json.loads(body)["memory_check"] == "unmeasured"
+        wait_for(server, json.loads(body)["id"], {})
         assert post_json(server, "/api/v1/settings", {"require_memory_estimate": False})[0] == 200
-        assert post_json(server, "/api/v1/operations", payload)[0] == 202
+        status, _, body = post_json(server, "/api/v1/operations", payload)
+        assert status == 202 and "memory_check" not in json.loads(body)
         assert JsonStudioSettingsGateway(tmp_path / "settings.json").require_memory_estimate() is False
     finally:
         server.shutdown()
@@ -2102,7 +2137,7 @@ def test_a_full_queue_failure_answers_429():
 def _connect_stub(connect):
     from studio.l4_frameworks_and_drivers import http_server
 
-    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=connect)
+    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=cast(Any, connect))
 
     class Stub(handler):  # ty: ignore[unsupported-base]
         def __init__(self):
@@ -2166,21 +2201,31 @@ def test_the_page_refresh_route_reports_each_failure():
             return self._status
 
     stub = _connect_stub(None)
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 404
 
     stub = _connect_stub(Fake(error=StudioError("no identity")))
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 503
 
     dead = ConnectStatus(True, False, "dumbpipe", "", 8765, "listener died")
     stub = _connect_stub(Fake(status=dead))
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 503
 
     stub = _connect_stub(Fake(status=running))
-    stub._refresh_connect()
+    stub._change_connect("/connect/refresh")
     assert stub.sent[0][1] == 204
+
+
+def test_disabled_phone_access_reports_status_and_refuses_management(served):
+    server = served[1]
+    code, _, body = call(server, "/connect/status")
+    assert code == 200 and json.loads(body) == {"available": False, "running": False, "hasDevices": False}
+    assert call(server, "/connect/status", **{"X-Studio-Private-Key": "k" * 32})[0] == 400
+    assert call(server, "/connect/pair/status")[0] == 404
+    for action in ("start", "stop", "refresh"):
+        assert call(server, "/connect/" + action, b"")[0] == 404
 
 
 def test_the_page_connect_routes_reach_the_transport():
@@ -2192,6 +2237,9 @@ def test_the_page_connect_routes_reach_the_transport():
     class Fake:
         def __init__(self):
             self.refreshed = 0
+
+        def has_devices(self):
+            return True
 
         def status(self):
             return running
@@ -2213,7 +2261,7 @@ def test_the_page_connect_routes_reach_the_transport():
             return None
 
     connect = Fake()
-    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=connect)
+    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=cast(Any, connect))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -2225,6 +2273,19 @@ def test_the_page_connect_routes_reach_the_transport():
         with urllib.request.urlopen(base + "/connect/devices", timeout=5) as answer:
             assert answer.status == 200
             assert json.loads(answer.read())["total"] == 1
+        with urllib.request.urlopen(base + "/connect/status", timeout=5) as answer:
+            assert json.loads(answer.read()) == {"available": True, "running": True, "hasDevices": True}
+        for action in ("start", "stop"):
+            url = base + "/connect/" + action
+            for headers, expected in (
+                ({"Origin": "https://untrusted.example"}, 403),
+                ({"X-Studio-Private-Key": "k" * 32}, 400),
+            ):
+                with pytest.raises(urllib.error.HTTPError) as rejected:
+                    urllib.request.urlopen(urllib.request.Request(url, data=b"", headers=headers), timeout=5)
+                assert rejected.value.code == expected
+            with urllib.request.urlopen(urllib.request.Request(url, data=b""), timeout=5) as answer:
+                assert answer.status == 204
         request = urllib.request.Request(base + "/connect/refresh", data=b"", method="POST")
         with urllib.request.urlopen(request, timeout=5) as answer:
             assert answer.status == 204
@@ -2828,10 +2889,22 @@ def test_a_model_that_is_not_prepared_answers_409_until_its_prepare_operation_en
             ("video-fake", "missing"),
         ]
         assert call(server, "/api/v1/models", **{"X-Studio-Private-Key": "private-test"})[0] == 400
+        # The page prepares a model on its first run, so each refusal names the model in a field
+        # and the page does not parse the sentence.
         status, _, body = post_json(server, "/api/v1/operations", {"kind": "image", "prompt": "a pear"})
-        assert status == 409 and "--prepare" in json.loads(body)["error"]
+        refusal = json.loads(body)
+        assert status == 409 and "--prepare" in refusal["error"]
+        assert (refusal["code"], refusal["backend"]) == ("model_not_ready", "fake")
         status, _, body = post_json(server, "/api/v1/videos/generate", {"prompt": "a pear"})
-        assert status == 409 and "video-fake is not downloaded yet" in json.loads(body)["error"]
+        refusal = json.loads(body)
+        assert status == 409 and "video-fake is not downloaded yet" in refusal["error"]
+        assert (refusal["code"], refusal["backend"]) == ("model_not_ready", "video-fake")
+        status, _, body = post_json(server, "/image/operations", {"kind": "image", "prompt": "a pear"})
+        assert status == 409 and json.loads(body)["code"] == "model_not_ready"
+        status, _, body = call(server, "/rewrite", b"prompt=a pear&mode=generate")
+        refusal = json.loads(body)
+        assert refusal["error"].startswith("ModelNotReady: fake is not downloaded yet")
+        assert (refusal["code"], refusal["backend"]) == ("model_not_ready", "fake")
 
         status, _, body = post_json(server, "/api/v1/operations", {"kind": "prepare", "backend": "fake"})
         assert status == 202
@@ -2847,3 +2920,157 @@ def test_a_model_that_is_not_prepared_answers_409_until_its_prepare_operation_en
         server.shutdown()
         server.server_close()
         studio.shutdown()
+
+
+def test_a_source_result_answers_only_the_key_that_owns_it(served):
+    """A source that names an earlier result reads it with the caller's key, on the request.
+    The fake runtime offers no video-to-audio mode, so a source the caller may read gets past
+    the read and meets that refusal, while every other caller gets the missing answer."""
+    server = served[1]
+    clip_body = {"kind": "video", "prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "frame_rate": 24}
+    status, _, body = post_private(server, "/api/v1/operations", clip_body)
+    assert status == 202
+    finished = wait_for(server, json.loads(body)["id"], PRIVATE)
+    assert finished["status"] == "succeeded"
+    clip = finished["id"]
+    run = {"kind": "video", "mode": "video_to_audio", "source": {"result_id": clip}}
+
+    status, _, body = post_private(server, "/api/v1/operations", run)
+    assert (status, json.loads(body)["error"]) == (400, "This mode is not offered for the selected workspace")
+    other = {"Content-Type": "application/json", "X-Studio-Private-Key": "o" * 40}
+    for headers in ({"Content-Type": "application/json"}, other):
+        status, _, body = call(server, "/api/v1/operations", json.dumps(run).encode(), **headers)
+        assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")
+    for path in ("/api/v1/videos/generate", "/video/generate"):
+        status, _, body = post_json(server, path, {"prompt": "b", "source": {"result_id": clip}})
+        assert (status, json.loads(body)["error"]) == (404, "The operation expired or does not exist.")
+
+
+def test_a_reference_result_answers_another_caller_exactly_as_a_missing_one(served):
+    """A listed reference, a picture and the track read a result as the source does. The answer
+    for a result the caller cannot read is byte for byte the answer for one that never existed."""
+    server = served[1]
+    clip_body = {"kind": "video", "prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "frame_rate": 24}
+    status, _, body = post_private(server, "/api/v1/operations", clip_body)
+    assert status == 202
+    clip = wait_for(server, json.loads(body)["id"], PRIVATE)["id"]
+    other = {"Content-Type": "application/json", "X-Studio-Private-Key": "o" * 40}
+
+    def answer(path, operation_id, field, **headers):
+        named = {
+            "references": [{"kind": "video", "result_id": operation_id}],
+            "pictures": [{"result_id": operation_id}],
+            "audio": {"result_id": operation_id},
+        }[field]
+        run = {"kind": "video", "prompt": "b", field: named}
+        status, _, body = call(server, path, json.dumps(run).encode(), **headers)
+        return status, body
+
+    for field in ("references", "pictures", "audio"):
+        for headers in ({"Content-Type": "application/json"}, other):
+            assert answer("/api/v1/operations", clip, field, **headers) == answer(
+                "/api/v1/operations", "no-such-operation", field, **headers
+            )
+        assert answer("/api/v1/operations", clip, field, **other)[0] == 404
+        for path in ("/api/v1/videos/generate", "/video/generate"):
+            plain = {"Content-Type": "application/json"}
+            assert answer(path, clip, field, **plain) == answer(path, "no-such-operation", field, **plain)
+            assert answer(path, clip, field, **plain)[0] == 404
+
+
+def test_a_page_route_body_cannot_forge_where_its_media_came_from(served):
+    """The page route runs a body as a video whatever kind it names. Origins a client wrote
+    never reach the record, so a malformed one cannot break the run with a 500."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    server = served[1]
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 16), (20, 40, 60)).save(buffer, format="PNG")
+    still = {"name": "a.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    run = {
+        "kind": "image",
+        "prompt": "a pear",
+        "width": 960,
+        "height": 544,
+        "num_frames": 121,
+        "frame_rate": 24,
+        "references": [{**still, "frame_index": 0, "strength": 1.0}],
+        "_reference_origins": {"references": [{}]},
+    }
+
+    status, _, body = post_json(server, "/api/v1/videos/generate", run)
+
+    assert status == 200, body
+    state = json.loads(call(server, "/api/v1/state")[2])
+    record = next(one for one in state["operations"] if one["kind"] == "video")
+    assert record["references"][0]["origin"] == "upload"
+
+
+@pytest.mark.parametrize("path", ["/api/v1/videos/generate", "/api/v1/videos/plan", "/video/generate"])
+@pytest.mark.parametrize(
+    "reference",
+    [
+        {"kind": ["video"], "result_id": "x"},
+        {"kind": {"video": 1}, "result_id": "x"},
+        {"kind": ["video"], "name": "a.mp4", "data": "AAAA"},
+        {"kind": ["video"], "seconds": 2},
+    ],
+)
+def test_a_reference_kind_that_is_no_string_is_refused_not_a_server_fault(served, path, reference):
+    server = served[1]
+    run = {"prompt": "a pear", "width": 960, "height": 544, "num_frames": 121, "references": [reference]}
+
+    status, _, body = post_json(server, path, run)
+
+    assert status == 400, body
+
+
+def test_phone_enrollment_operator_routes_are_local_and_require_approval():
+    from unittest.mock import Mock
+
+    connect = Mock()
+    connect.status.return_value.running = False
+    connect.has_devices.return_value = False
+    connect.pairing_status.return_value = {"state": "pending", "requestId": "request-1"}
+    connect.pairing_uri.return_value = "open-imagine://pair?v=2&token=fixture"
+    handler = http_server.make_handler(
+        cast(Any, None), cast(Any, None), connect=connect, allowed_origins=("https://proxy.example",)
+    )
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            prefix = "/connect/pair/"
+            assert call(server, prefix + "start", b"")[0] == 200
+            connect.pairing_start.assert_called_once_with()
+            assert json.loads(call(server, prefix + "status")[2]) == connect.pairing_status.return_value
+            assert call(server, prefix + "qr.svg")[1] == "image/svg+xml"
+            assert call(server, prefix + "status", **{"X-Studio-Private-Key": "k" * 32})[0] == 400
+            assert call(server, prefix + "start", b"", Origin="https://proxy.example")[0] == 403
+            for headers in (
+                {"Host": "proxy.example"},
+                {"X-Forwarded-For": "10.0.0.1"},
+                {"Sec-Fetch-Site": "cross-site"},
+            ):
+                assert call(server, prefix + "status", **headers)[0] == 403
+            assert call(server, prefix + "approve", b"[]", **{"Content-Type": "application/json"})[0] == 400
+            assert call(server, prefix + "approve", b"{}", **{"Content-Type": "application/json"})[0] == 400
+            assert (
+                call(server, prefix + "approve", b'{"requestId":"request-1"}', **{"Content-Type": "application/json"})[
+                    0
+                ]
+                == 200
+            )
+            connect.pairing_approve.assert_called_once_with("request-1")
+            assert call(server, prefix + "cancel", b"")[0] == 200
+            connect.pairing_cancel.assert_called_once_with()
+            connect.pairing_start.side_effect = StudioError("No LAN interface is available.")
+            assert call(server, prefix + "start", b"")[0] == 409
+            connect.status.return_value.running = True
+            assert call(server, prefix + "status")[0] == 403
+            connect.has_devices.side_effect = StudioError("Cannot read enrolled devices.")
+            assert call(server, "/connect/status")[0] == 503
+        finally:
+            server.shutdown()

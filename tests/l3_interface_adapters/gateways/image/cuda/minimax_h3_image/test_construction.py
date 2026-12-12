@@ -25,6 +25,7 @@ class Config:
 def test_the_provider_names_the_cuda_engine():
     assert PROVIDER.engine == "cuda"
     assert PROVIDER.backend_id == "minimax_h3_image"
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (65.0, 60.4)
 
 
 def test_the_default_entry_runs_fp8(monkeypatch):
@@ -57,6 +58,7 @@ def test_each_precision_keeps_its_own_pack_unless_a_section_names_one(monkeypatc
     folder = DEFAULT_MODEL.replace("/", "--")
     fp8 = os.path.expanduser("~/.cache/open-imagine/h3-pack")
     nvfp4 = os.path.expanduser("~/.cache/open-imagine/h3-pack-nvfp4")
+    mixed = os.path.expanduser("~/.cache/open-imagine/h3-pack-fp8-encoder")
     assert PROVIDER.ready_assets is not None
 
     assert backend_factory("minimax_h3_image")(Config({}))._child._command[-1] == fp8
@@ -64,6 +66,10 @@ def test_each_precision_keeps_its_own_pack_unless_a_section_names_one(monkeypatc
     assert PROVIDER.ready_assets(Config({})) == (ModelAsset("Pack", os.path.join(fp8, folder), "pack"),)
     assert PROVIDER.ready_assets(Config({"quantize": "nvfp4"})) == (
         ModelAsset("Pack", os.path.join(nvfp4, folder), "pack"),
+    )
+    assert backend_factory("minimax_h3_image")(Config({"quantize": "fp8-encoder"}))._child._command[-1] == mixed
+    assert PROVIDER.ready_assets(Config({"quantize": "fp8-encoder"})) == (
+        ModelAsset("Pack", os.path.join(mixed, folder), "pack"),
     )
     # A bf16 entry reads no pack; its child still takes a folder for the argument.
     assert backend_factory("minimax_h3_image")(Config({"quantize": "bf16"}))._child._command[-1] == fp8
@@ -136,3 +142,38 @@ def test_the_pack_is_a_file_a_run_needs_unless_the_entry_runs_bf16():
     folder = os.path.join(os.path.expanduser("~/packs"), DEFAULT_MODEL.replace("/", "--"))
     assert PROVIDER.ready_assets(Config({"pack_dir": "~/packs"})) == (ModelAsset("Pack", folder, "pack"),)
     assert PROVIDER.ready_assets(Config({"quantize": "bf16"})) == ()
+
+
+def test_the_budget_and_credit_follow_the_configured_precision():
+    fp8 = Config({})
+    nvfp4 = Config({"quantize": "nvfp4"})
+    bf16 = Config({"quantize": "bf16"})
+    mixed = Config({"quantize": "fp8-encoder"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert (PROVIDER.resident_gib_for_config(fp8), PROVIDER.resident_credit_gib_for_config(fp8)) == (65.0, 60.4)
+    assert (PROVIDER.resident_gib_for_config(nvfp4), PROVIDER.resident_credit_gib_for_config(nvfp4)) == (38.5, 36.3)
+    assert (PROVIDER.resident_gib_for_config(bf16), PROVIDER.resident_credit_gib_for_config(bf16)) == (None, None)
+    # The mixed build's credit is its idle measured after the first image.
+    assert (PROVIDER.resident_gib_for_config(mixed), PROVIDER.resident_credit_gib_for_config(mixed)) == (95.2, 92.1)
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/h3-image"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None
+
+
+def test_the_provider_declares_the_memory_estimator_for_its_shipped_build():
+    factory = PROVIDER.estimator
+    assert factory is not None
+    estimator = factory(Config({}))
+    payload = {"mode": "generate", "size": "1024x1024"}
+
+    assert estimator(payload) == 63.5
+    assert factory(Config({"quantize": "nvfp4"}))(payload) is None
+    assert factory(Config({"model": "me/h3-image"}))(payload) is None

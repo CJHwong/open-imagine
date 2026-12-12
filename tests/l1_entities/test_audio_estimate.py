@@ -5,12 +5,14 @@ import pytest
 from studio.l1_entities.audio_estimate import EXCLUDES, estimate_song, estimate_speech
 from studio.l1_entities.estimate_stages import Stage
 from studio.l1_entities.music_capabilities import MusicEstimate
-from studio.l1_entities.voice_capabilities import Estimate, ModeSpec, ParamSpec
+from studio.l1_entities.voice_capabilities import Estimate, ModeSpec, ParamSpec, SpeechRate
 from studio.l1_entities.voice_job import ReferenceAudio, SpeechJob
 
 SECONDS = ParamSpec(id="seconds", kind="number", default=0, minimum=0, maximum=60)
 SCRIPTED = ModeSpec("generate", "Generate", (), estimate=Estimate(rtf=1.5, overhead=2.0, seconds_per_character=0.1))
 TIMED = ModeSpec("design", "Design", (SECONDS,), estimate=Estimate(rtf=2.0, overhead=1.0, seconds_per_character=0.1))
+RATE = SpeechRate(han_per_second=5.0, words_per_second=2.5, minimum_seconds=1.5)
+AUTOMATIC = ModeSpec("design", "Design", (SECONDS,), estimate=Estimate(rtf=2.0, overhead=1.0, speech_rate=RATE))
 SONG = MusicEstimate(100.0, 0.02, 120.0, 10.1, 18.2, 6.1)
 
 
@@ -78,3 +80,28 @@ def test_the_declared_parts_of_the_song_base_split_generate_only():
     assert estimate_song(split, "plan", "", False).stages == (Stage("fixed", 0.0), Stage("generation", 10.0))
     with pytest.raises(ValueError, match="generate base parts add up"):
         MusicEstimate(100.0, 0.0, 0.0, 10.0, 18.0, 6.0, fixed_parts=parts[:1])
+
+
+def test_an_automatic_length_reads_the_speech_its_script_produces():
+    # Ten Han characters at 5 a second and five English words at 2.5 a second make 4 s:
+    # 1 + 2 x 4. A per-character figure would read the two languages 2x apart.
+    estimate = estimate_speech(AUTOMATIC, job(text="今天早上的列車出發了 The train leaves at seven", seconds=0))
+
+    assert (estimate.basis, estimate.audio_seconds, estimate.total_seconds) == ("constants", 4.0, 9.0)
+
+
+def test_a_chosen_length_wins_over_the_speech_rate():
+    assert estimate_speech(AUTOMATIC, job(text="Hello there", seconds=6.0)).audio_seconds == 6.0
+
+
+def test_a_short_script_reads_the_engines_shortest_length():
+    assert RATE.seconds("Hi") == 1.5
+    assert estimate_speech(AUTOMATIC, job(text="Hi", seconds=0)).total_seconds == 4.0
+
+
+@pytest.mark.parametrize(
+    ("han", "words", "minimum"), [(0.0, 2.7, 1.5), (5.3, -1.0, 1.5), (5.3, 2.7, -0.5), (float("inf"), 2.7, 1.5)]
+)
+def test_a_speech_rate_needs_positive_finite_rates(han, words, minimum):
+    with pytest.raises(ValueError, match="speech rate"):
+        SpeechRate(han, words, minimum)

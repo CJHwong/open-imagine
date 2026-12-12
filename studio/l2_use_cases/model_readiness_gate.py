@@ -17,10 +17,15 @@ def require_ready(readiness: ModelReadinessGateway, backend_id: str) -> None:
     status = readiness.readiness(backend_id)
     if status.ready:
         return
+    if status.setup:
+        raise ModelNotReady(
+            f"{backend_id} is not installed, and a prepare does not fetch its weights. {status.setup}", backend_id
+        )
     raise ModelNotReady(
-        f"{backend_id} is not downloaded yet. Prepare it first: press Download on the page, "
+        f"{backend_id} is not downloaded yet. Prepare it first: run it from the page, "
         f'POST /api/v1/operations with {{"kind": "prepare", "backend": "{backend_id}"}}, '
-        "or run `uv run studio --prepare`."
+        "or run `uv run studio --prepare`.",
+        backend_id,
     )
 
 
@@ -47,6 +52,32 @@ class ReadyModelResidency(ModelResidencyGateway):
 
     def release(self) -> None:
         self._residency.release()
+
+    def reclaimable_gib(self, backend_id: str) -> float:
+        return self._residency.reclaimable_gib(backend_id)
+
+    def evictable_gib(self, backend_id: str) -> float | None:
+        return self._residency.evictable_gib(backend_id)
+
+    def release_evictable(self, backend_id: str) -> bool:
+        return self._residency.release_evictable(backend_id)
+
+    def warm_release_gib(self, backend_id: str) -> float:
+        return self._residency.warm_release_gib(backend_id)
+
+    def can_keep(self, backend_id: str) -> bool:
+        return self._residency.can_keep(backend_id)
+
+    def admit(self, backend_id: str) -> bool:
+        # A kept rewriter is not a backend the readiness knows. Its rewrite checks the
+        # selected backend instead, through `ReadyPromptRewriter`.
+        return self._residency.admit(backend_id)
+
+    def holds(self, backend_id: str) -> bool:
+        return self._residency.holds(backend_id)
+
+    def free(self, backend_id: str) -> None:
+        self._residency.free(backend_id)
 
 
 class ReadyPromptRewriter(PromptRewriterGateway):

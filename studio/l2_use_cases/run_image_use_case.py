@@ -19,6 +19,7 @@ from studio.l1_entities.errors import (
     InvalidJob,
     MissingPrompt,
     ReferenceExpired,
+    RejectedInput,
 )
 from studio.l1_entities.image_job import ImageJob, ImageResult, ReferenceImage
 from studio.l1_entities.lora import LoraUse, with_triggers
@@ -89,6 +90,7 @@ class RunImageUseCase:
         rewriter: PromptRewriterGateway | None = None,
         *,
         residency: ModelResidencyGateway,
+        rewriter_slots: tuple[str, ...] = (),
     ):
         self._catalog = catalog
         self._progress = progress
@@ -97,6 +99,8 @@ class RunImageUseCase:
         self._clock = clock
         self._rewriter = rewriter
         self._residency = residency
+        # The residency's names for the rewriters it can keep beside an engine.
+        self._rewriter_slots = rewriter_slots
         # One run at a time: the GPU is saturated by one, and two only slow each other.
         # A switch takes the same lock, so the backend cannot change under a run.
         self._engine_lock = engine_lock or threading.Lock()
@@ -109,7 +113,9 @@ class RunImageUseCase:
         """
         started = self._clock()
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with a run in another tab. Wait for it, or cancel it there.")
+            raise BackendBusy(
+                "The model is busy with a run in another tab. Wait for it, or cancel it there.", "model.busy_elsewhere"
+            )
         try:
             return self._execute(request, started)
         finally:
@@ -117,7 +123,9 @@ class RunImageUseCase:
 
     def execute_batch(self, requests, completed, started, cancelled) -> list[RunImageResponse]:
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with a run in another tab. Wait for it, or cancel it there.")
+            raise BackendBusy(
+                "The model is busy with a run in another tab. Wait for it, or cancel it there.", "model.busy_elsewhere"
+            )
         try:
             self._progress.clear_cancel()
             return self._execute_batch(requests, completed, started, cancelled)
@@ -130,6 +138,20 @@ class RunImageUseCase:
             self._progress.finish()
             self._engine_lock.release()
 
+    def _release_rewriter(self) -> None:
+        """Free the rewriter before the engine loads, unless the residency keeps it.
+
+        The rewriter is a second model and does not fit beside an engine on a 64 GB machine,
+        so there it goes first, at the cost of an engine rebuild after a rewrite, 3.8s for
+        mflux. A rewriter the residency keeps is counted against its boundary, and the claim
+        that follows frees it first when the engine needs the room.
+        """
+        if self._rewriter is None:
+            return
+        if any(self._residency.holds(slot) for slot in self._rewriter_slots):
+            return
+        self._rewriter.release()
+
     def _execute_batch(self, requests, completed, started, cancelled) -> list[RunImageResponse]:
         if not requests:
             raise InvalidJob("A batch needs at least one image.")
@@ -141,14 +163,15 @@ class RunImageUseCase:
         if any(len({job.loras for job in jobs if job.mode == mode}) > 1 for mode in {job.mode for job in jobs}):
             raise InvalidJob("Each image batch item in one mode must use the same LoRAs.")
         self._check_batch_cancel(cancelled)
-        if self._rewriter is not None:
-            self._rewriter.release()
+        self._release_rewriter()
         self._residency.claim(backend_id)
         self._progress.begin("Preparing batch")
         try:
             backend.prepare_batch(jobs, lambda: cancelled() or self._progress.cancel_requested())
-        except Exception:
-            self._residency.release_active()
+        except Exception as error:
+            # A refused input left the engine as it was, so the model stays loaded.
+            if not isinstance(error, RejectedInput):
+                self._residency.release_active()
             raise
         results = []
         for index, job in enumerate(jobs, 1):
@@ -180,7 +203,7 @@ class RunImageUseCase:
         if request.total != 1 or request.index != 1 or request.reference_token or request.each_reference:
             raise InvalidJob("Each batch item must request one image without a legacy reference token.")
         if request.backend and request.backend != backend_id:
-            raise BackendChanged("The model changed in another tab. Reload the page.")
+            raise BackendChanged("The model changed in another tab. Reload the page.", "model.changed")
         mode = backend.capabilities().mode(request.mode)
         images, token = self._load_references(request, mode)
         self._drop(token)
@@ -192,7 +215,7 @@ class RunImageUseCase:
     def _execute(self, request: RunImageRequest, started: float) -> RunImageResponse:
         backend_id = self._catalog.active_id()
         if request.backend and request.backend != backend_id:
-            raise BackendChanged("The model changed in another tab. Reload the page.")
+            raise BackendChanged("The model changed in another tab. Reload the page.", "model.changed")
         backend = self._catalog.get(backend_id)
         capabilities = backend.capabilities()
         mode = capabilities.mode(request.mode)
@@ -251,11 +274,15 @@ class RunImageUseCase:
             loras=loras,
         )
 
+    def continuation_references(self, token: str) -> tuple[ReferenceImage, ...]:
+        images = self._references.get(token)
+        if images is None:
+            raise ReferenceExpired("The reference image expired. Pick it again.")
+        return images
+
     def _load_references(self, request: RunImageRequest, mode: ModeSpec) -> tuple[tuple[ReferenceImage, ...], str]:
         if request.reference_token:
-            images = self._references.get(request.reference_token)
-            if images is None:
-                raise ReferenceExpired("The reference image expired. Pick it again.")
+            images = self.continuation_references(request.reference_token)
             mode.check_references(len(images))
             return images, request.reference_token
         mode.check_references(len(request.references))
@@ -276,11 +303,7 @@ class RunImageUseCase:
     ) -> ImageResult:
         if self._progress.consume_cancel():
             raise Cancelled("stopped before this image started")
-        # The rewriter is a second model and does not fit beside an engine on a
-        # 64 GB machine, so it goes before this one loads. It costs an engine
-        # rebuild after a rewrite, 3.8s for mflux.
-        if self._rewriter is not None:
-            self._rewriter.release()
+        self._release_rewriter()
         self._residency.claim(backend_id)
         self._progress.begin(label)
         should_stop = (
@@ -289,12 +312,16 @@ class RunImageUseCase:
         try:
             return backend.run(job, self._progress.set_step, should_stop)
         except Cancelled:
+            if backend.cancel_stops_worker():
+                self._residency.release_active()
             # Only a cancel this run obeyed is spent. One that lands after the
             # engine's last look must still stop the next image of the batch.
             self._progress.clear_cancel()
             raise
-        except Exception:
-            self._residency.release_active()
+        except Exception as error:
+            # A refused input left the engine as it was, so the model stays loaded.
+            if not isinstance(error, RejectedInput):
+                self._residency.release_active()
             # A stop that the engine never saw is enforced by freeing it, and the engine
             # dying is how that reads here. The user asked to stop, so this reports a
             # stop rather than the engine's own account of dying.

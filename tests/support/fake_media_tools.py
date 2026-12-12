@@ -1,67 +1,48 @@
 """A stand-in ffmpeg and ffprobe for the H3 media tests, so the suite needs no media tools.
 
-The first argument names the tool. As ffmpeg, it checks the command that the plugin builds:
-raw RGB frames on stdin, a WAV on the descriptor that `pipe:N` names, and the MP4 on stdout,
-with no file path. `-frames:v` caps the frame count, as it does in ffmpeg. The answer is a
-header that names what arrived. As ffprobe, it reads that header back in ffprobe's JSON shape,
-and it counts packets only when the command asks for them.
+The first argument names the tool. ffmpeg only decodes pictures here: H3 writes its clips and
+decodes its sound with PyAV, and the stand-in PyAV in the tests writes the same header that names
+what arrived. As ffprobe, it reads that header back in ffprobe's JSON shape, and it counts packets
+only when the command asks for them.
 
-A command that asks for `f32le` decodes a track from stdin. Each 1000 bytes of the track are one
-second, and the answer is stereo float32 with a ramp on the left and its negative on the right.
-`-ss` and `-t` cut it as they do in ffmpeg. An MP4 whose `moov` index follows its `mdat` data
-gives no samples, as it does in ffmpeg on a pipe, because a pipe cannot go back to the data.
-ffmpeg reports "partial file" there and still exits 0.
+A source clip is the same header, naming its `frames`, `fps`, `width`, `height` and, when it has
+sound, `channels` and `rate`. A command with `-vf` decodes its picture onto the canvas that the
+filter crops to, at the filter's frame rate, as zeros, once the filter starts the picture at its
+first frame. ffprobe with `-show_format` reports a clip's frame rate and its duration, or the
+header's `container` seconds when it names them, and leaves out a sound it lacks. A track with no
+`frames` has no picture, and its sound has `packets` packets, 1 by default. Asked for
+`initial_padding`, it reports the sound's `padding`, 1024 by default. Asked for `nb_samples`, it
+reports one frame per packet, each of `samples` samples, 1024 by default.
 """
 
-import io
 import json
-import os
-import struct
 import sys
-import wave
 
 HEADER = b"\0\0\0\x18ftypfake"
 
 
-def decode(arguments: list[str]) -> None:
-    inputs = [arguments[index + 1] for index, value in enumerate(arguments) if value == "-i"]
-    if inputs != ["pipe:0"] or arguments[-1] != "pipe:1" or arguments[arguments.index("-ac") + 1] != "2":
-        sys.exit("fake ffmpeg: the track must arrive on stdin and leave as stereo on stdout")
-    track = sys.stdin.buffer.read()
-    if track[4:8] == b"ftyp" and 0 <= track.find(b"mdat") < track.find(b"moov"):
-        print("fake ffmpeg: partial file", file=sys.stderr)
-        return
-    rate = int(arguments[arguments.index("-ar") + 1])
-    start = float(arguments[arguments.index("-ss") + 1]) if "-ss" in arguments else 0.0
-    seconds = max(0.0, len(track) / 1000 - start)
-    if "-t" in arguments:
-        seconds = min(seconds, float(arguments[arguments.index("-t") + 1]))
-    count = round(seconds * rate)
-    left = [index / rate for index in range(count)]
-    sys.stdout.buffer.write(struct.pack(f"<{2 * count}f", *(value for sample in left for value in (sample, -sample))))
+def decode_picture(arguments: list[str]) -> None:
+    if arguments[arguments.index("-i") + 1] != "pipe:0" or arguments[-1] != "pipe:1":
+        sys.exit("fake ffmpeg: the clip must arrive on stdin and leave on stdout")
+    data = sys.stdin.buffer.read()
+    if not data.startswith(HEADER):
+        sys.exit("fake ffmpeg: invalid clip")
+    facts = json.loads(data[len(HEADER) :])
+    start, _, filters = arguments[arguments.index("-vf") + 1].partition(",")
+    if start != "setpts=PTS-STARTPTS":
+        sys.exit("fake ffmpeg: the picture must start at its own first frame")
+    rate, _, rest = filters.partition(",")
+    width, height = map(int, rest.rpartition("crop=")[2].split(":"))
+    frames = round(facts["frames"] / facts.get("fps", 24) * float(rate.removeprefix("fps=")))
+    if "-frames:v" in arguments:
+        frames = min(frames, int(arguments[arguments.index("-frames:v") + 1]))
+    sys.stdout.buffer.write(bytes(frames * width * height * 3))
 
 
 def ffmpeg(arguments: list[str]) -> None:
-    if "f32le" in arguments:
-        return decode(arguments)
-    inputs = [arguments[index + 1] for index, value in enumerate(arguments) if value == "-i"]
-    if len(inputs) != 2 or inputs[0] != "pipe:0" or not inputs[1].startswith("pipe:") or arguments[-1] != "pipe:1":
-        sys.exit("fake ffmpeg: every input and the output must be a pipe")
-    width, height = map(int, arguments[arguments.index("-s") + 1].split("x"))
-    frame = width * height * 3
-    video = sys.stdin.buffer.read()
-    with os.fdopen(int(inputs[1].removeprefix("pipe:")), "rb") as stream, wave.open(io.BytesIO(stream.read())) as sound:
-        channels, rate = sound.getnchannels(), sound.getframerate()
-    if not video or len(video) % frame:
-        sys.exit("fake ffmpeg: the video pipe holds no whole frames")
-    facts = {
-        "width": width,
-        "height": height,
-        "frames": min(len(video) // frame, int(arguments[arguments.index("-frames:v") + 1])),
-        "channels": channels,
-        "rate": rate,
-    }
-    sys.stdout.buffer.write(HEADER + json.dumps(facts).encode())
+    if "-vf" in arguments:
+        return decode_picture(arguments)
+    sys.exit("fake ffmpeg: H3 writes its clips and reads its sound with PyAV, so ffmpeg only decodes pictures")
 
 
 def ffprobe(arguments: list[str]) -> None:
@@ -69,11 +50,30 @@ def ffprobe(arguments: list[str]) -> None:
     if arguments[-1] != "pipe:0" or not data.startswith(HEADER):
         sys.exit("fake ffprobe: invalid data")
     facts = json.loads(data[len(HEADER) :])
-    picture = {"codec_type": "video", "width": facts["width"], "height": facts["height"]}
+    if "stream=initial_padding" in arguments:
+        sound = [{"initial_padding": facts.get("padding", 1024)}] if facts.get("channels") else []
+        print(json.dumps({"streams": sound}))
+        return
+    if "stream=sample_rate:frame=nb_samples" in arguments:
+        rate = [{"sample_rate": str(facts["rate"])}] if facts.get("channels") else []
+        frames = [{"nb_samples": facts.get("samples", 1024)}] * facts.get("packets", 1) if rate else []
+        print(json.dumps({"streams": rate, "frames": frames}))
+        return
+    picture = {"codec_type": "video", "width": facts.get("width", 0), "height": facts.get("height", 0)}
     if "-count_packets" in arguments:
-        picture["nb_read_packets"] = str(facts["frames"])
-    sound = {"codec_type": "audio", "sample_rate": str(facts["rate"]), "channels": facts["channels"]}
-    print(json.dumps({"streams": [picture, sound]}))
+        picture["nb_read_packets"] = str(facts.get("frames", 0))
+    # A track with no `frames` has no picture.
+    streams = [picture] if "frames" in facts else []
+    if facts.get("channels"):
+        sound = {"codec_type": "audio", "sample_rate": str(facts["rate"]), "channels": facts["channels"]}
+        if "-count_packets" in arguments:
+            sound["nb_read_packets"] = str(facts.get("packets", 1))
+        streams.append(sound)
+    found = {"streams": streams}
+    if "-show_format" in arguments:
+        picture["avg_frame_rate"] = f"{facts.get('fps', 24)}/1"
+        found["format"] = {"duration": str(facts.get("container", facts.get("frames", 0) / facts.get("fps", 24)))}
+    print(json.dumps(found))
 
 
 if __name__ == "__main__":

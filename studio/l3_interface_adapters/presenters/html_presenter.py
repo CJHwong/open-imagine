@@ -205,13 +205,15 @@ class HtmlPresenter:
     def failure(error: Exception) -> str:
         if isinstance(error, Cancelled):
             return f'<div class="hint">Cancelled ({html.escape(str(error))}).</div>'
-        if isinstance(error, InvalidJob):
-            message = f"Bad form value: {error}"
-        elif isinstance(error, StudioError):
-            message = str(error)
-        else:
-            message = f"{type(error).__name__}: {error}"
-        return f'<div class="err">{html.escape(message)}</div>'
+        if not isinstance(error, StudioError):
+            return f'<div class="err">{html.escape(f"{type(error).__name__}: {error}")}</div>'
+        # The page writes a coded refusal in its own language, and puts its own words for
+        # "Bad form value:" before a refused form value it has no sentence for.
+        attributes = ' data-form="1"' if isinstance(error, InvalidJob) else ""
+        if error.code:
+            values = html.escape(json.dumps(error.values), quote=True)
+            attributes += f' data-code="{html.escape(error.code, quote=True)}" data-values="{values}"'
+        return f'<div class="err"{attributes}>{html.escape(str(error))}</div>'
 
     @staticmethod
     def progress(state: RunProgress) -> str:

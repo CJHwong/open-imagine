@@ -19,17 +19,44 @@ in a scratch directory.
 3. Two runs of one case give a cold row and a warm row. The first case of a workspace carries
    that workspace's load, so the warm-up pass at the end repeats it and the warm figure is the
    one to compare.
-4. Free memory is `MemAvailable` sampled five times a second from the submit to the end of
-   the case, and the download is inside that window. The figure is the start minus the lowest
-   sample, in GiB, with the start and the end recorded beside it. Read it as end-to-end host
-   pressure, not model memory: other processes share the machine, and the download's own
-   buffers are counted. The peak drop cannot go negative, because the minimum starts at the
-   start value; the end value can sit above the start, which means the run evicted more page
-   cache than it allocated. A macOS host has no `/proc/meminfo`, so it reports no figure.
+4. Free memory is the host's available figure, sampled five times a second from the submit to
+   the end of the case, and the download is inside that window. The figure is the start minus
+   the lowest sample, in GiB, with the start and the end recorded beside it. Read it as
+   end-to-end host pressure, not model memory: other processes share the machine, and the
+   download's own buffers are counted. The peak drop cannot go negative, because the minimum
+   starts at the start value; the end value can sit above the start, which means the run
+   evicted more page cache than it allocated. Linux reads `MemAvailable`. macOS has no
+   `/proc/meminfo`, so a Mac row has no `free_*` fields and no `peak_drop_gib`. It carries
+   `available_*` fields and `available_drop_gib` instead, from `vm_stat` free and inactive
+   pages, with the compressed and swap figures beside them. It also samples the studio's process tree, its
+   physical footprint every fifth sample, and the MLX allocator counters the state route
+   reports, so a Mac row says which process held what.
 5. Every successful result is recorded with its SHA-256 and with the facts its own bytes
-   carry: the width and height of a whole PNG, the sample rate, channels and seconds of a
-   WAV read from its chunks, and whether an MP4 holds a track whose handler names sound.
+   carry: the width and height of a whole PNG, the sample rate, channels and length
+   (`audio_seconds`) of a WAV read from its chunks, and whether an MP4 holds a track whose
+   handler names sound.
    A success says the API answered. These say what it answered with.
+6. The `mlx_*` fields are the studio process's own allocator. A child engine, such as AuK,
+   Drama-3 or YuE2, has its own allocator, which the `mlx_*` fields do not see; the `rss_*`
+   and footprint fields sum the whole process tree, children included. `footprint_peak_gib`
+   sums the per-process field of `footprint -j`, read about once a second; it is the figure of
+   the older rows. `footprint_dedup_peak_gib` is the tool's own total, which counts shared memory
+   once. `footprint_swapped_max_gib` is the part of the tree's dirty memory that was compressed or
+   swapped, a shared object once per process; it is already inside `footprint_peak_gib`, so never
+   add it. `footprint_ledger_peak_gib` sums
+   the kernel ledger every sample. `footprint_lifetime_peak_gib` adds the kernel peaks of the
+   processes alive at the same read and takes the largest sum, so it keeps a child's peak after
+   the child exits and a spike between two samples, and it does not add stage children that ran
+   one after another. Processes alive together need not peak together, so it bounds the peak from
+   above. A process alive before the case counts its kernel peak only if it rose during the case;
+   otherwise its largest sample counts, so measure from a fresh studio. A sample period is 0.2 s plus
+   the time one sample takes, which includes `footprint -j` every fifth time. A rise in the last
+   sample period of a child's life, a child that lived less than one, and two processes alive
+   together only between two reads are lost. The studio's MLX peak
+   is a high-water mark over its life, so `mlx_peak_max_bytes` is null unless the peak rose
+   during the case. Null means the case did not raise it, which includes a case whose work ran
+   in a child, or that the start figure could not be read.
+   `resident_start` lists the models loaded when the case began, which marks a row cold or warm.
 
 ## A campaign
 

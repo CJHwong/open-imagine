@@ -58,6 +58,7 @@ These six rows remain available for every genre and use the same rows and chips 
 Each row permits one preset. A new choice replaces that row’s previous choice. Select the active choice again to clear it.
 Each preset adds a detailed sentence to Style. You can edit or remove it before generating.
 The compact labels stay unchanged. Older drafts with preset keywords remain supported.
+A note under Style names a Language preset on a song with no lyrics, and two presets that ask for opposite things, such as Plainchant and Drums. Style keeps the text as you wrote it.
 Generation duration follows the composition. Planning and token generation have unknown lengths;
 progress becomes determinate during acoustic synthesis. Finishing includes decoding the audio.
 A model that hits a token cap fails the job instead of publishing an incomplete song as success.
@@ -74,9 +75,9 @@ Stub recordings are explicitly labeled silent test previews and cannot be sent t
 The mode picker offers two outputs: **Generate** and **Compose**. Add a recording in
 **Reference audio** and the same choice becomes **Cover** for Generate or **Transcribe**
 for Compose; the caption under the run button names the result. The form then shows only
-the fields that result reads. Generate empties the form it sent: Style, Lyrics, the reference
-recording, and the Advanced seed, planning, score, synthesis steps, guidance and variations.
-Cancel or a failed run puts them back.
+the fields that result reads. Generate keeps Style, Lyrics, the reference recording and the
+seed, so the next song is one press. It puts the rest of Advanced back to its defaults:
+planning, score, synthesis steps, guidance and variations. Cancel or a failed run puts them back.
 **Advanced** holds the seed, planning, synthesis quality and variations.
 Planning offers melody-and-chord planning (the default), melody planning, or direct generation.
 An optional ABC score requires melody or full planning. Advanced shows the score read only.
@@ -124,7 +125,8 @@ source waveform regions, or automatically transcribe lyrics. Transcription error
 can affect the result; inspect and edit the returned score when needed.
 
 Audio transcription and covers need FFmpeg and separately cached SheetSage2 and MERT-v2
-checkpoints. Fetch them once with the worker's own download flag:
+checkpoints. A prepare, the first run on the page or `--prepare`, runs the worker's own
+`--download` and `--download-transcription` steps. To fetch them by hand instead:
 
 ```sh
 uv run --script studio/l3_interface_adapters/gateways/music/mlx/yue_2/yue2_mlx_child.py \

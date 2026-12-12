@@ -55,6 +55,7 @@ with sync_playwright() as tool:
     )
     choose_voice_profile(page)
     voice = page.locator("#voice-description").input_value()
+    template = page.locator("#voice-templates-toggle").inner_text().strip()
     waiting = []
     page.route("**/voice/operations", lambda route: waiting.append(route))
     page.locator("#voice-generate").click()
@@ -78,9 +79,10 @@ with sync_playwright() as tool:
         plays = False
     check("the new take plays on arrival", plays)
     check("the result replaces the placeholder", page.locator(".voice-render-pending").count() == 0)
-    check("success clears the script", page.locator("#voice-text").input_value() == "")
-    check("success clears the voice", page.locator("#voice-description").input_value() == "")
-    check("success clears the template", page.locator("#voice-templates-toggle").inner_text().strip() == "Templates")
+    # A finished run keeps its words, by the user's decisions of 2026-12-11 and 2026-12-12.
+    check("success keeps the script", page.locator("#voice-text").input_value() == script)
+    check("success keeps the voice", page.locator("#voice-description").input_value() == voice)
+    check("success keeps the template", page.locator("#voice-templates-toggle").inner_text().strip() == template)
     check("the completed script remains in metadata", page.locator(".voice-output-script").inner_text() == script)
     check("the completed voice remains in metadata", voice in page.locator(".voice-output-description").inner_text())
     check(
@@ -105,6 +107,11 @@ with sync_playwright() as tool:
         "the clip menu has no sentence joining actions",
         menu.get_by_role("menuitem", name="Play joined audio", exact=True).count() == 0,
     )
+    # The form still holds them, so they go first: Reuse has to bring them back.
+    page.keyboard.press("Escape")
+    page.locator("#voice-text").fill("")
+    page.locator("#voice-description").fill("")
+    page.locator("#voice-track-toggle").click()
     menu.get_by_role("menuitem", name="Reuse text and voice settings", exact=True).click()
     check(
         "reuse restores both inputs",
@@ -170,8 +177,9 @@ with sync_playwright() as tool:
     page.wait_for_function("document.getElementById('voice-studio').takesCount === 2")
     check("reload preserves completed clips", page.locator(".voice-clip").count() == 2)
     check(
-        "reload preserves the cleared form",
-        page.locator("#voice-text").input_value() == "" and page.locator("#voice-description").input_value() == "",
+        "reload preserves the words the finished run kept",
+        page.locator("#voice-text").input_value() == long_script
+        and page.locator("#voice-description").input_value() == long_voice,
     )
     check("the browser reports no errors", not errors)
     browser.close()

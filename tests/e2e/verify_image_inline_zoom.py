@@ -7,9 +7,18 @@ import re
 import sys
 import time
 
+from form_controls import fill_steps
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from style_controls import show_controls
+
+
+def size_toggle(dialog, action):
+    """Go to Fit or to 100%. One button carries both and names the size it goes to. A picture
+    that fits at its own size hides it, because the two sizes are the same."""
+    toggle = dialog.locator(".image-zoom-level button")
+    if toggle.is_visible() and toggle.get_attribute("data-zoom-action") == action:
+        toggle.click()
 
 
 def seed_edit(page, size):
@@ -24,7 +33,7 @@ def seed_edit(page, size):
     expect(page.locator("#thumbs .thumb")).to_have_count(1)
     page.locator("#prompt").fill("Make this image blue.")
     page.locator("#advanced > summary").click()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced > summary").click()
     page.locator("#go").click()
     expect(page.locator("#image-stage .pic img.before")).to_be_visible(timeout=30000)
@@ -244,12 +253,16 @@ def check_gallery_gestures(page, case, failures):
     page.locator("#prompt").fill("A second inline zoom result.")
     if not page.locator("#advanced").evaluate("section => section.open"):
         page.locator("#advanced > summary").click()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced > summary").click()
     page.locator("#go").click()
     bitmap = page.locator("#image-stage .pic > img:not(.before)")
     expect(bitmap).to_have_attribute("alt", "A second inline zoom result.", timeout=30000)
     page.wait_for_function("!busy() && !sharedOperation")
+    # The run keeps its picture to edit, by the user's decision of 2026-12-12, and that picture's
+    # own frame then arms the brush. These gestures are the viewer's, so the picture goes.
+    page.evaluate("document.getElementById('clear-reference').click()")
+    page.wait_for_function("imageDraft().references.length === 0")
     bitmap.evaluate(
         "async image => await Promise.all(image.closest('.shot').getAnimations({subtree:true}).map(animation => animation.finished))"
     )
@@ -343,10 +356,17 @@ def check_minimal_preview(page, case, failures):
             case + "/compare-immediately-before-details",
             "action order",
         )
-    captions = [control.locator(".control-label") for control in actions.locator("button:visible,a:visible").all()]
+
+    # An icon-only action names itself in aria-label. Every other action shows its caption.
+    def named(control):
+        if control.evaluate("button => button.classList.contains('icon-only')"):
+            return bool((control.get_attribute("aria-label") or "").strip())
+        label = control.locator(".control-label")
+        return label.count() == 1 and label.is_visible() and label.inner_text().strip()
+
     record(
         failures,
-        all(label.count() == 1 and label.is_visible() and label.inner_text().strip() for label in captions),
+        all(named(control) for control in actions.locator("button:visible,a:visible").all()),
         case + "/all-main-actions-have-captions",
         actions.inner_text(),
     )
@@ -480,9 +500,10 @@ def check_optional_viewer(page, case, failures):
     titles = dialog.locator("h1:visible,h2:visible,h3:visible").all_inner_texts()
     record(failures, not any(title.strip() for title in titles), case + "/no-viewer-title", titles)
     header = dialog.locator(".sheet-head")
-    header_controls = header.locator('.image-viewer-scale,[data-zoom-action="fit"],[data-zoom-action="actual"]')
-    record(failures, header_controls.count() == 3, case + "/viewer-header-controls", header.inner_text())
-    if header_controls.count() == 3:
+    # The readout and the one size button, which hides when the picture fits at its own size.
+    header_controls = header.locator(".image-viewer-scale, .image-zoom-level button:visible")
+    record(failures, header_controls.count() in (1, 2), case + "/viewer-header-controls", header.inner_text())
+    if header_controls.count():
         boxes = [control.bounding_box() for control in header_controls.all()]
         centers = [box["y"] + box["height"] / 2 for box in boxes]
         record(failures, max(centers) - min(centers) <= 2, case + "/viewer-header-single-row", boxes)
@@ -500,13 +521,13 @@ def check_optional_viewer(page, case, failures):
         )
     if "--screenshots" in sys.argv and case in ("en/390x882", "en/1440x1000"):
         page.screenshot(path="/tmp/image-gen-inline-expanded-" + case.split("/")[1] + ".png")
-    dialog.locator('[data-zoom-action="actual"]').click()
+    size_toggle(dialog, "actual")
     actual = dialog.locator(".image-viewer-image").evaluate(
         "image => ({natural: image.naturalWidth, rendered: image.getBoundingClientRect().width})"
     )
     record(failures, abs(actual["natural"] - actual["rendered"]) <= 2, case + "/expanded-actual-pixels", actual)
-    dialog.locator('[data-zoom-action="fit"]').click()
-    expect(dialog.locator('[data-zoom-action="fit"]')).to_have_attribute("aria-pressed", "true")
+    size_toggle(dialog, "fit")
+    expect(dialog.locator('[data-zoom-action="fit"]')).to_have_count(0)
     page.keyboard.press("Escape")
     expect(dialog).not_to_be_visible()
     expect(zoom).to_be_focused()

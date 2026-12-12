@@ -96,6 +96,12 @@ Select one gallery item, then use its Edit action to prepare the input. Viewing 
 Use the action menu to reuse its prompt, script, voice, or seed where offered.
 Removing an input reference clears that input; deleting gallery media is a separate action.
 
+With Qwen-Image-2.1-Turbo, **Edit this** leaves a blank seed random and clears a seed
+that matches the source result. A different seed stays in place. Reusing the original
+noise can make an edit too sharp or oversaturated. If you enter the same seed again,
+Studio warns you and lets you keep it or choose **Use a random seed**. Studio can
+check seeds for gallery references. An uploaded file has no known seed.
+
 Image and Video accept HEIC and HEIF photos, including from paste and drag-and-drop.
 The importer converts them to PNG copies in memory.
 For images above a 2048-pixel long edge, the importer offers a recommended resize before adding the reference.
@@ -105,6 +111,19 @@ In Video Edit, choose **Custom** in the effect picker to describe your own chang
 Custom uses the input clip as conditioning and requires no effect weights or downloads.
 This is experimental: preservation of the source and adherence to the change are not yet validated.
 The named effects instead load their specialized LoRAs and use their measured recipes.
+
+MiniMax H3 on the Mac adds two modes that start from a clip: **Extend** and **Video to audio**.
+Add the clip by upload or drop, or choose **Use for Extend** or **Use for Video to audio** in a Video result's action menu.
+The empty slot names the longest clip the mode takes, and the run button waits while a longer clip is in the slot.
+Extend sets the added length with the duration slider. **Add ending frame** places one image on the last new frame.
+Video to audio keeps the clip's picture and length and writes new sound from the prompt.
+Both modes take the size and frame rate from the clip, and offer no Fast mode or LoRAs.
+
+On a model that reads an audio track two ways, such as MiniMax H3, choose **Reference** or **Soundtrack** above the track.
+A dropped track starts as a reference on the Mac and on CUDA. HyperFlow H3 Flash without its picture pack, and a LoRA that takes no pictures, start it as a soundtrack instead. A reference track goes with pictures, and the prompt names it as `<Audio 1>`.
+A soundtrack drives the clip's sound. **Start at** sets where in the track the clip begins.
+Beside keyframes, the track can only be a soundtrack.
+Keyframes on MiniMax H3 on the Mac carry `<Picture n>` labels: tap one to put it in the prompt. The pictures continue the numbering after them.
 
 For multiple Image edits, add the images as references and choose one result per image.
 Add per-reference instructions when each image needs a different change.
@@ -132,13 +151,36 @@ Rewrite shows Preparing while the model loads. Cancel appears when the model wri
 If Rewrite cannot start, select it to see the reason immediately.
 For AuK Design, pick a voice Template or write a custom description separately from the spoken script.
 For Drama-3, put delivery directions in the script and provide a matching transcript when cloning.
+A Voice reference longer than the model's limit stays whole on the form. A run sends only its
+first part, and the reference shows "(First N s)". Give Drama-3 the words of that first part.
 
 ## Keep drafts and results
 
 Turn on **Keep in this browser** to retain drafts, references, and saved gallery items across reloads.
-A completed operation clears its submitted inputs; newer input drafts are preserved.
+A finished run keeps what says what to make, so the next run is one press:
+
+- Image: the prompt, the seed, the Look and the pictures with their per-image words. The
+  negative, the count, the LoRAs, steps, guidance and a marked region go back to their defaults.
+- Video: the prompt, the seed, the Look and the media (pictures, keyframes and the soundtrack),
+  with the other settings as you left them. A finished edit drops its effect.
+- Voice: the script, the voice description, the edit words and template, the seed and the
+  reference. The take count, the length, the conversion and the engine settings go back to
+  their defaults.
+- Music: Style with its Look picks, Lyrics, the seed and the reference recording. The song
+  count, the sampler settings, the transcription task and the score go back to their defaults.
+
+A failed or stopped run puts back everything it sent. In Image and Video you can edit the
+prompt while a run goes. The run button still waits, so runs go one at a time.
 Download media to keep it outside browser storage. Audio selection downloads include the selected time range in the filename.
 Turn Keep off to clear saved browser media and drafts.
+
+A model switch keeps the prompt, the seed, the references, the mode, the shape and the video
+length, with Keep on or off. Steps, guidance, the negative prompt, Looks, effects, LoRAs and Voice engine settings
+stay with the model you set them on. If the new model cannot take an input, the input stays
+visible and a notice says why. For example, a third image on a model whose Edit takes two holds
+the run until you remove one, and Edit images on a model with no Edit wait for the next model
+with Edit. With Keep off, the switch carries the inputs in this tab only. A file too large for
+that tab storage stays behind, and the notice names it.
 Open tabs retain their existing galleries in memory before saved files are cleared. This can take
 time for a large collection; keeping persistence enabled uses less memory while browsing it.
 

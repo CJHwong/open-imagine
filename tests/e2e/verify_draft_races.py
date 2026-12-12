@@ -9,6 +9,8 @@ with sync_playwright() as tool:
     page = browser.new_page()
     page.route("**/draft-check", lambda route: route.fulfill(body="<html></html>", content_type="text/html"))
     page.goto("http://127.0.0.1:" + sys.argv[1] + "/draft-check")
+    # Only the error path needs translation in this isolated storage harness.
+    page.evaluate("window.studioI18n = {t: key => key}")
     results = page.evaluate("""async () => {
       let configure;
       document.addEventListener('drafts-ready', event => { configure = event.detail.configure; });
@@ -18,7 +20,7 @@ with sync_playwright() as tool:
       let inputs = {prompt: 'first words'};
       const controller = configure({clientId: 'client', keeping: () => true, blocked: () => false,
         backend: () => backend, snapshot: () => inputs, restore: (workspace, value) => { inputs = value; },
-        empty: () => ({prompt: ''}), notify: (kind, message) => { throw new Error(message); }});
+        afterRun: (workspace, value, succeeded) => succeeded ? {prompt: ''} : value, notify: (kind, message) => { throw new Error(message); }});
       while (controller.loading()) await new Promise(resolve => setTimeout(resolve, 10));
       const second = {id: 'second-draft', updatedAt: 1, inputs: {prompt: 'second words'}};
       await storage.saveDraft('image:second', second);

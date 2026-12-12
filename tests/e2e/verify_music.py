@@ -51,7 +51,7 @@ def main():
         operation = response.value.json()
         expect(page.locator(".music-song")).to_have_count(1)
         assert not any(url.endswith("/generate") or url.endswith("/image/operations") for url in requests)
-        expect(page.locator(".music-song .music-song-title")).to_have_text("Untitled")
+        expect(page.locator(".music-song .music-title-name")).to_have_text("Untitled")
         expect(page.locator(".music-stub-note")).to_contain_text("Test preview")
         expect(page.locator(".music-count")).to_have_text("1 song, kept in this browser.")
         expect(page.locator(".music-gallery")).to_be_visible()
@@ -102,11 +102,11 @@ def main():
         expect(page.locator("#music-studio")).to_be_hidden()
         page.locator("#media-music-mode").click()
         expect(page.locator(".music-song")).to_have_count(1)
-        # Default Keep is on: saved recordings survive a reload, and Run already emptied
-        # the draft it sent.
+        # Default Keep is on: saved recordings survive a reload, and so does the style the run
+        # kept, by the user's decision of 2026-12-12.
         page.reload()
         page.locator("#media-music-mode").click()
-        expect(page.locator("#music-style")).to_have_value("")
+        expect(page.locator("#music-style")).to_have_value("English, warm piano pop, 88 BPM")
         expect(page.locator(".music-song")).to_have_count(1)
         # Use this score copies the saved score into the form and leaves the editor shut.
         bar = page.locator(".music-output-details:not([hidden])")
@@ -148,7 +148,7 @@ def main():
             return window.musicPut.apply(this, args);
           };
         }""")
-        # A retry sends the words again, because the failed run emptied them.
+        # A retry sends the words again.
         page.locator("#music-style").fill("English, warm piano pop, 88 BPM")
         with page.expect_response(lambda response: response.url.endswith("/music/operations")) as response:
             page.locator("#music-generate").click()
@@ -171,7 +171,7 @@ def main():
         delayed = []
         other.route("**/operations/*/metadata", lambda route: delayed.append(route))
         other.goto(base + "/?workspace=music")
-        # The draft arrives empty because the last run emptied it.
+        # The draft arrives with the words the last run kept; the fill sets the same ones.
         other.locator("#music-style").fill("English, warm piano pop, 88 BPM")
         expect(other.locator("#music-generate")).to_be_enabled()
         with page.expect_response(lambda response: response.url.endswith("/music/operations")) as response:
@@ -218,7 +218,7 @@ def main():
             node.setOperation({kind: 'music', model: 'YuE2', progress: {step: 32, total: 0}});
             return node.querySelector('.music-generation-detail').textContent;
         }""")
-        assert detail == "YuE2 · 32 tokens generated"
+        assert detail == "YuE2: 32 tokens generated", detail
         assert (
             page.locator(".music-generation .music-record").evaluate("node => getComputedStyle(node).animationName")
             == "music-record-turn"
@@ -259,9 +259,12 @@ def main():
         page.wait_for_timeout(150)
         after = page.locator("#music-studio").evaluate("node => node.selectedId")
         assert after != before, (before, after)
-        while page.locator(".music-song").count():
-            page.locator(".music-output-details:not([hidden])").get_by_role("button", name="Remove", exact=True).click()
-            page.wait_for_timeout(100)
+        # A phone moves Remove off the bar and into the More menu, which opens as a full-screen sheet.
+        while songs := page.locator(".music-song").count():
+            bar = page.locator(".music-output-details:not([hidden])")
+            bar.get_by_role("button", name="More actions", exact=True).click()
+            page.locator(".mobile-menu-dialog[open]").get_by_role("menuitem", name="Remove", exact=True).click()
+            expect(page.locator(".music-song")).to_have_count(songs - 1)
         # A phone keeps the form in the controls pane and the empty stage in the preview.
         page.set_viewport_size({"width": 390, "height": 844})
         page.locator('.pane-switch [data-pane="controls"]').click()

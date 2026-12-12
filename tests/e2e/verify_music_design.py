@@ -40,9 +40,11 @@ with sync_playwright() as tool:
     )
     check("the footer uses the shared caption classes", page.locator("#music-go-sub.sub.num").count() == 1)
     check("the idle run verb is the shared Generate", page.locator("#music-run-labels").inner_text() == "Generate")
+    expect(page.locator("#music-go-sub")).to_have_text("Describe the music style")
+    page.locator("#music-style").fill("Piano pop")
     check(
-        "the run caption names what this mode makes",
-        page.locator("#music-go-sub").inner_text() == "Generate a song with audio",
+        "the run caption gives the run's estimate",
+        page.locator("#music-go-sub").inner_text().startswith("about "),
     )
 
     # The empty pane is the shared one, not a bespoke illustration.
@@ -53,6 +55,7 @@ with sync_playwright() as tool:
     check("the empty pane offers one action", empty.locator(".btn").count() == 1)
     check("the empty pane holds no record player", empty.locator(".music-turntable").count() == 0)
     check("an empty stage hides the gallery", page.locator(".music-gallery").is_hidden())
+    page.locator("#music-style").blur()  # Compare the resting heights of both editors.
     check(
         "the Lyrics box shows its whole placeholder",
         int(page.locator("#music-lyrics").get_attribute("rows")) >= 5
@@ -85,31 +88,35 @@ with sync_playwright() as tool:
     check("the reference field is offered in Generate", page.locator(".music-reference-fields").is_visible())
     check(
         "the reference field names what Generate does with a recording",
-        page.locator("#music-reference-note").inner_text() == "Optional. Add a recording to create a cover song.",
+        page.locator("#music-reference-note").inner_text() == "Add a recording to create a cover song.",
     )
     check(
         "the reference zone reads its lines from the left",
         page.locator("#music-reference-choose").evaluate("node => getComputedStyle(node).textAlign")
         in ("left", "start"),
     )
-    for mode, caption, hint, action, engine in [
+    # Each mode's caption is its own run estimate, so the caption moves with the mode.
+    captions = []
+    for mode, hint, action, engine in [
         (
             "generate",
-            "Generate a song with audio",
             "Describe the music style. Add lyrics, or leave them blank for instrumental music.",
             "Describe the music style",
             "generate",
         ),
         (
             "plan",
-            "Sheet music only",
             "Describe the style to create a score. Add lyrics if the score includes vocals.",
             "Describe the music style",
             "plan",
         ),
     ]:
         page.locator('label[for="music-mode-' + mode + '"]').click()
-        check("Mode " + mode + " updates the caption", page.locator("#music-go-sub").inner_text() == caption)
+        captions.append(page.locator("#music-go-sub").inner_text())
+        check(
+            "Mode " + mode + " updates the caption",
+            captions[-1].startswith("about ") and captions[-1] not in captions[:-1],
+        )
         check("Mode " + mode + " sets the engine mode", page.locator("#music-mode").input_value() == engine)
         check("Mode " + mode + " explains itself in the stage", page.locator("#music-empty-hint").inner_text() == hint)
         check("Mode " + mode + " offers one right action", page.locator("#music-write").inner_text() == action)
@@ -134,9 +141,11 @@ with sync_playwright() as tool:
     )
     check("a recording turns Compose into a transcription", page.locator("#music-mode").input_value() == "transcribe")
     check(
-        "the transcription caption names the source",
-        page.locator("#music-go-sub").inner_text() == "A score from your recording",
+        "the transcription caption gives its own estimate",
+        page.locator("#music-go-sub").inner_text().startswith("about ")
+        and page.locator("#music-go-sub").inner_text() not in captions,
     )
+    captions.append(page.locator("#music-go-sub").inner_text())
     check(
         "the stage says the recording becomes a score",
         page.locator("#music-empty-hint").inner_text()
@@ -150,8 +159,9 @@ with sync_playwright() as tool:
     page.locator('label[for="music-mode-generate"]').click()
     check("a recording turns Generate into a cover", page.locator("#music-mode").input_value() == "cover")
     check(
-        "the cover caption names the source",
-        page.locator("#music-go-sub").inner_text() == "A new song from your recording",
+        "the cover caption gives its own estimate",
+        page.locator("#music-go-sub").inner_text().startswith("about ")
+        and page.locator("#music-go-sub").inner_text() not in captions,
     )
     check(
         "the cover keeps Style and Lyrics",
@@ -174,7 +184,7 @@ with sync_playwright() as tool:
     check("Advanced shows a summary", advanced.locator("summary .values.num").count() == 1)
     check(
         "the Advanced summary names the current settings",
-        page.locator("#music-advanced-values").inner_text() == "32 steps, guidance 1, random seed",
+        page.locator("#music-advanced-values").inner_text() == "32 steps, style strength 1, random seed",
     )
     advanced.locator("summary").click()
     check(
@@ -207,8 +217,9 @@ with sync_playwright() as tool:
         "started_at": time.time() - 2,
         "progress": {"step": 50, "total": 100},
     }
+    # The poll adds the studio revision as a query, so the pattern takes any query.
     page.route(
-        "**/api/v1/state",
+        "**/api/v1/state*",
         lambda route: route.fulfill(json={"active": running, "operations": [running], "studio": {}}),
     )
     cancellations = []
@@ -230,16 +241,16 @@ with sync_playwright() as tool:
         page.locator("#music-run-labels").inner_text() == "Generate" and page.locator("#music-generate").is_disabled(),
     )
     check(
-        "a running operation keeps its mode caption",
-        page.locator("#music-go-sub").inner_text() == "Generate a song with audio",
+        "a running operation names the activity",
+        page.locator("#music-go-sub").inner_text() == "Generating music",
     )
     check(
-        "a run draws the player's own timeline",
-        page.locator(".music-generation-timeline input[type=range]").count() == 1
-        and page.locator(".music-generation-timeline input").is_disabled(),
+        "a run has no invented overall percentage",
+        page.locator(".music-generation-timeline progress:indeterminate").count() == 1,
     )
     check(
-        "the timeline fills with the sampler's share", page.locator(".music-generation-percent").inner_text() == "50%"
+        "the sampler reports its current stage",
+        "Current stage · Step 50 / 100" in page.locator(".music-generation-detail").inner_text(),
     )
     page.locator("#shared-operation:not([hidden])").wait_for(timeout=10000)
     # The server is what marks a run as stopping; this fake state has to say so too.

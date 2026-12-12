@@ -128,3 +128,48 @@ def test_every_locale_carries_every_key(catalog):
             value = table[key]
             texts = [value] if isinstance(value, str) else list(value.values())
             assert all(text.strip() for text in texts), f"{code} carries an empty string at {key}"
+
+
+def test_a_sized_source_mode_says_in_its_record_what_the_page_shows():
+    # The page keys a sized source mode's hint by its id and the flag, so one English line stands
+    # for every record that sets the flag. A record whose own words differ reads one hint to the
+    # API and shows another on the page.
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES as CUDA
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES as MLX
+
+    english = json.loads((I18N / "en.json").read_text())
+    sized = [mode for capabilities in (CUDA, MLX) for mode in capabilities.modes if mode.sized_source]
+    assert len(sized) == 2
+    for mode in sized:
+        assert mode.placeholder == english[f"label.mode.{mode.id}.sized.placeholder"]
+
+
+def test_no_locale_carries_a_key_english_lacks(catalog):
+    """English is the reference table, so a key only a translation holds is a dead string."""
+    english = set(catalog.strings("en"))
+    for code in catalog.codes():
+        extra = sorted(set(catalog.strings(code)) - english)
+        assert not extra, f"{code} holds keys English lacks: {extra}"
+
+
+def test_each_machine_note_reads_from_its_own_key():
+    """One backend id runs on both machines. The page keys a CUDA engine's note with `_cuda`, so
+    each key must hold the words its own machine's record sends."""
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES as CUDA
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES as MLX
+
+    english = json.loads((I18N / "en.json").read_text())
+    assert english[f"label.audiotrack.{MLX.backend_id}"] == MLX.audio_track_note
+    assert english[f"label.audiotrack.{CUDA.backend_id}_cuda"] == CUDA.audio_track_note
+    assert english[f"label.fastmode.{CUDA.backend_id}_cuda"] == CUDA.fast_mode_note
+
+
+def test_video_to_audio_names_one_verb_on_both_machines():
+    from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.capabilities import CAPABILITIES as CUDA
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES as MLX
+
+    english = json.loads((I18N / "en.json").read_text())
+    verbs = {
+        mode.run_label for capabilities in (CUDA, MLX) for mode in capabilities.modes if mode.id == "video_to_audio"
+    }
+    assert verbs == {english["label.mode.video_to_audio.run"]}

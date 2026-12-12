@@ -13,6 +13,7 @@ import io
 import re
 import sys
 import threading
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 
 from PIL import Image
@@ -106,9 +107,9 @@ def visible(page, selector):
 
 
 def seconds(text):
-    """The seconds in an estimate such as "about 2 min 45s"."""
+    """The seconds in an estimate such as "about 2 min 45 s"."""
     minutes = re.search(r"(\d+) min", text)
-    rest = re.search(r"(\d+)s", text)
+    rest = re.search(r"(\d+) s", text)
     return (int(minutes.group(1)) * 60 if minutes else 0) + (int(rest.group(1)) if rest else 0)
 
 
@@ -218,9 +219,27 @@ def main():
             open_options[:2] == ["none", "Soft window light"] and len(open_options) == 6,
             str(open_options),
         )
-        light_top = rows.filter(has_text="Light").bounding_box()["y"]
-        page.locator("#look-rows .look-menu button", has_text="Overcast").click()
-        moved = rows.filter(has_text="Light").bounding_box()["y"] - light_top
+        # The row is read where the click lands, by the page. A read taken before the click is
+        # not that: when the chip is covered at the moment of the click, Playwright scrolls to
+        # another alignment and clicks again, and a read from before it measures that scroll
+        # (-118 px here, with the page holding the row still). The chip is covered for a moment
+        # on purpose, so every run takes that retry.
+        overcast = page.locator("#look-rows .look-menu button", has_text="Overcast")
+        overcast.evaluate(
+            """(chip, row) => {
+                 chip.addEventListener('click', () => { window.rowAtClick = row.getBoundingClientRect().top; },
+                                       { capture: true, once: true });
+                 const box = chip.getBoundingClientRect();
+                 const cover = document.createElement('div');
+                 cover.style.cssText = 'position: fixed; z-index: 9999; left: ' + box.left + 'px; top: ' + box.top
+                   + 'px; width: ' + box.width + 'px; height: ' + box.height + 'px';
+                 document.body.append(cover);
+                 setTimeout(() => cover.remove(), 150);
+               }""",
+            rows.filter(has_text="Light").element_handle(),
+        )
+        overcast.click()
+        moved = rows.filter(has_text="Light").bounding_box()["y"] - page.evaluate("window.rowAtClick")
         check("a pick keeps its row under the pointer", abs(moved) <= 1, f"moved {moved:.0f}px")
         check(
             "a pick closes the row and shows in it",
@@ -230,11 +249,18 @@ def main():
         height = round(page.locator("#look").bounding_box()["height"])
         check("closed rows keep Look short", height < 400, f"{height}px for 8 rows")
         tail = page.locator("#look-adds")
-        prompt_box = page.locator("#prompt").bounding_box()
+        # The prompt's block ends under its Rewrite line, whose cell keeps its height whether or
+        # not the line is drawn, so the first letter moves nothing. A model with no Rewrite hides
+        # the cell, and a hidden cell has no bottom to measure.
+        prompt_end = page.evaluate(
+            """() => Math.max(...['#prompt', '#prompt ~ .control-help-cell']
+              .map(s => document.querySelector(s)).filter(node => node?.getClientRects().length)
+              .map(node => node.getBoundingClientRect().bottom))"""
+        )
         tail_box = tail.bounding_box()
         check(
             "the Look text sits right under the prompt",
-            visible(page, "#look-adds") and 0 <= tail_box["y"] - (prompt_box["y"] + prompt_box["height"]) < 20,
+            visible(page, "#look-adds") and 0 <= tail_box["y"] - prompt_end < 20,
             str(tail_box),
         )
         check(
@@ -315,16 +341,18 @@ def main():
             and page.inner_text(".prompt-line .look-said").startswith("Overcast sky"),
             f"{page.inner_text('.prompt-line')!r} vs {sent.prompt!r}",
         )
-        # A run takes everything the form held, so the prompt, the Look and the
-        # negative are already gone here, and there is nothing to unpick.
+        # The prompt and the Look stay, by the user's decisions of 2026-12-11 and 2026-12-12,
+        # so the next run is one press. The negative tunes one run, so it goes.
         check(
-            "a run empties the form it sent",
-            page.input_value("#prompt") == ""
+            "a run keeps the prompt and the Look, and empties the negative",
+            page.input_value("#prompt") == "a lighthouse"
             and page.input_value("#negative") == ""
-            and tail.locator(".chip").count() == 0
-            and tail.is_hidden(),
+            and tail.locator(".chip").all_inner_texts() == [f"Overcast {TIMES}", f"Real person {TIMES}"],
             f"{page.input_value('#prompt')!r}, {tail.inner_text()!r}, {page.input_value('#negative')!r}",
         )
+        # Unpicked here, so Reuse prompt has the Look to bring back.
+        page.evaluate("formApi.setLook({})")
+        check("the Look unpicks", tail.locator(".chip").count() == 0, tail.inner_text())
         page.get_by_role("button", name="More actions").click()
         page.get_by_role("menuitem", name="Reuse prompt").click()
         check(
@@ -448,7 +476,7 @@ def main():
         # H3 offers its named sizes in both modes and Match only in Edit.
         page.click("label[for=mode-generate]")
         page.click("#backend-toggle")
-        page.get_by_role("menuitemradio", name="MiniMax H3-Image", exact=True).filter(has_text="Runs on MLX.").click()
+        page.get_by_role("menuitemradio", name="MiniMax H3-Image", exact=True).click()
         page.wait_for_function("STUDIO.backend.id === 'minimax_h3_image'")
         shapes = "nodes => nodes.map(node => node.dataset.ratio)"
         options = "nodes => nodes.map(node => node.value)"
@@ -461,9 +489,10 @@ def main():
             "match" in offered and "1024x1024" in offered and "2560x1440" in offered,
             str(offered),
         )
+        # Edit opens on its own default, Match, so a non-square picture is not edited square.
         check(
-            "the shared size survives the mode switch",
-            page.input_value("#size") == "1024x1024",
+            "Edit opens on its own size, Match",
+            page.input_value("#size") == "match",
             page.input_value("#size"),
         )
         drawn = page.locator("size-chips button").evaluate_all(shapes)
@@ -514,13 +543,43 @@ def main():
             seconds(page.inner_text("#go-sub")) == 10,
             page.inner_text("#go-sub"),
         )
+        # An engine that attends to every reference pixel: each reference joins the output at its
+        # short edge bounded into 1000 to 2000, and pays 2 s. The page and the plan must agree.
+        page.evaluate("""() => {
+          const model = STUDIO.modes.find(mode => mode.id === 'edit').estimate;
+          Object.assign(model, {reference_short_edge: [1000, 2000], per_reference_seconds: 2});
+          document.getElementById('steps').dispatchEvent(new Event('input', {bubbles: true}));
+        }""")
+        attending = replace(
+            mode,
+            estimate=replace(
+                mode.estimate,
+                step_cost=1,
+                exponent=1,
+                overhead=0,
+                per_reference=0,
+                per_reference_ratio=0,
+                fixed_parts=(),
+                reference_short_edge=(1000, 2000),
+                per_reference_seconds=2,
+            ),
+        )
+        expected = estimate_image(
+            attending, attending.parse_options({"size": "match", "steps": "6"}), ((1600, 900), (512, 512)), 1
+        )
+        shown = seconds(page.inner_text("#go-sub"))
+        check(
+            "reference pixels and encodes: browser and plan estimates agree",
+            expected.total_seconds is not None and abs(shown - expected.total_seconds) <= 1,
+            f"{shown}s and {expected.total_seconds}s",
+        )
         # One host runs one build of a model, so a second H3-Image entry no longer exists.
         # Switch away and back to prove the form resets on a model change.
         page.click("#backend-toggle")
         page.get_by_role("menuitemradio", name="Qwen-Image-2.1", exact=True).click()
         page.wait_for_function("STUDIO.backend.id === 'qwen_image_2_1'")
         page.click("#backend-toggle")
-        page.get_by_role("menuitemradio", name="MiniMax H3-Image", exact=True).filter(has_text="Runs on MLX.").click()
+        page.get_by_role("menuitemradio", name="MiniMax H3-Image", exact=True).click()
         page.wait_for_function("STUDIO.backend.id === 'minimax_h3_image'")
         page.click("label[for=mode-edit]")
         page.locator('size-chips button[data-ratio="match"]').click()

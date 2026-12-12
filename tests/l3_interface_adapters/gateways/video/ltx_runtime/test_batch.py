@@ -64,7 +64,7 @@ def test_records_join_pipe_chunks_and_retain_the_result_before_acknowledgement(t
     events = []
     progress = []
     jobs = [job(), job("a dog")]
-    commands = [["cli", "--stage1-steps", "8", "--stage2-steps", "3"]] * 2
+    commands = [["--stage1-steps", "8", "--stage2-steps", "3"]] * 2
     records = BatchRecords(
         jobs,
         commands,
@@ -151,7 +151,7 @@ def test_the_child_preencodes_unique_prompts_frees_gemma_and_reuses_one_pipeline
         ("ltx_pipelines_mlx.cli", cli),
     ]:
         monkeypatch.setitem(sys.modules, name, module)
-    commands = [["cli", "-p", prompt] for prompt in ["cat", "dog", "cat"]]
+    commands = [["-p", prompt] for prompt in ["cat", "dog", "cat"]]
     manifest = tmp_path / "commands.json"
     manifest.write_text(json.dumps(commands))
     waited = []
@@ -171,7 +171,8 @@ def test_the_child_preencodes_unique_prompts_frees_gemma_and_reuses_one_pipeline
         ("eval", ("dog", "audio")),
         "free",
     ]
-    assert invocations == commands
+    # The engine reads its own name in argv[0] and its arguments after it, never a launcher.
+    assert invocations == [["ltx-2-mlx", *command] for command in commands]
     assert waited == [0.05]
     stderr = capsys.readouterr().err
     assert stderr.count('"event": "start"') == 3
@@ -253,7 +254,7 @@ def test_cleanup_profile_bounds_cache_and_preserves_each_stage_result(monkeypatc
         ("ltx_core_mlx.utils.memory", memory),
     ]:
         monkeypatch.setitem(sys.modules, name, module)
-    child.retain_pipeline([["cli", "-p", "cat"]], policy)
+    child.retain_pipeline([["-p", "cat"]], policy)
     pipeline = distilled.DistilledPipeline()
     for name in ("_stage1", "_upsample_latent", "_stage2", "_decode_and_save_video"):
         assert getattr(pipeline, name)("unchanged") == "unchanged"

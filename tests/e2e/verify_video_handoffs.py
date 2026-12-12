@@ -1,8 +1,21 @@
 """Check both Image-to-Video handoffs against a fresh stub: <port> <image.png>."""
 
+import json
 import sys
+import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
+
+# The Effects menu is LTX's, and the stub opens Video on H3 Flash, which has none.
+urllib.request.urlopen(
+    urllib.request.Request(
+        "http://127.0.0.1:" + sys.argv[1] + "/api/v1/videos/backend",
+        data=json.dumps({"backend": "ltx_2_5"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    ),
+    timeout=30,
+).read()
 
 with sync_playwright() as p:
     b = p.chromium.launch()

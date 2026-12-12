@@ -88,9 +88,11 @@ with sync_playwright() as tool:
     for current in [owner, other]:
         current.wait_for_function("document.getElementById('voice-studio').takesCount === 1")
         current.evaluate("document.getElementById('voice-studio').saved")
+    # The run keeps its script, by the user's decisions of 2026-12-11 and 2026-12-12. Its save
+    # is conditional on the draft it submitted, so the newer draft below still wins.
     check(
-        "the submitting tab clears its completed script",
-        other.locator("#voice-text").input_value() == "",
+        "the submitting tab keeps its completed script",
+        other.locator("#voice-text").input_value() == "Old sentence from the other tab.",
     )
     owner.reload()
     owner.wait_for_function(

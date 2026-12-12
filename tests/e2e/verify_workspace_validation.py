@@ -6,8 +6,11 @@ Run against a fresh stub: uv run --with playwright python tests/e2e/verify_works
 import sys
 
 from playwright.sync_api import sync_playwright
+from voice_helpers import pin_voice_backend
 
 URL = "http://127.0.0.1:" + sys.argv[1]
+# The token limit checked below is a Drama-3 parameter.
+pin_voice_backend(URL, "drama_3")
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page()

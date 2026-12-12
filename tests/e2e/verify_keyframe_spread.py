@@ -62,7 +62,7 @@ with sync_playwright() as playwright:
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(URL)
     page.locator("#media-video-mode").click()
-    page.get_by_role("button", name="Set duration to 10 seconds").click()
+    page.get_by_role("button", name="10 s", exact=True).click()
     page.wait_for_function("() => document.getElementById('video-studio').frameLimit === 241")
 
     upload = page.locator("#video-media-upload")
@@ -83,7 +83,7 @@ with sync_playwright() as playwright:
         "a frame captured at 0:00 takes the nearest free frame", frames(page) == [0, 240, 120, 60, 1], str(frames(page))
     )
 
-    page.get_by_role("button", name="Set duration to 5 seconds").click()
+    page.get_by_role("button", name="5 s", exact=True).click()
     page.wait_for_function("() => document.getElementById('video-studio').frameLimit === 121")
     moved = frames(page)
     check(

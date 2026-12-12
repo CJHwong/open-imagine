@@ -4,10 +4,10 @@ A local Image, Video, Voice, and Music studio for Apple Silicon and selected NVI
 Both platforms share the page and API. The available modes depend on the backend.
 
 - **Image:** generate and edit with Qwen Image Turbo, references, and region marking.
-- **Video:** create clips with LTX-2.5 from text, keyframes, and audio; apply editing effects or turn a layout animation and look image into a rendered shot.
-  An experimental [MiniMax H3](studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md) adds clips of up to 7.3 seconds with sound from text, keyframes or a voice track.
-- **Voice:** design, clone and edit speech with AuK Flash, the default, or Drama-3; base AuK stays optional.
-- **Music:** create songs and instrumentals, compose and edit scores, transcribe audio and cover reference recordings with native MLX Q8 YuE2 on Apple Silicon. [Set up Music](docs/how-to/music.md).
+- **Video:** opens on [MiniMax H3 Flash](studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), with sound and clips up to 7.3 seconds on Mac or 14.4 seconds on CUDA. [Reference support](docs/reference/models.md#h3) depends on installed packs. It also extends a clip, adds sound to a clip, and edits a clip.
+  LTX-2.5 stays one pick away: clips from text, keyframes, and audio, editing effects, or a layout animation and look image turned into a rendered shot.
+- **Voice:** design, clone and edit speech with AuK Flash (default) or optional AuK Base. Drama-3 generates and clones speech.
+- **Music:** create songs and instrumentals, compose and edit scores, transcribe audio and cover reference recordings with YuE2 on Apple Silicon or CUDA. [Set up Music](docs/how-to/music.md).
   Repeated covers reuse a transcription. See the [measured comparison](docs/how-to/music.md#why-it-looks-like-this).
 
 Run ordered batches through the API and watch progress and results in the browser, synchronized across tabs.
@@ -24,20 +24,23 @@ cd open-imagine
 uv run studio
 ```
 
-Open **http://127.0.0.1:8765**. A model whose files are not on disk shows **Download** in place of Generate; press it once, or run `uv run studio --prepare`. The default Image model downloads about 32.5 GB;
-Video builds its engine on the first run and needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
+Open **http://127.0.0.1:8765**. Press **Generate**. A model whose files are not on disk downloads first, with its progress and a Cancel in place of the run button, and the run starts when it is ready. `uv run studio --prepare` downloads every configured model ahead of time instead. The default Image model downloads about 32.5 GB;
+Video needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). On a Mac, H3 Flash, the default Video model, does not download by itself: [install its packs](docs/how-to/set-up-models.md#default-video-minimax-h3-flash-and-h3) first, or pick LTX-2.5. Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
 
-LTX-2.5 on CUDA supports Generate with text, keyframes, and optional generated sound.
-It refuses Edit, source audio, and Fast mode.
+LTX-2.5 on CUDA supports Generate with text, keyframes, an audio track, and optional generated sound.
+A track drives the mouth. With sound enabled, the clip encodes the track as AAC.
+Edit offers the tested effects after the [adapter setup](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
+LTX Fast mode is available only on MLX.
 
-MiniMax H3 on CUDA supports Generate with text, a first or last frame, or pictures with an audio track.
-It refuses Edit and LoRAs.
+MiniMax H3 and H3 Flash on CUDA support Generate with text, keyframes on any frame, pictures, up to three reference clips and three sounds, and a drive track.
+Both models edit, extend and add sound to clips. CUDA Edit accepts an extra clip and sound alongside pictures. That combination still needs hardware validation. Base H3 runs Viggle Remake.
+Generate and Edit take [LoRAs](studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/README.md#loras). Extend and Video to audio take none.
 
 ## Android app
 
 The [phone app](apps/phone/README.md) opens the same studio page through an encrypted connection.
 It adds Android microphone access, file selection, clipboard import, and downloads.
-Phone connections start by default. Use `--connect=off` to disable them.
+Phone access starts off. Open **Settings → Phone → Manage phone access → Pair a phone**, scan the code and approve the fingerprint.
 
 The app source lives in `apps/phone`. Its Flutter and Rust builds run separately from the Python studio.
 

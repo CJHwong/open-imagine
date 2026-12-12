@@ -1,4 +1,4 @@
-"""Read image geometry and options for calibrated memory estimators."""
+"""Read image geometry, voice references and options for calibrated memory estimators."""
 
 import base64
 import binascii
@@ -7,6 +7,7 @@ import json
 import math
 from collections.abc import Mapping
 
+import soundfile
 from PIL import Image, UnidentifiedImageError
 
 from studio.l1_entities.errors import InvalidJob
@@ -87,3 +88,14 @@ def _positive_integer(value: object) -> int | None:
     if isinstance(value, str) and value.isdigit() and int(value) > 0:
         return int(value)
     return None
+
+
+def _reference_seconds(raw: object) -> float | None:
+    """The length of a voice reference in seconds, or None when it cannot be read."""
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("wav_base64"), str):
+        return None
+    try:
+        data = base64.b64decode(raw["wav_base64"].split(",")[-1], validate=True)
+        return soundfile.info(io.BytesIO(data)).duration
+    except (ValueError, binascii.Error, RuntimeError, soundfile.LibsndfileError):
+        return None

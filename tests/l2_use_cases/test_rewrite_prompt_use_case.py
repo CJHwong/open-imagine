@@ -3,11 +3,12 @@ import threading
 import pytest
 
 from studio.l1_entities.capabilities import Capabilities, Choice, ModeSpec, ParamSpec
-from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, StudioError
+from studio.l1_entities.errors import BackendBusy, Cancelled, InsufficientMemory, InvalidJob, StudioError
 from studio.l1_entities.image_job import ImageJob, ImageResult, ReferenceImage
 from studio.l1_entities.prompt_rewrite import PromptRewrite
 from studio.l2_use_cases.boundaries.backend_catalog_gateway import BackendCatalogGateway
 from studio.l2_use_cases.boundaries.image_backend_gateway import ImageBackendGateway
+from studio.l2_use_cases.boundaries.model_lifecycle_gateway import ModelLifecycleGateway
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
 from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewriterGateway
 from studio.l2_use_cases.boundaries.rewrite_progress_gateway import RewriteProgressGateway
@@ -335,6 +336,18 @@ def test_a_rewrite_releases_its_lock_if_it_cannot_release_the_previous_model():
         def release(self):
             raise StudioError("old model did not release")
 
+        def can_keep(self, backend_id):
+            return False
+
+        def admit(self, backend_id):
+            raise AssertionError("a rewrite that cannot be kept admits nothing")
+
+        def holds(self, backend_id):
+            return False
+
+        def free(self, backend_id):
+            raise AssertionError("a rewrite that cannot be kept frees nothing by name")
+
     progress = Progress()
     rewriter = Rewriter(PromptRewrite(prompt="longer"))
     runner = use_case(Catalog(), rewriter, progress, FailedResidency())
@@ -391,6 +404,18 @@ class Residency(ModelResidencyGateway):
     def release(self):
         self.calls.append(("release",))
 
+    def can_keep(self, backend_id):
+        return False
+
+    def admit(self, backend_id):
+        return False
+
+    def holds(self, backend_id):
+        return False
+
+    def free(self, backend_id):
+        pass
+
 
 def test_a_rewriter_inside_a_model_claims_that_model_instead_of_freeing_it():
     # Freeing every model first would unload the 80 GB video child the enhancer lives in,
@@ -441,3 +466,112 @@ def test_a_rewriter_that_cannot_name_its_model_gives_the_lock_back():
     with pytest.raises(StudioError, match="no host"):
         runner.execute(RewriteRequest(prompt="a cat", mode="generate"))
     assert runner._engine_lock.acquire(blocking=False)
+
+
+class Pen(ModelLifecycleGateway):
+    """The rewriter's place in the residency: releasing it releases the rewriter."""
+
+    def __init__(self, rewriter):
+        self.rewriter = rewriter
+
+    def load(self):
+        pass
+
+    def release(self):
+        self.rewriter.release()
+
+
+def keeping_case(rewriter, *, pen_gib=20.0, boundary_gib=50.0, free_gib=100.0):
+    catalog = Catalog()
+    residency = InMemoryModelResidencyGateway(
+        {"fake": catalog.get("fake"), "fake:rewriter": Pen(rewriter)},
+        policy="boundary",
+        boundary_gib=boundary_gib,
+        footprints={"fake": 25.0, "fake:rewriter": pen_gib},
+        expendable=("fake:rewriter",),
+        free_gib=lambda: free_gib,
+    )
+    residency.claim("fake")
+    case = RewritePromptUseCase(
+        rewriter,
+        catalog,
+        Progress(),
+        clock=iter([10.0, 12.5]).__next__,
+        engine_lock=threading.Lock(),
+        residency=residency,
+        rewriter_slot=lambda workspace: "fake:rewriter" if workspace == "image" else None,
+    )
+    return case, catalog, residency
+
+
+def test_a_kept_rewriter_runs_beside_the_image_model_and_stays():
+    rewriter = Rewriter(PromptRewrite(prompt="longer"))
+    case, catalog, residency = keeping_case(rewriter)
+
+    assert case.execute(RewriteRequest(prompt="a cat", mode="generate")).prompt == "longer"
+
+    assert catalog.get("fake").releases == 0
+    assert rewriter.releases == 0
+    assert residency.resident_ids() == ("fake", "fake:rewriter")
+
+
+def test_a_rewriter_that_does_not_fit_is_refused_and_frees_nothing():
+    rewriter = Rewriter(PromptRewrite(prompt="longer"))
+    case, catalog, residency = keeping_case(rewriter, pen_gib=30.0)
+
+    with pytest.raises(InsufficientMemory, match="Release memory"):
+        case.execute(RewriteRequest(prompt="a cat", mode="generate"))
+
+    assert rewriter.seen is None and rewriter.releases == 0
+    assert catalog.get("fake").releases == 0
+    assert residency.resident_ids() == ("fake",)
+    assert case._engine_lock.acquire(blocking=False)
+
+
+@pytest.mark.parametrize("failing", ["fails", "cancel"])
+def test_a_kept_rewriter_that_fails_or_stops_is_freed(failing):
+    rewriter = Rewriter(PromptRewrite(prompt="longer"), fails=failing == "fails")
+    case, catalog, residency = keeping_case(rewriter)
+    case._progress = Progress(cancel_when_writing=failing == "cancel")
+
+    if failing == "fails":
+        with pytest.raises(StudioError):
+            case.execute(RewriteRequest(prompt="a cat", mode="generate"))
+    else:
+        assert case.execute(RewriteRequest(prompt="a cat", mode="generate")).cancelled
+
+    assert rewriter.releases == 1
+    assert residency.resident_ids() == ("fake",)
+    assert catalog.get("fake").releases == 0
+
+
+def test_a_workspace_with_no_slot_keeps_the_old_order():
+    rewriter = Rewriter(PromptRewrite(prompt="longer"))
+    case, catalog, residency = keeping_case(rewriter)
+
+    case.execute(RewriteRequest(prompt="a cat", mode="generate", workspace="video"))
+
+    assert catalog.get("fake").releases == 1
+    assert rewriter.releases == 1
+    assert residency.resident_ids() == ()
+
+
+def test_a_policy_that_cannot_keep_the_rewriter_keeps_the_old_order():
+    catalog = Catalog()
+    rewriter = Rewriter(PromptRewrite(prompt="longer"))
+    residency = InMemoryModelResidencyGateway({"fake": catalog.get("fake"), "fake:rewriter": Pen(rewriter)})
+    residency.claim("fake")
+    case = RewritePromptUseCase(
+        rewriter,
+        catalog,
+        Progress(),
+        clock=iter([10.0, 12.5]).__next__,
+        engine_lock=threading.Lock(),
+        residency=residency,
+        rewriter_slot=lambda workspace: "fake:rewriter",
+    )
+
+    case.execute(RewriteRequest(prompt="a cat", mode="generate"))
+
+    assert catalog.get("fake").releases == 1
+    assert rewriter.releases == 1

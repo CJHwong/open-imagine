@@ -13,8 +13,9 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.auk_engine import (
     clone_instruction,
     design_instruction,
 )
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import MIN_SECONDS
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import CUDA_CHUNK_SECONDS, MIN_SECONDS, chunk_text
 from studio.l3_interface_adapters.gateways.voice.wav_audio import to_wav
+from tests.support.refusals import unwritable
 from tests.support.voice_audio import read
 
 RATE = 48000
@@ -51,7 +52,7 @@ class FakeChild(StdioChild):
 
 
 def gateway(child=None):
-    return AukEngine(child or FakeChild(), "flash")
+    return AukEngine(child or FakeChild(), "flash", chunk_seconds=CUDA_CHUNK_SECONDS)
 
 
 def run(backend, job):
@@ -74,7 +75,7 @@ def test_a_clone_sends_the_clip_and_the_instruction():
     (payload,) = child.payloads
     assert payload["instruction"] == 'Say the following with the same voice: "Hello there."'
     assert base64.b64decode(payload["audio"]) == VOICE_WAV
-    assert (payload["seed"], payload["convert"]) == (7, True)
+    assert (payload["seed"], payload["convert"], payload["seed_reference"]) == (7, True, True)
     assert payload["seconds"] == pytest.approx(MIN_SECONDS)  # two words, below the shortest window
     assert (result.sample_rate, result.seed, result.steps) == (RATE, 7, 4)
 
@@ -121,6 +122,7 @@ def test_design_clones_every_chunk_from_a_short_voice_sample():
         c["instruction"].startswith("Say the following with the same voice") for c in clones
     )
     assert all(c["audio"] == base64.b64encode(read_back(sample)).decode() for c in clones)
+    assert not any(p["seed_reference"] for p in child.payloads)  # a design keeps its bytes
     # the sample is the voice only: the clip is the clones, joined
     assert result.seconds == pytest.approx(sum(c["seconds"] for c in clones) + GAP_SECONDS, abs=1e-3)
     assert steps[0] == (1, 12) and steps[-1] == (12, 12)
@@ -133,15 +135,19 @@ def read_back(payload):
 
 def test_design_without_a_voice_is_refused_before_the_engine_runs():
     child = FakeChild()
-    with pytest.raises(InvalidJob, match="Describe the voice"):
+    with pytest.raises(InvalidJob, match="Describe the voice") as refused:
         run(gateway(child), SpeechJob("design", "Hello.", 7, {"voice": "  "}))
+    assert (refused.value.code, refused.value.values) == ("voice.design_voice", {})
+    assert unwritable(refused.value) == []
     assert child.payloads == []
 
 
 def test_a_fixed_length_over_many_chunks_is_refused():
     child = FakeChild()
-    with pytest.raises(InvalidJob, match="this text needs 2"):
+    with pytest.raises(InvalidJob, match="this text needs 2") as refused:
         run(gateway(child), SpeechJob("clone", LONG, 7, {"seconds": 10}, (CLIP,)))
+    assert (refused.value.code, refused.value.values) == ("voice.seconds_calls", {"count": "2"})
+    assert unwritable(refused.value) == []
     assert child.payloads == []
 
 
@@ -156,6 +162,7 @@ def test_an_edit_is_one_call_with_the_instruction_as_written():
         None,
         True,  # the words an edit puts in are Chinese too, and AuK misreads Traditional
     )
+    assert payload["seed_reference"] is True
     assert steps[-1] == (4, 4) and result.seconds == 1.0
 
 
@@ -272,3 +279,24 @@ def test_release_discards_the_batch_voice_before_a_later_direct_run():
     run(backend, entry)
     assert len(child.payloads) == 4
     assert child.events == ["stop", "wait_ready"]
+
+
+def test_the_engine_splits_at_the_length_its_platform_gives_it():
+    sentence = " ".join(["word"] * 20) + "."  # about 7.4 seconds
+    text = " ".join([sentence] * 3)
+    calls = {}
+    for chunk_seconds in (15.0, 25.0):
+        child = FakeChild()
+        run(
+            AukEngine(child, "flash", chunk_seconds=chunk_seconds), SpeechJob("clone", text, 7, {"seconds": 0}, (CLIP,))
+        )
+        calls[chunk_seconds] = len(child.payloads)
+    assert calls == {15.0: 2, 25.0: 1}
+
+
+def test_a_requested_length_keeps_a_20_second_text_in_one_call_on_the_mac():
+    text = " ".join([" ".join(["word"] * 18) + "."] * 3)  # 20 seconds in three sentences
+    assert len(chunk_text(text, 15.0)) == 2
+    child = FakeChild()
+    run(AukEngine(child, "flash", chunk_seconds=15.0), SpeechJob("clone", text, 7, {"seconds": 20}, (CLIP,)))
+    assert [payload["seconds"] for payload in child.payloads] == [20]

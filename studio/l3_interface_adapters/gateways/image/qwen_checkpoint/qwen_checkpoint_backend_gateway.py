@@ -43,7 +43,7 @@ class QwenCheckpointBackendGateway(ImageBackendGateway):
     that quotes it names the checkpoint by its id.
 
     The generate half samples the record's schedule through an argument. The edit half cannot
-    be told, so its call runs inside `edit_schedule`.
+    use the custom schedule directly, so its call runs inside `edit_schedule`.
     """
 
     def __init__(

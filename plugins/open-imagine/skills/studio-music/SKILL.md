@@ -45,6 +45,8 @@ user's server URL; otherwise try `http://127.0.0.1:8765`. Read `/api/v1/studio`,
 `/api/v1/music/capabilities` and the live OpenAPI document. Take `modes`, `planning_modes`,
 `synthesis_steps`, `transcription_tasks`, `max_batch` and the character limits from the
 server, not from this file.
+Read the selected model's `templates` before you write or submit a request, even for custom work.
+An empty list means you compose from style, lyrics and scores.
 
 One operation runs at a time. A `409` creates no queued request: wait or report it. Never
 cancel another caller's operation to get a turn. Do not start, stop or restart the server.

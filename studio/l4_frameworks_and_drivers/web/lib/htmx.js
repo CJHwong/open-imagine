@@ -14,7 +14,7 @@
 // while the module is evaluated: after the markup, before any interaction, so
 // the handle is in place before the first run.
 
-import {t} from './i18n.js';
+import {t, refusal} from './i18n.js';
 import {navigate} from './navigation.js';
 
 const page = {};
@@ -87,22 +87,22 @@ function snapshotInputs() {
   };
 }
 
-// The form clears while a run uses its inputs. A failed or cancelled run restores them.
-// A successful run leaves the form ready for new inputs. Batch links keep their settings.
+// A run keeps what says what to make, so the next run is one press: the prompt, by the user's
+// decision of 2026-12-11, and the seed, the Look and the pictures with their per-image words,
+// by the decision of 2026-12-12. The prompt also takes typing while the run goes. What tunes
+// one run goes back to its default: the negative, the count, the LoRAs and the mode's params.
+// A marked region goes too, because it belongs to the frame it was drawn on, and the run puts
+// its result on the stage. A failed or cancelled run restores all of it.
 //
 // The defaults come from the mode, through the same call a mode switch makes,
 // rather than from a value named here that could drift away from the backend.
 function clearInputs() {
   const el = page.el;
   const region = page.region();
-  el.promptInput.value = '';
   document.getElementById('negative').value = '';
-  document.getElementById('seed').value = '';
   el.countInput.value = '1';
-  page.setLook({});
   page.setLoraPicks([]);
   region.clearText();
-  page.setReferences([]);
   region.putDown();
   page.currentMode().params.forEach(function (param) {
     const node = document.getElementById(param.id);
@@ -111,7 +111,6 @@ function clearInputs() {
   page.applyParams();
   page.clampCount();
   page.growPrompt();
-  page.pushLook();
   page.renderReferences();
   page.refreshForm();
 }
@@ -169,7 +168,7 @@ function startWork(element) {
   if (fresh) {
     page.el.go.dataset.started = String(Date.now());
     runKey = page.costKey();
-    runPixels = page.targetPixels();
+    runPixels = page.costPixels();
     runEstimate = page.estimateModel();
     page.setRunRatio(page.targetRatio());
     runStepSeconds = page.stepSeconds();
@@ -216,7 +215,8 @@ function stopWork() {
   if (cancelRestore) {
     const snapshot = cancelRestore;
     cancelRestore = null;
-    restoreInputs(snapshot);
+    // The prompt never left the box, and words typed during the run are newer than the copy.
+    restoreInputs({...snapshot, prompt: page.el.promptInput.value});
   } else cleared = null;
 }
 
@@ -262,15 +262,27 @@ function batchPayload(parameters) {
   return {...body, kind: 'image', backend: page.backendId, precision: page.precision, items: items};
 }
 
+// Download the model first, then press Generate again. The form is not cleared until the
+// run is sent, so the second press sends what the first one would have.
+async function submitWhenPrepared(backend) {
+  const download = document.getElementById('model-download');
+  const failure = await download.prepare(backend);
+  if (failure) page.notify('error', failure);
+  // A prepare that ended but left the model missing would start another on the next press,
+  // and that one again: say so once, and send nothing.
+  else if (download.unready(backend)) page.notify('error', t('page.download.still_missing'));
+  else page.el.form.requestSubmit(document.getElementById('go'));
+}
+
 async function submitBatch(parameters, headers) {
   try {
     const payload = batchPayload(parameters);
     submittedRun = payload;
-    const answer = await fetch('/image/operations', {method: 'POST',
+    const answer = await document.getElementById('model-download').post('/image/operations', {method: 'POST',
       headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
     if (!answer.ok) {
       const body = await answer.json().catch(() => ({}));
-      throw new Error(body.error || t('form.error.batchStart'));
+      throw new Error(refusal(body.error_code, body.error_values, body.error) || t('form.error.batchStart'));
     }
     const operation = await answer.json();
     nativeOperationId = operation.id;
@@ -446,7 +458,7 @@ function harvest() {
     document.dispatchEvent(new CustomEvent('operation-imported', {detail: nativeOperationId}));
   }
   incoming.querySelectorAll(':scope > .err, :scope > .hint').forEach(function (node) {
-    page.notify(node.classList.contains('err') ? 'error' : 'info', node.textContent);
+    page.notify(node.classList.contains('err') ? 'error' : 'info', refusalText(node));
     node.remove();
   });
   // The last image of a batch arrives by a chain placeholder, and removing it
@@ -456,6 +468,14 @@ function harvest() {
   if (page.busy() && !incoming.querySelector('.chain')) return stopWork();
   page.renderStrip();
   page.renderStage();
+}
+
+// A refused form value with no sentence in the page's language keeps the server's English,
+// after the page's own words for the prefix.
+function refusalText(node) {
+  const text = refusal(node.dataset.code, JSON.parse(node.dataset.values || '{}'), '');
+  if (text) return text;
+  return node.dataset.form ? t('error.badForm', {message: node.textContent}) : node.textContent;
 }
 
 const handle = {
@@ -677,6 +697,7 @@ function listen() {
     // reference gets, so the batch costs that many times the references, and the server's bound
     // is on the images it makes. Posting the product keeps the two the same number.
     event.detail.parameters.count = String(page.imageCount());
+    page.avoidSeedReplay(event.detail.parameters);
     if (page.paramSpec('negative')) event.detail.parameters.negative = page.negativeText();
     // A marked region rides as the last image, and the prompt names that image,
     // so the model is told which one carries the mask.
@@ -700,6 +721,13 @@ function listen() {
   document.body.addEventListener('htmx:beforeRequest', function (event) {
     if (sideChannel(event)) return;
     const fresh = event.detail.elt === page.el.form;
+    const download = document.getElementById('model-download');
+    if (fresh && (download.preparing() || download.unready(page.backendId))) {
+      // A second press during the download is the same request, and the first one sends it.
+      event.preventDefault();
+      if (!download.preparing()) submitWhenPrepared(page.backendId);
+      return;
+    }
     if (fresh) {
       // A failure's toast stays until it is dismissed: a run starting is not a dismissal.
       // The short notices clear themselves after a few seconds.

@@ -46,10 +46,12 @@ export const musicSongs = () => transaction('songs', 'readonly', store => store.
 // Initial imports are insert-only and return the durable record, including any cover.
 // Saving and deleting share a transaction with permanent per-id tombstones. A late
 // operation importer in another tab cannot bring back a recording the user deleted.
-export async function saveMusicSong(song) {
+// A source passed with the song lands in the same transaction as the record that claims
+// it, so a sweep in any tab sees both or neither.
+export async function saveMusicSong(song, source = null) {
   const db = await database();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['songs', 'state'], 'readwrite');
+    const tx = db.transaction(source ? ['songs', 'state', 'sources'] : ['songs', 'state'], 'readwrite');
     const check = tx.objectStore('state').get('removed:' + song.id);
     let saved = null;
     check.onsuccess = () => {
@@ -59,6 +61,7 @@ export async function saveMusicSong(song) {
         try {
           saved = existing.result || song;
           if (!existing.result) tx.objectStore('songs').put(song);
+          if (source && saved.sourceId === source.id) tx.objectStore('sources').put(source);
         } catch (error) { tx.abort(); reject(error); }
       };
     };
@@ -109,7 +112,19 @@ export async function updateMusicSong(id, update) {
     tx.onabort = () => reject(tx.error || new Error('Music update was interrupted.'));
   });
 }
-export const saveMusicDraft = draft => transaction('state', 'readwrite', store => store.put(draft, 'draft'));
+export async function saveMusicDraft(draft, source = null) {
+  if (!source) return transaction('state', 'readwrite', store => store.put(draft, 'draft'));
+  // The recording and the draft that claims it commit together, for the same reason as a song.
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['sources', 'state'], 'readwrite');
+    tx.objectStore('sources').put(source);
+    tx.objectStore('state').put(draft, 'draft');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Music storage was interrupted.'));
+  });
+}
 export const musicSource = id => transaction('sources', 'readonly', store => store.get(id));
 export const putMusicSource = source => transaction('sources', 'readwrite', store => store.put(source));
 export const musicLink = id => transaction('links', 'readonly', store => store.get(id));

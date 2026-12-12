@@ -19,12 +19,13 @@ with sync_playwright() as tool:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    assert context.request.post(URL + "/api/v1/voice/backend", data={"backend": "drama_3"}).ok
     page.goto(URL + "/?workspace=voice")
     page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'drama_3'")
     check("Voice starts with Drama-3", page.locator("#backend-toggle .name").inner_text().strip() == "Drama-3")
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="AuK Flash", exact=True).click()
-    page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'auk'")
+    page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'auk_flash'")
     choose_voice_profile(page)
     check("AuK Flash remains selectable", "AuK Flash" in page.locator("#backend-toggle").inner_text())
     capabilities = context.request.get(URL + "/api/v1/voice/backends/auk_base")
@@ -64,7 +65,7 @@ with sync_playwright() as tool:
     )
     response = context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_flash"})
     check("the API accepts a Voice model switch", response.status in [200, 204])
-    page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'auk'")
+    page.wait_for_function("document.getElementById('voice-studio').capabilities.backend_id === 'auk_flash'")
     check("an API model switch reaches the shared picker", "AuK Flash" in page.locator("#backend-toggle").inner_text())
     check(
         "the current sidebar cannot change the AuK clip provenance",

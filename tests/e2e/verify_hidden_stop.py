@@ -101,7 +101,7 @@ with sync_playwright() as p:
 
     # A new hidden run can start before the page sees an idle poll. Stopping must not lock it out.
     busy = {"active": None, "busy": True, "operations": []}
-    page.route("**/api/v1/state", lambda route: route.fulfill(json=busy))
+    page.route("**/api/v1/state*", lambda route: route.fulfill(json=busy))
     page.route("**/hidden/cancel", lambda route: route.fulfill(status=204, body=""))
     page.locator("#shared-operation[data-status=hidden]").wait_for()
     pressed = time.monotonic()
@@ -126,11 +126,11 @@ with sync_playwright() as p:
         "client_id": "another-tab",
         "progress": {"stage": "running", "step": 1, "total": 8},
     }
-    page.unroute("**/api/v1/state")
-    page.route("**/api/v1/state", lambda route: route.fulfill(json={**busy, "active": visible}))
+    page.unroute("**/api/v1/state*")
+    page.route("**/api/v1/state*", lambda route: route.fulfill(json={**busy, "active": visible}))
     page.locator("#shared-operation[data-operation-id=visible-after-hidden]").wait_for()
     expect(page.locator("#shared-operation-details")).to_be_visible()
-    page.unroute("**/api/v1/state")
+    page.unroute("**/api/v1/state*")
     page.unroute("**/hidden/cancel")
     print("PASS a visible operation after a hidden one shows its Details again", flush=True)
     browser.close()

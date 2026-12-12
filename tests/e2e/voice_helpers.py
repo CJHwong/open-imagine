@@ -1,5 +1,31 @@
 """Use shared Voice controls through their public browser interface."""
 
+import atexit
+import json
+import urllib.request
+
+
+def _choose_voice_backend(base, backend_id):
+    request = urllib.request.Request(
+        base + "/api/v1/voice/backend",
+        data=json.dumps({"backend": backend_id}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    # urlopen raises on a refusal, such as the 409 a running voice operation gives.
+    urllib.request.urlopen(request).close()
+
+
+def pin_voice_backend(base, backend_id):
+    """Choose a voice model for this run, and give the server its old choice back at exit.
+
+    The server keeps the choice across runs, so a suite that left it changed would decide
+    what the next suite sees.
+    """
+    with urllib.request.urlopen(base + "/api/v1/state") as response:
+        before = json.load(response)["studio"]["voice"]["active"]
+    _choose_voice_backend(base, backend_id)
+    atexit.register(_choose_voice_backend, base, before)
+
 
 def choose_voice_profile(page):
     page.locator("#voice-templates-toggle").click()

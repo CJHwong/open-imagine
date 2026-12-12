@@ -6,7 +6,6 @@ Run against a fresh `uv run studio --stub --all-backends --port <port>`.
 import sys
 
 from playwright.sync_api import sync_playwright
-from settings_controls import open_settings
 from voice_helpers import choose_voice_profile, create_voice_clips, generate_another_take, open_clip_actions
 
 URL = "http://127.0.0.1:" + sys.argv[1]
@@ -25,13 +24,14 @@ with sync_playwright() as tool:
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.route(
-        "**/api/v1/state", lambda route: route.fulfill(status=503, json={"error": "Status is temporarily unavailable."})
+        "**/api/v1/state*",
+        lambda route: route.fulfill(status=503, json={"error": "Status is temporarily unavailable."}),
     )
     context.request.post(URL + "/api/v1/voice/backend", data={"backend": "auk_base"})
     page.goto(URL + "/?workspace=voice")
     page.locator("#voice-text").fill("This draft waits for the shared server state.")
     check("Voice waits for capabilities before generation", page.locator("#voice-generate").is_disabled())
-    page.unroute("**/api/v1/state")
+    page.unroute("**/api/v1/state*")
     page.wait_for_function("document.getElementById('voice-studio').capabilities.modes.length === 3")
     choose_voice_profile(page)
     page.locator("#voice-text").fill("")
@@ -77,6 +77,8 @@ with sync_playwright() as tool:
     page.get_by_role("button", name="Select audio 1", exact=True).click()
     generate_another_take(page)
     page.wait_for_function("document.getElementById('voice-studio').takesCount === 3", timeout=120000)
+    kept = page.locator("#voice-text").input_value()
+    check("a finished run keeps its script", kept != "")
     check(
         "reuse preserves every previous recording",
         page.locator(".voice-clip[data-take-id]").count() == 3,
@@ -91,15 +93,13 @@ with sync_playwright() as tool:
     page.get_by_role("button", name="Voice", exact=True).click()
     page.wait_for_function("document.getElementById('voice-studio').takesCount === 3")
     check(
-        "reload preserves the cleared form after success",
-        page.locator("#voice-text").input_value() == "",
+        "reload preserves the script a finished run kept",
+        page.locator("#voice-text").input_value() == kept,
     )
     # Reset clears the script and leaves the form empty through a refresh.
     page.fill("#voice-text", "A voice reset probe")
     page.wait_for_timeout(400)
-    open_settings(page, "generation")
     page.get_by_role("button", name="Reset inputs", exact=True).click()
-    page.keyboard.press("Escape")
     page.wait_for_timeout(400)
     check("Reset clears the Voice script", page.locator("#voice-text").input_value() == "")
     page.reload()

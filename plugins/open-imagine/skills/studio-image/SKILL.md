@@ -23,6 +23,8 @@ continues below.
 Use the user's server URL; otherwise try `http://127.0.0.1:8765`. Read [the API operating
 notes](references/studio-api.md) before submitting work. If the server is unavailable, report the
 connection problem; starting or installing a server is a separate task unless already authorized.
+Before you draft a prompt or submit a run, read the selected model and mode's `templates` list.
+Check it even when you plan to use a custom prompt.
 Once the backend is known, read [model notes](references/model-notes.md) for measured behavior on
 that checkpoint. An unlisted model is untested; use its live capabilities and its own prompt
 wording.

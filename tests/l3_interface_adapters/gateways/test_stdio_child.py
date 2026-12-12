@@ -1,18 +1,19 @@
-import io
 import os
+import resource
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import Cancelled, InvalidJob
-from studio.l3_interface_adapters.gateways import stdio_child
+from studio.l1_entities.errors import Cancelled, InvalidJob, RejectedInput
+from studio.l3_interface_adapters.gateways import preparation, stdio_child
 from studio.l3_interface_adapters.gateways.stdio_child import EngineExited, StdioChild
 from tests.support import REPO_ROOT
 
@@ -32,6 +33,30 @@ def child():
 
 def never():
     return False
+
+
+NO_UV = [
+    sys.executable,
+    "-c",
+    "import sys; print('env: uv: No such file or directory', file=sys.stderr); sys.exit(127)",
+]
+
+
+@pytest.fixture
+def stderr_of():
+    """A pipe that holds the given bytes and then ends, as a child's stderr does when it exits."""
+    opened = []
+
+    def make(written: bytes) -> SimpleNamespace:
+        read_end, write_end = os.pipe()
+        os.write(write_end, written)
+        os.close(write_end)
+        opened.append(os.fdopen(read_end, "rb"))
+        return SimpleNamespace(stderr=opened[-1])
+
+    yield make
+    for pipe in opened:
+        pipe.close()
 
 
 def test_a_silent_load_has_a_deadline_and_reaps_its_child():
@@ -227,6 +252,211 @@ def test_a_dead_child_does_not_report_the_previous_jobs_log(child):
     assert "all good" not in str(raised.value)
 
 
+def _hold_the_reader_until_the_second_job(child, held: str) -> None:
+    """Make the reader file `held`, and every line after it, only once the second request
+    has reached the child.
+
+    The child writes that line on stderr before its stdout answer, but two threads read
+    the two pipes. Holding the stderr side back makes the order that lost a line to the
+    next job once in CI happen on every run.
+    """
+    sent = threading.Event()
+    exchange, hear = child._exchange, child._hear
+    calls = []
+
+    def exchange_and_mark(payload):
+        calls.append(payload)
+        if len(calls) == 2:
+            sent.set()
+        return exchange(payload)
+
+    def hear_late(line, *rest):
+        if held.encode() in line:
+            assert sent.wait(5), "the next job never sent its request"
+        return hear(line, *rest)
+
+    child._exchange, child._hear = exchange_and_mark, hear_late
+
+
+def test_a_line_filed_after_the_next_job_began_stays_out_of_its_message(child):
+    """A private job's stderr must not become the reason another caller's job failed.
+
+    The failure message is the operation's error, and the status route and the page
+    show it to whoever can see that operation.
+    """
+    _hold_the_reader_until_the_second_job(child, "say all good")
+    child.request({"say": "all good"}, lambda *_: None, never)
+    with pytest.raises(RuntimeError) as raised:
+        child.request({"crash": True}, lambda *_: None, never)
+    assert "all good" not in str(raised.value)
+
+
+def test_a_step_filed_after_the_next_job_began_is_not_its_progress(child):
+    """The earlier job's steps went to the earlier job; the next one counts its own."""
+    _hold_the_reader_until_the_second_job(child, "say all good")
+    child.request({"say": "all good", "steps": 5}, lambda *_: None, never)
+    totals = []
+    last = threading.Event()
+
+    def heard(step, total):
+        totals.append(total)
+        if (step, total) == (2, 2):
+            last.set()
+
+    child.request({"steps": 2}, heard, never)
+    # Every earlier line sits before this job's last step on the pipe, so once that
+    # step is heard, every late step of the earlier job has been read too.
+    assert last.wait(5)
+    assert set(totals) == {2}
+
+
+def test_a_progress_error_after_the_next_job_began_fails_neither_job(child):
+    """The handler runs outside the lock, so it can still be running when its job has
+    answered and the next has begun. Its error is its own job's, and the next job keeps
+    its child and its result."""
+    handling, sent = threading.Event(), threading.Event()
+    exchange, calls = child._exchange, []
+
+    def exchange_and_mark(payload):
+        calls.append(payload)
+        if len(calls) == 2:
+            sent.set()
+        return exchange(payload)
+
+    def explode(step, total):
+        if step == 1:
+            handling.set()
+            assert sent.wait(5), "the next job never sent its request"
+            raise RuntimeError("job one progress failed")
+
+    child._exchange = exchange_and_mark
+    first = child.request({"steps": 2, "echo": "one"}, explode, never)
+    # The answer can come back before the stderr reader has filed "step 1". Job two
+    # would then begin past that line, the reader would drop it as an earlier job's,
+    # and the handler this test is about would never run.
+    assert handling.wait(5), "job one's handler never ran"
+    second = child.request({"steps": 5, "pause": 0.3, "echo": "two"}, lambda *_: None, never)
+
+    assert (first["echo"], second["echo"]) == ("one", "two")
+    assert first["pid"] == second["pid"]  # nothing killed the child under the second job
+
+
+class _HookedSaid(deque):
+    """The kept lines, with a hook that runs before each clear or append once armed."""
+
+    def __init__(self, maxlen, *, before_clear=None, before_append=None):
+        super().__init__(maxlen=maxlen)
+        self.armed = False
+        self._before_clear, self._before_append = before_clear, before_append
+
+    def clear(self):
+        super().clear()
+        if self.armed and self._before_clear:
+            self._before_clear()
+
+    def append(self, line):
+        if self.armed and self._before_append:
+            self._before_append(line)
+        super().append(line)
+
+
+def test_a_line_read_before_the_clear_is_filed_by_the_new_jobs_start(child):
+    """The request clears the kept lines and installs its start as one step. A reader
+    that files a line between the two would put the earlier job's line in this one's
+    message."""
+    cleared, filed = threading.Event(), threading.Event()
+    child._said = _HookedSaid(stdio_child.SAID_LINES, before_clear=lambda: (cleared.set(), filed.wait(0.5)))
+    hear = child._hear
+
+    def hear_after_the_clear(line, *rest):
+        if b"say all good" in line:
+            assert cleared.wait(5), "the next job never cleared"
+            try:
+                return hear(line, *rest)
+            finally:
+                filed.set()
+        return hear(line, *rest)
+
+    child._hear = hear_after_the_clear
+    child.request({"say": "all good"}, lambda *_: None, never)
+    child._said.armed = True
+    with pytest.raises(RuntimeError) as raised:
+        child.request({"crash": True}, lambda *_: None, never)
+    assert "all good" not in str(raised.value)
+
+
+def test_a_line_checked_against_one_job_is_not_filed_under_the_next(child):
+    """The reader checks a line's place and files it as one step. A request that clears
+    and installs its start between the two would keep the earlier job's line."""
+    started, installed = threading.Event(), threading.Event()
+
+    def append_once_the_next_job_is_in(line):
+        if "say all good" in line:
+            assert started.wait(5), "the next job never started"
+            installed.wait(0.5)
+
+    child._said = _HookedSaid(stdio_child.SAID_LINES, before_append=append_once_the_next_job_is_in)
+    child._said.armed = True
+    exchange = child._exchange
+    calls = []
+
+    def exchange_and_mark(payload):
+        calls.append(payload)
+        if len(calls) == 2:
+            installed.set()
+        return exchange(payload)
+
+    child._exchange = exchange_and_mark
+    child.request({"say": "all good"}, lambda *_: None, never)
+    started.set()
+    with pytest.raises(RuntimeError) as raised:
+        child.request({"crash": True}, lambda *_: None, never)
+    assert "all good" not in str(raised.value)
+
+
+def test_a_new_child_starts_with_none_of_the_old_ones_words(child):
+    """A load that fails names what the new child said, not the last job of the old one."""
+    old_pid = child.request({"say": "all good"}, lambda *_: None, never)["pid"]
+    child.stop()
+    child._command = NO_UV
+    with pytest.raises(EngineExited) as raised:
+        child.wait_ready()
+    assert "all good" not in str(raised.value)
+    assert f"pid {old_pid}" not in str(raised.value)
+
+
+def test_stdout_a_library_printed_after_an_answer_stays_out_of_the_next_message(child):
+    """An engine library may print request text on stdout. A line that trails one job's
+    answer must not become the reason the next job failed."""
+    child.request({"after": "the first job's prompt"}, lambda *_: None, never)
+    lines = child._replies
+    deadline = time.time() + 5
+    while lines.cursor.position() - lines._end < len(b"the first job's prompt\n"):
+        assert time.time() < deadline, "the trailing line never reached the pipe"
+        time.sleep(0.01)
+    with pytest.raises(RuntimeError) as raised:
+        child.request({"crash": True}, lambda *_: None, never)
+    assert "first job's prompt" not in str(raised.value)
+
+
+def test_a_pipe_whose_count_cannot_be_read_places_the_job_after_everything(stderr_of, monkeypatch):
+    """Without the count, a line from before the job could pass for the job's own."""
+    cursor = stdio_child._PipeCursor(stderr_of(b"step 1/2\n").stderr)
+
+    def refuse(*_args):
+        raise OSError("the descriptor went away")
+
+    monkeypatch.setattr(stdio_child.fcntl, "ioctl", refuse)
+    assert cursor.position() == sys.maxsize
+
+
+@pytest.mark.parametrize("chunks", [[b"ab", b"c\nde", b"f"], [b"abc\n", b"def"]])
+def test_lines_keep_their_end_offsets_across_reads(stderr_of, chunks):
+    """A line split over reads is one line, and an unended last line still counts."""
+    lines = stdio_child._Lines(stdio_child._PipeCursor(stderr_of(b"".join(chunks)).stderr))
+    assert [lines.next(), lines.next(), lines.next()] == [(b"abc", 4), (b"def", 7), None]
+
+
 def test_a_group_that_is_gone_is_not_a_live_engine():
     """The group is probed after the leader is reaped, so an empty group reads as dead.
 
@@ -288,14 +518,14 @@ def test_killing_a_child_that_never_started_has_nothing_to_kill():
     assert not runner.running()
 
 
-def test_a_step_line_read_before_a_handler_is_installed_is_dropped():
+def test_a_step_line_read_before_a_handler_is_installed_is_dropped(stderr_of):
     """ensure() starts the stderr reader, and request() installs the handler after it.
 
     A step line that lands in that gap has nobody to tell, so the reader skips it
     rather than calling None. The prose is kept, because a failure message needs it.
     """
     runner = StdioChild([sys.executable, str(FAKE)])
-    runner._watch_steps(Mock(stderr=[b"step 1/4\n", b"env: uv: No such file or directory\n"]), threading.Event())
+    runner._watch_steps(stderr_of(b"step 1/4\nenv: uv: No such file or directory\n"), threading.Event())
     assert runner._last_step == 0
     assert list(runner._said) == ["env: uv: No such file or directory"]
 
@@ -362,6 +592,20 @@ def test_a_json_line_carrying_another_request_id_is_not_the_reply(child):
 def test_an_error_the_job_caused_is_a_refused_request(child):
     with pytest.raises(InvalidJob, match="no speech in this text"):
         child.request({"error": "no speech in this text", "kind": "input"}, lambda s, t: None, lambda: False)
+
+
+def test_only_a_rejected_job_reads_as_an_input_the_engine_never_touched(child):
+    """ "input" can come from inside the engine's run, so it still frees the model;
+    "rejected" says the child refused the job before its engine changed state."""
+    with pytest.raises(InvalidJob) as error:
+        child.request({"error": "no speech in this text", "kind": "input"}, lambda s, t: None, lambda: False)
+    assert not isinstance(error.value, RejectedInput)
+    engine = child._proc.pid
+    with pytest.raises(RejectedInput, match="unreadable track"):
+        child.request({"error": "unreadable track", "kind": "rejected"}, lambda s, t: None, lambda: False)
+    # The same engine answers the next job: a refusal costs no reload.
+    assert child.request({"echo": 5}, lambda s, t: None, lambda: False)["echo"] == 5
+    assert child._proc.pid == engine
 
 
 def scratch_of(runner) -> Path:
@@ -439,7 +683,7 @@ def test_a_child_that_will_not_be_reaped_still_loses_its_scratch_folder(tmp_path
     assert not folder.exists()
 
 
-def test_the_stderr_reader_keeps_draining_and_keeps_the_first_callback_error():
+def test_the_stderr_reader_keeps_draining_and_keeps_the_first_callback_error(stderr_of):
     """A second raising callback must not replace the first error, which is the cause, and
     the reader has to reach the end of the pipe either way."""
 
@@ -456,12 +700,13 @@ def test_the_stderr_reader_keeps_draining_and_keeps_the_first_callback_error():
         reported.append(step)
         raise ValueError(f"progress {step}")
 
-    runner._on_step = explode
+    slot = []
+    runner._job = (0, explode, slot)
 
-    runner._watch_steps(SimpleNamespace(stderr=[b"step 1/2\n", b"step 2/2\n"]), threading.Event())
+    runner._watch_steps(stderr_of(b"step 1/2\nstep 2/2\n"), threading.Event())
 
     assert reported == [1, 2]  # the reader kept reading after the first raise
-    assert str(runner._step_error) == "progress 1"
+    assert [str(error) for error in slot] == ["progress 1"]
     assert runner.kills == 2
 
 
@@ -499,15 +744,16 @@ def test_a_late_cleanup_removes_only_its_own_child_folder(tmp_path):
     assert runner._scratch == str(new)
 
 
-def test_the_reader_of_a_replaced_child_reports_nothing_to_the_next_job():
+@pytest.mark.parametrize("written", [b"step 7/9\n", b"step 7/9"], ids=["ended line", "unended last line"])
+def test_the_reader_of_a_replaced_child_reports_nothing_to_the_next_job(stderr_of, written):
     """A step reader outlives its child by a moment. Its lines belong to the job that
     started it, and must not reach the handler the next job installed."""
     runner = StdioChild(["engine"])
     runner._generation = 2
     seen = []
-    runner._on_step = lambda step, total: seen.append(step)
+    runner._job = (0, lambda step, total: seen.append(step), [])
 
-    runner._watch_steps(SimpleNamespace(stderr=io.BytesIO(b"step 7/9\n")), threading.Event(), 1)
+    runner._watch_steps(stderr_of(written), threading.Event(), 1)
 
     assert seen == []
 
@@ -571,3 +817,214 @@ def test_a_child_already_stopped_by_another_thread_has_no_exit_code():
     finds no process to read a code from."""
     runner = StdioChild(["/bin/sh", "-c", "exit 3"])
     assert runner._exit_code() is None
+
+
+def test_a_stop_of_the_prepare_kills_a_child_that_is_still_loading_and_ends_the_wait(monkeypatch):
+    """A child downloads its weights before it says ready. The stop ends it then, not an
+    hour later, and the wait for it ends at once instead of at the load deadline."""
+    window = preparation.ProcessGroupInterrupt()
+    monkeypatch.setattr(stdio_child, "PREPARE_PROCESSES", window)
+    runner = StdioChild([sys.executable, "-c", "import time; time.sleep(60)"], startup_timeout=30)
+    window.open()
+    runner.ensure()
+    group = runner._pgid
+    assert group is not None
+
+    started = time.monotonic()
+    threading.Timer(0.2, window.interrupt).start()
+    with pytest.raises(EngineExited):
+        runner.wait_ready()
+
+    assert time.monotonic() - started < 10
+    with pytest.raises(ProcessLookupError):
+        os.killpg(group, 0)
+    window.close()
+
+
+def test_every_child_offers_its_group_to_the_prepare_window_as_it_starts(monkeypatch):
+    enlisted = []
+    monkeypatch.setattr(
+        stdio_child, "PREPARE_PROCESSES", SimpleNamespace(enlist=enlisted.append, leave=lambda group: None)
+    )
+    runner = StdioChild([sys.executable, "-c", "import time; time.sleep(60)"])
+    runner.ensure()
+    try:
+        assert enlisted == [runner._pgid]  # the window keeps it only while a prepare is open
+    finally:
+        runner.stop()
+
+
+def test_a_child_that_died_alone_leaves_the_prepare_window_when_it_is_replaced(monkeypatch):
+    """A dead group's id can be reused by an unrelated process before the prepare ends."""
+    joined, left = [], []
+    monkeypatch.setattr(stdio_child, "PREPARE_PROCESSES", SimpleNamespace(enlist=joined.append, leave=left.append))
+    runner = StdioChild([sys.executable, "-c", "pass"])
+    runner.ensure()
+    first = runner._pgid
+    assert runner._proc is not None
+    runner._proc.wait(10)
+
+    runner.ensure()
+    try:
+        assert first in left
+        assert joined == [first, runner._pgid]
+    finally:
+        runner.stop()
+
+
+def tear_down_slowly(monkeypatch, seconds: float) -> list[float]:
+    """The group probe answers alive for `seconds` after the SIGKILL, as a CUDA engine does.
+
+    SIGKILL ends the wrapper at once, but the engine's exit unmaps tens of GiB first, and
+    until then its group is still there. Only the probe is slowed; the kill is real.
+    """
+    killed_at: list[float] = []
+    real = os.killpg
+
+    def killpg(pgid: int, sig: int) -> None:
+        if sig == signal.SIGKILL:
+            killed_at.append(time.monotonic())
+        elif sig == 0 and killed_at and time.monotonic() - killed_at[0] < seconds:
+            return
+        real(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return killed_at
+
+
+def test_a_cancel_ends_only_once_the_engine_group_is_gone(monkeypatch):
+    """The next request is admitted on the memory it measures, so the old engine must be out."""
+    runner = StdioChild([sys.executable, str(FAKE)])
+    try:
+        runner.request({"echo": "one"}, lambda *_: None, never)
+        # Longer than the second the request used to give its cancel watcher.
+        killed_at = tear_down_slowly(monkeypatch, 1.5)
+        began = time.monotonic()
+        with pytest.raises(Cancelled):
+            runner.request({"steps": 50, "pause": 0.1}, lambda *_: None, lambda: time.monotonic() - began > 0.3)
+        assert time.monotonic() - killed_at[0] >= 1.5
+        assert time.monotonic() - began < 4
+    finally:
+        runner.stop()
+
+
+def test_a_release_ends_only_once_the_engine_group_is_gone(monkeypatch):
+    runner = StdioChild([sys.executable, str(FAKE)])
+    runner.request({"echo": "one"}, lambda *_: None, never)
+    killed_at = tear_down_slowly(monkeypatch, 0.6)
+
+    runner.stop()
+
+    assert time.monotonic() - killed_at[0] >= 0.6
+
+
+def test_a_group_that_outlives_the_bound_is_named_and_not_called_free(monkeypatch, capsys):
+    """At the bound the release gives up waiting, names who is left, and says the memory is not back."""
+    runner = StdioChild(["/bin/sh", "-c", f'"{sys.executable}" "{FAKE}"; exit $?'])
+    runner.request({"echo": "one"}, lambda *_: None, never)
+    pgid = runner._pgid
+    assert pgid is not None
+    real = os.killpg
+    monkeypatch.setattr(stdio_child, "GROUP_EXIT_BOUND", 0.3)
+    monkeypatch.setattr(os, "killpg", lambda group, sig: None if sig == signal.SIGKILL else real(group, sig))
+    try:
+        began = time.monotonic()
+        runner.stop()
+        assert time.monotonic() - began < 6
+        said = capsys.readouterr().err
+        assert f"group {pgid}" in said
+        assert str(pgid) in said.split("left:")[1]
+        assert "memory is not free" in said
+    finally:
+        real(pgid, signal.SIGKILL)
+
+
+def test_a_group_we_may_not_signal_is_waited_for_as_present(monkeypatch, capsys):
+    monkeypatch.setattr(stdio_child, "GROUP_EXIT_BOUND", 0.1)
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError("not mine to signal")))
+
+    stdio_child._await_group_exit(424242)
+
+    assert "group 424242" in capsys.readouterr().err
+
+
+def test_the_survivor_list_says_when_ps_cannot_answer(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", Mock(side_effect=OSError("no ps")))
+
+    assert stdio_child._group_members(424242) == "unknown (OSError)"
+
+
+def test_the_survivor_list_says_when_nobody_is_left():
+    assert stdio_child._group_members(2**30) == "none listed"
+
+
+def test_a_job_begins_after_every_byte_already_written(stderr_of):
+    """Bytes still in the pipe were written before the job began, so they are not its."""
+    cursor = stdio_child._PipeCursor(stderr_of(b"step 1/2\n").stderr)
+    assert cursor.position() == len(b"step 1/2\n")
+    assert cursor.take() == (0, b"step 1/2\n")
+    assert cursor.position() == len(b"step 1/2\n")
+
+
+def test_a_pipe_closed_under_the_reader_reads_as_its_end(stderr_of):
+    """A closed pipe ends the reader the way an exited child does, and holds nothing more."""
+    stderr = stderr_of(b"step 1/2\n").stderr
+    cursor = stdio_child._PipeCursor(stderr)
+    stderr.close()
+    assert cursor.take() == (0, b"")
+    assert cursor.position() == 0
+
+
+def test_a_child_that_replaces_a_dead_one_reports_only_its_own_load(child):
+    """A new child's load failure names what that child said, and nothing the old one said.
+
+    Its stderr counts from zero, so the old job's place on the old pipe must not hide it,
+    and the old job's lines must not become the reason the new one failed to load.
+    """
+    child.request({"say": "all good " + "x" * 500}, lambda *_: None, never)
+    child.request({"echo": "the second job begins far along the old pipe"}, lambda *_: None, never)
+    child.stop()
+    child._command = NO_UV
+    with pytest.raises(EngineExited) as raised:
+        child.wait_ready()
+    assert "No such file or directory" in str(raised.value)
+    assert "all good" not in str(raised.value)
+
+
+def test_a_job_that_starts_a_new_child_keeps_all_that_child_said(child):
+    """The job began on the old pipe's count, but the new child's words are all this job's."""
+    child.request({"say": "all good " + "x" * 500}, lambda *_: None, never)
+    child.stop()
+    child._command = NO_UV
+    with pytest.raises(EngineExited) as raised:
+        child.request({"echo": "one"}, lambda *_: None, never)
+    assert "No such file or directory" in str(raised.value)
+
+
+def test_a_read_that_fails_ends_the_reader_like_a_closed_pipe(stderr_of, monkeypatch):
+    cursor = stdio_child._PipeCursor(stderr_of(b"step 1/2\n").stderr)
+
+    def refuse(*_args):
+        raise OSError("the descriptor went away")
+
+    monkeypatch.setattr(stdio_child.os, "read", refuse)
+    assert cursor.take() == (0, b"")
+
+
+def test_a_pipe_at_a_descriptor_past_1024_is_still_read():
+    """select refuses a descriptor at 1024 or above, and read a busy server's child as closed."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    high = 1100
+    if hard != resource.RLIM_INFINITY and hard <= high:
+        pytest.skip(f"this host allows only {hard} open files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, high + 1), hard))
+    read_end, write_end = os.pipe()
+    try:
+        os.dup2(read_end, high)
+        os.write(write_end, b"step 1/2\n")
+        with os.fdopen(high, "rb") as stderr:
+            assert stdio_child._PipeCursor(stderr).take() == (0, b"step 1/2\n")
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))

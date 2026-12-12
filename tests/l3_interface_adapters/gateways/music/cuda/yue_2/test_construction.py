@@ -30,7 +30,7 @@ class Config:
 def test_the_provider_names_the_cuda_engine_and_the_music_kind():
     assert PROVIDER.engine == "cuda" and PROVIDER.kind == "music"
     assert PROVIDER.backend_id == "yue_2"
-    assert PROVIDER.resident_gib == 12.8
+    assert PROVIDER.resident_gib == 14.8
 
 
 def test_the_second_entry_runs_the_packed_build(monkeypatch):
@@ -39,7 +39,7 @@ def test_the_second_entry_runs_the_packed_build(monkeypatch):
     gateway = backend_factory("yue_2_nvfp4")(Config({}))
 
     assert NVFP4_PROVIDER.backend_id == "yue_2_nvfp4"
-    assert NVFP4_PROVIDER.engine == "cuda" and NVFP4_PROVIDER.resident_gib == 6.0
+    assert NVFP4_PROVIDER.engine == "cuda" and NVFP4_PROVIDER.resident_gib == 10.3
     assert gateway._child._command[-6:-2] == ["--model", DEFAULT_MODEL, "--quantize", "nvfp4"]
     assert gateway.capabilities().backend_id == "yue_2_nvfp4"
     assert gateway.capabilities().name == "YuE2 NVFP4"
@@ -131,5 +131,65 @@ def test_the_two_entries_declare_their_own_memory_estimator():
     assert bf16 is not None and nvfp4 is not None
     payload = {"mode": "generate", "lyrics": "[Verse]\nQuiet road", "style": "Warm acoustic piano."}
 
-    assert bf16(Config({}))(payload) == 22.9
-    assert nvfp4(Config({}))(payload) == 12.9
+    assert bf16(Config({}))(payload) == 23.9
+    assert nvfp4(Config({}))(payload) == 13.9
+    assert bf16(Config({"model": "me/yue2"}))(payload) is None
+    assert nvfp4(Config({"model": "me/yue2"}))(payload) is None
+
+
+def test_the_budget_is_the_post_transcription_idle_and_the_credit_is_the_pre():
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (14.8, 11.8)
+    assert (NVFP4_PROVIDER.resident_gib, NVFP4_PROVIDER.resident_credit_gib) == (10.3, 7.2)
+
+
+def test_a_configured_quantize_moves_the_budget_the_credit_and_the_estimate():
+    nvfp4 = Config({"quantize": "nvfp4"})
+    bf16 = Config({"quantize": "bf16"})
+    payload = {"mode": "generate", "lyrics": "[Verse]\nQuiet road", "style": "Warm acoustic piano."}
+
+    budget = PROVIDER.resident_gib_for_config
+    credit = PROVIDER.resident_credit_gib_for_config
+    nvfp4_budget = NVFP4_PROVIDER.resident_gib_for_config
+    nvfp4_credit = NVFP4_PROVIDER.resident_credit_gib_for_config
+    estimator = PROVIDER.estimator
+    nvfp4_estimator = NVFP4_PROVIDER.estimator
+    assert budget is not None and credit is not None
+    assert nvfp4_budget is not None and nvfp4_credit is not None
+    assert estimator is not None and nvfp4_estimator is not None
+    assert budget(nvfp4) == 10.3
+    assert credit(nvfp4) == 7.2
+    assert estimator(nvfp4)(payload) == 13.9
+    assert nvfp4_budget(bf16) == 14.8
+    assert nvfp4_credit(bf16) == 11.8
+    assert nvfp4_estimator(bf16)(payload) == 23.9
+
+
+def test_the_prepare_fetch_is_the_child_command_with_the_transcription_flag(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+    gateway = yue2_cuda_backend(Config({}))
+    assert gateway._fetch_transcription == [*gateway._child._command, "--fetch-transcription"]
+
+
+def test_an_fp8_override_takes_its_own_measured_idle():
+    fp8 = Config({"quantize": "fp8"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(fp8) == 17.6
+    assert PROVIDER.resident_credit_gib_for_config(fp8) == 11.0
+    assert PROVIDER.resident_credit_gib_for_config(Config({})) == 11.8
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config is not None
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config(Config({"quantize": "fp8"})) == 11.0
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/my-weights"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None
+    assert NVFP4_PROVIDER.resident_gib_for_config is not None
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config is not None
+    assert NVFP4_PROVIDER.resident_gib_for_config(custom) is None
+    assert NVFP4_PROVIDER.resident_credit_gib_for_config(custom) is None

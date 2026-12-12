@@ -1,16 +1,17 @@
-# Studio API
+# Open Imagine API
 
 The API and page use the same controllers, model checks, model preparation, and shared model memory.
 
-With memory checking enabled, Studio requires a calibrated estimate and enough available memory.
+With memory checking enabled, Open Imagine requires a calibrated estimate and enough available memory.
 It keeps an 8 GiB reserve for the operating system.
-With memory checking disabled, Studio skips memory admission checks.
+With memory checking disabled, Open Imagine skips the free-memory check.
 Acceptance does not guarantee enough memory. Model validation and the shared operation lock still apply.
+With memory checking on or off, Open Imagine refuses with `400` a request that the calibrated machine can never hold. Today only LTX-2.5 has such a figure, on the 64 GiB Apple M5 Pro with the pinned `dgrauet/ltx-2.5-mlx-q8` pack in a folder the pinned download filled (docs/how-to/set-up-models.md). A hub id in `model_ltx25` has no figure, even this pack's, because the download takes the repository's latest commit. The figure carries the measured line past the largest clip measured, so it is an estimate, not a measured peak. A generate is refused when that figure passes the machine's memory less the 8 GiB reserve, for example 1920 x 1088 at 273 frames or more. The refusal comes at submit, before a queue slot, and again when a queued request starts. Another Mac, another SoC or another pack has no figure: the request runs, `unmeasured` when the check is on.
 Qwen remains at full precision. Selecting a model does not load its weights.
 Official Qwen Turbo temporarily raises the MLX wired-memory budget during Generate, Edit, and batch prompt preparation, bounded by MLX’s recommended working set and 75% of physical RAM. It synchronizes outstanding work and restores the previous process limit after success, failure, or cancellation. This internal memory policy also applies to UI requests; it adds no request parameter and changes no sampling settings.
 
 The server checks trusted Host values on every request. Explicit `--allow-origin` entries also identify trusted proxy hosts.
-This check does not authenticate remote callers. The studio still has no login.
+This check does not authenticate remote callers. Open Imagine still has no login.
 Form and JSON bodies have a 64 MiB limit. Raw image imports have the same byte limit.
 Reference images also have a 64-megapixel limit before pixel decoding.
 Body reads have a 30-second deadline. Invalid lengths, unsupported transfer encoding, and incomplete bodies return client errors.
@@ -20,6 +21,9 @@ Body reads have a 30-second deadline. Invalid lengths, unsupported transfer enco
 Read `GET /api/v1/studio` before a run. It describes the selected image, video, Voice, and Music models.
 Each capability record declares its supported modes and controls.
 These can include sizes, limits, Looks, templates, and effects.
+Read the chosen model's `templates` before drafting a request, even when you use a custom prompt.
+Image and Voice publish the list on each mode. Video and Music publish it on the model.
+An empty list means the model or mode offers no templates. Music uses style, lyrics and scores.
 The rendered API reference is at `/api/docs`, with endpoint search and request examples.
 The complete OpenAPI document remains at `/api/v1/openapi.json`.
 The rendered view loads a pinned Swagger UI asset from a CDN.
@@ -68,6 +72,7 @@ Image operations use `kind: "image"`. Prompt rewrites use `kind: "rewrite"` and 
 | `cancelled` | Cancellation ended the operation. Partial images can remain available. |
 
 Wait for `succeeded` before treating a video as complete.
+A finished video reports `width`, `height`, `num_frames`, `frame_rate` and `duration`, as delivered. Read `duration` for its length: a clip whose rate varies, such as an extended 29.97 fps source, reports `frame_rate` rounded to a whole number, and `num_frames / frame_rate` is then wrong.
 The sampler can reach its last step while decoding and saving continue.
 The page shows at most 99% during this interval.
 
@@ -76,10 +81,13 @@ One operation runs at a time. Asynchronous requests wait in FIFO order when
 sets to 8. A queued operation reports `queue_position`, and its memory admission runs
 when its turn comes. A full queue returns `429`. Setting `max_size = 0` restores the
 previous behavior, where a conflicting request returns `409` and is not queued.
-Synchronous generate routes are never queued and keep returning `409` while the
-studio is busy. A stale cancellation also returns `409` and cannot stop a newer operation.
+Synchronous generate routes are never queued and keep returning `409` while
+Open Imagine is busy. A stale cancellation also returns `409` and cannot stop a newer operation.
 A run never downloads, packs or builds a model. A run for a model that is not prepared returns
 `409` with a reason that names the fix, before any queue slot is taken. See "Prepare a model".
+That answer carries `"code": "model_not_ready"` and the model's id in `backend`, so a program can
+prepare that model and send the same request again without reading the sentence. The page does
+exactly that on a model's first run. When Open Imagine is busy, its `409` carries no `code`.
 An accepted asynchronous request can fail later. Read its terminal status and error.
 
 `GET /api/v1/state` carries `studio_revision`, a digest of its `studio` block. Send it back as
@@ -106,7 +114,7 @@ curl -sS http://localhost:8765/api/v1/operations \
   -d '{"kind":"image","prompt":"A red teapot on a wooden table.","client_id":"job-1"}'
 ```
 
-The studio keeps the SHA-256 of the key, not the key.
+Open Imagine keeps the SHA-256 of the key, not the key.
 `/api/v1/studio` reports `"private_operations": true` when the server supports this.
 An image model can refuse the key. Its capabilities then report `"private_operations": false`, and a request with the key answers `400`.
 MiniMax H3-Image refuses it, because its engine reads the prompt and the references from plaintext files.
@@ -114,6 +122,7 @@ MiniMax H3-Image refuses it, because its engine reads the prompt and the referen
 | What | A private operation |
 |---|---|
 | Prompt, settings, library | Not in the record. The record shows `""` and `{}`, and `private: true` |
+| Video media record | None. The record has no `references` field, and no digest of the media |
 | Batch item list | Lists each item without its prompt or settings |
 | Status, result, cancel | Answer only the same key. Any other caller gets `404` |
 | `/api/v1/state` | Lists the operation only for the same key. Other callers see `busy: true` |
@@ -148,22 +157,26 @@ Read the encrypted result with the original key for its dimensions, seed, and ot
 ### What a run still holds
 
 The record keeps none of your words, but the run needs them.
-These copies stay on the studio machine. No HTTP answer to another caller contains them.
+These copies stay on the machine that runs Open Imagine. No HTTP answer to another caller contains them.
 
 | Copy | How long it lasts |
 |---|---|
 | Prompt and inputs in the engine's memory | Until the run ends |
-| Scratch files in the system temp folder, from FLUX3, Qwen edit, MiniMax H3-Image, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3-Image writes the prompt and settings in `request.json`, and one `reference-N.png` per reference |
+| Scratch files in the system temp folder, from FLUX3, Qwen edit, MiniMax H3-Image, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3-Image writes the prompt and settings in `request.json`, and one `reference-N.png` per reference. MiniMax H3 on CUDA writes a drive track into the scratch MP4 it encodes, as the clip's sound |
 | The prompt on the command line of an LTX video child | Until the clip is done. The process list shows it |
+| The duration, frame rate, frame count, size and crop of the source clip and of each reference clip, on the command line of an MLX H3 ffmpeg child. The length of the clip being made, plus 1 s, on the command line of the ffprobe child that reads each audio reference | Until the run ends. The process list shows them |
 | Music reference transcription score and exports in worker memory | Until another reference/task replaces them or the worker unloads |
 | The encoding of each prompt in the Qwen engines' `prompt_cache`, with the prompt text as its key | Until the model unloads |
+| The last lines an engine child wrote on stderr or stdout during the run, kept in server memory for a failure message. An engine library can log prompt text there | Until the next run on that child begins. A failure message holds only lines the child wrote during that run |
 
 The key keeps your work from other callers.
 It does not keep your work from a person who can read the memory, disk or process list of this machine.
 
-The optional built-in MiniMax H3 backend on MLX (`minimax_h3`) transfers prompts, keyframes, pictures, audio tracks and MP4 results through memory pipes.
+The optional built-in MiniMax H3 backend on MLX (`minimax_h3`) transfers prompts, keyframes, pictures, audio tracks, source clips and MP4 results through memory pipes.
 It writes no plaintext prompt, metrics or media files and uses no persistent prompt cache.
-MiniMax H3 on CUDA (`minimax_h3`) and HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) keep the prompt, the stills, the pictures and the track in memory, and write the finished MP4 to a scratch file while they encode it.
+MiniMax H3 on CUDA (`minimax_h3`) and HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) keep the prompt, the stills, the pictures, the reference clips, the audio references, the track and the source clip in memory. They write the finished MP4 to a scratch file while they encode it.
+A cancel kills the engine child, and the studio then removes the child's scratch folder with that file in it.
+Both take reference clips, audio references and source clips in a private operation.
 Its results follow the same private ownership and encrypted retention rules as other Video results.
 
 ## Prompt aids and reference inputs
@@ -172,8 +185,11 @@ Send `looks` as a mapping from each offered row name to one option label.
 The API appends the corresponding text after the prompt. Image Looks also apply their declared avoid text.
 
 Send `template` as an offered template name.
-Send `template_values` as a mapping from bracket names to replacement text.
-For example, `[subject]` uses `{"subject":"a blue teapot"}`.
+Send `template_values` as a mapping from blank names to replacement text.
+A template marks each blank as `{{name}}`, so `{{subject}}` uses `{"subject":"a blue teapot"}`.
+Square brackets in a template are the model's own words and are sent as written. The one exception
+is the page's region token `[the region you marked]`, which a client fills under the key
+`the region you marked`.
 Unknown options and missing replacements fail explicitly.
 
 `template_locale` selects the template language and defaults to `en`. Built-in templates also offer
@@ -183,7 +199,7 @@ Keep the canonical `template` name, `template_values` keys, and choice values fr
 when requesting another language. Engine control tags remain unchanged.
 Video templates declare `min_references` when they require reference images.
 
-An image edit accepts `references` as base64 strings or objects with `png_base64`.
+An image edit accepts `references` as base64 strings or objects with `png_base64` or `image`.
 Data URLs also work. With `each_reference: true`, `per_reference_prompts` accepts one instruction per reference.
 The master prompt leads each instruction. Looks come last.
 API `count` names the total output count. Repeat reference instructions in order when that count exceeds the reference count.
@@ -191,20 +207,91 @@ A region edit appends the prepared mask as the final reference and sets `mask: t
 Use the same numbered-image references in the prompt that the model capabilities support.
 
 A video accepts image keyframes, pictures, an audio track, or an effect clip as declared by its mode.
+Every mode publishes a `references` list in its capability record: each kind, its count, its allowed frames and its strength range.
+A kind with `max_seconds` or `min_seconds` takes a clip or track within those lengths. The length is the one the model takes: the frame count after the clip is resampled to the model's rate, divided by that rate. It is not the container's duration: a container can read 0.92 s and hold 21 frames at 24 fps, which is 0.875 s. Outside the lengths the run is refused by the kind's name, with the limit in at most two decimals, for example "This mode takes a reference clip of at least 0.92 s. Use a longer clip."
+A mode whose list names no keyframe kind takes no keyframes, and refuses one with "This mode takes no keyframes. Remove them."
+A request may send both visual kinds in one array:
+`references: [{"kind":"keyframe","name":"first.png","image":"<base64>","frame_index":0,"strength":1},{"kind":"picture","name":"cast.png","image":"<base64>"}]`.
+The older `pictures` field and a keyframe without `kind` still work. The audio track and the effect clip keep their own fields.
 Keyframes use `references: [{"name":"first.png","image":"<base64>","frame_index":0,"strength":1}]`.
 Pictures use `pictures: [{"name":"cast.png","image":"<base64>"}]`. A picture shows who or what is in the clip, on no frame of its own.
 The prompt names each picture as `<Picture n>`, in the order sent. MiniMax H3 on MLX numbers its keyframes first, so with one keyframe the first picture is `<Picture 2>`.
-Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures and no keyframe beside them.
+Read the mode's `max_pictures` and `pictures_with_keyframes`. MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take up to 9 pictures beside up to 3 keyframes. There the keyframes take no number, so the first picture is `<Picture 1>`. HyperFlow H3 Flash on MLX takes pictures only when its optional picture pack is installed: it then reports `max_pictures: 9`, and `0` without the pack.
 On a mode with `reference_audio`, the track is a reference too: it needs a picture, and the prompt names it as `<Audio 1>`.
-An older form of that run still works: a track with keyframes and no pictures turns each keyframe into a picture.
+A track sent without a `role` takes the mode's `default_audio_role`: `reference` on MiniMax H3 and HyperFlow H3 Flash, on MLX and on CUDA. HyperFlow H3 Flash on MLX without its picture pack takes no audio reference, so there it is `drive`. A LoRA that takes no pictures makes it `drive` too, because a reference needs a picture. A track sent without a `role` and with no picture or clip therefore gets `400` on both machines, from MiniMax H3 and from HyperFlow H3 Flash: "This video model needs a picture with an audio track. Add a picture of who or what to show." Send `"role": "drive"` to keep the track as the clip's own sound. On a mode with `audio_role_required`, such as an MLX edit, which takes no drive, a track without a `role` gets the `400` it got before the mode took a track: "An edit changes a clip. Audio is a Generate input." A plan with `has_audio: true` and no `audio_role` gets "This video model takes no audio track." Send `"role": "reference"`, or `audio_role: "reference"` in a plan. The order of the mode's `references` does not decide it.
+Read the mode's `clips_with_keyframes` as you read `pictures_with_keyframes`: when it is false, a request with reference clips and keyframes gets `400`.
+MiniMax H3 on CUDA and HyperFlow H3 Flash on CUDA take keyframes beside reference clips and audio references. Each keyframe keeps its frame and takes no label, so the prompt names only the listed media.
+A track beside keyframes needs a picture or a reference clip as well. Without one, MiniMax H3 on CUDA answers `400`: "MiniMax H3 on CUDA does not take keyframes with an audio reference and no picture. Add a picture of who or what to show, or send the track with role drive."
+MiniMax H3 on MLX answers `400` for the same request, and for an audio reference with no picture or clip at all: "H3 reads an audio reference beside a picture or a reference clip, and a keyframe is neither. Add a picture or a clip, or send the track with \"role\": \"drive\"."
 On a mode with `keyframes_at_ends`, a keyframe goes on the first or the last frame only.
 Audio uses `audio: {"name":"voice.wav","data":"<base64>"}`.
 An effect edit uses `kind: "video"`, `mode: "edit"`, `adapter`, `adapter_strength`, and `clip`.
 The clip uses `{"name":"source.mp4","data":"<base64>"}`.
+A request without `mode` that sends `adapter` or `clip` answers `400`: send `"mode": "edit"` with them.
 Read available adapter IDs and geometry from the selected video capabilities.
 
 Browser tools prepare media inputs: region masks, trimmed clips, and captured frames.
 The API accepts those prepared inputs. Theme and Keep preferences remain in the browser.
+
+## Reuse a result as video media
+
+A video run can name an earlier result in place of the bytes of a medium.
+Send `{"result_id": "<operation id>"}` with no `name`, `data` or `image`. The other fields of the entry stay.
+An entry that names a result takes only the keys in its example below, and `item`. Any other key gets `400`.
+
+| Where | Example | The result must hold |
+|---|---|---|
+| `source` | `{"result_id": "op-1"}` | A video |
+| `references`, kind `video` | `{"kind": "video", "result_id": "op-1", "with_sound": true}` | A video |
+| `references`, kind `picture` | `{"kind": "picture", "result_id": "op-2"}` | An image |
+| `references`, a keyframe | `{"result_id": "op-2", "frame_index": 0, "strength": 1.0}` | An image |
+| `references`, kind `audio` | `{"kind": "audio", "result_id": "op-3"}` | A voice or music track |
+| `pictures` | `[{"result_id": "op-2"}]` | An image |
+| `audio` | `{"result_id": "op-3", "role": "drive", "start_seconds": 1.5}` | A voice or music track |
+
+A result that holds several media, such as a batch or a chain of images, needs `item`, from 1.
+`{"result_id": "op-4", "item": 2}` reads the second one.
+
+Open Imagine reads the result when the request arrives, with the key of that request.
+1. A private result answers only the key that owns it.
+2. Any other caller gets `404`, "The operation expired or does not exist.", byte for byte the answer for an id that never existed.
+3. An expired result also gets that `404`.
+4. A result of the wrong kind gets `400`, for example "A reference clip names a video result. That result holds no video clip."
+
+Limits, checked before the run is reserved:
+1. One body, or one batch item, names at most 24 results. Open Imagine counts them before it reads one.
+2. Each result is at most 64 MB.
+3. The results of one body, or one batch item, add up to at most 64 MB. A result named twice counts
+   once. Open Imagine reads each result once per body, however many entries or items name it.
+4. On a mode that lists media or takes a source, the run then checks every medium against the model's `max_media_megabytes`, as for uploaded bytes.
+
+A public video operation then carries `references`: one entry for each medium the run reads.
+It holds no bytes, no file names and no paths. A run with no media has no `references` field.
+A private operation never has one. A batch item carries its own `references` in the batch manifest.
+
+```json
+"references": [
+  {"field": "pictures", "position": 0, "kind": "picture", "origin": "upload"},
+  {"field": "references", "position": 0, "kind": "keyframe", "frame_index": 0, "strength": 1.0,
+   "origin": "result", "id": "op-2"},
+  {"field": "references", "position": 1, "kind": "video", "with_sound": true, "origin": "result", "id": "op-1"},
+  {"field": "audio", "kind": "audio", "role": "drive", "start_seconds": 1.5, "origin": "result", "id": "op-3"},
+  {"field": "source", "kind": "source", "origin": "result", "id": "op-1", "item": 2}
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `field`, `position` | Where the medium was in the request: the field, and its index in that field's array |
+| `kind` | `picture`, `keyframe`, `video`, `audio`, `source`, or `clip` for an effect edit's clip |
+| `origin` | `result` when the request named a result, `upload` when it carried the bytes |
+| `id` | The `result_id`, for a medium from a result. An upload has no `id`: the record keeps nothing that identifies its bytes |
+| `item` | The `item` the request named, when it named one |
+| `frame_index`, `strength` | A keyframe's place and strength, as sent |
+| `with_sound` | Whether a reference clip brings its own sound |
+| `role`, `start_seconds` | The track's role, filled with the mode's default when the request named none, and its start as sent |
+
+The operation's `model` and `mode` fields name the model and the mode. Read the record from `GET /api/v1/operations/{id}` or `GET /api/v1/state`.
 
 ## Tabs and retained results
 
@@ -213,7 +300,7 @@ Visible tabs poll every five seconds while idle and every 350 milliseconds durin
 Hidden tabs stop shared polling and refresh immediately when visible.
 The server continues running jobs after a tab becomes hidden.
 Tabs show API operations, matching cancellation, failures, and completed results.
-An API rewrite appears separately until you choose Use prompt, so it does not replace an unfinished draft.
+An API rewrite fills a prompt box that is empty and on screen. Otherwise it appears separately until you choose Use prompt, so it does not replace an unfinished draft.
 Model selection also reaches other tabs without replacing their prompt text.
 
 Browser results enter tabs within the same browser library. API results are available across libraries.
@@ -231,6 +318,13 @@ A server restart clears public operation history. Private results remain encrypt
 The server checks expiry during requests and once per minute in the background.
 Requests reject expired results immediately. Background deletion can follow expiry by about one minute while the server runs.
 Startup removes expired private results.
+
+For Qwen Turbo Edit, `avoid_reference_seed` describes a browser precaution. The page
+keeps a gallery reference's seed and model id in its draft. A random draw skips
+collisions with the applicable reference for each output. An explicit seed still
+runs, with a warning when it matches. Direct API calls keep their normal seed
+semantics. Omit the seed for a random draw or set one for reproducibility. The API
+does not infer a seed from uploaded pixels.
 
 A browser Image batch submits ordered items to the same prepared batch use case as this API. One reservation covers preparation and every image; completed items appear incrementally and survive reload or cancellation. Per-reference UI edits expand into one-reference items with their own prompts and consecutive seeds. Single-image form requests retain their compatibility transport.
 Prepared UI and asynchronous API batches run entirely on the server, including after their tab closes.
@@ -276,9 +370,15 @@ Its prompt, strength, geometry, and frame count form one recipe.
 A deblur trigger cannot replace a scene instruction for another effect.
 Use the named `deblur` or `day_to_night` example for specialized effects.
 For a freeform Video Edit without a task LoRA, choose `adapter: "custom"` and supply your
-own prompt and clip. No LoRA file or download is needed. Choose a supported shape nearest
-the input clip and snap its length to the frame grid; Custom declares zero geometry in
-discovery because it does not impose an effect-specific size or duration.
+own prompt and clip. No LoRA file or download is needed. Custom declares zero geometry in
+discovery because it fixes no size or length of its own. Open Imagine does not take the size from
+the clip, so send `width`, `height` and `num_frames` yourself. Choose a size nearest the input
+clip within the model's `min_dimension` to `max_dimension` on its `dimension_step` grid, and
+snap the length to the frame grid. Today only LTX models offer adapters: LTX-2.5 on the Mac
+and on CUDA, and an LTX-2.5 pack with Edit. Each takes at least 256 on each side, so a smaller clip
+needs a larger output. On CUDA the child scales the clip to cover the requested size, crops the
+center and cuts the clip at `num_frames`; a clip under 9 frames at the output rate fails. On the
+Mac, for LTX-2.5 and for a pack, the runner hands the clip to the engine as it is.
 The `custom_no_lora` example includes the complete payload.
 Custom is experimental; source fidelity and edit adherence are not yet validated on the real model.
 
@@ -322,10 +422,17 @@ A Voice reference must contain WAV bytes. Renaming an MP3 file does not convert 
 
 ## Prepare a model
 
-A model's first load downloads its weights, builds any pack of quantized weights and its
-engine environment. A run never does that, so each model is prepared once, by a person or a
+A prepare fetches managed weights and builds the required packs and engine environments.
+Some models need [manual setup](docs/how-to/set-up-models.md) first. A run never does that, so each model is prepared once, by a person or a
 program. One prepare covers everything that model's selection needs: Generate, Edit and its
-prompt rewriter.
+prompt rewriter. That includes each script engine's environment, the LTX enhancer's Gemma on
+the Mac, the LTX Edit adapters and the Layout to Render upsampler on CUDA, and the YuE2
+transcription models, and `missing` names any of them that is not on disk.
+
+uv keeps each engine environment beside its script's path, and each engine script pins exact
+versions. So a new install directory, or a header that changed, leaves the model `missing`
+with `Engine (not built)` or uv's own reason, until a prepare builds it. A deploy into a new
+directory therefore shows every script engine as `missing` until someone prepares it.
 
 `GET /api/v1/models` lists each offered model and loads nothing:
 
@@ -358,8 +465,11 @@ Start a prepare as an operation:
 Without `workspace`, the prepare takes the workspace that offers the model. It waits in the
 same queue as a run and holds the GPU while it runs. Its `progress.stage` is
 `engine`, then `rewriter`. Its result is `{"backend", "state", "bytes"}`. The cancel route
-stops it between the engine and the rewriter, not inside a download. A part-finished download
-resumes from what the Hugging Face cache kept. A prepare carries no words of the caller, so it
+stops it within about a second, inside a download too: it kills every process the prepare
+started. A prepare that was cancelled or failed leaves the model `missing` (with
+`"Download not finished"`) until a prepare succeeds, because a stopped download can leave every
+file the check looks for. That mark lives in memory only. A part-finished download resumes from
+what the Hugging Face cache kept. A prepare carries no words of the caller, so it
 refuses `X-Studio-Private-Key`. `uv run studio --prepare` prepares every configured model the
 same way.
 
@@ -483,8 +593,8 @@ The public API still accepts at most 16 items per operation.
 
 1. Read the current model capabilities and shared status.
 2. Choose the exact backend and mode that support the requested inputs.
-3. Check parameter limits, reference limits, frame grids, and offered prompt aids.
-4. Use an offered template when it matches the requested scene or camera move.
+3. Read the selected model's templates, even for a custom request.
+4. Check parameter limits, reference limits, frame grids and offered prompt aids. Use a template if it fits the request.
 5. For effects, use the adapter's recipe instead of a generic edit prompt.
 6. Encode actual media bytes and replace every media placeholder.
 7. Submit one asynchronous operation and save its returned status URL.
@@ -502,6 +612,9 @@ The batch uses one backend and one media kind: `image`, `video`, `voice`, or `mu
 Top-level fields supply defaults. Each item can override its prompt, seed, settings, or media.
 Each item produces one output. Set `count` to one and keep `each_reference` false.
 A batch accepts 1 to 16 items and runs them in order.
+A Voice or Music batch also takes at most the model's advertised `max_batch`. A longer batch fails
+before its first item, and its `error` names the limit, such as
+"A Voice batch takes at most 16 takes."
 
 For image variations of one prompt, the existing `count` field remains simpler.
 For distinct scenes, use the named `image_storyboard` or `video_shots` examples.
@@ -535,6 +648,9 @@ This keeps the speaker consistent across the batch.
 For later operations, save the first WAV and supply it as a clone reference.
 
 Read `batch_index` and `batch_total` from shared operation status.
+For music, `progress.step` and `progress.total` describe the current stage of the
+current song. A positive step with zero total counts generated tokens. A new stage
+can reset the counter. Use the operation status to detect completion.
 The retained result is a manifest with `items`, `completed`, and `batch_total`.
 You can read that manifest while the batch runs. Fetch each available item without waiting for later items.
 A running single job still returns `409` from its result route.
@@ -598,10 +714,47 @@ curl -sS http://localhost:8765/api/v1/images/plan \
 }
 ```
 
+`effective_options` names each setting by its `id`. Qwen-Image-2.1-Turbo Edit on CUDA takes `cfg`, the same as on the Mac.
+It still reads `guidance`, its earlier name, for older callers: when a request sends `guidance` and no `cfg`, the value counts as `cfg`, and a value below 1 counts as 1.
+Below 1 the engine ran no true CFG, so such a request makes the same image as before. When a request sends both, `cfg` wins.
+A blank `cfg` counts as no `cfg`. An error about the value names `cfg`, not `guidance`: `guidance: "strong"` gets `400` with "cfg must be a number".
+A setting's `former_id` in the capability record names such an earlier name.
+
 A request that the run refuses gets the same `400` error from the plan.
-A model that the studio does not offer also gets `400`.
+A model that Open Imagine does not offer also gets `400`.
 An image plan for more than 16 images gets `400`, because a JSON run stops at 16.
 A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route except `POST /api/v1/operations`.
+
+A video plan can describe a medium instead of sending it.
+An entry of `references` or `pictures`, or the `audio` track, with no `image` and no `data` is a described medium.
+The plan counts it by its kind and checks the facts it declares. The run never takes one: it reads the medium itself.
+
+| Field | Check |
+|---|---|
+| `kind` | As in a run: `keyframe` (the default), `picture`, `video` or `audio` |
+| `seconds` | A number at or above 0. A clip or an audio reference is checked against its kind's `min_seconds` and `max_seconds` |
+| `width`, `height` | Whole numbers at or above 0 |
+| `bytes` | A whole number at or above 0, counted against `max_media_megabytes` |
+| `with_sound`, `has_audio` | Booleans. `with_sound: true` with `has_audio: false` gets `400` |
+| `frame_index`, `strength` | A keyframe's place and strength, checked as in a run |
+| `result_id` | An earlier result. The plan holds no key, so it counts the result and does not read it |
+
+```json
+{"references": [
+  {"kind": "picture", "width": 512, "height": 512, "bytes": 81234},
+  {"kind": "video", "seconds": 4.5, "width": 512, "height": 288, "with_sound": true, "has_audio": true,
+   "bytes": 2400000},
+  {"kind": "audio", "result_id": "op-3", "seconds": 3}
+]}
+```
+
+On a mode that sets `lists_media` or takes a source, the plan and the run check one media budget.
+The budget is the model's `max_media_megabytes`, 64 MB on every shipped model.
+They add the bytes of every medium sent: `references`, `pictures`, `audio` and `source`.
+The plan also adds the `bytes` of each described medium. A plan cannot read a `result_id`, so it counts no bytes for one.
+A run that carries a reference clip, an audio reference or a source also checks its stills as decoded, because a still can grow when it is decoded.
+Any other mode, such as LTX Generate or an effect edit with its `clip`, has no media budget. The body cap is its only bound.
+The JSON body itself is at most 93 MB: 64 MB of media is 85.3 MB of base64, and the body keeps 8 MB for the rest.
 
 | Field | Meaning |
 |---|---|
@@ -612,8 +765,10 @@ A plan route refuses `X-Studio-Private-Key` with `400`, the same as every route 
 | `estimate.excludes` | The time that the figure does not hold. |
 | `estimate.stages` | `total_seconds` in named parts. See "Stages". |
 | `estimate.load_seconds` | The model's measured cold load, or `null` when no run measured it. |
-| `estimate.resident` | Whether the studio holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
+| `estimate.resident` | Whether Open Imagine holds the model now, as `GET /api/v1/state` lists it under `studio.memory.resident`. |
 | `estimate.with_load_seconds` | The time with the model load. See "Load". |
+| `reference_labels` | Video only. The prompt's name for each reference, in the order the model reads them. See below. |
+| `notes` | Video only, and only when the plan assumed what it could not read: a source's sound for its labels, or a picture's size for the reference budget. See below. |
 | `estimate.may_add` | Costs that a first run may add, such as a compile for a new shape. No figure holds them. |
 
 ### Stages
@@ -644,8 +799,47 @@ A plan does not load the model to find out. It reads the list that the state rou
 
 A plan needs no prompt and no media.
 For an image, send `reference_sizes` as `[width, height]` pairs in place of `references`.
-For a video, send `reference_count` in place of `references`, `picture_count` in place of `pictures` and `has_audio` in place of `audio`.
+For a video, send `reference_count` in place of `references`, which the plan checks as the run checks the keyframes: a Remake LoRA that needs at least one keyframe gets `400`, "This run needs at least 1 keyframe.", with none. Send `picture_count` in place of `pictures` and `has_audio` in place of `audio`. `has_audio` belongs to a plan only: a run that sends it gets `400`, "has_audio only plans a run; send audio". Beside `has_audio: true`, `audio_role` (`"drive"` or `"reference"`) stands in for the role inside `audio`. Without it the track keeps the role it has on that model, the mode's `default_audio_role`. A plan prices a track in that role. A track in the other role gets no seconds and names "Track role" in `excludes`, unless the model's estimate sets `drive_adds_no_time`. Then a drive is priced as the clip without a track. If the estimate sets `track_adds_no_time`, a track of either role is priced as the clip without a track, pictures included.
 An edit plan needs no clip.
+An extend or video-to-audio plan needs no clip either. Without one it names "Source clip" in `excludes` and gives no seconds, because the run takes the source's size. To price it, send `source_width`, `source_height` and `source_frames`, read off the clip: its pixels and its frames at the model's `frame_rate`. Send all three. The plan checks them as the run checks the clip: a source too long, or too small once fitted on the model's canvas, gets `400`. It prices the source on that canvas. These three fields belong to a plan only: a run that sends one gets `400`, "source_width only plans a run; send the source".
+A plan may also send a source without its bytes: `{"name": "take.mp4"}`, or `{"result_id": "op-1"}`. It plans as a described picture does.
+1. If the body sends `source_width`, `source_height` and `source_frames`, the plan prices the source at that size.
+2. If it does not, the memory figure takes the largest canvas, the time leaves the source out, and `notes` says so.
+3. A run refuses a source without bytes or a `result_id`: "Could not read that source clip."
+
+A mode with `max_reference_rows` caps the packed rows its references take together: its clips, its pictures, its sounds, and a track in the `reference` role. The role decides, not the field: a reference track sent as `audio` is a sound the model reads, so it counts. The budget is not the whole conditioning. The source clip of an edit, the keyframes and a `drive` track keep their own limits, and the memory estimate charges them, so the budget leaves them out. A drive track fills the clip's own audio rows and adds none. A run or a plan past it gets `400`, "These references take 9000 rows, and this model takes at most 8000. Remove a reference, or use a shorter or smaller one."
+
+- A clip is cut to the clip's length and to 17n + 5 frames, then read on its own ratio at `clip_edge`, within 1.75 times the square of that edge. Each latent frame (5n + 2 of them) takes one row per 32-pixel cell.
+- A picture keeps its shape, `picture_edge` on its short side, and takes one row per 32-pixel cell.
+- A sound, or a clip's sound, is cut to the clip's length and takes `sound_rows_per_second` rows a second.
+
+A run reads each picture's size off the picture. It holds a clip, a sound and a reference track as bytes, so it counts each at the clip's full length, a clip on the widest canvas any ratio rounds to (154 cells at 288). A plan and a run apply the same budget rule to what they hold. A plan entry describes a medium, and a run entry names it: a run names an earlier result with `result_id`, and `item`, only, and refuses a declared size beside them, "A picture that names a result takes no height, width.":
+
+- A picture sent with its `image`, in `pictures` or in `references`, counts at that image's size.
+- A picture entry sent without its `image`, such as one that names an earlier result, counts at the `width` and `height` it declares. A plan judges what the request declares, as it does a source's size. The run reads the bytes and refuses a picture past the limit, so a wrong size can only make the plan hopeful, never let a run through. A declared size past 64 megapixels gets `400`, "Choose an image with at most 64 megapixels.", as the image itself would.
+- A picture of `picture_count`, and a picture entry with neither its `image` nor a `width` and `height`, counts at the most a picture takes, a 4:1 picture. The plan then says so in `notes`.
+- A clip, a sound and a reference track, sent or stood in for by `has_audio` in the `reference` role, count as the run counts them, at the clip's full length.
+
+A video plan lists `reference_labels`, one entry per reference, as `{"kind", "labels"}`. A prompt names a reference by its label. Each kind counts on its own: `<Picture n>`, `<Video n>`, `<Audio n>`. The order is the model's order:
+
+1. The source clip, as `<Video 1>`, only when the mode sets `source_label`. A reference clip of `references` then starts at `<Video 2>`. The mode's `source_sound_label` says when the source's sound takes `<Audio 1>` before it:
+   - `never`: the source has no audio label.
+   - `always`: the runtime hands the model the source's sound track, silent or not, so the source is `<Audio 1>` and `<Video 1>`.
+   - `when_present`: the source takes `<Audio 1>` only when the clip carries sound. Send `source_has_audio`, read off the clip, to plan the labels the run will use. Without it the plan assumes the sound and says so in `notes`. `source_has_audio` belongs to a plan only: a run that sends it gets `400`, and a mode without a source gets `400`.
+2. Keyframes, as `<Picture n>`, when the mode sets `numbered_keyframes`, or when a picked LoRA sets `keyframes_as_pictures`. A mode that also sets `numbered_keyframes_beside_pictures: false` numbers its keyframes only in a run with no listed media. Beside a picture, a reference clip or an audio reference, its keyframes take no label, and only the listed media is named.
+3. The pictures of the `pictures` field, or `picture_count` of them.
+4. Each picture, reference clip and audio reference of `references`, in the order sent. A clip sent with `with_sound: true` takes two labels: an `<Audio n>` for its sound, then its `<Video n>`. A video kind whose `with_sound` is false takes its clips without their sound, and refuses `with_sound: true` with `400`, naming the clip.
+5. A reference track, kind `track`, as the next `<Audio n>`. A drive track has no label.
+
+On H3 Generate with two keyframes and one listed picture, MLX names the listed
+picture `<Picture 3>`. CUDA names it `<Picture 1>` and splices both keyframes into
+the target at their own times. Moving a prompt between hosts requires replanning
+and matching labels by input, even with the same backend id. The page moves labels
+when it knows their owners and flags ambiguous or removed labels for review.
+
+For example, a picture, a clip with sound, an audio reference and a reference track are `<Picture 1>`, `<Audio 1>` and `<Video 1>`, `<Audio 2>`, and `<Audio 3>`.
+
+A LoRA that sets `keyframes_as_pictures`, such as MiniMax H3's Remake, shows each keyframe to the prompt as a picture right after the source, in frame order. Its runtime hands the source over without its sound. So a Remake edit with two painted frames is `<Video 1>`, `<Picture 1>`, `<Picture 2>`.
 
 An image figure is the figure that the page shows under the run button for a fresh tab.
 It uses the same constants and the same formula.
@@ -658,16 +852,25 @@ Expect an error of about 10 to 40%. The fit counts these parts of a clip:
 - The prompt enhancer, unless the request sends `enhance: false`.
 - Each LoRA, at about 10 seconds.
 - The guided path for an audio track, and for a keyframe on LTX-2.3. This path costs about 2.5 times more.
-- On MiniMax H3 on CUDA, about 3.8 thousand tokens a step for each picture, when the clip has no track. On HyperFlow H3 Flash on CUDA, about 4.3 thousand.
+- On MiniMax H3 on CUDA, about 3.8 thousand tokens a step for each picture, when the clip has no track. On HyperFlow H3 Flash on CUDA, about 7.0 thousand, with or without a track.
 - For an edit, a fit over the tokens of the output, times the effect's own `cost_factor`. An edit never costs less than the model loads.
 
 The figure counts Fast mode at the default speed and adds `Fast mode speedup` to `excludes`.
 No run measured the time that Fast mode saves.
+If a video has pictures and the time estimate has no cost for them, the plan adds
+`Pictures` to `excludes`. This applies to a HyperFlow H3 Flash Generate on MLX. A Flash edit prices its pictures.
+A plan with a reference clip or an audio reference gives no seconds: its `basis` is `unavailable`,
+and `excludes` names "Reference clips" or "Audio references". No time estimate has a cost for them yet.
 The constants are in the `estimate` field of each video model's capabilities.
 
 A voice or music figure is the figure that the voice or music form shows beside its run button.
 A voice plan needs the run's whole body, with its reference when the mode needs one, because the plan makes the run's own checks.
 A voice figure reads the length of speech in `estimate.audio_seconds`: the mode's `seconds`, or the length that the script produces.
+A mode whose `seconds` of 0 sizes the clip from the script declares `speech_rate` in its capability
+`estimate`: `han_per_second`, `words_per_second` and `minimum_seconds`. The length is the Han
+characters over the first rate plus the English words over the second, and at least the minimum.
+AuK's Design and Clone declare it, so their plans and the form price an automatic length. AuK's Edit
+does not: its 0 keeps the reference's length.
 A song figure grows with the lyrics only. The engine picks the song's length.
 `effective_options` holds the settings of the voice mode, such as `voice` and `ref_text`, or the settings of the song.
 It leaves out the script, the style, the lyrics, the score, the media and a drawn seed.
@@ -699,7 +902,7 @@ A voice or music plan finds its model as the run does, so it also answers for a 
 ## Cut an audio selection
 
 `POST /api/v1/audio/trim` cuts a WAV recording without a model or generation operation.
-It also runs while the studio generates another result.
+It also runs while Open Imagine generates another result.
 
 ```json
 {
@@ -805,7 +1008,7 @@ Choose backend explicitly, then use only its discovered modes and parameters.
 | Duration / progress | script-driven / indeterminate during synthesis | seconds=0 selects automatically / sampler steps |
 
 Drama sampling defaults match the pinned MLX Audio implementation: temperature=0.7, top_p=0.7
-and top_k=30. Studio sets max_tokens=2048 per internal chunk, increased from the engine default of
+and top_k=30. Open Imagine sets max_tokens=2048 per internal chunk, increased from the engine default of
 1024 to allow more completion headroom. It remains a ceiling, not a target length; looping output may
 run longer before failing. These are implementation and product defaults, not a Fish Audio
 recommendation established as best for every task. See the [pinned MLX source](https://github.com/Blaizzy/mlx-audio/blob/2209e6d76c18d0a24f7ff64d35b4176258acd909/mlx_audio/tts/models/fish_drama3/drama3.py).
@@ -829,46 +1032,46 @@ UI trimming is not applied to API payloads.
 
 ## Official Voice prompting references
 
-Read the primary model guide first, then discover the selected Studio model/mode.
+Read the primary model guide first, then discover the selected Open Imagine model/mode.
 For Drama put spoken words and inline directions in text. For AuK Design put only spoken words in text and
 speaker attributes in voice, or select an offered template. For AuK Edit put the change instruction in text
 and supply reference.wav_base64. Never paste upstream ChatML, CLI commands, or hosted request envelopes into text.
 
-The guides describe upstream systems too. Studio does not expose Fish hosted voice IDs/reference_id arrays,
+The guides describe upstream systems too. Open Imagine does not expose Fish hosted voice IDs/reference_id arrays,
 multi-reference speaker casting, previous_takes/continuation editing, streaming responses, pronunciation
 dictionary management, or an AuK Prompt Enhancer flag. Additional fields are ignored rather than enabling them.
 Delivery/phoneme markup stays in the script passed to the local engine, but every upstream tag/language has
 not been tested on the pinned MLX checkpoint. Language-switch markup is experimental upstream; local
 unconditioned Chinese has measured completion failures. Prefer short probes and a clean reference where needed.
 Upstream reference lengths, normalization controls, duration budgets and serving speeds do not override
-Studio discovery. Links were checked 2026-10-22; current upstream pages may evolve beyond our pinned engines.
+Open Imagine discovery. Links were checked 2026-10-22; current upstream pages may evolve beyond our pinned engines.
 
 | Model | Reference | Scope and use |
 |---|---|---|
 | drama_3 | [Drama-3 direction guide](https://docs.fish.audio/features/text-to-speech/drama-3) | primary: Delivery, sounds, pauses, word-scoped tags, language changes and phonemes. |
-| drama_3 | [Drama-3 model examples](https://huggingface.co/fishaudio/drama-3#example-usage) | upstream examples: Point cues and continuation editing; Studio does not expose continuation history. |
+| drama_3 | [Drama-3 model examples](https://huggingface.co/fishaudio/drama-3#example-usage) | upstream examples: Point cues and continuation editing; Open Imagine does not expose continuation history. |
 | drama_3 | [English pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/english) | upstream syntax: CMU Arpabet notation; test the desired pronunciation on the pinned MLX model. |
 | drama_3 | [Chinese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/chinese) | upstream syntax: Tone-number pinyin; local unconditioned Chinese has measured completion limitations. |
 | drama_3 | [Japanese pronunciation](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/japanese) | upstream syntax: Romaji and pitch notation; not independently certified by Studio. |
-| drama_3 | [Recording a clone reference](https://docs.fish.audio/developer-guide/best-practices/voice-cloning) | shared recording advice: Recording quality; its hosted recording lengths do not override Studio's 15-second limit. |
+| drama_3 | [Recording a clone reference](https://docs.fish.audio/developer-guide/best-practices/voice-cloning) | shared recording advice: Recording quality; its hosted recording lengths do not override Open Imagine's 15-second limit. |
 | drama_3 | [Emotion vocabulary](https://docs.fish.audio/developer-guide/core-features/emotions) | S2 background: Additional cue ideas. This page describes S2 and legacy S1; prefer the Drama-3 guide for syntax. |
 | drama_3 | [Fine control background](https://docs.fish.audio/developer-guide/core-features/fine-grained-control) | mixed-version background: Pronunciation and older control forms; avoid copying legacy parenthesis syntax into Drama scripts. |
-| drama_3 | [Fish documentation index](https://docs.fish.audio/llms.txt) | publisher index: Discover current canonical documentation; hosted API fields are not Studio fields. |
-| drama_3 | [Open-weight inference](https://speech.fish.audio/inference/#drama-3) | upstream runtime: Reference/transcript examples for the official runtime; Studio uses a separate MLX adapter. |
+| drama_3 | [Fish documentation index](https://docs.fish.audio/llms.txt) | publisher index: Discover current canonical documentation; hosted API fields are not Open Imagine fields. |
+| drama_3 | [Open-weight inference](https://speech.fish.audio/inference/#drama-3) | upstream runtime: Reference/transcript examples for the official runtime; Open Imagine uses a separate MLX adapter. |
 | drama_3 | [Drama-3 serving cookbook](https://sgl-project.github.io/sglang-omni/cookbook/fishaudio_drama3.html) | model-card-linked integration: More request examples; reference limits, streaming and performance are specific to that runtime. |
 | drama_3 | [Drama-3 vLLM recipe](https://recipes.vllm.ai/fishaudio/drama-3) | model-card-linked integration: Alternative serving examples, not parameters accepted by this Studio. |
 | auk, auk_base | [AuK instruction cookbook](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md) | primary: Bilingual instructions across generation, editing, restoration and separation. |
-| auk, auk_base | [AuK cloning and voice design](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#1-speech-generation) | task instructions: Map the target script to text and the designed speaker to voice; Studio builds the model instruction. |
+| auk, auk_base | [AuK cloning and voice design](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#1-speech-generation) | task instructions: Map the target script to text and the designed speaker to voice; Open Imagine builds the model instruction. |
 | auk, auk_base | [AuK word and lyric edits](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#2-content-editing) | task instructions: Edit instructions; upstream lyric recipes have input requirements and are not all locally validated. |
 | auk, auk_base | [AuK acoustic edits](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#3-acoustic-editing) | task instructions: Pitch, speed and volume instructions for Edit. |
 | auk, auk_base | [AuK expressive edits](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#4-paralinguistic-editing) | task instructions: Emotion, timbre, accent, nonverbal sounds and whisper conversion. |
 | auk, auk_base | [AuK restoration and isolation](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COOKBOOK.md#5-enhancement--separation) | task instructions: Cleanup and source-isolation recipes; use an offered Edit template when available. |
 | auk, auk_base | [AuK demo prompts](https://github.com/Tencent-Hunyuan/AuK/blob/main/src/auk/infer/infer_gradio.py) | publisher examples: Concrete English/Chinese instructions paired with example source audio and durations. |
-| auk, auk_base | [AuK Prompt Enhancer](https://github.com/Tencent-Hunyuan/AuK#prompt-enhancer) | upstream tooling: Optional upstream instruction preparation; Studio does not expose this CLI tool or a PE request flag. |
-| auk, auk_base | [AuK ComfyUI notes](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COMFYUI.md) | upstream integration: Duration and Flash examples; ComfyUI's shared 30-second budget is not Studio's duration contract. |
+| auk, auk_base | [AuK Prompt Enhancer](https://github.com/Tencent-Hunyuan/AuK#prompt-enhancer) | upstream tooling: Optional upstream instruction preparation; Open Imagine does not expose this CLI tool or a PE request flag. |
+| auk, auk_base | [AuK ComfyUI notes](https://github.com/Tencent-Hunyuan/AuK/blob/main/docs/COMFYUI.md) | upstream integration: Duration and Flash examples; ComfyUI's shared 30-second budget is not Open Imagine's duration contract. |
 | auk, auk_base | [AuK authors' audio demos](https://auk-project.github.io/) | authors' demonstrations: Listen to task examples; the site is maintained by the paper authors. |
-| auk_base | [AuK model card](https://huggingface.co/tencent/AuK) | publisher model card: Base-model context and links; use Studio's pinned MLX settings rather than copying inference flags. |
-| auk | [AuK Flash model card](https://huggingface.co/tencent/AuK-Flash) | publisher model card: Distilled variant context; Studio fixes the Flash sampler to four steps. |
+| auk_base | [AuK model card](https://huggingface.co/tencent/AuK) | publisher model card: Base-model context and links; use Open Imagine's pinned MLX settings rather than copying inference flags. |
+| auk | [AuK Flash model card](https://huggingface.co/tencent/AuK-Flash) | publisher model card: Distilled variant context; Open Imagine fixes the Flash sampler to four steps. |
 
 ## Official Image prompting references
 
@@ -881,7 +1084,7 @@ when supplying multiple references, explain each image's role. For lettering, sp
 and their placement. Use the model card's transparency wording only if the discovered local output path
 supports the required alpha behavior; a prompt alone is not an output-format guarantee.
 
-These sources describe the full upstream model. Studio's selected backend capabilities determine reference
+These sources describe the full upstream model. Open Imagine's selected backend capabilities determine reference
 counts, dimensions, alpha output and available controls. Turbo is a separate accelerated checkpoint:
 do not copy the full-model step count into Turbo requests. Use discovered defaults and named API examples.
 Prompt examples are guidance, not proof that every upstream task works on the pinned MLX engine.
@@ -901,16 +1104,16 @@ movement or dialogue in one framing; do not assume 2.5-specific behavior transfe
 | [LTX-2.3 model card](https://huggingface.co/Lightricks/LTX-2.3) | Version-specific upstream assets and examples. |
 | [LTX-2.5 model card](https://huggingface.co/Lightricks/LTX-2.5) | Version-specific upstream assets and examples. |
 | [Text-to-Video](https://docs.ltx.io/open-source-model/usage-guides/text-to-video) | LTX-2.5 workflow and prompting examples. |
-| [Image-to-Video](https://docs.ltx.io/open-source-model/usage-guides/image-to-video) | LTX-2.5 motion from an opening image; upstream first/last-frame controls are not automatically Studio controls. |
+| [Image-to-Video](https://docs.ltx.io/open-source-model/usage-guides/image-to-video) | LTX-2.5 motion from an opening image; upstream first/last-frame controls are not automatically Open Imagine controls. |
 | [Audio-to-Video](https://docs.ltx.io/open-source-model/usage-guides/audio-to-video) | LTX-2.5 supplied-audio conditioning; describe compatible visible action rather than contradictory dialogue. |
 | [Workflow and asset compatibility](https://docs.ltx.io/open-source-model/reference/workflow-asset-compatibility) | Check 2.3 versus 2.5 compatibility before choosing an adapter. |
 | [Publisher documentation index](https://docs.ltx.io/llms.txt) | Discover current guides and task-specific adapter instructions. |
 
-The publisher covers hosted services, ComfyUI and native PyTorch. Studio uses pinned MLX pipelines:
+The publisher covers hosted services, ComfyUI and native PyTorch. Open Imagine uses pinned MLX pipelines:
 its discovered modes, adapters, reference formats, frame counts and size limits are the API contract.
 Hosted retake/extend/reframe, duration prediction, HDR and other upstream workflows are not enabled by
-adding their fields to a Studio payload. Multi-shot prose does not create an API batch or guarantee cuts
-on the pinned checkpoint. Studio enhances LTX Generate prompts by default, including 2.3 and 2.5;
+adding their fields to an Open Imagine payload. Multi-shot prose does not create an API batch or guarantee cuts
+on the pinned checkpoint. Open Imagine enhances LTX Generate prompts by default, including 2.3 and 2.5;
 send enhance=false to keep a prompt word for word. The page always enhances. Rewrite remains
 a separate API operation. References checked 2026-10-22.
 
@@ -930,6 +1133,11 @@ On MiniMax H3, for example, 640 x 480 keeps a 4:3 picture. The largest shape is 
 size. An adapter that doubles its reference accepts twice any size that obeys the rules, up to the
 pixels of the largest shape that stays in range when it doubles.
 
+A mode that reads a source clip keeps the source's size and rate, and refuses `width`, `height`
+and `frame_rate`. A mode that sets `sized_source` is the exception: it makes the clip the request
+names, so send `width`, `height`, `num_frames` and `frame_rate` by the rules above, as for a
+generate run. MiniMax H3's Edit on CUDA sets it. The source goes on the short side of that size.
+
 ## Video Fast mode
 
 LTX-2.5 offers optional Fast mode through `fast_mode: true`. Check the backend's `fast_mode`
@@ -938,17 +1146,19 @@ weights and sampling steps. Generated details and motion may differ even at the 
 speed varies by output size and conditioning. It is separate from Rewrite and prompt enhancement.
 
 MiniMax H3, an optional plugin, also offers `fast_mode: true`, and it works another way. It runs
-half the denoise steps on the same weights. It refuses a clip with more packed video rows than
-1024 x 576 at 124 frames with one keyframe; each keyframe adds one frame of rows. So 1280 x 704
-takes Fast mode only at 73 frames. A backend like this sends `fast_mode_note` in its capabilities, a sentence that says what
+half the denoise steps on the same weights. It was measured up to 1024 x 576 at 124 frames with
+one keyframe. A larger clip runs too, and it can repeat a subject or break the motion: the result
+is for the person to judge. A backend like this sends `fast_mode_note` in its capabilities, a sentence that says what
 its Fast mode does. The page shows that sentence in place of its own. An empty `fast_mode_note`
 means the LTX-2.5 path.
 
-MiniMax H3 on CUDA (`minimax_h3`) runs 20 steps in Fast mode instead of the release's 50,
-at any size. It takes a still only at `frame_index` 0 or the last frame. With an `audio` track
-it needs one or two stills, which it reads as pictures of what to show wherever they sit. The
-track steers the sound the model generates, as a voice or a sound to follow; the clip is not
-timed to it and does not carry it. A track with no still fails with an error that asks for one.
+MiniMax H3 on CUDA (`minimax_h3`) runs 4 steps in Fast mode instead of 8, as on the Mac,
+at any size. It takes up to three stills on any frame. An `audio` track with no `role` is a
+reference: it needs a picture or a reference clip, and it steers the sound the model generates,
+as a voice or a sound to follow. The clip is not timed to it and does not carry it. A track with
+`"role": "drive"` needs neither: the clip follows it and keeps it as its sound.
+An extend on either H3 backend on CUDA takes a source of up to 145 frames at 24 fps, adds at most
+328 frames, and takes one keyframe, on the last new frame.
 HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) takes the same inputs in six steps and has no
 Fast mode: it refuses `fast_mode: true`.
 
@@ -979,18 +1189,24 @@ its setting while preserving the observer's own setting for the next render.
 
 A Generate run renders audio with the clip. Send `include_audio: false` to write a silent MP4 and
 skip the audio decode and mux. The model still generates the audio latents, so the picture does not
-change. Check the backend's `can_skip_audio` capability before using it.
+change. Check the mode's `can_skip_audio` capability before using it. The model's own
+`can_skip_audio` says that some mode can.
 
 ```json
 {"kind": "video", "prompt": "A kite over the sea.", "width": 768, "height": 448,
  "num_frames": 121, "frame_rate": 24, "seed": 7, "include_audio": false}
 ```
 
-Default true; it must be a JSON boolean. Generate only: an Edit takes no audio, and a run that
-follows an audio track keeps that track, so the pair is refused. A backend that sends
+Default true; it must be a JSON boolean. Only a mode whose `can_skip_audio` is true takes false: a
+mode that reads a clip, an Edit, Extend or Video to audio, keeps its sound, and the refusal reads
+"This mode keeps its sound. Turn the sound on." A model that can never leave its sound out
+shows no switch, so it reads "This video model always makes its sound. Send include_audio true,
+or leave it out." A run that takes audio, a track or an audio
+reference, keeps its sound too, so the pair is refused. A backend that sends
 `audio_track_note` in its capabilities treats the track another way, and the note says how; the
-page shows it under the switch. MiniMax H3 on CUDA reads the track as a voice or a sound to
-follow and returns the sound it generated, not timed to the track. A batch may set it per item.
+page shows it under the switch. MiniMax H3 on CUDA reads a reference track as a voice or a sound to
+follow and returns the sound it generated, not timed to the track; a drive track it keeps. A batch
+may set it per item.
 The UI names the option Audio track and offers it in Advanced on a Generate run.
 
 ## LoRAs
@@ -1009,18 +1225,40 @@ mode, as `loras` and `max_loras`. For a video model they are on its capabilities
 }
 ```
 
-A pick without `strength` gets the LoRA's own `strength`. A pick at strength 0 is off: Studio
-checks it, then leaves it out, so it does not count toward `max_loras`. Studio refuses an
+A pick without `strength` gets the LoRA's own `strength`. A pick at strength 0 is off: Open Imagine
+checks it, then leaves it out, so it does not count toward `max_loras`. Open Imagine refuses an
 unknown id, a repeated id, a strength outside the LoRA's range, and more picks than
 `max_loras`. The model gets each LoRA's `trigger` words after the prompt, unless the prompt
 holds them already. The result records the prompt that you sent, without them. An empty list,
 or no field, means no LoRA.
 
+A video LoRA lists `modes`, the mode ids it runs in; an empty list means every mode. A pick in
+another mode gets `400`, "LoRA {id} runs only in {modes}.", and the page offers the LoRA only in
+its modes. A LoRA's `credit` is the line its author asks a result to carry. The page shows it
+beside the LoRA and beside each clip the LoRA made.
+
+A LoRA can change what its modes take. `keyframes` is `[fewest, most]` keyframes it adds, in place
+of the mode's own; in a mode that keeps its source's length they are pinned on the source's
+timeline, and the model's gateway refuses one outside the decoded source. A mode with
+`takes_loras: false` offers no LoRA and refuses a pick. `pictures: false` takes the mode's plain
+pictures away, with its reference clips, and its audio references on a mode with no drive. A run that picks such a LoRA is checked against the mode with those changes.
+
 The result records the LoRAs that ran, each at the strength it got: `loras` on each image and
 each batch item, and the `X-Studio-Loras` header, a JSON list, on a video's MP4.
 
+A finished video also reports `lora_skips`: each LoRA the run applied only in part, as
+`{"id", "skipped", "total", "blocks"}`. A distilled model can remove whole transformer blocks,
+and an adapter trained on the full model has layers there that never run. `skipped` counts
+only those layers, `total` counts all of the adapter's layers, and `blocks` lists the removed
+blocks they belong to. Both counts are layers as that engine loads them, so do not compare
+them across platforms. A LoRA with nothing skipped has no entry. A layer that fails for any
+other reason refuses the run: "LoRA {id} has parts this model cannot take ({n} of {m}). No clip
+was made."
+
 Every item of a video batch must pick the same LoRAs. Set `loras` once at the top level. A
-video model with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`.
+video mode with `loras_with_audio: false` refuses LoRAs on a request that sends `audio`, or a sound in
+`references`, in any role. The plan refuses them the same way. A mode takes the
+model's `loras_with_audio` unless it declares its own.
 
 ## Installed model plugins
 
@@ -1037,12 +1275,17 @@ Use `POST /api/v1/videos/edit` with `adapter: "layout-to-render"`, or submit the
 payload through `/api/v1/operations` with `kind: "video", mode: "edit"`.
 The layout MP4 in `clip` supplies camera, framing and motion. Exactly one image in `references`
 must depict its first frame with the desired materials and lighting (`frame_index: 0`, recommended
-`strength: 1`). Studio maps that image to virtual position -1 and reapplies both references in
+`strength: 1`). Open Imagine maps that image to virtual position -1 and reapplies both references in
 both stages. Other shipped Edit adapters accept no image references.
 Describe the finished shot in one or two sentences; avoid describing the clay/blockout source.
 Use 24 fps, supported dimensions divisible by 64 and 8k+1 frames. The official known-good size
 is 1920×1088. Install the Layout-To-Render adapter and the LTX-2.5 pack's v1_0 spatial upscaler;
-missing upscaler files fail clearly. Source audio is not preserved.
+missing upscaler files fail clearly.
+On the Mac, the result carries the source clip's first audio track, padded with silence or cut to
+the result's length, and a source with no audio track gives a result with no audio track. The Mac reads the source's first frames at the source's own
+rate, so a source that is not at 24 fps drifts against its track. CUDA keeps the source's first
+audio track the same way. It reads the source's frames on the result's timeline, so a source at
+another frame rate does not drift; a source whose audio starts later than its video still does.
 The rendered docs contain a complete example with explicit base64 placeholders.
 [Official guide](https://docs.ltx.io/open-source-model/vfx-post-production/layout-to-render) ·
 [Model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render).
@@ -1280,6 +1523,7 @@ The client downloads partial batch results before reporting a terminal failure.
 Invalid requests return `400`; a busy synchronous route or stale cancellation returns `409`.
 A full asynchronous queue returns `429`. Missing Music support returns `503`.
 Engine failures appear in the operation's `error` field. Poll a queued operation instead of retrying it.
+A refusal with a stable code also sets `error_code`, such as `setting.range` or `music.reference_missing`, and `error_values`, such as the setting and its limits. Every JSON error body carries the same two fields beside `error` when the refusal has a code, whatever its status: `400`, `404`, `409`, `429` or `503`. `POST /rewrite` answers `200` with `error`, and it carries them too. Both fields are absent when the refusal has no code, and absent from a private operation's record that Open Imagine reads back from disk, whose `error` is the generic sentence. The `409` for a model that is not prepared is the exception: it sends `code`, not `error_code`, as "Prepare a model" describes. A Music refusal adds `workspace` with the value `music` to `error_values`, so a page names the setting by the Music form's word. A value past a voice model's noted maximum adds `note`, the model's limit note in English, such as where a longer call fits, and `note_key`, its stable key: the backend and the setting, such as `auk_base.seconds`. Match on `note_key`, not on the words of `note`. Match on `error_code`, not on the words of `error`; `error` keeps the English sentence.
 Public results expire after at most ten minutes. The 32-operation and 256 MiB limits can evict them sooner, including metadata.
 Restarting the server clears public history. Private results remain encrypted for one hour after completion and survive restart.
 Expired or deleted results return `404`. Save downloads promptly; browser Keep is separate.
@@ -1333,10 +1577,38 @@ restarts. The UI exposes it in Settings → Generation. Stub servers keep the se
 only for their session. Unknown keys and non-boolean values return 400; these
 routes refuse `X-Studio-Private-Key`. The file holds no operation data.
 
-With `true`, Studio requires measured estimates and enough available memory.
-An unmeasured media run or batch item returns 503 before work starts,
-with instructions to change the setting. With `false`, Studio skips all memory
-admission checks, including checks against known estimates. A policy change
+With `true`, Open Imagine checks a measured setup against the memory available when the run
+starts, and refuses it with 503 if it does not fit. The check counts the memory of a model
+that the run unloads first as free. The operation carries `memory_check` with one of three values:
+
+- `"measured"`: measured rows cover the request. Open Imagine checks it.
+- `"bounded"`: the figure is a bound inferred from other setups, not a measured peak, such as a
+  variant never run in this combination or a build that borrows a larger build's figure. Open Imagine
+  checks it like a measured one.
+- `"unmeasured"`: no figure exists. The request runs unchecked.
+
+On MiniMax H3 and HyperFlow H3 Flash on MLX, a Generate with a reference clip or an audio reference
+is `unmeasured`: no row covers one yet.
+
+On MiniMax H3 and HyperFlow H3 Flash on CUDA, measured rows cover a Generate with reference clips
+and sounds up to 108,908 packed rows: a 1280 × 704 clip of 345 frames from a 14.40 s reference
+clip with its sound. There the figure is 107.4 GiB on MiniMax H3 and 88.6 GiB on HyperFlow H3
+Flash. An Edit has measured rows up to 47,932: a 1280 × 704 clip of
+124 frames from a 124-frame source with nine pictures. An Edit reads at least what the same
+request reads as a Generate without its source, except that a Generate figure that is only a bound
+never replaces a measured Edit row. An Extend has them up to 96,250: 328 new
+frames at 1280 × 704. Video to audio has them up to 104,974 on MiniMax H3, a 345-frame 1152 × 896
+source, and up to 91,790 on HyperFlow H3 Flash, a 345-frame 1280 × 704 source. Video to audio from a source
+of unknown size counts as the largest one, so it reads 97.2 GiB on MiniMax H3 and is `unmeasured` on HyperFlow H3 Flash. A
+larger request, and an Edit with a LoRA, is `unmeasured`. Before a video run starts, Open
+Imagine reads the size, length and sound of each clip, sound and source from its bytes, and checks
+the memory again with them, for each batch item too. A size, length or sound fact that the request
+sent does not count at that check.
+
+In a batch, the items with a figure decide the check. One unmeasured item marks the batch
+`unmeasured`; otherwise one bounded item marks it `bounded`. With `false`,
+Open Imagine skips the free-memory check and the operation has no `memory_check`. The refusal of a
+request the calibrated machine can never hold still applies, as described at the top. A policy change
 does not cancel operations already admitted.
 
 ### Model release policy
@@ -1355,7 +1627,16 @@ when the page leaves its workspace. `boundary` keeps loaded models and frees the
 oldest first, and only when the next model's resident footprint would take the total
 past `boundary_percent` of physical memory. A model with no measured footprint is
 never kept. The boundary controls retention. When memory checks are enabled,
-Studio checks a run's peak against free memory with the 8 GiB system reserve.
+Open Imagine checks a run's peak against free memory with the 8 GiB system reserve.
+
+Under `boundary`, an image rewriter with a measured footprint stays loaded between rewrites. It
+appears in `resident` as `<backend>:rewriter`, for example `qwen_image_2_1_turbo:rewriter`, and
+is the first model freed when a run needs room. A rewrite never frees a model for itself: when
+the rewriter fits neither the boundary nor the memory free on the machine less the 8 GiB
+reserve, `POST /api/v1/images/rewrite` and a `rewrite` operation answer `503` and free nothing.
+This check runs whether or not memory checks are enabled.
+A rewriter with no measured footprint cannot be checked, so its rewrite frees the loaded models
+first, as under `immediate`.
 
 `POST /api/v1/memory/release` frees every model under either policy. The page's
 workspace switch follows the policy. Settings > Generation lists the resident models by
@@ -1386,12 +1667,12 @@ managed, or overlapping another declared path. Review this before deleting anyth
 
 `POST /api/v1/model-storage/remove` accepts the same selection plus the preview's
 `revision`. It returns removed asset IDs and reclaimed bytes. Changed files invalidate
-the preview (`400`); active operations or model loading block deletion (`409`). Studio
+the preview (`400`); active operations or model loading block deletion (`409`). Open Imagine
 releases resident engines before removal. No route accepts filesystem paths.
 
 Cleanup covers explicitly declared built-in weights and selected dedicated runtimes.
 Hugging Face repositories are removed through its cache API, retaining blobs referenced
-by other revisions. Repositories used outside Studio cannot be detected; other apps may
+by other revisions. Repositories used outside Open Imagine cannot be detected; other apps may
 need to download those files again. A model whose files are removed needs a prepare again
 before it runs. Shared built-in assets require selecting every owning
 model. Configured installed-plugin checkpoints are protected. Unmanaged paths, symlinked

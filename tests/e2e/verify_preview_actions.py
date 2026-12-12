@@ -7,6 +7,7 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 from style_controls import show_controls
 from verify_image_inline_zoom import seed_edit
+from voice_helpers import pin_voice_backend
 
 WORKSPACES = (
     ("image", "#prompt", "#go", "#stage-bar .actions"),
@@ -32,6 +33,8 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
     )
     page = context.new_page()
     page.goto(base + f"/?workspace={workspace}&lang={locale}")
+    if workspace == "voice":
+        page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'drama_3'")
     if workspace == "image":
         seed_edit(page, (768, 512))
     else:
@@ -53,9 +56,17 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
     boxes = []
     glyph_rows = []
     caption_rows = []
+    # An icon-only action, such as download or delete, names itself in aria-label alone. Every
+    # other action shows its caption: under the icon in the one-column layout, beside it above.
+    stacked = width <= 900
     for control in controls:
         label = control.locator(".control-label")
         icon = control.locator("svg.icon")
+        if control.evaluate("button => button.classList.contains('icon-only')"):
+            name = (control.get_attribute("aria-label") or "").strip()
+            record(failures, bool(name) and icon.count() == 1, case + "/icon-only-named", name)
+            boxes.append(control.bounding_box())
+            continue
         valid = label.count() == 1 and label.is_visible() and bool(label.inner_text().strip()) and icon.count() == 1
         record(failures, valid, case + "/icon-with-visible-caption", control.get_attribute("aria-label"))
         if valid:
@@ -71,18 +82,32 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
                 case + "/caption-inside-button",
                 {"label": text, "button": button},
             )
-            record(
-                failures,
-                text["y"] >= glyph["y"] + glyph["height"] - 1,
-                case + "/caption-below-icon",
-                {"icon": glyph, "label": text},
-            )
-            record(
-                failures,
-                abs(text["x"] + text["width"] / 2 - glyph["x"] - glyph["width"] / 2) <= 2,
-                case + "/caption-centered",
-                {"icon": glyph, "label": text},
-            )
+            if stacked:
+                record(
+                    failures,
+                    text["y"] >= glyph["y"] + glyph["height"] - 1,
+                    case + "/caption-below-icon",
+                    {"icon": glyph, "label": text},
+                )
+                record(
+                    failures,
+                    abs(text["x"] + text["width"] / 2 - glyph["x"] - glyph["width"] / 2) <= 2,
+                    case + "/caption-centered",
+                    {"icon": glyph, "label": text},
+                )
+            else:
+                record(
+                    failures,
+                    text["x"] >= glyph["x"] + glyph["width"] - 1,
+                    case + "/caption-beside-icon",
+                    {"icon": glyph, "label": text},
+                )
+                record(
+                    failures,
+                    abs(text["y"] + text["height"] / 2 - glyph["y"] - glyph["height"] / 2) <= 2,
+                    case + "/caption-level-with-icon",
+                    {"icon": glyph, "label": text},
+                )
         boxes.append(control.bounding_box())
     record(
         failures,
@@ -151,6 +176,8 @@ def check_case(browser, base, workspace, field, generate, selector, width, local
 
 def main():
     failures = []
+    # Generate with a script alone needs Drama-3; AuK Flash, the default, opens in Design.
+    pin_voice_backend("http://127.0.0.1:" + sys.argv[1], "drama_3")
     core = "--core" in sys.argv
     with sync_playwright() as playwright:
         browser = (playwright.webkit if "--webkit" in sys.argv else playwright.chromium).launch()

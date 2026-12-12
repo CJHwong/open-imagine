@@ -1,66 +1,9 @@
 import {uuid} from './uuid.js';
+import {loadDraft, saveDraft, clearDrafts} from './drafts-store.js';
 import {t} from './i18n.js';
+import {stashCarry, takeCarry, dropCarry, carryFits, noteCarryFailure, sweepCarries} from './switch-carry.js';
 
-let opening;
-function database() {
-  if (!opening) {
-    opening = new Promise((resolve, reject) => {
-      const request = indexedDB.open('studio-drafts', 1);
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains('inputs')) request.result.createObjectStore('inputs');
-      };
-      request.onsuccess = () => {
-        // Another tab upgraded the database: close, and open again on the next call.
-        request.result.onversionchange = () => { request.result.close(); opening = undefined; };
-        resolve(request.result);
-      };
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(new Error('Reload other Studio tabs to update saved inputs.'));
-    });
-    // A rejected open must not stall every later read and write.
-    opening.catch(() => { opening = undefined; });
-  }
-  return opening;
-}
-
-export async function loadDraft(key) {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const request = db.transaction('inputs').objectStore('inputs').get(key);
-    request.onsuccess = () => resolve(request.result || null);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-export async function saveDraft(key, record, expectedId = undefined) {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction('inputs', 'readwrite');
-    const store = transaction.objectStore('inputs');
-    const current = store.get(key);
-    let saved = false;
-    current.onsuccess = () => {
-      if (expectedId !== undefined && current.result?.id !== expectedId) return;
-      if (current.result?.updatedAt > record.updatedAt) return;
-      store.put(record, key);
-      saved = true;
-    };
-    transaction.oncomplete = () => resolve(saved);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error || new Error('Draft storage was interrupted.'));
-  });
-}
-
-export async function clearDrafts() {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction('inputs', 'readwrite');
-    transaction.objectStore('inputs').clear();
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error || new Error('Draft storage was interrupted.'));
-  });
-}
+export {loadDraft, saveDraft, clearDrafts};
 
 function createDrafts(page) {
   const records = {};
@@ -84,12 +27,29 @@ function createDrafts(page) {
   }
   function changed(workspace, force = false) {
     if (applying || stateDepth || !page.keeping()) return;
-    if (!force && (paused.has(workspace) || page.blocked())) return;
+    if (!force && paused.has(workspace)) return;
     const name = key(workspace);
+    // A run that started with Keep off left no record; Keep turned on during it saves the form
+    // as it stands, so the words typed in that run survive a reload.
+    if (!force && page.blocked() && records[name]?.submitted) return keepRunPrompt(workspace);
     const next = record(page.snapshot(workspace));
     records[name] = next;
     const version = epoch;
     queue(() => version === epoch && page.keeping() ? saveDraft(name, next) : undefined);
+  }
+  // During a run the record holds the submitted form, which a failed run gives back. The
+  // prompt stays editable, so its live words go into that record, and a reload keeps them.
+  // The id stays, so the run's finish still finds the record it submitted.
+  function keepRunPrompt(workspace) {
+    const name = key(workspace);
+    const current = records[name];
+    if (!current?.submitted) return;
+    const prompt = page.snapshot(workspace).prompt;
+    if (current.inputs.prompt === prompt) return;
+    const next = {...current, updatedAt: stamp(), inputs: {...current.inputs, prompt}};
+    records[name] = next;
+    const version = epoch;
+    queue(() => version === epoch && page.keeping() ? saveDraft(name, next, current.id) : undefined);
   }
   async function restore(workspace) {
     const name = key(workspace);
@@ -127,7 +87,7 @@ function createDrafts(page) {
     const name = key(workspace);
     const version = epoch;
     try {
-      const next = record(operation.status === 'succeeded' ? page.empty(workspace, submitted.inputs) : submitted.inputs);
+      const next = record(page.afterRun(workspace, submitted.inputs, operation.status === 'succeeded'));
       const saved = await queue(() => version === epoch && page.keeping() ? saveDraft(name, next, submitted.id) : false);
       if (!saved || version !== epoch || name !== key(workspace) || records[name]?.id !== submitted.id) return;
       records[name] = next;
@@ -168,11 +128,11 @@ function createDrafts(page) {
   document.addEventListener('click', event => {
     if (event.target.closest('#video-controls')) queueMicrotask(() => changed('video'));
   });
-  if (page.keeping()) {
-    restore('image');
-    restore('video');
-  }
+  // A switch's carried inputs go on top of the restored draft, so they wait for it.
+  const restoring = page.keeping() ? {image: restore('image'), video: restore('video')} : {};
+  sweepCarries().catch(error => console.warn('Old switch records were not deleted:', error));
   return {changed, changedNow: workspace => changed(workspace, true), restore, submit, observe, keep,
+    restored: workspace => restoring[workspace] || Promise.resolve(), stash: stashCarry, take: takeCarry, fits: carryFits, note: noteCarryFailure, drop: dropCarry,
     suspend: () => { stateDepth += 1; }, resume: () => { stateDepth -= 1; }, pause: workspace => paused.add(workspace), flushed: () => writes, loading: () => loading.size > 0};
 }
 

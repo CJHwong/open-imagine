@@ -34,8 +34,8 @@ def test_supported_default_workflows_keep_their_declared_bounds():
         64,
     )
 
-    assert image == pytest.approx(31.0, abs=0.1)
-    assert video == 25.0
+    assert image == pytest.approx(32.5, abs=0.1)
+    assert video == 23.6
 
 
 def test_batch_estimate_uses_the_largest_item_and_output_reserve():
@@ -48,7 +48,8 @@ def test_batch_estimate_uses_the_largest_item_and_output_reserve():
         64,
     )
 
-    assert result == pytest.approx(31.125, abs=0.01)
+    # 768 x 768 takes 41.7 GiB and 512 x 512 32.5, so the larger item decides.
+    assert result == pytest.approx(41.825, abs=0.01)
 
 
 def test_disabled_policy_allows_a_batch_that_exceeds_known_memory_limits():
@@ -109,9 +110,13 @@ def test_all_mode_estimates_fail_closed_outside_the_calibrated_mac_setup(
 
 
 def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch):
+    from studio.l3_interface_adapters.gateways.model_catalog import registry
     from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB
+    from studio.l3_interface_adapters.gateways.voice.cuda.auk_base import construction as auk_base_construction
 
     monkeypatch.setattr(memory_catalog.sys, "platform", "linux")
+    monkeypatch.setattr(registry, "integrated_memory", lambda: True)
+    monkeypatch.setattr(auk_base_construction, "integrated_memory", lambda: True)
     image = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
     video = {
         "kind": "video",
@@ -125,8 +130,29 @@ def test_the_spark_catalog_answers_only_on_the_calibrated_linux_host(monkeypatch
 
     assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) == 44.9
     assert estimate_peak_gib(video, SPARK_TOTAL_MEMORY_GIB) == 71.8
-    assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 30.1
+    assert estimate_peak_gib(voice, SPARK_TOTAL_MEMORY_GIB) == 20.7
     assert estimate_peak_gib(image, 64.0) is None
+
+
+def test_a_linux_host_whose_gpu_has_its_own_memory_takes_no_spark_figure(monkeypatch):
+    from studio.l3_interface_adapters.gateways.model_catalog import registry
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import SPARK_TOTAL_MEMORY_GIB
+
+    monkeypatch.setattr(memory_catalog.sys, "platform", "linux")
+    monkeypatch.setattr(registry, "integrated_memory", lambda: False)
+    image = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
+
+    assert estimate_peak_gib(image, SPARK_TOTAL_MEMORY_GIB) is None
+
+
+def test_the_mac_catalog_answers_only_on_the_measured_machine(monkeypatch):
+    payload = {"kind": "image", "backend": "qwen_image_2_1_turbo", "mode": "generate", "size": "512x512"}
+
+    monkeypatch.setattr(memory_catalog, "_machine_name", lambda: "Apple M5 Pro")
+    assert estimate_peak_gib(payload, 64) is not None
+
+    monkeypatch.setattr(memory_catalog, "_machine_name", lambda: "Apple M1 Max")
+    assert estimate_peak_gib(payload, 64) is None
 
 
 def test_the_mac_catalog_does_not_answer_for_a_cuda_backend():

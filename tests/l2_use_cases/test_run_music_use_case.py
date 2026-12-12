@@ -3,7 +3,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, BackendChanged, Cancelled, InsufficientMemory
+from studio.l1_entities.errors import (
+    BackendBusy,
+    BackendChanged,
+    Cancelled,
+    InsufficientMemory,
+    InvalidJob,
+    RejectedInput,
+)
 from studio.l1_entities.music_job import MusicJob, MusicResult
 from studio.l2_use_cases.run_music_use_case import RunMusicUseCase
 from studio.l3_interface_adapters.api.resource_admission import GIB, ResourceAdmission
@@ -13,6 +20,7 @@ from studio.l3_interface_adapters.gateways.in_memory.music_backend_catalog_gatew
 )
 from studio.l3_interface_adapters.gateways.in_memory.progress_gateway import InMemoryProgressGateway
 from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+from tests.support.refusals import unwritable
 
 
 def setup(catalog=False):
@@ -68,6 +76,7 @@ def test_failed_cleanup_removes_phantom_memory_and_keeps_its_runtime_for_retry()
     assert residency.resident_ids() == ()
     assert residency.resident_gib("yue_2") == 0
     estimates = Mock()
+    estimates.ceiling.return_value = None
     estimates.estimate.return_value = 10
     admission = ResourceAdmission(
         lambda: (64 * GIB, 15 * GIB), estimates, InMemoryStudioSettingsGateway(True), residency.resident_gib
@@ -104,12 +113,15 @@ def test_batch_callbacks_run_in_order_under_one_lock():
 def test_busy_or_changed_model_never_loads():
     usecase, backend, _, lock, _ = setup(True)
     lock.acquire()
-    with pytest.raises(BackendBusy):
+    with pytest.raises(BackendBusy) as busy:
         usecase.execute(job())
     lock.release()
-    with pytest.raises(BackendChanged):
+    with pytest.raises(BackendChanged) as changed:
         usecase.execute(job(), "other")
     backend.load.assert_not_called()
+    # Both reach the page, so each carries a code that every locale can write.
+    assert (busy.value.code, changed.value.code) == ("model.busy", "music.model_changed")
+    assert unwritable(busy.value) == [] and unwritable(changed.value) == []
     assert not lock.locked()
 
 
@@ -148,3 +160,20 @@ def test_loading_watcher_terminates_its_engine():
     progress.cancel_requested = Mock(side_effect=[False, True])
     usecase._watch_loading(finished)
     backend.release.assert_called_once()
+
+
+@pytest.mark.parametrize("stage", ["load", "run"])
+@pytest.mark.parametrize(
+    ("failure", "kept"), [(RejectedInput("unreadable input"), True), (InvalidJob("no sound"), False)]
+)
+def test_only_a_rejected_input_keeps_the_music_model_loaded(stage, failure, kept):
+    usecase, backend, _, _, _ = setup()
+    residency = InMemoryModelResidencyGateway({"yue_2": backend})
+    usecase._residency = residency
+    getattr(backend, stage).side_effect = failure
+
+    with pytest.raises(InvalidJob):
+        usecase.execute(job())
+
+    assert residency.resident_ids() == (("yue_2",) if kept else ())
+    assert backend.release.call_count == (0 if kept else 1)

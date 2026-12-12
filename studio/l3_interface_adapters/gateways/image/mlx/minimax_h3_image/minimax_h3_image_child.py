@@ -4,6 +4,8 @@
 # dependencies = [
 #   "h3-image-mlx @ git+https://github.com/Anionex/h3-image-mlx@64df997cd00a698302b1303f51028eee179487fe",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """Standalone child: one engine stage, then exit. No Studio imports, no nested subprocesses."""
 

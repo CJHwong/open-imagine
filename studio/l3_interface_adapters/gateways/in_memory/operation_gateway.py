@@ -9,7 +9,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, OperationMissing, QueueFull
+from studio.l1_entities.errors import (
+    BackendBusy,
+    Cancelled,
+    InvalidJob,
+    OperationMissing,
+    QueueFull,
+    refusal_fields,
+)
 from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
@@ -391,7 +398,14 @@ class InMemoryOperationGateway(OperationGateway):
                     height=result.height,
                     num_frames=result.num_frames,
                     frame_rate=result.frame_rate,
+                    duration=round(result.seconds, 4),
                     seed=result.seed,
+                    # The LoRAs the run applied only in part, which the page shows beside
+                    # the result. A private run's record is never shown to another caller.
+                    lora_skips=[
+                        {"id": skip.id, "skipped": skip.skipped, "total": skip.total, "blocks": list(skip.blocks)}
+                        for skip in result.lora_skips
+                    ],
                 )
             if isinstance(result, MusicResult):
                 record.update(
@@ -422,6 +436,8 @@ class InMemoryOperationGateway(OperationGateway):
                 finished_at=self._clock(),
                 error=str(error),
             )
+            # A refusal with a code lets a page write it in its own language.
+            self._records[operation_id].update(refusal_fields(error))
             # Only the operation that holds the slot may free it. A queued one that fails
             # before its turn leaves the active operation where it is.
             if self._active == operation_id:

@@ -6,6 +6,7 @@ to say when two figures came from different campaigns.
 """
 
 import base64
+import ctypes
 import importlib.util
 import json
 import sys
@@ -366,23 +367,10 @@ def handler_box(handler: bytes) -> bytes:
     return box(b"hdlr", b"\x00" * 8 + handler + b"\x00" * 12)
 
 
-def test_a_result_is_checked_against_what_its_own_bytes_say():
-    """A succeeded status says the API answered. These facts say what it answered with."""
-    png = (
-        b"\x89PNG\r\n\x1a\n"
-        + b"\x00\x00\x00\rIHDR"
-        + (640).to_bytes(4, "big")
-        + (480).to_bytes(4, "big")
-        + b"\x00\x00\x00\x00IEND\x00\x00\x00\x00"
-    )
-    wrapped = json.dumps({"images": [{"png_base64": base64.b64encode(png).decode()}]}).encode()
-
-    facts = run_matrix.output_facts(wrapped, "image")
-    assert (facts["width"], facts["height"]) == (640, 480)
-    assert facts["bytes"] == len(png)
-
+def one_second_wav() -> bytes:
+    """Two channels of 16-bit PCM at 16 kHz: 64,000 bytes of frames make one second."""
     frames = b"\x00" * 64000
-    wav = (
+    return (
         b"RIFF"
         + (36 + len(frames)).to_bytes(4, "little")
         + b"WAVE"
@@ -398,8 +386,25 @@ def test_a_result_is_checked_against_what_its_own_bytes_say():
         + len(frames).to_bytes(4, "little")
         + frames
     )
-    spoken = run_matrix.output_facts(wav, "voice")
-    assert (spoken["sample_rate"], spoken["channels"], spoken["seconds"]) == (16000, 2, 1.0)
+
+
+def test_a_result_is_checked_against_what_its_own_bytes_say():
+    """A succeeded status says the API answered. These facts say what it answered with."""
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + b"\x00\x00\x00\rIHDR"
+        + (640).to_bytes(4, "big")
+        + (480).to_bytes(4, "big")
+        + b"\x00\x00\x00\x00IEND\x00\x00\x00\x00"
+    )
+    wrapped = json.dumps({"images": [{"png_base64": base64.b64encode(png).decode()}]}).encode()
+
+    facts = run_matrix.output_facts(wrapped, "image")
+    assert (facts["width"], facts["height"]) == (640, 480)
+    assert facts["bytes"] == len(png)
+
+    spoken = run_matrix.output_facts(one_second_wav(), "voice")
+    assert (spoken["sample_rate"], spoken["channels"], spoken["audio_seconds"]) == (16000, 2, 1.0)
 
     sound = box(b"moov", box(b"trak", box(b"mdia", handler_box(b"soun"))))
     silent = box(b"moov", box(b"trak", box(b"mdia", handler_box(b"vide"))))
@@ -445,7 +450,7 @@ def test_a_wav_with_a_metadata_chunk_before_the_audio_is_read_by_its_chunks():
 
     facts = run_matrix.output_facts(wav, "music")
 
-    assert (facts["sample_rate"], facts["channels"], facts["seconds"]) == (16000, 1, 1.0)
+    assert (facts["sample_rate"], facts["channels"], facts["audio_seconds"]) == (16000, 1, 1.0)
 
 
 def test_a_truncated_wav_reports_no_seconds_rather_than_the_size_it_claims():
@@ -465,7 +470,7 @@ def test_a_truncated_wav_reports_no_seconds_rather_than_the_size_it_claims():
         + (64000).to_bytes(4, "little")
     )
 
-    assert run_matrix.output_facts(wav, "voice")["seconds"] == 0
+    assert run_matrix.output_facts(wav, "voice")["audio_seconds"] == 0
 
 
 def test_a_truncated_png_reports_no_size():
@@ -617,6 +622,9 @@ def test_a_case_that_throws_stops_its_memory_sampler_and_becomes_a_failed_row(wo
     stopped = []
 
     class Sampler:
+        def __init__(self, *args, **kwargs):
+            pass
+
         def start(self):
             pass
 
@@ -634,6 +642,28 @@ def test_a_case_that_throws_stops_its_memory_sampler_and_becomes_a_failed_row(wo
 
     assert stopped == [True]
     assert record["status"] == "case_failed" and "the studio went away" in record["error"]
+
+
+def test_a_voice_row_keeps_the_audio_length_beside_the_wall_time(work, monkeypatch):
+    """The wall time is written last. Under one key it would replace the clip's length."""
+
+    class Sampler:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def finish(self):
+            return {}
+
+    monkeypatch.setattr(run_matrix, "MemorySampler", Sampler)
+    facts = run_matrix.output_facts(one_second_wav(), "voice")
+    monkeypatch.setattr(run_matrix, "_drive", lambda *_args, **_kwargs: {"status": "succeeded", **facts})
+    with served() as studio:
+        record = run(studio, work, one_case(kind="voice"), monkeypatch)
+
+    assert record["audio_seconds"] == 1.0
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-1"])
@@ -1046,3 +1076,392 @@ def test_the_campaign_records_every_engine_pin_and_the_studio_lock():
     assert "uv.lock" in pins
     assert any(name.endswith("qwen21_cuda_child.py") for name in pins), sorted(pins)
     assert all(len(digest) == 64 for digest in pins.values())
+
+
+def test_the_sampler_records_the_host_counters_and_page_deltas(monkeypatch):
+    values = [
+        {
+            "available_gib": 50.0,
+            "free_gib": 40.0,
+            "compressed_gib": 1.0,
+            "swap_used_gib": 2.0,
+            "counters": {"Swapouts": 10},
+        },
+        {
+            "available_gib": 30.0,
+            "free_gib": 20.0,
+            "compressed_gib": 3.0,
+            "swap_used_gib": 5.0,
+            "counters": {"Swapouts": 25},
+        },
+        {
+            "available_gib": 40.0,
+            "free_gib": 30.0,
+            "compressed_gib": 2.0,
+            "swap_used_gib": 4.0,
+            "counters": {"Swapouts": 20},
+        },
+    ]
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: values.pop(0) if values else None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    # Wait for the thread to take the middle sample, not for a fixed time: a slow runner
+    # missed it within 0.03 s. Whether the thread or finish() takes the last one, the end is 40.
+    deadline = time.monotonic() + 10
+    while len(values) > 1 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    result = sampler.finish()
+
+    assert result["available_start_gib"] == 50.0
+    assert result["available_min_gib"] == 30.0
+    assert result["available_end_gib"] == 40.0
+    assert result["available_drop_gib"] == 20.0
+    assert result["compressed_max_gib"] == 3.0
+    assert result["swap_used_max_gib"] == 5.0
+    assert result["counters"] == {"Swapouts": 10}
+
+
+def test_the_stage_recorder_keeps_each_transition_once():
+    recorder = run_matrix.StageRecorder()
+    first = {"stage": "running", "phase": 1, "step": 0, "total": 4}
+
+    recorder.observe(first)
+    recorder.observe(dict(first))
+    recorder.observe({"stage": "running", "phase": 1, "step": 1, "total": 4})
+
+    stages = recorder.finish()
+    assert [(stage["stage"], stage["step"]) for stage in stages] == [("running", 0), ("running", 1)]
+
+
+def test_the_sampler_reads_the_studio_memory_and_mlx_from_the_state(monkeypatch):
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(
+        run_matrix,
+        "host_memory",
+        lambda: {"available_gib": 50.0, "free_gib": 40.0, "compressed_gib": 1.0, "swap_used_gib": 2.0, "counters": {}},
+    )
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    states = iter(
+        [
+            {"studio": {"memory": {"resident": [], "mlx": {"active_bytes": 0, "cache_bytes": 0, "peak_bytes": 5}}}},
+        ]
+    )
+    later = {
+        "studio": {"memory": {"resident": ["yue_2"], "mlx": {"active_bytes": 7, "cache_bytes": 8, "peak_bytes": 9}}}
+    }
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: next(states, later))
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["mlx_active_max_bytes"] == 7
+    assert result["mlx_cache_max_bytes"] == 8
+    assert result["mlx_peak_max_bytes"] == 9
+    assert result["resident_start"] == []
+    assert result["resident"] == ["yue_2"]
+
+
+def test_the_sampler_drops_an_mlx_peak_that_an_earlier_case_set(monkeypatch):
+    """The studio's peak is a high-water mark over its life. A warm case that never reaches
+    the cold case's peak would otherwise report the cold case's figure as its own."""
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    state = {
+        "memory": {"resident": ["qwen_image_2_1_turbo"], "mlx": {"active_bytes": 7, "cache_bytes": 0, "peak_bytes": 36}}
+    }
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: state)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["mlx_active_max_bytes"] == 7
+    assert result["mlx_peak_max_bytes"] is None
+    assert result["resident_start"] == ["qwen_image_2_1_turbo"]
+
+
+def test_the_sampler_credits_no_mlx_peak_when_it_could_not_read_the_start(monkeypatch):
+    """Without the start figure, a peak an earlier case set cannot be told from this one's."""
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    later = {"memory": {"resident": [], "mlx": {"active_bytes": 7, "cache_bytes": 0, "peak_bytes": 36}}}
+    states = iter([None])
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: next(states, later))
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert result["mlx_active_max_bytes"] == 7
+    assert result["mlx_peak_max_bytes"] is None
+
+
+@pytest.mark.parametrize(
+    "state",
+    (
+        {"memory": "x"},
+        {"memory": {"mlx": [1]}},
+        {"studio": {"memory": [1]}},
+        {"memory": {"resident": "abc", "mlx": {"peak_bytes": 5}}},
+    ),
+)
+def test_a_malformed_memory_block_does_not_stop_the_case(monkeypatch, state):
+    """The sampler starts outside the case's error handling, so a bad block would end the campaign."""
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: state)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.03)
+    result = sampler.finish()
+
+    assert "resident_start" not in result
+    assert "resident" not in result
+    assert result.get("mlx_peak_max_bytes") is None
+
+
+@pytest.mark.parametrize("state", ({"studio": {"memory": "x"}}, {"studio": {"memory": [1]}}, {"studio": [1]}))
+def test_a_malformed_studio_block_leaves_the_live_configuration_empty(state):
+    assert run_matrix.live_configuration(state, lambda workspace, backend: {})["memory_policy"] is None
+
+
+def test_a_state_answer_that_is_not_an_object_has_no_memory_block():
+    assert run_matrix.studio_memory([]) is None
+    assert run_matrix.studio_memory(None) is None
+
+
+GIB = 1024**3
+
+
+def _footprint_document(monkeypatch, document):
+    def footprint(command, timeout):
+        Path(command[2]).write_text(json.dumps(document))
+        return ""
+
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(run_matrix, "_command", footprint)
+
+
+def test_a_footprint_reading_keeps_the_sum_the_deduplicated_total_and_the_swapped_part(monkeypatch):
+    """Two processes that share 1 GiB: the per-process sum counts it twice, the tool's own total
+    once. The tool lists a shared object apart from both processes, with its own swapped bytes."""
+    _footprint_document(
+        monkeypatch,
+        {
+            "processes": [
+                {"pid": 1, "footprint": 2 * GIB, "categories": {"a": {"swapped": GIB // 2}, "b": {"swapped": 0}}},
+                {"pid": 2, "footprint": GIB, "categories": {"a": {"swapped": GIB // 4}}},
+            ],
+            "shared": [{"pids": [1, 2], "categories": {"Untagged": {"swapped": GIB // 4}}}],
+            "total footprint": 2 * GIB,
+        },
+    )
+
+    assert run_matrix.footprint_reading([1, 2]) == {"sum": 3.0, "dedup": 2.0, "swapped": 1.0}
+
+
+def test_a_footprint_reading_without_a_total_has_no_deduplicated_figure(monkeypatch):
+    _footprint_document(monkeypatch, {"processes": [{"pid": 1, "footprint": GIB, "categories": {}}]})
+
+    assert run_matrix.footprint_reading([1]) == {"sum": 1.0, "dedup": None, "swapped": 0.0}
+
+
+@pytest.mark.parametrize(
+    "document",
+    (
+        [1],
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": [1]}]},
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": {"a": 1}}]},
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": {"a": {"swapped": "x"}}}]},
+        {"processes": [{"pid": 1, "footprint": GIB, "categories": {}}], "total footprint": "x"},
+    ),
+)
+def test_a_footprint_document_of_another_shape_reads_as_nothing(monkeypatch, document):
+    """The sampler runs outside a case's error handling, so a changed schema must not end the campaign."""
+    _footprint_document(monkeypatch, document)
+
+    assert run_matrix.footprint_reading([1]) is None
+
+
+def test_a_footprint_reading_is_none_off_macos_or_without_a_document(monkeypatch):
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Linux")
+    assert run_matrix.footprint_reading([1]) is None
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(run_matrix, "_command", lambda command, timeout: "")
+    assert run_matrix.footprint_reading([1]) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint ledger is macOS only")
+def test_the_ledger_reads_the_footprint_and_its_peak_not_the_resident_size(tmp_path):
+    """The real call. A clean read-only mapping raises the resident size, not the footprint. A
+    freed block lowers the footprint, and the lifetime peak keeps it, even after a reset of the
+    interval peak, which any process may make and something on a Mac already does."""
+    import mmap
+
+    pid = run_matrix.os.getpid()
+
+    def reading():
+        ((key, (current, lifetime)),) = run_matrix.ledger_footprints([pid]).items()
+        assert key[0] == pid and key[1] <= run_matrix.mach_now()
+        assert lifetime != key[1]
+        return current, lifetime
+
+    file = tmp_path / "clean.bin"
+    file.write_bytes(b"\1" * (256 * 1024 * 1024))
+    before, _ = reading()
+    with open(file, "rb") as handle, mmap.mmap(handle.fileno(), 0, prot=mmap.PROT_READ) as view:
+        total = sum(view[offset] for offset in range(0, len(view), 16384))
+        mapped, _ = reading()
+    assert total == 16384
+    assert mapped - before < 64 * 1024 * 1024
+
+    unheld, _ = reading()
+    # A fresh mapping, not a bytearray: malloc may hand back pages it already dirtied.
+    block = mmap.mmap(-1, 256 * 1024 * 1024)
+    for offset in range(0, len(block), 16384):
+        block[offset] = 1
+    held, held_peak = reading()
+    block.close()
+    freed, freed_peak = reading()
+
+    ctypes.CDLL("/usr/lib/libSystem.B.dylib").proc_reset_footprint_interval(pid)
+    _, reset_peak = reading()
+
+    assert held - unheld > 200 * 1024 * 1024
+    assert held - freed > 200 * 1024 * 1024
+    assert held_peak >= held
+    assert freed_peak == held_peak == reset_peak
+    assert run_matrix.ledger_footprints([2**22 + 12345]) == {}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint ledger is macOS only")
+def test_the_ledger_keys_a_process_by_its_start_on_the_same_clock_as_mach_now():
+    """A child started after the stamp carries a start after it; this process started before."""
+    import subprocess
+
+    stamp = run_matrix.mach_now()
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    try:
+        readings = run_matrix.ledger_footprints([run_matrix.os.getpid(), child.pid])
+    finally:
+        child.kill()
+        child.wait()
+    starts = {pid: start for pid, start in readings}
+
+    assert 0 < starts[run_matrix.os.getpid()] < stamp <= starts[child.pid] <= run_matrix.mach_now()
+
+
+def test_the_ledger_is_empty_off_macos_or_without_the_system_library(monkeypatch):
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Linux")
+    assert run_matrix.ledger_footprints([1]) == {}
+    assert run_matrix.mach_now() is None
+    monkeypatch.setattr(run_matrix.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(ctypes, "CDLL", Mock(side_effect=OSError("gone")))
+    assert run_matrix.ledger_footprints([1]) == {}
+    assert run_matrix.mach_now() is None
+
+
+def _ledger_sampler(monkeypatch, before, ledgers, since=100):
+    """A sampler over a root pid 10 whose reads walk `ledgers`, then repeat the last one."""
+    reads = list(ledgers)
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: 10)
+    monkeypatch.setattr(run_matrix, "rss_gib", lambda pids: 0.1)
+    monkeypatch.setattr(run_matrix, "process_tree", lambda root: [10])
+    monkeypatch.setattr(run_matrix, "mach_now", lambda: since)
+    monkeypatch.setattr(run_matrix, "footprint_reading", lambda pids: {"sum": 37.0, "dedup": 36.5, "swapped": 1.5})
+    first = iter([before])
+    monkeypatch.setattr(
+        run_matrix,
+        "ledger_footprints",
+        lambda pids: next(first, None) or (reads.pop(0) if len(reads) > 1 else reads[0]),
+    )
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    deadline = time.monotonic() + 10
+    while (len(reads) > 1 or sampler.samples < 6) and time.monotonic() < deadline:
+        time.sleep(0.001)
+    return sampler.finish()
+
+
+ROOT = (10, 1)
+
+
+def test_the_sampler_keeps_a_child_peak_after_the_child_exits_and_drops_an_old_root_peak(monkeypatch):
+    """The root's kernel peak of 21 came from an earlier case, so its sampled 2 counts. The child
+    started during the case and spiked to 40 between samples before it exited; 40 counts."""
+    child = (11, 150)
+    result = _ledger_sampler(
+        monkeypatch,
+        {ROOT: (1 * GIB, 21 * GIB)},
+        [
+            {ROOT: (1 * GIB, 21 * GIB)},
+            {ROOT: (2 * GIB, 21 * GIB), child: (30 * GIB, 30 * GIB)},
+            {ROOT: (2 * GIB, 21 * GIB), child: (35 * GIB, 40 * GIB)},
+            {ROOT: (1 * GIB, 21 * GIB)},
+        ],
+    )
+
+    assert result["footprint_ledger_peak_gib"] == 37.0
+    assert result["footprint_lifetime_peak_gib"] == 42.0
+    assert result["footprint_peak_gib"] == 37.0
+    assert result["footprint_dedup_peak_gib"] == 36.5
+    assert result["footprint_swapped_max_gib"] == 1.5
+
+
+def test_the_sampler_counts_the_kernel_peak_of_an_old_process_that_rose(monkeypatch):
+    """The root peaked at 21 before the case and at 25 between two samples of this one."""
+    result = _ledger_sampler(
+        monkeypatch, {ROOT: (1 * GIB, 21 * GIB)}, [{ROOT: (3 * GIB, 21 * GIB)}, {ROOT: (2 * GIB, 25 * GIB)}]
+    )
+
+    assert result["footprint_lifetime_peak_gib"] == 25.0
+
+
+def test_the_sampler_does_not_add_children_that_ran_one_after_another(monkeypatch):
+    """Two stage children in turn, the second on the first one's reused pid: the tree held the
+    root and one child at a time, so the peak is 1 + 30, not 1 + 30 + 20."""
+    result = _ledger_sampler(
+        monkeypatch,
+        {ROOT: (1 * GIB, 1 * GIB)},
+        [
+            {ROOT: (1 * GIB, 1 * GIB), (11, 150): (30 * GIB, 30 * GIB)},
+            {ROOT: (1 * GIB, 1 * GIB), (11, 150): (10 * GIB, 30 * GIB)},
+            {ROOT: (1 * GIB, 1 * GIB), (11, 160): (20 * GIB, 20 * GIB)},
+            {ROOT: (1 * GIB, 1 * GIB)},
+        ],
+    )
+
+    assert result["footprint_lifetime_peak_gib"] == 31.0
+
+
+def test_the_sampler_writes_no_ledger_field_when_the_ledger_cannot_be_read(monkeypatch):
+    monkeypatch.setattr(run_matrix, "memory_free_gib", lambda: 100.0)
+    monkeypatch.setattr(run_matrix, "host_memory", lambda: None)
+    monkeypatch.setattr(run_matrix, "studio_state", lambda base: None)
+    monkeypatch.setattr(run_matrix, "listening_pid", lambda port: 10)
+    monkeypatch.setattr(run_matrix, "rss_gib", lambda pids: 0.1)
+    monkeypatch.setattr(run_matrix, "process_tree", lambda root: [10])
+    monkeypatch.setattr(run_matrix, "ledger_footprints", lambda pids: {})
+    monkeypatch.setattr(run_matrix, "footprint_reading", lambda pids: None)
+
+    sampler = run_matrix.MemorySampler("http://127.0.0.1:1", interval=0.01)
+    sampler.start()
+    time.sleep(0.05)
+    result = sampler.finish()
+
+    assert not any(name.startswith("footprint_") for name in result)

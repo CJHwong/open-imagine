@@ -3,6 +3,7 @@
 import sys
 
 from playwright.sync_api import sync_playwright
+from style_controls import show_controls
 
 URL = "http://127.0.0.1:" + sys.argv[1]
 
@@ -24,6 +25,7 @@ with sync_playwright() as tool:
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    assert context.request.post(URL + "/api/v1/voice/backend", data={"backend": "drama_3"}).ok
     page.goto(URL + "/?workspace=voice")
     page.wait_for_function("typeof voiceStudio !== 'undefined' && voiceStudio?.capabilities.backend_id === 'drama_3'")
     check("Voice defaults to Drama-3 Generate", page.locator("#voice-mode-generate").is_checked())
@@ -77,6 +79,7 @@ with sync_playwright() as tool:
     check("ambiguous WAV containers use the validating decoder", preservation["ambiguousDecoded"])
     for width, height in [(1440, 1000), (390, 700)]:
         page.set_viewport_size({"width": width, "height": height})
+        show_controls(page)
         bounds = page.locator(".voice-mode-picker").evaluate("""row => {
           const labels = [...row.querySelectorAll('label')].map(el => el.getBoundingClientRect());
           return {equal: Math.abs(labels[0].width-labels[1].width)<1,
@@ -113,12 +116,12 @@ with sync_playwright() as tool:
       await voiceStudio.chooseReference(longReference,{transcript:'Words for the entire twenty seconds.'});
     }""")
     info = page.evaluate("""async () => {
-      const ref=voiceStudio.reference, bytes=await ref.blob.arrayBuffer();
-      return {seconds:ref.duration,trimmed:ref.trimmed,transcript:ref.transcript,rate:new DataView(bytes).getUint32(24,true),samples:(bytes.byteLength-44)/2};
+      const ref=voiceStudio.reference, bytes=await (await voiceStudio.referenceForRun()).arrayBuffer();
+      return {seconds:ref.duration,trimmed:voiceStudio.referenceClipped,transcript:voiceStudio.referenceTranscript,rate:new DataView(bytes).getUint32(24,true),samples:(bytes.byteLength-44)/2};
     }""")
     check(
         "long picks become exactly fifteen seconds at native rate",
-        info == {"seconds": 15, "trimmed": True, "transcript": "", "rate": 44100, "samples": 661500},
+        info == {"seconds": 20, "trimmed": True, "transcript": "", "rate": 44100, "samples": 661500},
     )
     check(
         "the reference card identifies the excerpt", "First 15 s" in page.locator(".voice-reference-card").inner_text()
@@ -126,9 +129,9 @@ with sync_playwright() as tool:
     check(
         "Clone asks for the retained excerpt transcript",
         page.locator("#voice-generate").is_disabled()
-        and "transcrib" in page.locator("#voice-go-sub").inner_text().lower(),
+        and page.locator("#voice-go-sub").inner_text() == "Enter the exact words in the reference recording",
     )
-    awaitable = "!voiceStudio.referencePending && voiceStudio.reference?.duration === 15"
+    awaitable = "!voiceStudio.referencePending && voiceStudio.referenceClipped && !voiceStudio.locked"
     # A reference restored while globally locked is prepared when the lock clears.
     page.evaluate("""async () => {
       voiceStudio.busy=true; voiceStudio.reference={blob:longReference,name:'restored.wav',duration:20,transcript:'Old full transcript'};
@@ -140,7 +143,10 @@ with sync_playwright() as tool:
     )
     page.evaluate("voiceStudio.busy=false")
     page.wait_for_function(awaitable)
-    check("unlock trims and clears the old transcript", page.evaluate("!voiceStudio.reference.transcript"))
+    check(
+        "unlock keeps the original but requires excerpt words",
+        page.evaluate("!voiceStudio.referenceTranscript && voiceStudio.reference.transcript === 'Old full transcript'"),
+    )
     # Force a model switch between decode and commit in each direction.
     for initial, initial_id, target, target_id, expected in [
         ("AuK", "auk_base", "Drama-3", "drama_3", 15),
@@ -171,11 +177,15 @@ with sync_playwright() as tool:
         page.evaluate("async () => {releaseDecode(); await pendingReference;}")
         check(
             "pending normalization follows " + initial + " to " + target,
-            page.evaluate("voiceStudio.reference.duration") == expected,
+            page.evaluate("voiceStudio.reference.duration") == 20
+            and page.evaluate(
+                "async () => { const b=await voiceStudio.referenceForRun();const v=new DataView(await b.arrayBuffer());return (b.size-44)/2/v.getUint32(24,true);}"
+            )
+            == expected,
         )
         check(
-            "only an actual trim clears the transcript",
-            page.evaluate("voiceStudio.reference.transcript") == ("" if expected == 15 else "Original transcript"),
+            "only the shortened copy needs a separate transcript",
+            page.evaluate("voiceStudio.referenceTranscript") == ("" if expected == 15 else "Original transcript"),
         )
     widths = page.locator(".voice-mode-picker label").evaluate_all(
         "labels => labels.map(el => el.getBoundingClientRect().width)"
@@ -183,7 +193,7 @@ with sync_playwright() as tool:
     check("AuK's three modes still divide the row evenly", len(widths) == 3 and max(widths) - min(widths) < 1)
     check(
         "AuK retains its longer reference",
-        page.evaluate("!voiceStudio.reference.trimmed && voiceStudio.reference.duration === 20"),
+        page.evaluate("!voiceStudio.referenceClipped && voiceStudio.reference.duration === 20"),
     )
     page.locator('label[for="voice-mode-design"]').click()
     field.focus()

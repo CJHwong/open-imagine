@@ -1,8 +1,7 @@
 """The two ComfyUI schedules a Qwen checkpoint record can name, and the edit-path patch.
 
-Nothing here imports mflux or mlx for real. numpy stands in for mlx, which the deferred
-imports in the module make possible. The edit-path tripwire is the one in
-`test_viggle_schedule.py`: it covers this patch too.
+Nothing here imports mflux or mlx for real. numpy stands in for mlx. The edit
+path passes its default schedule explicitly.
 """
 
 from itertools import pairwise
@@ -174,7 +173,7 @@ def test_an_edit_gets_the_named_schedule_as_config_s_default_for_the_block_only(
         original = FakeConfig.__init__
         with edit_schedule(LINEAR_QUADRATIC):
             assert FakeConfig().scheduler == LINEAR_QUADRATIC
-            assert FakeConfig(scheduler="linear").scheduler == "linear"
+            assert FakeConfig(scheduler="other").scheduler == "other"
         assert FakeConfig.__init__ is original
         assert FakeConfig().scheduler == "linear"
 

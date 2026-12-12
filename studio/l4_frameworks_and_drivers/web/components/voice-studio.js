@@ -15,9 +15,11 @@ import './gallery-window.js';
 import './gallery-tile.js';
 import {galleryBatch, neighbourOf, preferredGalleryId, rememberGalleryView} from '../lib/gallery-view.js';
 import {openRunSheet} from '../lib/run-sheet.js';
-import {t, plural, label} from '../lib/i18n.js';
-import {spell} from '../lib/time-format.js';
+import {t, plural, label, refusal} from '../lib/i18n.js';
+import {seconds as secondsText, spell} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
+import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
+import './audio-card.js';
 
 const DEFAULT_CAPABILITIES = {name: 'Drama-3', modes: []};
 
@@ -39,8 +41,22 @@ function transcriptText(text) {
 }
 
 function durationLabel(seconds) {
-  return Number.isFinite(seconds) ? t('voice.duration.seconds', {value: seconds.toFixed(1)}) : '';
+  return Number.isFinite(seconds) ? secondsText(seconds) : '';
 }
+
+// How long a script takes to say at the backend's declared rates, as SpeechRate.seconds in
+// l1_entities/voice_capabilities.py: Han characters and English words each at their own
+// rate, and never less than the engine's shortest clip.
+const HAN = /[\u3400-\u4dbf\u4e00-\u9fff]/g;
+const WORD = /[A-Za-z0-9]+(?:['.][A-Za-z0-9]+)*/g;
+
+function speechSeconds(text, rate) {
+  const han = (text.match(HAN) || []).length / rate.han_per_second;
+  const words = (text.match(WORD) || []).length / rate.words_per_second;
+  return Math.max(rate.minimum_seconds, han + words);
+}
+
+const SEED_MAXIMUM = 4294967295;
 
 class VoiceStudio extends LitElement {
   static properties = {
@@ -49,7 +65,7 @@ class VoiceStudio extends LitElement {
     reference: {state: true}, referencePending: {state: true}, selectedId: {state: true}, templateName: {state: true},
     fieldValues: {state: true}, activeOperation: {state: true}, showGeneration: {state: true}, recording: {state: true},
     referencePlaying: {state: true},
-    engineOptions: {state: true}, capabilities: {state: true}, seconds: {state: true}, convert: {state: true}, seed: {state: true},
+    engineOptions: {state: true}, capabilities: {state: true}, seconds: {state: true}, convert: {state: true}, seed: {state: true}, count: {state: true},
     busy: {state: true}, stopping: {state: true}, queuedPosition: {state: true}, error: {state: true}, playing: {state: true},
     position: {state: true}, trackDuration: {state: true}, detailsOpen: {state: true}, previewReady: {state: true}, previewBusy: {state: true}, previewSource: {attribute: false}, previewSpeed: {state: true},
   };
@@ -80,6 +96,7 @@ class VoiceStudio extends LitElement {
     this.seconds = 0;
     this.convert = 'tw2s';
     this.seed = '';
+    this.count = '1';
     this.busy = false;
     this.stopping = false;
     this.queuedPosition = 0;
@@ -94,6 +111,9 @@ class VoiceStudio extends LitElement {
     this.previewSpeed = 1;
     this.options = {};
     this.engineOptions = {};
+    // Engine settings are tuned to one model, so each model keeps its own across a switch.
+    this.engineOptionsByModel = {};
+    this.wantedMode = '';
     this.saved = Promise.resolve();
     this.loading = true;
     this.importing = new Set();
@@ -146,29 +166,55 @@ class VoiceStudio extends LitElement {
 
   configure(options) {
     this.options = {...this.options, ...options};
+    if (this.pendingNotice && this.options.notify) {
+      this.options.notify('info', this.pendingNotice);
+      this.pendingNotice = '';
+    }
     if (options.capabilities) {
-      if ((this.capabilities.backend_id || this.draftBackend) && (this.capabilities.backend_id || this.draftBackend) !== options.capabilities.backend_id) {
-        this.templateName = '';
-        this.fieldValues = {};
-        this.engineOptions = {};
-      }
+      const previous = this.capabilities.backend_id || this.draftBackend;
       this.capabilities = options.capabilities;
       this.reconcileMode();
-      this.trimReferenceIfNeeded();
+      this.followModel(previous);
+      this.adoptCarry();
     }
     this.requestUpdate();
   }
 
   reconcileMode() {
     if (this.capabilities.modes.length && !this.capabilities.modes.some(mode => mode.id === this.mode)) {
+      // A mode the user chose on another model is named, so the change is not silent. The
+      // default mode a fresh page starts in is not the user's choice, and says nothing.
+      const missing = this.wantedMode === this.mode ? this.mode : '';
       this.stopRecording();
       this.mode = this.capabilities.default_mode || this.capabilities.modes[0].id;
+      this.templateName = '';
+      this.fieldValues = {};
+      if (missing) this.options.notify?.('info', t('page.switch.modeMissing', {mode: this.modeName(missing), opened: this.modeName(this.mode)}));
+    }
+    if (this.capabilities.modes.length) this.wantedMode = '';
+  }
+
+  modeName(id) { return MODE_KEYS[id] ? t(MODE_KEYS[id]) : id; }
+
+  // After a model switch the chosen template stays when the new mode offers one of the same
+  // name, as AuK and AuK Flash do. One the mode lacks goes, and the notice names it.
+  followModel(previous) {
+    const current = this.capabilities.backend_id;
+    if (!current) return;
+    this.draftBackend = current;
+    if (!previous || previous === current) return;
+    this.engineOptionsByModel = {...this.engineOptionsByModel, [previous]: this.engineOptions};
+    this.engineOptions = {...(this.engineOptionsByModel[current] || {})};
+    if (this.templateName && !this.templates.some(template => template.name === this.templateName)) {
+      this.options.notify?.('info', t('voice.switch.templateMissing', {template: this.templateName}));
       this.templateName = '';
       this.fieldValues = {};
     }
   }
 
   hasParam(id) { return Boolean(this.currentMode?.params.some(param => param.id === id)); }
+
+  get secondsParam() { return this.currentMode?.params.find(param => param.id === 'seconds'); }
 
   // A parameter the model declares arrives with an id and a hint, never a label. The table
   // speaks first by id, and the id's own words stay the fallback, so a new model needs no copy.
@@ -223,35 +269,60 @@ class VoiceStudio extends LitElement {
     const template = this.templates.find(item => item.name === this.templateName);
     return !template?.fields.some(field => String(this.fieldValues[field.id] ?? '').trim() === '');
   }
-  get referenceLimitReason() {
-    const limit = this.capabilities.max_seconds || 120;
-    return this.needsReference && this.reference?.duration > limit ? t('voice.reason.referenceTooLong', {seconds: limit}) : '';
+  // A model may say where a longer input fits, such as a faster model of the same family. The
+  // table speaks first by model and limit, and the model's own words stay the fallback.
+  withLimitNote(kind, message, limit, note) {
+    if (!note) return message;
+    return t(kind + '.withNote', {message, note: label('limit', this.capabilities.backend_id + '.' + limit, note)});
   }
+  // Every model uses the first part of a reference longer than its limit. The form keeps the
+  // whole recording, so a switch to a model with a shorter limit and back leaves it whole, and
+  // only the copy a run sends is cut. A model may say where a longer reference fits whole.
   get referenceClipSeconds() {
-    return this.capabilities.backend_id === 'drama_3' ? this.capabilities.max_seconds || 15 : Infinity;
+    return this.capabilities.max_reference_seconds ?? this.capabilities.max_seconds ?? 120;
   }
 
-  trimReferenceIfNeeded() {
-    if (this.reference?.duration > this.referenceClipSeconds && !this.referencePending) {
-      this.chooseReference(this.reference.blob, this.reference);
-    }
+  get referenceLimitNote() {
+    const note = this.capabilities.reference_limit_note;
+    return note ? label('limit', this.capabilities.backend_id + '.reference', note) : '';
+  }
+
+  get referenceClipped() { return this.reference?.duration > this.referenceClipSeconds; }
+
+  // A clipped reference has words of its own: the transcript of the part the model hears.
+  get referenceTranscript() {
+    return (this.referenceClipped ? this.reference?.clipTranscript : this.reference?.transcript) || '';
+  }
+
+  setReferenceTranscript(text) {
+    this.reference = {...this.reference, [this.referenceClipped ? 'clipTranscript' : 'transcript']: text};
+  }
+
+  async referenceForRun() {
+    if (!this.referenceClipped) return this.reference.blob;
+    const clipped = await normalizeReference(this.reference.blob, this.capabilities.reference_sample_rate || 24000, this.referenceClipSeconds);
+    return clipped.blob;
   }
   get reason() {
     if (!this.ready) return t('voice.reason.connecting');
-    if (this.locked) return t('voice.reason.operationActive');
+    // This tab's own run says it is going; only a run from elsewhere is another task.
+    if (this.locked) return this.busy ? t('voice.reason.generating') : t('voice.reason.operationActive');
     if (this.recording) return t('voice.reason.stopRecording');
     if (this.referenceBusy) return this.recordingPending ? t('voice.status.openingMicrophone') : t('voice.status.preparingReference');
     if (this.needsReference && !this.reference) return t('voice.reason.addReference');
-    if (this.referenceLimitReason) return this.referenceLimitReason;
-    if (this.hasParam('ref_text') && !this.reference?.transcript?.trim()) return t('voice.reason.transcribeReference');
+    if (this.hasParam('ref_text') && !this.referenceTranscript.trim()) return t('voice.reason.transcribeReference');
+    const seedProblem = this.seedReason();
+    if (seedProblem) return seedProblem;
     for (const param of this.currentMode?.params || []) {
       if (param.kind !== 'number') continue;
-      const value = this.engineOptions[param.id] ?? param.default;
+      // The duration has its own control, so its value lives beside the other options.
+      const value = param.id === 'seconds' ? Number(this.seconds || 0) : this.engineOptions[param.id] ?? param.default;
       if (!Number.isFinite(value) || (param.minimum != null && value < param.minimum)
           || (param.maximum != null && value > param.maximum) || (param.integer && !Number.isInteger(value))) {
-        return t('voice.reason.paramRange', {
+        const range = t('voice.reason.paramRange', {
           label: this.paramLabel(param), minimum: param.minimum, maximum: param.maximum,
         });
+        return param.maximum != null && value > param.maximum ? this.withLimitNote('voice.reason', range, param.id, param.limit_note) : range;
       }
     }
     if (!this.templateComplete) return t('voice.reason.fillTemplate');
@@ -274,7 +345,7 @@ class VoiceStudio extends LitElement {
 
   async restore() {
     try {
-      if (localStorage.getItem('studio-keep') === 'off') return;
+      if (localStorage.getItem('studio-keep') === 'off') return await this.takeSwitchInputs();
       const stored = await loadVoice();
       if (stored && !this.script && !this.takesCount) this.adopt(stored);
     } catch (error) {
@@ -283,6 +354,47 @@ class VoiceStudio extends LitElement {
     } finally {
       this.loading = false;
     }
+  }
+
+  // With Keep on, the one Voice draft already serves every model. With Keep off nothing is
+  // stored, so a model switch carries the inputs across its reload in this tab alone.
+  async stashForSwitch(backend) {
+    if (this.options.keeping?.() !== false) return;
+    const {segments, cutoff, removed, selectedId, ...inputs} = this.snapshot();
+    await stashCarry({workspace: 'voice', backend, keeping: false, inputs,
+      withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
+  }
+
+  removeReference() {
+    this.referenceVersion += 1;
+    this.referencePending = false;
+    this.releaseReferenceAudio();
+    this.reference = null;
+    this.editSegmentId = null;
+    this.persist(true);
+  }
+
+  // The record is read at once, so a later reload cannot find it, but it waits for this
+  // page's model before it is adopted: the page learns its model after the read.
+  async takeSwitchInputs() {
+    this.carried = await takeCarry('voice', false);
+    this.adoptCarry();
+  }
+
+  adoptCarry() {
+    const backend = this.capabilities.backend_id;
+    if (!this.carried || !backend) return;
+    const carried = this.carried;
+    this.carried = null;
+    if (!carryFits(carried, backend)) return;
+    if (carried.inputs) this.adopt(carried.inputs);
+    const notes = [];
+    if (carried.error) notes.push(t('page.switch.failed', {message: carried.error}));
+    if (carried.dropped.length) notes.push(t('page.switch.dropped', {names: carried.dropped.join(', ')}));
+    // The page may hand over its toasts after this runs, so the notice can wait for them.
+    if (!notes.length) return;
+    if (this.options.notify) this.options.notify('info', notes.join(' '));
+    else this.pendingNotice = notes.join(' ');
   }
 
   adopt(stored) {
@@ -294,15 +406,17 @@ class VoiceStudio extends LitElement {
     this.seconds = stored.seconds || 0;
     this.convert = stored.convert || 'tw2s';
     this.seed = stored.seed ?? '';
+    this.count = stored.count || '1';
     this.draftBackend = stored.backend || null;
-    this.engineOptions = stored.backend && this.capabilities.backend_id && stored.backend !== this.capabilities.backend_id ? {} : stored.engineOptions || {};
+    this.engineOptions = stored.engineOptions || {};
+    this.engineOptionsByModel = stored.engineOptionsByModel || {};
     this.reference = stored.reference || null;
     this.templateName = stored.templateName || '';
     this.fieldValues = stored.fieldValues || {};
     this.editSegmentId = stored.editSegmentId || null;
-    if (stored.backend && this.capabilities.backend_id && stored.backend !== this.capabilities.backend_id) { this.templateName = ''; this.fieldValues = {}; }
+    this.wantedMode = this.mode;
     this.reconcileMode();
-    this.trimReferenceIfNeeded();
+    this.followModel(this.draftBackend);
     this.cutoff = Math.max(this.cutoff, stored.cutoff || 0);
     this.removed = new Set([...this.removed, ...(stored.removed || [])]);
     this.segments = (stored.segments || []).map(segment => ({...segment,
@@ -350,7 +464,7 @@ class VoiceStudio extends LitElement {
   snapshot() {
     return {
       backend: this.capabilities.backend_id, script: this.script, draftId: this.draftId, editText: this.editText, voice: this.voice, mode: this.mode, seconds: this.seconds,
-      engineOptions: this.engineOptions, convert: this.convert, seed: this.seed, reference: this.reference,
+      engineOptions: this.engineOptions, engineOptionsByModel: this.engineOptionsByModel, convert: this.convert, seed: this.seed, count: this.count, reference: this.reference,
       templateName: this.templateName, fieldValues: this.fieldValues, editSegmentId: this.editSegmentId,
       cutoff: this.cutoff, removed: Array.from(this.removed).slice(-2048), selectedId: this.selectedId,
       segments: this.segments.map(segment => ({...segment, takes: segment.takes.map(({url, mediaLoading, mediaError, ...take}) => take)})),
@@ -474,13 +588,20 @@ class VoiceStudio extends LitElement {
       let normalized, backend;
       do {
         backend = this.capabilities.backend_id;
-        normalized = await normalizeReference(file, this.capabilities.reference_sample_rate || 24000, this.referenceClipSeconds);
+        normalized = await normalizeReference(file, this.capabilities.reference_sample_rate || 24000);
         if (version !== this.referenceVersion || this.locked) return;
       } while (backend !== this.capabilities.backend_id);
-      if (normalized.duration > (this.capabilities.max_seconds || 120)) throw new Error(t('voice.error.referenceTooLong', {seconds: this.capabilities.max_seconds || 120}));
-      if (normalized.blob.size > (this.capabilities.max_reference_megabytes || 32) * 1024 * 1024) throw new Error(t('voice.error.referenceNormalizedTooLarge'));
+      // A recording too long to keep whole is kept as the part the model uses.
+      const ceiling = (this.capabilities.max_reference_megabytes || 32) * 1024 * 1024;
+      if (normalized.blob.size > ceiling) {
+        normalized = await normalizeReference(file, this.capabilities.reference_sample_rate || 24000, this.referenceClipSeconds);
+        if (version !== this.referenceVersion || this.locked) return;
+        // The words of the whole recording do not match the part that is kept.
+        transcript = '';
+      }
+      if (normalized.blob.size > ceiling) throw new Error(t('voice.error.referenceNormalizedTooLarge'));
       this.releaseReferenceAudio();
-      this.reference = {...normalized, name: name || file.name || 'recording.wav', transcript: normalized.trimmed ? '' : transcript};
+      this.reference = {blob: normalized.blob, duration: normalized.duration, name: name || file.name || 'recording.wav', transcript, clipTranscript: ''};
       this.editSegmentId = null;
       this.error = '';
       this.persist(true);
@@ -505,7 +626,7 @@ class VoiceStudio extends LitElement {
     this.openRecordSheet();
     this.requestUpdate();
     this.capture = startRecording({
-      maxSeconds: this.capabilities.max_seconds || 120,
+      maxSeconds: this.referenceClipSeconds,
       onStart: () => {
         // The microphone can arrive after the mode or the workspace moved on.
         if (this.hidden || this.locked || !this.needsReference) {
@@ -550,8 +671,8 @@ class VoiceStudio extends LitElement {
   // take holds, then that it is long enough. Stop below the minimum asks for a moment more.
   recordingTextFor({active, needed}) {
     return active >= needed
-      ? t('record.ready', {needed})
-      : t('record.progress', {active: active.toFixed(1), needed});
+      ? t('record.ready', {needed: secondsText(needed)})
+      : t('record.progress', {active: secondsText(active), needed: secondsText(needed)});
   }
   paintRecordingStatus() {
     // The form is rendered into `#voice-controls`, outside this element.
@@ -594,7 +715,7 @@ class VoiceStudio extends LitElement {
     this.recordingText = '';
     this.requestUpdate();
     this.closeRecordSheet();
-    this.options.notify('error', t('record.dropped', {active: active.toFixed(1), needed}));
+    this.options.notify('error', t('record.dropped', {active: secondsText(active), needed: secondsText(needed)}));
   }
   // A mode or workspace that moves on ends the take rather than leaving the microphone
   // open. A take under the minimum is dropped, so the form never keeps a hum that is too
@@ -630,8 +751,7 @@ class VoiceStudio extends LitElement {
 
   async generate(segment = null) {
     if (!this.ready || this.locked || this.recording || this.referenceBusy || (!segment && this.reason)) return;
-    if (segment && this.referenceLimitReason) { this.fail(this.referenceLimitReason); return; }
-    if (segment && this.hasParam('ref_text') && !this.reference?.transcript?.trim()) { this.fail(t('voice.reason.transcribeReference')); return; }
+    if (segment && this.hasParam('ref_text') && !this.referenceTranscript.trim()) { this.fail(t('voice.reason.transcribeReference')); return; }
     if (segment && !this.templateComplete) { this.fail(t('voice.reason.fillTemplate')); return; }
     if (segment && this.needsReference && !this.reference) { this.fail(t('voice.reason.addReferenceFirst')); return; }
     const submittedDraftId = this.draftId;
@@ -654,7 +774,7 @@ class VoiceStudio extends LitElement {
       if (this.hasParam('voice')) payload.voice = this.voice;
       if (this.hasParam('seconds')) payload.seconds = Number(this.seconds);
       if (this.hasParam('convert')) payload.convert = this.convert;
-      if (this.hasParam('ref_text')) payload.ref_text = this.reference?.transcript || '';
+      if (this.hasParam('ref_text')) payload.ref_text = this.referenceTranscript;
       if (this.templateName) {
         payload.template = this.templateName;
         payload.template_values = {...this.fieldValues};
@@ -662,17 +782,23 @@ class VoiceStudio extends LitElement {
       }
       if (this.seed !== '') payload.seed = Number(this.seed);
       const reference = this.needsReference ? this.reference : null;
-      if (reference) payload.reference = {wav_base64: await blobBase64(reference.blob), name: reference.name};
-      if (items.length === 1) Object.assign(payload, items[0]);
+      if (reference) payload.reference = {wav_base64: await blobBase64(await this.referenceForRun()), name: reference.name};
+      const count = segment ? 1 : this.takeCount;
+      if (count > 1) {
+        // Each take is one batch item. A set seed s gives s, s+1 and so on, as Music's count
+        // does; with no seed, each item draws its own.
+        payload.items = Array.from({length: count}, (_, index) => ({...items[0],
+          ...(this.seed === '' ? {} : {seed: Number(this.seed) + index})}));
+      } else if (items.length === 1) Object.assign(payload, items[0]);
       else payload.items = items;
       this.submittedRun = payload;
-      const response = await fetch('/voice/operations', {
+      const response = await document.getElementById('model-download').post('/voice/operations', {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-Studio-Client': this.options.clientId,
           'X-Studio-Library': this.options.libraryId}, body: JSON.stringify(payload),
       });
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
-        throw new Error(failure.error || t('voice.error.startFailed'));
+        throw new Error(refusal(failure.error_code, failure.error_values, failure.error) || t('voice.error.startFailed'));
       }
       const operation = await response.json();
       this.ownOperationId = operation.id;
@@ -681,8 +807,8 @@ class VoiceStudio extends LitElement {
       const state = await this.followOperation(operation.id);
       if (state.result_url) await this.importOperation(state);
       document.dispatchEvent(new CustomEvent('operation-imported', {detail: operation.id}));
-      if (state.status === 'failed') throw new Error(state.error || t('voice.error.operationFailed'));
-      if (state.status === 'succeeded') this.clearInputs(submittedDraftId);
+      if (state.status === 'failed') throw new Error(refusal(state.error_code, state.error_values, state.error) || t('voice.error.operationFailed'));
+      if (state.status === 'succeeded') this.clearAfterRun(submittedDraftId);
       if (state.status === 'cancelled') this.options.notify?.('info', t('voice.toast.operationStopped'));
     } catch (error) {
       this.fail(error instanceof TypeError ? t('form.error.serverSilent')
@@ -706,7 +832,7 @@ class VoiceStudio extends LitElement {
         const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId), {cache: 'no-store'});
         if (!answer.ok) {
           const failure = await answer.json().catch(() => ({}));
-          throw new Error(failure.error || t('voice.error.statusFailed'));
+          throw new Error(refusal(failure.error_code, failure.error_values, failure.error) || t('voice.error.statusFailed'));
         }
         state = await answer.json();
         const position = state.status === 'queued' ? Number(state.queue_position) || 0 : 0;
@@ -728,11 +854,24 @@ class VoiceStudio extends LitElement {
   // A reset is the person's own choice, so it keeps nothing to put back, and it returns the
   // mode to the one the form opened on.
   resetInputs() {
-    this.mode = this.capabilities?.modes?.[0]?.id || this.mode;
+    this.mode = this.capabilities?.default_mode || this.capabilities?.modes?.[0]?.id || this.mode;
     this.clearInputs();
   }
 
-  clearInputs(expectedDraftId) {
+  // A finished run keeps what says what to make, so one more take is one press: the script,
+  // the voice description, the edit words and the template, by the user's decision of
+  // 2026-12-11 that the prompt stays, and the seed and the reference, by the decision of
+  // 2026-12-12. The take count, the length, the conversion and the engine settings go back to
+  // their defaults, as before. A reset still empties everything.
+  clearAfterRun(expectedDraftId) {
+    this.count = '1';
+    this.seconds = 0;
+    this.convert = 'tw2s';
+    this.engineOptions = {};
+    this.persist(true, null, expectedDraftId);
+  }
+
+  clearInputs() {
     this.invalidateTrack();
     this.script = '';
     this.voice = '';
@@ -744,11 +883,12 @@ class VoiceStudio extends LitElement {
     this.referencePending = false;
     this.editSegmentId = null;
     this.seed = '';
+    this.count = '1';
     this.seconds = 0;
     this.convert = 'tw2s';
     this.engineOptions = {};
     this.segments = this.segments.filter(segment => segment.takes.length).map(segment => ({...segment, inScript: false}));
-    this.persist(true, null, expectedDraftId);
+    this.persist(true);
   }
 
   async importOperation(operation, answer = null) {
@@ -962,12 +1102,21 @@ class VoiceStudio extends LitElement {
     this.querySelector('audio-preview')?.pause();
   }
 
+  // The preview crops the selection, then answers with an event; the role waits for it here.
+  sendSelectionToVideo(role) {
+    closeMenus();
+    this.videoRole = role;
+    this.querySelector('audio-preview')?.action('video');
+  }
+
   async useSelection(event) {
     if (this.hidden) return;
     if (this.locked) { this.fail(t('voice.reason.operationActive')); return; }
     const {action, blob, start, end, name} = event.detail;
     if (action === 'video') {
-      try { await this.options.onSendToVideo?.({blob, name}); }
+      const role = this.videoRole || '';
+      this.videoRole = '';
+      try { await this.options.onSendToVideo?.({blob, name}, role); }
       catch (error) { this.fail(error.message); }
       return;
     }
@@ -1170,18 +1319,11 @@ class VoiceStudio extends LitElement {
           <input id="voice-reference" type="file" accept="audio/*" hidden ?disabled=${this.locked || this.recording}
             @change=${event => { this.chooseReference(event.target.files[0]); event.target.value = ''; }}>
           ${this.reference ? html`<div class="voice-reference-card video-audios">
-            <div class="video-audio">
-              <div class="video-audio-picture">
-                <button type="button" class="video-audio-badge voice-reference-play labeled-action" id="voice-reference-play"
-                  aria-label=${this.referencePlaying ? t('audio.preview.pause') : t('audio.preview.play')}
-                  @click=${() => this.toggleReferencePlayback()}>
-                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=${this.referencePlaying ? 'M9 6v12M15 6v12' : 'M9 5l11 7-11 7z'}></path></svg><span class="control-label">${this.referencePlaying ? t('ui.action.pause') : t('ui.action.play')}</span></button>
-              </div>
-              <div><span class="video-audio-name">${this.reference.name}</span><span class="caption">${this.reference.trimmed ? t('voice.reference.trimmed', {duration: durationLabel(this.reference.duration)}) : durationLabel(this.reference.duration)}</span></div>
-              <button type="button" class="video-audio-remove labeled-action" aria-label=${t('voice.reference.clearAria')} ?disabled=${this.locked}
-                @click=${() => { this.referenceVersion += 1; this.referencePending = false; this.releaseReferenceAudio(); this.reference = null; this.editSegmentId = null; this.persist(true); }}>
-                <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.remove')}</span></button>
-            </div>
+            <audio-card .name=${this.reference.name} .seconds=${this.reference.duration}
+              .lengthText=${this.referenceClipped ? t('voice.reference.trimmed', {duration: durationLabel(this.reference.duration), seconds: this.referenceClipSeconds}) : ''}
+              .notes=${this.referenceClipped ? [this.referenceLimitNote] : []} .playing=${this.referencePlaying} .disabled=${this.locked}
+              .playId=${'voice-reference-play'} .removeLabel=${t('voice.reference.clearAria')}
+              @card-play=${() => this.toggleReferencePlayback()} @card-remove=${() => this.removeReference()}></audio-card>
           </div>` : html`<button type="button" class="refs" id="voice-reference-choose" ?disabled=${this.locked || this.recording}
             aria-label=${t('voice.reference.add')} @click=${() => document.getElementById('voice-reference').click()}>
             <span class="refs-empty"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
@@ -1189,19 +1331,19 @@ class VoiceStudio extends LitElement {
           </button>`}
           ${this.recording || this.recordingPending ? html`<p class="caption voice-note voice-recording-status" id="voice-recording-status"></p>` : nothing}
           ${this.referencePending ? html`<p class="caption voice-note" role="status">${t('voice.status.preparingReference')}</p>` : nothing}
-          <p class="caption voice-note">${editing ? t('voice.reference.chooseEdit') : t('voice.reference.useHint', {seconds: this.capabilities.max_seconds || 120})}${this.referenceClipSeconds < Infinity ? ' ' + t('voice.reference.trimHint') : ''}</p>
+          <p class="caption voice-note">${editing ? t('voice.reference.chooseEdit') : t('voice.reference.useHint', {seconds: this.referenceClipSeconds})}${' ' + t('voice.reference.trimHint', {seconds: this.referenceClipSeconds})}</p>
           ${this.hasParam('ref_text') ? html`<label class="field" for="voice-reference-text">${t('voice.reference.transcriptLabel')}
-            <textarea id="voice-reference-text" rows="3" aria-required="true" .value=${this.reference?.transcript || ''}
+            <textarea id="voice-reference-text" rows="3" aria-required="true" .value=${this.referenceTranscript}
               ?disabled=${this.locked || !this.reference} placeholder=${t('voice.reference.transcriptPlaceholder')}
-              @input=${event => { this.reference = {...this.reference, transcript: event.target.value}; this.persist(true); }}></textarea>
+              @input=${event => { this.setReferenceTranscript(event.target.value); this.persist(true); }}></textarea>
             <span class="caption">${t('voice.reference.transcriptHint')}</span></label>` : nothing}
         </section>` : nothing}
         <details class="voice-advanced">
-          <summary>${t('voice.advanced.summary')} <span class="values num">${this.hasParam('seconds') && this.seconds > 0 ? t('voice.duration.seconds', {value: this.seconds}) : t('voice.advanced.automaticDuration')}, ${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
+          <summary>${t('voice.advanced.summary')} <span class="values num">${!this.hasParam('seconds') ? '' : this.seconds > 0 ? secondsText(this.seconds) + t('ui.list.separator') : t('voice.advanced.automaticDuration') + t('ui.list.separator')}${String(this.seed).trim() ? t('voice.advanced.seedValue', {seed: this.seed}) : t('voice.advanced.randomSeed')}</span></summary>
           <div class="advanced">
             ${this.hasParam('seconds') ? html`<div class="field">
               <div class="field-head"><label for="voice-seconds">${t('voice.advanced.duration')}</label><span class="caption">${t('voice.advanced.seconds')}</span></div>
-              <input id="voice-seconds" type="number" min="0" max="120" step="0.5" .value=${String(this.seconds)} ?disabled=${this.locked}
+              <input id="voice-seconds" type="number" min="0" max=${this.secondsParam?.maximum ?? 120} step="0.5" .value=${String(this.seconds)} ?disabled=${this.locked}
                 @input=${event => { this.seconds = event.target.value; this.persist(true); }}>
               <span class="caption">${t('voice.advanced.durationHint')}</span>
             </div>` : nothing}
@@ -1211,6 +1353,13 @@ class VoiceStudio extends LitElement {
                 @input=${event => { this.seed = event.target.value; this.persist(true); }}>
               <span class="caption">${t('voice.advanced.seedHint')}</span>
             </div>
+            ${this.mode !== 'edit' && this.countChoices.length > 1 ? html`<div class="field">
+              <div class="field-head"><label for="voice-count">${t('voice.advanced.count')}</label></div>
+              <select id="voice-count" aria-describedby="voice-count-hint" .value=${String(this.takeCount)} ?disabled=${this.locked}
+                @change=${event => { this.count = event.target.value; this.persist(true); }}>
+                ${this.countChoices.map(value => html`<option value=${value} ?selected=${value === this.takeCount}>${value}</option>`)}</select>
+              <span class="caption" id="voice-count-hint">${t('voice.advanced.countHint')}</span>
+            </div>` : nothing}
             ${this.hasParam('convert') ? html`<div class="field">
               <label for="voice-convert">${t('voice.advanced.convertLabel')}</label><select id="voice-convert" aria-describedby="voice-convert-hint" .value=${this.convert} ?disabled=${this.locked}
                 @change=${event => { this.convert = event.target.value; this.persist(true); }}>
@@ -1236,7 +1385,7 @@ class VoiceStudio extends LitElement {
       @cancel=${event => { event.preventDefault(); this.cancelRecording(); }}
       @close=${() => { if (this.recording || this.recordingPending) this.cancelRecording(); }}>
       <div class="sheet-head"><h2 id="voice-record-title">${t('voice.record.title')}</h2>
-        <button type="button" class="icon-btn close labeled-action" id="voice-record-close" aria-label=${t('record.close')}
+        <button type="button" class="icon-btn close labeled-action icon-only" id="voice-record-close" aria-label=${t('record.close')}
           @click=${() => this.cancelRecording()}><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
       <div class="sheet-body">
         <p class="record-script" id="voice-record-script">${t('voice.record.script')}</p>
@@ -1255,18 +1404,67 @@ class VoiceStudio extends LitElement {
     </dialog>`;
   }
 
-  // The figure beside the run button, from the mode's measured cost. A mode that takes a
-  // target length reads it; an engine that follows the script reads the audio length that
-  // script produces, from the backend's measured seconds per character.
+  // The audio length one take produces, as audio_estimate.py `estimate_speech` reads it. A
+  // length the form chose wins. AuK at length 0 sizes its clip from the script, and Drama-3
+  // follows its script; the backend declares the rates of either.
+  audioSeconds() {
+    const estimate = this.currentMode?.estimate;
+    const chosen = Number(this.seconds) || 0;
+    if (chosen || !estimate) return chosen;
+    const text = (this.mode === 'edit' ? this.editText : this.script) || '';
+    if (estimate.speech_rate) return speechSeconds(text, estimate.speech_rate);
+    if (estimate.seconds_per_character && !this.hasParam('seconds')) {
+      return text.trim().length * estimate.seconds_per_character;
+    }
+    return 0;
+  }
+
+  // The figure beside the run button, from the mode's measured cost.
   estimateText() {
     const estimate = this.currentMode?.estimate;
-    let seconds = Number(this.seconds) || 0;
-    if (!seconds && estimate?.seconds_per_character && !this.hasParam('seconds')) {
-      const text = this.mode === 'edit' ? this.editText : this.script;
-      seconds = (text || '').trim().length * estimate.seconds_per_character;
-    }
+    const seconds = this.audioSeconds();
     if (!estimate || !seconds) return '';
     return t('form.estimate.about', {time: spell(estimate.overhead + estimate.rtf * seconds)});
+  }
+
+  // Image, Video and Music put an estimate under the run button, so Voice does too, and says
+  // why when it has none: a model that does not know how long its speech runs cannot price an
+  // automatic length.
+  noEstimateText() {
+    const automatic = this.hasParam('seconds') && !(Number(this.seconds) > 0);
+    return automatic ? t('voice.footer.noEstimateAutomatic') : t('voice.footer.noEstimate');
+  }
+
+  // The server takes a seed from 0 to 2^32 - 1, and the last take adds one per take, so the
+  // page refuses a seed that does not fit every take rather than wrapping it.
+  seedReason() {
+    if (String(this.seed).trim() === '') return '';
+    const seed = Number(this.seed);
+    const maximum = SEED_MAXIMUM - (this.takeCount - 1);
+    return Number.isInteger(seed) && seed >= 0 && seed <= maximum ? '' : t('voice.reason.seedRange', {maximum});
+  }
+
+  // The takes one press makes. Edit makes one take of the selected clip.
+  get takeCount() {
+    if (this.mode === 'edit') return 1;
+    return Math.max(1, Math.min(Number(this.count) || 1, this.capabilities?.max_batch || 1));
+  }
+
+  // The choices Music's count offers, up to this model's max_batch.
+  get countChoices() {
+    return [1, 2, 4, 8, 16].filter(value => value <= (this.capabilities?.max_batch || 1));
+  }
+
+  // The button's sub counts the takes, as Image counts its images: each take is its own run.
+  runCaption() {
+    const count = this.takeCount;
+    const one = this.estimateText();
+    if (count === 1) return one || this.noEstimateText();
+    const takes = plural(count, t('voice.count.takes'));
+    if (!one) return t('voice.reason.withNote', {message: takes, note: this.noEstimateText()});
+    const estimate = this.currentMode.estimate;
+    const time = t('form.estimate.about', {time: spell(count * (estimate.overhead + estimate.rtf * this.audioSeconds()))});
+    return t('form.estimate.both', {images: takes, time});
   }
 
   footerTemplate() {
@@ -1274,7 +1472,7 @@ class VoiceStudio extends LitElement {
     const stopping = own && (this.stopping || this.activeOperation?.status === 'stopping');
     const starting = this.busy && !this.ownOperationId;
     const state = stopping ? 'stopping' : starting ? 'starting' : own ? 'busy' : 'idle';
-    const caption = this.mode === 'edit' ? t('voice.footer.editCaption') : this.estimateText() || t('voice.footer.caption');
+    const caption = this.runCaption();
     // The shared status bar owns Cancel, so this button keeps its verb and waits.
     return html`<button id="voice-generate" class="run-button" type="button" data-state=${state} ?disabled=${starting || stopping || Boolean(own) || Boolean(this.reason)}
       @click=${() => this.generate()}>
@@ -1294,7 +1492,6 @@ class VoiceStudio extends LitElement {
       rememberGalleryView('voice', {selected: this.selectedId}, this.options.keeping?.() !== false);
     }
     if (changes.has('busy')) this.options.onBusyChange?.();
-    if (!this.locked && (changes.has('busy') || changes.has('activeOperation'))) this.trimReferenceIfNeeded();
     const controls = document.getElementById('voice-controls');
     const footer = document.getElementById('voice-footer');
     if (controls) render(this.controlsTemplate(), controls);
@@ -1358,7 +1555,7 @@ class VoiceStudio extends LitElement {
     return html`<dialog class="sheet" id="voice-details-sheet" aria-label=${t('voice.details.aria')}
       @cancel=${event => { event.preventDefault(); this.closeDetails(); }}>
       <div class="sheet-head"><h2>${t('voice.details.aria')}</h2>
-        <button type="button" class="icon-btn close labeled-action" id="voice-details-close" aria-label=${t('voice.details.closeAria')} @click=${() => this.closeDetails()}>
+        <button type="button" class="icon-btn close labeled-action icon-only" id="voice-details-close" aria-label=${t('voice.details.closeAria')} @click=${() => this.closeDetails()}>
           <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
       <div class="sheet-body"><dl><dt>${t('voice.details.script')}</dt><dd>${item.segment.text}</dd>
         ${item.take?.voice ? html`<dt>${t('voice.details.voiceDescription')}</dt><dd>${item.take.voice}</dd>` : nothing}
@@ -1374,15 +1571,20 @@ class VoiceStudio extends LitElement {
     const joined = this.selectedTakes.length > 1;
     const canReuse = !this.locked && !this.recording && !this.referenceBusy;
     const selectionReady = this.previewReady && this.previewSource === item.take.blob && !this.previewBusy;
+    // A video model that takes a track in two roles gets a second door, for the other role.
+    const otherRole = this.options?.videoAudioRole?.() || '';
     return html`<div class="menu-anchor">
-      <button type="button" class="icon-btn labeled-action" id="voice-track-toggle" aria-label=${t('voice.menu.moreActions')}
+      <button type="button" class="icon-btn labeled-action icon-only" id="voice-track-toggle" aria-label=${t('voice.menu.moreActions')}
         aria-controls="voice-track-menu" aria-expanded="false" @click=${() => toggleMenu(this.querySelector('#voice-track-menu'))}>
         <svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label">${t('ui.action.more')}</span></button>
       <div id="voice-track-menu" class="voice-track-menu menu up" role="menu" aria-label=${t('voice.menu.aria')} hidden>
         <button type="button" role="menuitem" id="voice-selected-reuse" ?disabled=${!canReuse}
           @click=${() => this.reuseSettings(item)}>${t('voice.action.reuse')}</button>
         <button type="button" role="menuitem" id="voice-selected-video" ?disabled=${!selectionReady || this.locked}
-          @click=${() => { closeMenus(); this.querySelector('audio-preview')?.action('video'); }}>${t('voice.action.sendVideo')}</button>
+          @click=${() => this.sendSelectionToVideo('')}>${t('voice.action.sendVideo')}</button>
+        ${otherRole ? html`<button type="button" role="menuitem" id="voice-selected-video-role" data-role=${otherRole}
+          ?disabled=${!selectionReady || this.locked}
+          @click=${() => this.sendSelectionToVideo(otherRole)}>${t(`voice.action.sendVideo_${otherRole}`)}</button>` : nothing}
         <button type="button" role="menuitem" id="voice-selected-clone" ?disabled=${!selectionReady || !canReuse}
           @click=${() => { closeMenus(); this.querySelector('audio-preview')?.action('clone'); }}>${t('voice.action.sendClone')}</button>
         <button type="button" role="menuitem" class="mobile-preview-action" ?disabled=${!selectionReady}
@@ -1422,10 +1624,10 @@ class VoiceStudio extends LitElement {
             <svg class="icon" aria-hidden="true"><use href="#i-brush"></use></svg><span class="control-label">${t('ui.action.edit')}</span></button>` : nothing}
         ${take ? this.renderTrackMenu(item) : nothing}
         ${take ? html`<span class="rule" aria-hidden="true"></span>
-          <button type="button" class="icon-btn preview-secondary-action labeled-action" id="voice-selected-download" aria-label=${t('voice.preview.downloadAria')}
+          <button type="button" class="icon-btn preview-secondary-action labeled-action icon-only" id="voice-selected-download" aria-label=${t('voice.preview.downloadAria')}
             ?disabled=${!selectionReady} @click=${() => this.querySelector('audio-preview')?.action('download')}>
             <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span class="control-label">${t('ui.action.download')}</span></button>
-          <button type="button" class="icon-btn danger preview-secondary-action labeled-action" id="voice-selected-remove" aria-label=${t('voice.preview.removeAria')}
+          <button type="button" class="icon-btn danger preview-secondary-action labeled-action icon-only" id="voice-selected-remove" aria-label=${t('voice.preview.removeAria')}
             @click=${() => this.removeTake(take.id)}><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg><span class="control-label">${t('ui.action.remove')}</span></button>` : nothing}
       </div>
     </section>`;
@@ -1456,13 +1658,13 @@ class VoiceStudio extends LitElement {
           .choose=${id => { const found = clips.find(({take}) => take.id === id); if (found) this.selectTake(found.segment.id, id); }}
           .removeItem=${id => { this.removeTake(id); return !this.segments.some(segment => segment.takes.some(take => take.id === id)); }}
           .download=${ids => this.downloadTakes(clips, ids)} .playback=${() => this.togglePreviewPlayback()}></gallery-browser>
-        <span class="strip-actions"><button type="button" class="text-btn" id="voice-download-all" ?disabled=${!this.takesCount}
+        <span class="strip-actions"><button type="button" class="text-btn" id="voice-download-all" aria-describedby="voice-gallery-download-help" ?disabled=${!this.takesCount}
           @click=${() => this.downloadTakes(clips, clips.map(({take}) => take.id))}>${t('voice.action.downloadAll')}</button>
-          <button type="button" class="text-btn"
+          <button type="button" class="text-btn" aria-describedby="voice-gallery-clear-help"
             ?disabled=${!this.takesCount} @click=${() => {
               if (confirm(t('voice.gallery.confirmClear'))) this.clearCompleted();
             }}>${t('voice.action.clearAll')}</button></span></div>
-      <p class="caption control-help gallery-action-help"><span>${t('gallery.downloadAll.title')}</span> <span>${t('gallery.clearAll.title')}</span></p>
+      <p class="caption control-help gallery-action-help"><span id="voice-gallery-download-help">${t('gallery.downloadAll.title')}</span> <span id="voice-gallery-clear-help">${t('gallery.clearAll.title')}</span></p>
       <div class="strip voice-clips" role="group" aria-label=${t('voice.gallery.generatedAria')} @keydown=${event => this.galleryKey(event)}>
         <gallery-window .items=${entries} .selected=${this.showingGeneration ? '__pending__' : item?.take?.id}
           .renderItem=${({segment, take, pending}) => pending ? html`        <gallery-tile extra="voice-render-pending" ?pending=${true}
@@ -1470,7 +1672,8 @@ class VoiceStudio extends LitElement {
           .footer=${() => String(this.takesCount + 1).padStart(2, '0')}
           .mark=${() => pencilLoop()}
           .onPick=${() => { this.pausePlayback(); this.showGeneration = true; this.detailsOpen = false; }}
-          .content=${() => html`<span class="video-pending-indicator" aria-hidden="true"></span><span>${t('voice.gallery.generating')}</span>`}></gallery-tile>` : html`
+          .content=${() => nothing}
+          .overlay=${() => html`<span class="video-pending-indicator"></span><span>${t('voice.gallery.generating')}</span>`}></gallery-tile>` : html`
           <gallery-tile extra="voice-clip" stillClass="voice-clip-thumb"
             ?selected=${item?.take?.id === take.id && !this.showingGeneration}
             label=${t('voice.preview.selectAria', {number: this.clipNumber(take)})}
@@ -1478,7 +1681,8 @@ class VoiceStudio extends LitElement {
             .footer=${() => String(this.clipNumber(take)).padStart(2, '0')}
             .mark=${() => pencilLoop(true)}
             .onPick=${() => this.selectTake(segment.id, take.id)}
-            .content=${() => html`${this.renderWaveform(take)}<span class="voice-clip-duration num">${durationLabel(take.duration)}</span>`}></gallery-tile>`}></gallery-window>
+            .content=${() => this.renderWaveform(take)}
+            .overlay=${() => html`<span class="voice-clip-duration num">${durationLabel(take.duration)}</span>`}></gallery-tile>`}></gallery-window>
       </div>
     </section>`;
   }
@@ -1492,6 +1696,7 @@ class VoiceStudio extends LitElement {
       model: operation?.model || this.capabilities?.name,
       mode: operation?.mode || this.mode,
       request: request,
+      memoryCheck: operation?.memory_check,
       live: () => {
         const progress = operation?.progress || {};
         const started = Number(operation?.started_at) || 0;
@@ -1514,7 +1719,7 @@ class VoiceStudio extends LitElement {
     // The active operation while this one waits belongs to another run. Its steps
     // and stage are not this run's, so the queue shows an indeterminate bar.
     const progress = queued ? {} : (operation?.progress || {});
-    const percent = progress.total > 0 ? Math.max(0, Math.min(99, Math.round((progress.step || 0) / progress.total * 100))) : null;
+    const percent = progress.total > 0 ? Math.max(0, Math.min(99, Math.floor((progress.step || 0) / progress.total * 100))) : null;
     const editing = (queued ? this.mode : operation?.mode || this.mode) === 'edit';
     let label = editing ? t('voice.generation.editing') : t('voice.generation.generating');
     if (!progress.step) label = t('voice.generation.preparing');

@@ -1,6 +1,6 @@
 # Open Imagine Phone
 
-An Android app for the Open Imagine studio on a Mac. It scans the pairing code that
+An Android app for the Open Imagine studio. It scans the pairing code that
 the studio prints, opens a dumbpipe connection, and shows the full studio page in an
 embedded browser. It uses the studio's web icon as its launcher icon.
 
@@ -9,8 +9,7 @@ embedded browser. It uses the studio's web icon as its launcher icon.
 - The source lives in `apps/phone` in the Open Imagine repository. Run app commands from that directory.
 - Flutter 3.44.8, Java 17, Rust 1.93.0, cargo-ndk 4.1.2, and Android NDK 28.2.13676358 build the app.
 - `rust-toolchain.toml` installs the pinned Rust tools and Android target through rustup.
-- The studio on the Mac. Phone connections start by default; `--connect=off` disables them.
-- The Mac runs `dumbpipe` (`brew install dumbpipe`) and prints a QR code at startup.
+- The studio runs an Open Imagine pipe that supports device authorization. The studio leaves phone connections off by default.
 - The phone runs this app. It builds its own iroh pipe into the APK.
 
 ## Build the pipe library
@@ -36,18 +35,17 @@ The library is not committed. A fresh clone needs the script before `flutter run
 flutter run
 ```
 
-On the Mac:
+1. Start the studio with `uv run studio --port 8765`.
+2. Connect the phone and computer to the same local network.
+3. Open the studio on the computer at `http://127.0.0.1:8765`.
+4. Open **Settings → Phone → Manage phone access → Pair a phone** and scan the code in the app.
+5. Compare the fingerprints, then select **Allow this phone** on the computer.
+6. The phone opens the studio when the connection is ready.
 
-```sh
-uv run studio --port 8765
-```
-
-The terminal prints a QR code once the dumbpipe listener is up. Scan it in the app.
-The app stores the ticket and starts the pipe at every launch. Press **Open studio**.
-
-The QR carries `openimagine://pair?v=1&ticket=...&port=8765`. The ticket is a
-credential that reaches the whole studio, including model settings and public
-operations. Rotate the identity file on the Mac and restart to revoke it.
+The pairing code expires after two minutes. The host starts its normal listener only
+after approval. The phone saves the connection details for future launches.
+Existing version 1 codes still work for phone keys already enrolled in `[connect].allow`.
+To enroll a phone in `[connect].allow`, select **Device public key** in the app and copy the key.
 
 ## How it works
 
@@ -61,12 +59,35 @@ operations. Rotate the identity file on the Mac and restart to revoke it.
 4. The ticket stays in `flutter_secure_storage`, not in shared preferences. The Mac
    keeps one ticket from its identity file, so the stored pairing survives restarts.
 
+Android WebView draws a large grey play image over a video until its first frame.
+`VideoPoster.kt` wraps the plugin's `WebChromeClient` and returns a blank default poster.
+The wrapper forwards each callback that webview_flutter_android 4.14.1 overrides.
+The app pins that version. Before an upgrade, check that list again.
+The blank poster holds only while nothing calls `setWebChromeClient` after
+`blankVideoPoster`. The page's own poster and play button do not change.
+
 `PipeTransport` is the transport boundary. A Tailcat adapter can replace the iroh one
 without touching the scanner or the browser.
 
-Disconnect stays available while the app connects. It stops the transport and
-removes the stored pairing. A cancelled attempt cannot open the studio later.
+With a session open, the phone checks the connection when you return to the app.
+During an outage, the page stays open while the app retries the saved connection.
+If recovery stops, select **Try again** or **Show options**.
+**Show options** leaves the page for a screen with **Try again**, **Scan a new code**
+and **Disconnect**. The stored pairing stays.
+
+The studio page is the app's main screen, and **Back** leaves the app.
+Inside the app, **Settings → Phone** on the page shows a **This phone** row.
+The row says whether the studio answers, and its **Connection options** button opens the
+connection sheet. A browser does not show the row.
+The sheet offers **Scan a new code**, **Copy connection code** and **Disconnect**.
+During an outage, the row and the sheet say that the phone reconnects.
+**Copy connection code** copies this phone's saved code. Another phone cannot use it
+unless its own key is allowed.
+**Disconnect** stops the transport and removes the stored pairing.
 Scan the code again to reconnect.
+
+While the app connects, **Cancel** stops the transport and keeps the pairing.
+A cancelled attempt cannot open the studio later.
 
 ## Microphone, files and clipboard
 

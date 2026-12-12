@@ -27,6 +27,8 @@ class RunLabels extends LitElement {
   static properties = {
     state: { attribute: 'data-state', type: String },
     mode: { attribute: 'data-mode', type: String },
+    // A mode beyond Generate and Edit names its own verb, from its record's run label.
+    label: { attribute: 'data-label', type: String },
   };
 
   createRenderRoot() { return this; }
@@ -40,6 +42,9 @@ class RunLabels extends LitElement {
     const starting = this.state === 'starting';
     const stopping = this.state === 'stopping';
     const editing = (this.mode || get('mode')) === 'edit';
+    if (this.label) {
+      return html`<span class="main"><span class="idle-label" ?hidden=${starting || stopping}>${this.label}</span><span class="starting-label" ?hidden=${!starting}>${t('page.run.starting')}</span><span class="stopping-label" ?hidden=${!stopping}>${t('page.run.stopping')}</span></span>`;
+    }
     return html`<span class="main"><span class="idle-label" ?hidden=${starting || stopping}><span class="generate-only" ?hidden=${editing}>${t('page.run.generate')}</span><span class="edit-only" ?hidden=${!editing}>${t('page.run.edit')}</span></span><span class="starting-label" ?hidden=${!starting}>${t('page.run.starting')}</span><span class="stopping-label" ?hidden=${!stopping}>${t('page.run.stopping')}</span></span>`;
   }
 }

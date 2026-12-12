@@ -18,21 +18,61 @@ from studio.l3_interface_adapters.gateways.music.cuda.yue_2 import yue2_pack_spe
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.memory_estimate import estimate_peak_gib
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.storage_assets import storage_assets_for
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.yue2_cuda_backend_gateway import Yue2CudaBackendGateway
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 DEFAULT_MODEL = "m-a-p/YuE2-3B"
 DEFAULT_PACK_DIR = "~/.cache/open-imagine/yue2-nvfp4"
 """Where `quantize = "nvfp4"` keeps the packed weights it builds on first use."""
 
+# build -> (post-transcription idle, pre-transcription idle) in GiB. The upper is the
+# residence budget; the lower is the memory a resident credit and a reclaim can count.
+# Measured on the DGX Spark, 2026-12-05; fp8 on 2026-12-08, idling at 11.07 to 11.78 GiB before
+# the transcriber loads and 15.16 to 17.57 after.
+FOOTPRINTS = {
+    "bf16": (14.8, 11.8),
+    "nvfp4": (10.3, 7.2),
+    "fp8": (17.6, 11.0),
+}
+
 # backend id -> (name in the picker, the build this entry runs, its resident memory in GiB).
-# bf16 is 12.8 GiB of machine memory while loaded and idle; nvfp4 is 6.0 because the pack
-# quarters the lyrics stages. Both measured on the DGX Spark, 2026-11-28.
+# The transcriber holds 2.52 GiB after the first transcription and stays for the child's
+# life. The post-transcription idle is 14.8 GiB on bf16 and 10.3 on nvfp4, retained
+# allocator blocks included. Measured on the DGX Spark, 2026-12-05.
 BUILDS = {
-    "yue_2": ("YuE2", "bf16", 12.8),
-    "yue_2_nvfp4": ("YuE2 NVFP4", "nvfp4", 6.0),
+    "yue_2": ("YuE2", "bf16", FOOTPRINTS["bf16"][0]),
+    "yue_2_nvfp4": ("YuE2 NVFP4", "nvfp4", FOOTPRINTS["nvfp4"][0]),
 }
 
 QUANTIZERS = {"bf16", "fp8", "nvfp4"}
+
+
+def configured_quantize(config: ModelConfigurationGateway, backend_id: str, default: str) -> str:
+    return str(config.backend(backend_id).get("quantize", default))
+
+
+def _measured_model(config: ModelConfigurationGateway, backend_id: str) -> bool:
+    """The figures below are for this checkpoint at its pinned revision. Another one has no
+    measurement, and its idle size is not known."""
+    return str(config.backend(backend_id).get("model", DEFAULT_MODEL)) == DEFAULT_MODEL
+
+
+def footprint_for(backend_id: str, default: str):
+    def footprint(config: ModelConfigurationGateway) -> float | None:
+        if not _measured_model(config, backend_id):
+            return None
+        return FOOTPRINTS.get(configured_quantize(config, backend_id, default), FOOTPRINTS[default])[0]
+
+    return footprint
+
+
+def credit_for(backend_id: str, default: str):
+    def credit(config: ModelConfigurationGateway) -> float | None:
+        if not _measured_model(config, backend_id):
+            return None
+        return FOOTPRINTS.get(configured_quantize(config, backend_id, default), FOOTPRINTS[default])[1]
+
+    return credit
 
 
 def uv_launcher() -> str:
@@ -51,7 +91,7 @@ def backend_factory(backend_id: str):
     def build(config: ModelConfigurationGateway, **_):
         settings = config.backend(backend_id)
         model = str(settings.get("model", DEFAULT_MODEL))
-        quantize = str(settings.get("quantize", default_quantize))
+        quantize = configured_quantize(config, backend_id, default_quantize)
         if quantize not in QUANTIZERS:
             raise ModelConfigurationError(
                 f"[{backend_id}].quantize is {quantize!r}; it must be one of {', '.join(sorted(QUANTIZERS))}."
@@ -72,7 +112,13 @@ def backend_factory(backend_id: str):
             "--pack-dir",
             str(Path(pack_dir).expanduser()),
         ]
-        return Yue2CudaBackendGateway(StdioChild(command), backend_id=backend_id, name=name, badge=quantize)
+        return Yue2CudaBackendGateway(
+            StdioChild(command),
+            backend_id=backend_id,
+            name=name,
+            badge=quantize,
+            fetch_transcription=(*command, "--fetch-transcription"),
+        )
 
     return build
 
@@ -84,7 +130,7 @@ def pack_assets_for(backend_id: str):
 
     def assets(config: ModelConfigurationGateway) -> tuple[ModelAsset, ...]:
         settings = config.backend(backend_id)
-        if str(settings.get("quantize", default_quantize)) != "nvfp4":
+        if configured_quantize(config, backend_id, default_quantize) != "nvfp4":
             return ()
         model = str(settings.get("model", DEFAULT_MODEL))
 
@@ -99,28 +145,43 @@ def pack_assets_for(backend_id: str):
 
 def memory_estimator(backend_id: str, default_quantize: str):
     def estimator(config):
-        quantize = str(config.backend(backend_id).get("quantize", default_quantize))
+        if not _measured_model(config, backend_id):
+            return lambda payload: None
+        quantize = configured_quantize(config, backend_id, default_quantize)
         return partial(estimate_peak_gib, quantize=quantize)
 
     return estimator
 
 
+def environments(config: ModelConfigurationGateway):
+    return (engine_environment(Path(__file__).with_name("yue2_cuda_child.py"), "3.12"),)
+
+
+CUDA_KEYS = frozenset({"model", "quantize", "pack_dir"})
+"""Each CUDA YuE2 build reads these from its own table."""
+
 PROVIDER = ModelProvider(
     "yue_2",
     "music",
     backend_factory("yue_2"),
+    settings=(("yue_2", CUDA_KEYS),),
     estimator=memory_estimator("yue_2", "bf16"),
     engine="cuda",
     storage_assets=storage_assets_for("yue_2"),
     ready_assets=pack_assets_for("yue_2"),
     storage_name="YuE2",
     resident_gib=BUILDS["yue_2"][2],
+    resident_credit_gib=FOOTPRINTS["bf16"][1],
+    resident_gib_for_config=footprint_for("yue_2", "bf16"),
+    resident_credit_gib_for_config=credit_for("yue_2", "bf16"),
+    environments=environments,
 )
 
 NVFP4_PROVIDER = ModelProvider(
     "yue_2_nvfp4",
     "music",
     backend_factory("yue_2_nvfp4"),
+    settings=(("yue_2_nvfp4", CUDA_KEYS),),
     estimator=memory_estimator("yue_2_nvfp4", "nvfp4"),
     engine="cuda",
     # The same checkpoint as the bf16 entry, which every load still reads for the layers the
@@ -130,4 +191,8 @@ NVFP4_PROVIDER = ModelProvider(
     storage_name="YuE2 NVFP4",
     storage_roots=(os.path.expanduser(DEFAULT_PACK_DIR),),
     resident_gib=BUILDS["yue_2_nvfp4"][2],
+    resident_credit_gib=FOOTPRINTS["nvfp4"][1],
+    resident_gib_for_config=footprint_for("yue_2_nvfp4", "nvfp4"),
+    resident_credit_gib_for_config=credit_for("yue_2_nvfp4", "nvfp4"),
+    environments=environments,
 )

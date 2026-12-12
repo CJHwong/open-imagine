@@ -13,7 +13,7 @@ The stub is enough, since this checks the page and not a model. It keeps each
 backend's real form and fakes only the engine, so the controls here are the ones
 the real backend declares, and a run finishes in seconds instead of minutes:
 
-    uv run studio --stub --backend qwen21 --all-backends --port <port>
+    uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>
     uv run --with playwright python tests/e2e/verify_ui.py <port>
     uv run --with playwright python tests/e2e/verify_ui.py <port> --headed    # watch it run
     uv run --with playwright python tests/e2e/verify_ui.py <port> --coverage  # and measure
@@ -34,12 +34,14 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path
 
 import js_coverage
 from help_controls import visible_description
 from PIL import Image
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 from settings_controls import open_settings
 from style_controls import open_style_section
@@ -201,8 +203,10 @@ def set_steps(page, steps):
     panel = page.locator("#advanced")
     if not panel.evaluate("el => el.open"):
         page.click("#advanced summary")
-    page.fill("#steps", str(steps))
-    page.dispatch_event("#steps", "input")
+    # A model that fixes its count, such as Turbo's 8, draws it as text and no slider.
+    if page.locator("#steps").is_visible():
+        page.fill("#steps", str(steps))
+        page.dispatch_event("#steps", "input")
     if panel.evaluate("el => el.open"):
         page.click("#advanced summary")
 
@@ -263,6 +267,160 @@ def keep_switch(page):
     return page.get_by_role("switch", name="Keep in this browser")
 
 
+SWITCH_BOXES = """() => [...document.querySelectorAll('#settings-dialog .settings-switch')].map((track) => {
+  const box = track.getBoundingClientRect();
+  const on = track.matches(':checked, [aria-checked=true], [aria-checked=true] > *');
+  return {id: track.id || track.parentElement.id, width: box.width, height: box.height, on,
+          color: getComputedStyle(track).backgroundColor};
+})"""
+
+
+def verify_settings_frame(browser):
+    """Settings states each scope once, keeps one switch for on and off, and carries no filler."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(URL)
+    page.locator("#go").wait_for(state="attached", timeout=60000)
+
+    # SH-21: no eyebrow, sidebar line or footer line, and every language in view at 1440 x 900.
+    open_settings(page, "appearance")
+    page.wait_for_timeout(300)
+    filler = page.evaluate(
+        """() => ['.settings-eyebrow', '.settings-nav p', '.settings-footer > span']
+          .filter((selector) => document.querySelector(selector))"""
+    )
+    check("SH-21 the settings frame carries no filler lines", not filler, str(filler))
+    languages = page.evaluate(
+        """() => {
+          const view = document.querySelector('.settings-content').getBoundingClientRect();
+          const card = document.querySelector('.settings-languages').closest('.settings-card');
+          return [...document.querySelectorAll('.settings-languages [role=radio]'), card]
+            .map((box) => box.getBoundingClientRect().bottom <= view.bottom);
+        }"""
+    )
+    check(
+        "SH-21 the language card and its options are in view at 1440 x 900",
+        len(languages) == 4 and all(languages),
+        str(languages),
+    )
+
+    # SH-17: the Generation panel names its scope once, and holds no form reset.
+    open_settings(page, "generation")
+    page.wait_for_timeout(300)
+    scope = page.locator("#settings-panel-generation").inner_text().lower()
+    check(
+        "SH-17 the Generation panel states its scope once",
+        scope.count("everyone") + scope.count("all workspaces") == 1,
+        scope[:300],
+    )
+    memory_lines = page.locator("#settings-panel-generation .settings-note").count()
+    check("SH-17 the memory check is explained once, in its card", memory_lines == 0, f"{memory_lines} notes")
+    check(
+        "SH-17 Settings holds no Reset inputs",
+        page.locator("#settings-dialog").get_by_role("button", name="Reset inputs").count() == 0,
+    )
+
+    # SH-18: memory, keep, autoplay and the runtime option are one switch of one size.
+    # A hidden panel's switches measure 0 x 0, so each panel is read while it is shown.
+    boxes = [box for box in page.evaluate(SWITCH_BOXES) if box["width"]]
+    keep_row = {}
+    for section in ("library", "storage"):
+        open_settings(page, section)
+        page.wait_for_timeout(300)
+        boxes += [box for box in page.evaluate(SWITCH_BOXES) if box["width"]]
+        if section == "library":
+            keep_row = {
+                "row": page.locator("#keep-toggle").is_visible(),
+                "mark": page.locator("#keep-toggle .icon").is_visible(),
+            }
+    check(
+        "SH-18 every on/off setting in Settings is the same switch",
+        sorted(box["id"] for box in boxes)
+        == ["autoplay-toggle", "keep-toggle", "require-memory-estimate-toggle", "settings-include-runtime"]
+        and len({(box["width"], box["height"]) for box in boxes}) == 1,
+        str(boxes),
+    )
+    # On and off each read one way, and the two differ, whichever element carries the state.
+    on_colors = {box["color"] for box in boxes if box["on"]}
+    off_colors = {box["color"] for box in boxes if not box["on"]}
+    check(
+        "SH-18 every switch draws on and off the same way",
+        len(on_colors) == 1 and len(off_colors) == 1 and on_colors != off_colors,
+        str(boxes),
+    )
+    check("SH-18 the keep row draws no check mark", keep_row == {"row": True, "mark": False}, str(keep_row))
+    check(
+        "SH-18 the runtime option is a switch",
+        page.locator("#settings-include-runtime").get_attribute("role") == "switch"
+        and "settings-switch" in (page.locator("#settings-include-runtime").get_attribute("class") or ""),
+    )
+
+    # SH-22: the phone card says code, not ticket.
+    open_settings(page, "phone")
+    page.wait_for_timeout(300)
+    phone = page.locator("#settings-panel-phone").inner_text()
+    check("SH-22 the phone card says code, not ticket", "ticket" not in phone.lower(), phone)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+
+    # SH-17: Reset inputs sits with the form it clears, and still clears it.
+    reset = page.locator("#controls-panel").get_by_role("button", name="Reset inputs", exact=True)
+    page.fill("#prompt", "A reset probe")
+    page.wait_for_timeout(400)
+    # A rewrite writes its answer back into the box, so a reset during one would be undone.
+    # The rewrite request is held unanswered, so the press is still running at the reset.
+    held = []
+    page.route("**/rewrite", lambda route: held.append(route))
+    page.click("#rewrite-toggle")
+    page.wait_for_function("() => document.body.classList.contains('rewriting')", timeout=10000)
+    reset.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(400)
+    kept = page.locator("#prompt").input_value()
+    for route in held:
+        route.abort()
+    page.unroute("**/rewrite")
+    page.wait_for_function("() => !document.body.classList.contains('rewriting')", timeout=10000)
+    page.fill("#prompt", "A reset probe")
+    page.wait_for_timeout(400)
+    check("SH-17 Reset inputs waits while a prompt rewrite runs", kept == "A reset probe", repr(kept))
+    if reset.count() == 1:
+        reset.click()
+        page.wait_for_timeout(400)
+    check(
+        "SH-17 the form's own Reset inputs clears the form",
+        reset.count() == 1 and page.locator("#prompt").input_value() == "",
+        f"{reset.count()} buttons, prompt {page.locator('#prompt').input_value()!r}",
+    )
+
+    # SH-29: the download status reads as a status in the busy run style, not as a button to press.
+    looks = page.evaluate(
+        """async () => {
+          const download = document.getElementById('model-download');
+          download.stage = 'engine';
+          download.model = {id: 'probe', name: 'Probe', bytes: 12.9e9, missing: ['weights']};
+          download.hidden = false;
+          document.body.setAttribute('data-model-preparing', '');
+          await download.updateComplete;
+          const progress = getComputedStyle(document.getElementById('model-download-progress'));
+          const solid = document.createElement('span');
+          solid.style.background = 'var(--accent-fill)';
+          document.body.append(solid);
+          const fill = getComputedStyle(solid).backgroundColor;
+          solid.remove();
+          const spinner = document.querySelector('#model-download-progress .operation-indicator');
+          return {progress: progress.backgroundColor, fill, spinner: Boolean(spinner?.offsetWidth)};
+        }"""
+    )
+    check(
+        "SH-29 the download status uses the shared progress style, not the solid run button",
+        looks["progress"] not in (looks["fill"], "rgba(0, 0, 0, 0)") and looks["spinner"],
+        str(looks),
+    )
+    context.close()
+
+
 def broken_store_page(browser, fault):
     """A fresh page whose browser store is broken by `fault`."""
     context = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -300,6 +458,12 @@ def image_transfer(page, name):
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=not HEADED)
     page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
+    # Playwright catches a file dialog only while a listener is registered, and it switches
+    # that on and off for each `expect_file_chooser` without waiting for the browser. On a
+    # slow runner the switch-off from one wait can land after the switch-on for the next,
+    # so the keyboard's dialog opens uncaught and the wait times out. One listener for the
+    # whole page keeps the catch on; each wait still needs its own dialog.
+    page.on("filechooser", lambda chooser: None)
     # Coverage starts before the navigation, or the page's whole startup is missed.
     session = js_coverage.start(page) if MEASURE else None
     errors = []
@@ -330,6 +494,19 @@ with sync_playwright() as playwright:
         f"{rules} rules",
     )
 
+    # A blocked Rewrite says why when pressed. Its reason stays the button's description for a
+    # screen reader, and is not drawn under the button.
+    reason = page.evaluate("() => document.getElementById('rewrite-toggle-help').textContent.trim()")
+    check(
+        "a blocked Rewrite keeps its reason as the description, and does not draw it",
+        page.is_visible("#rewrite-toggle")
+        and page.get_attribute("#rewrite-toggle", "aria-disabled") == "true"
+        and bool(reason)
+        and "rewrite-toggle-help" in page.get_attribute("#rewrite-toggle", "aria-describedby")
+        and not visible_description(page.locator("#rewrite-toggle")),
+        f"reason {reason!r}, drawn {visible_description(page.locator('#rewrite-toggle'))!r}",
+    )
+
     # The default backend's own form, read here and nowhere else: every Look, template
     # and run check below happens after the suite switches to the base model. It gets a
     # page of its own because the run below lands a frame, and an extra frame in the
@@ -341,7 +518,7 @@ with sync_playwright() as playwright:
     default.goto(URL)
     started_on = default.evaluate("() => STUDIO.backend.name")
     default.click("#backend-toggle")
-    default.get_by_role("menuitemradio", name=TURBO, exact=True).filter(has_text="Runs on MLX.").click()
+    default.get_by_role("menuitemradio", name=TURBO, exact=True).click()
     default.wait_for_function(toggle_reads(TURBO), timeout=180000)
     turbo_steps = default.input_value("#steps")
     check(
@@ -355,6 +532,13 @@ with sync_playwright() as playwright:
         == ("8", "8", "8"),
         turbo_steps,
     )
+    default.evaluate("document.getElementById('advanced').open = true")
+    check(
+        "and it states that count as text, with no slider that cannot move",
+        not default.locator("#steps").is_visible() and default.locator("#steps-value").inner_text().strip() == "8",
+        default.locator("#steps-value").inner_text(),
+    )
+    default.evaluate("document.getElementById('advanced').open = false")
     check(
         "and it offers the Look rows and the templates the base model has",
         default.locator("#look").is_visible() and default.locator("#templates-toggle").is_visible(),
@@ -497,16 +681,13 @@ with sync_playwright() as playwright:
     )
     page.get_by_role("button", name="0.9 MP", exact=True).click()
 
-    # Match asks for pixels and not for a shape, so there is no shape whose sizes
-    # could be offered. The pick is put back after it, so the size the later runs
-    # submit is the one they submitted before this check.
-    page.get_by_role("button", name="Match", exact=True).click()
+    # A Generate has no shape to match until a starting picture is in, so it offers no Match
+    # chip. verify_honest_states.py checks Match once a picture is in, and that Match hides
+    # the sizes then.
     check(
-        "Match hides the sizes, because the shape is not a choice then",
-        page.locator("#tier-sizes").is_hidden() and page.locator("#size").input_value() == "match",
-        page.locator("#size").input_value(),
+        "Generate offers no Match chip without a picture",
+        page.get_by_role("button", name="Match", exact=True).count() == 0,
     )
-    page.get_by_role("button", name="3:2", exact=True).click()
 
     # The aid checks read the base model, so the suite switches to it explicitly: that
     # makes the run the same whether the server opened on it or on the default backend.
@@ -582,25 +763,42 @@ with sync_playwright() as playwright:
     )
     # The Rewrite button is dead while there is nothing to write out, and it says why only
     # in a tooltip, so the note that already says what a pick does also says what the
-    # rewriter touches: the words you typed and the words in the marked areas, with the
-    # Look added after them. Read through the section's own id, since the note carries none.
+    # rewriter touches: the words you typed, with the Look added after them. Generate has no
+    # marked areas, so its note does not name them. Read through the section's own id, since the note carries none.
     check(
         "the Look note says the rewriter writes your words and leaves the Look to the run",
-        "Rewrite expands your prompt and the instructions for marked areas" in page.locator("#look").inner_text(),
+        "Rewrite expands your prompt. Look options come after it." in page.locator("#look").inner_text()
+        and "marked areas" not in page.locator("#look").inner_text(),
         page.locator("#look").inner_text().replace("\n", " ")[-90:],
     )
 
     # A pick from a row's own chips puts a chip under the prompt and takes the
     # row's chips away, so the content above the row changes height and the row
     # would slide out from under the pointer. The sidebar scrolls by as much.
-    # The chip is scrolled into view first, so the click below cannot scroll the
-    # sidebar itself and leave this measuring its own setup.
+    # The row is read where the click lands, by the page. A read taken before the
+    # click is not that: when the chip is covered at the moment of the click,
+    # Playwright scrolls the sidebar to another alignment and clicks again. On CI
+    # that read the row 103.2 px off with the page holding it still. The chip is
+    # covered here for a moment on purpose, so every run takes that retry.
     light = page.get_by_role("button", name=re.compile("^Light"))
     light.click()
     overcast = page.get_by_role("menuitemradio", name="Overcast", exact=True)
     overcast.scroll_into_view_if_needed()
-    before = light.bounding_box()["y"]
+    overcast.evaluate(
+        """(chip) => {
+             const row = document.querySelector('.look-row-toggle[data-row="Light"]');
+             chip.addEventListener('click', () => { window.rowAtClick = row.getBoundingClientRect().top; },
+                                   { capture: true, once: true });
+             const box = chip.getBoundingClientRect();
+             const cover = document.createElement('div');
+             cover.style.cssText = 'position: fixed; z-index: 9999; left: ' + box.left + 'px; top: ' + box.top
+               + 'px; width: ' + box.width + 'px; height: ' + box.height + 'px';
+             document.body.append(cover);
+             setTimeout(() => cover.remove(), 150);
+           }"""
+    )
     overcast.click()
+    before = page.evaluate("window.rowAtClick")
     after = light.bounding_box()["y"]
     check(
         "a pick leaves its row where the pointer left it",
@@ -679,17 +877,20 @@ with sync_playwright() as playwright:
         and page.get_by_role("button", name=re.compile("change the count")).is_disabled(),
     )
     # A rewrite writes into the form a run is using, and the rewriter does not fit beside an
-    # engine, so the press waits for the run. Nothing asked for here: the state is read.
+    # engine, so the press waits for the run. Nothing asked for here: the state is read. The
+    # prompt stays in the box through the run, by the user's decision of 2026-12-11.
     check(
-        "the press waits for a run, with no words put in the box",
-        page.locator("#rewrite-toggle").is_disabled() and not page.locator("#prompt").input_value().strip(),
+        "the press waits for a run, with the prompt left as it was",
+        page.locator("#rewrite-toggle").is_disabled() and page.locator("#prompt").input_value() == "a pear on a table",
         f"disabled {page.locator('#rewrite-toggle').is_disabled()}, box {page.locator('#prompt').input_value()[:20]!r}",
     )
     wait_until_idle(page)
     frame_nodes(page).first.wait_for(state="visible", timeout=10000)
     check(
         "a finished run keeps one image, numbered 01",
-        frames(page) == 1 and frame_nodes(page).first.locator(".no").inner_text().strip() == "01",
+        frames(page) == 1
+        and frame_nodes(page).first.locator("xpath=following-sibling::*[1]").locator(".no").inner_text().strip()
+        == "01",
     )
     check(
         "the submitted prompt carries the Look the chip picked",
@@ -698,7 +899,7 @@ with sync_playwright() as playwright:
         and posted[-1]["prompt"].startswith("a pear on a table"),
         posted[-1].get("prompt", "")[:70] if posted else "no run was posted",
     )
-    check("the form resets after a run", page.locator("#prompt").input_value() == "")
+    check("a run keeps the prompt for the next one", page.locator("#prompt").input_value() == "a pear on a table")
 
     # Cancel stops a run and keeps nothing. A 20 step stub run takes about 22s, so
     # ending well inside that is the cancel and not the run finishing on its own.
@@ -728,15 +929,14 @@ with sync_playwright() as playwright:
         and page.locator("#shared-operation").get_by_role("button", name="Cancel", exact=True).count() == 1,
         page.locator("#go").aria_snapshot(),
     )
-    # The progress card is the page's own drawing of a run, and the module that
-    # draws it is new: its plate, its exposure and its percentage are what the
-    # real-run check reads, so the stub reads them here too. The exposure is the
-    # same reading as the percentage, held on the plate where the cascade picks
-    # it up, so the two are asserted against each other and not against a
-    # number. A step has to have landed for the percentage to read anything.
+    # The progress card is the page's own drawing of a run: its plate and its exposure.
+    # The percentage is the shared bar's alone, so the plate writes none, and its exposure
+    # moves once a step has landed.
     page.wait_for_function(
-        "() => { const p = document.querySelector('.card .percent');"
-        " return Boolean(p && p.textContent && p.textContent !== '0%'); }",
+        "() => { const p = document.getElementById('shared-operation-percent');"
+        " const card = document.querySelector('.card');"
+        " return Boolean(p.textContent && p.textContent !== '0%' && card"
+        " && parseFloat(card.style.getPropertyValue('--exposed')) > 0); }",
         timeout=30000,
     )
     card = page.evaluate(
@@ -744,15 +944,18 @@ with sync_playwright() as playwright:
              percent: document.querySelector('.card .percent').textContent,
              exposed: getComputedStyle(document.querySelector('.card .exposure'))
                .getPropertyValue('--exposed').trim(),
+             bar: document.getElementById('shared-operation-percent').textContent,
            })"""
     )
     check(
-        "the progress card paints the exposure the percentage reads",
+        "the progress card paints the exposure and leaves the percentage to the shared bar",
         page.locator(".card .plate").count() == 1
         and page.locator(".card .percent").count() == 1
         and page.locator(".card .edge").inner_text().strip() != ""
-        and card["exposed"] == card["percent"],
-        f"{card['percent']} shown, --exposed {card['exposed']}",
+        and card["percent"] == ""
+        and card["exposed"].endswith("%")
+        and card["bar"].endswith("%"),
+        f"plate {card['percent']!r}, --exposed {card['exposed']}, bar {card['bar']}",
     )
     page.wait_for_timeout(700)
     began = time.monotonic()
@@ -1092,7 +1295,7 @@ with sync_playwright() as playwright:
 
     # The zone itself opens the chooser, for a click and for the keyboard, and the
     # three ways an image arrives all end in the same place.
-    zone = page.get_by_role("button", name="Add reference images")
+    zone = page.locator("#refs-empty")
     with page.expect_file_chooser() as choosing:
         zone.click()
     choosing.value.set_files(str(SCRATCH / "reference-a.png"))
@@ -1102,7 +1305,9 @@ with sync_playwright() as playwright:
         page.get_by_role("img", name="reference-a.png").count() == 1,
         page.locator("#refs-note").inner_text(),
     )
-    zone.focus()
+    # With a picture in, the keyboard's way in is the add tile in Edit, or in Generate the
+    # note that offers a replacement.
+    page.locator("#refs .add-tile, #refs-note[role=button]").first.focus()
     with page.expect_file_chooser() as choosing:
         page.keyboard.press("Enter")
     choosing.value.set_files(str(SCRATCH / "reference-b.png"))
@@ -1644,7 +1849,7 @@ with sync_playwright() as playwright:
     page.wait_for_timeout(300)
     check(
         "a frame's details sheet carries the time it took",
-        re.search(r"Elapsed \d+:\d\d", sheet) is not None,
+        re.search(r"Elapsed \d[\d.]* (s|min)", sheet) is not None and not re.search(r"Elapsed \d+:\d\d", sheet),
         sheet[:120],
     )
 
@@ -2102,10 +2307,17 @@ with sync_playwright() as playwright:
     )
     tab.get_by_role("menuitemradio", name=SECOND, exact=True).click()
     tab.wait_for_function(toggle_reads(SECOND), timeout=180000)
+    # The title names the model as soon as the new page draws it; the button's role and name
+    # can settle a moment later. `is_visible` does not wait, and it failed here once in a few
+    # runs with the title already right, so the read waits as long as a person would.
+    switched = tab.get_by_role("button", name=SECOND)
+    with contextlib.suppress(PlaywrightTimeout):
+        switched.first.wait_for(state="visible", timeout=10000)
     check(
         "switching the model reloads the page as that model",
-        tab.get_by_role("button", name=SECOND).is_visible(),
-        tab.locator("#backend-toggle").inner_text(),
+        switched.is_visible(),
+        f"{tab.locator('#backend-toggle').inner_text()!r}, named {tab.locator('#backend-toggle').get_attribute('aria-label')!r}, "
+        f"{switched.count()} matching buttons",
     )
     # The aids this model offers are the ones its own six-step sample kept. One row is
     # open at a time, so each is read on its own. The Medium row carries all six the
@@ -2839,8 +3051,14 @@ with sync_playwright() as playwright:
     )
     # A batch whose every image carries words of its own is a whole instruction with an empty
     # box, which is what a marked run already allows. One row still empty holds the run back.
-    per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
-    per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
+    # The run above left its words and its two pictures, so the box is emptied here by hand.
+    per_image.fill("#prompt", "")
+    per_image.dispatch_event("#prompt", "input")
+    check(
+        "a run keeps its two pictures for the next one",
+        per_image.locator("#refs .thumb:not(.import-busy)").count() == 2,
+        per_image.locator("#refs .thumb:not(.import-busy)").count(),
+    )
     per_image.locator("label[for=each-each]").click()
     per_image.wait_for_timeout(300)
     rows = per_image.locator("#each-rows textarea")
@@ -2879,9 +3097,8 @@ with sync_playwright() as playwright:
     )
     # A count above one asks for several results from every image, so the requests outnumber
     # the images and the place comes back around. Two images and a count of two is four
-    # requests over two rows, and the third takes the first row's words again.
-    per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
-    per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
+    # requests over two rows, and the third takes the first row's words again. The two pictures
+    # are the ones the last run kept.
     per_image.locator("label[for=each-each]").click()
     per_image.wait_for_timeout(300)
     per_image.click("#count-toggle")
@@ -2910,10 +3127,11 @@ with sync_playwright() as playwright:
         == [words + ". a stone wall", words + ". warmer light", words + ". a stone wall", words + ". warmer light"],
         f"{prompts}",
     )
-    # A press right after a run, which is the state that run leaves: the form is emptied, the
-    # references go with it, and the rows are built again from the pictures that come back. That
-    # sequence was missing here and a run of `verify_batch.py` on the office ended with a press
-    # that wrote nothing at all, so the wiring is read here where it costs no GPU.
+    # A press right after a run, with the rows built again: the run keeps its pictures, by the
+    # user's decision of 2026-12-12, so they go and come back here. A run of `verify_batch.py`
+    # on the office once ended with a press that wrote nothing at all after this sequence, so the
+    # wiring is read here where it costs no GPU.
+    per_image.locator("#clear-reference").click()
     per_image.set_input_files("#reference", [str(SCRATCH / "reference-a.png"), str(SCRATCH / "reference-b.png")])
     per_image.get_by_role("img", name="reference-a.png").wait_for(state="visible", timeout=10000)
     per_image.locator("label[for=each-each]").click()
@@ -3078,6 +3296,28 @@ with sync_playwright() as playwright:
         and release_page.locator("#release-memory").is_enabled(),
         release_page.locator("#release-memory-state").inner_text(),
     )
+    rewriter_page = release_context.new_page()
+    rewriter_page.route(
+        "**/api/v1/studio",
+        lambda route: route.fulfill(
+            json={
+                **route.fetch().json(),
+                "memory": {"policy": "boundary", "resident": ["qwen_image_2_1", "qwen_image_2_1:rewriter"]},
+            }
+        ),
+    )
+    rewriter_page.goto(URL)
+    rewriter_page.locator("#go").wait_for(state="attached", timeout=60000)
+    rewriter_page.click("#theme-toggle")
+    rewriter_page.click("#settings-tab-generation")
+    rewriter_page.wait_for_function("() => document.getElementById('release-memory-state').textContent")
+    check(
+        "settings names a kept prompt rewriter after its model",
+        "Qwen-Image-2.1 prompt rewriter" in rewriter_page.locator("#release-memory-state").inner_text()
+        and ":rewriter" not in rewriter_page.locator("#release-memory-state").inner_text(),
+        rewriter_page.locator("#release-memory-state").inner_text(),
+    )
+    rewriter_page.close()
     released = []
     release_page.route(
         "**/api/v1/memory/release",
@@ -3103,6 +3343,7 @@ with sync_playwright() as playwright:
         release_page.locator("#settings-error").inner_text(),
     )
     release_context.close()
+    verify_settings_frame(browser)
 
     # A middle-width window can put its controls aside; a phone has tabs and a wide window room.
     for width, offered in ((390, False), (860, True), (1440, False)):
@@ -3130,6 +3371,194 @@ with sync_playwright() as playwright:
                 f"hidden {hidden}, kept {kept}, reopened {reopened}",
             )
         layout_context.close()
+
+    # Cmd+Enter runs the workspace it is pressed in. In Video it used to submit the image
+    # form, so a prompt left in Image ran as an image while the video sat unsent.
+    keys_page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    sent = []
+    keys_page.on("request", lambda request: request.method == "POST" and sent.append(request.url.split("/", 3)[-1]))
+    keys_page.goto(URL + "?workspace=image")
+    keys_page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
+    keys_page.fill("#prompt", "an image prompt left behind")
+    keys_page.dispatch_event("#prompt", "input")
+    keys_page.goto(URL + "?workspace=video")
+    keys_page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
+    keys_page.fill("#video-prompt", "a paper boat on a pond")
+    keys_page.dispatch_event("#video-prompt", "input")
+    keys_page.wait_for_function("() => !document.getElementById('video-generate').disabled", timeout=10000)
+    keys_page.focus("#video-prompt")
+    keys_page.keyboard.press("ControlOrMeta+Enter")
+    keys_page.wait_for_timeout(2500)
+    check(
+        "Cmd+Enter in Video runs the video, not the image form",
+        "video/operations" in sent and "generate" not in sent,
+        str(sent),
+    )
+    keys_page.close()
+
+    # An icon-only control shows no words, so its name lives in aria-label alone, and a tip
+    # shows that name on hover and focus. Each workspace is read with the work it made above.
+    # Only Image is sure to show one here: Video, Voice and Music showed none of their own,
+    # and passed on the Image toasts' Dismiss buttons until a workspace switch cleared them.
+    for workspace in ("image", "video", "voice", "music"):
+        page.locator(f"#media-{workspace}-mode").click()
+        page.wait_for_timeout(600)
+        icons = page.evaluate(
+            """() => [...document.querySelectorAll('.icon-only')].map(button => {
+                 const box = button.getBoundingClientRect();
+                 return {label: (button.getAttribute('aria-label') || '').trim(), shown: box.width > 0,
+                   width: Math.round(box.width), height: Math.round(box.height),
+                   tip: getComputedStyle(button, '::after').content};
+               })"""
+        )
+        unnamed = [one for one in icons if not one["label"]]
+        small = [one for one in icons if one["shown"] and min(one["width"], one["height"]) < 44]
+        tipless = [one for one in icons if one["label"] and one["tip"] in ("none", "normal", "")]
+        check(
+            f"{workspace}: every icon-only control has a name, a tip and a 44 px target",
+            (workspace != "image" or any(one["shown"] for one in icons)) and not unnamed and not small and not tipless,
+            f"{sum(one['shown'] for one in icons)} shown, unnamed {unnamed}, small {small}, tipless {tipless}",
+        )
+
+    # The form draws the modes whose record says it can, and the API keeps the rest. H3 on the
+    # Mac takes a source clip for Extend and Video to audio, and the form now has the slot for
+    # one, so it draws all three. This runs last, because it moves the video workspace to H3.
+    source_page = browser.new_page()
+    choice = urllib.request.Request(
+        URL + "api/v1/videos/backend",
+        data=json.dumps({"backend": "minimax_h3"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    urllib.request.urlopen(choice, timeout=30).close()
+    with urllib.request.urlopen(URL + "api/v1/videos/backends/minimax_h3", timeout=30) as answer:
+        modes = json.load(answer)["modes"]
+    offered = [mode["id"] for mode in modes]
+    on_form = [mode["id"] for mode in modes if mode.get("page_form", True)]
+    source_page.goto(URL + "?workspace=video")
+    source_page.wait_for_timeout(1500)
+    drawn = source_page.locator("#video-modes input").evaluate_all("inputs => inputs.map(input => input.value)")
+    check(
+        "the video form draws each mode its record puts on the form, the source modes included",
+        "extend" in offered and drawn == on_form and "video_to_audio" in drawn,
+        f"offered {offered}, on the form {on_form}, drawn {drawn}",
+    )
+    source_page.close()
+
+    # A source mode with `sized_source` remakes its clip on a canvas the person picks: the form
+    # shows the size and the length for it and sends them, and the run still names its source.
+    # The stub gives a model that reads a source clip such an edit, so this runs with no model.
+    sized = [mode for mode in modes if mode.get("sized_source") and mode.get("page_form", True)]
+    check("a model that reads a source clip offers a sized source mode on the stub", bool(sized), str(offered))
+    if sized:
+        sized_page = browser.new_page()
+        # The clip is recorded in the browser, the way verify_media_studio makes its own, so the
+        # check needs no ffmpeg on the runner.
+        clip = SCRATCH / "sized-source.webm"
+        clip.write_bytes(
+            bytes(
+                sized_page.evaluate(
+                    """async () => {
+                      const canvas = document.createElement('canvas');
+                      canvas.width = 128;
+                      canvas.height = 72;
+                      const context = canvas.getContext('2d');
+                      const stream = canvas.captureStream(12);
+                      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+                        ? 'video/webm;codecs=vp8' : 'video/webm';
+                      const recorder = new MediaRecorder(stream, {mimeType: mime});
+                      const chunks = [];
+                      recorder.addEventListener('dataavailable', (event) => chunks.push(event.data));
+                      const stopped = new Promise((resolve) => recorder.addEventListener('stop', resolve, {once: true}));
+                      recorder.start();
+                      for (let frame = 0; frame < 12; frame += 1) {
+                        context.fillStyle = frame < 6 ? '#c2562a' : '#3779a8';
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                        await new Promise((resolve) => setTimeout(resolve, 70));
+                      }
+                      recorder.stop();
+                      await stopped;
+                      stream.getTracks().forEach((track) => track.stop());
+                      return Array.from(new Uint8Array(await new Blob(chunks, {type: mime}).arrayBuffer()));
+                    }"""
+                )
+            )
+        )
+        bodies = []
+        sized_page.on(
+            "request",
+            lambda request: (
+                bodies.append((request.url, json.loads(request.post_data or "{}")))
+                if request.method == "POST" and request.url.endswith(("/video/operations", "/videos/plan"))
+                else None
+            ),
+        )
+        sized_page.goto(URL + "?workspace=video")
+        sized_page.wait_for_timeout(1500)
+        sized_page.locator(f'label[for="video-mode-{sized[0]["id"]}"]').click()
+        sized_page.wait_for_timeout(500)
+        shown = sized_page.evaluate(
+            """() => ['#video-duration', '.video-ratios', '#video-resolutions'].map((selector) => {
+                 const field = document.querySelector('#video-controls ' + selector).closest('.field');
+                 return Boolean(field && field.offsetParent);
+               })"""
+        )
+        check("a sized source mode shows the length, the shape and the resolution", all(shown), str(shown))
+        # Its words are its own: an edit that changes a clip in place has the same id, and its
+        # translated hint must not stand in for this mode's.
+        hint = sized_page.locator("#video-prompt").get_attribute("placeholder")
+        check(
+            "a sized source mode keeps its own prompt hint, not another mode's of the same id",
+            hint == sized[0]["placeholder"],
+            f"{hint!r} against the record's {sized[0]['placeholder']!r}",
+        )
+        sized_page.set_input_files("#video-media-upload", [str(clip)])
+        sized_page.wait_for_timeout(1500)
+        sized_page.fill("#video-prompt", "The ball turns blue, and nothing else changes.")
+        sized_page.wait_for_timeout(1200)
+        plan = next((body for url, body in reversed(bodies) if url.endswith("/videos/plan")), {})
+        check(
+            "the plan of a sized source run names its size and length",
+            all(plan.get(name) for name in ("width", "height", "num_frames", "frame_rate")),
+            str({name: plan.get(name) for name in ("mode", "width", "height", "num_frames", "frame_rate")}),
+        )
+        sized_page.click("#video-generate")
+        sized_page.wait_for_timeout(2500)
+        run = next((body for url, body in reversed(bodies) if url.endswith("/video/operations")), {})
+        check(
+            "a sized source run sends its source with the size and length the form shows",
+            run.get("mode") == sized[0]["id"]
+            and bool((run.get("source") or {}).get("data") or (run.get("source") or {}).get("result_id"))
+            and all(run.get(name) for name in ("width", "height", "num_frames", "frame_rate")),
+            str({name: run.get(name) for name in ("mode", "width", "height", "num_frames", "frame_rate")}),
+        )
+        sized_page.close()
+        # Every mode label stays on one line inside the switch: on the desktop panel, and on the
+        # narrowest phone this suite opens.
+        for width in (1440, 280):
+            narrow = browser.new_context(viewport={"width": width, "height": 900}).new_page()
+            narrow.goto(URL + "?workspace=video")
+            if narrow.locator(".pane-switch").is_visible():
+                narrow.locator('.pane-switch [data-pane="controls"]').click()
+            narrow.wait_for_timeout(1200)
+            fit = narrow.evaluate(
+                """() => {
+                  const box = document.getElementById('video-modes');
+                  const edge = box.getBoundingClientRect().right;
+                  return [...box.querySelectorAll('label')].map((label) => {
+                    const words = document.createRange();
+                    words.selectNodeContents(label);
+                    const lines = new Set([...words.getClientRects()].map((rect) => Math.round(rect.top))).size;
+                    return {label: label.textContent.trim(), lines, inside: label.getBoundingClientRect().right <= edge};
+                  });
+                }"""
+            )
+            check(
+                f"every video mode label keeps one line inside the switch at {width} px",
+                len(fit) >= 4 and all(one["lines"] == 1 and one["inside"] for one in fit),
+                str(fit),
+            )
+            narrow.context.close()
 
     check("no page errors", not errors, str(errors)[:200])
     if session is not None:

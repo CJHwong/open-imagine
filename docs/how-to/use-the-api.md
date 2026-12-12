@@ -25,6 +25,7 @@ To check a request and estimate its time before you submit it, POST the same bod
 Read `/api/v1/state` for activity across workspaces and tabs.
 To stop work, POST an empty JSON object to `/api/v1/operations/{id}/cancel`.
 Download finished results before server retention expires.
+To use an earlier result as a video source, picture, clip or sound, send `{"result_id": "<operation id>"}` in place of its bytes. See [Reuse a result as video media](../../API.md#reuse-a-result-as-video-media).
 
 For other media and modes, use the named examples at **http://127.0.0.1:8765/api/docs**.
 The raw OpenAPI document is `/api/v1/openapi.json`.

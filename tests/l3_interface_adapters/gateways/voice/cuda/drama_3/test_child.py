@@ -118,7 +118,9 @@ def fake_world(monkeypatch, available=True):
     monkeypatch.setitem(sys.modules, "triton.backends.nvidia.compiler", compiler)
 
     hugging = types.ModuleType("huggingface_hub")
-    monkeypatch.setattr(hugging, "snapshot_download", lambda repo, local_files_only=False: "/snapshot", raising=False)
+    monkeypatch.setattr(
+        hugging, "snapshot_download", lambda repo, revision=None, local_files_only=False: "/snapshot", raising=False
+    )
     monkeypatch.setitem(sys.modules, "huggingface_hub", hugging)
     return engine
 
@@ -374,8 +376,8 @@ def test_snapshot_downloads_only_when_the_cache_is_cold(monkeypatch):
     calls = []
     hub = types.ModuleType("huggingface_hub")
 
-    def download(repo, local_files_only=False):
-        calls.append(local_files_only)
+    def download(repo, revision=None, local_files_only=False):
+        calls.append((revision, local_files_only))
         if local_files_only:
             raise OSError("no cache")
         return "/downloaded"
@@ -383,8 +385,52 @@ def test_snapshot_downloads_only_when_the_cache_is_cold(monkeypatch):
     monkeypatch.setattr(hub, "snapshot_download", download, raising=False)
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
 
-    assert child.snapshot("fishaudio/drama-3") == "/downloaded"
-    assert calls == [True, False]
+    assert child.snapshot("fishaudio/drama-3", "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216") == "/downloaded"
+    assert calls == [
+        ("78e5ab79e49aa9a25abe8799eff2c4d73a1c3216", True),
+        ("78e5ab79e49aa9a25abe8799eff2c4d73a1c3216", False),
+    ]
+
+
+def test_snapshot_reads_the_pinned_cache_without_the_hub(monkeypatch):
+    calls = []
+    hub = types.ModuleType("huggingface_hub")
+
+    def download(repo, revision=None, local_files_only=False):
+        calls.append((revision, local_files_only))
+        return "/cached/" + str(revision)
+
+    monkeypatch.setattr(hub, "snapshot_download", download, raising=False)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+
+    assert (
+        child.snapshot("fishaudio/drama-3", "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216")
+        == "/cached/78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"
+    )
+    assert calls == [("78e5ab79e49aa9a25abe8799eff2c4d73a1c3216", True)]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "revision"),
+    [
+        ([], "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"),
+        (["--checkpoint", "me/drama"], None),
+        (["--checkpoint", "me/drama", "--revision", "abc"], "abc"),
+    ],
+)
+def test_main_pins_only_the_released_checkpoint(monkeypatch, tmp_path, arguments, revision):
+    fake_world(monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr(child, "checkout", lambda cache: root)
+    monkeypatch.setattr(child, "load", lambda checkpoint, half: SimpleNamespace(tts_inference_engine=Engine()))
+    snapshots = []
+    monkeypatch.setattr(child, "snapshot", lambda repo, pinned: snapshots.append(pinned) or "/snapshot")
+    monkeypatch.setattr(sys, "argv", ["child", *arguments])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    assert child.main() == 0
+    assert snapshots == [revision]
 
 
 def test_a_checkout_on_another_commit_is_replaced(monkeypatch, tmp_path):

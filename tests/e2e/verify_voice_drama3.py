@@ -27,7 +27,7 @@ with sync_playwright() as tool:
     page.wait_for_function("document.getElementById('voice-studio')?.capabilities?.backend_id === 'auk_base'")
     page.locator('label[for="voice-mode-edit"]').click()
     page.locator("#backend-toggle").click()
-    page.get_by_role("menuitemradio", name="Drama-3", exact=True).filter(has_text="Runs on MLX.").click()
+    page.get_by_role("menuitemradio", name="Drama-3", exact=True).click()
     page.wait_for_function("document.getElementById('voice-studio').capabilities?.backend_id === 'drama_3'")
     check("unsupported Edit reconciles to Generate", page.locator("#voice-mode-generate").is_checked())
     check("Drama exposes Generate and Clone", page.locator('input[name="voice-mode"]').count() == 2)
@@ -69,7 +69,7 @@ with sync_playwright() as tool:
     check(
         "Clone names the missing transcript",
         page.locator("#voice-generate").is_disabled()
-        and "transcrib" in page.locator("#voice-go-sub").inner_text().lower(),
+        and page.locator("#voice-go-sub").inner_text() == "Enter the exact words in the reference recording",
     )
     page.locator("#voice-reference-text").fill(script)
     page.evaluate("document.getElementById('voice-studio').saved")
@@ -89,8 +89,13 @@ with sync_playwright() as tool:
     preview.get_by_role("spinbutton", name="Selection start time", exact=True).fill("0.2")
     preview.get_by_role("spinbutton", name="Selection start time", exact=True).press("Tab")
     page.locator("#voice-track-toggle").click()
+    # The run kept its reference, by the user's decision of 2026-12-12, so the wait is for the
+    # new one to replace it.
+    page.evaluate("window.keptReference = voiceStudio.reference")
     page.locator("#voice-selected-clone").click()
-    page.wait_for_function("voiceStudio.reference && !voiceStudio.referencePending")
+    page.wait_for_function(
+        "voiceStudio.reference && voiceStudio.reference !== window.keptReference && !voiceStudio.referencePending"
+    )
     check("trimmed audio requires a corrected transcript", page.locator("#voice-reference-text").input_value() == "")
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as audio:
@@ -125,7 +130,7 @@ with sync_playwright() as tool:
         base64.b64encode(buffer.getvalue()).decode(),
     )
     check("selected exports preserve native rate and samples", native == {"rate": 44100, "samples": 26460})
-    document = context.request.get(URL + "/api/v1/voice/backends/drama3").json()
+    document = context.request.get(URL + "/api/v1/voice/backends/drama_3").json()
     check(
         "discovery describes the same default and sample rate",
         document["default_mode"] == "generate" and document["reference_sample_rate"] == 44100,
@@ -156,22 +161,25 @@ with sync_playwright() as tool:
     page.locator("details.voice-advanced").evaluate("(element) => element.open = true")
     page.locator("#voice-seconds").fill("8")
     page.locator("#backend-toggle").click()
-    page.get_by_role("menuitemradio", name="Drama-3", exact=True).filter(has_text="Runs on MLX.").click()
+    page.get_by_role("menuitemradio", name="Drama-3", exact=True).click()
     page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
+    # Drama-3 has no duration, so its summary names none: not AuK's hidden 8 s, and not
+    # "Automatic duration" either.
+    summary = page.locator("details.voice-advanced summary").inner_text()
     check(
         "hidden AuK duration cannot label Drama output",
-        "Automatic duration" in page.locator("details.voice-advanced summary").inner_text(),
+        "8 s" not in summary and "duration" not in summary.lower(),
     )
     page.locator("details.voice-advanced").evaluate("(element) => element.open = true")
     page.locator("#voice-param-temperature").fill("1.1")
     page.evaluate("voiceStudio.saved")
     pending = []
-    page.route("**/api/v1/state", lambda route: pending.append(route))
+    page.route("**/api/v1/state*", lambda route: pending.append(route))
     page.reload()
     page.wait_for_function("document.getElementById('voice-studio')?.loading === false")
     for route in list(pending):
         route.continue_()
-    page.unroute("**/api/v1/state")
+    page.unroute("**/api/v1/state*")
     page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
     check(
         "early draft restoration keeps model-specific settings",
@@ -189,41 +197,34 @@ with sync_playwright() as tool:
       const {waveBytes} = await import('/page/lib/voice-audio.js');
       const blob = waveBytes(new Float32Array(16 * 44100), 44100);
       await studio.useSelection({detail:{action:'clone',blob,start:0,end:16,name:'long-gallery.wav'}});
-      studio.reference = {...studio.reference, transcript:'A long reference.'};
+      studio.setReferenceTranscript('A long reference.');
       studio.setScript('A short script.');
       await studio.updateComplete;
     }""")
+    # The form keeps the whole recording; only the copy Drama-3 receives is cut (AU-02).
     check(
-        "overlong gallery Clone uses the first fifteen seconds",
-        page.evaluate("voiceStudio.reference.duration === 15 && voiceStudio.reference.trimmed"),
+        "overlong gallery Clone keeps the whole clip and uses its first fifteen seconds",
+        page.evaluate("voiceStudio.reference.duration === 16 && voiceStudio.referenceClipped")
+        and "First 15 s" in page.locator(".voice-reference-card").inner_text(),
     )
-    posted = []
-    page.on(
-        "request",
-        lambda request: (
-            posted.append(request.url)
-            if request.method == "POST" and request.url.endswith("/voice/operations")
-            else None
-        ),
-    )
-    page.evaluate(
-        "voiceStudio.reference = {...voiceStudio.reference, duration:16}; voiceStudio.generate({id:'length-check',text:'A short script.'})"
-    )
-    check(
-        "direct single-item generation enforces the same reference limit",
-        not posted and "15 seconds" in page.evaluate("voiceStudio.error"),
-    )
+    check("an overlong reference does not hold a Drama-3 run", not page.locator("#voice-generate").is_disabled())
     page.locator("#backend-toggle").click()
     page.get_by_role("menuitemradio", name="AuK", exact=True).click()
     page.wait_for_function("voiceStudio.capabilities?.backend_id === 'auk_base'")
     check("AuK accepts its longer supported reference", not page.locator("#voice-generate").is_disabled())
-    page.locator("#backend-toggle").click()
-    page.get_by_role("menuitemradio", name="Drama-3", exact=True).filter(has_text="Runs on MLX.").click()
-    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
-    page.wait_for_function("!voiceStudio.referencePending && voiceStudio.reference.duration === 15")
     check(
-        "switching models automatically trims to the reference limit",
-        not page.locator("#voice-generate").is_disabled(),
+        "AuK reads the whole clip",
+        page.evaluate("voiceStudio.reference.duration === 16 && !voiceStudio.referenceClipped"),
+    )
+    page.locator("#backend-toggle").click()
+    page.get_by_role("menuitemradio", name="Drama-3", exact=True).click()
+    page.wait_for_function("voiceStudio.capabilities?.backend_id === 'drama_3'")
+    check(
+        "a switch back to Drama-3 keeps the whole clip and its words for the first fifteen seconds",
+        page.evaluate(
+            "voiceStudio.reference.duration === 16 && voiceStudio.referenceTranscript === 'A long reference.'"
+        )
+        and not page.locator("#voice-generate").is_disabled(),
     )
     check("the browser reports no page errors", not errors)
     browser.close()

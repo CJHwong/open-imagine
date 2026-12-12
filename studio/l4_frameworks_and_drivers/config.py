@@ -1,11 +1,41 @@
 """studio.toml, read once at start, with the command-line flags on top."""
 
 import os
+import re
 import tomllib
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from studio.l1_entities.model_configuration_error import ModelConfigurationError as ConfigError
+
+HOST_KEYS = frozenset(
+    {
+        "default_backend",
+        "visible_backends",
+        "default_video_backend",
+        "visible_video_backends",
+        "default_voice_backend",
+        "visible_voice_backends",
+        "default_music_backend",
+        "visible_music_backends",
+        "require_memory_estimate",
+        "settings_path",
+    }
+)
+"""The top-level keys this module reads. Every other top-level key is a model's table."""
+
+HOST_TABLES = {
+    "memory": frozenset({"policy", "boundary_percent"}),
+    "queue": frozenset({"max_size", "max_megabytes", "max_in_flight_megabytes"}),
+    "private": frozenset({"max_megabytes"}),
+    "connect": frozenset({"enabled", "transport", "studio_port", "dumbpipe_path", "identity_path", "allow"}),
+}
+"""The tables this module owns, and the keys it reads from each."""
+
+MOVED_KEYS = {("connect", "settings_path"): "it moved to the top level: put it above the first table"}
+"""Keys an older release read in another place. An upgraded file that still carries one
+gets the new place in its error, not only the refusal."""
 
 
 @dataclass(frozen=True)
@@ -34,17 +64,41 @@ class Config:
     # The encrypted bytes private results may hold on disk. They are age-pruned, and a
     # caller that keeps writing large ones would otherwise fill the disk first.
     private_results_max_bytes: int = 512 * 1024 * 1024
-    # load_config supplies the connection default and its identity path together.
+    # Enabled controls startup. An absent identity path disables access for the entire run.
     connect_enabled: bool = False
     connect_transport: str = "dumbpipe"
     connect_studio_port: int = 8765
     connect_dumbpipe_path: str = ""
     connect_identity_path: Path | None = None
+    connect_allow: tuple[str, ...] = ()
     settings_path: Path | None = None
 
     def backend(self, backend_id: str) -> dict:
         """One backend's settings. Paths are absolute, and a quantize of 0 means none."""
         return dict(self.sections.get(backend_id, {}))
+
+    def refuse_unknown_keys(self, known: Mapping[str, frozenset[str]], plugin_sections: Collection[str]) -> None:
+        """Refuse a key that no model reads, which would otherwise do nothing in silence.
+
+        `known` maps each table a built-in model reads to the keys its code reads there. A
+        model plugin owns the keys of its own table, so its table is not checked here."""
+        for table, settings in self.sections.items():
+            # An image default that no model has is named later as an unknown backend. The
+            # --quantize flag writes its table, so naming that table here would blame the file.
+            if (
+                table in HOST_TABLES
+                or table in plugin_sections
+                or (table == self.default_backend and table not in known)
+            ):
+                continue
+            if table not in known:
+                raise ConfigError(
+                    f"studio.toml has [{table}], a table that no installed model reads. "
+                    "It may belong to a model plugin that is not installed here"
+                )
+            for key in settings:
+                if key not in known[table]:
+                    raise ConfigError(f"studio.toml has an unknown key {key} under [{table}]")
 
     def required(self, backend_id: str, key: str):
         settings = self.backend(backend_id)
@@ -71,6 +125,7 @@ def load_config(
     queue overrides are the command-line flags: a flag wins over the file. `connect_enabled`
     overrides the phone connection setting for this start."""
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    _refuse_unknown_host_keys(raw)
     default = backend or raw["default_backend"]
     visible = _offered(visible, raw, "visible_backends", default)
     default_video = raw.get("default_video_backend", "ltx_2_5")
@@ -112,7 +167,7 @@ def load_config(
     connect = raw.get("connect", {})
     if not isinstance(connect, dict):
         raise ConfigError("[connect] in studio.toml must be a table")
-    enabled_in_file = connect.get("enabled", True)
+    enabled_in_file = connect.get("enabled", False)
     if not isinstance(enabled_in_file, bool):
         raise ConfigError("connect.enabled in studio.toml must be true or false")
     if connect_enabled is not None:
@@ -126,6 +181,11 @@ def load_config(
     dumbpipe_path = connect.get("dumbpipe_path", "")
     if not isinstance(dumbpipe_path, str):
         raise ConfigError("connect.dumbpipe_path in studio.toml must be a path or blank")
+    allow = connect.get("allow", [])
+    if not isinstance(allow, list) or any(
+        not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{64}", key) is None for key in allow
+    ):
+        raise ConfigError("connect.allow in studio.toml must list hexadecimal device public keys")
     identity_path = Path(connect.get("identity_path", "~/.config/open-imagine/dumbpipe-identity")).expanduser()
     if not identity_path.is_absolute():
         identity_path = (path.parent / identity_path).resolve()
@@ -151,13 +211,33 @@ def load_config(
         connect_transport=transport,
         connect_studio_port=connect_port,
         connect_dumbpipe_path=dumbpipe_path,
-        connect_identity_path=identity_path,
+        connect_identity_path=None if connect_enabled is False else identity_path,
+        connect_allow=tuple(allow),
         settings_path=settings_path,
         default_voice_backend=default_voice,
         visible_voice_backends=visible_voice,
         default_music_backend=default_music,
         visible_music_backends=visible_music,
     )
+
+
+def _refuse_unknown_host_keys(raw: dict) -> None:
+    """A key the studio does not read was a setting that silently did nothing. A model's
+    table is left to the models, which own their keys."""
+    for key, value in raw.items():
+        if key in HOST_TABLES and isinstance(value, dict):
+            _refuse_unknown_table_keys(key, value)
+        elif key not in HOST_KEYS and key not in HOST_TABLES and not isinstance(value, dict):
+            raise ConfigError(f"studio.toml has an unknown key {key} at the top level")
+
+
+def _refuse_unknown_table_keys(table: str, values: dict) -> None:
+    for key in values:
+        if key in HOST_TABLES[table]:
+            continue
+        moved = MOVED_KEYS.get((table, key))
+        suffix = f"; {moved}" if moved else ""
+        raise ConfigError(f"studio.toml has an unknown key {key} under [{table}]{suffix}")
 
 
 def _offered(given, raw: dict, key: str, default: str) -> tuple[str, ...]:

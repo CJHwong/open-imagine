@@ -11,58 +11,58 @@ VIDEO_TEMPLATES = (
     Template(
         "Camera move",
         "One move, held steady",
-        "[Who or what] [does what] in [place] at [time of day]. The camera "
-        "[pushes in slowly, pulls back, pans left to right, or rises], keeping [what stays in "
-        "frame]. [Light and mood]. [Sound: what is heard]. One continuous shot, [lens], no cuts.",
+        "{{Who or what}} {{does what}} in {{place}} at {{time of day}}. The camera "
+        "{{pushes in slowly, pulls back, pans left to right, or rises}}, keeping {{what stays in "
+        "frame}}. {{Light and mood}}. {{Sound: what is heard}}. One continuous shot, {{lens}}, no cuts.",
     ),
     Template(
         "First frame",
         "Hold the opening still",
-        "Keep the first frame exactly as the reference image. From there, [what happens next] "
-        "over [how long]. The camera [stays still, or moves how]. The light stays the same. "
-        "[Sound: what is heard]. One continuous shot.",
+        "Keep the first frame exactly as the reference image. From there, {{what happens next}} "
+        "over {{how long}}. The camera {{stays still, or moves how}}. The light stays the same. "
+        "{{Sound: what is heard}}. One continuous shot.",
         min_references=1,
     ),
     Template(
         "Last frame",
         "Reach a given ending still",
-        "[A wide or a close shot] of [the scene] at the start. By the end, the frame matches the "
-        "reference image: [what must be true at the end]. The camera [moves how], [light]. "
-        "[Sound: what is heard]. One continuous shot.",
+        "{{A wide or a close shot}} of {{the scene}} at the start. By the end, the frame matches the "
+        "reference image: {{what must be true at the end}}. The camera {{moves how}}, {{light}}. "
+        "{{Sound: what is heard}}. One continuous shot.",
         min_references=1,
     ),
     Template(
         "Multi-shot",
         "Two to four shots, each cut named",
-        "[Place] at [time of day], [light and atmosphere]. [Who or what] [does what], and "
-        "[what is heard]. A hard cut to a [shot scale] of [who or what], [new framing and "
-        "action]; [what carries across the cut]. A hard cut to a [shot scale] of [what], "
-        "[action]; [how the sound changes]. Three shots, each joined by a named cut, "
-        "[what the last shot ends on].",
+        "{{Place}} at {{time of day}}, {{light and atmosphere}}. {{Who or what}} {{does what}}, and "
+        "{{what is heard}}. A hard cut to a {{shot scale}} of {{who or what}}, {{new framing and "
+        "action}}; {{what carries across the cut}}. A hard cut to a {{shot scale}} of {{what}}, "
+        "{{action}}; {{how the sound changes}}. Three shots, each joined by a named cut, "
+        "{{what the last shot ends on}}.",
     ),
     Template(
         "Dialogue",
         "Two people, one exchange, lines in quotes",
-        "[Place] at [time of day], [light]. A [shot scale] frames [two people: age, hair, "
-        "clothing], [posture or gesture], facing each other. [One of them] [physical cue] and "
-        'says quietly, "[the line]". [The other] [physical reaction], then answers, "[the '
-        'line]". The camera [holds on whom, or moves how]. [Ambient sound] under the voices. '
+        "{{Place}} at {{time of day}}, {{light}}. A {{shot scale}} frames {{two people: age, hair, "
+        "clothing}}, {{posture or gesture}}, facing each other. {{One of them}} {{physical cue}} and "
+        'says quietly, "{{the line}}". {{The other}} {{physical reaction}}, then answers, "{{the '
+        'line}}". The camera {{holds on whom, or moves how}}. {{Ambient sound}} under the voices. '
         "One continuous shot, no cuts.",
     ),
     Template(
         "Soundscape",
         "An ambient bed, with effects on the action",
-        "[Place] at [time of day], [light]. [Who or what] [does what], [motion detail]. The "
-        "camera [holds, or moves how]. The sound is layered: [the ambient bed of the place] "
-        "underneath, [the effect the action makes] on each [beat or stroke], [a voice or a "
-        "distant sound, or nothing], no music.",
+        "{{Place}} at {{time of day}}, {{light}}. {{Who or what}} {{does what}}, {{motion detail}}. The "
+        "camera {{holds, or moves how}}. The sound is layered: {{the ambient bed of the place}} "
+        "underneath, {{the effect the action makes}} on each {{beat or stroke}}, {{a voice or a "
+        "distant sound, or nothing}}, no music.",
     ),
     Template(
         "Product turn",
         "An object turning, with its label held",
-        "[Product: material, colour, finish] on [surface] in [setting], turning slowly on a "
-        "turntable. [Light], [what is behind it]. [Sound: what is heard, or none]. The object "
-        'stays centred, shallow depth of field, the label text "[one or two words]" readable '
+        "{{Product: material, colour, finish}} on {{surface}} in {{setting}}, turning slowly on a "
+        "turntable. {{Light}}, {{what is behind it}}. {{Sound: what is heard, or none}}. The object "
+        'stays centred, shallow depth of field, the label text "{{one or two words}}" readable '
         "and spelled exactly.",
     ),
     # Style and stock was dropped on 2026-10-18. Its own text draws a frame the clip never

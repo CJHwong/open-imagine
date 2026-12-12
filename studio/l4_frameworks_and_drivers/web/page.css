@@ -8,7 +8,8 @@
     color-scheme: dark;
     --chrome: #141110; --chrome-2: #1b1715; --chrome-3: #26201d;
     --line: #2c2522; --line-strong: #3f3530;
-    --text: #efe6e1; --text-2: #b4a59c; --text-3: #968479;
+    /* --text-3 clears 4.5:1 on every chrome surface, chips included: #968479 read 4.33:1 there. */
+    --text: #efe6e1; --text-2: #b4a59c; --text-3: #a08e83;
     --accent: #ff7a57; --accent-fill: #b8321f; --on-accent: #ffffff;
     --accent-soft: rgba(255, 90, 54, .12);
     --danger: #ff7b72; --danger-fill: #c9372a;
@@ -98,13 +99,18 @@
     background-blend-mode: normal, soft-light; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
+  /* Out of sight until the keyboard reaches it, as the first stop on the page. */
+  .skip-link { position: fixed; z-index: 100; top: 8px; left: 8px; padding: 10px 14px; border-radius: 6px;
+    background: var(--chrome); color: var(--text); border: 1px solid var(--line-strong); transform: translateY(-200%); }
+  .skip-link:focus-visible { transform: none; }
+  #controls-panel:focus { outline: none; }
   .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important;
     padding: 0 !important; margin: -1px !important; overflow: hidden !important;
     clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
   html, body { height: 100%; }
   body { margin: 0; background: var(--chrome); color: var(--text);
     font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
-  .num { font-variant-numeric: tabular-nums; }
+  .num { font-variant-numeric: lining-nums tabular-nums; }
   button, input, select, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   /* Controls are clicked, often twice in a row; a double click must not paint
@@ -198,15 +204,22 @@
     .voice-output-actions { gap: 4px; }
   }
   /* The camera's top plate: model dial, workspaces, and studio tools. */
-  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; height: 52px; min-width: 0;
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 16px; height: 52px; min-width: 0;
     padding: 0 16px 0 22px; background-color: var(--chrome); border-bottom: 1px solid var(--line); }
   .workspace-tabs { display: flex; justify-self: center; align-items: center; gap: 2px; padding: 3px;
     border: 1px solid var(--line); border-radius: 8px; background: var(--chrome-2); }
   .workspace-tabs button { min-width: 76px; height: 32px; padding: 0 12px; border: 0; border-radius: 4px;
     background: none; color: var(--text-3); cursor: pointer; font-size: 12px; }
+  /* A narrow desktop still shows all four tabs beside the model and tools. */
+  @media (min-width: 901px) and (max-width: 1100px) {
+    .topbar { gap: 10px; padding-inline: 12px; }
+    .workspace-tabs button { min-width: 56px; padding-inline: 6px; }
+    .topbar .readout { gap: 2px; }
+  }
   .workspace-tabs button[aria-pressed=true] { background: var(--chrome); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
   .workspace-tabs button:focus-visible { outline: 1.5px solid var(--accent); }
   .workspace-tabs button:disabled { cursor: progress; }
+  .workspace-tabs button:disabled:not([aria-pressed=true]):not([aria-busy=true]) { opacity: .45; }
   .workspace-tabs button[aria-busy=true] { color: var(--text-2); justify-content: center; }
   .workspace-picker { display: none; }
   #workspace-menu { left: 0; right: auto; min-width: 200px; }
@@ -317,7 +330,9 @@
   .image-viewer-tools .image-zoom-level { grid-column: 2; grid-row: 1; }
   .image-viewer-tools .btn { justify-content: center; min-width: 44px; min-height: 44px; padding: 0 10px; }
   .image-viewer-tools [data-zoom-action=in], .image-viewer-tools [data-zoom-action=out] { font-size: 22px; }
-  .image-viewer-tools .btn[aria-pressed=true] { border-color: var(--accent); background: var(--chrome-2); }
+  /* The size toggle is drawn as a button, so it does not read as a second zoom readout. */
+  .image-viewer-tools .image-zoom-level button { border-color: var(--line-strong); }
+  .image-viewer-tools button[hidden] { display: none; }
   .image-viewer-scale { min-width: 36px; text-align: center; font-size: 13px; }
   .image-viewer-viewport { position: relative; min-height: 0; overflow: hidden; touch-action: none;
     background: var(--film); cursor: zoom-in; outline-offset: -3px; user-select: none; -webkit-user-select: none; }
@@ -570,7 +585,7 @@
   .field-head .head-actions { display: flex; gap: 10px; }
 
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 4px;
-    color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+    color: var(--text-3); font-size: 12px; font-variant-numeric: lining-nums tabular-nums; }
   /* How the image was made, as a badge. A source frame still in the strip is a link. */
   .facts .made { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 4px;
     color: var(--text-2); font-weight: 500; }
@@ -681,11 +696,11 @@
   .toast.progress .toast-body { flex: 1; display: grid; gap: 2px; min-width: 0; }
   .toast.progress p { margin: 0; color: var(--text); }
   .toast-detail { color: var(--text-3); font-size: 11px; }
-  .toast-percent { color: var(--text); font-variant-numeric: tabular-nums; }
+  .toast-percent { color: var(--text); font-variant-numeric: lining-nums tabular-nums; }
 
   /* The contact sheet: a strip of film in both themes. The sprocket holes are
      35 mm proportions and scroll with the frames. */
-  .strip-wrap { background: var(--film); padding: 8px 18px 6px; --text: #f4f4ef; --text-2: #a3a3a3; --text-3: #7a7a7a;
+  .strip-wrap { background: var(--film); padding: 8px 18px 6px; --text: #f4f4ef; --text-2: #a3a3a3; --text-3: #858585;
     --line-strong: #3a3a3a; --accent: #ededed; }
   .strip-wrap[hidden] { display: none; }
   .video-studio-shell { display: grid; grid-template-rows: minmax(0, 1fr) auto;
@@ -704,7 +719,7 @@
   .video-tv-frame { display: grid; grid-template-rows: minmax(0, 1fr) 28px; flex: none; min-width: 0; min-height: 0;
     padding: 8px 9px 0; overflow: hidden; border: 1px solid #55514c; border-radius: 10px;
     background: linear-gradient(145deg, #282522, #121110); box-shadow: 0 18px 42px rgba(0, 0, 0, .48); }
-  .video-tv-screen { display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden;
+  .video-tv-screen { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-width: 0; min-height: 0; overflow: hidden;
     border: 1px solid rgba(255, 255, 255, .09); border-radius: 3px; background: #050505;
     color-scheme: dark; }
   .video-tv-screen > .video-preview-pane { width: 100%; height: 100%; }
@@ -714,12 +729,16 @@
     padding: 0 4px; color: #a9a39c; font: 9px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
   .video-tv-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .video-tv-readout { display: flex; align-items: center; gap: 14px; flex: none; }
-  .video-tv-elapsed { color: #a9a39c; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
-  .video-tv-serial { flex: none; color: #e7e1da; font-variant-numeric: tabular-nums; }
+  .video-tv-elapsed { color: #a9a39c; font-variant-numeric: lining-nums tabular-nums; letter-spacing: .06em; }
+  .video-tv-serial { flex: none; color: #e7e1da; font-variant-numeric: lining-nums tabular-nums; }
   video::-webkit-media-controls-fullscreen-button { display: none; }
   /* The preview draws its own labelled play button. A phone WebView also draws one in the
      middle of a paused clip, and the two stacked on top of each other. */
   #video-preview::-webkit-media-controls-overlay-play-button { display: none; }
+  /* A phone has its own volume keys, so the player's bar keeps only time and position. */
+  @media (max-width: 599px) {
+    #video-preview::-webkit-media-controls-mute-button { display: none; }
+  }
   .video-render-placeholder { position: relative; display: grid; place-items: center;
     align-self: center; justify-self: center; align-items: center; width: min(100%, 1200px);
     height: auto; max-height: 100%; aspect-ratio: var(--video-render-ratio);
@@ -750,16 +769,18 @@
     animation: video-render-sweep 1.3s ease-in-out infinite; }
   @keyframes video-render-sweep { from { transform: translateX(-110%); } to { transform: translateX(320%); } }
   .video-render-percent { color: #b7aaa0; font: 12px/1 var(--mono); letter-spacing: .14em;
-    font-variant-numeric: tabular-nums; }
-  .video-play-overlay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
+    font-variant-numeric: lining-nums tabular-nums; }
+  /* The selector outranks .labeled-action.icon-only, which sets position: relative further down:
+     at its weight the button fell out of the video into the page flow, below the content. */
+  .video-preview-pane > .video-play-overlay.labeled-action { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
     display: grid; place-items: center; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%;
     background: #000000a6; color: #fff; cursor: pointer; }
-  .video-play-overlay[hidden] { display: none; }
+  .video-preview-pane > .video-play-overlay[hidden] { display: none; }
   .video-play-overlay .icon { width: 28px; height: 28px; fill: currentColor; stroke: none; }
-  .video-play-overlay:hover { background: #000000c7; }
+  .video-preview-pane > .video-play-overlay.labeled-action:hover { background: #000000c7; }
   .video-preview-pane { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 8px; width: 100%; height: 100%; min-height: 0; }
-  .video-preview-pane video { display: block; max-width: 100%; max-height: 100%; background: #0b0b0b;
+  .video-preview-pane video { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; background: #0b0b0b;
     box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
   .video-preview-pane video[hidden], .video-preview-stub[hidden] { display: none; }
   .video-source-label { max-width: 100%; color: #d8d0c8; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -847,6 +868,8 @@
      print with the film edge, and the same remove circle on its corner. */
   .video-source-list { display: flex; flex-direction: column; gap: 8px; max-height: 104px; min-height: 0;
     overflow-y: auto; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; }
+  /* One clip with its prompt labels: the list grows to show them instead of scrolling them away. */
+  .video-source-list:has(.video-source-labels) { max-height: none; }
   .video-source-item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
   .video-source { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; align-items: center; gap: 14px;
     min-width: 0; padding: 4px 0; border: 0; border-radius: 5px;
@@ -854,7 +877,10 @@
   /* The highlight covers the whole row, the remove included. */
   .video-source-item.selected { border-radius: 5px; background: var(--accent-soft); }
   .video-source-picture { display: block; width: 60px; height: 60px; }
-  .video-source-thumb { display: grid; place-items: center; width: 60px; height: 60px;
+  /* One fixed cell, so the image's 100% height resolves and a tall picture is cropped, not
+     drawn past the box. */
+  .video-source-thumb { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+    width: 60px; height: 60px; overflow: hidden;
     border: 3px solid var(--film); border-radius: 3px;
     background: linear-gradient(135deg, #51483f, #211f1d); color: #e0d5cb; font: 8px var(--mono); }
   .video-source-thumb img { display: block; width: 100%; height: 100%; border-radius: 1px; object-fit: cover; }
@@ -897,7 +923,7 @@
   .video-reference-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
   .video-reference-caption { flex: 1; min-width: 0; margin: 0; color: var(--text-2);
     font-size: 11px; overflow-wrap: anywhere; }
-  .video-reference-remove { position: static; min-width: 44px; min-height: 44px;
+  .video-reference-remove { position: relative; min-width: 44px; min-height: 44px;
     padding: 4px 6px; display: flex; align-items: center; justify-content: center; border-radius: 7px;
     border: 1px solid var(--line-strong); background: var(--chrome); color: var(--text-2); cursor: pointer;
     flex: none; }
@@ -921,7 +947,7 @@
   .music-reference-play:hover { border-color: var(--accent); color: #fff; }
   .music-reference-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .video-audio-name { min-width: 0; color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; }
-  .video-audio-remove { position: static; min-width: 44px; min-height: 44px;
+  .video-audio-remove { position: relative; min-width: 44px; min-height: 44px;
     padding: 4px 6px; display: flex; align-items: center; justify-content: center; border-radius: 7px;
     border: 1px solid var(--line-strong); background: var(--chrome); color: var(--text-2); cursor: pointer; }
   .video-audio-remove .icon { width: 11px; height: 11px; }
@@ -932,14 +958,90 @@
     background: var(--chrome); color: var(--text); font: 11px var(--mono); cursor: pointer; }
   .video-picture-label:hover { border-color: var(--accent); }
   #video-picture-tray > .caption { margin: 0; }
-  #video-add-pictures[aria-disabled=true] { opacity: .5; }
+  /* The switch keeps the image, so it has the remove button's shape and none of its warning. */
+  .video-kind-switch { min-width: 44px; min-height: 44px; padding: 4px 6px; display: flex; align-items: center;
+    justify-content: center; gap: 4px; border-radius: 7px; border: 1px solid var(--line-strong);
+    background: var(--chrome); color: var(--text-2); cursor: pointer; }
+  .video-kind-switch .icon { width: 14px; height: 14px; }
+  .video-kind-switch:hover { border-color: var(--accent); color: var(--text); }
+  .video-kind-switch[aria-disabled=true] { opacity: .5; }
   .video-audio-remove:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
   .video-reference-options .caption { display: block; margin-top: 2px; font-size: 10px; }
-  .video-duration-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 3px; padding: 2px;
+  :is(.video-duration-presets, .video-kind-choice) { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 3px; padding: 2px;
     border: 1px solid var(--line); border-radius: 7px; background: var(--chrome-2); }
-  .video-duration-presets button { min-height: 34px; border: 0; border-radius: 4px; background: none;
+  :is(.video-duration-presets, .video-kind-choice) button { min-height: 34px; border: 0; border-radius: 4px; background: none;
     color: var(--text-3); cursor: pointer; font-size: 11px; }
-  .video-duration-presets button[aria-pressed=true] { background: var(--chrome-3); color: var(--text); }
+  :is(.video-duration-presets, .video-kind-choice) button[aria-pressed=true] { background: var(--chrome-3); color: var(--text); }
+  .video-kind-choice { margin-top: 8px; }
+  .video-kind-choice button { font-size: 12px; }
+  .video-kind-choice button[aria-disabled=true] { cursor: help; opacity: .55; }
+  /* With the choice on screen it names the kind, so each tray drops its own heading and the
+     count moves beside Media. */
+  #video-source-panel[data-kind-choice] :is(#video-picture-tray, #video-reference-tray) > .video-reference-head { display: none; }
+  #video-media-count:empty { display: none; }
+  #video-media-count { color: var(--text-3); font-size: 11px; }
+  .video-picture .video-audio-remove { align-self: start; }
+  /* A sound that can also be a reference has the picture's switch, so it takes the picture's
+     four columns and keeps Remove on its row. */
+  .video-audio:has(> .video-kind-switch) { grid-template-columns: 60px minmax(0, 1fr) auto auto; gap: 6px; }
+  .video-audio:has(> .video-kind-switch) :is(.video-kind-switch, .video-audio-remove) { padding-inline: 4px; }
+  /* The References tray holds clips and sounds beside the pictures, in the run's order. A clip
+     and a track play in their own print; a row's arrows move it one place, and the order is
+     the prompt's numbering. A row the mode does not use is dimmed and says why. */
+  #video-pictures { border: 0; padding: 0; overflow: visible; }
+  #video-pictures .video-picture { grid-template-columns: 68px minmax(0, 1fr) 44px;
+    gap: 6px 10px; padding: 10px 10px 6px; border-radius: 10px; background: var(--chrome);
+    border: 1px solid var(--line-strong); }
+  .video-picture .video-audio-name { width: 100%; overflow: hidden; white-space: nowrap;
+    text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--text); }
+  .video-picture .video-audio-name:has(span) { display: flex; }
+  .video-picture .video-audio-name > span { overflow: hidden; text-overflow: ellipsis; }
+  #video-pictures:has(> :nth-child(5)) .video-picture {
+    grid-template-columns: 52px minmax(0, 1fr) 44px; gap: 0 6px; padding: 5px 6px 2px; }
+  #video-pictures:has(> :nth-child(5)) :is(.video-source-thumb, .video-audio-badge) { width: 52px; height: 52px; }
+  #video-pictures:has(> :nth-child(5)) .video-picture-text { gap: 0; }
+  #video-pictures:has(> :nth-child(5)) .video-tray-tools { border: 0; padding: 0; }
+  .video-picture .video-audio-remove { background: transparent; border-color: transparent; }
+  .video-picture .video-audio-remove .icon { width: 15px; height: 15px; }
+  .video-picture :is(.video-source-thumb, .video-audio-badge) { width: 68px; height: 68px;
+    border: 0; border-radius: 6px; overflow: hidden; }
+  .video-tray-labels { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+  .video-tray-labels .video-picture-label { white-space: nowrap; min-height: 44px; padding: 0 8px;
+    background: var(--chrome-2); border-color: transparent; font-size: 12px; }
+  .video-tray-labels .video-picture-label::before { content: '+'; margin-right: 5px; color: var(--accent); }
+  .video-tray-labels .video-picture-label:hover { border-color: var(--accent); }
+  .video-tray-pending, .video-tray-facts { color: var(--text-2); font-size: 11px; }
+  .video-tray-play { position: relative; padding: 0; cursor: pointer; }
+  .video-tray-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .video-tray-play video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+  .video-tray-play::before, .video-tray-play::after { content: ''; position: absolute; inset: 0;
+    margin: auto; width: 30px; height: 30px; border-radius: 50%; background: #000a; z-index: 1; }
+  .video-tray-play::after { width: 11px; height: 12px; border-radius: 0; background: white;
+    clip-path: polygon(12% 0, 100% 50%, 12% 100%); }
+  .video-tray-play[aria-pressed=true]::after { clip-path: none; width: 10px; height: 10px; }
+  .video-tray-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px;
+    border-top: 1px solid var(--line); padding-top: 4px; }
+  .video-tray-tools :is(.video-kind-switch, .video-tray-step) { border-radius: 6px; border: 0; background: transparent; padding: 0;
+    color: var(--text-2); min-width: 0; }
+  .video-tray-tools .control-label { white-space: normal; }
+  .video-tray-tools :is(.video-kind-switch, .video-tray-step):hover:not(:disabled) { background: var(--chrome-2); color: var(--text); }
+  .video-tray-sound { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0;
+    border: 0; background: none; color: var(--text); font: 12px var(--sans); text-align: left; cursor: pointer; }
+  .video-tray-sound:disabled { color: var(--text-3); cursor: default; }
+  .video-sound-track { flex: none; width: 32px; padding: 3px; border-radius: 12px; background: var(--text-3); }
+  .video-sound-track::before { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--chrome); }
+  .video-tray-sound[aria-checked=true] .video-sound-track { background: var(--accent-fill); }
+  .video-tray-sound[aria-checked=true] .video-sound-track::before { background: var(--on-accent); margin-left: auto; }
+  .video-tray-move { display: flex; margin-left: auto; }
+  .video-tray-move .video-tray-step { cursor: pointer; min-width: 44px; min-height: 44px; }
+  .video-tray-move .icon { width: 19px; height: 19px; }
+  .video-tray-move .video-tray-step:disabled { opacity: .35; cursor: default; }
+  .video-picture > .video-tray-unused { grid-column: 1 / -1; font-size: 12px; }
+  .video-tray-up .icon { transform: rotate(180deg); }
+  .video-audio.unused > :first-child { opacity: .45; }
+  .video-tray-unused { color: var(--danger, var(--text-2)); font-size: 10px; line-height: 1.4; }
+  #video-picture-tray > .caption.video-tray-warning { color: var(--text); }
   .strip-head { display: flex; justify-content: space-between; align-items: center;
     padding: 0 2px 2px; color: var(--text-3); font-size: 12px; }
   .strip-actions { display: flex; gap: 14px; }
@@ -970,10 +1072,24 @@
   .frame:hover .still, .frame.selected .still { opacity: 1; }
   .frame .no { font: 9px/11px var(--mono); letter-spacing: .14em; color: #a8b0b3; }
   .frame.selected .no { color: #d4d4d4; }
+  /* A tile draws its words outside its button (gallery-tile.js says why). The button keeps
+     an invisible foot line for its size, and the words sit over it and over the picture,
+     with the picture's own fade and entry slide. Presses pass through to the button. */
+  gallery-tile { position: relative; }
+  gallery-tile > .frame > .no, .tile-spot { visibility: hidden; }
+  .tile-spot { display: contents; }
+  .tile-words { position: absolute; inset: 0; pointer-events: none; }
+  .tile-words > * { position: absolute; }
+  .tile-words > .no { font: 9px/11px var(--mono); letter-spacing: .14em; color: #a8b0b3; white-space: nowrap; }
+  .frame.selected + .tile-words > .no { color: #d4d4d4; }
+  .tile-on-still { box-sizing: border-box; border-style: solid; border-color: transparent; overflow: hidden; opacity: .7; transition: opacity .2s; }
+  :is(.frame:hover, .frame.selected, .frame.pending, .music-thumb.is-playing) + .tile-words > .tile-on-still { opacity: 1; }
+  .frame.arrive + .tile-words { animation: join .4s cubic-bezier(.2, .7, .2, 1); }
+  :is(.video-gallery-pending, .voice-clip, .music-pending-thumb) + .tile-words > .tile-on-still { color: var(--text-2); }
   .frame:focus-visible { outline: none; }
-  /* The marker already shows the selected frame, so the focus ring shows
-     only on a frame Tab reached without selecting it. */
-  .frame:focus-visible:not(.selected) .still { outline: 1.5px solid #ededed; outline-offset: 3px; }
+  /* The ring shows on the selected frame too: its marker says which frame is shown,
+     not where the keyboard is. */
+  .frame:focus-visible .still { outline: 1.5px solid #ededed; outline-offset: 3px; }
   /* The marker loop circles the picture, clear of the number, and is drawn
      once, when a frame is picked, not on every redraw. */
   .mark { position: absolute; top: -6px; left: -9px; width: calc(100% + 18px); height: 71px;
@@ -998,10 +1114,21 @@
   .controls { flex: 1; overflow-y: auto; padding: 22px 24px calc(28px + var(--slack, 0px)); display: flex;
     flex-direction: column; gap: 22px; }
   #form[data-panel-held=true] .controls { opacity: .58; pointer-events: none; }
+  /* The reset ends the form it clears, quiet and away from the run button. */
+  .reset-inputs { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+  .reset-inputs .icon { width: 13px; height: 13px; }
   /* Each rewrite button is its own job's Cancel, so the block above leaves both of
      them pressable. A run leaves them disabled anyway, and `disabled` wins over this. */
   #form[data-panel-held=true] .controls #rewrite-toggle,
   #form[data-panel-held=true] .controls #video-rewrite-toggle { pointer-events: auto; }
+  /* The prompt boxes take typing during a run; only a rewrite, which writes into them, holds
+     them. lib/form.js keeps the same rule for the keyboard. */
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .controls :is(#prompt, #video-prompt) { pointer-events: auto; }
+  /* A box that takes typing does not look held: the panel dims around the prompt field. Another
+     client's run makes the whole form inert, so its prompt takes no keys and stays dimmed. */
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .controls { opacity: 1; }
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .controls > :not(.mode-controls),
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .mode-controls > :not(.prompt-field) { opacity: .58; }
   .field { display: flex; flex-direction: column; gap: 8px; }
   /* One label row height in every panel: a row with a pill beside its label is 24 px, so a
      row without one keeps that height instead of pulling its field 6 px closer. */
@@ -1033,8 +1160,19 @@
      in the serif, like the caption it becomes under the frame. */
   textarea { min-height: 112px; max-height: 320px; resize: none; padding: 12px 14px;
     font: 16px/1.6 var(--serif); }
-  /* Writing gets more room; leaving the field restores the compact sidebar. */
-  .prompt-field textarea:focus, .prompt-field textarea.expanded-editor { min-height: clamp(160px, 40dvh, 320px); scroll-margin-block: 16px; }
+  /* Writing gets more room; leaving the field restores the compact sidebar. The room starts
+     at 160 px and grows with the words, up to 320 px: a fixed 320 px held one typed line and
+     pushed the next field below the fold. */
+  /* A line that keeps its place in the layout, undrawn, until its words apply. */
+  .control-help.held { visibility: hidden; }
+  /* The Rewrite line shares one cell with the other text it can say, which is never drawn or
+     read. The cell takes the taller wrap, so a change between the two moves nothing below. */
+  .control-help-cell { display: grid; }
+  .control-help-cell[hidden] { display: none; }
+  .control-help-cell > .control-help { grid-area: 1 / 1; }
+  .control-help-room { visibility: hidden; }
+  .prompt-field textarea:focus, .prompt-field textarea.expanded-editor { min-height: 160px; scroll-margin-block: 16px; }
+  .voice-script-group textarea:is(:focus, .expanded-editor) { min-height: max(160px, 6lh + 26px); }
   input[type=range] { width: 100%; margin: 0; accent-color: var(--accent-fill); }
   ::placeholder { color: var(--text-3); }
 
@@ -1042,6 +1180,15 @@
      video form carries the difference itself: the gap under it has to read the same in both
      forms, and that is the one the eye measures. */
   #video-controls .modes { margin-bottom: 4px; }
+  /* One row however many modes the model has, the way the voice picker draws its own. */
+  #video-controls .modes { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  #video-controls .modes label { text-align: center; line-height: 1.15; }
+  /* Three modes share a narrow row, so their words keep the room the glyphs took. */
+  @media (max-width: 420px) { #video-controls .modes:has(> label:nth-of-type(3)) label svg { display: none; } }
+  /* Four modes keep one line each: the glyphs go, and each column takes the width of its words,
+     so a long label borrows the room a short one leaves. The words stay at their size. */
+  #video-controls .modes:has(> label:nth-of-type(4)) { grid-auto-columns: auto; }
+  #video-controls .modes:has(> label:nth-of-type(4)) label svg { display: none; }
   /* The adapter's selector reads as a field: the value on the left, the caret on the right. */
   .pill.select { width: 100%; justify-content: space-between; padding: 0 8px 0 10px; }
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; position: relative;
@@ -1097,11 +1244,17 @@
   .thumb img { width: 100%; height: 72px; object-fit: cover; display: block;
     border: 3px solid var(--film); border-radius: 1px; }
   .reference-caption { color: var(--text-2); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
-  .thumb .remove { position: static; width: 100%; min-height: 44px; padding: 6px;
-    display: flex; align-items: center; justify-content: center; border-radius: 7px;
-    border: 1px solid var(--line-strong); background: var(--chrome); color: var(--text-2); cursor: pointer; }
-  .thumb .remove .icon { width: 11px; height: 11px; }
-  .thumb .remove:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
+  /* Remove is a circle on the print's corner, as on the video source print. A full-width box
+     under the print read as an empty slot. The 44 px target stays; the circle is drawn inside it.
+     .thumbs outranks .labeled-action.icon-only, which sets position: relative further down. */
+  .thumbs .thumb .remove { position: absolute; top: -12px; right: -12px; z-index: 1; width: 44px; height: 44px;
+    min-height: 44px; padding: 0; display: flex; align-items: center; justify-content: center;
+    border: 0; background: none; color: var(--text-2); cursor: pointer; }
+  .thumb .remove::before { content: ''; position: absolute; inset: 12px; border-radius: 50%;
+    border: 1px solid var(--line-strong); background: var(--chrome); }
+  .thumb .remove .icon { position: relative; width: 11px; height: 11px; }
+  .thumb .remove:hover { color: #fff; }
+  .thumb .remove:hover::before { background: var(--danger-fill); border-color: var(--danger-fill); }
   /* A picture still being read holds its place with the busy mark. */
   .import-busy-mark { height: 72px; display: flex; align-items: center; justify-content: center;
     border: 1px dashed var(--line-strong); border-radius: 2px; color: var(--text-3); }
@@ -1130,7 +1283,7 @@
     border: 1px solid var(--line); border-radius: 7px; }
   .seg button { flex: 1 0 auto; height: auto; min-height: 28px; padding: 4px 8px; white-space: nowrap;
     border: 0; border-radius: 4px; background: none;
-    color: var(--text-3); cursor: pointer; font-size: 12px; font-variant-numeric: tabular-nums;
+    color: var(--text-3); cursor: pointer; font-size: 12px; font-variant-numeric: lining-nums tabular-nums;
     transition: background-color .12s, color .12s; }
   .seg button:hover { color: var(--text); }
   .seg button[aria-pressed=true] { background: var(--chrome-3); color: var(--text); }
@@ -1138,6 +1291,13 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(6ch + 16px)), 1fr)); }
   :is(#tier-sizes, #edit-sizes, #video-resolutions) > button {
     inline-size: auto; min-inline-size: 0; }
+  /* Five resolutions fit in one row on desktop. Below that, share the available
+     width between three choices and then two, keeping the last choice with its peers. */
+  #edit-sizes:has(> button:nth-child(5):last-child) { display: flex; container: edit-sizes / inline-size; }
+  #edit-sizes > button { padding-inline: 4px; flex: 1 0 0; }
+  @container edit-sizes (width < 24em) {
+    #edit-sizes > button { flex-basis: 30%; }
+  }
   /* The each-choice is a segmented control whose two parts are a radio group the form posts,
      so its labels take the shape the size buttons have. Only this control: the labels carry
      the radios' state through the sibling they sit beside. */
@@ -1167,10 +1327,32 @@
      the image words. The video's class sits on its own controls, and this is its rule. */
   #video-controls.video-mode-generate .edit-only,
   #video-controls.video-mode-edit .generate-only { display: none; }
+  #video-controls.video-mode-source .video-output-options .generate-only { display: none; }
+  #video-controls.video-mode-adds-frames .video-output-options .generate-only:first-child { display: block; }
+  #video-controls.video-mode-sized-source .video-output-options .generate-only { display: block; }
+  /* Where every field in it is hidden, the box goes too, or its two gaps draw an empty band. */
+  #video-controls:is(.video-mode-source:not(.video-mode-adds-frames, .video-mode-sized-source), .video-mode-edit)
+    .video-output-options { display: none; }
+  .video-keyframe-labels, .video-source-labels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .video-audio-start { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); font-size: 12px; }
+  .video-audio-start input { width: 72px; }
   /* Strength means something only when there is a reference to be strong about. */
   .strength-field { display: none; }
   form.has-ref .strength-field { display: flex; }
   .modes input:disabled + label { opacity: .4; cursor: not-allowed; }
+  /* A label with a tip fades its own parts instead, so the tip that says why stays at full
+     strength. Only the image form's labels carry one, and their words sit in a span. */
+  .modes input:disabled + label[data-tip] { position: relative; opacity: 1; }
+  .modes input:disabled + label[data-tip] > * { opacity: .4; }
+  .modes label[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 30;
+    top: calc(100% + 6px); right: 0; width: max-content; max-width: 220px;
+    padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--chrome);
+    font: 12px/1.3 var(--sans); white-space: normal; text-align: center; pointer-events: none;
+    opacity: 0; visibility: hidden; transition: opacity .12s; }
+  .modes label[data-tip]:active::after { opacity: 1; visibility: visible; }
+  @media (hover: hover) {
+    .modes label[data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: .35s; }
+  }
 
   details { border-top: 1px solid var(--line); padding-top: 16px; }
   summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none;
@@ -1182,7 +1364,7 @@
     transform: rotate(-45deg); transition: transform .15s; }
   details[open] summary::before { transform: rotate(45deg); }
   summary .values { margin-left: auto; color: var(--text-3); font-weight: 400; overflow: hidden;
-    white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: lining-nums tabular-nums; }
   details[open] summary .values { visibility: hidden; }
   .advanced { display: flex; flex-direction: column; gap: 18px; margin-top: 18px; }
   .look { display: flex; flex-direction: column; gap: 0; margin-top: 10px; }
@@ -1249,7 +1431,9 @@
   .run-button:active:not(:disabled) { transform: scale(.995); }
   .run-button:disabled { background: var(--chrome-3); color: var(--text-3); cursor: not-allowed; }
   .run-button .main { font-size: 14px; font-weight: 600; letter-spacing: -.005em; }
-  .run-button .sub { font-size: 11px; font-variant-numeric: tabular-nums; opacity: .7; }
+  /* No fade on the sub line: the hover fade is on the whole button, and the two together took white
+     on the leica red below 4.5:1. Size and weight already set it below the main label. */
+  .run-button .sub { font-size: 11px; font-variant-numeric: lining-nums tabular-nums; }
   /* Which label the run button shows is the DOM's, not the cascade's: the page
      sets `hidden` on the three it is not using. A stylesheet that fails to load
      must leave one label in the name, so no rule here sets `display` on them. */
@@ -1262,14 +1446,20 @@
   .run-button .sub { color: inherit; }
   body.busy #go .sub { color: var(--text-2); opacity: 1; }
 
-  /* A model that is not on disk yet cannot run, so its workspace's run footer gives way to
-     the Download. `hidden` on each footer stays the workspace switch's; this only adds. */
-  body[data-model-missing] #image-footer, body[data-model-missing] #video-footer,
-  body[data-model-missing] #voice-footer, body[data-model-missing] #music-footer { display: none; }
+  /* While a run waits on its model's download, the download takes the run footer's place.
+     `hidden` on each footer stays the workspace switch's; this only adds. */
+  body[data-model-preparing] #image-footer, body[data-model-preparing] #video-footer,
+  body[data-model-preparing] #voice-footer, body[data-model-preparing] #music-footer { display: none; }
   .download-footer { flex-direction: column; gap: 8px; }
   .download-note { margin: 0; font-size: 12px; color: var(--text-2); }
   .download-error { color: var(--danger); }
   .download-actions { display: flex; gap: 10px; }
+  .download-progress { flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--chrome-2);
+    color: var(--text); cursor: progress; }
+  .download-copy { display: grid; gap: 1px; min-width: 0; }
+  .download-progress .main { font-size: 14px; font-weight: 600; }
+  .download-progress .sub { font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }
   .download-cancel { padding: 0 16px; min-height: 50px; border: 1px solid var(--line-strong); border-radius: 9px;
     background: var(--chrome-2); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 600; }
   .download-cancel:disabled { color: var(--text-3); cursor: progress; }
@@ -1326,7 +1516,7 @@
 .operation-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
 #shared-operation-label { font-weight: 500; }
 #shared-operation-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-3); font-size: 11px; }
-.operation-metrics { display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+.operation-metrics { display: flex; align-items: center; gap: 12px; font-variant-numeric: lining-nums tabular-nums; color: var(--text-2); white-space: nowrap; }
 #shared-operation-percent { color: var(--text); }
 #shared-operation-cancel { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 @media (max-width: 600px) {
@@ -1474,9 +1664,9 @@
   .music-song-title .music-title-input { font: inherit; letter-spacing: inherit; width: 100%; box-sizing: border-box; }
   .music-title-button[hidden], .music-title-input[hidden] { display: none; }
   .music-stub-note { margin: 0 0 12px; }
-  .music-song h3 { margin: 0 0 12px; font: 500 clamp(22px, 2.6vw, 34px)/1.2 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .music-song .music-song-title { margin: 0 0 12px; font: 500 clamp(22px, 2.6vw, 34px)/1.2 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere; }
   .music-song-style { margin: 0 0 12px; color: var(--text-2); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-  .music-artwork { max-width: min(360px, calc(100cqh - 142px)); min-width: 0; min-height: 0; justify-self: center; position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; align-self: start;
+  .music-artwork { container: artwork / inline-size; max-width: min(360px, calc(100cqh - 142px)); min-width: 0; min-height: 0; justify-self: center; position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; align-self: start;
     overflow: hidden; border: 1px solid var(--line-strong); border-radius: 8px; background: linear-gradient(145deg, #7b6153, #302b35 75%); box-shadow: 0 16px 36px #0003; }
   .music-artwork > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .music-artwork.has-cover .music-turntable { position: absolute; bottom: 12px; right: 12px; transform: scale(.6); transform-origin: right bottom; }
@@ -1553,7 +1743,7 @@
     .music-preview-pane { padding: 12px 18px; }
     .music-sheet-page, .music-sheet-page .music-abc-notation {
       max-height: clamp(64px, calc(100dvh - 560px), 240px); }
-    .music-song h3 { font-size: clamp(18px, 3vh, 26px); }
+    .music-song .music-song-title { font-size: clamp(18px, 3vh, 26px); }
   }
   .music-details-score .music-abc-notation { max-height: 420px; }
   .music-abc-dialog { box-sizing: border-box; width: min(1000px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; margin: auto; padding: 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); color: var(--text); box-shadow: 0 16px 80px #0005; }
@@ -1598,11 +1788,8 @@
   .music-generation .music-generation-label { margin-top: 10px; color: var(--text);
     font: 500 18px/1.3 var(--serif); letter-spacing: -.01em; }
   .music-generation-timeline { width: 100%; margin-top: 4px; }
-  /* The progress bar only looks like the seek control: it stays at full strength while a
-     person cannot drag it, and it carries no thumb to grab. */
-  .music-generation-timeline input[type=range]:disabled { opacity: 1; cursor: default; }
-  .music-generation-timeline input[type=range]::-webkit-slider-thumb { display: none; }
-  .music-generation-timeline input[type=range]::-moz-range-thumb { display: none; }
+  .music-generation-timeline progress { width: 100%; height: 6px; accent-color: var(--text); }
+  .music-generation-elapsed { color: var(--text-2); font-size: 12px; }
   .music-generation .music-generation-detail { color: var(--text-2); font-size: 12px; }
   @keyframes music-record-turn { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
@@ -1624,15 +1811,24 @@
     .music-artwork:not(.has-cover) .music-turntable { transform: scale(.65); }
     .music-playback-label { top: 6px; left: 6px; padding: 4px 6px; font-size: 9px; white-space: nowrap; }
   }
-  @container music-preview (max-width: 600px) and (max-height: 320px) {
-    .music-song:not(.is-score) { grid-template-columns: 80px minmax(0, 1fr);
+  /* In a short preview the cover and title share the row above the transport. */
+  @container music-preview (max-width: 600px) and (max-height: 480px) {
+    .music-song:not(.is-score) { grid-template-columns: min(40%, 200px, max(72px, 100cqh - 140px)) minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr) auto; gap: 8px 16px; }
     .music-song:not(.is-score) .music-track-body { grid-column: 2; grid-row: 1; }
     .music-song:not(.is-score) .music-player { grid-column: 1 / -1; grid-row: 2; }
     .music-song.shows-lyrics .music-track-body { grid-column: 1 / -1; }
-    .music-song h3 { font-size: 22px; margin-bottom: 6px; }
-    .music-artwork:not(.has-cover) .music-turntable { transform: scale(.5); }
-    .music-playback-label { display: none; }
+    .music-song .music-song-title { font-size: 22px; margin-bottom: 6px; }
+    .music-song:not(.is-score) .music-artwork { width: 100%; }
+  }
+  @container artwork (max-width: 220px) {
+    .music-playback-label, .music-artwork.has-cover .music-turntable { display: none; }
+  }
+  @container artwork (min-width: 164px) and (max-width: 220px) {
+    .music-artwork:not(.has-cover) .music-turntable { transform: scale(.9); }
+  }
+  @container artwork (max-width: 112px) {
+    .music-artwork:not(.has-cover) .music-turntable { transform: scale(.44); }
   }
   /* A narrow window shows one pane at a time: the preview, the gallery or the controls.
      The switch floats above all three, and a page opens on the preview. */
@@ -1752,6 +1948,7 @@
     .pane-gallery-shelf .gallery-card.checked { border-color: var(--accent); background: var(--accent-soft); }
     .pane-gallery-shelf .gallery-card-text { color: var(--text); font-size: 12px; }
     body[data-pane="gallery"] .pane-gallery-shelf .gallery-card .frame .no,
+    body[data-pane="gallery"] .pane-gallery-shelf .gallery-card .tile-words .no,
     body[data-pane="gallery"] .pane-gallery-shelf .gallery-card-mode { color: var(--text-2); border-color: var(--line-strong); }
     .pane-gallery-shelf .gallery-browser-tools select { appearance: auto; -webkit-appearance: auto; background-image: none; }
     .pane-gallery-shelf .gallery-browser-tools select option { background: var(--chrome-2); color: var(--text); }
@@ -1761,7 +1958,7 @@
     .music-studio-shell { height: 100%; min-height: 0; }
     #music-studio .music-preview-pane { padding: clamp(16px, 3dvh, 28px) 18px 12px; }
     .music-song { gap: 8px; }
-    .music-song h3 { margin-bottom: 6px; font-size: 22px; }
+    .music-song .music-song-title { margin-bottom: 6px; font-size: 22px; }
     .music-song-style { margin-bottom: 6px; line-height: 1.4; }
     /* The small view shows the artwork, the name and the style by default. The words
        switch swaps that block for the lyrics, and the lyrics center in the same room. */
@@ -1782,6 +1979,9 @@
   }
   .music-song pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
   .music-note { color: var(--text-2); font-size: 12px; line-height: 1.5; margin-top: 8px; }
+  /* The Style warning stays in the page while empty, so a screen reader hears it when it fills. */
+  #music-style-warning { white-space: pre-line; }
+  #music-style-warning:empty { margin: 0; }
   .music-metadata dl { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 8px 16px; padding: 12px 0; }
   .music-metadata dt { color: var(--text-3); }
   .music-metadata dd { margin: 0; overflow-wrap: anywhere; }
@@ -1829,7 +2029,8 @@
      words. Without the second rule it drops back to six rows the moment the
      field loses focus, which is the size the reading eye had to leave. */
   .music-lyrics-fields textarea { min-height: 148px; }
-  .music-lyrics-fields textarea:focus,
+  #music-lyrics-count.is-over { color: var(--danger); }
+  .music-lyrics-fields textarea:focus, .music-lyrics-fields textarea.expanded-editor,
   .music-lyrics-fields textarea:not(:placeholder-shown) { min-height: clamp(220px, 42dvh, 440px); }
   .music-lyrics-tags { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 2px; line-height: 1.45; }
   .music-lyrics-tags .music-section-tag { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-2); font: 500 11px var(--mono); }
@@ -1920,7 +2121,8 @@
     .pane-switch { display: none; }
     aside { border-top: 0; border-left: 1px solid var(--line); min-width: 0; }
     .readout #controls-toggle { display: inline-flex; }
-    #controls-toggle[aria-pressed=true] { background: var(--chrome-3); }
+    /* A tap can leave :hover behind. Reserve the fill for the open panel. */
+    #controls-toggle[aria-pressed=false]:hover { background: transparent; }
     body[data-controls=hidden] .app { grid-template-columns: minmax(0, 1fr); }
     body[data-controls=hidden] aside { display: none; }
     body[data-pane] #form { display: flex; position: static; height: 100%; padding: 0; overflow: hidden; }
@@ -1983,48 +2185,94 @@
   .control-help { display: block; margin: 6px 0 0; color: var(--text-2); font-size: 12px; line-height: 1.45; }
   .form-notice { flex: none; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line);
     background: var(--chrome-2); color: var(--text); }
+  /* On a wide screen the shared status bar above the stage names the run, so the panel
+     drops that reason and keeps any other, such as a rewrite in flight. */
+  @media (min-width: 901px) {
+    .form-notice .named-by-bar { display: none; }
+    .form-notice:not(:has(> :not(.named-by-bar))) { display: none; }
+  }
   :is(#rewrite-toggle, #video-rewrite-toggle)[aria-disabled=true] {
     color: var(--text-2); border-style: dashed; cursor: help; }
   .menu-help { margin: 8px 12px 12px; }
   .menu .item-note { color: var(--text-2); }
-  .gallery-action-help { margin: 4px 0 8px; font-size: 11px; }
-  .labeled-action { display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 3px; min-width: 44px; min-height: 44px; }
-  .control-label { display: block; max-width: 76px; font: 11px/1.2 var(--sans);
-    text-align: center; white-space: normal; }
-  .icon-btn.labeled-action { width: auto; height: auto; min-height: 48px; padding: 4px 6px; }
+  /* A model with no files on disk: the first run waits on a download, so the row says it first. */
+  .menu .item-note.model-missing { color: var(--text); font-weight: 600; }
+  /* The gallery buttons say what they do. Their longer note is read to a screen reader through
+     aria-describedby, and is not drawn. */
+  .gallery-action-help { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  /* A control names itself in words beside its icon. An action everyone reads from its icon, or
+     one repeated on every item, shows the icon alone: its name stays in aria-label, and hover or
+     keyboard focus shows that name as a tip. Every target keeps 44 px. */
+  .labeled-action { display: inline-flex; flex-direction: row; align-items: center;
+    justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; }
+  .control-label { display: block; font: 12px/1.2 var(--sans); white-space: nowrap; }
+  .icon-btn.labeled-action { width: auto; height: auto; min-height: 44px; padding: 4px 10px; }
+  .labeled-action.icon-only { position: relative; gap: 0; padding: 0; min-width: 44px; }
+  .labeled-action.icon-only .control-label { display: none; }
+  .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { content: attr(aria-label); position: absolute; z-index: 30;
+    bottom: calc(100% + 6px); right: 0; width: max-content; max-width: 220px;
+    padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--chrome);
+    font: 12px/1.3 var(--sans); white-space: normal; text-align: center; pointer-events: none;
+    opacity: 0; visibility: hidden; transition: opacity .12s; }
+  .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true]):focus-visible::after { opacity: 1; visibility: visible; }
+  /* Most of these sit at the end of a row, so the tip opens toward the row. A play control sits
+     at the start or the middle, so its tip opens the other way. A row inside a scrolled list or a
+     sheet has no room above its first item, so its tip opens to the side, or below. */
+  .video-play-overlay.labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { right: auto; left: 0; }
+  :is(.video-audio-remove, .video-reference-remove, .thumb .remove).labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after {
+    right: calc(100% + 6px); bottom: auto; top: 50%; transform: translateY(-50%); }
+  .video-audio-badge.labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after {
+    right: auto; left: calc(100% + 6px); bottom: auto; top: 50%; transform: translateY(-50%); }
+  :is(.sheet, .topbar) .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true])::after { bottom: auto; top: calc(100% + 6px); }
+  @media (hover: hover) {
+    .labeled-action.icon-only[aria-label]:not(.is-busy, [aria-expanded=true]):hover::after { opacity: 1; visibility: visible; transition-delay: .35s; }
+  }
   .stage-bar .actions { align-items: stretch; max-width: none; }
-  .stage-bar :is(.btn, .icon-btn).labeled-action { width: auto; min-height: 48px; padding: 4px 6px; flex: none; }
+  .stage-bar :is(.btn, .icon-btn).labeled-action { width: auto; min-height: 44px; padding: 4px 10px; flex: none; }
   .stage-bar .labeled-action .icon { width: 16px; height: 16px; }
   .stage-bar .preview-actions { align-items: stretch; justify-content: flex-end; flex-wrap: nowrap; gap: 4px;
     flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; }
-  .stage-bar .preview-actions > .menu-anchor { display: flex; flex: 0 1 56px; min-width: 44px; }
-  .stage-bar .preview-actions :is(.btn, .icon-btn).labeled-action { display: inline-grid;
-    grid-template-rows: 20px minmax(14px, 1fr); align-items: center; justify-items: center; gap: 4px;
-    flex: 0 1 56px; width: 56px; min-width: 44px; height: auto; min-height: 56px; padding: 4px 0; }
-  .stage-bar .preview-actions > .menu-anchor > .labeled-action { flex: 1 1 auto; width: 100%; }
+  .stage-bar .preview-actions > .menu-anchor { display: flex; flex: none; }
+  .stage-bar .preview-actions :is(.btn, .icon-btn).labeled-action { flex: none; height: auto; min-height: 44px; }
   .stage-bar .preview-actions .labeled-action .icon { width: 18px; height: 18px; }
-  .stage-bar .preview-actions .control-label { align-self: start; width: 100%; max-width: none; overflow-wrap: anywhere; }
   .stage-bar .preview-actions .rule { flex: 0 0 1px; align-self: center; height: 28px; }
-  .stage-bar .preview-actions .preview-details-toggle { display: inline-grid; }
+  .stage-bar .preview-actions .preview-details-toggle { display: inline-flex; }
+  /* The one-column layout has no room for five labels beside their icons, so the preview's
+     labelled actions put the caption under the icon there, the way a phone toolbar does. */
+  @media (max-width: 900px) {
+    .stage-bar :is(.btn, .icon-btn).labeled-action:not(.icon-only) { flex-direction: column; gap: 3px; padding: 4px 6px; }
+    .stage-bar .labeled-action .control-label { font-size: 11px; }
+  }
   @media (max-width: 900px) {
     .stage-bar .preview-actions { flex: 1 1 100%; }
     .stage-bar .preview-actions .labeled-action.preview-secondary-action { display: none; }
   }
   .stage-bar > .control-help { flex-basis: 100%; margin-top: 0; }
-  .topbar .icon-btn.labeled-action { width: 44px; height: 44px; min-height: 44px; padding: 3px 0; }
+  .topbar .icon-btn.labeled-action { width: auto; height: 44px; min-height: 44px; padding: 0 10px; }
+  /* Keep the model picker clear of Controls when the panel shares the width. */
+  @media (min-width: 600px) and (max-width: 760px) {
+    body:not([data-controls=hidden]) .readout .icon-btn.labeled-action {
+      flex-direction: column; gap: 2px; padding: 0 4px;
+    }
+  }
   #workspace-toggle.labeled-action { position: relative; width: max-content; height: auto;
-    min-width: 52px; min-height: 44px; padding: 3px 14px; }
+    min-width: 52px; min-height: 44px; padding: 3px 22px 3px 10px; }
   .workspace-symbols { display: contents; }
   #workspace-toggle .workspace-caret { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
   .topbar .control-label { font-size: 11px; line-height: 1.1; }
+  /* A phone's header gives its width to the model name: three models start "Qwen-Image-2.1",
+     so a cut name cannot say which one runs. Help and Settings turn icon-only there, with the
+     shared tip (see the tabbed listener in page.html). The workspace switch keeps its icon and
+     caret, and its name stays in aria-labelledby. */
+  @media (max-width: 599px) {
+    #workspace-toggle.labeled-action .control-label { display: none; }
+    #workspace-toggle.labeled-action { padding: 3px 18px 3px 8px; }
+  }
   .count-value { display: flex; align-items: center; justify-content: center; gap: 3px; }
   .region-tools { flex-wrap: wrap; }
-  .region-tools .labeled-action { max-width: 100px; }
   .region-tool-note { flex-basis: 100%; margin: 0; color: var(--text-2); text-align: right; font-size: 11px; }
-  .thumb .remove.labeled-action { flex-direction: row; }
-  .thumb .remove .control-label { font-size: 11px; }
-  .music-title-button.labeled-action { flex-direction: row; gap: 8px; }
+  .music-title-button.labeled-action { gap: 8px; }
   .music-title-button .control-label { flex: none; color: var(--text-2); }
   .music-player { container-type: inline-size; container-name: music-player; }
   .music-transport { display: grid; grid-template-columns: minmax(0, 1fr) 44px 52px 44px minmax(0, 1fr);
@@ -2033,7 +2281,7 @@
   .music-transport .music-seek-back { grid-column: 2; }
   .music-transport .music-play { grid-column: 3; width: 52px; height: 52px; border-radius: 50%; }
   .music-transport .music-seek-forward { grid-column: 4; }
-  .music-transport .music-lyrics-toggle.labeled-action { position: static; transform: none; grid-column: 5;
+  .music-transport .music-lyrics-toggle.labeled-action { position: static; flex-direction: column; gap: 3px; transform: none; grid-column: 5;
     justify-self: end; width: 64px; height: auto; min-height: 52px; padding: 5px 3px; }
   @container music-player (max-width: 360px) {
     .music-transport .music-lyrics-toggle.labeled-action { grid-column: 1 / -1; grid-row: 2; }
@@ -2088,7 +2336,7 @@
 .connect-body { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px; text-align: center; }
 .connect-body img { width: 256px; height: 256px; padding: 10px; border-radius: 8px; background: #fff; }
 .connect-body p { margin: 0; color: var(--text-2); font-size: .9rem; }
-.connect-actions { display: flex; gap: 8px; }
+.connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .connect-actions button {
   padding: 8px 14px;
   border: 1px solid var(--line-strong);
@@ -2097,7 +2345,7 @@
   color: var(--text);
   cursor: pointer;
 }
-.connect-actions #connect-refresh { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
+.connect-actions :is(#connect-start, #connect-pair, #connect-approve) { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
 
 
 .connect-devices { width: 100%; margin-top: 4px; text-align: left; }

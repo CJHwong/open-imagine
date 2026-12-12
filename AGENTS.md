@@ -79,6 +79,10 @@ Run this flow when you add a backend. Also run it when you change one: its capab
    - Run a mutation proof against a copy of the tree, never the shared page directory. Another
      worker may be testing against that tree at the same moment, and a mutation running on it
      looks exactly like a flaky check in the report you read next.
+   - After you restore a mutated file, delete its `__pycache__` entry or touch the file. A `.pyc`
+     records its source's modification time in whole seconds and its size, so a restore within
+     the same second at the same size leaves the mutated bytecode valid, and the next run tests
+     the mutation. That cost one false red run on 2026-12-06.
    - Serve the copy from inside the copy. Start the studio with
      `cd <copy> && uv run --project <repo> python -c "from studio.__main__ import main; main()"`,
      and never with the `studio` console script. The console script puts its own `bin` directory
@@ -93,7 +97,7 @@ Run this flow when you add a backend. Also run it when you change one: its capab
    - `tests/e2e/verify_capabilities.py`, which needs no GPU. It also reads the page's geometry, so run it after a page change and not only after a backend change: a sentence added to the Look note took the closed section past the height it guards, and nothing else noticed.
    - `tests/e2e/verify_backends.py`, against `uv run studio --port <port> --backend <id>`.
    - `tests/e2e/verify_page.py` and `tests/e2e/verify_storage.py`, if the page changed.
-   - `tests/e2e/verify_ui.py`, against `uv run studio --stub --backend qwen21 --all-backends --port <port>`, if a control on the page changed. It needs no GPU, but it switches models, so the server has to offer more than one.
+   - `tests/e2e/verify_ui.py`, against `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`, if a control on the page changed. It needs no GPU, but it switches models, so the server has to offer more than one.
    - `tests/e2e/verify_batch.py`, if a batch changed. It makes four pictures of four subjects and edits them twice, once without a press and once with one, so it needs the GPU and about twenty minutes.
    - In the browser, one generate, one edit, and one cancel during a run.
 10. **Get a review.** Get an independent code review of the change. Fix each finding the way step 7 says, then run steps 8 and 9 again.
@@ -110,6 +114,10 @@ One gateway interface serves every engine. Two transports sit behind it.
 
 1. An engine whose dependencies differ from the studio's runs as a PEP 723 script child. The child
    header pins its packages, and the gateway runs `run --script` with the uv from `UV`.
+   Pin each package with `==` or a git commit, and add `exclude-newer` under `[tool.uv]`,
+   except in a script that reads the PyTorch index, which publishes no upload times. Declare
+   the script in the provider's `environments`, so a prepare is due until uv has built it.
+   `test_child_script_headers.py` and `test_engine_environments.py` fail otherwise.
 2. The launcher is `os.environ.get("UV") or shutil.which("uv")`, made absolute. The parent uv
    exports `UV`, so the child uses the same uv and version as the studio. Refuse with a clear
    message when neither exists.
@@ -124,6 +132,10 @@ One gateway interface serves every engine. Two transports sit behind it.
    directory, arrives through the child's own `--download` step. Check each file against the
    pinned revision, write the set into a cache directory, and put that directory on the child's
    `sys.path`. Do not install it into the engine's environment.
+7. A prepare downloads only in a process a Cancel can kill: `fetch_repository`, `run_step`,
+   `build_script_environment` or a `StdioChild`. A hub call on the studio's own thread cannot be
+   stopped, so a library that downloads inside its load gets the same files fetched first, with
+   the patterns the library itself asks for.
 
 ## Where to fetch a model
 

@@ -6,6 +6,7 @@ to it. No weights are read and nothing is downloaded.
 """
 
 import io
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -257,6 +258,79 @@ def test_the_rewriter_sends_the_request_and_the_sampling_it_was_measured_at(syst
     assert MAX_TOKENS == 16384  # 317 to 505 tokens out, so the budget is never reached
 
 
+def fake_random(events):
+    """mlx.core's global random state as a list of one key, recording each seed it takes."""
+    state = [[1, 2]]
+
+    def seed(value):
+        events.append(("seed", value))
+        state[0][:] = [value, value]
+
+    return {"mlx.core": {"random": SimpleNamespace(state=state, seed=seed), "array": list}}, state
+
+
+def drawing(events, state, *segments):
+    """A stream that notes the random state each segment is drawn from."""
+
+    def stream(*args, **kwargs):
+        for segment in segments:
+            events.append(("draw", list(state[0])))
+            yield Mock(text=segment)
+
+    return Mock(side_effect=stream)
+
+
+SAMPLING = {
+    "image": None,
+    "max_tokens": MAX_TOKENS,
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20,
+    "enable_thinking": False,
+    "verbose": False,
+}
+
+
+@pytest.mark.parametrize("seed", [0, 7])
+def test_a_seeded_rewrite_draws_from_the_seed_with_the_sampler_every_rewrite_uses(system_prompt, seed):
+    """mlx-vlm's own `seed` argument would swap in a sampler that filters in another order,
+    so the seed goes to the global state and the call stays the one an unseeded rewrite
+    makes. The state is put back once the answer is written."""
+    events = []
+    random, state = fake_random(events)
+    generate = drawing(events, state, '{"rewritten_prompt": ', '"a longer one"}')
+    with heavy_modules({**rewriter_stubs(generate, system_prompt), **random}):
+        rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I"}, seed=seed)
+        answer = rewriter.rewrite("a cat", "generate", (), no_writing, never_stop)
+
+    assert answer.prompt == "a longer one"
+    assert generate.call_args.kwargs == SAMPLING
+    assert events == [("seed", seed), ("draw", [seed, seed]), ("draw", [seed, seed])]
+    assert state == [[1, 2]]
+
+
+def test_a_seeded_rewrite_that_is_stopped_still_puts_the_random_state_back(system_prompt):
+    events = []
+    random, state = fake_random(events)
+    generate = drawing(events, state, "one", "two", "three")
+    with heavy_modules({**rewriter_stubs(generate, system_prompt), **random}):
+        rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I"}, seed=7)
+        with pytest.raises(Cancelled):
+            rewriter.rewrite("a cat", "generate", (), no_writing, lambda: len(events) > 2)
+
+    assert state == [[1, 2]]
+
+
+def test_an_unseeded_rewrite_leaves_the_random_state_alone(system_prompt):
+    events = []
+    random, state = fake_random(events)
+    generate = drawing(events, state, '{"rewritten_prompt": "a longer one"}')
+    with heavy_modules({**rewriter_stubs(generate, system_prompt), **random}):
+        Qwen21Rewriter({"generate": "Qwen/PE-T2I"}).rewrite("a cat", "generate", (), no_writing, never_stop)
+
+    assert events == [("draw", [1, 2])]
+
+
 def test_the_answer_is_assembled_from_the_segments_the_stream_yields(system_prompt):
     """The stream hands over a word or two at a time and the last item holds only the
     flushed tail, so the answer is assembled across the loop. This JSON is split in
@@ -462,19 +536,39 @@ def test_the_rewriter_reads_a_smaller_copy_than_the_engine_keeps(system_prompt):
         assert kept.size == (2000, 1500)
 
 
-def test_a_prepare_loads_each_card_in_turn_and_frees_the_last(monkeypatch):
-    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"})
+def test_a_prepare_fetches_then_loads_each_card_in_turn_and_frees_the_last(monkeypatch):
     events = []
+
+    def fetch(repo, allow_patterns):
+        events.append(f"fetch {repo} {allow_patterns == CACHE_FILES}")
+
+    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"}, fetch=fetch)
     monkeypatch.setattr(rewriter, "_resident_for", lambda mode: events.append(f"load {mode}"))
     monkeypatch.setattr(rewriter, "release", lambda: events.append("release"))
 
     rewriter.prepare()
 
-    assert events == ["load generate", "load edit", "release"]
+    assert events == [
+        "fetch Qwen/PE-T2I True",
+        "load generate",
+        "fetch Qwen/PE-I2I True",
+        "load edit",
+        "release",
+    ]
+
+
+def test_a_card_in_a_local_folder_is_loaded_without_a_fetch(monkeypatch, tmp_path):
+    fetch = Mock()
+    rewriter = Qwen21Rewriter({"generate": str(tmp_path)}, fetch=fetch)
+    monkeypatch.setattr(rewriter, "_resident_for", lambda mode: None)
+
+    rewriter.prepare()
+
+    fetch.assert_not_called()
 
 
 def test_a_card_that_fails_to_load_still_frees_what_is_resident(monkeypatch):
-    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I"})
+    rewriter = Qwen21Rewriter({"generate": "Qwen/PE-T2I"}, fetch=Mock())
     released = []
     monkeypatch.setattr(rewriter, "_resident_for", Mock(side_effect=OSError("no network")))
     monkeypatch.setattr(rewriter, "release", lambda: released.append(True))
@@ -483,3 +577,15 @@ def test_a_card_that_fails_to_load_still_frees_what_is_resident(monkeypatch):
         rewriter.prepare()
 
     assert released == [True]
+
+
+def test_a_relative_folder_that_reads_like_a_repository_is_loaded_without_a_fetch(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "checkpoints" / "pe").mkdir(parents=True)
+    fetch = Mock()
+    rewriter = Qwen21Rewriter({"generate": "checkpoints/pe"}, fetch=fetch)
+    monkeypatch.setattr(rewriter, "_resident_for", lambda mode: None)
+
+    rewriter.prepare()
+
+    fetch.assert_not_called()

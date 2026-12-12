@@ -16,7 +16,7 @@ with sync_playwright() as tool:
     # The four tabs come from the page payload, not the first state poll. Hold
     # that poll with a refused request and the row is still complete.
     early = browser.new_context(viewport={"width": 1440, "height": 1000})
-    early.route("**/api/v1/state", lambda route: route.abort())
+    early.route("**/api/v1/state*", lambda route: route.abort())
     first_paint = early.new_page()
     first_paint.goto(URL)
     names = first_paint.locator("#workspace-tabs button").all_inner_texts()
@@ -28,7 +28,7 @@ with sync_playwright() as tool:
     snapshot = context.request.get(URL + "/api/v1/state").json()
     snapshot["active"] = None
     snapshot["operations"] = []
-    context.route("**/api/v1/state", lambda route: route.fulfill(json=snapshot))
+    context.route("**/api/v1/state*", lambda route: route.fulfill(json=snapshot))
     tabs = [context.new_page(), context.new_page()]
     errors = []
     for tab in tabs:

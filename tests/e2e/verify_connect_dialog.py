@@ -6,6 +6,7 @@ Run against a stub: `uv run --with playwright python tests/e2e/verify_connect_di
 import json
 import sys
 from itertools import product
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -30,12 +31,67 @@ def check(name, condition, detail=None):
 
 def connect_fixture(route):
     path = urlsplit(route.request.url).path
-    if path == "/connect/qr.svg":
+    if path == "/connect/status":
+        route.fulfill(json={"available": True, "running": True})
+    elif path == "/connect/qr.svg":
         route.fulfill(content_type="image/svg+xml", body=SYNTHETIC_CODE)
     elif path == "/connect/devices":
         route.fulfill(json={"active": 0, "total": 0, "devices": []})
     else:
         route.abort()
+
+
+class PairingFixture:
+    """A first phone pairs: Pair opens an invitation, the phone asks, Allow starts phone access."""
+
+    def __init__(self):
+        self.state = "idle"
+
+    def __call__(self, route):
+        path = urlsplit(route.request.url).path
+        running = self.state == "approved"
+        if path == "/connect/status":
+            route.fulfill(json={"available": True, "running": running, "hasDevices": running})
+        elif path == "/connect/pair/start":
+            self.state = "waiting"
+            route.fulfill(json={})
+        elif path == "/connect/pair/status":
+            invitation = {"state": self.state, "invitationId": "invite-1", "expiresIn": 120}
+            if self.state == "waiting":
+                self.state = "pending"
+            if invitation["state"] == "pending":
+                invitation.update(requestId="request-1", label="Test phone", fingerprint="0123456789ab")
+            route.fulfill(json=invitation)
+        elif path == "/connect/pair/approve":
+            self.state = "approved"
+            route.fulfill(json={})
+        elif path in ("/connect/qr.svg", "/connect/pair/qr.svg"):
+            route.fulfill(content_type="image/svg+xml", body=SYNTHETIC_CODE)
+        elif path == "/connect/devices":
+            route.fulfill(json={"active": 0, "total": 0, "devices": []})
+        else:
+            route.abort()
+
+
+def verify_first_pairing(browser):
+    context = browser.new_context(viewport={"width": 1440, "height": 780}, locale="en")
+    context.route("**/connect/**", PairingFixture())
+    page = context.new_page()
+    try:
+        page.goto(URL + "/?lang=en")
+        open_settings(page, "phone")
+        page.locator("#settings-phone-open").click()
+        page.locator("#connect-pair").click()
+        expect(page.locator("#connect-approve")).to_be_visible(timeout=10000)
+        page.locator("#connect-approve").click()
+        code = page.locator("#connect-qr")
+        expect(code).to_be_visible(timeout=3000)
+        source = code.get_attribute("src") or ""
+        check("after Allow, the reconnect code shows at once", source.startswith("/connect/qr.svg"), source)
+    except AssertionError as error:
+        check("after Allow, the reconnect code shows at once", False, str(error))
+    finally:
+        context.close()
 
 
 def open_pairing(page):
@@ -109,11 +165,98 @@ def verify_case(browser, width, locale):
         context.close()
 
 
+I18N = Path(__file__).resolve().parents[2] / "studio/l4_frameworks_and_drivers/web/i18n"
+# What the Android app adds before the page loads: its bridge. It sets the flag after the load.
+BRIDGE = "window.PhoneBridge = {postMessage: (m) => (window.__posted = window.__posted || []).push(m)};"
+DOT_COLOR = "getComputedStyle(document.querySelector('.settings-phone-app-dot')).backgroundColor"
+MODEL_NAME = """() => {
+  const name = document.querySelector('#backend-toggle .name');
+  return {text: name.textContent, truncated: name.scrollWidth > name.clientWidth};
+}"""
+
+
+def verify_phone_app(browser, width, locale, in_app, touch=None):
+    words = json.loads((I18N / f"{locale}.json").read_text(encoding="utf-8"))
+    # A phone is a touch screen at phone width. A narrow window on the host is not.
+    touch = width < 600 if touch is None else touch
+    context = browser.new_context(viewport={"width": width, "height": 780}, locale=locale, has_touch=touch)
+    if in_app:
+        context.add_init_script(BRIDGE)
+    page = context.new_page()
+    case = f"{width}px {locale} {'in the app' if in_app else 'in a browser'}{'' if touch == (width < 600) else ', no touch'}"
+    try:
+        page.goto(URL + "/?lang=" + locale)
+        page.wait_for_function("!document.querySelector('#backend-toggle').disabled")
+        if in_app:
+            page.evaluate("document.documentElement.dataset.phoneApp = 'reachable'")
+        name = page.evaluate(MODEL_NAME)
+        check(case + ": the model name shows in full", not name["truncated"], name)
+        check(case + ": the header holds no phone control", page.locator(".topbar #phone-connection").count() == 0)
+        open_settings(page, "phone")
+        pair = page.locator("#settings-panel-phone .settings-card:has(#settings-phone-open)")
+        check(case + ": one pairing card exists", pair.count() == 1, pair.count())
+        # The pairing code stays on a computer: never in the app, and not on a touch phone.
+        phone = width < 600 and touch
+        if in_app or phone:
+            check(case + ": the pairing card is hidden", pair.is_hidden())
+        else:
+            check(case + ": the pairing card shows", pair.is_visible())
+        local = page.locator("#settings-phone-local")
+        if phone and not in_app:
+            check(case + ": a phone browser says where pairing happens", local.is_visible())
+            check(case + ": in the page's language", local.inner_text() == words["connect.local"], local.inner_text())
+        else:
+            check(case + ": no host-computer line", local.is_hidden())
+        row = page.locator("#settings-phone-app")
+        if not in_app:
+            check(case + ": the app's connection row is absent", row.is_hidden())
+            return
+        check(case + ": the app's connection row shows", row.is_visible())
+        state = page.locator("#settings-phone-app-state")
+        expect(state).to_have_text(words["settings.phoneAppReachable"])
+        check(case + ": the row says the studio answers", True)
+        dot = page.evaluate(DOT_COLOR)
+        check(case + ": the row's dot is green", dot == "rgb(59, 107, 74)", dot)
+        # The dialog opens with a scale animation, which shrinks every box it measures.
+        page.wait_for_function("document.getAnimations().length === 0")
+        options = page.locator("#settings-phone-app-options")
+        box = options.bounding_box()
+        check(case + ": Options gives a 44 px target", box["width"] >= 44 and box["height"] >= 44, box)
+        check(case + ": Options is in the page's language", options.inner_text() == words["settings.phoneAppOptions"])
+        options.click()
+        check(case + ": Options opens the app's sheet", page.evaluate("window.__posted") == ["connection"])
+        page.evaluate("document.documentElement.dataset.phoneApp = 'reconnecting'")
+        expect(state).to_have_text(words["settings.phoneAppReconnecting"])
+        check(case + ": the row follows an outage", True)
+        dot = page.evaluate(DOT_COLOR)
+        check(case + ": the row's dot turns amber", dot == "rgb(154, 107, 47)", dot)
+        page.evaluate("document.documentElement.dataset.phoneApp = 'unreachable'")
+        expect(state).to_have_text(words["settings.phoneAppUnreachable"])
+        check(case + ": the row says when recovery gives up", True)
+        dot = page.evaluate(DOT_COLOR)
+        check(
+            case + ": the row's dot leaves amber when recovery gives up",
+            dot not in ("rgb(59, 107, 74)", "rgb(154, 107, 47)"),
+            dot,
+        )
+    except Exception as error:
+        check(case + ": the phone app row", False, str(error))
+    finally:
+        context.close()
+
+
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     try:
-        for width, locale in product((1440, 390), ("en", "zh-TW")):
-            verify_case(browser, width, locale)
+        # A phone never opens the pairing dialog, so its layout is checked at desktop width.
+        for locale in ("en", "zh-TW"):
+            verify_case(browser, 1440, locale)
+        verify_first_pairing(browser)
+        for locale, in_app in product(("en", "zh-TW"), (False, True)):
+            verify_phone_app(browser, 390, locale, in_app)
+        verify_phone_app(browser, 1440, "en", True)
+        verify_phone_app(browser, 1440, "en", False)
+        verify_phone_app(browser, 550, "en", False, touch=False)
     finally:
         browser.close()
 

@@ -54,6 +54,8 @@ def test_live_minimax_h3_image_cuda_generates_a_picture():
             payload = json.loads(answer.read())
         picture = Image.open(io.BytesIO(base64.b64decode(payload["images"][0]["png_base64"])))
         assert picture.size == (1024, 1024)
+        # The transformer hook counted each denoise step; zero means it never fired.
+        assert payload["images"][0]["steps"] == 6
     finally:
         studio.shutdown()
         server.shutdown()

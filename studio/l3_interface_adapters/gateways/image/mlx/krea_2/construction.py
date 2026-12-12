@@ -33,8 +33,11 @@ PROVIDER = ModelProvider(
     "krea_2",
     "image",
     krea2_backend,
+    settings=(("krea_2", frozenset({"model_dir", "quantize", "loras"})),),
     estimator=memory_estimator,
     storage_assets=storage_assets,
     storage_name="Krea 2",
     resident_gib=KREA2_WEIGHTS_GIB,
+    # The weight-file floor is not a measured resident upper, so it grants no credit.
+    resident_credit_gib=0.0,
 )

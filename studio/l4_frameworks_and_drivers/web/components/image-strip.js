@@ -296,30 +296,38 @@ function compare(pic, entry) {
   range.value = '50';
   split();
   if (entry.swept || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  entry.swept = true;
-  sweep(range, split);
+  sweep(range, split, entry);
 }
 
 // The wipe paints in the frame the browser is about to draw, so the property it
 // writes is read back on the next paint and the sweep is smooth. It stops when
 // the print goes or a person takes the control. The whole of the before picture
 // holds while the print takes focus, and the divider then walks back to the middle.
-function sweep(range, split) {
+const sweepStarts = new WeakMap();
+function sweep(range, split, entry) {
   const delay = 650;      // once the print is in focus, while its grain still settles
   const length = 650;
-  let start = null;
-  range.value = '100';
-  split();
-  requestAnimationFrame(function frame(now) {
-    if (!range.isConnected || range.dataset.touched) return;
-    if (start === null) start = now + delay;
-    const progress = Math.min(1, Math.max(0, (now - start) / length));
+  function paint(now) {
+    const progress = Math.min(1, Math.max(0, (now - sweepStarts.get(entry)) / length));
     range.value = String(Math.round(50 + 50 * Math.pow(1 - progress, 3)));
     split();
-    if (progress < 1) requestAnimationFrame(frame);
+    return progress;
+  }
+  function finish() {
+    entry.swept = true;
+    sweepStarts.delete(entry);
+  }
+  // A gallery update can replace the range before or during its first sweep.
+  // Resume on the original clock, leaving the detached range alone.
+  if (!sweepStarts.has(entry)) sweepStarts.set(entry, performance.now() + delay);
+  paint(performance.now());
+  requestAnimationFrame(function frame(now) {
+    if (!range.isConnected || entry.swept) return;
+    if (paint(now) < 1) requestAnimationFrame(frame);
+    else finish();
   });
-  range.addEventListener('pointerdown', function () { range.dataset.touched = '1'; }, { once: true });
-  range.addEventListener('keydown', function () { range.dataset.touched = '1'; }, { once: true });
+  range.addEventListener('pointerdown', finish, {once: true});
+  range.addEventListener('keydown', finish, {once: true});
 }
 
 // ---- The ways out of the gallery ------------------------------------------------

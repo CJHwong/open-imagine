@@ -78,8 +78,8 @@ ESTIMATES = {"bf16": BF16_ESTIMATE, "nvfp4": NVFP4_ESTIMATE}
 
 # backend id -> what sets the entry apart in the picker, which shows no badge.
 DESCRIPTIONS = {
-    "yue_2": "Full songs with an editable score of melody and chords, and covers. Runs on CUDA.",
-    "yue_2_nvfp4": "YuE2 with 4-bit lyric stages, about three times faster than bf16, with the same score editing and covers. Runs on CUDA.",
+    "yue_2": "Full songs with an editable score of melody and chords, and covers.",
+    "yue_2_nvfp4": "YuE2 with 4-bit lyric stages, about three times faster than bf16, with the same score editing and covers.",
 }
 
 

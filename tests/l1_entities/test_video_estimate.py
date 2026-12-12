@@ -10,7 +10,7 @@ import pytest
 
 from studio.l1_entities.estimate_stages import Stage
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoEstimate
-from studio.l1_entities.video_estimate import FAST_MODE, estimate_clip, run_seconds, tokens
+from studio.l1_entities.video_estimate import FAST_MODE, PICTURES, estimate_clip, run_seconds, source_tokens, tokens
 
 # The fit gives 10 s for any clip, which the runner scales to 30 s. The loads and the prompt
 # pass add 60 s, and 20 s of that is the prompt pass.
@@ -97,6 +97,18 @@ def test_a_short_edit_costs_the_loads_at_least():
     assert (estimate.setup_seconds, estimate.per_item_seconds, estimate.total_seconds) == (40.0, 0.0, 40.0)
 
 
+def test_an_edit_takes_its_own_setup_when_the_generate_fit_moved_without_it():
+    moved = replace(FLAT, fixed_seconds=30.0, edit_setup_seconds=40.0)
+
+    short = estimate_clip(moved, 256, 256, 9, adapter=EFFECT)
+    long = estimate_clip(moved, 960, 544, 121, adapter=EFFECT)
+
+    # The floor and the reported setup stay at 40 s, not the 10 s that 30 less 20 would give.
+    assert (short.setup_seconds, short.total_seconds) == (40.0, 40.0)
+    assert (long.setup_seconds, long.total_seconds) == (40.0, 820.0)
+    assert estimate_clip(moved, 960, 544, 121, enhance=False).setup_seconds == 10.0
+
+
 def test_an_effect_that_conditions_stage_2_refines_for_three_more_steps():
     refining = replace(EFFECT, stage_2_conditioning=True)
 
@@ -118,6 +130,24 @@ def test_fast_mode_is_counted_at_the_default_speed_and_says_so():
 
     assert estimate.total_seconds == 90.0
     assert estimate.excludes == ("weight download", FAST_MODE)
+
+
+def test_pictures_without_a_measured_cost_are_not_in_the_figure_and_it_says_so():
+    estimate = estimate_clip(FLAT, 960, 544, 121, pictures=2)
+
+    assert estimate.total_seconds == estimate_clip(FLAT, 960, 544, 121).total_seconds
+    assert estimate.excludes == ("weight download", PICTURES)
+    assert PICTURES not in estimate_clip(FLAT, 960, 544, 121).excludes
+
+
+def test_pictures_with_a_measured_cost_are_in_the_figure_and_leave_the_excludes():
+    model = replace(FLAT, stage_2=(1.0, 0.0), picture_tokens=3.78)
+
+    estimate = estimate_clip(model, 960, 544, 121, pictures=2)
+
+    assert estimate.excludes == ("weight download",)
+    bare = estimate_clip(model, 960, 544, 121).total_seconds
+    assert estimate.total_seconds is not None and bare is not None and estimate.total_seconds > bare
 
 
 def test_fast_forwards_counts_the_fast_steps_and_drops_the_exclude():
@@ -215,3 +245,75 @@ def test_the_stages_add_up_to_the_rounded_total_and_none_is_negative(frames, sid
     assert round(sum(stage.seconds for stage in estimate.stages), 1) == estimate.total_seconds
     assert round(sum(stage.seconds for stage in estimate.stages[:-1]), 1) == estimate.setup_seconds
     assert all(stage.seconds >= 0 for stage in estimate.stages)
+
+
+def test_a_lora_s_forwards_replace_the_model_s_in_the_steps_and_the_time():
+    model = replace(FLAT, forwards=8, stage_2=(1.0, 0.0))
+    plain = estimate_clip(model, 960, 544, 121)
+    fewer = estimate_clip(model, 960, 544, 121, forwards=6)
+    assert fewer.steps == 6 and plain.steps != 6
+    assert fewer.total_seconds is not None and plain.total_seconds is not None
+    assert fewer.total_seconds < plain.total_seconds
+    assert estimate_clip(None, 960, 544, 121, forwards=6).steps == 6
+
+
+SOURCED = VideoEstimate(
+    load=(0.0, 0.0),
+    stage_1=(0.0, 0.0),
+    stage_2=(1.0, 0.0),
+    decode=(0.0, 0.0),
+    forwards=2,
+    source_edge=288,
+    source_rows=(0.05, 1.11),
+    source_seconds=(12.0, 7.24),
+)
+
+
+def test_a_source_keeps_its_short_edge_and_caps_its_long_side_by_the_area_the_edge_allows():
+    # 1024 x 576 on a 288 edge is 512 x 288, past the cap of 288 x 504; 16 latent frames of 15 x 9.
+    assert source_tokens(SOURCED, 1024, 576, 124) == pytest.approx(2.16)
+    # A clip narrower than the edge keeps the source on its own short edge.
+    assert source_tokens(replace(SOURCED, source_edge=576), 512, 288, 124) == pytest.approx(16 * 15 * 9 / 1000)
+    assert source_tokens(replace(SOURCED, source_edge=0), 1024, 576, 124) == 0.0
+
+
+def test_a_priced_source_adds_its_rows_to_each_step_and_its_encode_once():
+    # Two steps on the clip's 9.216 thousand tokens and the source's rows, then the encode once:
+    # 2 x (9.216 + 0.05 x 16 + 1.11 x 2.16) + 12.0 + 7.24 x 2.16 = 52.47 s, to the nearest 10 s.
+    assert estimate_clip(SOURCED, 1024, 576, 124).total_seconds == 20.0
+    assert estimate_clip(SOURCED, 1024, 576, 124, source=True).total_seconds == 50.0
+
+
+def test_a_model_without_a_source_edge_prices_no_source():
+    model = replace(SOURCED, source_edge=0)
+
+    assert estimate_clip(model, 1024, 576, 124, source=True) == estimate_clip(model, 1024, 576, 124)
+
+
+def test_a_source_on_its_own_canvas_keeps_its_shape_and_reads_only_its_window():
+    own = VideoEstimate(load=(0.0, 0.0), stage_1=(0.0, 0.0), stage_2=(1.0, 0.0), decode=(0.0, 0.0), source_edge=1280)
+
+    capped = source_tokens(own, 1280, 256, 73)
+    kept = source_tokens(replace(own, source_area=0.0), 1280, 256, 73)
+    window = source_tokens(replace(own, source_area=0.0, source_frames=17), 1280, 256, 145)
+
+    # 256 x 1280 is 8 x 40 cells; diffusers' rule would cut the long side to 448, 14 cells.
+    assert (capped, kept, window) == (10 * 8 * 14 / 1000, 10 * 8 * 40 / 1000, 3 * 8 * 40 / 1000)
+
+
+def test_a_forward_steps_up_only_past_the_declared_canvas():
+    stepped = VideoEstimate(
+        load=(0.0, 0.0),
+        stage_1=(0.0, 0.0),
+        stage_2=(1.0, 0.0),
+        decode=(0.0, 0.0),
+        forwards=1,
+        large_canvas=(1280 * 704, 2.0),
+    )
+    plain = replace(stepped, large_canvas=(0, 1.0))
+
+    at_the_line = run_seconds(stepped, 1280, 704, 73)
+    past_it = run_seconds(stepped, 1280, 800, 73)
+
+    assert at_the_line == run_seconds(plain, 1280, 704, 73)
+    assert past_it == 2 * run_seconds(plain, 1280, 800, 73)

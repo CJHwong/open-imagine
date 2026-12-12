@@ -23,7 +23,7 @@ from studio.l4_frameworks_and_drivers.main import IMAGE_BACKEND_FACTORIES, creat
 @contextmanager
 def stub():
     config = load_config(Path("studio.toml"), backend="qwen_image_2_1", visible=tuple(IMAGE_BACKEND_FACTORIES))
-    config = replace(config, visible_voice_backends=("drama_3",))
+    config = replace(config, default_voice_backend="drama_3", visible_voice_backends=("drama_3",))
     studio = create_studio(config, stub=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -40,11 +40,11 @@ def stub():
 def spell(seconds):
     """The page's own rounding, from lib/time-format.js."""
     if seconds < 90:
-        return str(max(5, math.floor(seconds / 5 + 0.5) * 5)) + "s"
+        return str(max(5, math.floor(seconds / 5 + 0.5) * 5)) + " s"
     minutes = int(seconds // 60)
     rest = math.floor((seconds % 60) / 15 + 0.5) * 15
     if rest and rest < 60:
-        return str(minutes) + " min " + str(rest) + "s"
+        return str(minutes) + " min " + str(rest) + " s"
     return str(minutes + (1 if rest else 0)) + " min"
 
 

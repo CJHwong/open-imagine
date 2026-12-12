@@ -2,8 +2,10 @@
 
 import gzip
 import hashlib
+import ipaddress
 import json
 import logging
+import socketserver
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +24,7 @@ from studio.l1_entities.errors import (
     StudioError,
     UnreadableImage,
     UploadBusy,
+    refusal_fields,
 )
 from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.video_capabilities import MAX_CLIP_MEGABYTES
@@ -35,7 +38,11 @@ from studio.l3_interface_adapters.controllers.image_import_controller import (
 )
 from studio.l3_interface_adapters.controllers.video_controller import VideoController
 from studio.l3_interface_adapters.presenters.html_presenter import HtmlPresenter
-from studio.l3_interface_adapters.presenters.json_presenter import lora_document, rewrite_document
+from studio.l3_interface_adapters.presenters.json_presenter import (
+    lora_document,
+    lora_skip_document,
+    rewrite_document,
+)
 from studio.l4_frameworks_and_drivers.connect import ConnectTransport, pair_url, qr_svg
 
 # Where the page's own files live. GET /page/<name> serves one of them, and a
@@ -182,6 +189,11 @@ PRIVATE_KEY_ELSEWHERE = f"{PRIVATE_KEY_HEADER} works only with POST /api/v1/oper
 LOGGER = logging.getLogger("studio.http")
 
 
+def _not_ready(error: ModelNotReady, line: str) -> dict[str, str]:
+    """A refusal the page acts on: it prepares the named model, then sends the request again."""
+    return {"error": line, "code": "model_not_ready", "backend": error.backend_id}
+
+
 def unexpected_answer(path: str) -> dict[str, str]:
     """The sentence an unexpected failure gets, and the log line that keeps the cause.
 
@@ -196,6 +208,19 @@ def unexpected_answer(path: str) -> dict[str, str]:
 class StudioHTTPServer(ThreadingHTTPServer):
     expire: Callable[[], None]
     _next_expiry_check = 0.0
+
+    def server_bind(self) -> None:
+        """Bind without asking a resolver to name this address.
+
+        `HTTPServer.server_bind` stores `socket.getfqdn(host)` in `server_name`. That is
+        a reverse lookup with no timeout. It was in the sample of the stalled Mac suite on
+        2026-12-05. No route reads `server_name`: the Host check compares the request's
+        header with the bound address. The bound host serves the field instead.
+        """
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host.decode() if isinstance(host, (bytes, bytearray)) else host
+        self.server_port = port
 
     def service_actions(self) -> None:
         now = time.monotonic()
@@ -242,6 +267,14 @@ def make_handler(
                 self._send("forbidden", status=403, content_type="text/plain")
                 return
             path = urlsplit(self.path).path
+            if path == "/connect/status":
+                if not self._refused_private_key():
+                    self._connect_status()
+                return
+            if path in ("/connect/pair/status", "/connect/pair/qr.svg"):
+                if not self._refused_private_key():
+                    self._pair_phone(path.rsplit("/", 1)[-1])
+                return
             if path == "/connect/qr.svg":
                 self._connect_qr()
                 return
@@ -323,12 +356,13 @@ def make_handler(
             if path.startswith("/api/v1/"):
                 self._api_post(path)
                 return
-            if path == "/connect/refresh":
-                if self._refused_private_key():
-                    return
-                self._refresh_connect()
-                return
             if self._refused_private_key():
+                return
+            if path in ("/connect/pair/start", "/connect/pair/approve", "/connect/pair/cancel"):
+                self._pair_phone(path.rsplit("/", 1)[-1])
+                return
+            if path in ("/connect/start", "/connect/stop", "/connect/refresh"):
+                self._change_connect(path)
                 return
             if path == "/image/normalize":
                 self._normalize_image()
@@ -345,7 +379,7 @@ def make_handler(
             try:
                 form = self._read_form()
             except InvalidJob as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
             except UploadBusy as error:
                 self._send_busy(error)
@@ -410,10 +444,59 @@ def make_handler(
             else:
                 self._send("not found", status=404, content_type="text/plain")
 
+        def _connect_status(self) -> None:
+            try:
+                self._send_json(
+                    {
+                        "available": connect is not None,
+                        "running": connect is not None and connect.status().running,
+                        "hasDevices": connect is not None and connect.has_devices(),
+                    }
+                )
+            except StudioError as error:
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=503)
+
+        def _local_operator(self) -> bool:
+            host = self.headers.get("Host", "")
+            port = self.connection.getsockname()[1]
+            return (
+                ipaddress.ip_address(self.client_address[0]).is_loopback
+                and host in {f"localhost:{port}", f"127.0.0.1:{port}", f"[::1]:{port}"}
+                and self.headers.get_all("Origin", []) in ([], [f"http://{host}"])
+                and self.headers.get("Sec-Fetch-Site") != "cross-site"
+                and not any(name in self.headers for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host"))
+            )
+
+        def _pair_phone(self, action: str) -> None:
+            if connect is None:
+                self._send_json({"error": "Phone access is disabled."}, status=404)
+                return
+            if not self._local_operator() or connect.status().running:
+                self._send_json({"error": "Pair on this computer with phone access stopped."}, status=403)
+                return
+            try:
+                if action == "qr.svg":
+                    self._send(qr_svg(connect.pairing_uri()), content_type="image/svg+xml")
+                    return
+                if action == "approve":
+                    request_id = self._read_json(include_identity=False).get("requestId")
+                    if not isinstance(request_id, str) or not request_id:
+                        raise InvalidJob("A phone request ID is required.")
+                    connect.pairing_approve(request_id)
+                elif action == "start":
+                    connect.pairing_start()
+                elif action == "cancel":
+                    connect.pairing_cancel()
+                self._send_json(connect.pairing_status())
+            except InvalidJob as error:
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
+            except StudioError as error:
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=409)
+
         def _connect_qr(self) -> None:
             if connect is None or not connect.status().running:
                 self._send(
-                    "The phone connection is off. Set [connect] enabled = true and restart the studio.",
+                    "Phone access is off.",
                     status=404,
                     content_type="text/plain",
                 )
@@ -430,12 +513,16 @@ def make_handler(
                 }
             )
 
-        def _refresh_connect(self) -> None:
+        def _change_connect(self, path: str) -> None:
             if connect is None:
                 self._send("The phone connection is off.", status=404, content_type="text/plain")
                 return
             try:
-                status = connect.refresh()
+                if path == "/connect/stop":
+                    connect.stop()
+                    self._send("", status=204, content_type="text/plain")
+                    return
+                status = connect.start() if path == "/connect/start" else connect.refresh()
             except StudioError as error:
                 self._send(str(error), status=503, content_type="text/plain")
                 return
@@ -623,7 +710,9 @@ def make_handler(
             payload = {}
 
             def reserve():
-                payload.update(self._read_json())
+                # A source that names an earlier result is read now, while the caller's key
+                # is at hand. The studio does not keep the key for the run to read it later.
+                payload.update(api.resolve_sources(self._read_json(), owner))
                 return api.reserve(payload, source=source, owner=owner, queued=True)
 
             operation, status = self._api_result(reserve)
@@ -760,8 +849,10 @@ def make_handler(
                         "height": result.height,
                         "num_frames": result.num_frames,
                         "frame_rate": result.frame_rate,
+                        "duration": round(result.seconds, 4),
                         "seed": result.seed,
                         "loras": lora_document(result.loras),
+                        "lora_skips": lora_skip_document(result.lora_skips),
                     },
                     headers=headers,
                 )
@@ -787,17 +878,19 @@ def make_handler(
             try:
                 return action(), 200
             except OperationMissing as error:
-                return {"error": str(error)}, 404
+                return {"error": str(error), **refusal_fields(error)}, 404
             except Cancelled:
                 return {"error": "Cancelled"}, 409
             except (InvalidJob, UnreadableImage) as error:
-                return {"error": str(error)}, 400
-            except (BackendBusy, ModelNotReady) as error:
-                return {"error": str(error)}, 409
+                return {"error": str(error), **refusal_fields(error)}, 400
+            except ModelNotReady as error:
+                return _not_ready(error, str(error)), 409
+            except BackendBusy as error:
+                return {"error": str(error), **refusal_fields(error)}, 409
             except QueueFull as error:
-                return {"error": str(error)}, 429
+                return {"error": str(error), **refusal_fields(error)}, 429
             except StudioError as error:
-                return {"error": str(error)}, 503
+                return {"error": str(error), **refusal_fields(error)}, 503
             except Exception:
                 return unexpected_answer(self.path), 500
 
@@ -806,7 +899,7 @@ def make_handler(
                 self._send_json({"error": "Video generation is not configured."}, status=503)
                 return
             try:
-                payload = self._read_json()
+                payload = api.resolve_sources(self._read_json()) if api else self._read_json()
                 operation = (
                     api.reserve(
                         {**payload, "kind": "video", "mode": mode or payload.get("mode", "generate")},
@@ -819,7 +912,7 @@ def make_handler(
                     assert api is not None
                     if mode is None:
                         result = api.complete(
-                            operation["id"], lambda: video_controller.run(payload), observed=operation
+                            operation["id"], lambda: video_controller.run(payload), observed=operation, payload=payload
                         )
                     else:
                         result = api.execute_operation(operation, payload)
@@ -832,13 +925,19 @@ def make_handler(
                 self._send_busy(error)
                 return
             except (InvalidJob, UnreadableImage) as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
-            except (BackendBusy, ModelNotReady) as error:
-                self._send_json({"error": str(error)}, status=409)
+            except OperationMissing as error:
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=404)
+                return
+            except ModelNotReady as error:
+                self._send_json(_not_ready(error, str(error)), status=409)
+                return
+            except BackendBusy as error:
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=409)
                 return
             except StudioError as error:
-                self._send_json({"error": str(error)}, status=503)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=503)
                 return
             except Exception:
                 self._send_json(unexpected_answer(self.path), status=500)
@@ -859,13 +958,13 @@ def make_handler(
                 else:
                     cancelled = video_controller.cancel(payload)
             except OperationMissing as error:
-                self._send_json({"error": str(error)}, status=404)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=404)
                 return
             except BackendBusy as error:
-                self._send_json({"error": str(error)}, status=409)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=409)
                 return
             except InvalidJob as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
             if not cancelled:
                 self._send_json({"error": "This video render is no longer active."}, status=409)
@@ -908,7 +1007,12 @@ def make_handler(
                 return action()
             except Exception as error:  # every failure reaches the page as one line
                 if as_json:
-                    return json.dumps({"error": f"{type(error).__name__}: {error}"}, ensure_ascii=False)
+                    line = f"{type(error).__name__}: {error}"
+                    if isinstance(error, ModelNotReady):
+                        document = _not_ready(error, line)
+                    else:
+                        document = {"error": line, **refusal_fields(error)}
+                    return json.dumps(document, ensure_ascii=False)
                 return presenter.failure(error)
 
         def _normalize_image(self) -> None:
@@ -919,7 +1023,7 @@ def make_handler(
                 self._send_busy(error)
                 return
             except StudioError as error:
-                self._send_json({"error": str(error)}, status=400)
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
                 return
             self._send_bytes(image, 200, media_type)
 
@@ -1076,7 +1180,7 @@ def make_handler(
         def _send_busy(self, error: UploadBusy) -> None:
             """A body refused for room to be read. It is the answer a full queue gets, so
             a client treats both the same way: wait for the studio, then ask again."""
-            self._send_json({"error": str(error)}, status=429)
+            self._send_json({"error": str(error), **refusal_fields(error)}, status=429)
 
         def _send_json(self, payload: dict, status: int = 200, headers: dict[str, str] | None = None) -> None:
             self._send_bytes(

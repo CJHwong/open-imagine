@@ -15,7 +15,7 @@ again. Editing cannot take it: the pinned edit engine hard-codes its Euler loop.
 samples the same sigmas with Euler.
 
 This sits beside the backends rather than inside one, because a backend may not import
-another backend. `viggle_schedule` and `qwen21_turbo_schedule` are here for the same reason.
+another backend. `qwen21_turbo_schedule` is here for the same reason.
 """
 
 from contextlib import contextmanager
@@ -118,11 +118,10 @@ def register_schedules() -> None:
 
 @contextmanager
 def edit_schedule(name: str):
-    """Make `Config`'s own default this schedule for the length of the block.
+    """Select a custom schedule for one edit call.
 
-    The edit call takes no scheduler argument and builds its `Config` without one, so
-    the default is the only way in. Same patch, and same reason, as `viggle_schedule`.
-    The linear schedule is already the default, so it needs no patch.
+    Upstream accepts linear and Viggle schedules only. The custom schedule uses
+    a scoped Config adapter. Linear uses the upstream API without a patch.
     """
     if name == LINEAR:
         yield
@@ -132,7 +131,10 @@ def edit_schedule(name: str):
     original = Config.__init__
 
     def with_schedule(self, *args, **kwargs):
-        kwargs.setdefault("scheduler", name)
+        if kwargs.get("scheduler") == "linear":
+            kwargs["scheduler"] = name
+        else:
+            kwargs.setdefault("scheduler", name)
         original(self, *args, **kwargs)
 
     Config.__init__ = with_schedule

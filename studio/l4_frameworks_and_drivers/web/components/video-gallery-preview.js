@@ -2,8 +2,7 @@ import {LitElement, html, nothing} from '/page/vendor/lit.js';
 import {queueVideoPreview} from '../lib/video-preview-queue.js';
 import {watchVideoPreview} from '../lib/video-preview-clock.js';
 
-// Prepare tiny contact sheets with bounded decoders, then reveal the visible group
-// together; never leave a decoder running for each gallery card.
+// Each ready sheet joins the same clock. Cached sheets need no video decoder.
 const frames = 16, width = 128, height = 72;
 const cache = new Map();
 const motion = matchMedia('(prefers-reduced-motion: reduce)'), previews = new Set();
@@ -146,14 +145,16 @@ class VideoGalleryPreview extends LitElement {
       if (this.still) URL.revokeObjectURL(this.still);
       this.still = URL.createObjectURL(poster);
     };
-    const task = queueVideoPreview(async () => {
-      const result = await contactSheet(source, active, this.cacheKey || source, animate, showPoster);
+    const key = this.cacheKey || source;
+    const prepare = async () => {
+      const result = await contactSheet(source, active, key, animate, showPoster);
       if (!result?.blob || !active()) return result;
       const image = new Image(), url = URL.createObjectURL(result.blob);
       try { image.src = url; await image.decode(); }
       finally { URL.revokeObjectURL(url); }
       return {...result, image};
-    });
+    };
+    const task = cache.get(key)?.blob ? prepare() : queueVideoPreview(prepare);
     task.then(result => {
       if (result && active()) {
         this.seconds = result.seconds;

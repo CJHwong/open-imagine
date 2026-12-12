@@ -14,8 +14,9 @@ GUIDANCE = {
     ),
     "updateSettings": (
         "Change the app-wide memory policy only when the user asks. Send exactly one boolean: "
-        "require_memory_estimate. True requires measured estimates and enough available memory. "
-        "False skips all memory admission checks, including checks against known estimates. The choice persists across restarts; stub servers keep it only for their "
+        "require_memory_estimate. True checks a measured setup against the available memory and runs an unmeasured one unchecked. "
+        "False skips the free-memory check, including checks against known estimates; a request the calibrated machine can never hold is still refused with 400. "
+        "The choice persists across restarts; stub servers keep it only for their "
         "session. This endpoint refuses private-key headers and does not stop already admitted work."
     ),
     "readOpenApi": (
@@ -26,6 +27,7 @@ GUIDANCE = {
     "readStudio": (
         "Start here when asked to make or edit an image, video, speech clip, or song, or to choose a model. "
         "Read each workspace's backends and active ID; capabilities describe its currently selected model. "
+        "Image and Voice list templates by mode. Video and Music list them by model. "
         "To compare another listed model, call readImageBackend, readVideoBackend, readVoiceBackend, or readMusicBackend without "
         "switching or loading it. Copy mode IDs, parameter values, template names, and adapter IDs exactly."
     ),
@@ -56,7 +58,8 @@ GUIDANCE = {
         "202 means accepted, not successful: validation, model loading, and inference may fail in the worker. "
         "Only one operation owns model memory. With a queue, a busy server accepts the request and reports "
         "queue_position; without one, it answers 409. "
-        "When memory checks are enabled, an unmeasured setup returns 503 before acceptance. Measured requests check available memory before execution. When checks are disabled, Studio skips all memory admission checks. "
+        "When memory checks are enabled, an unmeasured setup runs unchecked and its operation carries memory_check: unmeasured. Measured requests, and bounded ones whose figure is an inferred bound rather than a measured peak, check available memory before execution. When checks are disabled, Studio skips the free-memory check. "
+        "Either way, a request whose extrapolated figure passes what the calibrated machine can hold is refused with 400; choose a smaller size or fewer frames. "
         "A run never downloads: a model that is not prepared returns 409 naming kind=prepare, which downloads, packs "
         "and loads that model and its prompt rewriter once and takes no private key. Public results expire after 10 minutes, 32 operations, or 256 MiB, and on restart. Private results stay encrypted on disk for one hour and support repeated downloads. "
         "API batches need no browser continuation; legacy page image batches reserve their next item for 30 seconds."
@@ -265,3 +268,18 @@ GUIDANCE.update(
         "readMusicItemMetadata": "Fetch one completed Music batch item's score, settings and model identities. Indices start at one; fetch completed items even if a later item failed or was cancelled.",
     }
 )
+
+for _operation in (
+    "readStudio",
+    "startOperation",
+    "generateImage",
+    "editImage",
+    "generateVideo",
+    "editVideo",
+    "generateVoice",
+    "generateMusic",
+):
+    GUIDANCE[_operation] += (
+        "\n\nBefore making or editing media, read the selected model's templates, even for a custom request. "
+        "Check the list for the selected mode if the model lists templates by mode."
+    )

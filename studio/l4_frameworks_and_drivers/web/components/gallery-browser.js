@@ -4,6 +4,7 @@ import './gallery-media.js';
 import './gallery-window.js';
 import './gallery-card.js';
 import {pencilLoop} from './gallery-marker.js';
+import {TileWords} from './gallery-tile.js';
 import {galleryView, rememberGalleryView} from '../lib/gallery-view.js';
 import {t} from '../lib/i18n.js';
 import {navigate} from '../lib/navigation.js';
@@ -14,6 +15,7 @@ const WORKSPACE_KEYS = {
   voice: 'gallery.workspace.voice', music: 'gallery.workspace.music',
 };
 const workspaceName = workspace => WORKSPACE_KEYS[workspace] ? t(WORKSPACE_KEYS[workspace]) : workspace;
+const PENDING_SPOTS = [{spot: ':scope > .still', shown: ':scope > .tile-on-still', box: true}];
 
 // Each media owner supplies existing records and actions. This component owns browsing,
 // never media storage, input selection, or generation state.
@@ -36,6 +38,7 @@ class GalleryBrowser extends LitElement {
     this.checked = new Set(); this.working = false; this.busyAction = ''; this.error = '';
     this.restored = false; this.gridScroll = 0;
     this.waitingImages = new WeakSet();
+    this.pendingWords = new TileWords(PENDING_SPOTS);
     this.stripScroll = event => {
       if (event.target.matches?.('.strip')) {
         if (this.restoreScroll || !this.gallery?.getClientRects().length) return;
@@ -55,6 +58,7 @@ class GalleryBrowser extends LitElement {
   disconnectedCallback() {
     this.gallery?.removeEventListener('scroll', this.stripScroll, true);
     this.visibility?.disconnect();
+    this.pendingWords.disconnect();
     super.disconnectedCallback();
   }
   remember(patch = {}) {
@@ -86,6 +90,7 @@ class GalleryBrowser extends LitElement {
     }
   }
   updated() {
+    this.pendingWords.watch(this.querySelector('.gallery-pending-cell'));
     if (!this.restoreScroll) return;
     if (!this.items.length) return;
     if (this.gallery && !this.gallery.getClientRects().length) return;
@@ -218,6 +223,7 @@ class GalleryBrowser extends LitElement {
     if (!this.selecting && !row.batch) this.choose?.(row.item.id);
   }
 
+  // A result with no picture returns null; the card then shows fallback() in its place.
   thumbnail(item) {
     if (item.loadMedia) return html`<gallery-media .identity=${this.workspace + '-' + item.id} .load=${item.loadMedia}
       .video=${this.workspace === 'video'} .blocked=${this.pending}></gallery-media>`;
@@ -232,6 +238,9 @@ class GalleryBrowser extends LitElement {
     if (item.peaks?.length) return svg`<svg class="gallery-wave" viewBox="0 0 160 60" preserveAspectRatio="none" aria-hidden="true">
       ${item.peaks.map((peak, index) => svg`<line x1=${(index + 0.5) * 160 / item.peaks.length}
         x2=${(index + 0.5) * 160 / item.peaks.length} y1=${30 - Math.max(1, peak / maximum * 25)} y2=${30 + Math.max(1, peak / maximum * 25)} />`)}</svg>`;
+    return null;
+  }
+  fallback() {
     return html`<span class=${'gallery-no-preview' + (this.workspace === 'music' ? ' gallery-music-note' : '')}>${this.workspace === 'music' ? '♫' : this.workspace === 'voice' ? t('gallery.audio') : t('gallery.noPreview')}</span>`;
   }
   card(row) {
@@ -242,8 +251,19 @@ class GalleryBrowser extends LitElement {
     return html`<gallery-card .item=${item} .row=${row} workspace=${this.workspace}
       ?selected=${selected} ?playing=${playing} ?checked=${this.checked.has(item.id)}
       ?selecting=${this.selecting} ?working=${this.working} .thumbnail=${entry => this.thumbnail(entry)}
+      .fallback=${() => this.fallback()}
       @pick=${event => event.detail.batch ? this.change('group', event.detail.group) : this.pick(event.detail.item)}
       @check=${event => this.check(event.detail)}></gallery-card>`;
+  }
+  // The pending card draws its words outside its button, as a gallery card does.
+  pendingCard() {
+    const words = html`<span class="video-pending-indicator"></span><span>${t('gallery.pending.generating')}</span>`;
+    return html`<div class="gallery-pending-cell"><button type="button" class=${'frame gallery-card-pick gallery-pending' + (this.pendingSelected ? ' selected' : '')}
+      aria-pressed=${String(Boolean(this.pendingSelected))}
+      aria-label=${t('gallery.pending.show')} @click=${() => this.showPending?.()}>
+      <span class="still"><span class="tile-spot">${words}</span></span>
+      ${this.pendingSelected ? pencilLoop(false) : nothing}
+    </button><span class="tile-words" aria-hidden="true"><span class="tile-on-still">${words}</span></span></div>`;
   }
   render() {
     const items = this.filtered();
@@ -295,12 +315,7 @@ class GalleryBrowser extends LitElement {
           if (this.restoreScroll) return;
           this.gridScroll = event.target.scrollTop; this.remember();
         }}>
-          ${this.pending ? html`<button type="button" class=${'frame gallery-card-pick gallery-pending' + (this.pendingSelected ? ' selected' : '')}
-            aria-pressed=${String(Boolean(this.pendingSelected))}
-            aria-label=${t('gallery.pending.show')} @click=${() => this.showPending?.()}>
-            <span class="still"><span class="video-pending-indicator"></span><span>${t('gallery.pending.generating')}</span></span>
-            ${this.pendingSelected ? pencilLoop(false) : nothing}
-          </button>` : nothing}
+          ${this.pending ? this.pendingCard() : nothing}
           <gallery-window axis="vertical" .items=${this.rows(items)} .selected=${this.selectedId} .renderItem=${row => this.card(row)}></gallery-window>
           ${!items.length ? html`<div class="gallery-no-results"><strong>${this.items.length ? t('gallery.noMatches') : t('gallery.noResults')}</strong>
             ${this.items.length ? html`<button type="button" class="text-btn" @click=${() => {

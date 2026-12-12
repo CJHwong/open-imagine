@@ -12,7 +12,9 @@ class RemoveModelAssetsUseCase:
 
     def execute(self, models, include_runtime, revision):
         if not self._lock.acquire(blocking=False):
-            raise BackendBusy("Wait for the current operation to finish before removing model files.")
+            raise BackendBusy(
+                "Wait for the current operation to finish before removing model files.", "model.remove_busy"
+            )
         try:
             plan = InspectModelStorageUseCase(self._storage).execute(models, include_runtime)
             if not isinstance(revision, str) or revision != plan["revision"]:

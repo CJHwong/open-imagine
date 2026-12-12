@@ -7,6 +7,8 @@
 #   "ltx-core-mlx @ git+https://github.com/dgrauet/ltx-2-mlx@5fed9e2a588102c231658d2a2b7be1ef7bf350b4#subdirectory=packages/ltx-core-mlx",
 #   "ltx-pipelines-mlx @ git+https://github.com/dgrauet/ltx-2-mlx@5fed9e2a588102c231658d2a2b7be1ef7bf350b4#subdirectory=packages/ltx-pipelines-mlx",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """Expose the same Gemma strategies used by the LTX CLI without rendering video.
 
@@ -20,7 +22,22 @@ import sys
 from pathlib import Path
 
 
+def prepare(repository: str) -> None:
+    """Fetch the Gemma the enhancer loads. Running this also builds this file's environment.
+
+    The studio declares the repository so readiness can check it, and the pinned engine names
+    its own default; a pin that moved the default fails the prepare here, not a later rewrite.
+    """
+    named = importlib.import_module("ltx_pipelines_mlx.cli").DEFAULT_GEMMA
+    if named != repository:
+        raise SystemExit(f"The pinned LTX engine loads {named}, and the studio declares {repository}.")
+    importlib.import_module("huggingface_hub").snapshot_download(repository)
+
+
 def main():
+    if sys.argv[1:2] == ["--prepare"]:
+        prepare(sys.argv[2])
+        return
     source, destination = map(Path, sys.argv[1:])
     request = json.loads(source.read_text())
     cli = importlib.import_module("ltx_pipelines_mlx.cli")

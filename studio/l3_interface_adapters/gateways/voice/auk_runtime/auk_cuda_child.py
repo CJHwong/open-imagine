@@ -1,11 +1,13 @@
 #!/usr/bin/env -S uv run
 # /// script
-# requires-python = ">=3.10,<3.13"
+# requires-python = ">=3.11,<3.13"
 # dependencies = [
 #     # the PyTorch build this machine runs; upstream pins torch>=2.7,<2.8
 #     "torch==2.7.1",
 #     "torchaudio==2.7.1",
 #     "torchvision==0.22.1",
+#     # the cuBLAS this machine's GEMMs need; see load_the_newer_cublas
+#     "nvidia-cublas-cu12==12.9.1.4; platform_machine == 'aarch64'",
 #     "transformers==4.57.6",
 #     "auk @ git+https://github.com/Tencent-Hunyuan/AuK.git@6943a1e967409e8c73139a7a345f2a611cfb3dd6",
 #     "qwen-omni-utils==0.0.9",
@@ -13,9 +15,9 @@
 #     "av==17.1.0",
 #     "soundfile==0.13.1",
 #     "soxr==1.1.0",
-#     "omegaconf>=2.3.0",
-#     "safetensors",
-#     "numpy",
+#     "omegaconf==2.4.0",
+#     "safetensors==0.8.0",
+#     "numpy==2.5.5",
 #     "opencc-python-reimplemented==0.1.7",
 # ]
 # [tool.uv]
@@ -46,7 +48,9 @@ USAGE:
 
 import argparse
 import base64
+import contextlib
 import functools
+import importlib.util
 import io
 import json
 import os
@@ -107,6 +111,92 @@ class StepCounter:
         module.forward = counted
 
 
+def shares_memory(torch) -> bool:
+    """Whether the device shares the host's memory, so a cached copy frees nothing."""
+    return bool(torch.cuda.get_device_properties("cuda").is_integrated)
+
+
+def hold_the_thinker_at_bf16(cfm_edit, torch):
+    """Return a CFMEdit whose whole-model upcast to f32 keeps the autocast weights at bf16.
+
+    Upstream loads the thinker at bf16, upcasts the whole model to f32, loads the checkpoint,
+    and moves the model to the device. The thinker then runs under bf16 autocast, which casts
+    each Linear and Conv1d weight back on every call. The upcast holds about 7 GiB of f32 bits
+    that no kernel reads.
+
+    This subclass upcasts every other thinker tensor, so the model ends in the state the
+    post-load cast leaves and the audio is bit-identical. The bf16 weights stay bf16 from the
+    load. They arrive memory-mapped, where a device copy runs at about 128 MB/s, so they are
+    cloned into ordinary memory first; the device move then runs at full speed.
+    """
+
+    class CFMEditHoldingTheThinkerAtBf16(cfm_edit):
+        def to(self, *args, **kwargs):
+            if args == (torch.float32,) and not kwargs:
+                materialize_the_autocast_weights(self.text_encoder, torch)
+                return self
+            return super().to(*args, **kwargs)
+
+    return CFMEditHoldingTheThinkerAtBf16
+
+
+def materialize_the_autocast_weights(thinker, torch) -> None:
+    """Keep the weights autocast casts at their stored dtype, and hold the rest at f32."""
+    for module in thinker.modules():
+        if isinstance(module, (torch.nn.Linear, torch.nn.Conv1d)):
+            module.weight.data = module.weight.data.clone()
+            if module.bias is not None:
+                module.bias.data = module.bias.data.to(torch.float32)
+            continue
+        for parameter in module.parameters(recurse=False):
+            if parameter.is_floating_point():
+                parameter.data = parameter.data.to(torch.float32)
+        for buffer in module.buffers(recurse=False):
+            if buffer.is_floating_point():
+                buffer.data = buffer.data.to(torch.float32)
+
+
+def release_the_freed_host_pages() -> None:
+    """Return the host pages the skipped upcast and its materialized copy left behind.
+
+    A process that allocates several GiB and frees it does not always return the pages to
+    the kernel: glibc keeps them in its arena. The child runs on Linux only, and the pages
+    belong to no one after the move to the device.
+    """
+    import ctypes
+    import gc
+
+    gc.collect()
+    with contextlib.suppress(OSError):
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+
+
+def load_the_newer_cublas() -> None:
+    """Load cuBLAS 12.9 before torch, so its bf16 GEMMs run on tensor cores.
+
+    The aarch64 torch 2.7.1 wheel bundles cuBLAS 12.8.3, and on the DGX Spark (compute
+    capability 12.1) that copy runs every bf16 GEMM as `magma_sgemmEx`, a SIMT kernel: 37.6%
+    of the kernel time in a Flash design. cuBLAS 12.9.1 picks a CUTLASS tensor-core kernel
+    for the same calls: the DiT's 652 x 6144 x 1536 projection fell from 1097 to 158 us.
+    AuK pins torch below 2.8, so the library is swapped, not torch. The two copies share a
+    soname, so the loader takes the one already loaded when torch asks for it.
+
+    The pin is aarch64 only. An x86_64 torch wheel depends on its own cuBLAS, and on that
+    platform this loads the copy torch would load anyway.
+    """
+    try:
+        spec = importlib.util.find_spec("nvidia.cublas")
+    except ModuleNotFoundError:
+        spec = None
+    if spec is None or not spec.submodule_search_locations:
+        return  # no cuBLAS wheel here: torch uses the copy it carries
+    folder = Path(next(iter(spec.submodule_search_locations))) / "lib"
+    import ctypes
+
+    for name in ("libcublasLt.so.12", "libcublas.so.12"):  # cuBLAS links against cuBLASLt
+        ctypes.CDLL(str(folder / name), mode=ctypes.RTLD_GLOBAL)
+
+
 def load_engine(variant: Variant):
     from huggingface_hub import snapshot_download
 
@@ -114,9 +204,13 @@ def load_engine(variant: Variant):
     release = Path(snapshot_download(variant.repository, revision=variant.revision))
     encoder = Path(snapshot_download(ENCODER_REPO, revision=ENCODER_REVISION))
     log("loading")
-    from auk.infer.infer_auk import AukInfer
+    load_the_newer_cublas()
+    import torch
+    from auk.infer import infer_auk
 
-    engine = AukInfer(
+    if shares_memory(torch):
+        infer_auk.CFMEdit = hold_the_thinker_at_bf16(infer_auk.CFMEdit, torch)
+    engine = infer_auk.AukInfer(
         config_path=str(release / "config.yaml"),
         ckpt_path=str(release / variant.checkpoint),
         device="cuda",
@@ -124,6 +218,28 @@ def load_engine(variant: Variant):
         qwen_path=str(encoder),
     )
     engine.steps = StepCounter(engine.model.transformer, variant.steps)
+    return store_the_weights_at_bf16(engine)
+
+
+def store_the_weights_at_bf16(engine):
+    """Hold the weights autocast casts on every call at bf16, not f32.
+
+    Upstream builds the DiT in f32 and runs the whole model in a bf16 autocast context, so
+    every Linear and Conv1d kernel casts its f32 weight down on each call. The low 16 bits
+    are stored, moved and never used: 7 GiB on a DGX Spark. The load already holds the
+    thinker at bf16; this casts the DiT weights after its checkpoint arrives. Embeddings,
+    norms and biases stay f32, because autocast keeps them. A card with its own memory keeps
+    its f32 storage, because the change is not measured there.
+    """
+    import torch
+
+    if not shares_memory(torch):
+        return engine
+    for module in engine.model.modules():
+        if isinstance(module, (torch.nn.Linear, torch.nn.Conv1d)):
+            module.weight.data = module.weight.data.to(torch.bfloat16)
+    torch.cuda.empty_cache()  # without this the f32 blocks stay in the allocator's pool
+    release_the_freed_host_pages()
     return engine
 
 
@@ -155,6 +271,13 @@ def answer(engine, job: dict) -> dict:
     messages = [{"role": "user", "content": content}]
     engine.steps.done = 0
     log(f"step 0/{engine.steps.total}")
+    if job.get("seed_reference") and job.get("seed") is not None:
+        # Upstream's reference encode samples `mean + randn * std` before `sample` seeds the
+        # generator, so a clone drew from whatever state the last call left. The seed set here
+        # reaches only that draw: `sample` seeds again before its own noise.
+        import torch
+
+        torch.manual_seed(int(job["seed"]))
     try:
         audio, rate = engine.generate(
             messages,
@@ -186,6 +309,8 @@ def serve(variant: Variant) -> None:
     """One JSON line in, one out. json.dumps escapes newlines, so a message is one line."""
     replies, sys.stdout = sys.stdout, sys.stderr  # an engine library may print on stdout
     engine = load_engine(variant)
+    import torch
+
     log("ready")
     for line in sys.stdin.buffer:
         if not line.strip():
@@ -198,6 +323,10 @@ def serve(variant: Variant) -> None:
             reply = {"error": f"{type(error).__name__}: {error}"}
         reply["request_id"] = job.get("request_id", "")
         print(json.dumps(reply), file=replies, flush=True)
+        # The allocator keeps the largest call's pool: on the DGX Spark a clone from a 120 s
+        # reference left the child 45 GiB below the start, against about 16 for a short call.
+        # Freeing it after each answer, failed ones included, returns the idle to the short figure.
+        torch.cuda.empty_cache()
 
 
 def main() -> None:

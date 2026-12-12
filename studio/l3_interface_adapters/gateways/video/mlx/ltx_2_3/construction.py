@@ -2,15 +2,21 @@
 
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.model_provider import ModelProvider
+from studio.l3_interface_adapters.gateways.model_configuration.lora_table import SECTION_KEYS as LORA_KEYS
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table import parse_lora_tables
 from studio.l3_interface_adapters.gateways.model_configuration.lora_table_policy import LoraTablePolicy
 from studio.l3_interface_adapters.gateways.video.ltx_runtime.construction import (
+    MLX_VIDEO_KEYS,
     _mlx_video_runner,
     validate_lora_section,
 )
-from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configuration import build_rewriter, enhancer
+from studio.l3_interface_adapters.gateways.video.ltx_runtime.rewriter_configuration import (
+    build_rewriter,
+    enhancer,
+    environments,
+)
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.ltx23_backend_gateway import Ltx23BackendGateway
-from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import storage_assets
+from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import HUB_FILES, storage_assets
 
 LORA_POLICY = LoraTablePolicy(mode_scoped=False)
 
@@ -31,6 +37,7 @@ def ltx23_mlx_backend(
         keyframe_two_stage=True,
         enhanced_prompt=enhanced_prompt,
         loras=loras,
+        hub_files=HUB_FILES,
     )
     return Ltx23BackendGateway(runner, loras)
 
@@ -39,7 +46,9 @@ PROVIDER = ModelProvider(
     "ltx_2_3",
     "video",
     ltx23_mlx_backend,
+    settings=(("ltx_2_3", LORA_KEYS), ("mlx_video", MLX_VIDEO_KEYS)),
     rewriter=build_rewriter,
+    environments=environments,
     storage_assets=storage_assets,
     storage_name="LTX-2.3",
 )

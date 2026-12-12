@@ -24,6 +24,15 @@ def test_stub_is_explicit_stereo_and_cancelable(monkeypatch):
         gateway.run(MusicJob("pop", "a", 7), Mock(), lambda: True)
 
 
+def test_a_run_outlasts_two_busy_polls(monkeypatch):
+    # The page polls every 350 ms during a run (lib/operations.js). A shorter run ends
+    # between two polls, and the status bar never shows it.
+    sleeps = []
+    monkeypatch.setattr("studio.l3_interface_adapters.gateways.stub.music_backend_gateway.time.sleep", sleeps.append)
+    StubMusicBackendGateway(yue2_capabilities()).run(MusicJob("pop", "a", 7), Mock(), lambda: False)
+    assert len(sleeps) == 5 and sum(sleeps) >= 0.7
+
+
 @pytest.mark.parametrize("mode", ["plan", "transcribe"])
 def test_stub_score_workflows_return_composition_without_audio(mode, monkeypatch):
     monkeypatch.setattr("studio.l3_interface_adapters.gateways.stub.music_backend_gateway.time.sleep", lambda _: None)

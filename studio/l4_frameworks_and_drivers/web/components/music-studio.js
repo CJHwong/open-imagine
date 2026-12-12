@@ -10,9 +10,12 @@ import {MINIMUM_ACTIVE_SECONDS, startRecording} from '../lib/recorder.js';
 import {musicScore, musicCoverPrompt, musicCoverImagePrompt, musicCoverNeedsRewrite} from '../lib/music-score.js';
 import {rememberGalleryView, preferredGalleryId, galleryBatch, neighbourOf} from '../lib/gallery-view.js';
 import {openSheet, dismissSheet} from '../lib/sheet.js';
+import {stashCarry, takeCarry, carryFits} from '../lib/switch-carry.js';
+import {trackSeconds} from '../lib/media-facts.js';
+import './audio-card.js';
 import {openRunSheet} from '../lib/run-sheet.js';
 import {navigate, bindSwipe} from '../lib/navigation.js';
-import {html, render} from '/page/vendor/lit.js';
+import {html, nothing, render} from '/page/vendor/lit.js';
 import {encodeMp3} from '../lib/mp3.js';
 import {encodeFiles, filesName, saveBundle} from '../lib/gallery-bundle.js';
 import {pencilLoop, playingMark} from './gallery-marker.js';
@@ -20,12 +23,15 @@ import './gallery-browser.js';
 import './gallery-tile.js';
 import './run-button.js';
 import {configureLookRows} from './look-rows.js';
-import {t, plural} from '../lib/i18n.js';
-import {spell} from '../lib/time-format.js';
+import {t, plural, refusal, number} from '../lib/i18n.js';
+import {clock, seconds, spell} from '../lib/time-format.js';
 
 // What a run emptied, kept for this tab so a reload can still put it back. The reference
 // travels as its stored source id, never as bytes.
 const CLEARED_KEY = 'studio-music-cleared';
+
+// The longest recording the Record button takes. The line under the button states it.
+const RECORD_SECONDS = 120;
 
 // The engine's sampling controls, in the order the form draws them. A blank field keeps
 // the engine's own value for that stage; the request carries only the fields it sets.
@@ -156,7 +162,6 @@ const MUSIC_STYLE_ROWS_EN = [
     ["Falsetto", "Use a light falsetto vocal register with controlled breath and smooth transitions through the supplied lyrics.", "falsetto"],
     ["Whispered", "Deliver the supplied lyrics in a close whispered vocal with soft consonants and audible breath.", "whispered vocals"],
     ["Rap", "Deliver the supplied lyrics as rhythmic rap with clear consonants and precise placement against the beat.", "rap"],
-    ["Wordless vocals", "Use wordless vocal sounds as a melodic instrument with sustained vowels and no intelligible words.", "wordless vocals"],
   ]},
   {name: "Tempo", options: [
     ["Slow", "Keep a slow tempo with a spacious pulse and enough time for each phrase to breathe.", "slow tempo"],
@@ -184,6 +189,14 @@ const MUSIC_STYLE_ROWS_EN = [
     ["French", "Sing the supplied lyrics in French with clear vowel shaping and natural phrasing across each musical line.", "french lyrics"],
   ]},
 ];
+
+// Presets whose sentences ask for opposite things. Both stay in Style; the form says so.
+// A pair names its presets by the English keyword, which does not change with the language.
+const STYLE_CLASHES = [
+  ['plainchant', 'drums'],
+  ['ambient', 'driving rhythm'],
+];
+const LANGUAGE_PRESETS = MUSIC_STYLE_ROWS_EN.find(row => row.name === 'Language').options.map(([, , legacy]) => legacy);
 
 const MUSIC_STYLE_ROWS = MUSIC_STYLE_ROWS_EN.map(row => ({
   name: t('music.row.' + STYLE_ROW_SLUGS[row.name]),
@@ -364,6 +377,7 @@ class MusicStudio extends HTMLElement {
     this.detailsBodies = new Map();
     this.capture = null;
     this.referencePlayer = null;
+    this.referenceSeconds = new WeakMap();
     // Resolves when the reference recording is in the source store. Submit waits for it,
     // so a song never loses the recording it was made from to a slow hash.
     this.referenceReady = null;
@@ -383,13 +397,13 @@ class MusicStudio extends HTMLElement {
         ${recordPlayer()}
         <strong class="music-generation-label">${t('music.generation.generating')}</strong>
         <div class="music-timeline music-generation-timeline">
-          <input type="range" min="0" max="100" step="1" value="0" disabled aria-label="${t('music.generation.progress')}">
-          <div class="music-times num"><span class="music-generation-elapsed">0:00</span><span class="music-generation-percent"></span></div>
+          <progress aria-label="${t('music.generation.progress')}"></progress>
+          <span class="music-generation-elapsed num">0:00</span>
         </div>
         <span class="music-generation-detail"></span>
       </div>
       <div class="music-empty video-empty empty">
-        <div class="video-empty-mark">MUSIC</div>
+        <div class="video-empty-mark">${t('music.empty.mark')}</div>
         <strong>${t('music.empty.title')}</strong>
         <span id="music-empty-hint">${t('music.empty.hint')}</span>
         <button type="button" class="btn" id="music-write">
@@ -400,10 +414,10 @@ class MusicStudio extends HTMLElement {
         <div class="strip-head"><span class="music-count">${plural(0, t('music.shelf.songs'))}</span><gallery-browser workspace="music"></gallery-browser>
           <button type="button" class="text-btn music-background-pause" aria-label="${t('music.audio.pause_label')}" hidden>${t('music.audio.pause')}</button>
           <span class="strip-actions">
-            <button type="button" class="text-btn" id="music-download-all">${t('music.gallery.download_all')}</button>
-            <button type="button" class="text-btn" id="music-clear-all">${t('music.gallery.clear_all')}</button>
+            <button type="button" class="text-btn" id="music-download-all" aria-describedby="music-gallery-download-help">${t('music.gallery.download_all')}</button>
+            <button type="button" class="text-btn" id="music-clear-all" aria-describedby="music-gallery-clear-help">${t('music.gallery.clear_all')}</button>
           </span></div>
-        <p class="caption control-help gallery-action-help"><span>${t('gallery.downloadAll.title')}</span> <span>${t('gallery.clearAll.title')}</span></p>
+        <p class="caption control-help gallery-action-help"><span id="music-gallery-download-help">${t('gallery.downloadAll.title')}</span> <span id="music-gallery-clear-help">${t('gallery.clearAll.title')}</span></p>
         <div class="strip music-strip" role="group" aria-label="${t('music.strip.label')}"></div>
       </section></div>`;
     this.controls = document.getElementById('music-controls');
@@ -429,12 +443,13 @@ class MusicStudio extends HTMLElement {
         <input type="radio" name="music-workflow" id="music-mode-generate" value="generate" checked>
         <label for="music-mode-generate"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg>${t('music.mode.generate')}</label>
         <input type="radio" name="music-workflow" id="music-mode-plan" value="plan">
-        <label for="music-mode-plan"><svg class="icon" aria-hidden="true"><use href="#i-layout"/></svg>${t('music.mode.compose')}</label>
+        <label for="music-mode-plan"><svg class="icon" aria-hidden="true"><use href="#i-score"/></svg>${t('music.mode.compose')}</label>
       </div>
       <input type="hidden" id="music-mode" value="generate">
       <section class="music-generation-fields field prompt-field">
         <div class="field-head"><label for="music-style">${t('music.field.style')}</label></div>
-        <textarea id="music-style" rows="4" placeholder="${t('music.style.placeholder')}" required></textarea>
+        <textarea id="music-style" rows="4" placeholder="${t('music.style.placeholder')}" required aria-describedby="music-style-warning"></textarea>
+        <p class="caption music-note" id="music-style-warning" aria-live="polite"></p>
       </section>
       <section class="music-reference-fields field">
         <div class="field-head">
@@ -444,17 +459,11 @@ class MusicStudio extends HTMLElement {
             <button type="button" class="text-btn" id="music-reference-replace" hidden>${t('music.common.replace')}</button></span></div>
         <input id="music-reference" type="file" hidden accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aiff,.aif">
         <div class="music-reference-drop" id="music-reference-drop">
-          <button type="button" class="refs" id="music-reference-choose" aria-label="${t('music.reference.add')}">
+          <button type="button" class="refs" id="music-reference-choose">
             <span class="refs-empty"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
               <span><strong>${t('music.reference.add')}</strong><span id="music-reference-note"></span></span></span></button>
           <div class="music-reference-preview video-audios" hidden>
-            <div class="video-audio"><div class="video-audio-picture">
-              <button type="button" class="video-audio-badge music-reference-play labeled-action" id="music-reference-play"
-                aria-label="${t('audio.preview.play')}">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l11 7-11 7z"></path></svg><span class="control-label">${t('ui.action.play')}</span></button>
-            </div><span class="video-audio-name" id="music-reference-name"></span>
-              <button type="button" class="video-audio-remove labeled-action" id="music-reference-remove" aria-label="${t('music.reference.remove_label')}">
-                <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.remove')}</span></button></div>
+            <audio-card id="music-reference-card"></audio-card>
           </div>
         </div>
         <p class="caption control-help" id="music-reference-action-help"></p>
@@ -463,7 +472,7 @@ class MusicStudio extends HTMLElement {
             <select id="music-transcription-task"><option value="melody-full">${t('music.keep.melody_full')}</option><option value="melody-vocal">${t('music.keep.melody_vocal')}</option><option value="full">${t('music.planning.full')}</option></select></div>
       </section>
       <section class="music-generation-fields field prompt-field">
-        <div class="music-lyrics-fields field"><div class="field-head"><label for="music-lyrics">${t('music.field.lyrics')}</label></div>
+        <div class="music-lyrics-fields field"><div class="field-head"><label for="music-lyrics">${t('music.field.lyrics')}</label><span class="caption num" id="music-lyrics-count" aria-live="polite"></span></div>
           <textarea id="music-lyrics" rows="6" placeholder="${t('music.lyrics.placeholder')}"></textarea>
           <span class="caption">${t('music.lyrics.hint')}</span>
           <details class="music-tag-guide"><summary>${t('music.lyrics.tags')}</summary>
@@ -533,7 +542,7 @@ class MusicStudio extends HTMLElement {
       </details>
       <dialog class="music-abc-dialog" id="music-abc-dialog" aria-labelledby="music-abc-dialog-title">
         <div class="music-abc-dialog-head"><h2 id="music-abc-dialog-title">${t('music.score.label')}</h2>
-          <button type="button" class="icon-btn close labeled-action" id="music-abc-close" aria-label="${t('music.score.close_label')}">
+          <button type="button" class="icon-btn close labeled-action icon-only" id="music-abc-close" aria-label="${t('music.score.close_label')}">
             <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
         <div class="music-abc-editor">
           <textarea id="music-abc" rows="14" spellcheck="false" aria-labelledby="music-abc-dialog-title"></textarea>
@@ -546,7 +555,7 @@ class MusicStudio extends HTMLElement {
       </dialog>
       <dialog class="sheet record-sheet" id="music-record-sheet" aria-labelledby="music-record-title">
         <div class="sheet-head"><h2 id="music-record-title">${t('music.record.title')}</h2>
-          <button type="button" class="icon-btn close labeled-action" id="music-record-close" aria-label="${t('record.close')}">
+          <button type="button" class="icon-btn close labeled-action icon-only" id="music-record-close" aria-label="${t('record.close')}">
             <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span class="control-label">${t('ui.action.close')}</span></button></div>
         <div class="sheet-body">
           <div class="record-stage">
@@ -616,8 +625,9 @@ class MusicStudio extends HTMLElement {
       closeMenus();
       const trigger = this.controls.querySelector('#music-genre-toggle');
       if (trigger.matches(':disabled') || trigger.closest('[inert]')) return;
+      // The active genre, chosen again, clears itself, as None does.
       const current = this.stylePicks()[MUSIC_STYLE_ROWS[0].name][0] || '';
-      if (button.dataset.musicGenre !== current) this.pickStyle(MUSIC_STYLE_ROWS[0], button.dataset.musicGenre || current);
+      this.pickStyle(MUSIC_STYLE_ROWS[0], button.dataset.musicGenre || current);
       trigger.focus();
     });
     this.controls.querySelector('.music-tag-guide').addEventListener('click', event => {
@@ -630,7 +640,10 @@ class MusicStudio extends HTMLElement {
       const file = referenceInput.files[0];
       if (file) this.setReference(file, file.name || 'reference.wav');
     });
-    this.controls.querySelector('#music-reference-remove').addEventListener('click', () => this.setReference(null));
+    const card = this.controls.querySelector('#music-reference-card');
+    Object.assign(card, {playId: 'music-reference-play', nameId: 'music-reference-name', removeId: 'music-reference-remove',
+      removeLabel: t('music.reference.remove_label')});
+    card.addEventListener('card-remove', () => this.setReference(null));
     this.controls.querySelector('#music-reference-record').addEventListener('click', () => this.toggleRecording());
     const recordSheet = this.controls.querySelector('#music-record-sheet');
     this.controls.querySelector('#music-record-cancel').addEventListener('click', () => this.cancelRecording());
@@ -640,14 +653,33 @@ class MusicStudio extends HTMLElement {
     recordSheet.addEventListener('close', () => {
       if (this.recording || this.recordingPending) this.cancelRecording();
     });
-    this.controls.querySelector('#music-reference-play').addEventListener('click', () => this.toggleReferencePlayback());
+    card.addEventListener('card-play', () => this.toggleReferencePlayback());
     const drop = this.controls.querySelector('#music-reference-drop');
-    drop.addEventListener('dragover', event => { if (!this.busy) { event.preventDefault(); drop.classList.add('dragover'); } });
-    drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
-    drop.addEventListener('drop', event => {
-      event.preventDefault(); drop.classList.remove('dragover');
-      const file = event.dataTransfer.files[0];
-      if (!this.busy && file) this.setReference(file, file.name || 'reference.wav');
+    // A file dropped anywhere on the panel becomes the reference, as in Voice. The reference box
+    // lights up while a file is over the panel, so the drop says where it goes.
+    const carriesFile = event => Array.from(event.dataTransfer?.types || []).includes('Files');
+    this.controls.addEventListener('dragover', event => {
+      if (this.busy || !carriesFile(event)) return;
+      event.preventDefault();
+      drop.classList.add('dragover');
+    });
+    this.controls.addEventListener('dragleave', event => {
+      if (!this.controls.contains(event.relatedTarget)) drop.classList.remove('dragover');
+    });
+    this.controls.addEventListener('drop', event => {
+      drop.classList.remove('dragover');
+      const file = event.dataTransfer?.files[0];
+      if (this.busy || !file) return;
+      event.preventDefault();
+      this.setReference(file, file.name || 'reference.wav');
+    });
+    // A paste reaches the document, so only the Music panel on screen takes it, as Voice does.
+    document.addEventListener('paste', event => {
+      if (this.hidden || this.busy || this.controls.hidden) return;
+      const file = Array.from(event.clipboardData?.files || []).find(item => item.type.startsWith('audio/'));
+      if (!file) return;
+      event.preventDefault();
+      this.setReference(file, file.name || 'reference.wav');
     });
     this.querySelector('.music-background-pause').addEventListener('click', () => this.pausePlayback());
     this.querySelector('#music-download-all').addEventListener('click', event =>
@@ -688,7 +720,11 @@ class MusicStudio extends HTMLElement {
       if (index < 0) return;
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
         : event.key === 'ArrowRight' ? galleryStepIndex(buttons.length, index, 1) : event.key === 'ArrowLeft' ? galleryStepIndex(buttons.length, index, -1) : null;
-      if (next !== null) { event.preventDefault(); buttons[next].click(); buttons[next].focus(); }
+      if (next === null) return;
+      event.preventDefault();
+      if (next === index) return;
+      buttons[next].click();
+      buttons[next].focus();
     });
     window.addEventListener('storage', event => {
       if (event.key === 'studio-music-changed' && this.keeping) {
@@ -717,9 +753,11 @@ class MusicStudio extends HTMLElement {
     this.options = options;
     this.capabilities = options.capabilities;
     const caps = this.capabilities;
-    this.controls.querySelector('#music-style').maxLength = caps.max_style_characters;
-    this.controls.querySelector('#music-lyrics').maxLength = caps.max_lyrics_characters;
-    this.controls.querySelector('#music-abc').maxLength = caps.max_score_characters;
+    // Native maxlength counts UTF-16 units and silently truncates pasted text.
+    // Lyrics over the limit stay whole, so nothing is cut without a word: the count beside
+    // the field turns red and the run waits. A paste from a model with a longer limit, such
+    // as 20000 characters on the Mac against 600 on CUDA, meets the same rule.
+    this.controls.querySelector('#music-lyrics').removeAttribute('maxlength');
     this.controls.querySelector('#music-loading-note').textContent = caps.loading_note;
     if (this.keeping === undefined) this.setKeeping(options.keeping());
     this.sync();
@@ -736,7 +774,7 @@ class MusicStudio extends HTMLElement {
     const cursor = lyrics.selectionStart ?? lyrics.value.length;
     const before = lyrics.value.slice(0, cursor);
     const insertion = (before && !before.endsWith('\n') ? '\n' : '') + tag + '\n';
-    if (lyrics.maxLength > 0 && lyrics.value.length + insertion.length > lyrics.maxLength) {
+    if (Array.from(lyrics.value + insertion).length > this.capabilities.max_lyrics_characters) {
       this.options.notify('error', t('music.error.lyrics_too_long')); return;
     }
     lyrics.focus();
@@ -755,8 +793,21 @@ class MusicStudio extends HTMLElement {
     });
   }
   stylePicks() {
+    return Object.fromEntries(Object.entries(this.styleMatches()).map(([name, options]) => [name, options.map(([label]) => label)]));
+  }
+  styleMatches() {
     const phrases = this.controls.querySelector('#music-style').value.split(/[,\n]/).map(phrase => phrase.trim().toLowerCase());
-    return Object.fromEntries(MUSIC_STYLE_ROWS.map(row => [row.name, row.options.filter(([, sentence, legacy]) => phrases.includes(sentence.toLowerCase()) || phrases.includes(legacy.toLowerCase())).slice(0, 1).map(([label]) => label)]));
+    return Object.fromEntries(MUSIC_STYLE_ROWS.map(row => [row.name, row.options.filter(([, sentence, legacy]) => phrases.includes(sentence.toLowerCase()) || phrases.includes(legacy.toLowerCase())).slice(0, 1)]));
+  }
+  // Says what in Style the run cannot honour, and changes none of it.
+  syncStyleWarning(draft) {
+    const picked = new Map(Object.values(this.styleMatches()).flat().map(([label, , legacy]) => [legacy, label]));
+    const notes = STYLE_CLASHES.filter(([first, second]) => picked.has(first) && picked.has(second))
+      .map(([first, second]) => t('music.style.warning.clash', {first: picked.get(first), second: picked.get(second)}));
+    if (draft.instrumental && LANGUAGE_PRESETS.some(legacy => picked.has(legacy))) notes.unshift(t('music.style.warning.language'));
+    const warning = this.controls.querySelector('#music-style-warning');
+    const text = notes.join('\n');
+    if (warning.textContent !== text) warning.textContent = text;
   }
   pickStyle(row, label) {
     row = MUSIC_STYLE_ROWS.find(candidate => candidate.name === row.name);
@@ -769,7 +820,7 @@ class MusicStudio extends HTMLElement {
     const rowPhrases = new Set(row.options.flatMap(([, sentence, legacy]) => [sentence.toLowerCase(), legacy.toLowerCase()]));
     const remaining = parts.filter(part => !rowPhrases.has(part.toLowerCase()));
     const next = (picked ? remaining : [...remaining, sentence]).join(', ').replace(/\.\s*,\s*/g, '.\n');
-    if (input.maxLength > 0 && next.length > input.maxLength) { this.options.notify('error', t('music.error.style_too_long')); return; }
+    if (Array.from(next).length > this.capabilities.max_style_characters) { this.options.notify('error', t('music.error.style_too_long')); return; }
     input.value = next; input.dispatchEvent(new Event('input', {bubbles: true}));
   }
   draft() {
@@ -778,18 +829,15 @@ class MusicStudio extends HTMLElement {
       .map(key => [key.replaceAll('-', '_'), this.controls.querySelector('#music-' + key).value]));
     return {...values, instrumental: !values.lyrics.trim()};
   }
-  // Run empties what it sent, as the Image workspace does: the words, the reference
-  // recording and the Advanced settings. A cancelled or failed run puts them back. The
-  // recording is not lost: the song it makes points at it, and that song's menu restores
-  // it. The stored record and the link to it stay until the import claims them.
-  blankInputs(resetMode = false) {
+  // Run keeps what says what to make, so the next song is one press: the style with its Look
+  // picks and the lyrics, by the user's decision of 2026-12-11 that the prompt stays, and the
+  // seed and the reference recording, by the decision of 2026-12-12. The rest of Advanced goes
+  // back to its defaults, as before: the song count, the sampler settings, the transcription
+  // task and the score. The score hides while a recording is in, so a kept one could ride
+  // along unseen. A cancelled or failed run puts all of it back.
+  blankAfterRun() {
     const field = id => this.controls.querySelector('#music-' + id);
-    if (resetMode) {
-      const workflow = this.controls.querySelector('input[name="music-workflow"]');
-      if (workflow) workflow.checked = true;
-    }
     const defaults = {
-      seed: '',
       count: '1',
       steps: String(this.capabilities?.default_steps || 32),
       'cfg-scale': '1',
@@ -798,18 +846,25 @@ class MusicStudio extends HTMLElement {
       'transcription-task': 'melody-full',
       temperature: '', 'top-p': '', 'top-k': '', 'repetition-penalty': '', 'penalty-window': '', 'max-tokens': '',
     };
+    for (const [id, value] of Object.entries(defaults)) field(id).value = value;
+    this.syncEngineMode();
+    this.controls.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  // A reset empties the whole form and returns to the first workflow. The recording is not
+  // lost: a song made from it points at it, and that song's menu restores it. No sweep here:
+  // the link and the draft decide what survives.
+  blankInputs() {
+    const field = id => this.controls.querySelector('#music-' + id);
+    const workflow = this.controls.querySelector('input[name="music-workflow"]');
+    if (workflow) workflow.checked = true;
     field('style').value = '';
     field('lyrics').value = '';
-    for (const [id, value] of Object.entries(defaults)) field(id).value = value;
-    // The form drops the recording; the store keeps it for the song this run makes. No
-    // sweep here: the link and the draft already decided what survives, and the run has
-    // not imported yet.
+    field('seed').value = '';
     this.releaseReferenceAudio();
     this.reference = null;
     this.referenceReady = null;
     this.updateReference();
-    this.syncEngineMode();
-    this.controls.dispatchEvent(new Event('input', {bubbles: true}));
+    this.blankAfterRun();
   }
   clearInputs() {
     const field = id => this.controls.querySelector('#music-' + id);
@@ -822,13 +877,13 @@ class MusicStudio extends HTMLElement {
       advanced: Object.fromEntries(advanced.map(id => [id, field(id).value])),
     };
     this.rememberCleared(this.operation?.id);
-    this.blankInputs();
+    this.blankAfterRun();
   }
   // A reset is the person's own choice, so it keeps nothing to put back.
   resetInputs() {
     this.clearedInputs = null;
     this.forgetCleared();
-    this.blankInputs(true);
+    this.blankInputs();
   }
   // A reload loses this tab's own copy, so the submit writes one to sessionStorage. It
   // holds the reference's stored id, not its bytes.
@@ -946,12 +1001,13 @@ class MusicStudio extends HTMLElement {
         if (this.reference === reference) this.reference = {...reference, sourceId: id};
         return;
       }
-      await this.store(() => putMusicSource({id, blob: reference.blob, name: reference.name}));
+      const draft = this.reference === reference
+        ? {...this.savedDraft(), reference: {sourceId: id, name: reference.name}} : this.savedDraft();
+      await this.store(() => saveMusicDraft(draft, {id, blob: reference.blob, name: reference.name}));
       if (this.reference === reference) {
         this.reference = {...reference, sourceId: id};
         this.updateReference();
       }
-      await this.store(() => saveMusicDraft(this.savedDraft()));
     } catch (_) {
       // The run still works without a stored copy; that song then offers only its own audio.
     }
@@ -973,12 +1029,8 @@ class MusicStudio extends HTMLElement {
     else this.referencePlayer.pause();
   }
   paintReferencePlayback(playing) {
-    const button = this.controls?.querySelector('#music-reference-play');
-    if (!button) return;
-    const text = playing ? t('audio.preview.pause') : t('audio.preview.play');
-    button.setAttribute('aria-label', text);
-    button.querySelector('.control-label').textContent = playing ? t('ui.action.pause') : t('ui.action.play');
-    button.querySelector('path')?.setAttribute('d', playing ? 'M9 6v12M15 6v12' : 'M9 5l11 7-11 7z');
+    const card = this.controls?.querySelector('#music-reference-card');
+    if (card) card.playing = playing;
   }
   releaseReferenceAudio() {
     if (!this.referencePlayer) return;
@@ -993,7 +1045,18 @@ class MusicStudio extends HTMLElement {
     preview.hidden = !attached;
     this.controls.querySelector('#music-reference-choose').hidden = attached;
     this.controls.querySelector('#music-reference-replace').hidden = !attached;
-    this.controls.querySelector('#music-reference-name').textContent = this.reference?.name || '';
+    const card = this.controls.querySelector('#music-reference-card');
+    card.name = this.reference?.name || '';
+    card.seconds = 0;
+    if (attached) this.measureReference(this.reference.blob, card);
+  }
+  // A draft, a switch and a recording each hand over a blob and no length, so the length is
+  // read off the blob each time the card shows it. The reading is kept per blob.
+  measureReference(blob, card) {
+    if (!this.referenceSeconds.has(blob)) this.referenceSeconds.set(blob, trackSeconds(blob));
+    this.referenceSeconds.get(blob)
+      .then(seconds => { if (this.reference?.blob === blob) card.seconds = seconds; })
+      .catch(error => console.warn('The reference length could not be read:', error));
   }
   // The microphone hands back WebM, which the transcription may not read. The Voice
   // workspace normalises its takes the same way, so both reach the engine as WAV.
@@ -1014,7 +1077,7 @@ class MusicStudio extends HTMLElement {
     this.openRecordSheet();
     this.sync();
     this.capture = startRecording({
-      maxSeconds: 120,
+      maxSeconds: RECORD_SECONDS,
       onStart: () => {
         this.recording = true;
         this.recordingPending = false;
@@ -1073,8 +1136,8 @@ class MusicStudio extends HTMLElement {
   // holds, then that it is long enough. Stop below the minimum asks for a moment more.
   recordingTextFor({active, needed}) {
     return active >= needed
-      ? t('record.ready', {needed})
-      : t('record.progress', {active: active.toFixed(1), needed});
+      ? t('record.ready', {needed: seconds(needed)})
+      : t('record.progress', {active: seconds(active), needed: seconds(needed)});
   }
   paintRecordingStatus() {
     const text = this.recordingPending ? t('record.opening') : this.recordingText;
@@ -1100,7 +1163,7 @@ class MusicStudio extends HTMLElement {
     this.recordingText = '';
     this.closeRecordSheet();
     this.sync();
-    this.options.notify('error', t('record.dropped', {active: active.toFixed(1), needed}));
+    this.options.notify('error', t('record.dropped', {active: seconds(active), needed: seconds(needed)}));
   }
   stopRecording() {
     if (!this.capture && !this.recording && !this.recordingPending) return;
@@ -1118,7 +1181,7 @@ class MusicStudio extends HTMLElement {
     closeMenus();
     navigate('controls');
     this.setReference(song.blob, `music-${song.seed}.wav`).catch(error => this.options.notify('error', error.message));
-    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   }
   // The recording the song was made from, not the rendered song. It is one stored record,
   // and several songs can point at it.
@@ -1135,7 +1198,7 @@ class MusicStudio extends HTMLElement {
     // that touched the same bytes, so it is only the fallback.
     await this.setReference(source.blob, song.settings?.reference_name || source.name || 'reference.wav', song.sourceId);
     navigate('controls');
-    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    this.controls.querySelector('.music-reference-fields')?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   }
   // The item's whole job: the song's score becomes the form's score, and the form shows
   // where it landed. The editor stays behind the form's own Edit score link.
@@ -1148,7 +1211,7 @@ class MusicStudio extends HTMLElement {
     this.epoch++; this.sync();
     navigate('controls');
     const field = this.controls.querySelector('#music-abc-preview').closest('.field');
-    field?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    field?.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     if (this.keeping) this.store(() => saveMusicDraft(this.savedDraft())).catch(() => {});
   }
   openAbcEditor() {
@@ -1204,6 +1267,11 @@ class MusicStudio extends HTMLElement {
       pane.textContent = t('music.error.engraving_source');
     });
   }
+  scoreLimitError(score) {
+    const count = Array.from(score).length;
+    const limit = this.capabilities.max_score_characters;
+    return count > limit ? t('music.run.score_too_long', {count: number(count), limit: number(limit)}) : '';
+  }
   async engraveAbc() {
     const dialog = this.controls.querySelector('#music-abc-dialog');
     const pane = this.controls.querySelector('#music-abc-notation');
@@ -1215,7 +1283,13 @@ class MusicStudio extends HTMLElement {
       do {
         this.engravePending = false;
         const score = this.controls.querySelector('#music-abc').value;
-        if (!score.trim()) { pane.replaceChildren(); this.setAbcFacts(''); status.textContent = ''; break; }
+        const error = this.scoreLimitError(score);
+        if (error || !score.trim()) {
+          pane.replaceChildren();
+          this.setAbcFacts('');
+          status.textContent = error;
+          break;
+        }
         this.setAbcFacts(score);
         status.textContent = '';
         try {
@@ -1245,6 +1319,11 @@ class MusicStudio extends HTMLElement {
     this.keeping = on;
     const epoch = this.epoch;
     if (!on) {
+      // The carried inputs are read first, so a failed clear below cannot leave them unread.
+      if (first) {
+        await this.takeSwitchInputs().catch(error => this.options?.notify('error', t('page.switch.failed', {message: error.message})));
+        this.sync();
+      }
       await this.store(clearMusic);
       // The stored originals went with the store. A song that comes back without one
       // offers its own audio and nothing more.
@@ -1256,11 +1335,7 @@ class MusicStudio extends HTMLElement {
         const draft = await musicDraft();
         if (!this.keeping || this.epoch !== epoch) return;
         if (draft) {
-          for (const [key, value] of Object.entries(draft)) {
-            const input = this.controls.querySelector('#music-' + key.replaceAll('_', '-'));
-            if (input && input.type !== 'file') { if (input.type === 'checkbox') input.checked = Boolean(value); else input.value = value; }
-          }
-          if (draft.instrumental) this.controls.querySelector('#music-lyrics').value = '';
+          this.applyDraftFields(draft);
           await this.restoreReference(draft.reference, epoch);
           this.selectWorkflow(draft.mode || 'generate');
         }
@@ -1273,6 +1348,40 @@ class MusicStudio extends HTMLElement {
       await this.store(async () => { for (const song of this.songs) await saveMusicSong(song); });
     }
     this.sync();
+  }
+  applyDraftFields(draft) {
+    for (const [key, value] of Object.entries(draft)) {
+      const input = this.controls.querySelector('#music-' + key.replaceAll('_', '-'));
+      if (input && input.type !== 'file') { if (input.type === 'checkbox') input.checked = Boolean(value); else input.value = value; }
+    }
+    if (draft.instrumental) this.controls.querySelector('#music-lyrics').value = '';
+  }
+  // With Keep on, the one Music draft already serves every model. With Keep off nothing is
+  // stored, so a model switch carries the inputs across its reload in this tab alone.
+  async stashForSwitch(backend) {
+    if (this.keeping) return;
+    const reference = this.reference ? {blob: this.reference.blob, name: this.reference.name} : null;
+    await stashCarry({workspace: 'music', backend, keeping: false, inputs: {...this.draft(), reference},
+      withoutMedia: carried => ({inputs: {...carried, reference: null}, dropped: carried.reference ? [carried.reference.name] : []})});
+  }
+  async takeSwitchInputs() {
+    const before = this.reference;
+    const carried = await takeCarry('music', false);
+    if (!carryFits(carried, this.capabilities?.backend_id)) return;
+    const draft = carried.inputs;
+    if (draft) {
+      this.applyDraftFields(draft);
+      // A paste or a drop that landed during the read is newer than the carried recording.
+      if (draft.reference?.blob instanceof Blob && this.reference === before) {
+        this.reference = {blob: draft.reference.blob, name: draft.reference.name || 'reference.wav', sourceId: ''};
+        this.updateReference();
+      }
+      this.selectWorkflow(draft.mode || 'generate');
+    }
+    const notes = [];
+    if (carried.error) notes.push(t('page.switch.failed', {message: carried.error}));
+    if (carried.dropped.length) notes.push(t('page.switch.dropped', {names: carried.dropped.join(', ')}));
+    if (notes.length) this.options?.notify('info', notes.join(' '));
   }
   // A draft from this version points at the stored bytes. One from the version before it
   // carries the bytes; loading it once puts them in the store and rewrites the pointer.
@@ -1305,7 +1414,7 @@ class MusicStudio extends HTMLElement {
   estimateText(draft) {
     const estimate = this.capabilities?.estimate;
     if (!estimate) return '';
-    const lyrics = (draft.lyrics || '').length;
+    const lyrics = Array.from((draft.lyrics || '').trim()).length;
     let figure = null;
     if (draft.mode === 'plan') figure = estimate.plan_seconds;
     else if (draft.mode === 'cover') figure = estimate.cover_seconds;
@@ -1314,7 +1423,8 @@ class MusicStudio extends HTMLElement {
       figure = estimate.generate_base_seconds + estimate.generate_seconds_per_lyric_character * lyrics;
       if (draft.instrumental) figure += estimate.instrumental_extra_seconds;
     }
-    return figure ? t('form.estimate.about', {time: spell(figure)}) : '';
+    const count = draft.mode === 'transcribe' ? 1 : Number(draft.count);
+    return figure ? t('form.estimate.about', {time: spell(figure * count)}) : '';
   }
   sync() {
     const draft = this.draft();
@@ -1330,6 +1440,7 @@ class MusicStudio extends HTMLElement {
     this.controls.querySelector('#music-style-presets').hidden = transcribe;
     this.controls.querySelector('#music-genre-presets').hidden = transcribe;
     this.syncGenre();
+    this.syncStyleWarning(draft);
     this.controls.querySelector('#music-style').disabled = transcribe;
     this.controls.querySelector('#music-style').required = !transcribe;
     this.controls.querySelector('#music-lyrics').disabled = transcribe;
@@ -1365,7 +1476,7 @@ class MusicStudio extends HTMLElement {
     const recordHelp = this.controls.querySelector('#music-reference-action-help');
     recordHelp.hidden = record.hidden;
     recordHelp.textContent = this.recording ? t('music.reference.title_stop')
-      : this.busy ? t('music.reference.title_busy') : t('music.reference.title_idle');
+      : this.busy ? t('music.reference.title_busy') : t('music.reference.title_idle', {time: seconds(RECORD_SECONDS)});
     record.setAttribute('aria-describedby', 'music-reference-action-help');
     this.paintRecordingStatus();
     if ((this.busy || this.hidden || needsReference) && this.controls.querySelector('#music-abc-dialog').open) {
@@ -1383,9 +1494,17 @@ class MusicStudio extends HTMLElement {
       transcribe || scoreOnly ? t('music.summary.score_only') : t('music.summary.steps', {count: draft.steps}),
       transcribe || scoreOnly ? null : t('music.summary.guidance', {value: draft.cfg_scale}),
       seed ? t('music.summary.seed', {value: seed}) : t('music.summary.random_seed'),
-    ].filter(Boolean).join(', ');
-    const ready = !this.recording && !this.recordingPending
-      && (transcribe ? Boolean(this.reference) : draft.style.trim() && (draft.instrumental || draft.lyrics.trim()) && (!needsReference || this.reference));
+    ].filter(Boolean).join(t('ui.list.separator'));
+    const lyricsLimit = this.capabilities?.max_lyrics_characters || Infinity;
+    // The API counts Unicode code points before trimming, including emoji.
+    const characters = Array.from(draft.lyrics).length;
+    const lyricsOver = !transcribe && characters > lyricsLimit;
+    const lyricsCount = this.controls.querySelector('#music-lyrics-count');
+    lyricsCount.textContent = Number.isFinite(lyricsLimit)
+      ? t('music.lyrics.count', {count: number(characters), limit: number(lyricsLimit)}) : '';
+    lyricsCount.classList.toggle('is-over', lyricsOver);
+    const missing = this.missingInput(draft, transcribe, needsReference, characters, lyricsOver ? lyricsLimit : 0);
+    const ready = !this.recording && !this.recordingPending && !missing;
     this.controls.disabled = this.busy || this.hidden;
     this.querySelectorAll('[data-music-send]').forEach(button => { button.disabled = this.busy || button.dataset.stub === 'true'; });
     this.querySelectorAll('[data-music-reuse]').forEach(button => { button.disabled = this.busy; });
@@ -1407,7 +1526,7 @@ class MusicStudio extends HTMLElement {
     if (downloadAll) downloadAll.disabled = !this.songs.length;
     if (clearAll) clearAll.disabled = !this.songs.length || this.busy;
     this.querySelectorAll('[data-music-cover]').forEach(button => { button.disabled = this.busy; });
-    this.syncRunButton(draft, ready);
+    this.syncRunButton(draft, ready, missing);
     const generating = this.pending || this.operation?.kind === 'music';
     const previewingGeneration = generating && this.showGeneration !== false;
     const generationView = this.querySelector('.music-generation');
@@ -1435,29 +1554,44 @@ class MusicStudio extends HTMLElement {
       : t('music.shelf.tab', {count: shelf});
     const progress = this.operation?.progress || {};
     this.querySelector('.music-generation-label').textContent = this.operation?.status === 'stopping' ? t('music.generation.stopping')
-      : progress.stage === 'preparing' ? t('music.generation.loading') : progress.stage === 'transcribing' ? t('music.generation.transcribing_reference') : (t({plan: 'music.generation.composing', transcribe: 'music.generation.transcribing', cover: 'music.generation.covering'}[this.operation?.mode || draft.mode] || 'music.generation.generating'));
+      : progress.stage === 'preparing' ? t('music.generation.loading') : progress.stage === 'transcribing' ? t('music.generation.transcribing_reference') : this.runVerb(this.operation?.mode || draft.mode);
     const model = this.operation?.model || this.capabilities?.name;
-    const progressText = progress.total > 0 ? t('music.generation.steps', {step: progress.step, total: progress.total})
+    const progressText = ['preparing', 'transcribing'].includes(progress.stage) ? ''
+      : progress.total > 0 ? t('music.generation.steps', {step: progress.step, total: progress.total})
       : progress.step > 0 ? plural(progress.step, t('music.generation.tokens')) : t('music.generation.composing_recording');
     this.querySelector('.music-generation-detail').textContent = generating
-      ? (model ? t('music.generation.detail', {model, progress: progressText}) : progressText) : '';
-    // A run in progress borrows the player's own timeline: the bar fills with the sampler's
-    // share, and the line under it reads elapsed and percent instead of position and length.
-    const bar = this.querySelector('.music-generation-timeline input');
-    const percent = progress.total > 0 ? Math.min(100, Math.round(progress.step / progress.total * 100)) : null;
-    bar.value = percent === null ? 0 : percent;
-    bar.style.setProperty('--music-progress', (percent === null ? 0 : percent) + '%');
-    bar.setAttribute('aria-valuetext', percent === null ? t('music.generation.no_progress') : percent + '%');
-    this.querySelector('.music-generation-percent').textContent = percent === null ? '' : percent + '%';
+      ? (model && progressText ? t('music.generation.detail', {model, progress: progressText}) : progressText || model || '') : '';
     const started = Number(this.operation?.started_at) || 0;
     const elapsed = started ? Math.max(0, Math.floor(Date.now() / 1000 - started)) : 0;
     this.querySelector('.music-generation-elapsed').textContent =
       Math.floor(elapsed / 60) + ':' + String(elapsed % 60).padStart(2, '0');
     this.syncBackgroundPlayback();
   }
+  // What the run still needs, in the order a person fills the form, or empty when it is ready.
+  missingInput(draft, transcribe, needsReference, characters, lyricsLimit) {
+    if (transcribe) return this.reference ? '' : t('music.run.need_recording');
+    if (!draft.style.trim()) return t('music.run.need_style');
+    const style = Array.from(draft.style).length;
+    if (style > this.capabilities.max_style_characters) {
+      return t('music.run.style_too_long', {count: number(style), limit: number(this.capabilities.max_style_characters)});
+    }
+    const scoreError = draft.mode === 'cover' ? '' : this.scoreLimitError(draft.abc);
+    if (scoreError) return scoreError;
+    const maximum = 2 ** 32 - Number(draft.count);
+    const seed = Number(draft.seed);
+    if (!Number.isInteger(seed) || seed < 0 || seed > maximum) return t('music.run.seedRange', {maximum});
+    if (lyricsLimit) return t('music.run.lyrics_too_long', {count: number(characters), limit: number(lyricsLimit)});
+    if (needsReference && !this.reference) return t('music.run.need_recording');
+    return '';
+  }
+  // The verb of a run of this mode, which the stage and the button both show.
+  runVerb(mode) {
+    return t({plan: 'music.generation.composing', transcribe: 'music.generation.transcribing', cover: 'music.generation.covering'}[mode] || 'music.generation.generating');
+  }
   // The run button is the shared one, and it keeps its verb. The shared status bar owns
-  // Cancel, so this button waits disabled while a run goes.
-  syncRunButton(draft, ready) {
+  // Cancel, so this button waits disabled while a run goes. Its second line says what the
+  // form still needs, or that this tab's run is going, and the time only when neither holds.
+  syncRunButton(draft, ready, missing) {
     if (!this.generateButton) return;
     const own = this.ownOperation;
     const stopping = Boolean(own) && (this.stopping || own.status === 'stopping');
@@ -1466,11 +1600,16 @@ class MusicStudio extends HTMLElement {
     this.generateButton.dataset.state = state;
     const labels = this.generateButton.querySelector('run-button');
     const sub = this.generateButton.querySelector('.sub');
-    if (labels) { labels.dataset.state = state; labels.dataset.mode = 'generate'; }
+    // A mode that makes no song names its own verb, as Voice's Edit does.
+    if (labels) {
+      labels.dataset.state = state; labels.dataset.mode = 'generate';
+      labels.dataset.label = draft.mode === 'generate' ? '' : t('music.run.' + draft.mode);
+    }
     this.generateButton.disabled = state !== 'idle' || !this.capabilities || !ready || this.busy;
     if (sub) sub.textContent = starting ? t('music.run.preparing')
-      : this.recording ? t('music.run.stop_recording_first')
-        : this.estimateText(draft) || t(MODE_CAPTIONS[draft.mode] || 'music.mode_caption.generate');
+      : own ? this.runVerb(own.kind === 'music' ? own.mode : draft.mode)
+        : this.recording ? t('music.run.stop_recording_first')
+          : missing || this.estimateText(draft) || t(MODE_CAPTIONS[draft.mode] || 'music.mode_caption.generate');
   }
   setOperation(operation) {
     if (operation?.kind === 'music' && this.operation?.id !== operation.id) this.showGeneration = true;
@@ -1509,17 +1648,19 @@ class MusicStudio extends HTMLElement {
       }
       const payload = {...draft, ...reference, sampling, steps: scoreOnly ? 32 : Number(draft.steps), cfg_scale: scoreOnly ? 1 : Number(draft.cfg_scale), count: 1,
         abc: ['generate', 'plan'].includes(draft.mode) ? draft.abc : '',
+        // Transcribe hides Style and Lyrics, so words a run kept there stay off the wire.
+        style: draft.mode === 'transcribe' ? '' : draft.style, lyrics: draft.mode === 'transcribe' ? '' : draft.lyrics,
         cot: ['transcribe', 'cover'].includes(draft.mode) ? (draft.transcription_task === 'full' ? 'full' : 'melody') : draft.cot, instrumental: draft.mode === 'transcribe' ? false : draft.instrumental,
         seed: draft.mode === 'transcribe' || draft.seed === '' ? null : Number(draft.seed), kind: 'music',
         backend: this.capabilities.backend_id, client_id: this.options.clientId, library_id: this.options.libraryId};
       const count = draft.mode === 'transcribe' ? 1 : Number(draft.count);
-      if (count > 1) payload.items = Array.from({length: count}, (_, index) => ({seed: payload.seed === null ? null : (payload.seed + index) >>> 0}));
+      if (count > 1) payload.items = Array.from({length: count}, (_, index) => ({seed: payload.seed === null ? null : payload.seed + index}));
       this.submittedRun = payload;
-      const answer = await fetch('/music/operations', {
+      const answer = await document.getElementById('model-download').post('/music/operations', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
       });
       const operation = await answer.json();
-      if (!answer.ok) throw new Error(operation.error || t('music.error.start_failed'));
+      if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.error.start_failed'));
       if (sent?.sourceId) {
         const ids = Array.from({length: count}, (_, index) => count > 1 ? operation.id + ':' + index : operation.id);
         for (const id of ids) this.submittedSources.set(id, sent);
@@ -1546,6 +1687,7 @@ class MusicStudio extends HTMLElement {
       model: (this.operation?.model || this.capabilities?.name),
       mode: this.operation?.mode || settings.mode || this.submittedRun?.mode,
       request: settings,
+      memoryCheck: this.operation?.memory_check,
       live: () => {
         const progress = this.operation?.progress || {};
         const started = Number(this.operation?.started_at) || 0;
@@ -1692,7 +1834,7 @@ class MusicStudio extends HTMLElement {
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', t('music.score.playback'));
     const play = document.createElement('button');
-    play.type = 'button'; play.className = 'icon-btn music-sheet-play labeled-action'; play.dataset.musicScorePlay = '';
+    play.type = 'button'; play.className = 'icon-btn music-sheet-play labeled-action icon-only'; play.dataset.musicScorePlay = '';
     this.paintScoreButton(play, false);
     play.addEventListener('click', () => this.toggleScorePlayback(song, play));
     const seek = document.createElement('div');
@@ -1701,7 +1843,7 @@ class MusicStudio extends HTMLElement {
     seek.append(fill);
     const output = document.createElement('output');
     output.className = 'audio-preview-position-value music-sheet-position';
-    output.textContent = '0:00 / ' + this.clockText(timing.seconds);
+    output.textContent = '0:00 / ' + clock(timing.seconds);
     row.append(play, seek, output);
     controls.append(row);
     wrap.append(heading, page, controls);
@@ -1754,11 +1896,7 @@ class MusicStudio extends HTMLElement {
     const elapsed = Math.max(0, Number(event.milliseconds) || 0) / 1000;
     const share = this.scoreTotal ? Math.min(100, elapsed / this.scoreTotal * 100) : 0;
     if (fill) fill.style.width = `${share}%`;
-    if (output) output.textContent = this.clockText(elapsed) + ' / ' + this.clockText(this.scoreTotal || 0);
-  }
-  clockText(value) {
-    const seconds = Math.floor(Math.max(0, value));
-    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    if (output) output.textContent = clock(elapsed) + ' / ' + clock(this.scoreTotal || 0);
   }
   async toggleScorePlayback(song, button) {
     if (this.scoreSynth) { this.stopScore(); return; }
@@ -1807,7 +1945,7 @@ class MusicStudio extends HTMLElement {
       const fill = card?.querySelector('.music-sheet-seek i');
       const output = card?.querySelector('.music-sheet-position');
       if (fill) fill.style.width = '0%';
-      if (output) output.textContent = '0:00 / ' + this.clockText(this.scoreTotal || 0);
+      if (output) output.textContent = '0:00 / ' + clock(this.scoreTotal || 0);
     }
     this.scoreTotal = null;
   }
@@ -1877,7 +2015,8 @@ class MusicStudio extends HTMLElement {
       tile.footer = () => 'NEW';
       tile.mark = () => pencilLoop(true);
       tile.selected = Boolean(gallery.pendingSelected);
-      tile.content = () => html`<span class="video-pending-indicator"></span><span>${t('music.common.generating')}</span>`;
+      tile.content = () => nothing;
+      tile.overlay = () => html`<span class="video-pending-indicator"></span><span>${t('music.common.generating')}</span>`;
       strip.prepend(tile);
       pending = tile.querySelector('.music-pending-thumb');
     }
@@ -1979,11 +2118,11 @@ class MusicStudio extends HTMLElement {
       if (!(media.audio instanceof Blob)) { skipped += 1; continue; }
       const song = {...item.record, id: item.id, blob: media.audio};
       if (media.cover instanceof Blob) song.coverBlob = media.cover;
-      if (song.sourceId && media.source instanceof Blob) {
-        await putMusicSource({id: song.sourceId, blob: media.source,
-          name: song.settings?.reference_name || 'reference'}).catch(() => {});
-      }
-      const saved = await saveMusicSong(song).catch(() => null);
+      const source = song.sourceId && media.source instanceof Blob
+        ? {id: song.sourceId, blob: media.source, name: song.settings?.reference_name || 'reference'} : null;
+      // A source that cannot be stored still lets the song in, as it did when they were
+      // two writes; the song then offers only its own audio.
+      const saved = await saveMusicSong(song, source).catch(() => source ? saveMusicSong(song).catch(() => null) : null);
       if (saved) imported += 1; else skipped += 1;
     }
     await this.restoreSongs();
@@ -2036,7 +2175,6 @@ class MusicStudio extends HTMLElement {
       for (const card of this.querySelectorAll('.music-song')) {
         if (card.dataset.songId !== id) continue;
         card.querySelector('.music-title-name').textContent = this.songTitle(current);
-        card.querySelector('.music-title-button').setAttribute('aria-label', t('music.title.edit') + ': ' + this.songTitle(current));
         card.querySelector('audio')?.setAttribute('aria-label', this.songTitle(current));
       }
       this.syncGallery();
@@ -2044,9 +2182,8 @@ class MusicStudio extends HTMLElement {
     } catch (_) { /* The storage queue reports a failed save; retain the previous title. */ }
   }
   renderTitle(song) {
-    const heading = document.createElement('h3'); heading.className = 'music-song-title';
+    const heading = document.createElement('h2'); heading.className = 'music-song-title';
     const button = document.createElement('button'); button.type = 'button'; button.className = 'text-btn music-title-button labeled-action';
-    button.setAttribute('aria-label', t('music.title.edit') + ': ' + this.songTitle(song));
     const name = document.createElement('span'); name.className = 'music-title-name'; name.textContent = this.songTitle(song);
     const caption = document.createElement('span'); caption.className = 'control-label'; caption.textContent = t('ui.action.rename');
     button.append(name, caption);
@@ -2078,9 +2215,9 @@ class MusicStudio extends HTMLElement {
     this.renderSongs(); localStorage.setItem('studio-music-changed', String(Date.now())); return updated;
   }
   async planCover(request) {
-    const answer = await fetch('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)});
+    const answer = await document.getElementById('model-download').post('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)});
     let operation = await answer.json();
-    if (!answer.ok) throw new Error(operation.error || t('music.cover.error.prepare'));
+    if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.cover.error.prepare'));
     if (!operation.id || !operation.status_url) throw new Error(t('music.cover.error.invalid_operation'));
     this.setOperation(operation);
     const owned = {id: operation.id, clientId: operation.client_id};
@@ -2101,7 +2238,7 @@ class MusicStudio extends HTMLElement {
         operation = await status.json();
       } catch (error) { if (Date.now() >= deadline) return timeout(); throw error; }
     }
-    if (operation.status !== 'succeeded') throw new Error(operation.error || (operation.status === 'cancelled' ? t('music.cover.error.artwork_cancelled') : t('music.cover.error.prepare')));
+    if (operation.status !== 'succeeded') throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || (operation.status === 'cancelled' ? t('music.cover.error.artwork_cancelled') : t('music.cover.error.prepare')));
     if (!operation.result_url) throw new Error(t('music.cover.error.unavailable'));
     if (Date.now() >= deadline) return timeout();
     let brief;
@@ -2137,10 +2274,10 @@ class MusicStudio extends HTMLElement {
       const latest = await this.updateSong(song.id, item => item?.coverClientId === clientId
         ? {...item, coverRequestedAt: Date.now()} : null);
       if (!latest) throw new Error(t('music.cover.error.request_changed'));
-      const answer = await fetch('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      const answer = await document.getElementById('model-download').post('/api/v1/operations', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({...parameters, kind: 'image', prompt, client_id: clientId})});
       const operation = await answer.json();
-      if (!answer.ok) throw new Error(operation.error || t('music.cover.error.start_failed'));
+      if (!answer.ok) throw new Error(refusal(operation.error_code, operation.error_values, operation.error) || t('music.cover.error.start_failed'));
       this.setOperation(operation);
     } catch (error) {
       try { await this.updateSong(song.id, item => item?.coverClientId === clientId ? {...item, coverError: error.message} : null); } catch (_) { /* Report the initiating error too. */ }
@@ -2194,7 +2331,7 @@ class MusicStudio extends HTMLElement {
       cover = {coverBlob: await response.blob(), coverPrompt: image.prompt, coverModel: operation.model, coverSeed: image.seed};
     }
     await this.updateSong(song.id, current => current?.coverClientId === clientId
-      ? {...current, ...cover, coverClientId: '', coverError: operation.status === 'succeeded' ? '' : operation.error || t('music.cover.error.cancelled')} : null);
+      ? {...current, ...cover, coverClientId: '', coverError: operation.status === 'succeeded' ? '' : refusal(operation.error_code, operation.error_values, operation.error) || t('music.cover.error.cancelled')} : null);
   }
   setTextView(id, mode) {
     const card = this.querySelector('.music-song[data-song-id="' + CSS.escape(id) + '"]');
@@ -2299,7 +2436,7 @@ class MusicStudio extends HTMLElement {
     const hasLyrics = !song.settings?.instrumental && Boolean(song.settings?.lyrics?.trim());
     const lyricsShown = hasLyrics && showingLyrics;
     const lyrics = document.createElement('button'); lyrics.type = 'button'; lyrics.className = 'icon-btn music-lyrics-toggle labeled-action';
-    lyrics.setAttribute('aria-label', t('music.field.lyrics')); lyrics.dataset.musicTextMode = 'lyrics'; lyrics.disabled = !hasLyrics;
+    lyrics.dataset.musicTextMode = 'lyrics'; lyrics.disabled = !hasLyrics;
     lyrics.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-text"/></svg><span class="control-label"></span>';
     lyrics.querySelector('.control-label').textContent = lyricsTitle(lyricsShown);
     lyrics.setAttribute('aria-pressed', String(Boolean(lyricsShown))); lyrics.setAttribute('aria-controls', 'music-text-' + song.id);
@@ -2311,7 +2448,6 @@ class MusicStudio extends HTMLElement {
     });
     transport.append(lyrics);
     const error = document.createElement('p'); error.className = 'music-error music-player-error'; error.setAttribute('role', 'status'); error.hidden = true;
-    const clock = value => { const seconds = Math.floor(Math.max(0, value)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; };
     const duration = () => Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
     const sync = () => {
       const length = duration(), ready = length > 0 && audio.readyState > 0 && !audio.error;
@@ -2404,7 +2540,7 @@ class MusicStudio extends HTMLElement {
       card.classList.toggle('is-playing', !audio.paused && !audio.ended);
       if (!audio.paused && !audio.ended) playback.textContent = song.stub ? t('music.playback.test') : t('music.playback.playing');
       const download = document.createElement(hasAudio ? 'button' : 'a');
-      download.className = 'icon-btn labeled-action';
+      download.className = 'icon-btn labeled-action icon-only';
       if (hasAudio) {
         // Encoding waits on the CDN and on the decoder, so the control is a button.
         download.type = 'button';
@@ -2421,7 +2557,7 @@ class MusicStudio extends HTMLElement {
       const metadata = document.createElement('dl');
       const planning = song.metadata?.config?.cot || song.settings?.cot;
       const planningKey = {full: 'music.planning.full', melody: 'music.planning.melody', off: 'music.planning.off'}[planning];
-      for (const [name, value] of [[t('music.meta.model'), song.model], [t('music.meta.genre'), song.genre || genreOf(song)], [t('music.field.seed'), song.seed], [t('music.meta.length'), hasAudio ? t('music.meta.seconds', {value: song.seconds.toFixed(1)}) : null], [t('music.meta.time'), Number.isFinite(song.generationSeconds) ? t('music.meta.seconds', {value: song.generationSeconds.toFixed(1)}) : null],
+      for (const [name, value] of [[t('music.meta.model'), song.model], [t('music.meta.genre'), song.genre || genreOf(song)], [t('music.field.seed'), song.seed], [t('music.meta.length'), hasAudio ? seconds(song.seconds) : null], [t('music.meta.time'), Number.isFinite(song.generationSeconds) ? seconds(song.generationSeconds) : null],
         [t('music.meta.audio_label'), hasAudio ? t('music.meta.audio_value') : t('music.meta.score_value')], [t('music.meta.workflow'), t({generate: 'music.meta.workflow_song', plan: 'music.meta.workflow_plan', transcribe: 'music.meta.workflow_transcribe', cover: 'music.meta.workflow_cover'}[song.settings?.mode || 'generate'])], [t('music.meta.reference'), song.settings?.reference_name], [t('music.meta.instrumental'), song.settings?.instrumental ? t('music.common.yes') : null], [t('music.meta.steps'), hasAudio ? song.settings?.steps || 32 : null], [t('music.meta.guidance'), hasAudio ? song.settings?.cfg_scale ?? 1 : null], [t('music.field.style'), song.settings?.style], [t('music.field.planning'), planningKey ? t(planningKey) : null], [t('music.cover.artwork'), hasAudio ? artworkLabel : null], [t('music.meta.cover_model'), song.coverModel], [t('music.meta.cover_seed'), song.coverSeed]]) {
         if (value === undefined || value === null || value === '') continue;
         const label = document.createElement('dt'); label.textContent = name;
@@ -2472,18 +2608,31 @@ class MusicStudio extends HTMLElement {
       });
       send.dataset.musicSend = ''; send.dataset.stub = String(song.stub);
       send.disabled = this.busy || song.stub;
-      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'icon-btn danger labeled-action'; remove.setAttribute('aria-label', t('music.common.delete'));
+      // A video model that takes a track in two roles gets a second door, for the role its
+      // Generate does not put a track in by default.
+      const otherRole = this.options.videoAudioRole?.() || '';
+      const sendAs = otherRole ? menuItem('music', t(`music.menu.send_video_${otherRole}`), () => {
+        if (this.busy || song.stub) return;
+        this.options.onSendToVideo({blob: song.blob, name: `music-${song.seed}.wav`}, otherRole).catch(error => this.options.notify('error', error.message));
+      }) : null;
+      if (sendAs) { sendAs.dataset.musicSendRole = otherRole; sendAs.disabled = send.disabled; }
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'icon-btn danger labeled-action icon-only'; remove.setAttribute('aria-label', t('music.common.delete'));
       remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg><span class="control-label"></span>';
       remove.querySelector('.control-label').textContent = t('ui.action.remove');
       remove.addEventListener('click', () => this.removeSong(song.id));
       const artworkButton = document.createElement('button'); artworkButton.type = 'button'; artworkButton.className = 'btn quiet labeled-action';
       artworkButton.dataset.musicCover = '';
       artworkButton.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span class="control-label">${t('ui.action.artwork')}</span>`;
-      artworkButton.setAttribute('aria-label', artworkLabel);
+      // A native title draws the browser's own tooltip, so the explanation is a description
+      // that a screen reader says with the button's visible label.
+      const artworkHelp = document.createElement('span'); artworkHelp.className = 'visually-hidden';
+      artworkHelp.id = 'music-cover-help-' + this.songs.indexOf(song); artworkHelp.textContent = artworkLabel;
+      card.append(artworkHelp);
+      artworkButton.setAttribute('aria-describedby', artworkHelp.id);
       artworkButton.setAttribute('aria-keyshortcuts', 'Alt+C');
       artworkButton.addEventListener('click', () => this.generateCover(song));
       const facts = document.createElement('div'); facts.className = 'facts num'; facts.setAttribute('aria-label', t('music.meta.label'));
-      for (const value of [song.model, hasAudio ? t('music.duration.seconds', {value: song.seconds.toFixed(1)}) : t('music.playback.score_only'), Number.isFinite(song.generationSeconds) ? t('music.facts.generated_in', {value: song.generationSeconds.toFixed(1)}) : hasAudio ? t('music.facts.audio') : t('music.facts.abc'), t('music.facts.seed', {value: song.seed})]) { const fact = document.createElement('span'); fact.textContent = value; facts.append(fact); }
+      for (const value of [song.model, hasAudio ? seconds(song.seconds) : t('music.playback.score_only'), Number.isFinite(song.generationSeconds) ? t('music.facts.took', {value: seconds(song.generationSeconds)}) : hasAudio ? t('music.facts.audio') : t('music.facts.abc'), t('music.facts.seed', {value: song.seed})]) { const fact = document.createElement('span'); fact.textContent = value; facts.append(fact); }
       const detailsId = 'music-details-' + this.songs.indexOf(song);
       this.detailsBodies.set(song.id, {id: detailsId, title: hasAudio ? t('music.details.song_title') : t('music.details.score_title'), body: details, footer: downloads});
       const about = document.createElement('div'); about.className = 'about';
@@ -2512,12 +2661,12 @@ class MusicStudio extends HTMLElement {
       const useReference = menuItem('music', t('music.menu.use_reference'), () => this.useReference(song));
       useReference.dataset.musicReference = '';
       const more = document.createElement('div'); more.className = 'menu-anchor';
-      const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'icon-btn labeled-action'; toggle.dataset.musicMore = ''; toggle.setAttribute('aria-label', t('music.actions.more'));
+      const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'icon-btn labeled-action icon-only'; toggle.dataset.musicMore = ''; toggle.setAttribute('aria-label', t('music.actions.more'));
       const menu = document.createElement('div'); menu.className = 'menu up'; menu.id = 'music-actions-' + this.songs.indexOf(song); menu.hidden = true; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', t('music.actions.menu_label'));
       toggle.setAttribute('aria-controls', menu.id); toggle.setAttribute('aria-expanded', 'false'); toggle.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label"></span>'; toggle.querySelector('.control-label').textContent = t('ui.action.more'); toggle.addEventListener('click', () => toggleMenu(menu));
       // A score has no recording, so it never offers Send to Video.
       menu.append(...(song.score ? [useScore] : []), ...(song.sourceId ? [useOriginal] : []),
-        ...(hasAudio ? [useReference, send] : []));
+        ...(hasAudio ? [useReference, send, ...(sendAs ? [sendAs] : [])] : []));
       const reuse = menuItem('text', t('music.menu.reuse'), () => {
         if (this.busy) return;
         for (const key of ['style', 'lyrics']) this.controls.querySelector('#music-' + key).value = song.settings?.[key] || '';
@@ -2561,10 +2710,10 @@ class MusicStudio extends HTMLElement {
       thumb.label = t('music.thumb.select', {kind: hasAudio ? t('music.thumb.song') : t('music.thumb.score'), number});
       thumb.onPick = () => this.selectSong(song.id);
       thumb.footer = () => t('music.thumb.meta', {number: String(number).padStart(2, '0'),
-        value: hasAudio ? t('music.thumb.seconds', {value: song.seconds.toFixed(0)}) : t('music.thumb.score')});
-      thumb.content = () => html`${song.coverBlob
-          ? html`<img src=${this.coverUrls.get(song.id)} alt="">`
-          : html`<span class="music-thumb-note">${hasAudio ? '♫' : html`<svg class="icon" aria-hidden="true"><use href="#i-score"></use></svg>`}</span>`}<span class="music-playing-state" hidden>${playingMark()}</span>`;
+        value: hasAudio ? seconds(song.seconds) : t('music.thumb.score')});
+      thumb.content = () => html`${song.coverBlob ? html`<img src=${this.coverUrls.get(song.id)} alt="">` : nothing}<span class="music-playing-state" hidden>${playingMark()}</span>`;
+      thumb.overlay = song.coverBlob ? null
+        : () => html`<span class="music-thumb-note">${hasAudio ? '♫' : html`<svg class="icon"><use href="#i-score"></use></svg>`}</span>`;
       strip.append(thumb);
     }
     this.revealSong(this.selectedId);

@@ -106,6 +106,18 @@ class FakeModelResidencyGateway(ModelResidencyGateway):
         self.events.append("release " + self.current)
         self.current = None
 
+    def can_keep(self, backend_id: str):
+        return False
+
+    def admit(self, backend_id: str):
+        return False
+
+    def holds(self, backend_id: str):
+        return False
+
+    def free(self, backend_id: str):
+        pass
+
 
 def fake_video_capabilities(backend_id="video-fake", name="Fake video"):
     return VideoCapabilities(

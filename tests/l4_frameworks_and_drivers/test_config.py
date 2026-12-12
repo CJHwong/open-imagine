@@ -1,5 +1,6 @@
 """studio.toml, read once at start, with the command-line flags on top."""
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -26,8 +27,6 @@ def test_the_shipping_config_opens_on_turbo_without_a_picker():
 
     assert config.default_backend == "qwen_image_2_1_turbo"
     assert config.visible_backends == ("qwen_image_2_1_turbo",)
-    assert config.default_video_backend == "ltx_2_5"
-    assert config.visible_video_backends == ("ltx_2_5",)
 
 
 def test_the_shipping_config_loads_the_image_weights_at_full_precision():
@@ -36,8 +35,26 @@ def test_the_shipping_config_loads_the_image_weights_at_full_precision():
     constraint."""
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
-    for backend_id in ("qwen_image_2_1", "qwen_image_2_1_turbo", "viggle_turbo", "flux_2_klein"):
+    for backend_id in ("qwen_image_2_1", "viggle_turbo", "flux_2_klein"):
         assert config.backend(backend_id)["quantize"] is None, backend_id
+
+
+def test_the_shipping_config_loads_qwen_turbo_at_8_bit():
+    """A 64 GB Mac had 43 to 53 GiB free. At 8-bit a 768 generate needs 35.2 GiB plus the 8 GiB
+    reserve, and at bf16 41.7, which the check refuses below about 50 free."""
+    config = load_config(Path(__file__).parents[2] / "studio.toml")
+
+    assert config.backend("qwen_image_2_1_turbo")["quantize"] == 8
+
+
+def test_the_shipping_config_sets_the_preferences_file_at_the_top_level():
+    """The loader reads settings_path only at the top level, so a copy under [connect] is ignored
+    without an error."""
+    for name in ("studio.toml", "studio.cuda.toml"):
+        raw = tomllib.loads((Path(__file__).parents[2] / name).read_text())
+
+        assert all("settings_path" not in section for section in raw.values() if isinstance(section, dict)), name
+    assert "settings_path" in tomllib.loads((Path(__file__).parents[2] / "studio.toml").read_text())
 
 
 def test_a_quantize_of_zero_means_the_full_precision_weights(tmp_path: Path):
@@ -82,7 +99,7 @@ def test_python_path_keeps_a_virtual_environment_symlink(tmp_path: Path):
 
 
 def test_a_flag_opens_the_page_on_a_backend_the_file_left_out(tmp_path: Path):
-    """`--backend flux2` has to add flux2 to the offered list as well. Otherwise
+    """`--backend flux_2_klein` has to add it to the offered list as well. Otherwise
     the page opens on a backend its own picker cannot name."""
     config = load_config(write(tmp_path, SETTINGS), backend="flux_2_klein", quantize=8)
     assert config.default_backend == "flux_2_klein" and config.visible_backends == ("flux_2_klein", "qwen_image_2_1")
@@ -124,14 +141,22 @@ def test_the_shipping_config_opens_voice_on_auk_flash_with_a_picker():
     config = load_config(Path(__file__).parents[2] / "studio.toml")
 
     assert config.default_voice_backend == "auk_flash"
-    assert config.visible_voice_backends == ("drama_3", "auk_flash")
+    assert config.visible_voice_backends == ("auk_flash", "drama_3")
+
+
+@pytest.mark.parametrize("name", ["studio.toml", "studio.cuda.toml"])
+def test_the_shipping_configs_open_video_on_h3_flash_with_a_picker(name):
+    config = load_config(Path(__file__).parents[2] / name)
+
+    assert config.default_video_backend == "minimax_h3_flash"
+    assert config.visible_video_backends == ("ltx_2_5", "minimax_h3_flash")
 
 
 def test_the_shipping_cuda_config_opens_voice_on_auk_flash_with_a_picker():
     config = load_config(Path(__file__).parents[2] / "studio.cuda.toml")
 
     assert config.default_voice_backend == "auk_flash"
-    assert config.visible_voice_backends == ("drama_3", "auk_flash")
+    assert config.visible_voice_backends == ("auk_flash", "drama_3")
 
 
 @pytest.mark.parametrize("family", ["video", "voice"])
@@ -235,10 +260,10 @@ def test_a_startup_flag_wins_over_the_memory_and_queue_values(tmp_path):
     assert config.queue_max_size == 9
 
 
-def test_the_phone_connection_is_on_by_default(tmp_path):
+def test_the_phone_connection_is_off_by_default(tmp_path):
     config = load_config(write(tmp_path, SETTINGS))
 
-    assert config.connect_enabled is True
+    assert config.connect_enabled is False
     assert config.connect_transport == "dumbpipe"
     assert config.connect_studio_port == 8765
     assert config.connect_identity_path == (Path.home() / ".config/open-imagine/dumbpipe-identity").expanduser()
@@ -263,6 +288,7 @@ def test_a_phone_connection_loads_its_fields_and_resolves_its_identity(tmp_path)
     text = SETTINGS + (
         '\n[connect]\nenabled = true\ntransport = "dumbpipe"\nstudio_port = 9000\n'
         'dumbpipe_path = "/opt/homebrew/bin/dumbpipe"\nidentity_path = "keys/phone"\n'
+        'allow = ["' + "a" * 64 + '"]\n'
     )
 
     config = load_config(write(tmp_path, text))
@@ -270,6 +296,13 @@ def test_a_phone_connection_loads_its_fields_and_resolves_its_identity(tmp_path)
     assert config.connect_enabled is True
     assert config.connect_studio_port == 9000
     assert config.connect_identity_path == tmp_path / "keys/phone"
+    assert config.connect_allow == ("a" * 64,)
+
+
+@pytest.mark.parametrize("value", ['"key"', "[1]", '["short"]'])
+def test_the_phone_allowlist_requires_hexadecimal_keys(tmp_path, value):
+    with pytest.raises(ConfigError, match=r"connect\.allow"):
+        load_config(write(tmp_path, SETTINGS + f"\n[connect]\nallow = {value}\n"))
 
 
 def test_the_tailcat_transport_is_not_built_yet(tmp_path):
@@ -403,3 +436,87 @@ def test_a_private_budget_below_zero_or_not_a_whole_number_is_refused(tmp_path, 
 def test_the_private_table_must_be_a_table(tmp_path):
     with pytest.raises(ConfigError, match=r"\[private\]"):
         load_config(write(tmp_path, 'private = "512"\n' + SETTINGS))
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("allow_unmeasured_setups = true\n", "allow_unmeasured_setups at the top level"),
+        ("[memory]\npolicy = 'immediate'\nboundary = 80\n", r"boundary under \[memory\]"),
+        ("[queue]\nmax_bytes = 1\n", r"max_bytes under \[queue\]"),
+        ("[private]\nmax_mb = 1\n", r"max_mb under \[private\]"),
+        ("[connect]\nport = 8765\n", r"port under \[connect\]"),
+    ],
+)
+def test_an_unknown_host_key_is_refused_with_its_section(tmp_path, text, message):
+    with pytest.raises(ConfigError, match=f"unknown key {message}"):
+        load_config(write(tmp_path, SETTINGS.replace("[qwen_image_2_1]", text + "[qwen_image_2_1]", 1)))
+
+
+def test_the_old_place_of_the_preferences_file_points_to_the_new_one(tmp_path):
+    text = SETTINGS + "[connect]\nsettings_path = 'prefs.json'\n"
+
+    with pytest.raises(ConfigError, match=r"settings_path under \[connect\].*top level"):
+        load_config(write(tmp_path, text))
+
+
+def test_every_host_key_the_reference_names_is_accepted(tmp_path):
+    text = (
+        'default_backend = "qwen_image_2_1"\nvisible_backends = ["qwen_image_2_1"]\n'
+        'default_video_backend = "ltx_2_5"\nvisible_video_backends = ["ltx_2_5"]\n'
+        'default_voice_backend = "drama_3"\nvisible_voice_backends = ["drama_3"]\n'
+        'default_music_backend = "yue_2"\nvisible_music_backends = ["yue_2"]\n'
+        'require_memory_estimate = false\nsettings_path = "prefs.json"\n'
+        '[memory]\npolicy = "boundary"\nboundary_percent = 80\n'
+        "[queue]\nmax_size = 1\nmax_megabytes = 1\nmax_in_flight_megabytes = 1\n"
+        "[private]\nmax_megabytes = 1\n"
+        '[connect]\nenabled = false\ntransport = "dumbpipe"\nstudio_port = 8765\n'
+        'dumbpipe_path = ""\nidentity_path = "id"\n'
+    )
+
+    assert load_config(write(tmp_path, text)).memory_boundary_percent == 80
+
+
+KNOWN = {"qwen_image_2_1": frozenset({"quantize", "loras"}), "mlx_video": frozenset({"cli_path"})}
+
+
+def test_a_model_table_keeps_only_the_keys_its_models_read(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "[mlx_video]\ncli_path = ''\n"))
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_an_unknown_key_in_a_model_table_is_refused_with_its_table(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "steps = 20\n"))
+
+    with pytest.raises(ConfigError, match=r"unknown key steps under \[qwen_image_2_1\]"):
+        config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_a_table_that_no_model_reads_is_refused(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "[qwen21_turbo]\nquantize = 8\n"))
+
+    with pytest.raises(
+        ConfigError, match=r"\[qwen21_turbo\], a table that no installed model reads\. It may belong to a model plugin"
+    ):
+        config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_a_plugin_owns_the_keys_of_its_table(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS + "[example_image]\nanything = 1\n"))
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=("example_image",))
+
+
+def test_the_flag_quantize_is_a_key_the_model_reads(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS), quantize=8)
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_an_unknown_default_is_left_to_the_unknown_backend_error(tmp_path):
+    """--backend with --quantize writes a table for the default. When no model has that id the
+    studio names the unknown backend later, not a table the file never had."""
+    config = load_config(write(tmp_path, SETTINGS), backend="mystery", quantize=8)
+
+    config.refuse_unknown_keys(KNOWN, plugin_sections=())

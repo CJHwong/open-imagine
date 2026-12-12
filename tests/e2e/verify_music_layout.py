@@ -91,6 +91,14 @@ def check_case(browser, base, locale, width, height, failures):
     expect(play).to_be_visible(timeout=30000)
     expect(play).to_be_enabled(timeout=30000)
     player = play.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' music-player ')]")
+    # After a run that showed its card, the song plays its "arrive" animation, and a box
+    # measured mid-scale reads 43.9999 px. Wait for the finite animations; the record's
+    # turn repeats forever.
+    page.evaluate(
+        """() => Promise.all(document.getAnimations()
+          .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().iterations))
+          .map(animation => animation.finished.catch(() => null)))"""
+    )
     center = player.bounding_box()
     button = play.bounding_box()
     delta = button["x"] + button["width"] / 2 - center["x"] - center["width"] / 2
@@ -118,9 +126,9 @@ def check_case(browser, base, locale, width, height, failures):
     record(failures, not overlaps, case + "/player-no-overlap", overlaps)
     record(
         failures,
-        all(control.get_attribute("aria-label") for control in controls),
+        all((control.get_attribute("aria-label") or control.inner_text().strip()) for control in controls),
         case + "/player-accessible-names",
-        [control.get_attribute("aria-label") for control in controls],
+        [(control.get_attribute("aria-label") or control.inner_text().strip()) for control in controls],
     )
     player.evaluate("""player => {
         window.musicPlayback = [];

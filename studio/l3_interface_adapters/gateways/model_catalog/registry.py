@@ -3,6 +3,7 @@
 import sys
 from functools import partial
 
+from studio.l3_interface_adapters.gateways.cuda_device import integrated_memory
 from studio.l3_interface_adapters.gateways.image.cuda.minimax_h3_image.construction import (
     PROVIDER as minimax_h3_image_cuda_provider,
 )
@@ -48,16 +49,18 @@ from studio.l3_interface_adapters.gateways.voice.mlx.auk_base.construction impor
 from studio.l3_interface_adapters.gateways.voice.mlx.auk_flash.construction import PROVIDER as auk_flash_provider
 from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.construction import PROVIDER as drama3_provider
 
+# The order of each model menu under --all-backends: each family together, its full model first.
+# The shipped studio.toml files list their models in the same order.
 BUILTIN_PROVIDERS = (
     qwen21_provider,
     qwen21_turbo_cuda_provider,
     qwen21_turbo_provider,
+    viggle_turbo_provider,
     flux2_provider,
     flux3_provider,
     krea2_provider,
     minimax_h3_image_provider,
     minimax_h3_image_cuda_provider,
-    viggle_turbo_provider,
     ltx25_provider,
     ltx25_cuda_provider,
     ltx23_provider,
@@ -65,16 +68,28 @@ BUILTIN_PROVIDERS = (
     minimax_h3_flash_provider,
     minimax_h3_cuda_provider,
     minimax_h3_flash_cuda_provider,
+    auk_provider,
+    auk_cuda_provider,
     auk_flash_provider,
     auk_flash_cuda_provider,
-    auk_cuda_provider,
-    auk_provider,
     drama3_provider,
     drama3_cuda_provider,
     yue2_provider,
     yue2_cuda_provider,
     yue2_cuda_nvfp4_provider,
 )
+
+
+def builtin_section_keys() -> dict[str, frozenset[str]]:
+    """Each studio.toml table a built-in model reads, with the keys read there. The union
+    runs over both engines, because one file is copied between the Mac and the NVIDIA
+    machine: a table holds the keys of the MLX and the CUDA build at once."""
+    known: dict[str, frozenset[str]] = {}
+    for provider in BUILTIN_PROVIDERS:
+        known.setdefault(provider.backend_id, frozenset())
+        for table, keys in provider.settings:
+            known[table] = known.get(table, frozenset()) | keys
+    return known
 
 
 def host_providers():
@@ -94,7 +109,8 @@ def backend_factories(kind, execute_process):
 
 SPARK_TOTAL_MEMORY_GIB = 127_598_480 * 1024 / 1024**3
 """The DGX Spark's MemTotal, the host its CUDA estimates were measured on. A Linux host with
-another total keeps no calibrated estimate."""
+another total, or a GPU with its own memory, keeps no calibrated estimate."""
+UNIFIED_MEMORY = "a CUDA device that shares the host's memory"
 
 
 def _estimator_map(config):
@@ -105,15 +121,27 @@ def _estimator_map(config):
     }
 
 
+def _ceiling_map(config):
+    return {
+        (provider.kind, provider.backend_id): provider.ceiling(config)
+        for provider in host_providers()
+        if provider.ceiling is not None
+    }
+
+
 def build_memory_estimates(config):
     if sys.platform == "linux":
         return CatalogMemoryEstimateGateway(
             _estimator_map(config),
+            ceilings=_ceiling_map(config),
             platform="linux",
             total_memory_gib=SPARK_TOTAL_MEMORY_GIB,
             tolerance_gib=0.5,
+            # The figures count the GPU's work in the host's memory, as the GB10 holds it.
+            machine=UNIFIED_MEMORY,
+            machine_name=lambda: UNIFIED_MEMORY if integrated_memory() else "",
         )
-    return CatalogMemoryEstimateGateway(_estimator_map(config))
+    return CatalogMemoryEstimateGateway(_estimator_map(config), ceilings=_ceiling_map(config), machine="Apple M5 Pro")
 
 
 def provider_for(kind, name):

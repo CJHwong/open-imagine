@@ -13,3 +13,15 @@ def test_native_video_enhancement_passes_conditioning_and_callbacks():
     gateway.rewrite("A cat", "generate", references, writing, stop)
     assert calls == [("A cat", (), writing, stop), ("A cat", references, writing, stop)]
     gateway.release()
+
+
+def test_a_prepare_hands_the_fetch_to_the_enhancer():
+    calls = []
+
+    class Enhancer:
+        def prepare(self):
+            calls.append("prepared")
+
+    Gemma3PromptRewriterGateway(Enhancer()).prepare()
+
+    assert calls == ["prepared"]

@@ -13,6 +13,8 @@ from studio.l3_interface_adapters.gateways.music.mlx.yue_2.memory_estimate impor
 )
 from studio.l3_interface_adapters.gateways.music.mlx.yue_2.storage_assets import storage_assets
 from studio.l3_interface_adapters.gateways.music.mlx.yue_2.yue2_backend_gateway import Yue2BackendGateway
+from studio.l3_interface_adapters.gateways.music.mlx.yue_2.yue2_mlx_child import HELPER_PACKAGE
+from studio.l3_interface_adapters.gateways.preparation import engine_environment
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 
 
@@ -46,19 +48,30 @@ def music_yue2_backend(config: ModelConfigurationGateway, **_):
     )
     command += ["--transcription-cache-dir", transcription_cache]
     command += ["--model-dir", model_dir, "--vae-dir", vae_dir]
-    return Yue2BackendGateway(StdioChild(command), model_dir, vae_dir)
+    helpers = Path(transcription_cache).expanduser() / HELPER_PACKAGE
+    return Yue2BackendGateway(StdioChild(command), model_dir, vae_dir, command, helpers)
 
 
 def memory_estimator(config):
     return estimate_peak_gib
 
 
+def environments(config: ModelConfigurationGateway):
+    return (engine_environment(Path(__file__).with_name("yue2_mlx_child.py")),)
+
+
 PROVIDER = ModelProvider(
     "yue_2",
     "music",
     music_yue2_backend,
+    settings=(("yue_2", frozenset({"engine", "python_path", "model_dir", "vae_dir", "transcription_cache_dir"})),),
     estimator=memory_estimator,
     storage_assets=storage_assets,
     storage_name="YuE2",
     resident_gib=YUE2_WEIGHT_FLOOR_GIB,
+    # The worker releases the generator before a transcription cache miss, and the
+    # transcriber releases its model. A live worker may hold no model, so the file
+    # floor is a budget and not a credit.
+    resident_credit_gib=0.0,
+    environments=environments,
 )

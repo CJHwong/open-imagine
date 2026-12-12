@@ -3,18 +3,18 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
 #   "diffusers==0.43.0",
-#   "transformers>=5.23.0",
-#   "accelerate>=1.0",
-#   "torchvision",
+#   "transformers==5.24.1",
+#   "accelerate==1.16.0",
+#   "torchvision==0.29.2",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
-#   "huggingface-hub>=1.0",
-#   "hf-xet",
-#   "pillow",
-#   "numpy",
-#   "safetensors",
-#   "sentencepiece",
-#   "protobuf",
+#   "huggingface-hub==2.5.0",
+#   "hf-xet==1.8.0",
+#   "pillow==13.0.0",
+#   "numpy==2.5.5",
+#   "safetensors==0.8.0",
+#   "sentencepiece==0.2.3",
+#   "protobuf==7.36.2",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"
@@ -36,8 +36,23 @@ import argparse
 import base64
 import io
 import json
+import os
 import sys
 import time
+from pathlib import Path
+
+# The compile cache holds generated kernels, never a request's prompt or references. torch
+# puts it under /tmp by default, and a reboot drops it, so the first image pays the compile
+# again. Measured on the DGX Spark: a fresh server with a warm cache took 25.59 s against
+# 29.51 s with an empty cache, and the decoded pixels were identical. Keep it in the user's
+# cache. TORCHINDUCTOR_CACHE_DIR keeps a value the caller already chose.
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path.home() / ".cache" / "open-imagine" / "torchinductor"))
+
+
+DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
+# The snapshot the studio's memory figures were measured on. The studio's storage_assets
+# holds the same value, and a test keeps the two equal.
+DEFAULT_REVISION = "fc13ba1986fcb905854dc8de2f52eee395f49b5b"
 
 
 def say(message: str) -> None:
@@ -48,25 +63,33 @@ def answer(document: dict) -> None:
     print(json.dumps(document), flush=True)
 
 
-def local_snapshot(model: str) -> str:
+def local_snapshot(model: str, revision: str | None = None) -> str:
     """The cached directory of a model id, so the pipeline does not ask the Hub.
 
     Asking the Hub costs about 13 s per start on this machine even when every file is
     cached: the empty pipeline took 14.1 s to build from the id. The directory is found
     in the cache rather than through `snapshot_download(local_files_only=True)`, which
-    refuses a partial cache, and diffusers only fetches the files it needs.
+    refuses a partial cache, and diffusers only fetches the files it needs. A pinned
+    revision names its own snapshot; without one, the cache's main ref does.
     """
     from pathlib import Path
 
     from huggingface_hub import constants
 
     root = Path(constants.HF_HUB_CACHE) / f"models--{model.replace('/', '--')}"
-    reference = root / "refs" / "main"
-    if reference.is_file():
-        candidate = root / "snapshots" / reference.read_text().strip()
-        if candidate.is_dir():
-            return str(candidate)
-    return model
+    if not revision:
+        reference = root / "refs" / "main"
+        if not reference.is_file():
+            return model
+        revision = reference.read_text().strip()
+    candidate = root / "snapshots" / revision
+    return str(candidate) if candidate.is_dir() else model
+
+
+def resolved_revision(model: str, revision: str | None) -> str | None:
+    """The given revision, else the pin for the released repository. Another repository
+    has no pin."""
+    return revision or (DEFAULT_REVISION if model == DEFAULT_MODEL else None)
 
 
 def move_by_way_of_memory(module, device: str = "cuda") -> None:
@@ -87,12 +110,13 @@ def move_by_way_of_memory(module, device: str = "cuda") -> None:
             tensor.data = landed
 
 
-def load(model: str, quantize: str):
+def load(model: str, quantize: str, revision: str | None = None):
     import torch
     from diffusers import QwenImage21Pipeline
 
     started = time.time()
-    pipe = QwenImage21Pipeline.from_pretrained(local_snapshot(model), torch_dtype=torch.bfloat16)
+    pinned = {"revision": revision} if revision else {}
+    pipe = QwenImage21Pipeline.from_pretrained(local_snapshot(model, revision), torch_dtype=torch.bfloat16, **pinned)
     if quantize not in ("nvfp4", "bf16"):
         raise SystemExit(f"quantize must be nvfp4 or bf16, not {quantize}")
     for component in (pipe.transformer, pipe.text_encoder, pipe.vae):
@@ -228,15 +252,16 @@ def start_from(pipe, settings: dict, picture, strength: float) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="Qwen/Qwen-Image-2.1-Turbo")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--quantize", default="nvfp4", choices=["nvfp4", "bf16"])
+    parser.add_argument("--revision", default=None)
     arguments = parser.parse_args()
     import torch
 
     if not torch.cuda.is_available():
         say("CUDA is not available in this environment")
         return 2
-    pipe = load(arguments.model, arguments.quantize)
+    pipe = load(arguments.model, arguments.quantize, resolved_revision(arguments.model, arguments.revision))
     say("ready")
     for line in sys.stdin:
         line = line.strip()

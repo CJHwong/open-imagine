@@ -99,3 +99,11 @@ def test_a_prepare_uses_the_same_gpu_thread(parts):
 
     backend.prepare.assert_called_once_with()
     assert identifiers[0] != threading.get_ident()
+
+
+def test_cancel_behavior_matches_the_wrapped_backend(monkeypatch):
+    backend = FakeBackendGateway()
+    monkeypatch.setattr(backend, "cancel_stops_worker", lambda: True)
+    confined = ThreadConfinedBackendGateway(backend, GpuThread())
+
+    assert confined.cancel_stops_worker() is True

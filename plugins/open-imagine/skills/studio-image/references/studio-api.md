@@ -20,7 +20,9 @@ Inspect the chosen mode's `params`, `min_references`, `max_references`, `each_re
 `steps x step_cost x (1 + per_reference x max(0, references - 1)) x megapixels ^ exponent`, plus
 `overhead` once per image or once per batch (`overhead_per_image`). A mode with
 `per_reference_ratio` adds, inside the parentheses, that value times `long side / short side - 1`
-for each reference. Give the user that figure as a rough guide, and compare it with each result's
+for each reference. A mode with `reference_short_edge: [low, high]` adds to the megapixels each
+reference's own megapixels after its short edge is moved into `low` to `high`, and a mode with
+`per_reference_seconds` adds that many seconds per reference per image. Give the user that figure as a rough guide, and compare it with each result's
 `elapsed`. A listed backend is not proof that its weights are installed: read `GET /api/v1/models`. A
 model whose `state` is not `ready` refuses every run with `409`. Ask the user before you start
 its download, because it can be tens of GB: `POST /api/v1/operations` with `kind: "prepare"`,
@@ -109,9 +111,10 @@ Use it to remake a small concept at a larger size with the same composition (see
 flow](brief-to-final.md)).
 
 `looks` maps offered row names to option labels. `template` is an exact offered name;
-`template_values` maps each complete bracket name in its text to replacement text. For `[product:
-…]`, the key includes `product: …`, not just `product`. Templates supply the prompt; do not assume a
-separate `prompt` is appended. Looks are appended afterward and some Image Looks also add negatives
+`template_values` maps each complete `{{blank}}` name in its text to replacement text. For
+`{{product: …}}`, the key includes `product: …`, not just `product`. Square brackets in a template
+are the model's words, sent as written; only `[the region you marked]` is filled, under that name.
+Templates supply the prompt; do not assume a separate `prompt` is appended. Looks are appended afterward and some Image Looks also add negatives
 and adjust guidance.
 
 For region edits, use only the model's advertised `region_marking` path, with one picture. The Image

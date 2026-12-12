@@ -27,6 +27,7 @@ with sync_playwright() as tool:
     page.wait_for_function("document.getElementById('music-studio')?.capabilities")
     page.fill("#music-style", "warm analog synth")
     check("the reference head offers the recorder", page.locator("#music-reference-record").is_visible())
+    generate_caption = page.locator("#music-generate .sub").inner_text()
     page.evaluate("""() => {
       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       window.calls = 0;
@@ -105,9 +106,12 @@ with sync_playwright() as tool:
         "a second press stops it",
         page.evaluate("document.getElementById('music-studio').referencePlayer.paused"),
     )
+    # The caption is the run's estimate, and a cover is priced by the recording's length,
+    # so it moves off the estimate a Generate run had before the recording.
     check(
-        "the run button promises a cover",
-        page.locator("#music-generate .sub").inner_text() == "A new song from your recording",
+        "the run button prices the cover",
+        page.locator("#music-generate .sub").inner_text().startswith("about ")
+        and page.locator("#music-generate .sub").inner_text() != generate_caption,
     )
     page.locator("#music-reference-remove").click()
     page.wait_for_function("!document.getElementById('music-studio').reference")

@@ -11,14 +11,14 @@
 # visible_backends to offer it again.
 default_backend = "qwen_image_2_1_turbo"
 visible_backends = ["qwen_image_2_1_turbo"]
-# Video offers LTX-2.5 and H3 Flash. Base H3 stays optional, and its section stays because
-# Flash reads the encoder and the VAEs it names.
-default_video_backend = "ltx_2_5"
+# Video opens on H3 Flash, and LTX-2.5 stays one pick away. Base H3 stays optional, and its
+# section stays because Flash reads the encoder and the VAEs it names.
+default_video_backend = "minimax_h3_flash"
 visible_video_backends = ["ltx_2_5", "minimax_h3_flash"]
 # AuK Flash is the default. Drama-3 stays one pick away. Base AuK (auk_base) is
 # optional and hidden; it runs the 32-step recipe at about nine times the time.
 default_voice_backend = "auk_flash"
-visible_voice_backends = ["drama_3", "auk_flash"]
+visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
 visible_music_backends = ["yue_2", "yue_2_nvfp4"]
 
@@ -31,9 +31,12 @@ visible_music_backends = ["yue_2", "yue_2_nvfp4"]
 # Rewrite runs the two prompt cards by name. Remove both lines to hide the toggle. The child
 # keeps one card resident and frees it before the other one loads. 8 holds each card's
 # language model in fp8: 14.8 tokens/s against 10.1 at bf16 on twelve sampled rewrites, with
-# every answer parsed. 0 keeps bf16.
+# every answer parsed. At 8 a prepare builds a 10.9 GB pack per card once, and a card then
+# loads in 2.2 to 3.7 s. 0 keeps bf16.
 [qwen_image_2_1_turbo]
 quantize = "bf16"
+# The child loads this snapshot of the default model; the memory figures were measured on it.
+# revision = "fc13ba1986fcb905854dc8de2f52eee395f49b5b"
 rewrite_generate_model = "Qwen/Qwen-Image-2.1-PE-T2I"
 rewrite_edit_model = "Qwen/Qwen-Image-2.1-PE-I2I"
 rewrite_quantize = 8
@@ -52,6 +55,11 @@ rewrite_quantize = 8
 
 [drama_3]
 checkpoint = "fishaudio/drama-3"
+# revision = "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"
+
+# LTX-2.5 needs no section. Its child loads this snapshot of the default model:
+# [ltx_2_5]
+# revision = "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
 
 # Two entries, because the build changes the song and the picker is the backend list. bf16
 # is the default: the song is the product, and the quantized builds rewrite it. NVFP4 is
@@ -64,15 +72,25 @@ quantize = "bf16"
 [yue_2_nvfp4]
 quantize = "nvfp4"
 
-# MiniMax H3, text or a first and last frame to a 5 to 14 s clip with sound, and pictures with
-# an audio track through the reference workflow. The encoder and both transformers land in
-# NVFP4 from the bf16 release: 1.9 to 2.3 times as fast as FP8 per step, 56.3 GiB held against
-# 93.6 with both in FP8. The first start downloads 196 GiB.
+# MiniMax H3: a 3 to 14.4 s clip with sound from text, keyframes, pictures, reference clips and
+# sounds, or a drive track, and edit, extend or add sound to a clip. The encoder and both
+# transformers land in NVFP4 from the bf16 release: 1.9 to 2.3 times as fast as FP8 per step,
+# 56.3 GiB held against 93.6 with both in FP8. The first start downloads 196 GiB.
 # Base H3 is not offered by default. H3 Flash reads the encoder and the VAEs this section names.
 [minimax_h3]
 model = "MiniMaxAI/MiniMax-H3"
 # HyperFlow H3 Flash (minimax_h3_flash_cuda) reads the encoder and the VAEs of this model and
 # adds its own two transformers, 52 GiB in bf16, pinned in the child. It has no section.
+# The short edge a reference clip and an edit's source are conditioned at: a multiple of 32, at least 256. 288 is the measured default; a larger edge costs more per step.
+# reference_edge = 288
+# Base and Flash take your own LoRAs, one table each. The CUDA H3 README lists the LoRAs that
+# were run, and which ones damage Base at their card's scale.
+# max_loras = 1
+# [[minimax_h3.loras]]
+# id = "studio_1939"
+# label = "Studio 1939"
+# path = "~/.cache/open-imagine/h3-loras/studio1939-strong.safetensors"
+# trigger = "gulliv3r"
 
 # Asynchronous operations wait their turn instead of returning 409 while another one
 # runs. max_size counts the requests waiting behind the running one. 0 keeps the old

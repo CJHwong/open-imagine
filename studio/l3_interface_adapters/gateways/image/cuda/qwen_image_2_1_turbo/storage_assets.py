@@ -8,6 +8,9 @@ transformer but lost its encoder does not read ready.
 from studio.l3_interface_adapters.gateways.model_configuration.storage_assets import hub_asset
 
 DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
+# The snapshot every memory figure was measured on, read from the DGX Spark's cache on
+# 2026-12-06. The child holds the same value; it cannot import this module.
+DEFAULT_REVISION = "fc13ba1986fcb905854dc8de2f52eee395f49b5b"
 PIPELINE = (
     "model_index.json",
     "transformer/*.safetensors",
@@ -19,9 +22,19 @@ PIPELINE = (
 )
 
 
+def configured_revision(settings) -> str:
+    """The configured revision, else the pin for the released repository. Another
+    repository or a local folder has no pin."""
+    if settings.get("revision"):
+        return str(settings["revision"])
+    return DEFAULT_REVISION if str(settings.get("model", DEFAULT_MODEL)) == DEFAULT_MODEL else ""
+
+
 def storage_assets_for(backend_id: str):
     def assets(config):
-        return hub_asset(str(config.backend(backend_id).get("model", DEFAULT_MODEL)), required=PIPELINE)
+        settings = config.backend(backend_id)
+        model = str(settings.get("model", DEFAULT_MODEL))
+        return hub_asset(model, required=PIPELINE, revision=configured_revision(settings))
 
     return assets
 

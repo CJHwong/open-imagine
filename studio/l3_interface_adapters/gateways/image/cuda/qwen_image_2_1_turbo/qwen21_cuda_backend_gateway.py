@@ -81,7 +81,8 @@ def edit_payload(job: ImageJob) -> dict:
         "negative": options.get("negative") or "",
         "output_resolution": output_resolution,
         "steps": int(options.get("steps", 8)),
-        "guidance": float(options.get("guidance", 1.0)),
+        # The form's `cfg` is the child's true CFG scale, the same value under the child's name.
+        "guidance": float(options.get("cfg", 1.0)),
         "seed": job.seed,
         "references": [base64.b64encode(reference.png).decode("ascii") for reference in job.references],
     }
@@ -93,6 +94,9 @@ class Qwen21CudaBackendGateway(ImageBackendGateway):
     def __init__(self, child: StdioChild, *, badge: str):
         self._child = child
         self._badge = badge
+
+    def cancel_stops_worker(self) -> bool:
+        return True
 
     def capabilities(self):
         return qwen21_cuda_capabilities(self._badge)

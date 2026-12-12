@@ -24,6 +24,9 @@ def test_live_yue2_stereo_song_through_studio_operation():
     base = os.environ.get("STUDIO_MUSIC_LIVE_URL")
     studio = server = thread = None
     if not base:
+        # The local backend runs only on a Mac. On the CUDA machine it answered 400, so skip
+        # there before building it. With STUDIO_MUSIC_LIVE_URL set, any machine can run this.
+        pytest.importorskip("mlx.core")
         config = load_config(Path(__file__).resolve().parents[6] / "studio.toml")
         gateway = music_yue2_backend(config)
         studio = assemble_studio(

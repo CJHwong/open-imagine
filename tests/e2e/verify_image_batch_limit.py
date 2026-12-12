@@ -1,13 +1,20 @@
-"""The Image count menu respects the same item limit as the API. Use a fresh qwen21 all-backends stub."""
+"""The Image count menu respects the same item limit as the API. Use a fresh qwen_image_2_1 all-backends stub."""
 
 import io
 import sys
 
+from form_controls import fill_steps
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
 URL = f"http://127.0.0.1:{sys.argv[1]}"
 with sync_playwright() as tool:
+    # The test edits the step count. Turbo fixes that control at eight.
+    request = tool.request.new_context()
+    try:
+        assert request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1"}).ok
+    finally:
+        request.dispose()
     browser = tool.chromium.launch()
     for reference_count, count in ((10, 1), (8, 2)):
         page = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -32,7 +39,7 @@ with sync_playwright() as tool:
         assert page.locator("#count-menu [role=menuitemradio]").count() == count
         page.keyboard.press("Escape")
         page.locator("#advanced summary").click()
-        page.locator("#steps").fill("1")
+        fill_steps(page, "1")
         with page.expect_response("**/image/operations") as submitted:
             page.locator("#go").click()
         response = submitted.value

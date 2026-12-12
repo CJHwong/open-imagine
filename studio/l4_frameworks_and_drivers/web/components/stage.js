@@ -25,6 +25,7 @@ import {openSheet, dismissSheet} from '../lib/sheet.js';
 import {openRunSheet, openResultSheet} from '../lib/run-sheet.js';
 import {navigate} from '../lib/navigation.js';
 import {t} from '../lib/i18n.js';
+import {seconds} from '../lib/time-format.js';
 import {bindImageZoom, openImageViewer} from '../lib/image-viewer.js';
 
 // What the stage draws with. The DOM helpers live here because the stage and the
@@ -184,11 +185,14 @@ function renderStageBar(entry) {
   const facts = document.createElement('div');
   facts.className = 'facts num';
   facts.append(madeBadge(entry));
+  // The server writes the run time as text ("12"), a stored entry keeps whatever it was given,
+  // and a voice take passes a number or null. Convert once; no timing means no Took fact.
+  const elapsed = entry.elapsed === '' || entry.elapsed == null ? NaN : Number(entry.elapsed);
   // Two groups: which image, then how it was made. A phone puts each on its own line.
   [[entry.position === '1 image' ? '' : t('stage.fact.position', {position: entry.position}),
     t('stage.fact.seed', {seed: entry.seed})],
    [entry.width + ' × ' + entry.height, t('stage.fact.steps', {count: entry.steps}),
-    t('stage.fact.took', {seconds: entry.elapsed})]
+    Number.isFinite(elapsed) ? t('stage.fact.took', {time: seconds(elapsed)}) : '']
   ].forEach(function (group, index) {
     if (index) {
       const lineBreak = document.createElement('span');
@@ -265,13 +269,19 @@ function renderStageBar(entry) {
   moreMenu.id = 'more-menu';
   moreMenu.setAttribute('role', 'menu');
   moreMenu.hidden = true;
+  const bothKinds = Boolean(page.videoTakesPictures?.());
   moreMenu.append(
     menus.menuItem('image-in', t('stage.menu.reference'), function () {
       page.referFrom(entry);
     }),
+    // The first door adds a keyframe, under the words it always had. A video model that runs
+    // pictures beside keyframes gets a second door, for a picture.
     menus.menuItem('image-in', t('stage.menu.video'), function () {
       page.useInVideo(entry);
     }),
+    ...(bothKinds ? [menus.menuItem('image-in', t('stage.menu.videoPicture'), function () {
+      page.useInVideo(entry, 'picture');
+    })] : []),
     menus.menuItem('hash', t('stage.menu.reuseSeed', {seed: entry.seed}), function () {
       navigate('controls', 'seed');
       document.getElementById('seed').value = entry.seed;
@@ -298,14 +308,14 @@ function renderStageBar(entry) {
   );
   more.append(moreToggle, moreMenu);
   const download = document.createElement('a');
-  download.className = 'icon-btn labeled-action';
+  download.className = 'icon-btn labeled-action icon-only';
   download.href = entry.src;
   download.download = fileName(entry);
   download.setAttribute('aria-label', t('stage.action.download'));
   download.innerHTML = icon('download') + '<span class="control-label"></span>';
   download.querySelector('.control-label').textContent = t('ui.action.download');
   download.classList.add('preview-secondary-action');
-  const remove = iconButton('trash', t('stage.action.remove'), function () { page.strip().remove(entry.id); }, 'danger preview-secondary-action', t('ui.action.remove'));
+  const remove = iconButton('trash', t('stage.action.remove'), function () { page.strip().remove(entry.id); }, 'danger preview-secondary-action icon-only', t('ui.action.remove'));
   const mobileDownload = menus.menuItem('download', t('stage.action.download'), () => download.click());
   const mobileRemove = menus.menuItem('trash', t('stage.action.remove'), () => remove.click());
   mobileDownload.className = mobileRemove.className = 'mobile-preview-action';
@@ -324,8 +334,8 @@ function renderStageBar(entry) {
   }
   actions.append(more,
     rule, download, remove);
-  const zoom = iconButton('zoom', t('image.viewer.open'), () => openImageViewer(entry, zoom),
-    'image-zoom-toggle', t('image.viewer.zoom'));
+  const zoom = iconButton('zoom', t('image.viewer.zoom'), () => openImageViewer(entry, zoom),
+    'image-zoom-toggle');
   actions.append(zoom);
   if (page.region().onPrint()) page.region().tools(stageBar);
   stageBar.append(about, actions);
@@ -510,6 +520,7 @@ export function openRunDetails() {
     model: shared?.model || page.edgeName,
     mode: shared?.mode || page.currentMode().id,
     request: request,
+    memoryCheck: shared?.memory_check,
     live: function () {
       const state = page.progressState() || {};
       const waiting = Number(state.queuePosition) || 0;

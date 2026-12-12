@@ -5,13 +5,15 @@ a mode or a parameter simply does not show it. The same declaration checks every
 job before it reaches the backend.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from studio.l1_entities.errors import InvalidJob, UnsupportedMode
+from studio.l1_entities.errors import InvalidJob, InvalidSetting, UnsupportedMode
 from studio.l1_entities.estimate_stages import Stage, check_parts
 from studio.l1_entities.image_job import OptionValue
 from studio.l1_entities.lora import Lora, LoraUse, check_offer, parse_loras
+from studio.l1_entities.reference import IMAGE, ReferenceKind, ReferenceStrength
 from studio.l1_entities.template_translation import TemplateTranslation
 
 
@@ -37,6 +39,25 @@ class ParamSpec:
     # raises it to while a negative prompt is set. None means no dependence.
     with_negative: float | None = None
     match_first_reference_dimensions: bool = False
+    # The name this setting had before, which an older caller may still send. Its value counts
+    # only when the request leaves `id` out, and a number below `minimum` is raised to it: the
+    # engine read such a value as the minimum. Empty means the setting had no other name.
+    former_id: str = ""
+
+    def raw_value(self, raw: Mapping[str, str]) -> str | None:
+        """The request's value for this setting, under its own name or else its former one. A blank
+        value under its own name is no value, as `parse` reads it."""
+        own = raw.get(self.id)
+        if (own is not None and str(own).strip()) or not self.former_id or self.former_id not in raw:
+            return own
+        return self._raised(raw[self.former_id])
+
+    def _raised(self, text: str) -> str:
+        try:
+            number = float(text)
+        except ValueError:
+            return text
+        return str(self.minimum) if self.minimum is not None and number < self.minimum else text
 
     def parse(self, raw: str | None) -> OptionValue:
         """A raw form value as this setting's value. A blank value takes the default."""
@@ -52,27 +73,37 @@ class ParamSpec:
     def _parse_choice(self, text: str) -> str:
         values = [choice.value for choice in self.choices]
         if text not in values:
-            raise InvalidJob(f"{self.id} must be one of {', '.join(values)}")
+            raise InvalidSetting(f"{self.id} must be one of {', '.join(values)}", "setting.choice", setting=self.id)
         return text
 
     def _parse_number(self, text: str) -> float | int:
         try:
             number = float(text)
         except ValueError:
-            raise InvalidJob(f"{self.id} must be a number") from None
+            raise InvalidSetting(f"{self.id} must be a number", "setting.number", setting=self.id) from None
         if self.integer and not number.is_integer():
-            raise InvalidJob(f"{self.id} must be a whole number")
+            raise InvalidSetting(f"{self.id} must be a whole number", "setting.whole", setting=self.id)
         self._check_range(number)
         return int(number) if self.integer else number
 
     def _check_range(self, number: float) -> None:
         low, high = self.minimum, self.maximum
         if low is not None and high is not None and not low <= number <= high:
-            raise InvalidJob(f"{self.id} must be between {_plain(low)} and {_plain(high)}")
+            raise InvalidSetting(
+                f"{self.id} must be between {_plain(low)} and {_plain(high)}",
+                "setting.range",
+                setting=self.id,
+                low=_plain(low),
+                high=_plain(high),
+            )
         if low is not None and number < low:
-            raise InvalidJob(f"{self.id} must be at least {_plain(low)}")
+            raise InvalidSetting(
+                f"{self.id} must be at least {_plain(low)}", "setting.min", setting=self.id, low=_plain(low)
+            )
         if high is not None and number > high:
-            raise InvalidJob(f"{self.id} must be at most {_plain(high)}")
+            raise InvalidSetting(
+                f"{self.id} must be at most {_plain(high)}", "setting.max", setting=self.id, high=_plain(high)
+            )
 
 
 @dataclass(frozen=True)
@@ -90,8 +121,19 @@ class LookRow:
     avoids: tuple[tuple[str, str], ...] = ()
 
 
+TEMPLATE_BLANK = re.compile(r"\{\{([^{}\n]+)\}\}")
+"""A blank in a template's text: `{{name}}`. Square brackets stay free for the prompt, where
+some models read them as their own syntax."""
+REGION_MARKER = "[the region you marked]"
+"""The page's token for a drawn region. It is not a blank: the page writes the number of the
+image that holds the mark in its place before a run, so it never reaches a model. A client of
+the API has no page, so it fills the marker in `template_values` under this name."""
+
+
 @dataclass(frozen=True)
 class Template:
+    """A tested starting prompt. Its text marks each blank to fill as `{{name}}`."""
+
     name: str
     hint: str
     text: str
@@ -114,7 +156,11 @@ class Estimate:
     of the step cost each reference adds for each unit of its aspect ratio past
     1:1, for an engine that reads a long reference at more pixels than a square
     one. `strength_scales_steps` says a starting image shortens the schedule
-    according to the selected strength. `fixed_parts` names the pieces of `overhead`, such
+    according to the selected strength. `reference_short_edge` is the (low, high) range an
+    engine resizes each reference's short edge into, for an engine that attends to every
+    reference pixel: the step cost then reads the output's pixels plus each reference's pixels
+    at that size. `per_reference_seconds` is the fixed cost of each reference an image carries,
+    such as its encode, paid once for each image. `fixed_parts` names the pieces of `overhead`, such
     as the text encode and the decode, in seconds that add up to it. A plan reports them
     as stages; an empty tuple reports one "fixed" stage.
     """
@@ -129,9 +175,18 @@ class Estimate:
     strength_scales_steps: bool = False
     per_reference_ratio: float = 0.0
     fixed_parts: tuple[Stage, ...] = ()
+    reference_short_edge: tuple[int, int] | None = None
+    per_reference_seconds: float = 0.0
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.overhead, "The overhead")
+        if self.reference_short_edge is not None:
+            low, high = self.reference_short_edge
+            if not 0 < low <= high:
+                raise ValueError(f"reference_short_edge needs 0 < low <= high, not {self.reference_short_edge}")
+        if self.per_reference_seconds and self.fixed_parts:
+            # The parts split the overhead alone, so a reference cost would land in one of them.
+            raise ValueError("per_reference_seconds cannot be split into fixed_parts")
 
 
 @dataclass(frozen=True)
@@ -167,7 +222,22 @@ class ModeSpec:
 
     max_loras: int = 0
 
+    references: tuple[ReferenceKind, ...] = ()
+    """The reference contract this mode exposes to the API and the page. A backend may
+    declare it, or the two counts above derive one image kind."""
+
+    avoid_reference_seed: bool = False
+    """A gallery edit should start with fresh noise when reusing the source seed can degrade it."""
+
     def __post_init__(self) -> None:
+        if self.references:
+            image = next((kind for kind in self.references if kind.kind == IMAGE), None)
+            if image is None:
+                raise ValueError(f"mode {self.id!r} declares no image reference kind")
+            object.__setattr__(self, "min_references", image.minimum)
+            object.__setattr__(self, "max_references", image.maximum)
+        elif self.max_references:
+            object.__setattr__(self, "references", (self._image_reference(),))
         check_offer(self.loras, self.max_loras, f"mode {self.id!r}")
         # The mask is one more reference, so a mode that offers the tool has to be
         # able to carry the picture and the mask. Without this check the page would
@@ -178,9 +248,21 @@ class ModeSpec:
                 f"mask: {self.max_references} is not more than {self.min_references}"
             )
 
+    def _image_reference(self) -> ReferenceKind:
+        strength = next((param for param in self.params if param.id == "strength"), None)
+        spec = None
+        if strength is not None and strength.minimum is not None and strength.maximum is not None:
+            spec = ReferenceStrength(
+                minimum=float(strength.minimum),
+                maximum=float(strength.maximum),
+                default=float(strength.default),
+                step=float(strength.step or 0.05),
+            )
+        return ReferenceKind(IMAGE, self.min_references, self.max_references, strength=spec)
+
     def parse_options(self, raw: Mapping[str, str]) -> dict[str, OptionValue]:
         """The mode's settings from a form. Fields the mode does not declare are ignored."""
-        return {param.id: param.parse(raw.get(param.id)) for param in self.params}
+        return {param.id: param.parse(param.raw_value(raw)) for param in self.params}
 
     def parse_loras(self, raw: object) -> tuple[LoraUse, ...]:
         """The LoRAs a request picks, checked against the ones this mode offers."""

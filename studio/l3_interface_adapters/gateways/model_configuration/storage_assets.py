@@ -5,11 +5,11 @@ from pathlib import Path
 from studio.l1_entities.model_asset import ModelAsset
 
 
-def configured_asset(config, section, key, label, default="", kind="weights"):
+def configured_asset(config, section, key, label, default="", kind="weights", *, required=()):
     value = str(config.backend(section).get(key, default))
     if not value:
         return ()
-    return (ModelAsset(label, value, kind),)
+    return (ModelAsset(label, value, kind, required=tuple(required)),)
 
 
 def runtime_asset(config, section):

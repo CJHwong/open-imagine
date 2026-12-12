@@ -1,21 +1,22 @@
 {
   "source": "apps/phone/rust/openimagine_pipe",
-  "source_commit": "f18dea67872365ed91919a17335b0a4292545533",
   "crate": "openimagine_pipe 0.1.0",
-  "profile": "release --bin openimagine-pipe",
-  "built": "2026-11-23",
+  "profile": "release --locked --bin openimagine-pipe",
+  "built": "2026-12-10",
   "builds": {
     "darwin-arm64": {
       "file": "openimagine-pipe-darwin-arm64",
-      "sha256": "f649398c237eddbdbdc0f430e27cc748b9e0e3036404a276b2ef07f4eec4d339",
+      "sha256": "a5c4ca0868a8ac886ee08cd47a8dd6468ac04a01676d9f81406c0568e8aabbf8",
       "target": "aarch64-apple-darwin",
       "toolchain": "macOS local cargo, rustc 1.93.0 (254b59607 2026-01-19)"
     },
     "linux-aarch64": {
       "file": "openimagine-pipe-linux-aarch64",
-      "sha256": "ab849d0291394248d03546ee3fabf9cfa5004d15cbac35934bdc469f0e23d3fa",
+      "sha256": "208908acc6b02b4f34d97676188cf7017e73a641993be1b0140dc5077ad2efdb",
       "target": "aarch64-unknown-linux-gnu",
-      "toolchain": "rustc 1.93.0 (254b59607 2026-01-19), built on the DGX"
+      "toolchain": "rustc 1.100.0, rust:1-bookworm arm64 container"
     }
-  }
+  },
+  "source_base_commit": "f4358716616facaecf36bffb17c7da05def7599a",
+  "source_tree_sha256": "0fc88fa2a9174ce9a56d64b52183e8d335de4ee591568afdcae1ef52c8af6cff"
 }

@@ -6,20 +6,24 @@
 # loads no weights.
 default_backend = "qwen_image_2_1_turbo"
 visible_backends = ["qwen_image_2_1_turbo"]
-# Video offers LTX-2.5 only, so its header shows the model name without a picker.
-# LTX-2.3 remains optional; --all-backends exposes it. Restore its weights before use.
-default_video_backend = "ltx_2_5"
-visible_video_backends = ["ltx_2_5"]
+# Video opens on H3 Flash, and LTX-2.5 stays one pick away. LTX-2.3 and base H3 remain
+# optional; --all-backends exposes them. Base H3's section stays, because Flash reads the
+# encoder and the VAEs it names.
+default_video_backend = "minimax_h3_flash"
+visible_video_backends = ["ltx_2_5", "minimax_h3_flash"]
 # AuK Flash opens Voice. Drama-3 stays one pick away. The optional MLX base
 # (auk_base) is not in the default list.
 default_voice_backend = "auk_flash"
-visible_voice_backends = ["drama_3", "auk_flash"]
+visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
 visible_music_backends = ["yue_2"]
 # App-wide memory policy. Settings > Generation can change it for every caller.
 # Saved UI choices override this startup default and survive restarts. Off by
-# default: Studio skips all memory admission checks, including known estimates.
+# default: Studio skips the free-memory check, including known estimates. It still
+# refuses a request the calibrated machine can never hold.
 require_memory_estimate = false
+# The app preferences file contains no operation data. Stub mode keeps settings in memory.
+settings_path = "~/.config/open-imagine/settings.json"
 # Model memory. `immediate` frees the loaded model when another one runs, or when the
 # page leaves its workspace. `boundary` keeps loaded models and frees the oldest first,
 # and only when the next model would take the total past boundary_percent of physical
@@ -50,20 +54,18 @@ max_in_flight_megabytes = 128
 [private]
 max_megabytes = 512
 
-# Share this studio with the phone app over a dumbpipe ticket. The listener binds
-# 127.0.0.1 and the server prints a QR code at startup. The ticket is a credential:
-# anyone who scans it reaches this studio. The identity file makes the ticket stable
-# across restarts. Keep it owner-only; the server creates it with mode 0600.
+# Share this studio with enrolled devices over an encrypted tunnel.
+# Keep the identity file owner-only. The server creates it with mode 0600.
 [connect]
-enabled = true
+enabled = false
 transport = "dumbpipe"
+# Settings can pair a phone. Add public keys here for manual enrollment.
+allow = []
 # The port the phone must reach. Keep it equal to the studio's --port.
 studio_port = 8765
 # Blank runs the precompiled binary in studio/l4_frameworks_and_drivers/bin.
 dumbpipe_path = ""
 identity_path = "~/.config/open-imagine/dumbpipe-identity"
-# The app preferences file contains no operation data. Stub mode keeps settings in memory.
-settings_path = "~/.config/open-imagine/settings.json"
 
 [mlx_video]
 # Image-aware LTX enhancement runs as its own uv script environment (mlx-vlm 0.7.3),
@@ -96,9 +98,13 @@ fetch_loras = false
 [minimax_h3]
 # Optional built-in Video model. See studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md.
 # Add minimax_h3 to visible_video_backends after installing its engine and weights.
-# H3 Flash, minimax_h3_flash, reads this section too. It needs the h3-flash-dit-q8 pack in model_dir.
-# Add minimax_h3_flash to visible_video_backends after installing that pack.
-# Flash offers the [[minimax_h3.loras]] tables too. No run tried a LoRA or a track on its weights.
+# H3 Flash, minimax_h3_flash, reads this section too, and Video opens on it. It needs the
+# h3-flash-dit-q8 pack in model_dir before its first run.
+# An edit, reference clips and sounds, and pictures on Flash run on a second pack in model_dir:
+# h3-ref-dit-q8 for Base, h3-flash-ref-dit-q8 for Flash. Without it the studio refuses those
+# runs and names the pack. Remake runs on h3-dit-q8.
+# Flash offers the [[minimax_h3.loras]] tables too, except one that names a transformer (Remake,
+# Base only). No run tried a LoRA on its weights.
 engine_dir = "~/Library/Caches/open-imagine/engines/minimax-h3-63893b3"
 model_dir = "~/Library/Caches/models/minimax-h3"
 
@@ -125,7 +131,12 @@ rewrite_quantize = 8
 [qwen_image_2_1_turbo]
 # Active Generate/Edit/batch work uses a wired limit bounded by MLX and 75% of RAM.
 # The previous process limit is restored while idle; precision is unchanged.
-quantize = 0                              # bf16, for the reason above
+# 8-bit by default, unlike [qwen_image_2_1]. A 64 GB Mac had 43 to 53 GiB free on 2026-12-06, and
+# admission adds an 8 GiB reserve. A 768 or 960 x 640 generate then needs 43.2 GiB at 8-bit, which
+# fits, and 49.7 at bf16, which is refused below about 50 free. An 8-bit generate takes up to 10%
+# longer and an edit the same time, and at 512 its images matched bf16 by eye (PSNR 44.75 dB).
+# 0 keeps bf16 on a Mac with memory to spare, such as 128 GB.
+quantize = 8
 model_dir = "~/Library/Caches/models/qwen-image-2.1-turbo"
 # The checkpoint ships its own eight-node sampling schedule and this backend samples
 # it, so 8 steps is the count rather than a setting. `gateways/image/shared/qwen21_turbo_schedule.py`
@@ -156,6 +167,19 @@ model_dir = "~/Library/Caches/models/mflux-klein-base-9b-uncensored"   # docs/ho
 # model setup guide.
 quantize = 8
 model_dir = "~/Library/Caches/models/flux3-image-klein"
+# ausboss's restore LoRA, 161 MB, FLUX Kommunity License. It redraws the reference with
+# less blur, noise and compression damage; it does not enlarge it. Its trigger is the
+# sentence it was trained on. It was trained on Klein Base; on this distilled model at q8
+# it lifted a damaged portrait from 25.4 to 26.5 dB PSNR (one seed, 2026-11-09).
+# docs/how-to/set-up-models.md has the download.
+[[flux_3_klein.loras]]
+id = "restore"
+label = "Restore photo"
+path = "~/Library/Caches/models/flux3-loras/klein-restore/flux-3-image-klein-restore.safetensors"
+recommended = [1.0, 1.0]
+trigger = "Restore the photo: remove blur, noise and compression artifacts and recover sharp, natural detail, keeping the same composition, people and colors."
+hint = "Describe the scene in a short line; the restore sentence is added for you. Its author tested only 1.0."
+modes = ["edit"]
 
 [krea_2]
 # Optional 8-step Krea 2 Turbo, text-to-image and img2img from one reference. The
@@ -179,7 +203,7 @@ model_dir = "~/Library/Caches/models/minimax-h3-image"
 # rewrite_prompt_dir = "~/Library/Caches/models/minimax-h3-image-pe/mlx-q4/prompt"
 
 [viggle_turbo]
-quantize = 0                              # bf16, for the reason above; the LoRA is passed unmerged
+quantize = 0                              # bf16, for the reason in [qwen_image_2_1]; the LoRA is passed unmerged
 # Viggle's distilled 6-step adapter for Qwen-Image-2.1, 1.3 GB. The base weights
 # are the ones [qwen_image_2_1] already downloads. docs/how-to/set-up-models.md has the download recipe.
 lora_path = "~/Library/Caches/models/viggle-turbo/Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r256.safetensors"
@@ -195,7 +219,6 @@ rewrite_quantize = 8                      # as [qwen_image_2_1]
 
 [auk]
 # AuK Flash runs its pinned environment in a lazy resident child.
-child_script = "studio/l3_interface_adapters/gateways/voice/auk_runtime/auk_child.py"
 
 [auk_base]
 # AuK uses the same pinned child and shared encoder, with its 32-step Base weights.
@@ -204,7 +227,6 @@ child_script = "studio/l3_interface_adapters/gateways/voice/auk_runtime/auk_chil
 # The child bounds active wired memory by MLX’s recommendation and 75% of RAM,
 # then restores the prior limit while idle. Sampling and precision are unchanged.
 # Eight-bit Drama-3 in its separate pinned MLX Audio script environment.
-child_script = "studio/l3_interface_adapters/gateways/voice/mlx/drama_3/drama3_child.py"
 # Optional: an existing environment with the exact versions declared by the child.
 # python_path = "~/ltx-experiments/drama3-env/bin/python"
 

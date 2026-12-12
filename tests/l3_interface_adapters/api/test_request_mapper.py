@@ -40,6 +40,11 @@ def test_a_reference_may_come_with_the_prefix_a_browser_hands_back():
     assert reference_text({"data": "QUJD"}) == "QUJD"
 
 
+def test_a_reference_may_use_the_video_object_key():
+    """One reference object works at both doors: the image path reads `image` too."""
+    assert reference_text({"image": "QUJD"}) == "QUJD"
+
+
 @pytest.mark.parametrize("bad", [{}, {"png_base64": ""}, 7, None, {"data": "  "}])
 def test_a_reference_that_is_not_a_string_is_refused(bad):
     with pytest.raises(InvalidJob, match="base64 string"):

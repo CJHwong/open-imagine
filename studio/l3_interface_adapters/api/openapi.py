@@ -30,7 +30,7 @@ from studio.l3_interface_adapters.api.voice_prompt_guides import (
     VOICE_START_HERE,
 )
 
-DESCRIPTION = """Use the same model controls as the Studio page through JSON.
+DESCRIPTION = """Use the same model controls as the Open Imagine page through JSON.
 
 1. Read `GET /api/v1/studio` for available model IDs and `GET /api/v1/state` for active work.
 2. Inspect a candidate with `GET /api/v1/{images|videos|voice|music}/backends/{id}`. This does not load or select it.
@@ -49,7 +49,7 @@ Field names preserve capitalization. `looks` maps exact row names to exact optio
 For a video effect, select its adapter ID and follow its declared prompt, strength, dimensions, and frame count.
 Effects use different recipes. The named effect examples show measured settings.
 
-Voice templates use `{field}` placeholders, unlike image and video templates.
+Image and video templates mark each blank as `{{field}}`. Voice templates use `{field}`.
 Send the offered name as `template` and its field values as `template_values`.
 Check `target`: Design templates fill `voice` and preserve spoken `text`; Edit and Drama delivery templates fill `text`.
 AuK/AuK Flash offer Design, Clone, and Edit. Drama-3 offers Generate and Clone, with automatic duration.
@@ -80,12 +80,29 @@ TINY_PNG = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
 
+# A refusal names its rule by a stable code beside the English sentence, so a client can
+# match on the code and write the rule in its own language.
+REFUSAL_PROPERTIES = {
+    "error_code": {
+        "type": "string",
+        "description": "Present on a refusal that has a stable code, such as setting.range, setting.choice "
+        "or music.reference_missing. Match on the code, not on the English of error, which stays as it was.",
+    },
+    "error_values": {
+        "type": "object",
+        "description": "The values error_code names, as strings, such as the setting and its limits. A "
+        "value past a voice model's noted maximum adds note, the model's English limit note, and "
+        "note_key, its stable key: the backend and the setting, such as auk_base.seconds.",
+        "additionalProperties": {"type": "string"},
+    },
+}
+
 
 def openapi_document() -> dict[str, Any]:
     document: dict[str, Any] = {
         "openapi": "3.1.0",
         "info": {
-            "title": "Image Gen Studio",
+            "title": "Open Imagine",
             "version": "1.0.0",
             "description": DESCRIPTION + "\n" + VOICE_START_HERE,
         },
@@ -131,7 +148,7 @@ def openapi_document() -> dict[str, Any]:
                     "summary": "Models, modes, sizes, Looks and templates",
                     "responses": {
                         "200": {
-                            "description": "The studio's current models and their capabilities, including installed and enabled model plugins. Use the selected model's declared modes, parameters and limits rather than assuming a built-in model recipe.",
+                            "description": "Open Imagine's current models and their capabilities, including installed and enabled model plugins. Use the selected model's declared modes, parameters and limits rather than assuming a built-in model recipe.",
                             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Studio"}}},
                         }
                     },
@@ -220,7 +237,7 @@ def openapi_document() -> dict[str, Any]:
                 "Error": {
                     "type": "object",
                     "required": ["error"],
-                    "properties": {"error": {"type": "string"}},
+                    "properties": {"error": {"type": "string"}, **REFUSAL_PROPERTIES},
                     "examples": [{"error": "size must be one of 1024x1024, 768x768, match"}],
                 },
                 "ImageRequest": {
@@ -237,7 +254,11 @@ def openapi_document() -> dict[str, Any]:
                         },
                         "seed": {"type": "integer", "description": "Omit to draw one; the answer names it"},
                         "steps": {"type": "integer"},
-                        "guidance": {"type": "number"},
+                        "guidance": {
+                            "type": "number",
+                            "description": "Qwen-Image-2.1-Turbo Edit on CUDA takes cfg. It reads guidance as cfg "
+                            "when a request sends no cfg, and a value below 1 as 1. Its errors name cfg.",
+                        },
                         "cfg": {"type": "number"},
                         "negative": {"type": "string"},
                         "count": {
@@ -281,7 +302,11 @@ def openapi_document() -> dict[str, Any]:
                         "size": {"type": "string"},
                         "seed": {"type": "integer"},
                         "steps": {"type": "integer"},
-                        "guidance": {"type": "number"},
+                        "guidance": {
+                            "type": "number",
+                            "description": "Qwen-Image-2.1-Turbo Edit on CUDA takes cfg. It reads guidance as cfg "
+                            "when a request sends no cfg, and a value below 1 as 1. Its errors name cfg.",
+                        },
                         "cfg": {"type": "number"},
                         "negative": {"type": "string"},
                         "strength": {"type": "number", "minimum": 0.05, "maximum": 1},
@@ -378,15 +403,25 @@ def openapi_document() -> dict[str, Any]:
                         "seed": {"type": "integer"},
                         "references": {
                             "type": "array",
-                            "description": "Stills placed at a frame of the clip",
+                            "description": "Stills placed at a frame of the clip (kind keyframe, the default), and, on a "
+                            "mode that lists media, pictures, reference clips and audio references in the order the "
+                            "model reads them. Each entry carries its bytes, or names an earlier result with result_id",
                             "items": {
                                 "type": "object",
-                                "required": ["name", "image", "frame_index", "strength"],
+                                "anyOf": [
+                                    {"required": ["name", "image"]},
+                                    {"required": ["name", "data"]},
+                                    {"required": ["result_id"]},
+                                ],
                                 "properties": {
+                                    "kind": {"enum": ["keyframe", "picture", "video", "audio"], "default": "keyframe"},
                                     "name": {"type": "string"},
                                     "image": {"type": "string", "contentEncoding": "base64"},
+                                    "data": {"type": "string", "contentEncoding": "base64"},
                                     "frame_index": {"type": "integer"},
                                     "strength": {"type": "number"},
+                                    "with_sound": {"type": "boolean", "default": False},
+                                    **RESULT_MEDIA,
                                 },
                             },
                         },
@@ -395,20 +430,35 @@ def openapi_document() -> dict[str, Any]:
                             "description": "Pictures of who or what to show, on no frame. The prompt names each as <Picture n>, in this order. Read the mode's max_pictures and pictures_with_keyframes from discovery.",
                             "items": {
                                 "type": "object",
-                                "required": ["name", "image"],
+                                "anyOf": [{"required": ["name", "image"]}, {"required": ["result_id"]}],
                                 "properties": {
                                     "name": {"type": "string"},
                                     "image": {"type": "string", "contentEncoding": "base64"},
+                                    **RESULT_MEDIA,
                                 },
                             },
                         },
                         "audio": {
                             "type": "object",
-                            "description": "A track the clip follows. Studio pads a shorter track with silence and limits it to the output duration.",
-                            "required": ["name", "data"],
+                            "description": "A track the clip follows. Open Imagine pads a shorter track with silence and limits it to the output duration.",
+                            "anyOf": [{"required": ["name", "data"]}, {"required": ["result_id"]}],
                             "properties": {
                                 "name": {"type": "string"},
                                 "data": {"type": "string", "contentEncoding": "base64"},
+                                "role": {"enum": ["drive", "reference"]},
+                                "start_seconds": {"type": "number", "minimum": 0},
+                                **RESULT_MEDIA,
+                            },
+                        },
+                        "source": {
+                            "type": "object",
+                            "description": "The clip an extend, a video-to-audio run or an H3 edit keeps. It carries its "
+                            "bytes, or names an earlier video result",
+                            "anyOf": [{"required": ["name", "data"]}, {"required": ["result_id"]}],
+                            "properties": {
+                                "name": {"type": "string"},
+                                "data": {"type": "string", "contentEncoding": "base64"},
+                                **RESULT_MEDIA,
                             },
                         },
                         "fast_mode": {
@@ -419,7 +469,7 @@ def openapi_document() -> dict[str, Any]:
                         "include_audio": {
                             "type": "boolean",
                             "default": True,
-                            "description": "Write the audio the model generated with the video. False writes a silent MP4 and skips the audio decode and mux, which is faster; the model still generates the audio latents. Generate only, and only when the backend declares can_skip_audio. A run that follows an audio track keeps that track and refuses false.",
+                            "description": "Write the audio the model generated with the video. False writes a silent MP4 and skips the audio decode and mux, which is faster; the model still generates the audio latents. Only in a mode whose can_skip_audio is true. A run that takes audio, a track or an audio reference, keeps its sound and refuses false.",
                         },
                         "enhance": {
                             "type": "boolean",
@@ -489,7 +539,7 @@ def openapi_document() -> dict[str, Any]:
                         },
                         "references": {
                             "type": "array",
-                            "description": "layout-to-render requires exactly one art-directed image made from the layout's first frame, frame_index 0 and strength 1 recommended. Studio forwards it at virtual time -1 in both stages. Other shipped Edit effects accept no images. Read adapter min_references and max_references from discovery.",
+                            "description": "layout-to-render requires exactly one art-directed image made from the layout's first frame, frame_index 0 and strength 1 recommended. Open Imagine forwards it at virtual time -1 in both stages. Other shipped Edit effects accept no images. Read adapter min_references and max_references from discovery.",
                             "items": {
                                 "type": "object",
                                 "required": ["name", "image", "frame_index", "strength"],
@@ -725,7 +775,7 @@ PRIVATE_KEY = {
     "required": False,
     "description": "Optional. 32 to 512 visible ASCII characters. An operation started with this key is private: "
     "its record keeps no prompt or settings, only the same key can read it, and each result or batch item "
-    "stays encrypted on disk for one hour and supports repeated downloads. Other callers see only that the studio is busy. "
+    "stays encrypted on disk for one hour and supports repeated downloads. Other callers see only that Open Imagine is busy. "
     "A write accepts it on POST /api/v1/operations, its cancel route, and DELETE /api/v1/operations/{id}. Any other write, and any route "
     "outside /api/v1/, answers 400 with this header.",
     "schema": {"type": "string", "minLength": 32, "maxLength": 512},
@@ -909,13 +959,40 @@ def operation_schemas() -> dict[str, Any]:
             },
             "started_at": {"type": "number", "description": "Unix seconds"},
             "finished_at": {"type": ["number", "null"]},
+            **REFUSAL_PROPERTIES,
             "backend": {"type": "string"},
             "model": {"type": "string"},
             "prompt": {"type": "string"},
             "width": {"type": ["integer", "null"]},
             "height": {"type": ["integer", "null"]},
             "num_frames": {"type": ["integer", "null"]},
-            "frame_rate": {"type": ["integer", "null"]},
+            "frame_rate": {
+                "type": ["integer", "null"],
+                "description": "The clip's rate, rounded to a whole number. A source run's rate may vary, so read duration for its length.",
+            },
+            "duration": {
+                "type": ["number", "null"],
+                "description": "A finished video's length in seconds, as the studio measured it. Read it rather than dividing num_frames by frame_rate.",
+            },
+            "references": {
+                "type": "array",
+                "description": "The media a video run reads, so a client can build the request again. Absent "
+                "on a run with none, and on every private operation. It holds no bytes, names or paths.",
+                "items": {"$ref": "#/components/schemas/ReferenceRecord"},
+            },
+            "lora_skips": {
+                "type": "array",
+                "description": "The LoRAs a finished video applied only in part, because the model removed blocks they reach. skipped and total count layers as this engine loads them, so do not compare them across platforms. A layer that fails for any other reason refuses the run instead.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "skipped": {"type": "integer"},
+                        "total": {"type": "integer"},
+                        "blocks": {"type": "array", "items": {"type": "integer"}},
+                    },
+                },
+            },
             "settings": {"type": "object", "description": "Request settings without image, clip, or audio bytes"},
             "progress": {
                 "allOf": [{"$ref": "#/components/schemas/Progress"}],
@@ -927,6 +1004,13 @@ def operation_schemas() -> dict[str, Any]:
                 "description": "Present and true only when started with X-Studio-Private-Key. Its prompt and settings are empty.",
             },
             "result_url": {"type": ["string", "null"]},
+            "memory_check": {
+                "enum": ["measured", "bounded", "unmeasured"],
+                "description": "Present only while the memory check is on. measured: measured rows cover every "
+                "item. bounded: an item's figure is a bound inferred from other setups, not a measured "
+                "peak; it is checked like a measured one. unmeasured: an item has no figure and runs "
+                "unchecked.",
+            },
             "batch_index": {"type": "integer", "minimum": 1},
             "batch_total": {"type": "integer", "minimum": 1, "maximum": 16},
             "batch_completed": {
@@ -939,6 +1023,7 @@ def operation_schemas() -> dict[str, Any]:
     }
     return {
         "Operation": operation,
+        "ReferenceRecord": REFERENCE_RECORD,
         "OperationRequest": {
             "type": "object",
             "required": ["kind"],
@@ -1002,6 +1087,61 @@ LORAS_USED: dict[str, Any] = {
 }
 
 
+RESULT_MEDIA = {
+    "result_id": {
+        "type": "string",
+        "description": "An earlier operation whose result is this medium, read with the caller's key: a video result "
+        "for a clip, an image result for a still, a voice or music result for audio. A private result answers "
+        "only its owner; any other caller gets 404, as for an id that never existed. Send no name or bytes with it. "
+        "One body names at most 24 results, which add up to at most 64 MB.",
+    },
+    "item": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Which medium of a result that holds several, such as a batch or a chain of images",
+    },
+}
+REFERENCE_RECORD = {
+    "type": "object",
+    "required": ["field", "kind", "origin"],
+    "properties": {
+        "field": {"enum": ["pictures", "references", "audio", "source", "clip"]},
+        "position": {"type": "integer", "minimum": 0, "description": "The entry's place in its field's array"},
+        "kind": {"enum": ["keyframe", "picture", "video", "audio", "source", "clip"]},
+        "origin": {"enum": ["result", "upload"]},
+        "id": {
+            "type": "string",
+            "description": "The result_id the run named. An upload has no id.",
+        },
+        "item": {"type": "integer", "minimum": 1},
+        "frame_index": {"type": "integer"},
+        "strength": {"type": "number"},
+        "with_sound": {"type": "boolean"},
+        "role": {"enum": ["drive", "reference", ""]},
+        "start_seconds": {"type": "number"},
+    },
+}
+DECLARED_MEDIUM = {
+    "type": "object",
+    "description": "A medium a plan counts and checks without its bytes. A run refuses it.",
+    "properties": {
+        "kind": {"enum": ["keyframe", "picture", "video", "audio"], "default": "keyframe"},
+        "seconds": {"type": "number", "minimum": 0, "description": "Checked against the kind's lengths"},
+        "width": {"type": "integer", "minimum": 0},
+        "height": {"type": "integer", "minimum": 0},
+        "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Counted against max_media_megabytes on a mode that lists media or takes a source",
+        },
+        "with_sound": {"type": "boolean"},
+        "has_audio": {"type": "boolean", "description": "Whether the clip carries sound. False refuses with_sound"},
+        "frame_index": {"type": "integer"},
+        "strength": {"type": "number"},
+        "result_id": {"type": "string"},
+    },
+}
+
 LORA_PICKS: dict[str, Any] = {
     "type": "array",
     "description": "LoRAs to apply, by id, from the model's loras in /api/v1/studio. At most max_loras. "
@@ -1034,7 +1174,7 @@ def prompt_aid_properties() -> dict[str, Any]:
         "template_values": {
             "type": "object",
             "additionalProperties": {"type": "string"},
-            "description": "Replace each bracket field by its name without brackets",
+            "description": "Fill each {{blank}} in the template text, keyed by its name without the braces",
         },
         "per_reference_prompts": {
             "type": "array",
@@ -1127,7 +1267,7 @@ def voice_schemas() -> dict[str, Any]:
                 },
                 "seconds": {
                     "default": 0,
-                    "description": "AuK only; ignored by Drama-3, whose duration follows its script. Zero chooses duration from text for clone/design, or from the reference for edit. Templates with length_by divide reference duration by that field. Positive seconds overrides this rule.",
+                    "description": "AuK only; ignored by Drama-3, whose duration follows its script. Zero chooses duration from text for clone/design, or from the reference for edit. Templates with length_by divide reference duration by that field. Positive seconds overrides this rule. The mode's seconds parameter sets the limit for each of these: AuK Base on CUDA runs clone and edit calls of at most 60 seconds, and its limit_note names AuK Flash for longer calls.",
                 },
                 "convert": {
                     "default": "tw2s",
@@ -1160,7 +1300,7 @@ def voice_schemas() -> dict[str, Any]:
                         "name": {"type": "string"},
                         "wav_base64": {"type": "string", "contentEncoding": "base64"},
                     },
-                    "description": "Required for clone/edit. WAV bytes only, at most 32 MiB. AuK allows 120 seconds; Drama-3 allows 15 seconds. Read max_reference_seconds from model discovery. Use raw base64 without a data URL.",
+                    "description": "Required for clone/edit. WAV bytes only, at most 32 MiB. AuK allows 120 seconds, except Base on CUDA, which allows 64.5; Drama-3 allows 15 seconds. Read max_reference_seconds from model discovery. Use raw base64 without a data URL.",
                 },
             },
             "allOf": [
@@ -1442,10 +1582,17 @@ def plan_schemas() -> dict[str, Any]:
             "type": "object",
             "description": "The body of a video run, with its mode. No prompt, request id or media is needed: "
             "reference_count stands in for references, picture_count for pictures, has_audio for audio, and an edit "
-            "needs no clip.",
+            "needs no clip. A run refuses has_audio with 400: send the audio itself. An entry of references or "
+            "pictures, or the audio track, may describe a medium instead of carrying it: an entry with no image and "
+            "no data counts by its kind, and the plan checks the facts it declares. A result_id is counted, not read. "
+            "A run never takes a described medium.",
             "required": ["width", "height", "num_frames", "frame_rate"],
             "properties": {
-                "mode": {"type": "string", "default": "generate", "description": "Send edit to plan an effect"},
+                "mode": {
+                    "type": "string",
+                    "default": "generate",
+                    "description": "Send edit to plan an effect. A body with an adapter and no mode answers 400",
+                },
                 "backend": {"type": "string", "description": "Blank plans on the active model and switches nothing"},
                 "adapter": {"type": "string"},
                 "adapter_strength": {"type": "number"},
@@ -1457,6 +1604,41 @@ def plan_schemas() -> dict[str, Any]:
                 "reference_count": {"type": "integer", "minimum": 0},
                 "picture_count": {"type": "integer", "minimum": 0},
                 "has_audio": {"type": "boolean"},
+                "references": {
+                    "type": "array",
+                    "description": "As in a run, or entries that describe a medium without its bytes",
+                    "items": {"$ref": "#/components/schemas/DeclaredMedium"},
+                },
+                "source_width": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The source clip's width, read off the clip by the client, for a mode that keeps the "
+                    "source's size: extend or video to audio. Sent with source_height and source_frames, it prices the "
+                    "source on the canvas the model reads it on. Without them the plan names Source clip. A plan only: "
+                    "a run answers 400",
+                },
+                "source_height": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The source clip's height. See source_width",
+                },
+                "source_frames": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The source clip's frames at the model's frame_rate. See source_width",
+                },
+                "source_has_audio": {
+                    "type": "boolean",
+                    "description": "Whether the source clip carries sound, read off the clip by the client, for a "
+                    "mode that names its source. On a model that names the source's sound only when it has one, "
+                    "it decides whether the source takes <Audio 1>. A plan only: a run answers 400",
+                },
+                "audio_role": {
+                    "type": "string",
+                    "enum": ["drive", "reference"],
+                    "description": "The track's role, beside has_audio: true. Without it the track keeps the "
+                    "role it has on this model",
+                },
                 "enhance": {"type": "boolean", "default": True},
                 "fast_mode": {"type": "boolean", "default": False},
                 "include_audio": {"type": "boolean", "default": True},
@@ -1464,6 +1646,7 @@ def plan_schemas() -> dict[str, Any]:
             },
             "additionalProperties": True,
         },
+        "DeclaredMedium": DECLARED_MEDIUM,
         "Plan": {
             "type": "object",
             "required": ["backend", "mode", "count", "effective_options", "estimate"],
@@ -1478,6 +1661,26 @@ def plan_schemas() -> dict[str, Any]:
                     "present when the model offers LoRAs.",
                 },
                 "estimate": {"$ref": "#/components/schemas/PlanEstimate"},
+                "reference_labels": {
+                    "type": "array",
+                    "description": "Video only. The prompt's name for each reference, in the order the model reads "
+                    "them. A clip with its own sound takes an <Audio n> before its <Video n>",
+                    "items": {
+                        "type": "object",
+                        "required": ["kind", "labels"],
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["keyframe", "picture", "video", "audio", "track"]},
+                            "labels": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                },
+                "notes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Video only, and present only when the plan assumed what it could not read: "
+                    "the sound of an edit's source, planned without source_has_audio, which the labels then "
+                    "assume; or the size of a picture_count picture, which the reference budget counts at 4:1",
+                },
             },
         },
         "PlanEstimate": {
@@ -1969,6 +2172,7 @@ def music_schemas() -> dict[str, Any]:
                 "max_batch",
                 "description",
                 "loading_note",
+                "templates",
             ],
             "properties": {
                 "backend_id": {"type": "string"},
@@ -1994,6 +2198,11 @@ def music_schemas() -> dict[str, Any]:
                 "max_lyrics_characters": {"type": "integer"},
                 "max_score_characters": {"type": "integer"},
                 "max_batch": {"type": "integer", "description": "Most songs one BatchRequest may ask for"},
+                "templates": {
+                    "type": "array",
+                    "maxItems": 0,
+                    "description": "Music uses style, lyrics and scores in place of named templates.",
+                },
                 "description": {"type": "string"},
                 "engine": {"type": "string", "description": "The engine this build runs on: mlx or cuda."},
                 "loading_note": {"type": "string", "description": "What to install before the first generation"},

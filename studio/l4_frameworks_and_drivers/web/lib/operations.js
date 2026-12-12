@@ -1,6 +1,7 @@
 import './fetch-limits.js';
 import {screenAwake} from './screen-awake.js';
-import {t} from './i18n.js';
+import {t, refusal} from './i18n.js';
+import {seconds as secondsText} from './time-format.js';
 import {navigate} from './navigation.js';
 const awake = screenAwake();
 // Every tab reads the same operation. Results outlive the request that made them.
@@ -117,7 +118,7 @@ let shown = null;
 let clockTimer = null;
 function showElapsed() {
   const seconds = Math.floor(elapsed(shown));
-  document.getElementById('shared-operation-elapsed').textContent = t('operation.detail.elapsed', {time: Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')});
+  document.getElementById('shared-operation-elapsed').textContent = t('operation.detail.elapsed', {time: secondsText(seconds)});
 }
 function tick(operation) {
   shown = operation;
@@ -160,15 +161,16 @@ function render(operation) {
   panel.hidden = false;
   document.getElementById('shared-operation-details').hidden = false;
   const state = operation.progress || {};
-  // Music reports separate phase totals, with unknown token counts between them.
-  if (progressId !== operation.id || operation.kind === 'music') { progressId = operation.id; overallPercent = null; }
-  if (state.total > 0) overallPercent = Math.max(overallPercent || 0, Math.min(99, Math.floor(state.step / state.total * 100)));
+  // Music can finish one stage and start another with a different unit.
+  if (progressId !== operation.id) { progressId = operation.id; overallPercent = null; }
+  const counted = operation.kind !== 'music' && state.total > 0;
+  if (counted) overallPercent = Math.max(overallPercent || 0, Math.min(99, Math.floor(state.step / state.total * 100)));
   const percent = overallPercent;
   const labels = {rewrite: t('operation.label.rewrite'), video: t('operation.label.video'), music: t('operation.label.music'), voice: t('operation.label.voice'), image: t('operation.label.image')};
   const name = operation.kind === 'image' && operation.mode === 'edit' ? t('operation.label.editImage') : labels[operation.kind] || t('operation.label.media');
   const stopping = operation.status === 'stopping';
   const phase = stopping ? t('operation.phase.stopping') : state.stage === 'preparing' ? t('operation.phase.loading')
-    : state.total && state.step >= state.total ? t('operation.phase.finishing') : name;
+    : counted && state.step >= state.total ? t('operation.phase.finishing') : name;
   // Music already names its model without the quantisation in its own header and stage, so
   // the shared line reads the same name rather than the longer server label beside it.
   const model = operation.kind === 'music'
@@ -198,7 +200,7 @@ async function cancelHidden() {
     if (answer.status === 409) page.notify('info', t('operation.hidden.none'));
     else if (!answer.ok) {
       const body = await answer.json().catch(() => ({}));
-      throw new Error(body.error || t('operation.error.notStopped'));
+      throw new Error(refusal(body.error_code, body.error_values, body.error) || t('operation.error.notStopped'));
     } else hiddenStopUntil = performance.now() + HIDDEN_STOP_MS;
     await poll();
   } catch (error) {
@@ -216,7 +218,7 @@ async function cancelActive() {
     const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId) + '/cancel', {method: 'POST'});
     if (!answer.ok) {
       const body = await answer.json().catch(() => ({}));
-      throw new Error(body.error || t('operation.error.notStopped'));
+      throw new Error(refusal(body.error_code, body.error_values, body.error) || t('operation.error.notStopped'));
     }
     await poll();
   } catch (error) {
@@ -234,12 +236,23 @@ async function importVideo(operation, answer, identity = operation.id) {
     numFrames: operation.num_frames ?? operation.settings?.num_frames,
     frameRate: operation.frame_rate ?? operation.settings?.frame_rate,
     elapsedSeconds: elapsed(operation),
+    keptMedia: Array.isArray(operation.references) && operation.references.length > 0,
   });
-  settings.duration = settings.numFrames / settings.frameRate;
+  // The studio reports the length it measured; an older studio reports only frames and a rate.
+  settings.duration = operation.duration ?? settings.numFrames / settings.frameRate;
+  settings.loraSkips = operation.lora_skips || [];
   const seed = answer.headers.get('X-Studio-Seed');
   if (seed !== null) settings.seed = Number(seed);
   if (contentType.includes('video/mp4')) await page.video().addGeneratedClip(await answer.blob(), settings);
   else page.video().addStubClip(await answer.json(), settings);
+}
+
+// JSON numbers lose the low bits of a large seed. Preserve the integer
+// token when the browser exposes it, including for numeric API requests.
+async function imageResult(response) {
+  return JSON.parse(await response.text(), (key, value, context) =>
+    key === 'seed' && typeof value === 'number' && !Number.isSafeInteger(value) && context?.source
+      ? context.source : value);
 }
 
 async function importBatch(operation, answer) {
@@ -255,7 +268,7 @@ async function importBatch(operation, answer) {
       finished_at: item.completed_at || operation.finished_at};
     if (operation.kind === 'video') await importVideo(record, response, record.id);
     else if (operation.kind === 'image') {
-      const result = await response.json();
+      const result = await imageResult(response);
       await page.addImages(record, result.images || [], item.index - 1);
     }
     batchItems.add(identity);
@@ -305,7 +318,7 @@ async function takeLeftOver(operation) {
 async function deliver(operation) {
   const terminalFailure = operation.status === 'failed' || operation.status === 'cancelled';
   if (terminalFailure && operation.kind === 'music') page.music().restoreAfterFailure?.(operation);
-  const message = operation.error || (operation.status === 'cancelled' ? t('operation.error.cancelled') : t('operation.error.failed'));
+  const message = refusal(operation.error_code, operation.error_values, operation.error) || (operation.status === 'cancelled' ? t('operation.error.cancelled') : t('operation.error.failed'));
   if (terminalFailure && !operation.result_url) {
     remember(operation.id);
     page.notify(operation.status === 'failed' ? 'error' : 'info', message);
@@ -331,11 +344,10 @@ async function deliver(operation) {
     await importBatch(operation, answer);
   } else if (operation.kind === 'video') {
     await importVideo(operation, answer);
-  } else {
-    const result = await answer.json();
-    if (operation.kind === 'image') await page.addImages(operation, result.images || []);
-    else page.showRewrite(operation, result);
-  }
+  } else if (operation.kind === 'image') {
+    const result = await imageResult(answer);
+    await page.addImages(operation, result.images || []);
+  } else page.showRewrite(operation, await answer.json());
   if (terminalFailure) page.notify(operation.status === 'failed' ? 'error' : 'info', message);
   if (partialBatch) batchCounts.set(operation.id, operation.batch_completed);
   else remember(operation.id);

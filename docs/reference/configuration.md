@@ -16,7 +16,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `--allow-origin` | None | Let a page at this origin post, such as a Tailscale serve URL. Repeat it for each origin. See [Open from another device](../how-to/open-from-another-device.md). |
 | `--prepare` | Off | Load each configured model and its prompt rewriter once, building any pack, then exit. A model with a declared file missing refuses to run, and only a prepare builds a pack. |
 | `--stub` | Off | Simulated engines: placeholder images, a Voice test tone, and Video metadata. No model loading. |
-| `--connect[=on|off]` | On | Start the phone connection and print its QR code. `--connect=off` disables it for this start. |
+| `--connect[=on|off]` | Off at startup | Use `--connect` to start the phone listener and print its QR code. `--connect=off` also disables the page controls. |
 
 ## Settings
 
@@ -27,7 +27,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `default_backend`, `visible_backends` | Initial and available Image models. |
 | `default_video_backend`, `visible_video_backends` | Initial and available Video models. |
 | `default_voice_backend`, `visible_voice_backends` | Initial and available Voice models. |
-| `require_memory_estimate` | `false`. Require a measured peak for every media run and batch item. Settings → Generation or `POST /api/v1/settings` can change this app-wide policy. `false` skips all memory admission checks, including checks against known estimates. Saved app preferences override this startup default. |
+| `require_memory_estimate` | `false`. Require a measured peak for every media run and batch item. Settings → Generation or `POST /api/v1/settings` can change this app-wide policy. `false` skips the free-memory check, including checks against known estimates. A request the calibrated machine can never hold is still refused. Saved app preferences override this startup default. |
 | `settings_path` | `~/.config/open-imagine/settings.json`. Stores app preferences across restarts, without operation data. Relative paths resolve beside the TOML file. Stub servers keep preferences in memory and do not read or write this file. |
 | `[memory].policy` | `immediate` or `boundary`. `immediate` frees the previous model when another runs or the page leaves its workspace. `boundary` keeps loaded models and frees the oldest first when the next would pass `boundary_percent` of physical memory. |
 | `[memory].boundary_percent` | `84`. The share of physical memory that loaded models may hold under the boundary policy. |
@@ -35,19 +35,24 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[queue].max_megabytes` | `256`. The media the waiting operations may hold together. A request that would pass it answers `429`. `0` removes the budget. |
 | `[queue].max_in_flight_megabytes` | `128`. The request bodies read at one time, in total. A 64 MB clip is about 93 MB of base64 while it arrives, which the queue's byte cap counts only after parsing. A body that finds no room answers `429`. `0` removes the budget. |
 | `[private].max_megabytes` | `512`. The encrypted bytes private results may hold on disk. The oldest goes first, and a caller whose result went reads "no retained result". `0` removes the budget. |
-| `[connect].enabled` | `true`. Start the dumbpipe listener and print a phone pairing QR code at startup. |
+| `[connect].enabled` | `false`. Start the phone listener and print a QR code at startup when enabled. |
+| `[connect].allow` | Optional device public keys enrolled by the operator. The listener accepts these keys and keys approved in Settings. |
 | `[connect].transport` | `dumbpipe`. The Tailcat adapter is not built yet. |
 | `[connect].studio_port` | `8765`. The port the phone binds on its own loopback. Keep it equal to the studio's `--port`. |
 | `[connect].dumbpipe_path` | Blank runs the precompiled `openimagine-pipe` build for this platform in `studio/l4_frameworks_and_drivers/bin`. Set a path to use another build. |
 | `[connect].identity_path` | `~/.config/open-imagine/dumbpipe-identity`. The stable dumbpipe identity, created with mode 0600. | The listener writes a line per phone connection event to `pipe.log` in the same folder: accepted, the path it moved to (Wi-Fi or relay), closed and why. No line carries a ticket, a key or a request. Past 1 MB the log moves to `pipe.log.1` when the listener starts. On the phone the same lines go to `adb logcat -s openimagine_pipe`.
-| Image backend `quantize` | Weight quantization; 0 is the default. |
-| `[qwen_image_2_1_turbo].model`, `quantize` | Qwen-Image-2.1-Turbo on the NVIDIA backend. `model` is a Hub repo id or a local folder; `quantize` is `bf16`, which the NVIDIA config file sets, or `nvfp4`, which quantizes the transformer as it loads. It needs an NVIDIA driver and `uv`, and it runs in a child process with its own pinned packages. `nvfp4` saves 9% of the time and 4.7 GiB, and leaves a faint grain that `bf16` does not; the two builds measure 11.0 s and 12.0 s warm at 1024 and 8 steps. Generate and Edit run the same checkpoint: the diffusers pipeline conditions on reference images itself, through its Qwen3-VL text encoder and the vae, so an edit needs no second checkpoint and pays no second load. Generate can start from one picture, as on the MLX backends: the strength skips the head of the eight-step schedule, and the picture, VAE-encoded and noised to the first kept step, takes the place of the noise. |
-| `[minimax_h3_image].model`, `quantize`, `pack_dir` | MiniMax H3-Image on the NVIDIA backend. `quantize` is `fp8` (default), `nvfp4`, or `bf16`. The text encoder always loads in FP8, because the full checkpoint is 135 GB. `fp8` holds the encoder and the transformer in fp8 and multiplies in fp8, one scale per row: a 1024 image takes 6.6 s, against 21.2 s for `nvfp4`. `nvfp4` leaves visible grain on this model: at one prompt and seed it measured 3.94 speckle against 2.04 for `fp8`. Generate and Edit run the same checkpoint: the pipeline's image-conditioned blocks read the references, so an edit needs no second load. Edit offers only sizes of about 4 MP, because an edit at 1024 came out posterized. `pack_dir` holds the quantized weights, built on the first run of each quantizer: 66 GiB on disk for `fp8`. A pack from an earlier recipe is rebuilt. A pack built by another torch, torchao or diffusers is rebuilt rather than trusted. |
+| Image backend `quantize` | Weight quantization; 0, full precision, is the default. The shipped `studio.toml` sets 8 for `[qwen_image_2_1_turbo]`, so a 768 generate fits on a 64 GB Mac; 0 there keeps bf16. |
+| `[qwen_image_2_1_turbo].model`, `quantize`, `revision` | Qwen-Image-2.1-Turbo on the NVIDIA backend. `model` is a Hub repo id or a local folder; `quantize` is `bf16`, which the NVIDIA config file sets, or `nvfp4`, which quantizes the transformer as it loads. It needs an NVIDIA driver and `uv`, and it runs in a child process with its own pinned packages. `nvfp4` saves 9% of the time and 4.7 GiB, and leaves a faint grain that `bf16` does not; the two builds measure 11.0 s and 12.0 s warm at 1024 and 8 steps. Generate and Edit run the same checkpoint: the diffusers pipeline conditions on reference images itself, through its Qwen3-VL text encoder and the vae, so an edit needs no second checkpoint and pays no second load. Generate can start from one picture, as on the MLX backends: the strength skips the head of the eight-step schedule, and the picture, VAE-encoded and noised to the first kept step, takes the place of the noise. |
+| `[minimax_h3_image].model`, `quantize`, `pack_dir` | MiniMax H3-Image on the NVIDIA backend. `quantize` is `fp8` (default), `nvfp4`, `bf16`, or `fp8-encoder`. The default is the memory-efficient build, by a decision of 2026-12-07: `fp8` idles at 60.4 to 62.3 GiB, against 92.1 to 93.6 GiB for `fp8-encoder`. `fp8-encoder` is opt-in: the encoder stays fp8 and the transformer bf16. With the Triton activation kernel (#206), measured on 2026-12-07 (#217): `fp8` is faster for every generate and for an edit with one reference at 1024; `fp8-encoder` is faster for an edit with two or more references, or with a reference of about 1536 or larger, such as 58.4 s against 76.4 s for one reference at 2048 and a 2048 output. A first request after a load adds 57 to 61 s on `fp8-encoder` and 41 to 45 s on `fp8`. Edits differ from `fp8` by a PSNR of 27 to 45.5 dB, but 14.0 dB with four references at 1024, and generates differ in composition. It idles at 92.1 to 93.6 GiB against 60.4 to 62.3, and its pack is 89 GiB on disk. The text encoder always loads in FP8, because the full checkpoint is 135 GB. `fp8` holds the encoder and the transformer in fp8 and multiplies in fp8, one scale per row: a warm 1024 image took 4.5 s on 2026-12-07. Before #206 it took 6.6 s, against 21.2 s for `nvfp4`, which no run has measured since. `nvfp4` leaves visible grain on this model: at one prompt and seed it measured 3.94 speckle against 2.04 for `fp8`. Generate and Edit run the same checkpoint: the pipeline's image-conditioned blocks read the references, so an edit needs no second load. Edit offers the generate sizes and Match. `pack_dir` holds the quantized weights, built on the first run of each quantizer: 66 GiB on disk for `fp8`. A pack from an earlier recipe is rebuilt. A pack built by another torch, torchao or diffusers is rebuilt rather than trusted. |
+| `[minimax_h3].reference_edge` | MiniMax H3 and H3 Flash on the NVIDIA backend. The short edge a reference clip and an edit's source are read at: a multiple of 32, at least 256. `288`, the default, is the measured one, and the row limit of a Generate counts each clip on this edge. A larger edge costs more per step: a 1024 × 576 edit of 124 frames took 28.1 s a step with its source on 288 and 58.0 s on 576. Remake reads its source on the output's own canvas. |
 | `[yue_2].model`, `quantize`, `pack_dir` | YuE2 on the NVIDIA backend. `quantize` is `nvfp4` (default), `fp8` or `bf16`. `nvfp4` puts the weights and the activations in fp4, which needs the `mslk` Triton kernels, so the child environment moves torch to 2.15 over the engine's own 2.10 pin. `fp8` is the engine's own FP8 arithmetic for the lyric stages, and `bf16` is unquantized. `pack_dir` holds the packed fp4 weights: the first `nvfp4` run builds them there, and a later start loads them instead of quantizing again. A pack built by another torch, torchao or mslk is rebuilt rather than trusted. |
-| `[drama_3].checkpoint` | Drama-3 on the NVIDIA backend. The checkpoint is the official FP8 release; the engine has no quantized loader, so this backend takes no `quantize`. |
+| `[drama_3].checkpoint`, `revision` | Drama-3 on the NVIDIA backend. The checkpoint is the official FP8 release; the engine has no quantized loader, so this backend takes no `quantize`. |
+| `revision` on `[qwen_image_2_1_turbo]`, `[ltx_2_5]` and `[drama_3]` (NVIDIA) | The snapshot of the default repository that the child loads. The default is the snapshot the memory figures were measured on. Another revision, or another repository, gets no memory estimate, budget or credit. Give the full 40-character commit hash: the cache names each snapshot by its hash, so a branch or tag name never matches it, and readiness never reads ready. A local folder ignores the revision. |
 | Backend engine | Every model names the engine it needs, MLX or CUDA. The studio offers only the models whose engine the host has, so one configuration file is safe to copy between the Mac and the NVIDIA machine. |
 | Image backend `model_dir` / `lora_path` | Local weights or adapter path, where supported. |
-| Image backend `rewrite_generate_model`, `rewrite_edit_model`, `rewrite_quantize` | Prompt rewriter for each mode, and its load-time quantization. 0, the default, keeps full precision; 2, 3, 4, 5, 6 and 8 are the widths MLX offers, and any other value stops the studio at start. The shipped `studio.toml` sets 8. On CUDA the widths are 0 and 8: 8 holds the language model in fp8 and runs it as fp8 matrix multiplies. `qwen_image_2_1_turbo` reads it for both cards, and the H3-Image entries read it for the enhancer named by `rewrite_model`. |
+| Image backend `rewrite_generate_model`, `rewrite_edit_model`, `rewrite_quantize` | Prompt rewriter for each mode, and its load-time quantization. 0, the default, keeps full precision; 2, 3, 4, 5, 6 and 8 are the widths MLX offers, and any other value stops the studio at start. The shipped `studio.toml` sets 8. On CUDA the widths are 0 and 8: 8 holds the language model and its output head in fp8 and runs them as fp8 matrix multiplies, read from a pack under `rewrite_pack_dir`. `qwen_image_2_1_turbo` reads it for both cards, and the H3-Image entries read it for the enhancer named by `rewrite_model`. |
+| `[qwen_image_2_1_turbo].rewrite_pack_dir` (NVIDIA) | Where the fp8 rewriter keeps its packed cards, one folder per card. The default is `~/.cache/open-imagine/qwen21-rewriter-fp8`. A prepare builds each pack from the bf16 card and reads it back against its SHA-256. A run reads the pack, never the bf16 card, and never builds one. A pack from another revision of the card, or built by another torch, torchao or transformers, reads as out of date until a prepare rebuilds it. |
+| Image backend `rewrite_seed` | A benchmark and test setting, not a product one: no shipped configuration sets it. It gives the Qwen rewriter a fixed sampler seed, so every rewrite of the same input gives the same text on one machine, card and precision. Leave it out and each Rewrite samples at random as before. The same seed on MLX and CUDA, or at another precision, gives other text. It takes a whole number from 0 to 4294967295, and any other value stops the studio at start. It never changes the image model's random seed. |
 | `[minimax_h3_image].rewrite_model_dir`, `rewrite_prompt_dir` | The model's own 27B prompt enhancer, as a converted MLX pack, and its prompt templates, which default to `<pack>/prompt`. Without the pack the page offers no Rewrite toggle. The setup recipe is in [Set up models](../how-to/set-up-models.md#optional-the-models-own-prompt-enhancer). |
 | Image backend `rewrite_generate_local`, `rewrite_edit_local` | A converted rewriter checkpoint on disk, such as a 4-bit MLX directory. When the directory exists it is used instead of the repo id, and its own quantization is kept. When it does not, the repo id above is downloaded and quantized at load, so a fresh machine needs no conversion. |
 | `[mlx_video].cli_path`, `ffmpeg_path` | Optional Video engine executable, and the media tool. Empty `cli_path` runs the wrapper the studio ships with `uv run --script`. The prompt enhancer ignores `cli_path` and runs its own `uv` script. |
@@ -60,13 +65,25 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[auk].child_script` | AuK child implementation. |
 | `[drama_3].child_script`, `python_path` | Drama-3 child and optional prebuilt environment. |
 
+The studio refuses to start when the file has a key that nothing reads. The error names the key and its table, such as `unknown key quantise under [qwen_image_2_1_turbo]`. A table that no installed model reads is refused as well, such as a table under a model id from an older release, or the table of a model plugin that this machine does not have installed. A model's table takes the keys of both its builds, MLX and CUDA, so one file still copies between the two machines. A model plugin owns the keys of its own table, and the studio does not check them.
+
+These keys from older releases now stop the start:
+
+| Key or table | What to do |
+|---|---|
+| `[connect].settings_path` | Move it to the top level, above the first table. The error says so. |
+| `allow_unmeasured_setups` | Remove it. |
+| `[qwen21]`, `[qwen21_turbo]`, `[qwen21_turbo_cuda]`, `[flux2]`, `[flux3]`, `[krea2]`, `[ltx25]`, `[drama3]`, `[drama3_cuda]`, `[yue2]`, `[yue2_cuda]`, `[yue2_cuda_nvfp4]`, `[minimax_h3_cuda]`, `[minimax_h3_image_cuda]`, `[minimax_h3_image_cuda_nvfp4]` | Rename the table to the model's current id, as in the shipped `studio.toml` and `studio.cuda.toml`. |
+| `edit_script`, `prompt_enhancer_gemma_root`, and `python_path` outside `[drama_3]` and `[yue_2]` | Remove it. `python_path` under `[yue_2]` stops the start with its own message. |
+
 A workspace shows its model selector only when more than one model is offered.
 Selecting a model does not load it. Paths relative to the configuration file resolve from that file.
 
-Voice implementation modules live under `gateways/voice`. If an older copied configuration
-sets `child_script` to the former `audio` location, update it to the path in the shipped
-`studio.toml`, or remove that override to use the built-in default. Custom scripts outside
-the checkout keep their configured paths.
+The shipped `studio.toml` sets no `child_script`: each voice child runs the script next to
+the code that launches it. A relative `child_script` resolves from the configuration file, so
+a server that reads another checkout's configuration would run that checkout's script. If an
+older copied configuration sets `child_script`, remove the override to use the built-in
+default. Custom scripts outside the checkout keep their configured paths.
 
 ## LoRAs
 
@@ -80,7 +97,9 @@ each file under the model's section. These models take them:
 | `ltx_2_3` | ltx-2-mlx | Generate, but not with an audio track |
 | An LTX pack plugin | ltx-2-mlx | As its family, `ltx_2_5` or `ltx_2_3` |
 | A Qwen checkpoint plugin | mflux | Generate and Edit; `modes` limits a LoRA to some of them |
-| `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate, but not with an audio track. The memory gate takes one LoRA per clip |
+| `flux_3_klein` | mflux, in its own script environment | Generate and Edit; `modes` limits a LoRA to some of them |
+| `minimax_h3`, the [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#loras) | Phosphene's staged H3 runner | Generate and Edit, but not beside a drive track, a reference track or a sound in `references`. Extend and Video to audio take none. The memory gate takes one LoRA per clip; `modes` limits a LoRA to some modes |
+| `minimax_h3` on CUDA, for [Base and Flash](../../studio/l3_interface_adapters/gateways/video/cuda/minimax_h3/README.md#loras) | diffusers, with each LoRA as a hook beside the NVFP4 weights | Generate and Edit, with or without an audio track. A LoRA runs only on the transformer its file targets, so one trained for text runs is refused beside a picture, a reference clip, a sound or an edit source. Extend and Video to audio take none |
 
 `flux_2_klein`, `krea_2` and `minimax_h3_image` take no LoRAs, and a table under any of them stops the studio at start.
 
@@ -108,7 +127,8 @@ modes = ["generate"]
 | `recommended` | None | `[low, high]` inside that range, shown as a suggestion. |
 | `trigger` | None | Words added after the prompt when the prompt does not hold them. |
 | `hint` | None | One sentence under the slider. |
-| `modes` | All | Image only: the mode ids the LoRA applies to. A video table refuses it. |
+| `modes` | All | The mode ids the LoRA applies to. An LTX table refuses it. |
+| `credit` | None | Video only: the line the page shows beside the LoRA and each clip it made. |
 | `max_loras` | 1 | On the section: how many LoRAs one run takes. |
 
 Put the tables of an LTX model under its own section, such as `[ltx_2_5]`. A table under
@@ -124,6 +144,9 @@ one set for each mode. An LTX batch takes one set for all its clips. An LTX run 
 LoRAs unfused, because fusing them into the 8-bit pack loses most of a small update. A Video
 Edit effect stays fused, because the mode applies to the effect's own adapter too, and its
 recipe was measured fused.
+
+`flux_3_klein` fuses its LoRAs into the model that each run loads. mflux adds the update to the
+full-precision weights before it quantizes them, so the 8-bit model keeps all of it.
 
 To keep private files out of this checkout, copy `studio.toml` to a folder of your own, add
 the tables there, and start with `uv run studio --config <that file>`. The relative paths of
@@ -165,17 +188,27 @@ LTX-2.5 78.6, base MiniMax H3 62.3, H3 Flash 43.8, Drama-3 45.2, AuK base 29.4, 
 bf16 build and needs 36 at nvfp4. H3-Image's figure is for its fp8 default; its nvfp4 path
 peaks near 105 GiB and should not share the pool.
 
+Under `boundary`, a prompt rewriter that declares its own figure stays loaded between Rewrite
+presses, beside the image model. Qwen Turbo's rewriter declares 22, its load included. It is
+the first model freed when a run needs room. A rewrite never frees a model to make room for
+itself. When the rewriter fits neither the boundary nor the memory free on the machine, less an
+8 GiB reserve, the rewrite is refused with a 503 and frees nothing. A rewriter with no measured figure frees the loaded models first, as before. Under `immediate`, a rewrite
+frees the loaded models first and frees its rewriter when it ends, as before.
+
 The Settings menu's Generation section applies to every workspace and API caller.
-“Check memory before generation” is off by default. When off, Studio skips all
-memory admission checks, including checks against known estimates.
-Turn it on to require a measured estimate and enough available memory.
-An unmeasured setup returns 503 with instructions for changing the setting.
+“Check memory before generation” is off by default. When off, Studio skips the
+free-memory check, including checks against known estimates. It still refuses a request that
+the calibrated machine can never hold.
+Turn it on to check a measured setup against the available memory.
+A setup with no measurement runs unchecked, and the run's Details sheet says so.
 When enabled, admission checks the model peak plus the operating system reserve.
-When the model is loaded already, the check subtracts its declared `resident_gib` from
-the peak, so a second run does not pay for the weights twice.
-The current measurements apply to a 64 GiB Mac and a DGX Spark with 121.7 GiB. Another host
-has no calibrated estimate, because a wrong figure is worse than none. A smaller output
-does not create an estimate for an unmeasured workflow.
+When the model is loaded already, the check subtracts its declared credit, a measured lower
+bound on what it holds, from the peak. A model that declares no credit is charged in full,
+even when it is loaded. A loaded model that the run frees before it loads counts as free
+memory too.
+The current measurements apply to an Apple M5 Pro with 64 GiB and a DGX Spark with 121.7 GiB.
+Another host has no calibrated estimate, because a wrong figure is worse than none. A smaller
+output does not create an estimate for an unmeasured workflow.
 
 Changes take effect on the next admission check and do not stop a running operation.
 Saved preferences take precedence over `require_memory_estimate` in TOML; remove
@@ -183,22 +216,28 @@ the preferences file to return to the configured default.
 
 ## Phone connection
 
-Phone connections start by default. The dumbpipe listener binds `127.0.0.1:studio_port`
-and prints a QR code after the server binds. `--connect=off` disables it for one start.
-Set `[connect] enabled = false` to keep it off. `--connect` or `--connect=on` overrides that setting.
-The QR carries the ticket and the loopback
-port. The phone runs `dumbpipe connect-tcp` and opens `http://127.0.0.1:<port>` in
-its embedded browser.
+1. Connect the computer and phone to the same local network.
+2. On the computer, open Studio at its loopback address. Open **Settings → Phone → Manage phone access → Pair a phone**.
+3. Scan the code in the Open Imagine phone app within two minutes.
+4. Compare the fingerprint shown on both screens. Select **Allow this phone** on the computer.
 
-The ticket is a credential. Anyone who scans it reaches the studio, including its
-model settings and public operations. Rotate the identity file and restart to revoke
-it. The file is created with mode 0600 and is never logged. The listener binds
-loopback only; nothing is exposed on the local network.
+Approval saves the phone's public key and starts phone access. The phone collects its
+connection details over the pinned pairing connection. The temporary listener serves only
+pairing requests. Stop phone access before pairing a second phone.
 
-The terminal prints the pairing QR once the listener runs. The page's **Phone** button
-shows the same QR, and **New code** rotates the identity and restarts the listener, so
-every phone that held the old ticket stops working. The app stores the ticket from the
-QR and keeps it. The ticket stays the same across a restart while the identity file
-stays. The studio exits at startup when the connection is enabled but the transport
-cannot start, instead of leaving the feature on and broken. The Tailcat adapter is not
-built yet; the transport port exists so it can be added without changing the app.
+**Stop phone access** disconnects phones. Starting access again keeps their pairing.
+Use `--connect` or set `[connect].enabled = true` to start phone access with the studio.
+With no phone paired yet, the studio starts without the listener and prints where to pair one.
+Approving the first phone starts the listener.
+Pass `--connect=off` to disable phone access and pairing for the entire run.
+
+Studio stores each approved public key as an empty file in `<identity_path>.phones`.
+The directory belongs to the current user and has mode `0700`. To revoke access, stop
+phone access and remove that public key from the directory and any matching entry in
+`[connect].allow`. Restart Studio if you changed the configuration file.
+
+**New code** rotates the studio address. Each enrolled phone must scan the new code.
+The listener still checks its device public key. Studio stores its identity with mode `0600`.
+
+A custom transport binary must support device authorization. The studio reports
+an error when the listener cannot start.

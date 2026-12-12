@@ -17,6 +17,7 @@ from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabiliti
     STEP_COUNT,
     minimax_h3_image_capabilities,
 )
+from studio.l3_interface_adapters.gateways.preparation import build_script_environment
 
 SETUP = "Follow the MiniMax H3-Image setup in docs/how-to/set-up-models.md."
 WEIGHT_FILES = (
@@ -107,6 +108,11 @@ class MinimaxH3ImageBackendGateway(ImageBackendGateway):
         # Readiness only: each stage child loads its own weights inside run.
         if not all((Path(self._model_dir) / name).is_file() for name in WEIGHT_FILES):
             raise InvalidJob(f"MiniMax H3-Image weights are missing. {SETUP}")
+
+    def prepare(self):
+        """Check the weights, then build the stage child's environment, which a run reads offline."""
+        self.load()
+        build_script_environment(Path(__file__).with_name("minimax_h3_image_child.py"))
 
     def release(self):
         # No resident worker: execute waits for each stage child to exit, and the exit frees its weights.

@@ -2,7 +2,7 @@
 
 **Historical measurements, 2026-11-12 to 2026-11-15.** This page preserves that campaign's builds, labels, and numbers.
 It does not establish current hardware rankings or current feature support.
-The [2026-11-16 measurements](measured-memory-and-time.md) contain current results, explicit model states, quality limits, and the coverage record.
+[Measured memory and time](measured-memory-and-time.md) contains the current results, explicit model states, quality limits, and the coverage record. Later changes altered the measured path of several rows here, so do not compare them with a current figure: Qwen Turbo on the Mac (8-bit and compile off since #209), H3-Image on the Spark (the Triton activation kernel since #206) and AuK on the Spark (cuBLAS 12.9 since #202).
 
 | Item | Apple M5 Pro | DGX Spark |
 |---|---|---|
@@ -131,8 +131,10 @@ The recorded times describe the earlier implementation.
 The Mac finishes each successful Drama request faster in this sample. The engines use different
 weight formats and generation paths. The measurements do not isolate the cause of the difference.
 The CUDA engine has a graph decode path even though it refuses `compile=True`. The retained logs
-do not establish whether the measured requests used that path. The Spark finishes the 800-word
-script that reaches the Mac token cap, in 477.4 s.
+do not establish whether the measured requests used that path. Later checks show that today's
+child does: on 2026-12-04 it captured four KV buckets at load, and on 2026-12-06 turning the
+graphs off took warm generates from 1.35 to 1.41 s per audio second to 1.66 to 1.71.
+The Spark finishes the 800-word script that reaches the Mac token cap, in 477.4 s.
 
 The clone is much closer than the older rows suggested, 5.1 against 7.1 s, once both are warm.
 The earlier 9.1 s row carried a load.
@@ -180,18 +182,20 @@ all before this pass, and `ltx_2_5` inherited the MLX record, which reads 270 s 
 ## What each mode offers
 
 The CUDA records are read from a running studio's `/api/v1/studio` and its
-`/api/v1/images/backends/<id>` routes on 2026-11-15. A cell is the control the form draws.
+`/api/v1/images/backends/<id>` routes on 2026-11-15. The Looks and Templates cells of the CUDA
+image rows follow the 2026-12-12 sample in item 7, and the Region marking and Batch cells follow
+the records as of 2026-12-12. A cell is the control the form draws.
 
 | Backend | Mode | References | Region marking | Looks | Templates | Batch | Estimate |
 |---|---|---|---|---|---|---|---|
 | `qwen_image_2_1_turbo` | generate | 0 to 1, with strength | no | 8 | 7 | 4 | yes |
 | `qwen_image_2_1_turbo` | generate | 0 | no | 8 | 7 | 4 | yes |
 | `qwen_image_2_1_turbo` | edit | 1 to 10 | yes | 6 | 8 | 4 | yes |
-| `qwen_image_2_1_turbo` | edit | 1 to 10 | no | 0 | 0 | 4 | yes |
+| `qwen_image_2_1_turbo` | edit | 1 to 10 | yes | 0 | 3 | 4 | yes |
 | `minimax_h3_image` | generate | 0 | no | 8 | 7 | 4 | yes |
-| `minimax_h3_image` | generate | 0 | no | 0 | 0 | 1 | yes |
+| `minimax_h3_image` | generate | 0 | no | 7 | 7 | 4 | yes |
 | `minimax_h3_image` | edit | 1 to 4 | no | 6 | 5 | 4 | yes |
-| `minimax_h3_image` | edit | 1 to 4 | no | 0 | 0 | 1 | yes |
+| `minimax_h3_image` | edit | 1 to 4 | no | 5 | 5 | 4 | yes |
 | `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes |
 | `yue_2` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
 | `yue_2_nvfp4` | all four | n/a | n/a | n/a | n/a | 16 | yes, with a 600-character lyric limit |
@@ -213,10 +217,20 @@ read from the code that runs, not from the record the form draws.
    offers none either. No gap.
 5. Qwen generate from a reference. The MLX backend takes one reference with a strength and
    offers Match on it. The CUDA backend takes none.
-6. Qwen region marking. The MLX edit marks a region. The CUDA edit does not.
-7. Looks and templates. The CUDA image backends offer none of the MLX verdicts, because
-   AGENTS.md step 5 re-samples them on the engine under test.
-8. H3-Image batch. The form allows 4 images on the Mac and 1 on the Spark.
+6. Qwen region marking. Both edits mark a region. CUDA has it since 2026-12-02, with one
+   picture per reference: the evidence is in the CUDA backend's
+   [prompt evaluation](../../studio/l3_interface_adapters/gateways/image/cuda/qwen_image_2_1_turbo/PROMPT_EVALUATION.md).
+   No gap.
+7. Looks and templates. Sampled on the Spark on 2026-12-12, and the CUDA cells above show
+   the result. Turbo Generate keeps every aid: 18 Looks tested, 13 inferred from their rows.
+   Turbo Edit keeps three templates and no Look, because no tested edit Look changed the
+   picture on this engine. H3-Image offers only the options this engine ran and that worked.
+   It drops the Color row, the edit Lens options Telephoto and Wider view, and Retouch, whose
+   sentence names a mark this model cannot take. Four Mac picks wait for a GPU run: 3D render,
+   Ektachrome, Studio and Vignette. Each CUDA backend's `PROMPT_EVALUATION.md` holds the
+   verdicts and marks each inferred or untested option.
+8. H3-Image batch. Both machines allow 4 images. The Spark allows 4 since 2026-12-02, run as
+   a chain of single runs in the resident child. No gap.
 
 The prompt rewriter and the YuE2 transcribe and cover modes are built on both machines, so
 they are not on this list.
@@ -227,12 +241,13 @@ The manifest covers every case both engines can express. What it leaves out, and
 
 | Case | Why it is missing |
 |---|---|
-| Qwen Turbo edit with a mask, and Qwen edit of each reference separately | Both are MLX-only features; the CUDA backend has neither, so there is no second column |
+| Qwen Turbo edit with a mask, and Qwen edit of each reference separately | Both were MLX-only during this campaign. CUDA has both since 2026-12-02; its figures are in [Measured memory and time](measured-memory-and-time.md), not in this manifest |
 | LTX generated audio after the encoding fix | CPU encoding passes; CUDA inference has not been measured again |
 | LTX source audio, Edit and Fast mode | Unsupported on CUDA |
 | Qwen Turbo and H3-Image at other builds | The NVFP4 entries are measured in [Measured memory and time](https://github.com/CJHwong/open-imagine/blob/6530af727d5d1e664593e426372d9c713f1536a5/docs/reference/measured-memory-and-time.md#the-nvfp4-builds-2026-11-15); the manifest runs the shipped default |
 | Drama at 800 words on the Mac | The engine's token cap refuses it, so there is no time to compare. The Spark finishes in 477.4 s |
-| flux2, krea2, viggle_turbo, Qwen-Image-2.1, MiniMax H3, LTX-2.3, Auk | No CUDA backend, and some Mac weights are not installed |
+| flux2, krea2, viggle_turbo, Qwen-Image-2.1, LTX-2.3 | No CUDA backend, and some Mac weights are not installed |
+| MiniMax H3 and AuK | Their CUDA backends came after this manifest. Their Spark figures are in [Measured memory and time](measured-memory-and-time.md) |
 
 Two rows in the tables above carry a load, marked `load`. Their warm figures exist for the
 same case elsewhere on this page only where the older campaigns measured it; the harness can

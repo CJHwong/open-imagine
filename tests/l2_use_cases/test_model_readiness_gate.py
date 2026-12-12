@@ -10,16 +10,21 @@ from studio.l2_use_cases.model_readiness_gate import ReadyModelResidency, ReadyP
 
 
 class Readiness(ModelReadinessGateway):
-    def __init__(self, ready=()):
+    def __init__(self, ready=(), setups=None):
         self.ready = set(ready)
+        self.setups = setups or {}
 
     def readiness(self, backend_id):
-        return ModelReadiness(backend_id, READY if backend_id in self.ready else MISSING)
+        state = READY if backend_id in self.ready else MISSING
+        return ModelReadiness(backend_id, state, setup=self.setups.get(backend_id, ""))
 
     def mark_prepared(self, backend_id):
         self.ready.add(backend_id)
 
     def mark_unprepared(self, backend_id):
+        self.ready.discard(backend_id)
+
+    def mark_unfinished(self, backend_id):
         self.ready.discard(backend_id)
 
 
@@ -47,6 +52,29 @@ class Residency(ModelResidencyGateway):
     def release(self):
         self.calls.append(("release",))
 
+    def can_keep(self, backend_id):
+        self.calls.append(("can_keep", backend_id))
+        return True
+
+    def admit(self, backend_id):
+        self.calls.append(("admit", backend_id))
+        return True
+
+    def holds(self, backend_id):
+        self.calls.append(("holds", backend_id))
+        return True
+
+    def free(self, backend_id):
+        self.calls.append(("free", backend_id))
+
+    def evictable_gib(self, backend_id):
+        self.calls.append(("evictable_gib", backend_id))
+        return 7.5
+
+    def release_evictable(self, backend_id):
+        self.calls.append(("release_evictable", backend_id))
+        return True
+
 
 def test_a_run_on_a_prepared_model_claims_it():
     inner = Residency()
@@ -58,9 +86,25 @@ def test_a_run_on_a_prepared_model_claims_it():
 def test_a_run_on_a_model_that_is_not_prepared_is_refused_before_anything_loads():
     inner = Residency()
 
-    with pytest.raises(ModelNotReady, match=r"qwen is not downloaded yet.*\"kind\": \"prepare\".*--prepare"):
+    with pytest.raises(ModelNotReady, match=r"qwen is not downloaded yet.*\"kind\": \"prepare\".*--prepare") as refused:
         ReadyModelResidency(inner, Readiness()).claim("qwen")
 
+    assert refused.value.backend_id == "qwen"
+    assert inner.calls == []
+
+
+def test_a_model_whose_weights_a_prepare_cannot_fetch_names_its_setup_and_not_a_prepare():
+    inner = Residency()
+    readiness = Readiness(setups={"h3": 'Install them as "Install the pack" says.'})
+
+    with pytest.raises(ModelNotReady) as refused:
+        ReadyModelResidency(inner, readiness).claim("h3")
+
+    assert str(refused.value) == (
+        'h3 is not installed, and a prepare does not fetch its weights. Install them as "Install the pack" says.'
+    )
+    # The page still prepares it and sends the run again: a prepare builds its engine environment.
+    assert refused.value.backend_id == "h3"
     assert inner.calls == []
 
 
@@ -73,8 +117,19 @@ def test_everything_else_passes_straight_through():
     gated.release_active()
     gated.release_idle()
     gated.release()
+    assert gated.evictable_gib("a") == 7.5
+    assert gated.release_evictable("a") is True
+    assert gated.warm_release_gib("a") == 0.0
 
-    assert inner.calls == [("resident_gib", "a"), ("select", "a"), ("release_active",), ("release_idle",), ("release",)]
+    assert inner.calls == [
+        ("resident_gib", "a"),
+        ("select", "a"),
+        ("release_active",),
+        ("release_idle",),
+        ("release",),
+        ("evictable_gib", "a"),
+        ("release_evictable", "a"),
+    ]
 
 
 def test_a_rewrite_for_a_prepared_model_reaches_its_rewriter():
@@ -117,3 +172,14 @@ def test_the_model_a_rewriter_runs_inside_passes_through_the_gate():
     inner = Mock()
     inner.resident_in.return_value = "ltx_2_5"
     assert ReadyPromptRewriter(inner, Mock(), lambda: "ltx_2_5").resident_in() == "ltx_2_5"
+
+
+def test_the_gate_passes_the_keeping_calls_through():
+    inner = Residency()
+    gate = ReadyModelResidency(inner, Readiness(set()))
+
+    assert gate.can_keep("pen") and gate.admit("pen") and gate.holds("pen")
+    gate.free("pen")
+    assert gate.reclaimable_gib("pen") == 0.0
+
+    assert inner.calls == [("can_keep", "pen"), ("admit", "pen"), ("holds", "pen"), ("free", "pen")]

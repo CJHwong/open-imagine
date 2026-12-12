@@ -25,12 +25,15 @@ import json
 import math
 import os
 import platform
+import re
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # How often the memory sampler reads the host, in seconds.
 SAMPLE_SECONDS = 0.2
@@ -69,7 +72,7 @@ def png_facts(media: bytes) -> dict:
 
 
 def wav_facts(media: bytes) -> dict:
-    """Rate, channels and seconds from the RIFF chunks themselves.
+    """Rate, channels and audio_seconds from the RIFF chunks themselves.
 
     A search for `data` finds the word in any metadata block before it, and a float file
     has a wider format block. Walking the chunks reads the header the file means.
@@ -97,7 +100,9 @@ def wav_facts(media: bytes) -> dict:
         return {}
     width = facts.pop("_width")
     stride = facts["sample_rate"] * facts["channels"] * width // 8
-    facts["seconds"] = round(frames / stride, 2) if stride else 0
+    # Not `seconds`: the row's `seconds` is the wall time of the case, and it is written
+    # after these facts, so a shared key would lose the length of the audio.
+    facts["audio_seconds"] = round(frames / stride, 2) if stride else 0
     return facts
 
 
@@ -230,40 +235,492 @@ def memory_free_gib() -> float:
     return 0.0
 
 
+_VM_STAT_LINE = re.compile(
+    r"^(Pages [A-Za-z ]+|Pageins|Pageouts|Swapins|Swapouts|Compressions|Decompressions):\s+(\d+)\.",
+    re.MULTILINE,
+)
+_VM_STAT_PAGE = re.compile(r"page size of (\d+) bytes")
+_SWAP_USED = re.compile(r"used = ([\d.]+)M")
+_LINUX_COUNTERS = ("pswpin", "pswpout", "pgscan_direct", "pgsteal_direct")
+
+
+def _command(arguments: list[str], timeout: float = 10.0) -> str:
+    try:
+        return subprocess.run(arguments, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def host_memory() -> dict | None:
+    """The host's memory now: available, free, compressed, swap, and page counters.
+
+    Linux reads MemAvailable, MemFree, swap and the reclaim counters. macOS reads
+    `vm_stat`'s pages and counters; available is free plus inactive, the admission
+    headroom. None when the host cannot be read.
+    """
+    if platform.system() == "Darwin":
+        return _darwin_memory()
+    if platform.system() == "Linux":
+        return _linux_memory()
+    return None
+
+
+def _linux_memory() -> dict | None:
+    try:
+        with open("/proc/meminfo") as handle:
+            info = {line.split(":")[0]: int(line.split()[1]) for line in handle if len(line.split()) >= 2}
+    except (OSError, ValueError):
+        return None
+    if "MemAvailable" not in info:
+        return None
+    counters = {}
+    with contextlib.suppress(OSError), open("/proc/vmstat") as handle:
+        for line in handle:
+            name, _, value = line.partition(" ")
+            if name in _LINUX_COUNTERS:
+                with contextlib.suppress(ValueError):
+                    counters[name] = int(value)
+    return {
+        "available_gib": info["MemAvailable"] / 1048576,
+        "free_gib": info.get("MemFree", 0) / 1048576,
+        "compressed_gib": None,
+        "swap_used_gib": (info.get("SwapTotal", 0) - info.get("SwapFree", 0)) / 1048576,
+        "counters": counters,
+    }
+
+
+def _darwin_memory() -> dict | None:
+    stats = _command(["vm_stat"])
+    page = _VM_STAT_PAGE.search(stats)
+    if page is None:
+        return None
+    values = {name: int(value) for name, value in _VM_STAT_LINE.findall(stats)}
+    size = int(page.group(1))
+    swap = _SWAP_USED.search(_command(["sysctl", "-n", "vm.swapusage"]))
+    return {
+        "available_gib": (values.get("Pages free", 0) + values.get("Pages inactive", 0)) * size / 1024**3,
+        "free_gib": values.get("Pages free", 0) * size / 1024**3,
+        "compressed_gib": values.get("Pages occupied by compressor", 0) * size / 1024**3,
+        "swap_used_gib": float(swap.group(1)) / 1024 if swap else None,
+        "counters": {
+            name: values[name]
+            for name in ("Pageins", "Pageouts", "Swapins", "Swapouts", "Compressions", "Decompressions")
+            if name in values
+        },
+    }
+
+
+def listening_pid(port: int | None) -> int | None:
+    if port is None:
+        return None
+    for value in _command(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"], timeout=5).split():
+        with contextlib.suppress(ValueError):
+            return int(value)
+    return None
+
+
+def _process_rows() -> dict[int, int]:
+    rows: dict[int, int] = {}
+    for line in _command(["ps", "-axo", "pid,ppid,rss"]).splitlines()[1:]:
+        parts = line.split()
+        if len(parts) == 3 and all(part.isdigit() for part in parts):
+            rows[int(parts[0])] = int(parts[2])
+    return rows
+
+
+def process_tree(root: int) -> list[int]:
+    rows = _process_rows()
+    parent: dict[int, int] = {}
+    for line in _command(["ps", "-axo", "pid,ppid,rss"]).splitlines()[1:]:
+        parts = line.split()
+        if len(parts) == 3 and all(part.isdigit() for part in parts):
+            parent[int(parts[0])] = int(parts[1])
+    children: dict[int, list[int]] = {}
+    for pid, ppid in parent.items():
+        children.setdefault(ppid, []).append(pid)
+    seen, stack = [], [root]
+    while stack:
+        pid = stack.pop()
+        if pid in seen or pid not in rows:
+            continue
+        seen.append(pid)
+        stack.extend(children.get(pid, []))
+    return seen
+
+
+def rss_gib(pids: list[int]) -> float:
+    rows = _process_rows()
+    return sum(rows[pid] for pid in pids if pid in rows) / 1048576
+
+
+def footprint_reading(pids: list[int]) -> dict | None:
+    """One `footprint -j` reading of the given processes, on macOS.
+
+    `sum` adds each process's own figure, so memory two processes share counts twice.
+    `dedup` is the tool's own total, which counts it once. `swapped` is the part of the
+    dirty memory that sits compressed or in swap, from each process and from the shared
+    objects the tool lists apart, once per process that maps them: it is inside `sum`,
+    charged at its original size, and is never to be added to it. With shared memory it can
+    exceed what `dedup` holds. A document of another shape reads as nothing, because
+    the sampler runs outside a case's error handling.
+    """
+    if platform.system() != "Darwin" or not pids:
+        return None
+    with tempfile.NamedTemporaryFile(suffix=".json") as file:
+        _command(["footprint", "-j", file.name, *(str(pid) for pid in pids)], timeout=20)
+        try:
+            document = json.loads(Path(file.name).read_text())
+        except (OSError, ValueError):
+            return None
+    try:
+        processes = document["processes"]
+        owners = [*processes, *document.get("shared", [])]
+        swapped = sum(int(category["swapped"]) for owner in owners for category in owner["categories"].values())
+        dedup = document.get("total footprint")
+        return {
+            "sum": sum(int(process["footprint"]) for process in processes) / 1024**3,
+            "dedup": int(dedup) / 1024**3 if dedup is not None else None,
+            "swapped": swapped / 1024**3,
+        }
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+# `struct rusage_info_v4` from <sys/resource.h>: 16 bytes of UUID, then 64-bit fields.
+# phys_footprint is the 8th field, proc_start_abstime the 9th, lifetime_max_phys_footprint the 29th.
+_RUSAGE_INFO_V4 = 4
+_RUSAGE_WORDS = 40
+_PHYS_FOOTPRINT = 2 + 7
+_PROC_START_ABSTIME = 2 + 8
+_LIFETIME_MAX_PHYS_FOOTPRINT = 2 + 28
+
+
+def _libsystem():
+    import ctypes
+
+    try:
+        library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    except OSError:
+        return None
+    library.mach_absolute_time.restype = ctypes.c_uint64
+    return library
+
+
+def mach_now() -> int | None:
+    """The clock a process's start time is kept in, or None off macOS."""
+    library = _libsystem() if platform.system() == "Darwin" else None
+    return library.mach_absolute_time() if library is not None else None
+
+
+def ledger_footprints(pids: list[int]) -> dict[tuple[int, int], tuple[int, int]]:
+    """Each live process's kernel footprint ledger, in bytes: the value now and its lifetime peak.
+
+    The key is the pid and the process's start time, so a reused pid is a new process. This is
+    the figure `top` and Activity Monitor show. The peak is the kernel's own, so a spike between
+    two samples still lands in it. A process that is gone is left out. Only macOS keeps the ledger.
+    """
+    library = _libsystem() if platform.system() == "Darwin" and pids else None
+    if library is None:
+        return {}
+    import ctypes
+
+    readings = {}
+    for pid in pids:
+        buffer = (ctypes.c_uint64 * _RUSAGE_WORDS)()
+        if library.proc_pid_rusage(pid, _RUSAGE_INFO_V4, ctypes.byref(buffer)) == 0:
+            readings[(pid, buffer[_PROC_START_ABSTIME])] = (
+                buffer[_PHYS_FOOTPRINT],
+                buffer[_LIFETIME_MAX_PHYS_FOOTPRINT],
+            )
+    return readings
+
+
+def studio_state(base: str) -> dict | None:
+    try:
+        with urllib.request.urlopen(base.rstrip("/") + "/api/v1/state", timeout=3) as answer:
+            return json.loads(answer.read())
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
+def studio_memory(state: object) -> dict | None:
+    """The `memory` block of a state answer, which nests under `studio` in a full state."""
+    if not isinstance(state, dict):
+        return None
+    nested = state.get("studio")
+    studio = nested if isinstance(nested, dict) else state
+    memory = studio.get("memory")
+    return memory if isinstance(memory, dict) else {}
+
+
+def mlx_counters(memory: dict | None) -> dict:
+    """The MLX block of a memory block, or nothing when the studio sent something else."""
+    mlx = (memory or {}).get("mlx")
+    return mlx if isinstance(mlx, dict) else {}
+
+
+def result_metadata(body: bytes) -> dict | None:
+    """The engine metadata in a JSON result, when the result carries one."""
+    if body[:1] != b"{":
+        return None
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return None
+    metadata = document.get("metadata")
+    return metadata if isinstance(metadata, dict) else None
+
+
+def _larger(current: float | None, value: float) -> float:
+    return value if current is None else max(current, value)
+
+
+class StageRecorder:
+    """The operation's own stage and step transitions, with their time from the start."""
+
+    def __init__(self) -> None:
+        self._started = time.monotonic()
+        self._last = None
+        self._stages: list[dict] = []
+
+    def observe(self, progress: object) -> None:
+        if not isinstance(progress, dict):
+            return
+        key = (progress.get("stage"), progress.get("phase"), progress.get("step"))
+        if key == self._last:
+            return
+        self._last = key
+        self._stages.append(
+            {
+                "at": round(time.monotonic() - self._started, 2),
+                "stage": progress.get("stage"),
+                "phase": progress.get("phase"),
+                "step": progress.get("step"),
+                "total": progress.get("total"),
+            }
+        )
+
+    def finish(self) -> list[dict]:
+        return list(self._stages)
+
+
 class MemorySampler(threading.Thread):
-    """Read free memory while one case runs.
+    """Sample the host, the studio tree, its MLX allocator, and one case's peak.
 
     The lowest sample is the figure the reference page prints. A model that allocates and
     frees inside one job shows nothing at the two ends of it, so the ends are not a peak.
+    The host counters are cumulative, so their delta from the start is the run's page and
+    swap activity. The process tree and the studio's MLX counters say what held the memory.
+
+    The MLX counters are the studio process's own. A child engine has its own allocator,
+    which these never see. The studio's peak is a high-water mark over its whole life, so
+    it belongs to this case only when it rose during the case.
     """
 
-    def __init__(self, interval: float = SAMPLE_SECONDS):
+    def __init__(self, base: str | None = None, interval: float = SAMPLE_SECONDS):
         super().__init__(daemon=True)
         self._interval = interval
         self._stopped = threading.Event()
+        self._base = base
         self.start_gib = memory_free_gib()
         self.min_gib = self.start_gib
         self.samples = 0
+        self._host_start = host_memory() or {}
+        self._host = dict(self._host_start)
+        self._min_available = self._host_start.get("available_gib")
+        self._max_compressed = self._host_start.get("compressed_gib")
+        self._max_swap = self._host_start.get("swap_used_gib")
+        self._counters_start = dict(self._host_start.get("counters") or {})
+        port = urlsplit(base).port if base else None
+        self._root = listening_pid(port)
+        self._tree = process_tree(self._root) if self._root is not None else []
+        self._rss_start = rss_gib(self._tree) if self._tree else None
+        self._rss_peak = self._rss_start
+        self._footprint_peak = None
+        self._footprint_dedup_peak = None
+        self._footprint_swapped_max = None
+        self._ledger_peak = None
+        # A process that started before the sampler may carry a kernel peak from an earlier
+        # case, so its peak counts only if it rose above the one read here.
+        self._ledger_since = mach_now()
+        self._ledger_before = {key: lifetime for key, (_, lifetime) in ledger_footprints(self._tree).items()}
+        # Per process: the reads it was alive at, its latest kernel peak and its largest sampled value.
+        self._ledger_reads = 0
+        self._ledger_seen: dict[tuple[int, int], list[int]] = {}
+        self._ledger_lifetime: dict[tuple[int, int], int] = {}
+        self._ledger_sampled: dict[tuple[int, int], int] = {}
+        self._mlx = {"active_bytes": None, "cache_bytes": None, "peak_bytes": None}
+        self._resident = None
+        memory = studio_memory(studio_state(base)) if base else None
+        resident = (memory or {}).get("resident")
+        self._resident_start = resident if isinstance(resident, list) else None
+        mlx_start = mlx_counters(memory)
+        self._mlx_peak_start = mlx_start.get("peak_bytes") if isinstance(mlx_start.get("peak_bytes"), int) else None
+
+    def _sample(self) -> None:
+        host = host_memory()
+        if host is not None:
+            self._host = host
+            available = host.get("available_gib")
+            if available is not None:
+                self._min_available = available if self._min_available is None else min(self._min_available, available)
+            compressed = host.get("compressed_gib")
+            if compressed is not None:
+                self._max_compressed = (
+                    compressed if self._max_compressed is None else max(self._max_compressed, compressed)
+                )
+            swap = host.get("swap_used_gib")
+            if swap is not None:
+                self._max_swap = swap if self._max_swap is None else max(self._max_swap, swap)
+        if self._root is not None:
+            tree = process_tree(self._root)
+            if tree:
+                self._tree = tree
+                rss = rss_gib(tree)
+                self._rss_peak = rss if self._rss_peak is None else max(self._rss_peak, rss)
+                self._read_ledger(tree)
+                if self.samples and self.samples % 5 == 0:
+                    self._read_footprint(tree)
+        if self._base:
+            memory = studio_memory(studio_state(self._base))
+            if memory is not None:
+                mlx = mlx_counters(memory)
+                for key in ("active_bytes", "cache_bytes", "peak_bytes"):
+                    value = mlx.get(key)
+                    if isinstance(value, int):
+                        current = self._mlx[key]
+                        self._mlx[key] = value if current is None else max(current, value)
+                resident = memory.get("resident")
+                if isinstance(resident, list):
+                    self._resident = resident
+
+    def _read_ledger(self, tree: list[int]) -> None:
+        readings = ledger_footprints(tree)
+        if not readings:
+            return
+        self._ledger_reads += 1
+        now = sum(current for current, _ in readings.values()) / 1024**3
+        self._ledger_peak = now if self._ledger_peak is None else max(self._ledger_peak, now)
+        for key, (current, lifetime) in readings.items():
+            seen = self._ledger_seen.setdefault(key, [self._ledger_reads, self._ledger_reads])
+            seen[1] = self._ledger_reads
+            self._ledger_lifetime[key] = lifetime
+            self._ledger_sampled[key] = max(self._ledger_sampled.get(key, 0), current)
+
+    def _read_footprint(self, tree: list[int]) -> None:
+        reading = footprint_reading(tree)
+        if reading is None:
+            return
+        self._footprint_peak = _larger(self._footprint_peak, reading["sum"])
+        if reading["dedup"] is not None:
+            self._footprint_dedup_peak = _larger(self._footprint_dedup_peak, reading["dedup"])
+        self._footprint_swapped_max = _larger(self._footprint_swapped_max, reading["swapped"])
+
+    def _own_peak(self, key: tuple[int, int]) -> int:
+        """A process's peak during the case. One that started during the case, or whose kernel peak
+        rose above the one read at the start, counts its kernel peak. Any other counts its largest
+        sample, so a spike between two samples in a process that peaked higher before is lost."""
+        lifetime = self._ledger_lifetime[key]
+        started = self._ledger_since is not None and key[1] >= self._ledger_since
+        before = self._ledger_before.get(key)
+        rose = started or (before is not None and lifetime > before)
+        return lifetime if rose else self._ledger_sampled[key]
+
+    def _lifetime_peak_gib(self) -> float | None:
+        """The largest sum of own peaks over processes seen alive at the same read. Processes that
+        ran one after another are not added. Processes alive together need not peak together, so
+        this bounds the tree's peak from above, and the sampled sum bounds it from below. Three
+        cases are lost: a rise in the last sample period of a process's life, a process that lived
+        less than one sample period, and two processes alive together only between two reads."""
+        if not self._ledger_seen:
+            return None
+        peaks = {key: self._own_peak(key) for key in self._ledger_seen}
+        best = 0
+        for first, _ in self._ledger_seen.values():
+            alive = (key for key, (start, end) in self._ledger_seen.items() if start <= first <= end)
+            best = max(best, sum(peaks[key] for key in alive))
+        return best / 1024**3
 
     def run(self) -> None:
         while not self._stopped.wait(self._interval):
             free = memory_free_gib()
             if free:
                 self.min_gib = min(self.min_gib, free)
+            self._sample()
             self.samples += 1
 
     def finish(self) -> dict:
         self._stopped.set()
         self.join()
-        if not self.start_gib:
-            return {}
-        return {
-            "free_start_gib": round(self.start_gib, 2),
-            "free_min_gib": round(self.min_gib, 2),
-            "free_end_gib": round(memory_free_gib(), 2),
-            "peak_drop_gib": round(self.start_gib - self.min_gib, 2),
-            "samples": self.samples,
-        }
+        self._sample()
+        result: dict[str, object] = {}
+        if self.start_gib:
+            result.update(
+                {
+                    "free_start_gib": round(self.start_gib, 2),
+                    "free_min_gib": round(self.min_gib, 2),
+                    "free_end_gib": round(memory_free_gib(), 2),
+                    "peak_drop_gib": round(self.start_gib - self.min_gib, 2),
+                }
+            )
+        start = self._host_start
+        if start:
+            start_available = start.get("available_gib")
+            end_available = self._host.get("available_gib")
+            result.update(
+                {
+                    "available_start_gib": round(start_available, 2) if start_available is not None else None,
+                    "available_min_gib": round(self._min_available, 2) if self._min_available is not None else None,
+                    "available_end_gib": round(end_available, 2) if end_available is not None else None,
+                    "available_drop_gib": round(start_available - self._min_available, 2)
+                    if start_available is not None and self._min_available is not None
+                    else None,
+                    "compressed_start_gib": start.get("compressed_gib"),
+                    "compressed_max_gib": self._max_compressed,
+                    "swap_used_start_gib": start.get("swap_used_gib"),
+                    "swap_used_max_gib": self._max_swap,
+                }
+            )
+            end_counters = self._host.get("counters") or {}
+            deltas = {
+                name: end_counters[name] - value for name, value in self._counters_start.items() if name in end_counters
+            }
+            if deltas:
+                result["counters"] = deltas
+        if self._rss_start is not None:
+            result.update(
+                {
+                    "rss_start_gib": round(self._rss_start, 3),
+                    "rss_peak_gib": round(self._rss_peak, 3) if self._rss_peak is not None else None,
+                    "rss_end_gib": round(rss_gib(self._tree), 3) if self._tree else None,
+                }
+            )
+        lifetime = self._lifetime_peak_gib()
+        for name, value in (
+            ("footprint_peak_gib", self._footprint_peak),
+            ("footprint_dedup_peak_gib", self._footprint_dedup_peak),
+            ("footprint_swapped_max_gib", self._footprint_swapped_max),
+            ("footprint_ledger_peak_gib", self._ledger_peak),
+            ("footprint_lifetime_peak_gib", lifetime),
+        ):
+            if value is not None:
+                result[name] = round(value, 3)
+        if any(value is not None for value in self._mlx.values()):
+            peak = self._mlx["peak_bytes"]
+            rose = peak is not None and self._mlx_peak_start is not None and peak > self._mlx_peak_start
+            result.update(
+                {
+                    "mlx_active_max_bytes": self._mlx["active_bytes"],
+                    "mlx_cache_max_bytes": self._mlx["cache_bytes"],
+                    "mlx_peak_max_bytes": peak if rose else None,
+                }
+            )
+        if self._resident_start is not None:
+            result["resident_start"] = self._resident_start
+        if self._resident is not None:
+            result["resident"] = self._resident
+        result["samples"] = self.samples
+        return result
 
 
 def git_sha() -> str:
@@ -326,8 +783,10 @@ def live_configuration(state: dict, capabilities) -> dict:
     accepts and the precision its weights were built at, which a model id does not. The
     resident list is left out too, since it changes with every job.
     """
-    studio = json.loads(json.dumps(state.get("studio") or {}))
-    memory = studio.pop("memory", None) or {}
+    nested = state.get("studio")
+    studio = json.loads(json.dumps(nested)) if isinstance(nested, dict) else {}
+    memory = studio.pop("memory", None)
+    memory = memory if isinstance(memory, dict) else {}
     offered = {}
     for workspace, section in studio.items():
         if not isinstance(section, dict) or "backends" not in section:
@@ -546,7 +1005,9 @@ def durations(terminal: dict, accepted_at: float, observed_at: float) -> dict:
     }
 
 
-def await_terminal(base: str, operation: str, deadline: float, accepted_at: float) -> dict | None:
+def await_terminal(
+    base: str, operation: str, deadline: float, accepted_at: float, stages: StageRecorder | None = None
+) -> dict | None:
     """Poll until the operation ends, then return its state. None means the deadline.
 
     A 404 is an answer, not a flaky link: a studio that restarted between two runs has
@@ -579,6 +1040,8 @@ def await_terminal(base: str, operation: str, deadline: float, accepted_at: floa
             time.sleep(2.0)
             continue
         stalls = 0
+        if stages is not None:
+            stages.observe(state.get("progress"))
         if state["status"] in ("succeeded", "failed", "cancelled"):
             return state
         time.sleep(POLL_SECONDS)
@@ -602,6 +1065,7 @@ def _drive(
     started: float,
     deadline: float,
     force: bool = False,
+    stages: StageRecorder | None = None,
 ) -> dict:
     """Submit unless this campaign already has an operation, then wait for it to end.
 
@@ -616,7 +1080,7 @@ def _drive(
     terminal = None
     if operation is not None:
         try:
-            terminal = await_terminal(base, operation, deadline, accepted_at or started)
+            terminal = await_terminal(base, operation, deadline, accepted_at or started, stages)
         except OperationGone:
             operation, terminal = None, None
 
@@ -637,7 +1101,7 @@ def _drive(
                 "phase": "submitted",
             },
         )
-        terminal = await_terminal(base, operation, deadline, accepted_at)
+        terminal = await_terminal(base, operation, deadline, accepted_at, stages)
 
     if terminal is None:
         cancelled = request_cancel(base, operation)
@@ -673,6 +1137,9 @@ def _drive(
         record["fetch"] = round(time.time() - fetched_at, 1)
         facts = output_facts(body, case["kind"])
         record.update(facts)
+        metadata = result_metadata(body)
+        if metadata is not None:
+            record["engine_metadata"] = metadata
         results = out.parent / "results" / machine
         results.mkdir(parents=True, exist_ok=True)
         # Two parts of the name, for two different collisions. The case-id digest keeps two
@@ -699,6 +1166,7 @@ def run_case(
     out: Path,
     deadline: float,
     force: bool = False,
+    stages: StageRecorder | None = None,
 ) -> dict:
     """One case, with the free memory sampled from the submit to the terminal status.
 
@@ -706,7 +1174,8 @@ def run_case(
     misses the peak of a job that allocates and frees inside itself.
     """
     payload = resolve(case["machines"][machine], assets, digests)
-    sampler = MemorySampler()
+    sampler = MemorySampler(base)
+    stages = StageRecorder()
     sampler.start()
     started = time.time()
     try:
@@ -721,6 +1190,7 @@ def run_case(
             started,
             deadline,
             force,
+            stages,
         )
     except Exception as error:
         # One case's HTTP failure is one row, not the end of the campaign. The row says
@@ -733,6 +1203,7 @@ def run_case(
         memory = sampler.finish()
     record.update({"id": case["id"], "fingerprint": fingerprint_value, "seconds": round(time.time() - started, 1)})
     record.update(memory)
+    record["stages"] = stages.finish()
     return record
 
 

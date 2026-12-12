@@ -85,12 +85,15 @@ def estimate_image(
     growth = 1 + model.per_reference * max(0, carried - 1) if model.per_reference else 1
     if model.per_reference_ratio:
         growth += model.per_reference_ratio * _excess_ratio(pictures, each)
-    step_seconds = model.step_cost * passes * growth * math.pow(pixels / 1e6, model.exponent)
-    per_item = steps * step_seconds + (model.overhead if model.overhead_per_image else 0)
+    attended = pixels + _reference_pixels(model, pictures, each)
+    step_seconds = model.step_cost * passes * growth * math.pow(attended / 1e6, model.exponent)
+    encode = model.per_reference_seconds * carried
+    per_item = steps * step_seconds + (model.overhead if model.overhead_per_image else 0) + encode
     setup = 0.0 if model.overhead_per_image else model.overhead
     total = round(count * per_item + setup, 1)
-    # The overhead is paid once for each image or once for the request.
-    fixed = model.overhead * (count if model.overhead_per_image else 1)
+    # The overhead is paid once for each image or once for the request, the references once
+    # for each image.
+    fixed = model.overhead * (count if model.overhead_per_image else 1) + count * encode
     return ImageEstimate(
         "constants",
         steps,
@@ -100,7 +103,7 @@ def estimate_image(
         round(per_item, 1),
         round(setup, 1),
         total,
-        stages=split(model.fixed_parts, model.overhead, round(fixed, 1), "steps", total),
+        stages=split(model.fixed_parts, model.overhead + encode, round(fixed, 1), "steps", total),
     )
 
 
@@ -133,6 +136,21 @@ def _shape(
     if width.isdigit() and height.isdigit():
         return int(width) * int(height), int(width), int(height)
     return MATCH_SIDE * MATCH_SIDE, *_sides(MATCH_SIDE * MATCH_SIDE, ratio)
+
+
+def _reference_pixels(model: Estimate, pictures: tuple[tuple[int, int], ...], each: bool) -> float:
+    """The reference pixels that one image attends to, for an engine that resizes each
+    reference's short edge into `reference_short_edge`. With `each`, an image carries one
+    picture, so this is the mean. Other engines attend to the output's pixels alone."""
+    if not model.reference_short_edge or not pictures:
+        return 0.0
+    low, high = model.reference_short_edge
+    total = 0.0
+    for width, height in pictures:
+        short = min(width, height)
+        scale = min(max(short, low), high) / short
+        total += width * height * scale * scale
+    return total / len(pictures) if each else total
 
 
 def _excess_ratio(pictures: tuple[tuple[int, int], ...], each: bool) -> float:

@@ -29,7 +29,7 @@ def test_the_picker_line_says_what_it_is():
     not repeat it."""
     assert (
         capabilities().description
-        == "A six-step distill, about five times faster than the full model and best near 1 MP. Runs on MLX."
+        == "A six-step distill, about five times faster than the full model and best near 1 MP."
     )
 
 

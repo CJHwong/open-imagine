@@ -1,7 +1,7 @@
 """Check image and video handoffs against the local stub server.
 
 Run against `uv run studio --stub --port <port>`. Do not pass `--all-backends`: this suite
-checks that each workspace shows its one model with no picker.
+checks the shipped picker defaults, including the single Image model.
 uv run --with playwright python tests/e2e/verify_media_studio.py <port>
 """
 
@@ -20,8 +20,8 @@ from pathlib import Path
 from PIL import Image
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
-from settings_controls import open_settings
 from style_controls import open_style_section
+from tile_words import tile_word_faults
 
 PORT = sys.argv[1]
 URL = f"http://127.0.0.1:{PORT}/"
@@ -257,14 +257,19 @@ with sync_playwright() as playwright:
     video_default = page.evaluate("() => document.getElementById('backend-toggle').querySelector('.name').textContent")
     video_catalog = page.request.get(URL + "api/v1/state").json()["studio"]["video"]["backends"]
     check(
-        "Video shows LTX-2.5 without a picker and the API offers only that model",
-        video_default == "LTX-2.5"
-        and video_models == []
-        and page.locator("#backend-toggle").is_disabled()
-        and not page.locator("#backend-toggle .icon").is_visible()
-        and [model["id"] for model in video_catalog] == ["ltx_2_5"],
+        "Video opens on H3 Flash with a picker, and the API offers LTX-2.5 and H3 Flash",
+        video_default == "HyperFlow H3 Flash"
+        and video_models == ["LTX-2.5", "HyperFlow H3 Flash"]
+        and page.locator("#backend-toggle").is_enabled()
+        and page.locator("#backend-toggle .icon").is_visible()
+        and [model["id"] for model in video_catalog] == ["ltx_2_5", "minimax_h3_flash"],
         str({"default": video_default, "models": video_models}),
     )
+    # The Video checks below were written against LTX-2.5's record. The server keeps the pick, so
+    # one pick here holds for the rest of the run.
+    page.locator("#backend-toggle").click()
+    page.locator('#backend-menu [role=menuitemradio][aria-label="LTX-2.5"]').click()
+    page.wait_for_function("() => document.querySelector('#backend-toggle .name').textContent === 'LTX-2.5'")
     narrow_video_head = page.evaluate(
         """() => {
           const head = document.querySelector('#video-controls .prompt-field .field-head');
@@ -368,7 +373,7 @@ with sync_playwright() as playwright:
     page.dispatch_event("#prompt", "input")
     check(
         "Turbo text generation shows its measured time estimate",
-        page.locator("#go-sub").inner_text() == "about 10s",
+        page.locator("#go-sub").inner_text() == "about 10 s",
         page.locator("#go-sub").inner_text(),
     )
     paste_prevented = paste_file(page, REFERENCE.read_bytes(), "reference.png", "image/png")
@@ -379,7 +384,7 @@ with sync_playwright() as playwright:
     )
     check(
         "Turbo reference generation shows its measured time estimate",
-        page.locator("#go-sub").inner_text() == "about 10s",
+        page.locator("#go-sub").inner_text() == "about 10 s",
         page.locator("#go-sub").inner_text(),
     )
     page.locator("#strength").evaluate(
@@ -387,7 +392,7 @@ with sync_playwright() as playwright:
     )
     check(
         "Turbo reference estimate follows image strength",
-        page.locator("#go-sub").inner_text() == "about 5s",
+        page.locator("#go-sub").inner_text() == "about 5 s",
         page.locator("#go-sub").inner_text(),
     )
     page.locator("#strength").evaluate(
@@ -405,13 +410,15 @@ with sync_playwright() as playwright:
     check(
         "a reference is its print and its name, with no influence dial",
         page.locator("#video-source-panel .video-reference-options").count() == 0
-        and page.locator("#video-source-panel .video-reference-caption").inner_text()
-        == "reference.png at 0.0 s, frame 0"
+        and page.locator("#video-source-panel .video-reference-caption").inner_text() == "reference.png at 0 s, frame 0"
         and page.locator("#video-source-panel .video-reference").get_attribute("aria-label")
-        == "Select reference reference.png at 0.0 s"
+        == "Select reference reference.png at 0 s"
         and page.locator("#video-source-panel [data-action='reference-frame']").count() == 0,
         page.locator("#video-source-panel .video-reference-caption").inner_text(),
     )
+    # The previous Edit mode can shorten the clip. Set the five-second rail
+    # explicitly before testing its scale and pointer positions.
+    page.get_by_role("button", name="5 s", exact=True).click()
     rail_initial = page.evaluate(
         """() => {
           const studio = document.getElementById('video-studio');
@@ -433,8 +440,8 @@ with sync_playwright() as playwright:
             "rail": 1,
             "chips": 1,
             "markers": 1,
-            "scale": ["0.0 s", "2.5 s", "5.0 s"],
-            "caption": "reference.png at 0.0 s, frame 0",
+            "scale": ["0 s", "2.5 s", "5 s"],
+            "caption": "reference.png at 0 s, frame 0",
             "frame": 0,
             "limit": 121,
         },
@@ -567,9 +574,9 @@ with sync_playwright() as playwright:
     )
     page.wait_for_function("() => document.querySelectorAll('.video-reference').length === 1")
     check(
-        "Video mode shows its own selected model without a picker",
+        "Video mode shows its own selected model",
         page.locator("#backend-toggle .name").inner_text() == "LTX-2.5"
-        and page.locator("#backend-toggle").is_disabled(),
+        and page.locator("#backend-toggle").is_enabled(),
         page.locator("#backend-toggle").inner_text().replace("\n", " "),
     )
     check(
@@ -815,7 +822,7 @@ with sync_playwright() as playwright:
     # The video prompt's own templates. The record decides the menu, and a template that names
     # the reference image is offered only while the video carries one: the page reads that
     # from the phrase, so this drives it with a record of its own and then puts the real one
-    # back. The fill is checked on the real record, bracket selected for the first Tab.
+    # back. The fill is checked on the real record, blank selected for the first Tab.
     template_menu = page.evaluate(
         """() => {
           const capabilities = videoCapabilities();
@@ -859,11 +866,11 @@ with sync_playwright() as playwright:
             rewriteAwake: !button.matches(':disabled, [aria-disabled="true"]'),
             rewriteHelp: document.getElementById('video-rewrite-toggle-help').textContent,
             // Read here, because this block empties the box on its way out and the run
-            // button is dead the moment it is empty. A template leaves its brackets for the
+            // button is dead the moment it is empty. A template leaves its blanks for the
             // user to fill, so the run waits, the way the image form's does.
             runAwake: !document.getElementById('video-generate').disabled,
           };
-          prompt.value = prompt.value.replace(/\\[[^\\]\\n]+\\]/g, 'a cyclist');
+          prompt.value = prompt.value.replace(/\\{\\{[^{}\\n]+\\}\\}/g, 'a cyclist');
           prompt.dispatchEvent(new Event('input', { bubbles: true }));
           result.runAwakeWhenFilled = !document.getElementById('video-generate').disabled;
           // The checks below read an empty prompt, so this puts it back the way it found it,
@@ -874,15 +881,15 @@ with sync_playwright() as playwright:
         }"""
     )
     check(
-        "the video prompt menu lists the model's templates and fills one with its bracket selected",
+        "the video prompt menu lists the model's templates and fills one with its blank selected",
         template_menu["declared"][:1] == ["Camera move"]
         and filled["value"] == template_menu["first"]
-        and filled["selected"].startswith("[")
-        and filled["selected"].endswith("]"),
+        and filled["selected"].startswith("{{")
+        and filled["selected"].endswith("}}"),
         json.dumps(filled),
     )
     check(
-        "a template wakes the rewrite button, and the run waits until its brackets are filled",
+        "a template wakes the rewrite button, and the run waits until its blanks are filled",
         filled["rewriteAwake"]
         and "longer instruction" in filled["rewriteHelp"]
         and not filled["runAwake"]
@@ -1009,7 +1016,7 @@ with sync_playwright() as playwright:
         and video_modes["radios"] == 2
         and video_modes["height"] == image_mode_layout["selectorHeight"]
         and video_modes["sameStylesAsImage"]
-        and page.locator("#video-reference-tray[aria-label='Image references']").count() == 1
+        and page.locator("#video-reference-tray[aria-label='Keyframes']").count() == 1
         and page.locator("#video-reference-rail").count() == 1,
         json.dumps(video_modes),
     )
@@ -1159,7 +1166,7 @@ with sync_playwright() as playwright:
     page.wait_for_function("() => document.querySelector('#go-sub').textContent.includes('about')")
     check(
         "Turbo edit shows its measured time estimate",
-        page.locator("#go-sub").inner_text() == "about 50s",
+        page.locator("#go-sub").inner_text() == "about 50 s",
         page.locator("#go-sub").inner_text(),
     )
     page.locator("label[for=mode-generate]").click()
@@ -1188,24 +1195,24 @@ with sync_playwright() as playwright:
     check(
         "video duration starts at the documented 121-frame example",
         page.locator("#video-duration").input_value() == "121"
-        and page.locator("#video-duration-value").inner_text() == "5.0 sec"
+        and page.locator("#video-duration-value").inner_text() == "5 s"
         and "121 frames" in page.locator("#video-frame-count").inner_text(),
         page.locator("#video-frame-count").inner_text(),
     )
-    page.get_by_role("button", name="Set duration to 15 seconds").click()
+    page.get_by_role("button", name="15 s", exact=True).click()
     check(
         "15-second preset reaches the 361-frame cap",
         page.locator("#video-duration").input_value() == "361"
         and "361 frames" in page.locator("#video-frame-count").inner_text(),
     )
-    page.get_by_role("button", name="Set duration to 5 seconds").click()
+    page.get_by_role("button", name="5 s", exact=True).click()
     page.fill("#video-prompt", ("A long written shot for the box. " * 30).strip())
     grown = page.evaluate("() => document.getElementById('video-prompt').getBoundingClientRect().height")
     page.fill("#video-prompt", "short")
     small = page.evaluate("() => document.getElementById('video-prompt').getBoundingClientRect().height")
     check(
-        "the focused video prompt stays expanded for long and short text, at the shared cap",
-        grown == small == 320,
+        "the focused video prompt grows to the shared cap, and short text keeps the focus floor",
+        grown == 320 and small == 160,
         f"grown {grown:.0f}px, short {small:.0f}px",
     )
     page.locator("#video-media-upload").set_input_files(
@@ -1504,19 +1511,19 @@ with sync_playwright() as playwright:
         f"toast: {page.locator('#toasts').inner_text()}",
     )
     page.fill("#video-prompt", "A kite rises as the camera pans across the shore")
-    page.get_by_role("button", name="Set duration to 15 seconds").click()
+    page.get_by_role("button", name="15 s", exact=True).click()
     check(
         "duration preset selects the 361-frame maximum",
         page.locator("#video-duration").input_value() == "361"
         and "361 frames" in page.locator("#video-frame-count").inner_text(),
     )
-    page.get_by_role("button", name="Set duration to 10 seconds").click()
+    page.get_by_role("button", name="10 s", exact=True).click()
     page.locator(".video-ratios button[data-ratio='9:16']").click()
     summary = page.locator("#video-frame-count").inner_text()
     check(
         "duration follows the frame grid and shows derived output settings",
         page.locator("#video-duration").input_value() == "241"
-        and page.locator("#video-duration-value").inner_text() == "10.0 sec"
+        and page.locator("#video-duration-value").inner_text() == "10 s"
         and "384 × 640" in summary  # noqa: RUF001
         and "241 frames" in summary,
         summary,
@@ -1630,17 +1637,23 @@ with sync_playwright() as playwright:
           label: document.querySelector('#video-generate').innerText,
           panelHeld: document.querySelector('#form').dataset.panelHeld === 'true',
           durationPointerLocked: document.querySelector('#video-duration').style.pointerEvents === 'none',
-          controlsOpacity: getComputedStyle(document.querySelector('.controls')).opacity,
+          // The prompt stays editable during a run, so the panel dims around it: the lock is
+          // read on a held control, as the product of its ancestors' opacity.
+          heldShade: (() => {
+            let node = document.getElementById('video-duration'), shade = 1;
+            while (node) { shade *= Number(getComputedStyle(node).opacity); node = node.parentElement; }
+            return shade;
+          })(),
           statusVisuallyHidden: document.querySelector('#video-request-status').classList.contains('visually-hidden'),
         })"""
     )
     check(
         "video shows one status and a visible lock while the run waits for the server",
         starting_locked["disabled"]
-        and starting_locked["label"] == "Generate"
+        and starting_locked["label"] == "Generate video"
         and starting_locked["panelHeld"]
         and starting_locked["durationPointerLocked"]
-        and float(starting_locked["controlsOpacity"]) < 1
+        and starting_locked["heldShade"] < 1
         and starting_locked["statusVisuallyHidden"],
         str(starting_locked),
     )
@@ -1654,7 +1667,7 @@ with sync_playwright() as playwright:
     )
     check(
         "the run button keeps its verb and stays disabled while the render runs",
-        foreign_run_state["disabled"] and foreign_run_state["label"] == "Generate",
+        foreign_run_state["disabled"] and foreign_run_state["label"] == "Generate video",
         str(foreign_run_state),
     )
     page.wait_for_function(
@@ -1673,9 +1686,9 @@ with sync_playwright() as playwright:
         })"""
     )
     check(
-        "video generation locks the sidebar and the status bar owns Cancel",
+        "video generation locks the sidebar but the prompt, and the status bar owns Cancel",
         cancel_state
-        and cancel_locked["promptReadOnly"]
+        and not cancel_locked["promptReadOnly"]
         and cancel_locked["durationPointerLocked"]
         and cancel_locked["modeLocked"]
         and cancel_locked["cancelAvailable"]
@@ -1825,14 +1838,15 @@ with sync_playwright() as playwright:
         and page.get_by_text("Test mode returns run details only. It does not create a video file.").is_visible(),
         f"video clips: {page.locator('#video-gallery .video-clip').count()}",
     )
+    # The run keeps its prompt and its references, by the user's decisions of 2026-12-11 and
+    # 2026-12-12, so the next run is one press.
     check(
-        "a successful video run clears its prompt and image references",
-        page.locator("#video-prompt").input_value() == ""
-        and page.locator("#video-generate").is_disabled()
-        and page.locator("#video-source-panel .video-reference").count() == 0
-        and page.locator("#video-reference-count").text_content() == "0 images"
+        "a successful video run keeps prompt and references and resets duration",
+        page.locator("#video-prompt").input_value() == "A kite rises as the camera pans across the shore"
+        and page.locator("#video-source-panel .video-reference").count() == 2
+        and page.locator("#video-reference-count").text_content() == "2 images"
         and page.locator("#video-source-list .video-source").count() == 0
-        and page.locator("#video-duration").input_value() == "241"
+        and page.locator("#video-duration").input_value() == "121"
         and page.locator("#video-seed").input_value() == "",
         f"prompt: {page.locator('#video-prompt').input_value()!r}, "
         f"image references: {page.locator('#video-source-panel .video-reference').count()}, "
@@ -1840,7 +1854,7 @@ with sync_playwright() as playwright:
     )
     stub_card = page.locator("#video-gallery .video-gallery-item").first
     stub_details = stub_card.inner_text()
-    seed_match = re.search(r"Random seed\s+(\d+)", page.locator("#video-output-details").inner_text())
+    seed_match = re.search(r"\bSeed\s+(\d+)", page.locator("#video-output-details").inner_text())
     check(
         "selected stub output uses the image-style caption and metadata row",
         "A kite rises as the camera pans across the shore" in page.locator("#video-output-details").inner_text()
@@ -2053,12 +2067,10 @@ with sync_playwright() as playwright:
           const strip = document.querySelector('#video-gallery .video-clips').getBoundingClientRect();
           const guidance = document.querySelector('#video-gallery .gallery-action-help');
           const help = guidance.getBoundingClientRect();
-          const margins = getComputedStyle(guidance);
           return {galleryWidth: gallery.width, galleryHeight: gallery.height,
             cardWidth: card.width, thumbnailHeight: thumbnail.height, stripHeight: strip.height,
             stripInside: strip.left >= gallery.left && strip.right <= gallery.right,
-            guidanceHeight: help.height,
-            guidanceOuterHeight: help.height + parseFloat(margins.marginTop) + parseFloat(margins.marginBottom)};
+            guidanceHeight: help.height};
         }"""
     )
     output_actions = page.evaluate(
@@ -2079,9 +2091,9 @@ with sync_playwright() as playwright:
         and gallery_geometry["thumbnailHeight"] <= 65
         and gallery_geometry["stripHeight"] <= 128
         and gallery_geometry["stripInside"]
-        and gallery_geometry["guidanceHeight"] > 0
-        and 0 < gallery_geometry["guidanceOuterHeight"] <= 48
-        and gallery_geometry["galleryHeight"] - gallery_geometry["guidanceOuterHeight"] <= 162
+        # The note is read through aria-describedby and takes no room on screen.
+        and gallery_geometry["guidanceHeight"] <= 1
+        and gallery_geometry["galleryHeight"] <= 162
         and page.locator("#video-gallery .video-clips.strip").count() == 1
         and page.locator("#video-gallery .video-clip.frame").count() == 2
         and page.locator("#video-gallery .video-clip-remove").count() == 0,
@@ -2130,6 +2142,8 @@ with sync_playwright() as playwright:
         pending_state == {"monitor": True, "tile": "true", "selected": 0},
         str(pending_state),
     )
+    words = tile_word_faults(page)
+    check("every video tile, pending or kept, draws its words outside its button, in place", not words, str(words))
     picked = page.evaluate("""() => document.querySelector('#video-gallery .video-clip').dataset.clipId""")
     page.locator("#video-gallery .video-clip").first.click()
     switched = page.evaluate(
@@ -2197,7 +2211,7 @@ with sync_playwright() as playwright:
         settled == {"monitor": False, "selected": picked},
         str(settled),
     )
-    # Each strip wraps at both ends. Return to the newest clip for the pixel proof.
+    # Each strip stops at both ends. Return to the newest clip for the pixel proof.
     page.locator("#video-gallery .video-clip").nth(0).click()
     page.keyboard.press("ArrowRight")
     previous_clip = page.evaluate(
@@ -2212,7 +2226,7 @@ with sync_playwright() as playwright:
         """() => document.querySelector('#video-gallery .video-clip[aria-pressed=true]')?.dataset.clipId"""
     )
     page.keyboard.press("ArrowLeft")
-    left_wrap = page.evaluate(
+    back_at_first = page.evaluate(
         """() => ({
           selected: document.querySelector('#video-gallery .video-clip[aria-pressed=true]')?.dataset.clipId,
           focused: document.activeElement?.dataset.clipId,
@@ -2226,16 +2240,18 @@ with sync_playwright() as playwright:
         })"""
     )
     check(
-        "Video gallery arrows wrap at both ends and keep focus",
+        "Video gallery arrows stop at both ends and keep focus",
         len(previous_clip["clips"]) == 2
         and previous_clip["selected"] == previous_clip["clips"][1]
         and previous_clip["focused"] == previous_clip["clips"][1]
-        and first_clip_edge == previous_clip["clips"][0]
-        and left_wrap["selected"] == previous_clip["clips"][1]
-        and left_wrap["focused"] == previous_clip["clips"][1]
+        and first_clip_edge == previous_clip["clips"][1]
+        and back_at_first["selected"] == previous_clip["clips"][0]
+        and back_at_first["focused"] == previous_clip["clips"][0]
         and next_clip["selected"] == previous_clip["clips"][0]
         and next_clip["focused"] == previous_clip["clips"][0],
-        json.dumps({"previous": previous_clip, "rightWrap": first_clip_edge, "leftWrap": left_wrap, "next": next_clip}),
+        json.dumps(
+            {"previous": previous_clip, "rightEdge": first_clip_edge, "backAtFirst": back_at_first, "next": next_clip}
+        ),
     )
     wait_for_video_thumbnail(page)
     check(
@@ -2244,10 +2260,10 @@ with sync_playwright() as playwright:
         and generated_card.locator(".video-clip-thumb .video-gallery-sheet").count() == 1
         and "96 \u00d7 64" in generated_details
         and re.search(r"12 frames", generated_details) is not None
-        and re.search(r"Random seed\s+7", generated_details) is not None
+        and re.search(r"\bSeed\s+7", generated_details) is not None
         and "2 image references" in generated_details
-        and "Took 01:23.2" in generated_details
-        and "01:23.2" in generated_details
+        and "Took 1 min 23 s" in generated_details
+        and "1 min 23 s" in generated_details
         and "An amber kite crosses a blue sky" in generated_details
         and "start.png" not in generated_details
         and "end.png" not in generated_details
@@ -2447,7 +2463,7 @@ with sync_playwright() as playwright:
             hasPlaybackIcon: Boolean(previewStatus && previewStatus.querySelector('.video-render-mark')),
             hasPhaseLabels: Boolean(previewStatus && previewStatus.querySelector('.video-render-stages')),
             hasBrandLabel: Boolean(previewStatus && previewStatus.querySelector('.video-render-brand')),
-            pendingTile: Boolean(pendingTile && pendingTile.innerText.includes('Rendering')),
+            pendingTile: Boolean(pendingTile?.closest('gallery-tile').querySelector(':scope > .tile-words')?.innerText.includes('Rendering')),
             pendingGalleryCount: document.querySelectorAll('#video-gallery .video-gallery-pending').length,
             previewReplaced: !preview,
             statusIsThumbnail: Boolean(previewStatusStyle && previewStatusStyle.position !== 'absolute'
@@ -2476,7 +2492,7 @@ with sync_playwright() as playwright:
     )
     check(
         "video loading uses one clear status and an elapsed timer",
-        progress_result.get("preparingText") == "00:05.2 elapsed"
+        progress_result.get("preparingText") == "5 s elapsed"
         and progress_result.get("preparingIndeterminate")
         and progress_result.get("preparingHasNoPercent"),
         str(progress_result),
@@ -2485,7 +2501,7 @@ with sync_playwright() as playwright:
         "video preview uses a quiet status, grain texture, and player-edge timer",
         progress_result.get("supported")
         and progress_result.get("headline") == "Generating, step 4 of 8"
-        and progress_result.get("elapsed") == "00:06.4 elapsed"
+        and progress_result.get("elapsed") == "6 s elapsed"
         and "LTX-2.5" in progress_result.get("previewModel", "")
         and progress_result.get("previewSerial") == "03"
         and "Loading LTX-2.5" not in progress_result.get("previewStatus", "")
@@ -2497,7 +2513,7 @@ with sync_playwright() as playwright:
         and progress_result.get("previewFill") == "50%"
         and progress_result.get("previewPercentLabel") == "50%"
         and progress_result.get("progressName") == "Generating video"
-        and progress_result.get("progressText") == "50%, 00:06.4 elapsed"
+        and progress_result.get("progressText") == "50%, 6 s elapsed"
         and "svg" in progress_result.get("noise", "")
         and not progress_result.get("hasPhaseLabels")
         and not progress_result.get("hasBrandLabel")
@@ -2595,8 +2611,8 @@ with sync_playwright() as playwright:
         video_saved
         and restored_count == 1
         and "An amber kite crosses a blue sky" in restored_details
-        and "Took 01:23.2" in restored_details
-        and "01:23.2" in restored_details
+        and "Took 1 min 23 s" in restored_details
+        and "1 min 23 s" in restored_details
         and restored_thumbnail
         and restored_video,
         f"saved: {video_saved}, restored clips: {restored_count}, details: {restored_details}",
@@ -2703,11 +2719,11 @@ with sync_playwright() as playwright:
         and edit_form["templatesPill"] is True
         and edit_form["promptLabel"] == "What to change"
         and "pick an effect" in edit_form["placeholder"].lower()
-        and edit_form["runLabel"] == "Edit"
+        and edit_form["runLabel"] == "Edit video"
         and edit_form["shapeOffered"] is False
         and edit_form["adapterRow"] is False
         and edit_form["adapterName"] == "Effect"
-        and edit_form["panelHead"] == "Clip to edit"
+        and edit_form["panelHead"] == "Source clip"
         and "Optional" not in edit_form["zone"]
         and edit_form["runDisabled"] is True,
         json.dumps(edit_form),
@@ -2728,7 +2744,9 @@ with sync_playwright() as playwright:
     )
     switch_workspace(page, "video")
     # An edit takes a clip, not an image reference. The chooser offers video files only, and an
-    # image that arrives by drop or paste is refused by the component's one door.
+    # image that arrives by drop or paste is refused by the component's one door. The pictures
+    # the Generate run kept stay; the refused image must not join them.
+    kept = page.evaluate("() => document.querySelectorAll('#video-references .video-reference').length")
     page.locator("#video-media-upload").set_input_files(str(REFERENCE))
     page.wait_for_timeout(300)
     refused = page.evaluate(
@@ -2742,8 +2760,8 @@ with sync_playwright() as playwright:
     check(
         "an edit refuses an image and offers video files only",
         refused["accept"] == ".mp4,.m4v,.mov,.webm,.ogv"
-        and refused["references"] == 0
-        and "Add the clip to edit" in refused["zone"]
+        and refused["references"] == kept
+        and "Add the source clip" in refused["zone"]
         and "choose a video file" in refused["error"],
         json.dumps(refused),
     )
@@ -2782,6 +2800,12 @@ with sync_playwright() as playwright:
         page.locator("#video-go-sub").inner_text(),
     )
     page.fill("#video-prompt", "")
+    # The Generate run kept its pictures, which Edit does not use, so the run would wait on them
+    # too. One press removes them, the way the form offers.
+    if kept:
+        page.locator("#video-prompt").evaluate("(prompt) => prompt.blur()")
+        page.locator("[data-action=remove-unused-inputs]").click()
+        page.wait_for_function("() => !document.querySelectorAll('#video-references .video-reference').length")
     page.locator("#video-adapters-toggle").click()
     page.get_by_role("menuitem", name="Day to night").click()
     adapter_chosen = page.evaluate(
@@ -2916,8 +2940,16 @@ with sync_playwright() as playwright:
         and record.get("audio") == "theme.wav",
         json.dumps({"audioSent": track_sent.get("name"), "bytes": len(track_sent.get("data", "")), **record}),
     )
+    # The run keeps the track it used, by the user's decision of 2026-12-12. It goes here, so the
+    # Sound row below is the one a form without a soundtrack shows.
     check(
-        "the run clears the track it used",
+        "the run keeps the track it used",
+        page.evaluate("() => document.getElementById('video-studio').audio?.name") == "theme.wav"
+        and page.locator("#video-audios .video-audio").count() == 1,
+    )
+    page.locator("[data-action=remove-audio]").first.click()
+    check(
+        "removing the kept track empties the soundtrack",
         page.evaluate("() => document.getElementById('video-studio').audio") is None
         and page.locator("#video-audios .video-audio").count() == 0
         and page.locator("#video-audio-tray").is_hidden(),
@@ -3008,9 +3040,7 @@ with sync_playwright() as playwright:
         reset_image,
     )
     page.wait_for_timeout(500)
-    open_settings(page, "generation")
     page.get_by_role("button", name="Reset inputs", exact=True).click()
-    page.keyboard.press("Escape")
     page.wait_for_timeout(500)
     video_reset = page.evaluate(
         """() => ({prompt: document.getElementById('video-prompt').value,
@@ -3053,9 +3083,7 @@ with sync_playwright() as playwright:
         json.dumps(same_name),
     )
     dialogs_before = len(reset_dialogs)
-    open_settings(page, "generation")
     page.get_by_role("button", name="Reset inputs", exact=True).click()
-    page.keyboard.press("Escape")
     page.wait_for_timeout(300)
     check(
         "an empty form resets without a confirm",
@@ -3083,9 +3111,7 @@ with sync_playwright() as playwright:
     page.wait_for_timeout(150)
     page.fill("#seed", "12345")
     page.wait_for_timeout(500)
-    open_settings(page, "generation")
     page.get_by_role("button", name="Reset inputs", exact=True).click()
-    page.keyboard.press("Escape")
     page.wait_for_timeout(400)
     image_reset = page.evaluate(
         """() => ({prompt: document.getElementById('prompt').value,

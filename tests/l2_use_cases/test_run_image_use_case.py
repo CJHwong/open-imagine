@@ -10,6 +10,7 @@ from studio.l1_entities.errors import (
     InvalidJob,
     MissingPrompt,
     ReferenceExpired,
+    RejectedInput,
     UnsupportedMode,
 )
 from studio.l1_entities.image_job import ReferenceImage
@@ -45,6 +46,7 @@ def test_failed_image_runtime_loses_only_its_own_residency(stage, monkeypatch):
         policy="boundary",
         boundary_gib=50,
         footprints={"fake": 10, "video-fake": 10},
+        credits={"fake": 10, "video-fake": 10},
     )
     residency.claim("video-fake")
     catalog = InMemoryBackendCatalogGateway({"fake": backend}, "fake", ("fake",))
@@ -202,6 +204,32 @@ def test_a_cancel_mid_run_stops_at_the_step(studio):
         use_case.execute(request(references=(PHOTO,), total=2))
     assert store.images == {}
     assert progress.snapshot().running is False and progress.cancel_requested() is False
+
+
+@pytest.mark.parametrize("worker_stops", [False, True])
+def test_cancel_keeps_only_a_live_image_model(worker_stops, monkeypatch):
+    backend = FakeBackendGateway()
+    progress = InMemoryProgressGateway()
+    retained = FakeVideoBackendGateway()
+    residency = InMemoryModelResidencyGateway(
+        {"fake": backend, "video-fake": retained},
+        policy="boundary",
+        boundary_gib=50,
+        footprints={"fake": 10, "video-fake": 10},
+        credits={"fake": 10, "video-fake": 10},
+    )
+    residency.claim("video-fake")
+    catalog = InMemoryBackendCatalogGateway({"fake": backend}, "fake", ("fake",))
+    run = RunImageUseCase(catalog, progress, InMemoryReferenceStoreGateway(), residency=residency)
+    monkeypatch.setattr(backend, "cancel_stops_worker", lambda: worker_stops, raising=False)
+    backend.stop_check = lambda step: step == 2 and progress.request_cancel()
+
+    with pytest.raises(Cancelled):
+        run.execute(request())
+
+    assert residency.resident_gib("fake") == (0 if worker_stops else 10)
+    assert residency.resident_gib("video-fake") == 10
+    assert retained.releases == 0
 
 
 def test_a_failed_run_ends_the_batch(studio):
@@ -675,3 +703,72 @@ def test_a_batch_refuses_two_lora_sets_in_one_mode_before_any_engine_work(studio
         use_case.execute_batch([warm, grain], lambda *_: None, lambda *_: None, lambda: False)
     assert backend.jobs == []
     assert not use_case._engine_lock.locked()
+
+
+class KeepingResidency(FakeModelResidencyGateway):
+    """A residency that keeps the rewriter, and so frees it itself when a claim needs room."""
+
+    def holds(self, backend_id: str) -> bool:
+        return backend_id == "fake:rewriter"
+
+
+def test_a_rewriter_the_residency_keeps_is_left_to_the_claim():
+    log: list[str] = []
+    backend = FakeBackendGateway()
+    backend.stop_check = lambda step: log.append(f"engine step {step}")
+    catalog = InMemoryBackendCatalogGateway({"fake": backend}, default_id="fake", visible_ids=("fake",))
+    use_case = RunImageUseCase(
+        catalog,
+        InMemoryProgressGateway(),
+        InMemoryReferenceStoreGateway(),
+        rewriter=RecordingRewriter(log),
+        residency=KeepingResidency(),
+        rewriter_slots=("fake:rewriter",),
+    )
+    use_case.execute(request(options={"steps": "1"}))
+    assert log == ["engine step 1"]
+
+
+def test_a_native_batch_leaves_a_kept_rewriter_to_the_claim(studio):
+    use_case, _, _, _ = studio
+    events = []
+    use_case._rewriter = RecordingRewriter(events)
+    use_case._residency = KeepingResidency()
+    use_case._rewriter_slots = ("fake:rewriter",)
+    use_case.execute_batch([request()], lambda *_: None, lambda *_: None, lambda: False)
+    assert "rewriter release" not in events
+
+
+def test_continuation_references_are_read_from_the_memory_store(studio):
+    use_case, _, _, store = studio
+    token = store.add((PHOTO, SECOND))
+
+    assert use_case.continuation_references(token) == (PHOTO, SECOND)
+    with pytest.raises(ReferenceExpired):
+        use_case.continuation_references("missing")
+
+
+@pytest.mark.parametrize("stage", ["single", "batch", "prepare"])
+@pytest.mark.parametrize(
+    ("failure", "kept"), [(RejectedInput("unreadable picture"), True), (InvalidJob("no image"), False)]
+)
+def test_only_a_rejected_input_keeps_the_image_model_loaded(stage, failure, kept, monkeypatch):
+    backend = FakeBackendGateway(fail_with=failure)
+    residency = InMemoryModelResidencyGateway({"fake": backend})
+    catalog = InMemoryBackendCatalogGateway({"fake": backend}, "fake", ("fake",))
+    run = RunImageUseCase(catalog, InMemoryProgressGateway(), InMemoryReferenceStoreGateway(), residency=residency)
+
+    def fail_preparation(*args):
+        raise failure
+
+    if stage == "prepare":
+        monkeypatch.setattr(backend, "prepare_batch", fail_preparation)
+
+    with pytest.raises(InvalidJob):
+        if stage != "single":
+            run.execute_batch([request()], lambda *args: None, lambda *args: None, lambda: False)
+        else:
+            run.execute(request())
+
+    assert residency.resident_ids() == (("fake",) if kept else ())
+    assert backend.events == ([] if kept else ["release"])

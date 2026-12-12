@@ -37,6 +37,7 @@ SHELL = """<!doctype html><html><body>
 <script>
 window.studioI18n = {t: key => key, plural: (count, forms) => (typeof forms === 'string' ? forms : forms.other),
   number: value => String(value), date: value => String(value), locale: () => 'en',
+  seconds: value => value + ' s', clock: value => String(value),
   label: (kind, id, english) => english};
 window.importedImages = [];
 window.notices = [];
@@ -72,7 +73,7 @@ def main() -> int:
             route.fulfill(content_type="application/json", body='{"images": [{"png_base64": "unused"}]}')
 
         page.route("**/import-retry-check", lambda route: route.fulfill(content_type="text/html", body=SHELL))
-        page.route("**/api/v1/state", answer_state)
+        page.route("**/api/v1/state*", answer_state)
         page.route("**/api/v1/operations/retry-check/result", answer_result)
         try:
             page.goto(URL + "/import-retry-check")

@@ -32,14 +32,14 @@ def test_reference_sizes_read_json_and_data_uri_inputs():
         "edit",
         references=json_list_reference(encoded),
         resolution="match",
-    ) == pytest.approx(51.51, abs=0.01)
+    ) == pytest.approx(29.6, abs=0.01)
     assert estimate(
         "image",
         "qwen_image_2_1_turbo",
         "edit",
         references=[{"data": "data:image/png;base64," + encoded}],
         resolution="match",
-    ) == pytest.approx(51.51, abs=0.01)
+    ) == pytest.approx(29.6, abs=0.01)
 
 
 def test_reference_sizes_reject_bad_json_and_non_list_shapes():
@@ -49,7 +49,9 @@ def test_reference_sizes_reject_bad_json_and_non_list_shapes():
 
 @pytest.mark.parametrize("value", (1, "12"))
 def test_positive_integer_accepts_positive_integer_values(value):
-    assert estimate("video", "ltx_2_5", width=value, height=384, num_frames=25) == 25.0
+    assert (
+        estimate("video", "ltx_2_5", width=value, height=384, num_frames=25) == 23.6
+    )  # the smallest clip on the line without the prompt pass
 
 
 @pytest.mark.parametrize("value", (True, 0, -1, 1.5, "0", "bad"))

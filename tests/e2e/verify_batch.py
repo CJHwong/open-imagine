@@ -342,8 +342,10 @@ with sync_playwright() as playwright:
     )
 
     # ---- The batch that is pressed: one instruction for each image ---------------------
-    # The run above emptied the form, references and all, so the four go back.
+    # The run above kept its pictures, by the user's decision of 2026-12-12. They go here, and
+    # the four go back in a known order.
     page.click("label[for=mode-edit]")
+    page.evaluate("document.getElementById('clear-reference').click()")
     upload(page, sources)
     page.click("#each-choice label[for=each-each]")
     page.fill("#prompt", KEEPING_WORDS)

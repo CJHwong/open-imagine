@@ -2,11 +2,12 @@
 
 from studio.l2_use_cases.boundaries.voice_backend_gateway import VoiceBackendGateway
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.auk_engine import AukEngine
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import MLX_CHUNK_SECONDS
 
 
 class AukBackendGateway(VoiceBackendGateway):
     def __init__(self, child):
-        self._engine = AukEngine(child, "base")
+        self._engine = AukEngine(child, "base", chunk_seconds=MLX_CHUNK_SECONDS)
 
     def capabilities(self):
         return self._engine.capabilities()

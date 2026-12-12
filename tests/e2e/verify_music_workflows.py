@@ -10,7 +10,7 @@ import sys
 import wave
 
 from playwright.sync_api import expect, sync_playwright
-from settings_controls import open_settings
+from tile_words import tile_word_faults
 
 
 def stored_sources(page):
@@ -83,8 +83,9 @@ def verify_automatic_instrumental(browser, base):
         expect(page.locator("#music-generate")).to_be_enabled()
         page.locator("#music-generate").click()
         expect(page.locator(".music-song")).to_have_count(count)
-        expect(page.locator("#music-style")).to_have_value("")
-        expect(page.locator("#music-lyrics")).to_have_value("")
+        # The run keeps its words, by the user's decisions of 2026-12-11 and 2026-12-12.
+        expect(page.locator("#music-style")).to_have_value("Gentle acoustic piano")
+        expect(page.locator("#music-lyrics")).to_have_value(lyrics)
         assert submitted[-1]["instrumental"] is instrumental
         expect(page.locator("#music-instrumental")).to_have_count(0)
         expect(page.locator("#music-lyrics")).to_be_visible()
@@ -99,6 +100,9 @@ def verify_automatic_instrumental(browser, base):
             bar = page.locator(".music-output-details:not([hidden])")
             bar.get_by_role("button", name="More actions", exact=True).click()
             bar.get_by_role("menuitem", name="Reuse style, lyrics and seed", exact=True).click()
+            # Reuse focuses Style in its next animation frame, and a fill before that frame
+            # types into Style. Style may hold focus already, so wait out the frame itself.
+            page.evaluate("new Promise(resolve => requestAnimationFrame(() => resolve()))")
             expect(page.locator("#music-instrumental")).to_have_count(0)
             expect(page.locator("#music-lyrics")).to_be_visible()
             expect(page.locator("#music-lyrics")).to_have_value("")
@@ -130,7 +134,7 @@ def verify_automatic_instrumental(browser, base):
 
 
 def verify_cancel_restores_words(browser, base):
-    """Run empties the words it sent, and Cancel puts them back."""
+    """Run keeps the words it sent and resets the count, and Cancel puts the count back."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     page.goto(base + "/?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
@@ -141,8 +145,8 @@ def verify_cancel_restores_words(browser, base):
     # Sixteen variations keep the stub busy long enough to stop it.
     page.locator("#music-count").select_option("16")
     page.locator("#music-generate").click()
-    expect(page.locator("#music-style")).to_have_value("")
-    expect(page.locator("#music-lyrics")).to_have_value("")
+    expect(page.locator("#music-style")).to_have_value("Gentle acoustic piano")
+    expect(page.locator("#music-lyrics")).to_have_value("[Verse]\nMorning melody")
     expect(page.locator("#music-count")).to_have_value("1")
     page.wait_for_function(
         "document.getElementById('music-run-labels').getAttribute('data-state') === 'busy'", timeout=30000
@@ -160,7 +164,7 @@ def verify_cancel_restores_words(browser, base):
 
 
 def verify_failure_restores_inputs(browser, base, audio):
-    """A failed run puts back the words and the reference it emptied."""
+    """A run keeps the words, the seed and the reference, and a failed run puts back the rest."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -179,13 +183,12 @@ def verify_failure_restores_inputs(browser, base, audio):
     chosen.value.set_files({"name": "reference.wav", "mimeType": "audio/wav", "buffer": audio.getvalue()})
     expect(page.locator("#music-mode")).to_have_value("cover")
     page.locator("#music-generate").click()
-    expect(page.locator("#music-style")).to_have_value("")
-    expect(page.locator("#music-lyrics")).to_have_value("")
-    # The run empties the recording with the words; the failed run puts it back.
-    expect(page.locator("#music-reference-name")).to_have_text("")
-    expect(page.locator("#music-reference-choose")).to_be_visible()
-    expect(page.locator("#music-mode")).to_have_value("generate")
-    expect(page.locator("#music-seed")).to_have_value("")
+    # The run keeps the words, the recording and the seed, by the user's decision of 2026-12-12.
+    expect(page.locator("#music-style")).to_have_value("Gentle acoustic piano")
+    expect(page.locator("#music-lyrics")).to_have_value("[Verse]\nMorning melody")
+    expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
+    expect(page.locator("#music-mode")).to_have_value("cover")
+    expect(page.locator("#music-seed")).to_have_value("99")
     expect(page.locator("#music-count")).to_have_value("1")
     expect(page.locator("#music-steps")).to_have_value("32")
     expect(page.locator("#music-cfg-scale")).to_have_value("1")
@@ -232,9 +235,10 @@ def verify_score_sheet(browser, base):
     expect(card.locator(".music-sheet-notes svg").first).to_be_visible(timeout=60000)
     expect(card.locator(".music-song-style")).to_have_count(0)
     assert page.evaluate(
-        "() => document.querySelector('.music-strip .music-thumb:not(.music-pending-thumb) .music-thumb-note')"
+        "() => document.querySelector('.music-strip .music-thumb:not(.music-pending-thumb) + .tile-words .music-thumb-note')"
         ".innerHTML.includes('i-score')"
     ), "A score tile must wear the staff, not the note glyph"
+    assert not tile_word_faults(page), tile_word_faults(page)
     assert page.evaluate(
         "() => document.querySelector('gallery-browser[workspace=\"music\"]').items.every(item => item.score)"
     )
@@ -250,7 +254,7 @@ def verify_score_sheet(browser, base):
 
 
 def verify_reload_cancel_restores(browser, base, audio):
-    """A reload during a run keeps what the submit emptied, and a cancel puts it back."""
+    """A reload during a run keeps the snapshot the submit took, and a cancel puts it back."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -291,8 +295,13 @@ def verify_reload_cancel_restores(browser, base, audio):
     )
     page.reload()
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
-    expect(page.locator("#music-style")).to_have_value("")
+    # The submit kept the words, so the reloaded draft holds them.
+    expect(page.locator("#music-style")).to_have_value("Warm piano pop")
     page.wait_for_function("() => !document.querySelector('music-studio').busy", timeout=30000)
+    # The reload's own draft also holds the recording, so it goes first: the cancel below is
+    # what has to bring it back, from the snapshot's id.
+    page.locator("#music-reference-remove").click()
+    expect(page.locator("#music-reference-name")).to_have_text("")
     page.evaluate(
         """(operation) => document.querySelector('music-studio').restoreAfterFailure(operation)""",
         {"id": saved["operationId"], "client_id": "another-tab", "kind": "music", "status": "cancelled"},
@@ -314,7 +323,7 @@ def verify_reload_cancel_restores(browser, base, audio):
     assert page.evaluate("() => sessionStorage.getItem('studio-music-cleared')") is None
     assert errors == [], errors
     page.close()
-    print("PASS a reload during a run keeps what the submit emptied, and Cancel puts it back")
+    print("PASS a reload during a run keeps the submit's snapshot, and Cancel puts it back")
 
 
 def verify_source_across_tabs(browser, base, audio):
@@ -327,13 +336,15 @@ def verify_source_across_tabs(browser, base, audio):
         page.goto(base + "/?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     try:
-        # A run empties the form before it imports, so the link is the only claimant for a
-        # while. A sweep in any tab must keep that source until the link expires.
+        # A run's link claims its recording before the song imports, and the form may drop the
+        # recording in that time, so the link can be the only claimant for a while. A sweep in any tab must keep that source until the link expires.
         held = second.evaluate("""async () => {
           const store = await import('/page/lib/music-store.js');
           const id = 'held-' + Date.now();
-          await store.putMusicSource({id, blob: new Blob([new Uint8Array(16)], {type: 'audio/wav'}), name: 'held.wav'});
+          // The link first: each tab sweeps once when it restores, and the first tab's sweep can
+          // land between two writes. A source with no link yet is unclaimed, and goes.
           await store.putMusicLink({id: 'run-' + id, sourceId: id, name: 'held.wav'});
+          await store.putMusicSource({id, blob: new Blob([new Uint8Array(16)], {type: 'audio/wav'}), name: 'held.wav'});
           await store.sweepMusicSources();
           const source = await store.musicSource(id);
           const link = await store.musicLink('run-' + id);
@@ -383,6 +394,75 @@ def verify_source_across_tabs(browser, base, audio):
         context.close()
 
 
+# Starts a sweep the moment a write that holds a recording commits, ahead of whatever the
+# writer does next. A sweep from another tab can land there, so a recording written apart
+# from the record that claims it is removed.
+SWEEP_AFTER_SOURCE_WRITE = """(() => {
+  const open = IDBDatabase.prototype.transaction;
+  IDBDatabase.prototype.transaction = function (stores, mode, ...rest) {
+    const tx = open.call(this, stores, mode, ...rest);
+    const names = [].concat(stores);
+    if (mode === 'readwrite' && names.includes('sources') && !names.includes('links') && window.sweepNext) {
+      window.sweepNext = false;
+      tx.addEventListener('complete', () => { window.sweeps = (window.sweeps || 0) + 1; window.musicStore.sweepMusicSources(); });
+    }
+    return tx;
+  };
+})()"""
+
+
+def verify_source_survives_sweep(browser, base, audio):
+    """A recording and the draft or song that claims it land together, so no sweep splits them."""
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script(SWEEP_AFTER_SOURCE_WRITE)
+    page = context.new_page()
+    try:
+        page.goto(base + "/?workspace=music")
+        page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
+        page.evaluate(
+            "async () => { window.musicStore = await import('/page/lib/music-store.js'); window.sweepNext = true; }"
+        )
+        page.locator("#music-reference").set_input_files(
+            {"name": "hum.wav", "mimeType": "audio/wav", "buffer": audio.getvalue()}
+        )
+        page.wait_for_function("document.querySelector('music-studio').reference?.sourceId")
+        kept = page.evaluate("""async () => {
+          const id = document.querySelector('music-studio').reference.sourceId;
+          const draft = await window.musicStore.musicDraft();
+          return {sweeps: window.sweeps, claimed: draft?.reference?.sourceId === id,
+            stored: Boolean(await window.musicStore.musicSource(id))};
+        }""")
+        assert kept == {"sweeps": 1, "claimed": True, "stored": True}, kept
+        page.reload()
+        page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
+        expect(page.locator("#music-reference-name")).to_have_text("hum.wav")
+        # A restored bundle brings each song with its recording, under the same rule. The
+        # bundle's song is a copy of a real one, so it carries every field a song has.
+        page.locator("#music-style").fill("Warm piano pop")
+        page.locator("#music-generate").click()
+        expect(page.locator(".music-song")).to_have_count(1)
+        imported = page.evaluate(
+            """async (bytes) => {
+          window.musicStore = await import('/page/lib/music-store.js');
+          const studio = document.querySelector('music-studio');
+          const [made] = await window.musicStore.musicSongs();
+          const {blob, ...record} = made;
+          const source = new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0)), 'bundle'], {type: 'audio/wav'});
+          const sourceId = await window.musicStore.sourceIdFor(source);
+          window.sweeps = 0;
+          window.sweepNext = true;
+          const result = await studio.restoreBundle([{id: 'bundle-song', record: {...record, sourceId,
+            settings: {...record.settings, reference_name: 'bundle.wav'}},
+            media: [{role: 'audio', blob}, {role: 'source', blob: source}]}]);
+          return {result, sweeps: window.sweeps, stored: Boolean(await window.musicStore.musicSource(sourceId))};
+        }""",
+            base64.b64encode(audio.getvalue()).decode(),
+        )
+        assert imported == {"result": {"imported": 1, "skipped": 0}, "sweeps": 1, "stored": True}, imported
+    finally:
+        context.close()
+
+
 def verify_reset(browser, base):
     """Reset clears the words, the reference and the workflow, and a refresh agrees."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
@@ -394,9 +474,7 @@ def verify_reset(browser, base):
     page.locator("#music-lyrics").fill("[Verse]\nA line to reset")
     page.locator("label[for=music-mode-plan]").click()
     page.wait_for_timeout(500)
-    open_settings(page, "generation")
     page.get_by_role("button", name="Reset inputs", exact=True).click()
-    page.keyboard.press("Escape")
     page.wait_for_timeout(400)
     assert page.input_value("#music-style") == ""
     assert page.input_value("#music-lyrics") == ""
@@ -504,7 +582,7 @@ def main():
         page.locator("#music-max-tokens").fill("4096")
         page.locator('label[for="music-mode-plan"]').click()
         expect(page.locator("#music-mode")).to_have_value("plan")
-        expect(page.locator("#music-go-sub")).to_have_text("Sheet music only")
+        expect(page.locator("#music-go-sub")).to_have_text("about 10 s")
         expect(page.locator("#music-steps")).to_be_hidden()
         page.locator("#music-generate").click()
         expect(page.locator(".music-song.is-score")).to_have_count(1)
@@ -539,6 +617,13 @@ def main():
         expect(editor).to_be_visible()
         expect(page.locator("#music-abc")).to_have_value(score)
         expect(page.locator("#music-abc-notation svg").first).to_be_visible(timeout=30000)
+        limit = page.locator("#music-studio").evaluate("s => s.capabilities.max_score_characters")
+        page.locator("#music-abc").fill(score + "x" * limit)
+        expect(page.locator("#music-abc-status")).to_contain_text("The score has")
+        expect(page.locator("#music-abc-notation svg")).to_have_count(0)
+        expect(page.locator("#music-generate")).to_be_disabled()
+        page.locator("#music-abc").fill(score)
+        expect(page.locator("#music-abc-notation svg").first).to_be_visible()
         page.keyboard.press("Escape")
         expect(editor).to_be_hidden()
         page.wait_for_function("() => document.activeElement?.id === 'music-abc-edit'", timeout=2000)
@@ -576,9 +661,12 @@ def main():
             page.locator("#music-reference-choose").click()
         chosen.value.set_files({"name": "reference.wav", "mimeType": "audio/wav", "buffer": audio.getvalue()})
         expect(page.locator("#music-mode")).to_have_value("cover")
-        expect(page.locator("#music-go-sub")).to_have_text("A new song from your recording")
+        expect(page.locator("#music-go-sub")).to_contain_text("4294967295")
+        expect(page.locator("#music-generate")).to_be_disabled()
+        page.locator("#music-seed").fill("")
+        expect(page.locator("#music-go-sub")).to_have_text("about 20 s")
         expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
-        expect(page.locator(".music-reference-preview.video-audios > .video-audio")).to_be_visible()
+        expect(page.locator(".music-reference-preview.video-audios > audio-card > .video-audio")).to_be_visible()
         expect(page.locator("#music-reference-remove.video-audio-remove")).to_be_visible()
         expect(page.locator("#music-reference-choose")).to_be_hidden()
         expect(page.locator(".music-reference-scope")).to_be_visible()
@@ -620,7 +708,7 @@ def main():
         page.keyboard.press("ArrowRight")
         expect(page.locator("#music-mode-plan")).to_be_checked()
         expect(page.locator("#music-mode")).to_have_value("transcribe")
-        expect(page.locator("#music-go-sub")).to_have_text("A score from your recording")
+        expect(page.locator("#music-go-sub")).to_have_text("about 5 s")
         expect(page.locator("#music-style")).to_be_hidden()
         expect(page.locator("#music-lyrics")).to_be_hidden()
         page.keyboard.press("ArrowLeft")
@@ -639,10 +727,11 @@ def main():
         assert submitted[-1]["abc"] == ""
         assert submitted[-1]["seed"] is None
         assert submitted[-1]["steps"] == 32 and submitted[-1]["cfg_scale"] == 1
-        # The run emptied the recording with the words. The score it made points at the
-        # recording, so the same one comes back from the card.
+        # The run keeps the recording, by the user's decision of 2026-12-12. It goes here, so
+        # the card has to bring it back: the score points at the recording that made it.
+        expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
+        page.locator("#music-reference-remove").click()
         expect(page.locator("#music-reference-choose")).to_be_visible()
-        expect(page.locator("#music-reference-name")).to_have_text("")
         # No recording, so the engine mode follows the visible choice, which is Compose.
         expect(page.locator("#music-mode")).to_have_value("plan")
         bar.get_by_role("button", name="More actions", exact=True).click()
@@ -657,13 +746,13 @@ def main():
         details = page.get_by_role("dialog", name="Music details", exact=True)
         expect(details).to_be_visible()
         with page.expect_download() as downloaded:
-            details.get_by_role("link", name="Download MIDI · Composition", exact=True).click()
+            details.get_by_role("link", name="Download MIDI: Composition", exact=True).click()
         assert downloaded.value.path().read_bytes() == midi
         for label in [
-            "Download MIDI · Vocal melody",
-            "Download LAB · Chords",
-            "Download LAB · Key",
-            "Download LAB · Beat",
+            "Download MIDI: Vocal melody",
+            "Download LAB: Chords",
+            "Download LAB: Key",
+            "Download LAB: Beat",
         ]:
             expect(details.get_by_role("link", name=label, exact=True)).to_be_visible()
         page.get_by_role("button", name="Close music details", exact=True).click()
@@ -685,13 +774,13 @@ def main():
         assert submitted[-1]["mode"] == "cover" and submitted[-1]["reference_name"] == "reference.wav"
         assert submitted[-1]["abc"] == "" and submitted[-1]["steps"] == 16
         expect(bar.get_by_role("button", name="Artwork", exact=True)).to_be_visible()
-        # The cover run emptied the recording too.
+        # The cover run keeps the recording and the words. The recording goes here by hand.
+        expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
+        expect(page.locator("#music-style")).to_have_value("Warm piano pop")
+        page.locator("#music-reference-remove").click()
         expect(page.locator("#music-reference-choose")).to_be_visible()
-        expect(page.locator("#music-reference-name")).to_have_text("")
         expect(page.locator("#music-mode")).to_have_value("generate")
         expect(page.locator(".music-reference-scope")).to_be_hidden()
-        # The cover run emptied the words, so the form asks for them again.
-        page.locator("#music-style").fill("Warm piano pop")
         expect(page.locator("#music-generate")).to_be_enabled()
         expect(page.locator("#music-controls audio, #music-controls video")).to_have_count(0)
         transfer = page.evaluate_handle(
@@ -804,6 +893,7 @@ def main():
         verify_failure_restores_inputs(browser, base, audio)
         verify_reload_cancel_restores(browser, base, audio)
         verify_source_across_tabs(browser, base, audio)
+        verify_source_survives_sweep(browser, base, audio)
         verify_reset(browser, base)
         browser.close()
     print(

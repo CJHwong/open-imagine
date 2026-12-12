@@ -5,7 +5,10 @@ constants of the real qwen21 modes. A change that moves one of them moves the pa
 too, or breaks the promise that the two agree.
 """
 
+import json
 from dataclasses import replace
+from itertools import product
+from pathlib import Path
 
 import pytest
 
@@ -192,9 +195,50 @@ def test_the_declared_parts_of_the_overhead_are_stages_of_their_own():
     assert stages == (Stage("text encode", 4.5), Stage("decode", 1.5), Stage("steps", 15.0))
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"reference_short_edge": (2048, 1024)},
+        {"reference_short_edge": (0, 1024)},
+        {"per_reference_seconds": 1.0, "fixed_parts": (Stage("text encode", 1.0),)},
+    ],
+)
+def test_reference_bounds_out_of_order_or_a_reference_cost_beside_named_parts_are_refused(fields):
+    with pytest.raises(ValueError):
+        Estimate(1.0, 1.0, 1.0, True, **fields)
+
+
 def test_an_overhead_whose_parts_do_not_add_up_is_refused():
     with pytest.raises(ValueError, match="overhead parts add up"):
         Estimate(1.0, 0.0, 2.0, True, fixed_parts=(Stage("decode", 0.5),))
+
+
+def test_reference_pixels_join_the_output_at_their_bounded_size_and_each_pays_its_encode():
+    model = Estimate(1.0, 1.0, 0, True, reference_short_edge=(1000, 2000), per_reference_seconds=2.0)
+    size = ParamSpec("size", "choice", "1000x1000", choices=(Choice("1000x1000", "1000 x 1000"),))
+    mode = ModeSpec(id="edit", label="Edit", params=(size, STEPS), max_references=4, estimate=model)
+    short, inside, long = (500, 1000), (1200, 1500), (4000, 4000)
+
+    def run(*sizes, count=1, **kwargs):
+        return estimate_image(mode, {"size": "1000x1000", "steps": 1}, sizes, count, **kwargs)
+
+    # A short edge of 500 grows to 1000: 1 MP out and 2 MP in, then 2 s for the reference.
+    assert run(short).per_item_seconds == 5.0
+    # A short edge inside the bounds keeps its 1.8 MP.
+    assert run(inside).per_item_seconds == 4.8
+    # A short edge of 4000 shrinks to 2000: 4 MP.
+    assert run(long).per_item_seconds == 7.0
+    # Two references add both areas and both encodes: 1 + 2 + 4, and 2 x 2.
+    assert run(short, long).per_item_seconds == 11.0
+    # One result each carries one picture a run, so it takes the mean area and one encode.
+    assert run(short, long, each=True).per_item_seconds == 6.0
+    # The mask is no picture, but the engine still takes it as one more image.
+    assert run(short, (64, 64), mask=True).per_item_seconds == 7.0
+    # The encodes are a fixed cost, paid for each image.
+    assert [(stage.name, stage.seconds) for stage in run(short, long, count=3).stages] == [
+        ("fixed", 12.0),
+        ("steps", 21.0),
+    ]
 
 
 BUILT_IN = (
@@ -208,6 +252,7 @@ BUILT_IN = (
     minimax_h3_image_capabilities(),
     minimax_h3_image_cuda_capabilities(),
     minimax_h3_image_cuda_capabilities(badge="nvfp4"),
+    minimax_h3_image_cuda_capabilities(badge="fp8-encoder"),
     qwen_checkpoint_capabilities("checkpoint", "Checkpoint", badge="bf16"),
 )
 
@@ -216,7 +261,7 @@ BUILT_IN = (
 @pytest.mark.parametrize("count", [1, 3])
 def test_every_mode_of_every_built_in_model_splits_its_total_exactly(capabilities, count):
     """At the mode's defaults: the stages add up to the total, and the fixed stages add up
-    to the overhead that the count pays."""
+    to the overhead and the reference cost that the count pays."""
     for mode in capabilities.modes:
         references = ((1024, 768),) * mode.min_references
         estimate = estimate_image(mode, mode.parse_options({}), references, count)
@@ -225,7 +270,46 @@ def test_every_mode_of_every_built_in_model_splits_its_total_exactly(capabilitie
             assert estimate.stages == ()
             continue
         fixed = model.overhead * (count if model.overhead_per_image else 1)
+        fixed += count * model.per_reference_seconds * len(references)
         assert round(sum(stage.seconds for stage in estimate.stages), 1) == estimate.total_seconds
         assert round(sum(stage.seconds for stage in estimate.stages[:-1]), 1) == round(fixed, 1)
         assert estimate.stages[-1].name == "steps"
         assert estimate.stages[-1].seconds >= 0
+
+
+# The figures of every built-in model at main e3f184cb, before an estimate could read reference
+# pixels or charge each reference a fixed cost. Only the CUDA H3-Image fp8 and fp8-encoder builds
+# declare either, so they are left out; every other figure must stay byte for byte.
+FIGURES = Path(__file__).with_name("image_estimate_figures.json")
+PICTURES = ((), ((1024, 768),), ((2048, 1536), (1000, 3000)), ((512, 512),) * 4)
+
+
+def runs():
+    """Each built-in mode with every picture set it takes, alone or three at a time; a run of
+    two or more pictures also as one result each and with its last picture as the mask."""
+    modes = [(capabilities, mode) for capabilities in BUILT_IN for mode in capabilities.modes]
+    for (capabilities, mode), pictures in product(modes, PICTURES):
+        if not mode.min_references <= len(pictures) <= max(mode.max_references, 1):
+            continue
+        ways = ((False, False), (True, False), (False, True)) if len(pictures) > 1 else ((False, False),)
+        for count, (each, mask) in product((1, 3), ways):
+            name = (capabilities.backend_id, capabilities.engine, capabilities.badge, mode.id)
+            yield "/".join(map(str, (*name, len(pictures), count, each, mask))), mode, pictures, count, each, mask
+
+
+def figures():
+    out = {}
+    for name, mode, pictures, count, each, mask in runs():
+        figure = estimate_image(mode, mode.parse_options({}), pictures, count, each=each, mask=mask)
+        stages = [[stage.name, stage.seconds] for stage in figure.stages]
+        out[name] = [figure.per_item_seconds, figure.setup_seconds, figure.total_seconds, stages]
+    return out
+
+
+def test_every_model_that_reads_no_reference_pixels_keeps_its_figures():
+    before = json.loads(FIGURES.read_text())
+    now = figures()
+
+    declares = ("minimax_h3_image/cuda/fp8/", "minimax_h3_image/cuda/fp8-encoder/")
+    assert {name for name in now if not name.startswith(declares)} == set(before)
+    assert {name: now[name] for name in before} == before

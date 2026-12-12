@@ -9,7 +9,9 @@ import soundfile
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
 from studio.l1_entities.music_job import MusicJob
+from studio.l3_interface_adapters.gateways.music.cuda.yue_2 import yue2_cuda_backend_gateway as prepared_module
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.yue2_cuda_backend_gateway import Yue2CudaBackendGateway
+from tests.support.refusals import unwritable
 
 
 def wav(rate=48000, channels=2, frames=48):
@@ -38,8 +40,10 @@ def test_a_truncated_song_is_refused():
     child.request.return_value = {"wav": wav(), "truncated": {"semantic": True}}
     gateway = Yue2CudaBackendGateway(child)
 
-    with pytest.raises(InvalidJob, match="generation limit"):
+    with pytest.raises(InvalidJob, match="generation limit") as refused:
         gateway.run(job(), Mock(), lambda: False)
+    assert (refused.value.code, refused.value.values) == ("music.generation_limit", {})
+    assert unwritable(refused.value) == []
 
 
 def test_a_plan_returns_the_score_and_no_audio():
@@ -57,8 +61,10 @@ def test_a_plan_without_a_score_is_refused():
     child.request.return_value = {"score": "  "}
     gateway = Yue2CudaBackendGateway(child)
 
-    with pytest.raises(InvalidJob, match="composition score"):
+    with pytest.raises(InvalidJob, match="composition score") as refused:
         gateway.run(job("plan"), Mock(), lambda: False)
+    assert (refused.value.code, refused.value.values) == ("music.no_score", {})
+    assert unwritable(refused.value) == []
 
 
 def test_audio_that_is_not_48k_stereo_is_refused():
@@ -66,8 +72,10 @@ def test_audio_that_is_not_48k_stereo_is_refused():
     child.request.return_value = {"wav": wav(rate=44100)}
     gateway = Yue2CudaBackendGateway(child)
 
-    with pytest.raises(InvalidJob, match="finite 48 kHz stereo"):
+    with pytest.raises(InvalidJob, match="finite 48 kHz stereo") as refused:
         gateway.run(job(), Mock(), lambda: False)
+    assert (refused.value.code, refused.value.values) == ("music.bad_audio", {})
+    assert unwritable(refused.value) == []
 
 
 def test_a_cancelled_job_never_reaches_the_child():
@@ -97,8 +105,10 @@ def test_lyrics_over_the_limit_are_refused_before_the_child_runs():
     child = Mock()
     gateway = Yue2CudaBackendGateway(child)
 
-    with pytest.raises(InvalidJob, match="600 characters"):
+    with pytest.raises(InvalidJob, match="600 characters") as refused:
         gateway.run(MusicJob(style="piano", lyrics="a" * 601, seed=7), Mock(), lambda: False)
+    assert (refused.value.code, refused.value.values) == ("music.cuda_lyrics", {"high": "600", "count": "601"})
+    assert unwritable(refused.value) == []
 
     child.request.assert_not_called()
 
@@ -123,3 +133,23 @@ def test_load_waits_for_the_child_and_release_stops_it():
     child.wait_ready.assert_called_once()
     child.stop.assert_called_once()
     assert gateway.capabilities().backend_id == "yue_2"
+
+
+def test_a_prepare_fetches_what_a_run_reads_offline_then_waits_for_the_child(monkeypatch):
+    steps = []
+    child = Mock()
+    child.wait_ready.side_effect = lambda: steps.append("ready")
+    monkeypatch.setattr(prepared_module, "run_step", lambda command, what: steps.append((command, what)))
+
+    Yue2CudaBackendGateway(child, fetch_transcription=("uv", "child.py", "--fetch-transcription")).prepare()
+
+    assert steps == [(["uv", "child.py", "--fetch-transcription"], "download the YuE2 transcription models"), "ready"]
+
+
+def test_a_prepare_with_nothing_to_fetch_only_waits_for_the_child(monkeypatch):
+    monkeypatch.setattr(prepared_module, "run_step", lambda command, what: pytest.fail("nothing to fetch"))
+    child = Mock()
+
+    Yue2CudaBackendGateway(child).prepare()
+
+    child.wait_ready.assert_called_once_with()

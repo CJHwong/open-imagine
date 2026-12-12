@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import pytest
 from studio.l1_entities.errors import Cancelled, StudioError
 from studio.l1_entities.video_job import VideoAudio, VideoEdit, VideoJob, VideoReference
 from studio.l3_interface_adapters.gateways.video.ltx_runtime import runner as mlx_video_runner
-from studio.l3_interface_adapters.gateways.video.ltx_runtime.runner import MlxVideoRunner
+from studio.l3_interface_adapters.gateways.video.ltx_runtime.runner import MlxVideoRunner, PackSource
 from studio.l4_frameworks_and_drivers import subprocess_runner
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
 
@@ -913,7 +914,9 @@ def test_batch_timeout_resets_per_validated_item_not_per_process(tmp_path, monke
 
     runner = cpu_batch_environment(tmp_path, monkeypatch)
     clock = [100.0]
-    fake_time = SimpleNamespace(monotonic=lambda: clock[0])
+    # The runner sleeps while a child with no open pipes is still running, so the stand-in
+    # keeps the real sleep: only the clock that drives the timeout is fake.
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
     monkeypatch.setattr(subprocess_runner, "time", fake_time)
     monkeypatch.setattr(batch, "time", fake_time)
     completed = []
@@ -950,6 +953,57 @@ def test_audio_generation_uses_native_enhancement_before_the_audio_pipeline(tmp_
     assert command[1].endswith("mlx_video_generation_child.py")
     assert command[2] == "a2v" and "--enhance-prompt" not in command
     assert command[command.index("-p") + 1] == job.prompt
+
+
+def default_launcher(monkeypatch) -> list[str]:
+    """No `cli_path`: the engine runs as `uv run --script ltx_engine.py`, four words, not one."""
+    monkeypatch.setenv("UV", sys.executable)
+    return [sys.executable, "run", "--script", str(mlx_video_runner.engine_command({})[-1])]
+
+
+def test_the_default_launcher_hands_the_generation_child_the_engine_subcommand(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    launcher = default_launcher(monkeypatch)
+    runner = make_runner({}, "pack-25", True)
+    job = VideoJob("a cat", 384, 384, 9, 24, 7, enhance=True, references=(VideoReference("a.png", b"a", 0, 1.0),))
+
+    runner.run(job)
+
+    command = commands[0]
+    assert command[: len(launcher)] == launcher
+    assert command[len(launcher)] == "--studio-child"
+    assert command[len(launcher) + 1].endswith("mlx_video_generation_child.py")
+    # The child hands everything after its own path to the engine's parser.
+    assert command[len(launcher) + 2] == "generate" and command.count("run") == 1
+
+
+def test_the_default_launcher_runs_a_plain_generate_with_the_engine_subcommand(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    launcher = default_launcher(monkeypatch)
+
+    make_runner({}, "pack-25", True).run(VideoJob("a cat", 384, 384, 9, 24, 7, enhance=False))
+
+    assert commands[0][: len(launcher) + 1] == [*launcher, "generate"]
+
+
+def test_a_batch_manifest_holds_engine_arguments_whatever_the_launcher(tmp_path, monkeypatch):
+    launcher = default_launcher(monkeypatch)
+    runner = make_runner({}, "pack-25", True)
+    monkeypatch.setattr(runner, "_write_audio", lambda job, root: root / "ref.wav" if job.audio else None)
+    seen = []
+
+    def execute(self, command, *args, **options):
+        assert command[: len(launcher)] == launcher
+        seen.extend(json.loads(Path(command[-1]).read_text()))
+        raise StudioError("enough")
+
+    monkeypatch.setattr(MlxVideoRunner, "_execute", execute)
+    jobs = [VideoJob("cat", 384, 384, 9, 24, 7, enhance=True, audio=VideoAudio(b"a", "ref.wav"))] * 2
+    with pytest.raises(StudioError, match="enough"):
+        runner.run_batch(jobs, lambda *_: None, lambda *_: None, None, lambda: False)
+    assert [item[0] for item in seen] == ["a2v", "a2v"]
 
 
 @pytest.mark.parametrize(
@@ -1067,7 +1121,7 @@ def test_audio_batch_marks_native_enhancement_before_parsing_a2v(tmp_path, monke
     ]
     with pytest.raises(StudioError, match="enough"):
         runner.run_batch(jobs, lambda *_: None, lambda *_: None, None, lambda: False)
-    assert [item[1] for item in seen] == ["a2v", "a2v"]
+    assert [item[0] for item in seen] == ["a2v", "a2v"]
     assert ["--enhance-prompt" in item for item in seen] == [True, False]
 
 
@@ -1351,28 +1405,59 @@ def test_image_enhancement_uses_vision_child_without_an_audio_track(tmp_path, mo
     assert "--image" in command
 
 
-def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkeypatch):
-    commands = []
-    capture_execute(monkeypatch, commands)
-    executable = cli(tmp_path)
+def layout_job(clip=b"clip bytes", frames=49):
+    return VideoJob(
+        "Weathered stone in summer sunlight",
+        768,
+        448,
+        frames,
+        24,
+        42,
+        references=(VideoReference("look.png", b"look bytes", 0, 1.0),),
+        edit=VideoEdit("layout-to-render", 1.0, "layout.safetensors", clip, "clip.mp4", stage_2_conditioning=True),
+    )
+
+
+def layout_loras(tmp_path: Path) -> Path:
+    """The Layout adapter's file, and the `python` beside the CLI that runs its child."""
     (tmp_path / "python").touch()
     loras = tmp_path / "loras"
     loras.mkdir()
     (loras / "layout.safetensors").touch()
-    runner = make_runner({"cli_path": executable, "lora_dir": str(loras)}, "pack", False)
-    job = VideoJob(
-        "Weathered stone in summer sunlight",
-        768,
-        448,
-        49,
-        24,
-        42,
-        references=(VideoReference("look.png", b"look bytes", 0, 1.0),),
-        edit=VideoEdit(
-            "layout-to-render", 1.0, "layout.safetensors", b"clip bytes", "clip.mp4", stage_2_conditioning=True
-        ),
+    return loras
+
+
+def muxing_process(calls, returncode=0, stderr=b""):
+    def fake_process(command, **options):
+        calls.append((command, options))
+        if not returncode:
+            Path(command[-1]).write_bytes(b"clip with the source track")
+        return subprocess.CompletedProcess(command, returncode, stderr=stderr)
+
+    return fake_process
+
+
+def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    loras = layout_loras(tmp_path)
+    calls = []
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": cli(tmp_path)},
+        "pack",
+        False,
+        process_runner=muxing_process(calls),
     )
-    runner.run(job)
+    left_after_mux = []
+    copy = MlxVideoRunner._with_source_audio
+
+    def watched(self, job, root, rendered, cancelled=None):
+        target = copy(self, job, root, rendered, cancelled)
+        left_after_mux.append(rendered.exists())
+        return target
+
+    monkeypatch.setattr(MlxVideoRunner, "_with_source_audio", watched)
+    result = runner.run(layout_job())
     command = commands[0]
     assert command[1].endswith("mlx_layout_to_render_child.py")
     assert command[2] == "ic-lora"
@@ -1380,6 +1465,129 @@ def test_layout_edit_forwards_the_look_and_uses_two_stage_child(tmp_path, monkey
     assert command[command.index("--stage2-steps") + 1] == "3"
     assert command[command.index("--refine-steps") + 1] == "3"
     assert command[command.index("--image") + 2 :] == ["-1", "1", "0"]
+    # The engine writes no track; the source clip's own goes on, cut to 49 frames at 24 fps.
+    mux, options = calls[0]
+    assert mux[mux.index("-i") + 1] == command[command.index("-o") + 1]
+    assert mux[mux.index("-i", mux.index("-i") + 1) + 1] == command[command.index("--video-conditioning") + 1]
+    assert mux[mux.index("-map") + 1] == "0:v:0"
+    assert mux[mux.index("-map", mux.index("-map") + 1) + 1] == "1:a:0?"
+    assert mux[mux.index("-c:v") + 1] == "copy"
+    assert mux[mux.index("-t") + 1] == "2.042"
+    assert mux[mux.index("-af") + 1] == "apad"
+    assert "-nostdin" in mux
+    assert options["capture_output"] is True
+    assert result.mp4 == b"clip with the source track"
+    # One copy of the result stays on disk: the engine's file goes once the track is on.
+    assert left_after_mux == [False]
+
+
+def test_layout_without_ffmpeg_is_refused_before_the_render(tmp_path, monkeypatch):
+    commands = []
+    capture_execute(monkeypatch, commands)
+    loras = layout_loras(tmp_path)
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": str(tmp_path / "missing")}, "pack", False
+    )
+
+    with pytest.raises(StudioError, match="ffmpeg_path"):
+        runner.run(layout_job())
+    assert commands == []
+
+
+def test_a_cancel_after_the_render_stops_before_the_track_is_copied(tmp_path, monkeypatch):
+    capture_execute(monkeypatch, [])
+    loras = layout_loras(tmp_path)
+    calls = []
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": cli(tmp_path)},
+        "pack",
+        False,
+        process_runner=muxing_process(calls),
+    )
+
+    with pytest.raises(Cancelled):
+        runner.run(layout_job(), cancelled=lambda: True)
+    assert calls == []
+
+
+def test_a_source_track_that_cannot_be_copied_is_named(tmp_path, monkeypatch):
+    capture_execute(monkeypatch, [])
+    loras = layout_loras(tmp_path)
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": cli(tmp_path)},
+        "pack",
+        False,
+        process_runner=muxing_process([], returncode=1, stderr=b"noise\nInvalid data found"),
+    )
+
+    with pytest.raises(StudioError, match="track could not be copied onto the result: Invalid data found"):
+        runner.run(layout_job())
+
+
+def test_an_effect_that_is_not_layout_keeps_the_engine_s_own_file(tmp_path, monkeypatch):
+    capture_execute(monkeypatch, [])
+    loras = tmp_path / "loras"
+    loras.mkdir()
+    (loras / "night.safetensors").touch()
+    calls = []
+    runner = make_runner(
+        {"cli_path": cli(tmp_path), "lora_dir": str(loras)}, "pack", False, process_runner=muxing_process(calls)
+    )
+    job = VideoJob(
+        "Night", 768, 448, 49, 24, 42, edit=VideoEdit("day-to-night", 1.0, "night.safetensors", b"clip", "clip.mp4")
+    )
+
+    assert runner.run(job).mp4 == b"mp4 bytes" and calls == []
+
+
+def make_clip(ffmpeg: str, path: Path, frames: int, tone_seconds: float | None) -> None:
+    command = [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=128x64:rate=24:duration={frames / 24}"]
+    if tone_seconds is not None:
+        command += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={tone_seconds}", "-c:a", "aac"]
+    subprocess.run([*command, "-pix_fmt", "yuv420p", str(path)], check=True, capture_output=True)
+
+
+def streams(ffmpeg: str, data: bytes, tmp_path: Path) -> dict[str, float]:
+    path = tmp_path / "probe.mp4"
+    path.write_bytes(data)
+    answer = subprocess.check_output(
+        [
+            str(Path(ffmpeg).with_name("ffprobe")),
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,duration",
+            "-of",
+            "json",
+            str(path),
+        ]
+    )
+    return {stream["codec_type"]: float(stream["duration"]) for stream in json.loads(answer)["streams"]}
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("tone_seconds", [3.0, 1.0, None])
+def test_real_ffmpeg_puts_the_source_track_on_the_layout_result_cut_to_its_length(tmp_path, monkeypatch, tone_seconds):
+    ffmpeg = str(shutil.which("ffmpeg"))
+    rendered = tmp_path / "rendered.mp4"
+    make_clip(ffmpeg, rendered, 49, None)
+    source = tmp_path / "source.mp4"
+    make_clip(ffmpeg, source, 72, tone_seconds)
+
+    def engine(self, command, progress=None, cancelled=None, **options):
+        Path(command[command.index("-o") + 1]).write_bytes(rendered.read_bytes())
+
+    monkeypatch.setattr(MlxVideoRunner, "_execute", engine)
+    loras = layout_loras(tmp_path)
+    runner = make_runner({"cli_path": cli(tmp_path), "lora_dir": str(loras), "ffmpeg_path": ffmpeg}, "pack", False)
+
+    found = streams(ffmpeg, runner.run(layout_job(source.read_bytes())).mp4, tmp_path)
+
+    assert found["video"] == pytest.approx(49 / 24, abs=0.01)
+    if tone_seconds is None:
+        assert "audio" not in found
+    else:
+        assert found["audio"] == pytest.approx(49 / 24, abs=0.03)
 
 
 def capture_with_options(monkeypatch, calls):
@@ -1569,3 +1777,111 @@ def test_an_engine_crash_that_prints_a_lora_file_names_its_id(tmp_path, monkeypa
     with pytest.raises(StudioError, match="Attaching LoRA \\(unfused\\): LoRA example_warm") as failed:
         runner.run(VideoJob("a cat", 384, 384, 9, 24, 7, loras=warm_pick()))
     assert path not in str(failed.value)
+
+
+def record_prepare(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mlx_video_runner, "build_script_environment", lambda script: calls.append(("build", script)))
+    monkeypatch.setattr(
+        mlx_video_runner,
+        "fetch_repository",
+        lambda repository, allow_patterns=None, **options: calls.append(("fetch", repository, allow_patterns, options)),
+    )
+    return calls
+
+
+PACK = PackSource(
+    "owner/pack", "abc123", ("transformer.safetensors", "config.json", "dev.safetensors"), ("dev.safetensors",)
+)
+
+
+def test_a_prepare_builds_the_wrapper_environment_and_fetches_a_hub_model(monkeypatch):
+    monkeypatch.setenv("UV", "/chosen/uv")
+    calls = record_prepare(monkeypatch)
+
+    make_runner({}, "dgrauet/ltx-2.5-mlx-q8", False).prepare()
+
+    assert calls == [("build", mlx_video_runner.WRAPPER), ("fetch", "dgrauet/ltx-2.5-mlx-q8", None, {})]
+
+
+def test_a_prepare_fetches_only_the_files_the_engine_opens(monkeypatch):
+    """The LTX-2.3 repository holds about 88 GB, and about 30 GB of it is files no run opens."""
+    calls = record_prepare(monkeypatch)
+    files = ("*.json", "transformer-dev.safetensors")
+
+    MlxVideoRunner({}, "dgrauet/ltx-2.3-mlx-q8", False, execute_process=never_run, hub_files=files).prepare()
+
+    assert calls[-1] == ("fetch", "dgrauet/ltx-2.3-mlx-q8", files, {})
+
+
+def test_a_prepare_leaves_an_installed_engine_and_a_local_folder_alone(tmp_path, monkeypatch):
+    calls = record_prepare(monkeypatch)
+
+    make_runner({"cli_path": cli(tmp_path)}, "~/models/pack", False).prepare()
+
+    assert calls == []
+
+
+def test_a_prepare_fills_a_missing_pack_folder_from_its_source_at_its_revision(tmp_path, monkeypatch):
+    """A clean install names a folder that does not exist yet. Without a source, the prepare
+    succeeded and the model still read as missing, so a first run could never start."""
+    calls = record_prepare(monkeypatch)
+    folder = tmp_path / "pack"
+
+    make_runner({"cli_path": cli(tmp_path)}, str(folder), False, pack=PACK).prepare()
+
+    assert calls == [("fetch", "owner/pack", PACK.files, {"revision": "abc123", "local_dir": str(folder)})]
+
+
+def test_a_prepare_fetches_only_the_pack_files_a_stopped_download_left_out(tmp_path, monkeypatch):
+    """The hub writes a file under its own name only once the file is whole, so a Cancel
+    leaves each file it had not finished missing. A file already there may be the person's
+    own finetune under the upstream name, so the download never names it."""
+    calls = record_prepare(monkeypatch)
+    folder = tmp_path / "pack"
+    folder.mkdir()
+    (folder / "config.json").write_text("{}")
+
+    make_runner({"cli_path": cli(tmp_path)}, str(folder), False, pack=PACK).prepare()
+
+    assert [call[2] for call in calls] == [("transformer.safetensors", "dev.safetensors")]
+
+
+def test_a_prepare_leaves_a_complete_pack_folder_offline_even_without_an_optional_file(tmp_path, monkeypatch):
+    """A pack without transformer-dev still runs a text-only clip, as the guide promised."""
+    calls = record_prepare(monkeypatch)
+    folder = tmp_path / "pack"
+    folder.mkdir()
+    for name in PACK.required:
+        (folder / name).write_text("x")
+
+    make_runner({"cli_path": cli(tmp_path)}, str(folder), False, pack=PACK).prepare()
+
+    assert calls == []
+
+
+def test_a_hub_model_runs_from_its_cached_snapshot_never_by_its_repository_id(tmp_path, monkeypatch):
+    """Handed `owner/name`, the pinned engine lists the repository and downloads what the
+    prepare left out, about 30 GB for LTX-2.3, inside the run. The lookup takes the prepare's
+    own files, or the hub reads a deliberately partial snapshot as incomplete."""
+    commands, looked_up = [], []
+    capture_execute(monkeypatch, commands)
+    files = ("*.json", "transformer-dev.safetensors")
+
+    def snapshot(repository, patterns):
+        looked_up.append((repository, patterns))
+        return f"/cache/{repository}/snapshots/abc"
+
+    runner = MlxVideoRunner(
+        {"cli_path": cli(tmp_path), "ffmpeg_path": "/usr/bin/ffmpeg"},
+        "dgrauet/ltx-2.3-mlx-q8",
+        False,
+        execute_process=SubprocessRunner().execute,
+        hub_files=files,
+        snapshot=snapshot,
+    )
+
+    runner.run(VideoJob("a cat", 768, 448, 121, 24, 7))
+
+    assert commands[0][commands[0].index("--model") + 1] == "/cache/dgrauet/ltx-2.3-mlx-q8/snapshots/abc"
+    assert looked_up == [("dgrauet/ltx-2.3-mlx-q8", files)]

@@ -9,9 +9,17 @@ class Pairing {
     if (uri == null || uri.scheme != 'openimagine' || uri.host != 'pair') {
       return null;
     }
-    if (uri.queryParameters['v'] != '1') return null;
-    final ticket = uri.queryParameters['ticket'] ?? '';
-    final port = int.tryParse(uri.queryParameters['port'] ?? '');
+    final Map<String, String> query;
+    try {
+      query = uri.queryParameters;
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+    if (query['v'] != '1') return null;
+    final ticket = query['ticket'] ?? '';
+    final port = int.tryParse(query['port'] ?? '');
     final shaped = ticket.startsWith('endpoint') || ticket.startsWith('node');
     if (!shaped || ticket.length <= 40) return null;
     if (port == null || port < 1 || port > 65535) return null;

@@ -36,6 +36,29 @@ struct Pipe {
 static PIPE: Mutex<Option<Pipe>> = Mutex::new(None);
 static INIT: Once = Once::new();
 
+/// Return the device public key as 64 hexadecimal bytes.
+///
+/// # Safety
+/// The secret must be null-terminated and the output must hold 64 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn oi_pipe_device_key(secret: *const c_char, output: *mut u8) -> c_int {
+    if secret.is_null() || output.is_null() {
+        return -1;
+    }
+    let Ok(secret) = (unsafe { CStr::from_ptr(secret) }).to_str() else {
+        return -2;
+    };
+    let Ok(secret) = SecretKey::from_str(secret) else {
+        return -2;
+    };
+    let key = secret.public().to_string();
+    if key.len() != 64 {
+        return -3;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(key.as_ptr(), output, key.len()) };
+    0
+}
+
 /// Store the Java VM and application context that iroh's Android resolver needs.
 #[no_mangle]
 pub extern "system" fn Java_com_hoss_open_1imagine_1phone_MainActivity_nativeInit(

@@ -96,10 +96,14 @@ with sync_playwright() as tool:
       return studio.takesCount === 1 && !studio.locked;
     }""")
     page.evaluate("document.getElementById('voice-studio').saved")
-    check("generation clears the unedited legacy script", page.locator("#voice-text").input_value() == "")
+    # A finished run keeps the words, by the user's decisions of 2026-12-11 and 2026-12-12.
+    check(
+        "generation keeps the legacy script",
+        page.locator("#voice-text").input_value() == "A restored legacy script.",
+    )
     page.reload()
     page.wait_for_function("!document.getElementById('voice-studio').loading")
-    check("reload keeps the legacy script cleared", page.locator("#voice-text").input_value() == "")
-    check("reload keeps the legacy voice cleared", page.locator("#voice-description").input_value() == "")
+    check("reload keeps the legacy script", page.locator("#voice-text").input_value() == "A restored legacy script.")
+    check("reload keeps the legacy voice", page.locator("#voice-description").input_value() == "A calm clear narrator.")
     check("reload retains the generated legacy audio", page.locator(".voice-clip[data-take-id]").count() == 1)
     browser.close()

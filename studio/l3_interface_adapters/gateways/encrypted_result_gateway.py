@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from studio.l1_entities.errors import OperationMissing, StudioError
-from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.lora import LoraSkip, LoraUse
 from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
@@ -32,12 +32,18 @@ RECORD_FIELDS = frozenset(
         "started_at",
         "finished_at",
         "error",
+        "error_code",
+        "error_values",
         "result_retained",
         "batch_total",
         "batch_index",
         "batch_completed",
     )
 )
+# A refusal's code and values describe the failure the generic error hides, and a value can
+# name what the caller sent, so a private record keeps neither on disk.
+PLAIN_FIELDS = RECORD_FIELDS - {"error_code", "error_values"}
+
 REDACTED_FIELDS = {
     "prompt": "",
     "settings": {},
@@ -107,7 +113,7 @@ class EncryptedResultGateway:
         ]
 
     def save_record(self, record: dict[str, Any]) -> None:
-        record = {key: value for key, value in record.items() if key in RECORD_FIELDS}
+        record = {key: value for key, value in record.items() if key in PLAIN_FIELDS}
         if record.get("error"):
             record["error"] = "The private operation failed."
         with self._connection:
@@ -217,6 +223,11 @@ def decode_result(plaintext: bytes) -> Any:
     if envelope["type"] == "video":
         fields["mp4"] = base64.b64decode(fields["mp4"]) if fields["mp4"] is not None else None
         fields["loras"] = tuple(LoraUse(**entry) for entry in fields["loras"])
+        # A result written before skips were reported has none.
+        fields["lora_skips"] = tuple(
+            LoraSkip(entry["id"], entry["skipped"], entry["total"], tuple(entry["blocks"]))
+            for entry in fields.get("lora_skips", ())
+        )
         return VideoResult(**fields)
     if envelope["type"] == "music":
         fields["wav"] = base64.b64decode(fields["wav"])

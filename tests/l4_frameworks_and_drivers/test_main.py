@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 import urllib.error
@@ -5,6 +6,7 @@ import urllib.request
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
 
@@ -12,14 +14,20 @@ import pytest
 
 from studio.l1_entities.errors import StudioError
 from studio.l1_entities.video_job import VideoJob
+from studio.l2_use_cases.model_services import ModelServices
+from studio.l3_interface_adapters.api.resource_admission import GIB, OS_RESERVE_GIB
+from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.construction import PROVIDER as FLUX3_PROVIDER
+from studio.l3_interface_adapters.gateways.model_catalog.rewriters import build_rewriters as build_rewriters_of
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
+from studio.l4_frameworks_and_drivers import main as main_module
 from studio.l4_frameworks_and_drivers.config import Config, ConfigError, load_config
 from studio.l4_frameworks_and_drivers.main import (
     assemble_studio,
     build_image_backends,
     build_rewriters,
     build_video_backends,
+    prepare_models,
 )
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
 from tests.support.fakes import FakeBackendGateway
@@ -141,10 +149,13 @@ def test_the_rewriter_is_quantized_as_its_backend_section_says(tmp_path: Path, m
     head = 'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
 
     build_rewriters(settings(tmp_path, head + models + "rewrite_quantize = 8\n"))
-    assert factory.call_args == (({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"},), {"quantize": 8})
+    assert factory.call_args == (({"generate": "Qwen/PE-T2I", "edit": "Qwen/PE-I2I"},), {"quantize": 8, "seed": None})
 
     build_rewriters(settings(tmp_path, head + models))
-    assert factory.call_args.kwargs == {"quantize": 0}  # a section without the key keeps bf16
+    assert factory.call_args.kwargs == {"quantize": 0, "seed": None}  # a section without the key keeps bf16
+
+    build_rewriters(settings(tmp_path, head + models + "rewrite_seed = 7\n"))
+    assert factory.call_args.kwargs == {"quantize": 0, "seed": 7}  # a benchmark's seed, read from the file
 
 
 @pytest.mark.parametrize("value", ["7", "16", '"8"', "true", "false", "-4"])
@@ -166,6 +177,64 @@ def test_a_backend_with_no_rewriter_settings_gets_none(tmp_path: Path):
     assert build_rewriters(config)["qwen_image_2_1"].modes() == ()
 
 
+def test_the_rewriter_is_the_provider_this_host_runs(tmp_path: Path):
+    """A model id can name both builds. The rewriter must be the one this host runs,
+    the same provider its backend uses, not the last entry of the full list. A CUDA
+    host took the MLX image rewriter and failed the first Rewrite with a missing
+    mlx_vlm."""
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        'visible_backends = ["qwen_image_2_1_turbo"]\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+        'rewrite_generate_model = "Qwen/PE-T2I"\nrewrite_edit_model = "Qwen/PE-I2I"\n',
+    )
+
+    rewriter = build_rewriters(config)["qwen_image_2_1_turbo"]
+
+    expected = ".cuda." if sys.platform == "linux" else ".qwen_runtime."
+    assert expected in type(rewriter).__module__
+
+
+def test_the_video_rewriter_is_the_provider_this_host_runs(tmp_path: Path):
+    """The same rule for video: a CUDA host must not take the MLX Gemma enhancer, and
+    a Mac must not take the CUDA child."""
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1_turbo"\n'
+        'default_video_backend = "ltx_2_5"\nvisible_video_backends = ["ltx_2_5"]\n'
+        '[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n'
+        '[ltx_2_5]\nmodel_dir = "weights"\n',
+    )
+
+    rewriter = build_rewriters_of(
+        config, kind="video", names=("ltx_2_5",), services=ModelServices(Mock()), execute_process=Mock()
+    )["ltx_2_5"]
+
+    expected = ".cuda." if sys.platform == "linux" else ".gemma3."
+    assert expected in type(rewriter).__module__
+
+
+def test_a_backend_this_host_does_not_offer_gets_no_rewriter(tmp_path: Path):
+    """A name from the full list that this host cannot run offers no toggle, the way a
+    backend with no rewriter does."""
+    config = settings(tmp_path, 'default_backend = "qwen_image_2_1_turbo"\nvisible_backends = ["mystery"]\n')
+
+    assert build_rewriters(config)["mystery"].modes() == ()
+
+
+def test_prepare_skips_a_model_this_host_cannot_run(tmp_path: Path, monkeypatch):
+    """A host with no engine prepares nothing, rather than trying a provider it cannot
+    load."""
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1_turbo"\n[qwen_image_2_1_turbo]\nquantize = 0\nmodel_dir = "weights"\n',
+    )
+    monkeypatch.setattr("studio.l4_frameworks_and_drivers.main.available_engines", lambda: frozenset())
+
+    assert prepare_models(config) == []
+
+
 def test_an_unknown_backend_is_named(tmp_path: Path):
     config = settings(tmp_path, 'default_backend = "mystery"\n')
     with pytest.raises(ConfigError, match="no backend called mystery"):
@@ -180,7 +249,9 @@ def test_the_viggle_backend_is_built_from_its_own_settings(tmp_path: Path):
         tmp_path,
         'default_backend = "viggle_turbo"\n[viggle_turbo]\nquantize = 0\nlora_path = "turbo.safetensors"\n',
     )
-    assert list(build_image_backends(config)) == ["viggle_turbo"]
+    backends = build_image_backends(config)
+    assert list(backends) == ["viggle_turbo"]
+    assert backends["viggle_turbo"]._edit._scheduler == "viggle_turbo"
 
 
 def test_the_viggle_backend_cannot_be_built_without_its_adapter_path(tmp_path: Path):
@@ -207,6 +278,8 @@ def test_official_turbo_backend_is_built_from_its_local_weight_directory(tmp_pat
         "quantize": None,
     }
     assert backend._edit._prepare_model.__name__ == "cache_edit_inputs"
+    assert backend._edit._restore_encoder.func.__name__ == "restore_edit_text_encoder"
+    assert backend._edit._restore_encoder.keywords == backend._generator._restore_encoder.keywords
     assert backend._memory_scope.__name__ == "active_mlx_memory"
 
 
@@ -367,6 +440,182 @@ def test_a_boundary_assembly_keeps_two_models_that_fit_and_frees_the_oldest_firs
     studio.shutdown()
 
 
+def test_a_static_credit_supplies_the_credit_and_a_footprint_alone_does_not(monkeypatch):
+    providers = (
+        SimpleNamespace(
+            backend_id="static",
+            resident_gib=10.0,
+            resident_credit_gib=7.0,
+            resident_gib_for_config=None,
+            resident_credit_gib_for_config=None,
+            rewriter_resident_gib=None,
+            rewriter_credit_gib=None,
+            rewriter_resident_gib_for_config=None,
+            rewriter_credit_gib_for_config=None,
+        ),
+        SimpleNamespace(
+            backend_id="configured",
+            resident_gib=10.0,
+            resident_credit_gib=None,
+            resident_gib_for_config=lambda config: 9.0,
+            resident_credit_gib_for_config=None,
+            rewriter_resident_gib=None,
+            rewriter_credit_gib=None,
+            rewriter_resident_gib_for_config=None,
+            rewriter_credit_gib_for_config=None,
+        ),
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: providers)
+    config = cast(Config, object())
+
+    assert main_module.resident_memory(config) == {"static": 10.0, "configured": 9.0}
+    assert main_module.resident_credits(config) == {"static": 7.0}
+
+
+def test_a_boundary_assembly_credits_the_lower_bound_and_budgets_the_footprint():
+    studio = assemble_studio(
+        {"first": FakeBackendGateway(), "second": FakeBackendGateway()},
+        {"fake": NoPromptRewriterGateway()},
+        "first",
+        ("first", "second"),
+        resident_memory={"first": 10.0, "second": 10.0},
+        resident_credits={"first": 7.0, "second": 7.0},
+        memory_policy="boundary",
+        memory_boundary_percent=75,
+        total_memory_gib=20.0,
+    )
+    studio.residency.claim("first")
+
+    assert studio.residency.resident_gib("first") == 7.0
+    assert studio.residency.reclaimable_gib("second") == 7.0
+    studio.residency.claim("second")
+    assert studio.residency.resident_ids() == ("second",)
+    studio.shutdown()
+
+
+def test_the_boundary_figures_follow_a_configured_quantization(monkeypatch):
+    provider = SimpleNamespace(
+        backend_id="yue_2",
+        resident_gib=14.8,
+        resident_credit_gib=11.8,
+        resident_gib_for_config=lambda config: 10.3,
+        resident_credit_gib_for_config=lambda config: 7.2,
+        rewriter_resident_gib=None,
+        rewriter_credit_gib=None,
+        rewriter_resident_gib_for_config=None,
+        rewriter_credit_gib_for_config=None,
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
+
+    config = cast(Config, object())
+    assert main_module.resident_memory(config) == {"yue_2": 10.3}
+    assert main_module.resident_credits(config) == {"yue_2": 7.2}
+
+
+def test_readiness_carries_the_setup_each_provider_declares(monkeypatch, tmp_path):
+    providers = (
+        SimpleNamespace(backend_id="h3", setup="Install it by hand."),
+        SimpleNamespace(backend_id="ltx", setup=""),
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: providers)
+    monkeypatch.setattr(main_module, "_configured", lambda config: {"h3", "ltx"})
+    monkeypatch.setattr(main_module, "model_bundles", lambda providers, config, offered: {})
+    monkeypatch.setattr(main_module, "hub_cache", lambda: tmp_path)
+
+    readiness = main_module.model_readiness(cast(Config, object()))
+
+    assert readiness.readiness("h3").setup == "Install it by hand."
+    assert readiness.readiness("ltx").setup == ""
+
+
+def test_the_rewriter_credit_is_the_idle_not_the_load(monkeypatch):
+    provider = SimpleNamespace(
+        backend_id="qwen_image_2_1_turbo",
+        resident_gib=34.0,
+        resident_credit_gib=None,
+        resident_gib_for_config=None,
+        resident_credit_gib_for_config=None,
+        rewriter_resident_gib=22.5,
+        rewriter_credit_gib=21.1,
+        rewriter_resident_gib_for_config=None,
+        rewriter_credit_gib_for_config=None,
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
+
+    config = cast(Config, object())
+    assert main_module.resident_memory(config) == {
+        "qwen_image_2_1_turbo": 34.0,
+        "qwen_image_2_1_turbo:rewriter": 22.5,
+    }
+    assert main_module.resident_credits(config) == {"qwen_image_2_1_turbo:rewriter": 21.1}
+
+
+def test_an_unmeasured_rewriter_build_gets_no_slot(monkeypatch):
+    provider = SimpleNamespace(
+        backend_id="qwen_image_2_1_turbo",
+        resident_gib=34.0,
+        resident_credit_gib=34.0,
+        resident_gib_for_config=None,
+        resident_credit_gib_for_config=None,
+        rewriter_resident_gib=22.5,
+        rewriter_credit_gib=21.1,
+        rewriter_resident_gib_for_config=lambda config: None,
+        rewriter_credit_gib_for_config=lambda config: None,
+    )
+    monkeypatch.setattr(main_module, "host_providers", lambda: (provider,))
+
+    config = cast(Config, object())
+    assert main_module.resident_memory(config) == {"qwen_image_2_1_turbo": 34.0}
+    assert main_module.resident_credits(config) == {"qwen_image_2_1_turbo": 34.0}
+
+
+class CountingRewriter(NoPromptRewriterGateway):
+    def __init__(self):
+        self.releases = 0
+
+    def release(self):
+        self.releases += 1
+
+
+def kept_rewriter_studio(free_gib):
+    """Three 10 GiB models and an 8 GiB rewriter under a 30 GiB boundary."""
+    rewriter = CountingRewriter()
+    studio = assemble_studio(
+        {"first": FakeBackendGateway(), "second": FakeBackendGateway(), "third": FakeBackendGateway()},
+        {"first": rewriter, "second": NoPromptRewriterGateway(), "third": NoPromptRewriterGateway()},
+        "first",
+        ("first", "second", "third"),
+        resident_memory={"first": 10.0, "second": 10.0, "third": 10.0, "first:rewriter": 8.0},
+        memory_policy="boundary",
+        memory_boundary_percent=75,
+        total_memory_gib=40.0,
+        resource_memory_headroom=lambda: (40 * GIB, int((free_gib + OS_RESERVE_GIB) * GIB)),
+    )
+    return studio, rewriter
+
+
+def test_a_boundary_assembly_keeps_a_measured_rewriter_and_frees_it_first():
+    studio, rewriter = kept_rewriter_studio(free_gib=8.0)
+    studio.residency.claim("first")
+    assert studio.residency.admit("first:rewriter")
+    assert not studio.residency.can_keep("second:rewriter")
+    studio.residency.claim("second")
+    assert studio.residency.resident_ids() == ("first", "first:rewriter", "second")
+
+    studio.residency.claim("third")
+
+    assert rewriter.releases == 1
+    assert studio.residency.resident_ids() == ("first", "second", "third")
+    studio.shutdown()
+
+
+def test_a_rewriter_the_machine_has_no_room_for_is_not_kept():
+    studio, _ = kept_rewriter_studio(free_gib=7.9)
+
+    assert not studio.residency.admit("first:rewriter")
+    studio.shutdown()
+
+
 @pytest.mark.parametrize("dedicated", [False, True])
 def test_drama_builder_keeps_the_engine_environment_separate(tmp_path, dedicated):
     from studio.l4_frameworks_and_drivers.main import build_voice_backends
@@ -427,6 +676,17 @@ def test_a_qwen_backend_offers_the_loras_of_its_section(tmp_path: Path, backend_
         + LORA_TABLE.format(id=backend_id, modes='modes = ["edit"]\n')
     )
     backend = build_image_backends(settings(tmp_path, text))[backend_id]
+
+    record = backend.capabilities()
+    assert [lora.id for lora in record.mode("edit").loras] == ["example_warm"]
+    assert record.mode("generate").loras == ()
+
+
+def test_flux3_offers_the_loras_of_its_section(tmp_path: Path):
+    text = 'default_backend = "flux_3_klein"\n[flux_3_klein]\nmodel_dir = "klein"\n' + LORA_TABLE.format(
+        id="flux_3_klein", modes='modes = ["edit"]\n'
+    )
+    backend = FLUX3_PROVIDER.create(settings(tmp_path, text), execute_process=Mock())
 
     record = backend.capabilities()
     assert [lora.id for lora in record.mode("edit").loras] == ["example_warm"]
@@ -904,6 +1164,28 @@ def test_start_connect_preflights_before_it_starts():
     connect.start.assert_called_once_with()
 
 
+def test_start_connect_leaves_the_listener_off_until_a_phone_is_paired():
+    """With no paired phone the studio still starts. The page pairs the first phone, and its
+    approval starts the listener."""
+    from studio.l4_frameworks_and_drivers.studio import Studio
+
+    connect = Mock()
+    connect.has_devices.return_value = False
+    studio = Studio(
+        handler=Mock(),
+        catalog=Mock(),
+        video_catalog=None,
+        residency=Mock(),
+        cancel=Mock(),
+        operations=Mock(),
+        connect=connect,
+    )
+
+    assert studio.start_connect() is None
+    connect.preflight.assert_called_once_with()
+    connect.start.assert_not_called()
+
+
 def test_every_cuda_provider_declares_a_footprint():
     """A model with no footprint is never kept under the boundary policy."""
     from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
@@ -955,7 +1237,7 @@ def test_prepare_models_builds_and_frees_every_configured_model(monkeypatch):
             calls.append("rewriter")
 
     providers = [
-        SimpleNamespace(backend_id=name, create=create, rewriter=rewriter)
+        SimpleNamespace(backend_id=name, create=create, rewriter=rewriter, engine="")
         for name, rewriter in (("a", lambda config, name, services: Rewriter()), ("b", None), ("c", None))
     ]
     monkeypatch.setattr(main, "host_providers", lambda: providers)
@@ -1036,6 +1318,7 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
 
 
 def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp_path):
+    import json
     import sys
 
     from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo.storage_assets import storage_assets_for
@@ -1044,15 +1327,35 @@ def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp
     if sys.platform != "linux":
         pytest.skip("the CUDA readiness check")
     monkeypatch.setattr(main, "hub_cache", lambda: tmp_path)
+    monkeypatch.setattr(main, "UNFINISHED_PREPARES", tmp_path / "unfinished")
+    # The engine environments are uv's, one per script path, so a fresh checkout has none
+    # built. This test is about the weights; it takes every environment as built.
+    built = main.FileModelReadinessGateway
+    monkeypatch.setattr(
+        main,
+        "FileModelReadinessGateway",
+        lambda *args, **kwargs: built(*args, environment_gap=lambda script, python: None, **kwargs),
+    )
+    from studio.l3_interface_adapters.gateways.image.cuda.qwen_image_2_1_turbo import construction
+
+    monkeypatch.setattr(construction, "DEFAULT_REWRITER_PACK_DIR", str(tmp_path / "packs"))
     config = load_config(Path(__file__).resolve().parents[2] / "studio.cuda.toml")
 
-    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == ("Weights",)
+    # The shipped config runs the rewriter at fp8, so its two packs count as well: a prepare
+    # builds them, and a run reads them.
+    packs = ("Generate rewriter pack", "Edit rewriter pack")
+    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == ("Weights", *packs)
     asset = storage_assets_for("qwen_image_2_1_turbo")(config)[0]
-    snapshot = tmp_path / f"models--{asset.location.replace('/', '--')}" / "snapshots" / "rev"
+    snapshot = tmp_path / f"models--{asset.location.replace('/', '--')}" / "snapshots" / asset.revision
     for pattern in asset.required:
         target = snapshot / pattern.replace("*", "model")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("{}")
+    assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").missing == packs
+    for pack in construction.rewriter_pack_assets(config):
+        folder = Path(pack.location)
+        folder.mkdir(parents=True)
+        (folder / "pack.json").write_text(json.dumps(pack.expected()))
     assert main.model_readiness(config).readiness("qwen_image_2_1_turbo").ready
 
 

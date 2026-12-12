@@ -3,7 +3,7 @@ import hashlib
 import pytest
 
 from studio.l1_entities.errors import OperationMissing
-from studio.l1_entities.lora import LoraUse
+from studio.l1_entities.lora import LoraSkip, LoraUse
 from studio.l1_entities.music_job import MusicResult
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
@@ -77,11 +77,34 @@ def test_reopening_scrubs_old_plaintext_settings_from_disk(tmp_path):
     assert all(b"secret" not in path.read_bytes() for path in tmp_path.iterdir())
 
 
+def test_a_private_coded_failure_keeps_no_code_or_values_on_disk(tmp_path):
+    """The values of a refusal can name what the caller sent, such as a file name, so a private
+    record keeps them off disk with the error. The stored error is the generic sentence, so a
+    stored code would promise a sentence the record cannot fill."""
+    vault = EncryptedResultGateway(tmp_path)
+    vault.save_record(
+        {
+            "id": "coded",
+            "owner": "digest",
+            "status": "failed",
+            "error": "secret.wav is longer than 60 seconds",
+            "error_code": "setting.max",
+            "error_values": {"setting": "secret.wav", "high": "60"},
+        }
+    )
+    record = vault.records()[0]
+    vault.close()
+    assert record["error"] == "The private operation failed."
+    assert "error_code" not in record and "error_values" not in record
+    assert all(b"secret" not in path.read_bytes() for path in tmp_path.iterdir())
+
+
 @pytest.mark.parametrize(
     "result",
     [
         {"images": [{"png_base64": "secret picture", "prompt": "secret prompt"}]},
         VideoResult(b"secret movie", 64, 64, 9, 24, 7, loras=(LoraUse("style", 0.5),)),
+        VideoResult(b"clip", 64, 64, 9, 24, 7, lora_skips=(LoraSkip("remake", 12, 208, (6, 21, 22)),)),
         VideoResult(None, 64, 64, 9, 24, None, stub=True),
         MusicResult(b"secret song", 2.5, 48000, 7, "secret score", {"lyrics": "secret lyrics"}),
         MusicResult(b"", 0, 48000, 8, "secret score", {"mode": "plan"}, stub=True),
@@ -230,3 +253,14 @@ def test_the_private_result_just_written_stays_when_it_alone_passes_the_budget(t
     assert vault.read("large", 0, encryption_key(KEY, "large")).wav == b"x" * 4096
     assert vault.total_size() > 64
     vault.close()
+
+
+def test_a_video_result_written_before_skips_were_reported_still_opens():
+    import json
+
+    from studio.l3_interface_adapters.gateways.encrypted_result_gateway import decode_result
+
+    old = {"mp4": None, "width": 8, "height": 8, "num_frames": 9, "frame_rate": 24, "seed": 7, "stub": True}
+    result = decode_result(json.dumps({"type": "video", "value": {**old, "loras": []}}).encode())
+
+    assert result.lora_skips == () and result.duration is None

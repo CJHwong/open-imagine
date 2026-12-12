@@ -17,4 +17,12 @@ def flux2_backend(config: ModelConfigurationGateway, **_) -> Flux2BackendGateway
     )
 
 
-PROVIDER = ModelProvider("flux_2_klein", "image", flux2_backend, storage_assets=storage_assets, storage_name="FLUX.2")
+PROVIDER = ModelProvider(
+    "flux_2_klein",
+    "image",
+    flux2_backend,
+    # loras is read only to refuse it, with a message that says this model takes none.
+    settings=(("flux_2_klein", frozenset({"model_dir", "quantize", "loras"})),),
+    storage_assets=storage_assets,
+    storage_name="FLUX.2",
+)

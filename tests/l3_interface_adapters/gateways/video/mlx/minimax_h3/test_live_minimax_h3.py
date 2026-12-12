@@ -17,16 +17,17 @@ from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.construction imp
     minimax_h3_backend,
     minimax_h3_flash_backend,
 )
-from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.media import decode_audio, inspect_mp4
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.media import inspect_mp4
 from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.runtime import (
     DEFAULT_ENGINE,
     DEFAULT_MODELS,
     FLASH_PACK,
+    FLASH_PICTURE_PACK,
     weights_ready,
 )
 from studio.l4_frameworks_and_drivers.config import Config
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
-from studio.plugins.video import VideoAudio, VideoBackendGateway, VideoJob, VideoReference
+from studio.plugins.video import VideoAudio, VideoBackendGateway, VideoJob, VideoPicture, VideoReference
 
 pytestmark = [
     pytest.mark.live,
@@ -131,10 +132,16 @@ def test_minimax_h3_follows_a_first_and_a_last_frame_and_a_track_with_real_weigh
     def envelope(samples):
         return np.sqrt((samples[: 3 * 32000].reshape(-1, 320) ** 2).mean(axis=1))
 
-    # The clip carries the track itself, so its loudness follows the half-second pulses. The AAC
-    # encoder puts 1024 samples of its own silence in front, so the comparison skips them.
-    sound = decode_audio(result.mp4, 32000)[0]
-    assert np.corrcoef(envelope(sound[1024:]), envelope(tone))[0, 1] > 0.99
+    # The clip carries the track itself, so its loudness follows the half-second pulses at their own
+    # time. The clip's edit list skips the AAC priming. This process has no PyAV, so ffmpeg decodes.
+    decoded = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vn", "-ac", "2", "-ar", "32000", "-f", "f32le", "pipe:1"],
+        input=result.mp4,
+        capture_output=True,
+        check=True,
+    ).stdout
+    sound = np.frombuffer(decoded, "<f4")[0::2]
+    assert np.corrcoef(envelope(sound), envelope(tone))[0, 1] > 0.99
 
 
 @pytest.mark.skipif(
@@ -147,6 +154,43 @@ def test_minimax_h3_flash_renders_one_short_clip_in_six_steps_with_real_weights(
         result = gateway.run(
             VideoJob(
                 "A red fox walks through a quiet green meadow. A fixed camera. Birds sing softly.", 512, 288, 73, 24, 7
+            ),
+            lambda step, total, seed: steps.append((step, total, seed)),
+        )
+        assert result.mp4 is not None
+        streams = inspect_mp4(result.mp4)
+        assert steps == [(step, 6, 7) for step in range(1, 7)]
+        assert {stream["codec_type"] for stream in streams} == {"video", "audio"}
+
+
+@pytest.mark.skipif(
+    not weights_ready(Path(DEFAULT_MODELS).expanduser(), FLASH_PACK)
+    or not weights_ready(Path(DEFAULT_MODELS).expanduser(), FLASH_PICTURE_PACK),
+    reason="Convert the H3 Flash pack and the H3 Flash picture pack first.",
+)
+def test_minimax_h3_flash_renders_a_clip_from_a_first_frame_and_a_picture_with_real_weights():
+    def png(color):
+        data = io.BytesIO()
+        image = Image.new("RGB", (512, 288), "white")
+        ImageDraw.Draw(image).ellipse((176, 64, 336, 224), fill=color)
+        image.save(data, "PNG")
+        return data.getvalue()
+
+    with free_gpu():
+        steps = []
+        gateway = minimax_h3_flash_backend(Config("", (), "", (), {}), execute_process=SubprocessRunner().execute)
+        mode = gateway.capabilities().mode("generate")
+        assert mode.max_pictures == 9 and mode.pictures_with_keyframes
+        result = gateway.run(
+            VideoJob(
+                "<Picture 2> rolls slowly across a white table. A fixed camera. A soft rolling sound.",
+                512,
+                288,
+                73,
+                24,
+                7,
+                references=(VideoReference("first.png", png("red"), 0, 1.0),),
+                pictures=(VideoPicture("ball.png", png("red")),),
             ),
             lambda step, total, seed: steps.append((step, total, seed)),
         )

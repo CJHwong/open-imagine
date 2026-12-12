@@ -71,14 +71,8 @@
   padding: 25px 30px 22px;
   border-bottom: 1px solid var(--line);
 }
-.settings-eyebrow {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  color: var(--text-3);
-}
 #settings-title {
-  margin: 7px 0 0;
+  margin: 0;
   font-family: var(--serif);
   font-weight: 400;
   font-size: 32px;
@@ -127,13 +121,6 @@
 }
 [aria-selected="true"] .settings-nav-arrow {
   opacity: 1;
-}
-.settings-nav p {
-  margin: auto 10px 4px;
-  padding-top: 32px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--text-3);
 }
 .settings-content {
   padding: 28px 32px;
@@ -276,7 +263,8 @@
 .settings-card h4 {
   margin-bottom: 6px !important;
 }
-/* The release card has no note under it, so it keeps the note's gap to the tools itself. */
+/* The two Generation cards keep the gap a note under each once gave them. */
+.settings-card:has(#require-memory-estimate-toggle),
 .settings-card:has(#release-memory) {
   margin-bottom: 22px;
 }
@@ -284,11 +272,16 @@
   flex: none;
   white-space: nowrap;
 }
+/* The language card puts its options in one row under its heading, so all three stay in view. */
+.settings-card:has(.settings-languages) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
 .settings-languages {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 5px;
-  flex-shrink: 0;
 }
 #settings-dialog .settings-languages button {
   padding: 7px 9px;
@@ -309,29 +302,53 @@
 .settings-languages [aria-checked="true"] .icon {
   opacity: 1;
 }
-#settings-dialog #require-memory-estimate-toggle {
+/* One switch for every on/off setting: the memory check, the gallery's keep and autoplay, and
+   the runtime cleanup. It is a button, a checkbox, or a track inside a switch row, so the track
+   and its thumb are drawn as a background that each of the three can carry. The :hover
+   selectors keep the dialog's button hover from painting over the track. */
+#settings-dialog .settings-switch,
+#settings-dialog .settings-switch:hover {
+  appearance: none;
+  display: block;
   flex: 0 0 42px;
   width: 42px;
   height: 24px;
-  padding: 3px;
-  background: var(--chrome-3);
+  margin: 0;
+  padding: 0;
   border: 0;
-  border-radius: 20px;
+  border-radius: 12px;
+  cursor: pointer;
+  background: radial-gradient(circle, var(--text-3) 9px, transparent 9.5px) 0 0 / 24px 24px
+    no-repeat var(--chrome-3);
+  transition:
+    background-position 0.15s,
+    background-color 0.15s;
 }
-#require-memory-estimate-toggle span {
-  display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--text-3);
-  transition: transform 0.15s;
+#settings-dialog .settings-switch[aria-checked="true"],
+#settings-dialog .settings-switch[aria-checked="true"]:hover,
+#settings-dialog [aria-checked="true"] > .settings-switch,
+#settings-dialog .settings-switch:checked {
+  background: radial-gradient(circle, var(--chrome) 9px, transparent 9.5px) 18px 0 / 24px 24px
+    no-repeat var(--accent);
 }
-#settings-dialog #require-memory-estimate-toggle[aria-checked="true"] {
-  background: var(--accent);
+/* The memory switch stands alone, so it lends its 42 x 24 track a 44 px target it cannot see. */
+#require-memory-estimate-toggle {
+  position: relative;
 }
-#require-memory-estimate-toggle[aria-checked="true"] span {
-  transform: translateX(18px);
-  background: var(--chrome);
+#require-memory-estimate-toggle::before {
+  content: "";
+  position: absolute;
+  inset: -10px -1px;
+}
+#settings-dialog .settings-switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#settings-dialog .settings-tools [role="switch"] > .settings-switch {
+  margin-left: auto;
+}
+#settings-dialog .settings-tools [role="switch"] > .icon {
+  display: none;
 }
 .settings-note {
   font-size: 11px;
@@ -362,9 +379,6 @@
   height: 15px;
   color: var(--text-3);
 }
-.settings-tools [role="switch"][aria-checked="true"] .icon {
-  color: var(--accent);
-}
 .settings-storage-summary {
   display: flex;
   justify-content: space-between;
@@ -385,8 +399,9 @@
   font-size: 30px;
   line-height: 1.4;
   font-weight: 400;
-  font-family: var(--serif);
-  font-variant-numeric: tabular-nums;
+  /* The serif faces (New York, Georgia) draw old-style figures only, so 0 B read as "o B". */
+  font-family: var(--sans);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 #settings-dialog .settings-storage-summary button {
   font-size: 11px;
@@ -399,8 +414,7 @@
   border-bottom: 1px solid var(--line);
   cursor: pointer;
 }
-.settings-model-row input,
-.settings-runtime input {
+.settings-model-row input {
   accent-color: var(--accent);
   width: 16px;
   height: 16px;
@@ -417,6 +431,39 @@
   color: var(--text-3);
   font-size: 10px;
 }
+#settings-dialog .settings-model-files {
+  padding: 0 4px 12px 32px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--text-2);
+}
+.settings-model-row:has(+ .settings-model-files) {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+.settings-model-files summary {
+  cursor: pointer;
+  color: var(--text-3);
+  font-size: 10px;
+}
+.settings-model-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0 0;
+}
+.settings-model-file strong {
+  display: block;
+  font-weight: 500;
+}
+.settings-model-file small {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
 .settings-model-size {
   margin-left: auto;
   font-family: var(--mono);
@@ -424,8 +471,11 @@
   white-space: nowrap;
   color: var(--text-2);
 }
+/* The checkbox sits in its label, so the label's height is the checkbox's target. */
 .settings-runtime {
+  min-height: 44px;
   display: flex;
+  justify-content: space-between;
   gap: 10px;
   align-items: center;
   font-size: 11px;
@@ -477,19 +527,56 @@
   display: flex;
   gap: 14px;
   align-items: center;
+  justify-content: flex-end;
   padding: 15px 24px;
   border-top: 1px solid var(--line);
   background: var(--chrome-2);
 }
-.settings-footer > span {
-  font-size: 10px;
-  color: var(--text-3);
-  margin-right: auto;
-}
 #settings-dialog #settings-api button {
+  min-height: 44px;
   border: 0;
   padding: 8px;
   font-size: 10px;
+}
+/* A phone cannot scan its own screen, and the code would sit on a screen anyone nearby can
+   read, so the pairing card stays on a computer: hidden in the Android app at any width, and on
+   a touch screen at phone width. A narrow or zoomed window on the host keeps it, since only the
+   host can pair. A phone browser says where pairing happens instead. */
+:root[data-phone-app] #settings-phone-pair {
+  display: none;
+}
+#settings-phone-local {
+  display: none;
+  margin: 0;
+  color: var(--text-2);
+}
+@media (max-width: 599px) and (pointer: coarse) {
+  #settings-phone-pair {
+    display: none;
+  }
+  :root:not([data-phone-app]) #settings-phone-local {
+    display: block;
+  }
+}
+/* The Android app's row is a touch control at every width, since a tablet shows it wide. */
+#settings-dialog #settings-phone-app-options {
+  min-height: 44px;
+}
+/* The same green and amber as the app's own connection sheet. The words beside it carry the state. */
+.settings-phone-app-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: #3b6b4a;
+}
+:root[data-phone-app="reconnecting"] .settings-phone-app-dot {
+  background: #9a6b2f;
+}
+:root[data-phone-app="unreachable"] .settings-phone-app-dot {
+  background: var(--danger-fill);
 }
 #settings-api .icon {
   display: none;
@@ -526,8 +613,7 @@
     white-space: nowrap;
   }
   .settings-nav .icon,
-  .settings-nav-arrow,
-  .settings-nav p {
+  .settings-nav-arrow {
     display: none;
   }
   .settings-content {
@@ -544,15 +630,9 @@
     padding: 15px;
     gap: 15px;
   }
-  .settings-languages {
-    max-width: 55%;
-  }
   .settings-footer {
     padding: 12px 16px;
     gap: 6px;
-  }
-  .settings-footer > span {
-    display: none;
   }
   #settings-api {
     margin-right: auto;

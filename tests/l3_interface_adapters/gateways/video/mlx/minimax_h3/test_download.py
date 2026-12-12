@@ -45,3 +45,28 @@ def test_download_cli_selects_an_explicit_folder_without_loading_a_model(tmp_pat
     monkeypatch.delitem(sys.modules, "studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.download")
     runpy.run_module("studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.download", run_name="__main__")
     assert fetch.call_count == 52
+
+
+def test_download_fetches_the_reference_pack_only_when_asked(tmp_path):
+    calls = []
+
+    download.download(tmp_path, lambda repo, **options: calls.append((repo, options)), reference=True)
+
+    pack = [options for repo, options in calls if repo == "blackestk/MiniMax-H3-Ref2VA-MLX-pruned-Q8"]
+    assert len(calls) == 26 + 11 and len(pack) == 11
+    assert {options["revision"] for options in pack} == {"01ae4a8369511dfe0c26f631ee9d6b67b83e2945"}
+    assert {options["local_dir"] for options in pack} == {tmp_path / "h3-ref-dit-q8"}
+    assert {"LICENSE", "NOTICE", "quant_config.json"} <= {options["filename"] for options in pack}
+
+
+def test_download_cli_takes_the_reference_pack_on_request(tmp_path, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+
+    fetch = Mock()
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", fetch)
+    monkeypatch.setattr(sys, "argv", ["download", "--model-dir", str(tmp_path), "--reference"])
+
+    download.main()
+
+    assert fetch.call_count == 37

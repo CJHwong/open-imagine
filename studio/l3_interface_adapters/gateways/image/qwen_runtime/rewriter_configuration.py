@@ -8,6 +8,17 @@ from studio.l3_interface_adapters.gateways.image.qwen_runtime.rewriter import Qw
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 
 REWRITE_QUANTIZE_BITS = (0, 2, 3, 4, 5, 6, 8)
+SECTION_KEYS = frozenset(
+    {
+        "rewrite_generate_model",
+        "rewrite_edit_model",
+        "rewrite_generate_local",
+        "rewrite_edit_local",
+        "rewrite_quantize",
+        "rewrite_seed",
+    }
+)
+"""The keys a Qwen model's table holds for its rewriter, on either engine."""
 
 
 def qwen21_rewrite_models(config: ModelConfigurationGateway, backend_id: str) -> dict | None:
@@ -48,10 +59,28 @@ def rewrite_quantize(config: ModelConfigurationGateway, backend_id: str) -> int:
     return quantize
 
 
+def rewrite_seed(config: ModelConfigurationGateway, backend_id: str) -> int | None:
+    """The sampler seed a benchmark gives the rewriter, or None, the default, which keeps
+    each rewrite random as it always was.
+
+    One range for both engines: a 32-bit seed, which mx.random and torch both take as it is.
+    """
+    seed = config.backend(backend_id).get("rewrite_seed")
+    if seed is None:
+        return None
+    # bool is an int in Python: `true` would pass as seed 1.
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**32:
+        raise ModelConfigurationError(
+            f"rewrite_seed under [{backend_id}] must be a whole number from 0 to {2**32 - 1}, not {seed!r}"
+        )
+    return seed
+
+
 def build_rewriter(config: ModelConfigurationGateway, backend_id: str, **_):
     models = qwen21_rewrite_models(config, backend_id)
     quantize = rewrite_quantize(config, backend_id)
-    return Qwen21Rewriter(models, quantize=quantize) if models else NoPromptRewriterGateway()
+    seed = rewrite_seed(config, backend_id)
+    return Qwen21Rewriter(models, quantize=quantize, seed=seed) if models else NoPromptRewriterGateway()
 
 
 def rewriter_cache(config: ModelConfigurationGateway, backend_id: str) -> str:

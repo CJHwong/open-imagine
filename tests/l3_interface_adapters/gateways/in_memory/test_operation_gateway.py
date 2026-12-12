@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, Cancelled, OperationMissing, QueueFull
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidSetting, OperationMissing, QueueFull
 from studio.l1_entities.video_job import VideoResult
 from studio.l1_entities.voice_job import SpeechResult
 from studio.l3_interface_adapters.gateways.in_memory.operation_gateway import InMemoryOperationGateway as Operations
@@ -34,6 +34,26 @@ def test_failures_and_cancellation_release_the_slot():
     second = operations.begin({"kind": "image"})
     operations.fail(second["id"], ValueError("bad"))
     assert operations.get(second["id"])["error"] == "bad"
+
+
+def test_a_coded_refusal_keeps_its_code_beside_the_english():
+    """The English stays for an API client; a page writes the refusal from the code."""
+    operations = Operations()
+    operation = operations.begin({"kind": "image"})
+    operations.fail(operation["id"], InvalidSetting("size must be one of 1024x1024", "setting.choice", setting="size"))
+    record = operations.get(operation["id"])
+    assert (record["error"], record["error_code"], record["error_values"]) == (
+        "size must be one of 1024x1024",
+        "setting.choice",
+        {"setting": "size"},
+    )
+
+
+def test_an_uncoded_failure_adds_no_code():
+    operations = Operations()
+    operation = operations.begin({"kind": "image"})
+    operations.fail(operation["id"], ValueError("bad"))
+    assert "error_code" not in operations.get(operation["id"])
 
 
 @pytest.mark.parametrize("status", ["running", "stopping"])
@@ -857,3 +877,24 @@ def test_a_prepare_never_waits_for_a_media_admission_check():
     operation = operations.begin({"kind": "prepare"}, queued=True)
 
     assert "pending_admission" not in operation
+
+
+def test_a_finished_video_reports_its_measured_length():
+    operations = Operations()
+    varying = operations.begin({"kind": "video"})
+    operations.finish(varying["id"], VideoResult(b"x", 512, 288, 138, 28, 7, duration=5.003))
+    steady = operations.begin({"kind": "video"})
+    operations.finish(steady["id"], VideoResult(b"x", 512, 288, 121, 24, 7))
+
+    assert operations.get(varying["id"])["duration"] == 5.003
+    assert operations.get(steady["id"])["duration"] == round(121 / 24, 4)
+
+
+def test_a_finished_video_reports_the_loras_it_applied_only_in_part():
+    from studio.l1_entities.lora import LoraSkip
+
+    operations = Operations()
+    run = operations.begin({"kind": "video"})
+    operations.finish(run["id"], VideoResult(b"x", 8, 8, 9, 24, 7, lora_skips=(LoraSkip("remake", 12, 208, (6, 21)),)))
+
+    assert operations.get(run["id"])["lora_skips"] == [{"id": "remake", "skipped": 12, "total": 208, "blocks": [6, 21]}]

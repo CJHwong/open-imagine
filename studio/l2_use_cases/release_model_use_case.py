@@ -18,7 +18,7 @@ class ReleaseModelUseCase:
 
     def execute(self, explicit: bool = False) -> None:
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("Wait for the run to end before switching workspaces.")
+            raise BackendBusy("Wait for the run to end before switching workspaces.", "model.release_busy")
         try:
             if explicit:
                 self._residency.release()

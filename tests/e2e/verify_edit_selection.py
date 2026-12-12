@@ -72,6 +72,29 @@ with sync_playwright() as playwright:
     assert geometry["height"] > geometry["width"]
     print("PASS edit geometry follows its target while another clip is in the preview", flush=True)
 
+    page.locator("#video-adapters-toggle").click()
+    page.get_by_role("menuitem", name="Upscale 2x").click()
+    upscaled = page.evaluate(
+        """targetId => {
+          const target = document.getElementById('video-studio').clips.find(clip => clip.id === targetId);
+          const sizes = {};
+          for (const [width, height] of [[1280, 720], [720, 1280], [1024, 1024], [640, 360]]) {
+            target.width = width;
+            target.height = height;
+            sizes[`${width}x${height}`] = editGeometry();
+          }
+          return sizes;
+        }""",
+        target,
+    )
+    assert {name: (size["width"], size["height"]) for name, size in upscaled.items()} == {
+        "1280x720": (1536, 896),
+        "720x1280": (896, 1536),
+        "1024x1024": (1536, 1536),
+        "640x360": (1536, 896),
+    }, upscaled
+    print("PASS an upscale runs at the largest shape that fits once doubled", flush=True)
+
     before = page.evaluate(
         """() => {
           const studio = document.getElementById('video-studio');
@@ -91,7 +114,7 @@ with sync_playwright() as playwright:
     )
     assert before["ids"] == after["ids"] and before["preview"] == after["preview"]
     assert after["bytes"] > 0
-    assert page.locator("#video-go-sub").inner_text() == "Add a clip to edit"
+    assert page.locator("#video-go-sub").inner_text() == "Add the source clip"
     persisted = page.evaluate(
         """targetId => new Promise((resolve, reject) => {
           const opened = indexedDB.open('studio-video-gallery', 1);

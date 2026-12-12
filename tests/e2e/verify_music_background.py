@@ -1,6 +1,6 @@
 """Music keeps one recording playing while the gallery selection and records change.
 
-Run against a fresh `uv run studio --stub --all-backends --backend qwen21 --port <port>`.
+Run against a fresh `uv run studio --stub --all-backends --backend qwen_image_2_1 --port <port>`.
 The artwork stub names one step, which only a backend with an editable step count accepts.
 No model is loaded.
 """
@@ -128,7 +128,9 @@ def main():
         page.evaluate("document.querySelector('music-studio').selectSong('playback-2')")
         preview.get_by_role("button", name="Play", exact=True).click()
         page.evaluate("window.thirdAudio = document.querySelector('.music-song[data-song-id=\"playback-2\"] audio')")
-        page.locator("#media-voice-mode").click()
+        # At phone width the workspace tabs give way to the workspace menu.
+        page.locator("#workspace-toggle").click()
+        page.locator('#workspace-menu [data-workspace="voice"]').click()
         expect(page.locator("#music-studio")).to_be_hidden()
         assert page.evaluate("window.thirdAudio.paused")
         assert errors == [], errors

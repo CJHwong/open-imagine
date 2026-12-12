@@ -47,6 +47,12 @@ with sync_playwright() as playwright:
     assert operation.status == 202, operation.text()
     status_url = operation.json()["status_url"]
     page.wait_for_function("async url => (await (await fetch(url)).json()).status === 'succeeded'", arg=status_url)
+    # The page's own run ends too. A finished edit drops its effect and keeps the clip loaded.
+    expect(page.locator("#video-adapter-name")).to_have_text("Effect", timeout=60000)
+    expect(page.locator("#video-adapters-field")).to_be_hidden()
+    expect(page.locator("#video-generate")).to_be_disabled()
+    assert page.evaluate("() => document.getElementById('video-studio').shownClips().length") >= 1
     assert not errors, errors
+    print("PASS a finished edit clears its effect and keeps the clip")
     print("PASS Custom Edit submits without a LoRA; preset cleanup and handwritten prompts behave correctly")
     browser.close()

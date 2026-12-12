@@ -177,6 +177,9 @@ Two more rules apply to video only:
   pipeline. The host refuses a batch whose items pick different LoRAs.
 - Set `loras_with_audio=True` only if the engine applies LoRAs to an audio-conditioned clip.
   If it is false, the host refuses LoRAs with an audio track, and the page holds the picks.
+  A `VideoMode` can set its own `loras_with_audio`; without it, the mode takes the model's.
+- A mode that declares a drive track and an audio reference names `default_audio_role`, the
+  role of a track sent without one. Without it, the record fails to build.
 
 The example package declares neutral LoRAs that shift the color of its output, so a pick has
 a visible result without a trained model.
@@ -306,7 +309,9 @@ without it.
 ## Process context
 
 `ModelFactoryContext.settings` contains a copy of that model's `studio.toml` section, with paths
-resolved using the same rules as built-ins. `ModelFactoryContext.run_process` takes a command list,
+resolved using the same rules as built-ins. The plugin owns the keys of its section: the studio
+refuses an unknown key in a built-in model's table, but it checks no key in a plugin's table. A
+plugin that wants a misspelled key refused checks its own settings in its factory. `ModelFactoryContext.run_process` takes a command list,
 optional `cancelled` and stderr `consume` callbacks, and keyword arguments including
 `timeout_seconds`, `environment`, and required `failure_message` (a callable accepting `(return_code, recent_lines)` and returning an error message).
 It returns no value; use temporary files for binary output, as the example Video gateway does.

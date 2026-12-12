@@ -648,3 +648,10 @@ def test_transcription_cache_rejects_invalid_base64_before_releasing_generator(m
         worker.transcribe({**transcription_job(), "reference_audio": "not valid base64!"})
     native.assert_not_called()
     engine.close.assert_not_called()
+
+
+def test_mlx_allocation_is_empty_without_the_stack(monkeypatch):
+    monkeypatch.setitem(sys.modules, "mlx", None)
+    monkeypatch.setitem(sys.modules, "mlx.core", None)
+
+    assert child.mlx_allocation() == {}

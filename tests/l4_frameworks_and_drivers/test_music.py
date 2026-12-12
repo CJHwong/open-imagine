@@ -31,7 +31,7 @@ def server(monkeypatch):
         {"fake": NoPromptRewriterGateway()},
         "fake",
         ("fake",),
-        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities())},
+        music_backends={"yue_2": StubMusicBackendGateway(yue2_capabilities(), seconds_per_step=0)},
     )
     http = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler)
     thread = threading.Thread(target=http.serve_forever, daemon=True)
@@ -76,6 +76,14 @@ def test_stereo_song_and_metadata_roundtrip(server):
     assert metadata["stub"] and metadata["seed"] == 7
     assert server(f"/api/v1/operations/{owner}/result")[2] == raw
     assert server(f"/api/v1/operations/{owner}")[2]["status"] == "succeeded"
+
+
+def test_music_discovery_reports_an_empty_template_list(server):
+    active = server("/api/v1/music/capabilities")[2]
+    listed = server("/api/v1/music/backends/yue_2")[2]
+    studio = server("/api/v1/studio")[2]["music"]["capabilities"]
+
+    assert active["templates"] == listed["templates"] == studio["templates"] == []
 
 
 def test_music_batches_retain_each_song_and_generation_details(server):
@@ -250,3 +258,17 @@ def test_cover_batch_never_exposes_reference_audio_in_public_item_settings(serve
     for item in manifest["items"]:
         assert "reference_audio" not in item["settings"]
         assert item["settings"]["reference_name"] == "source.wav"
+
+
+def test_a_refused_start_carries_the_code_a_page_translates(server):
+    """The start refuses at once, so the code travels in the 400 body, beside the English."""
+    status, _, body = server("/music/operations", {**PAYLOAD, "steps": 9})
+
+    assert (status, body) == (
+        400,
+        {
+            "error": "steps must be 8, 16 or 32",
+            "error_code": "setting.choice",
+            "error_values": {"setting": "steps", "workspace": "music"},
+        },
+    )

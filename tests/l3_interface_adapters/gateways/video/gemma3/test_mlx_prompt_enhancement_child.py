@@ -50,3 +50,30 @@ def test_child_uses_native_strategy_and_always_frees_model(
         assert json.loads(destination.read_text()) == {"prompt": "A directed shot."}
     assert calls == ["native-gemma", ("A cup", ("ref.png",) if conditioned else (), 10), "freed"]
     assert "[Studio enhancer writing]" in capsys.readouterr().err
+
+
+def test_a_prepare_fetches_the_gemma_the_pinned_engine_names(monkeypatch):
+    fetched = []
+    modules = {
+        "ltx_pipelines_mlx.cli": SimpleNamespace(DEFAULT_GEMMA="org/gemma"),
+        "huggingface_hub": SimpleNamespace(snapshot_download=fetched.append),
+    }
+    monkeypatch.setattr(child.importlib, "import_module", modules.__getitem__)
+    monkeypatch.setattr(child.sys, "argv", ["child", "--prepare", "org/gemma"])
+
+    child.main()
+
+    assert fetched == ["org/gemma"]
+
+
+def test_a_prepare_refuses_a_pin_that_names_another_gemma(monkeypatch):
+    fetched = []
+    modules = {
+        "ltx_pipelines_mlx.cli": SimpleNamespace(DEFAULT_GEMMA="org/other"),
+        "huggingface_hub": SimpleNamespace(snapshot_download=fetched.append),
+    }
+    monkeypatch.setattr(child.importlib, "import_module", modules.__getitem__)
+
+    with pytest.raises(SystemExit, match="loads org/other, and the studio declares org/gemma"):
+        child.prepare("org/gemma")
+    assert fetched == []

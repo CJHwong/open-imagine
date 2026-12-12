@@ -83,7 +83,7 @@ with sync_playwright() as playwright:
         "a reload brings the images back, newest first", first.inner_text(".prompt-line") == "A green pear on a plate."
     )
     check("the facts come back", "Seed " in first.inner_text(".facts") and "Took " in first.inner_text(".facts"))
-    numbers = first.locator("#strip .frame .no").all_inner_texts()
+    numbers = first.locator("#strip .tile-words .no").all_inner_texts()
     check("the frame numbers come back", numbers == ["02", "01"], str(numbers))
 
     with first.expect_download() as saved:

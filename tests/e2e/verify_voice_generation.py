@@ -7,6 +7,7 @@ import sys
 import time
 
 from playwright.sync_api import sync_playwright
+from tile_words import tile_word_faults
 from voice_helpers import choose_voice_profile
 
 URL = "http://127.0.0.1:" + sys.argv[1]
@@ -57,6 +58,7 @@ with sync_playwright() as tool:
         "the pending gallery tile has the selection circle",
         page.locator(".voice-render-pending.selected svg.mark").count() == 1,
     )
+    check("the pending voice tile draws its words outside its button, in place", not tile_word_faults(page))
     check(
         "the waveform animates during preparation",
         page.locator(".voice-generation-bars line").first.evaluate("line => getComputedStyle(line).animationName")
@@ -90,6 +92,7 @@ with sync_playwright() as tool:
     )
 
     check("success removes the pending tile", page.locator(".voice-render-pending").count() == 0)
+    check("a voice tile draws its words outside its button, in place", not tile_word_faults(page))
 
     page.get_by_role("combobox", name="Playback speed", exact=True).select_option("1.5")
     page.locator("#voice-selected-edit").click()
@@ -162,7 +165,7 @@ with sync_playwright() as tool:
     check("generation fits the phone viewport", bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 390)
     page.screenshot(path="/tmp/voice-generation-phone.png")
 
-    progress_override = {"step": 4, "total": 10}
+    progress_override = {"step": 3, "total": 8}
 
     def completed_progress(route):
         answer = route.fetch()
@@ -179,11 +182,11 @@ with sync_playwright() as tool:
     # first poll so both progress phases below are read while the run still exists.
     observer.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     observer.wait_for_function(
-        "document.querySelector('.voice-generation-wave')?.getAttribute('aria-valuenow') === '40'"
+        "document.querySelector('.voice-generation-wave')?.getAttribute('aria-valuenow') === '37'"
     )
     check(
         "the waveform resolves according to server progress",
-        observer.locator("#voice-generation-clip rect").get_attribute("width") == "256",
+        observer.locator("#voice-generation-clip rect").get_attribute("width") == "236.8",
     )
     check(
         "generation holds resolved bars steady",

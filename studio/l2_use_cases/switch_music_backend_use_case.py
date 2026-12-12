@@ -24,7 +24,7 @@ class SwitchMusicBackendUseCase:
         if backend_id == self._catalog.active_id():
             return
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("Wait for the run to end, or cancel it, before you switch.")
+            raise BackendBusy("Wait for the run to end, or cancel it, before you switch.", "model.switch_busy")
         try:
             self._residency.select(backend_id)
             self._catalog.set_active(backend_id)

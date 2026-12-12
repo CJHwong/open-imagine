@@ -4,6 +4,8 @@ Edit templates retain their measured instructions. Design templates adapt the
 upstream cookbook and demo descriptions. They expose separate voice attributes.
 """
 
+from dataclasses import replace
+
 from studio.l1_entities.voice_capabilities import (
     Capabilities,
     Choice,
@@ -14,6 +16,7 @@ from studio.l1_entities.voice_capabilities import (
     Template,
 )
 from studio.l3_interface_adapters.gateways.template_translations import translate_templates
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import AUK_SPEECH_RATE
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.template_translations import TRANSLATIONS
 
 SECONDS = ParamSpec(
@@ -297,31 +300,44 @@ DESIGN_TEMPLATES = translate_templates(DESIGN_TEMPLATES, TRANSLATIONS, locale="z
 EDIT_TEMPLATES = translate_templates(EDIT_TEMPLATES, TRANSLATIONS, locale="zh-TW")
 
 
-def _modes(estimate: Estimate, design_estimate: Estimate | None = None) -> tuple[ModeSpec, ...]:
+def _modes(
+    estimate: Estimate,
+    design_estimate: Estimate | None = None,
+    call_seconds: ParamSpec = SECONDS,
+    clone_estimate: Estimate | None = None,
+) -> tuple[ModeSpec, ...]:
+    # The text-only mode leads, as Generate does on Drama-3: the form opens on it. Design and
+    # Clone fit their speech into a length computed from the script when `seconds` is 0, so
+    # their estimates carry the rates of that length. Edit keeps the reference's length. The
+    # length is the engine's own rule. The time per audio second of an automatic run was
+    # measured for Flash only (docs/reference/measured-memory-and-time.md, 2026-12-12); Base
+    # applies its fixed-length constants to it.
+    design_estimate = replace(design_estimate or estimate, speech_rate=AUK_SPEECH_RATE)
+    clone_estimate = replace(clone_estimate or estimate, speech_rate=AUK_SPEECH_RATE)
     return (
-        ModeSpec(
-            id="clone",
-            label="Clone",
-            params=(SECONDS, CONVERT),
-            text_hint="What the voice in the reference clip should say.",
-            text_required="Write what the voice should say.",
-            min_references=1,
-            max_references=1,
-            estimate=estimate,
-        ),
         ModeSpec(
             id="design",
             label="Design",
             params=(VOICE, SECONDS, CONVERT),
-            text_hint="What the voice should say. Describe the voice under voice.",
+            text_hint="What the voice should say. Describe the voice in Voice description.",
             text_required="Write what the voice should say.",
             templates=DESIGN_TEMPLATES,
-            estimate=design_estimate or estimate,
+            estimate=design_estimate,
+        ),
+        ModeSpec(
+            id="clone",
+            label="Clone",
+            params=(call_seconds, CONVERT),
+            text_hint="What the voice in the reference clip should say.",
+            text_required="Write what the voice should say.",
+            min_references=1,
+            max_references=1,
+            estimate=clone_estimate,
         ),
         ModeSpec(
             id="edit",
             label="Edit",
-            params=(SECONDS, CONVERT),
+            params=(call_seconds, CONVERT),
             text_hint="What to change in the clip, as an instruction.",
             text_required="Write what to change.",
             templates=EDIT_TEMPLATES,
@@ -351,12 +367,20 @@ def auk_capabilities(variant: str) -> Capabilities:
         name="AuK Flash" if variant == "flash" else "AuK",
         badge="int8",
         description=(
-            "Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on MLX."
+            "Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes."
             if variant == "flash"
-            else "The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on MLX."
+            else "The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash."
         ),
         max_batch=16,
-        modes=_modes(estimate),
+        default_mode="design",
+        # Office M5 Pro, warm, 8-bit. See the 2026-12-12 automatic-length rows.
+        modes=_modes(
+            estimate,
+            design_estimate=Estimate(rtf=0.281, overhead=1.87),
+            clone_estimate=Estimate(rtf=0.289, overhead=0.28),
+        )
+        if variant == "flash"
+        else _modes(estimate),
     )
 
 
@@ -366,14 +390,19 @@ def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
     Flash, through the API, warm: design 4s in 3.3s, and clone and edit 3s in 1.4 and 1.3s.
     Direct engine calls, warm: design 4s in 1.6s, 7s in 1.3s and 12s in 1.9s; clone 4s in
     1.9s and 12s in 3.2s. The first audio call of a process adds about 7s. Loading takes
-    9.8s; the model holds 21.4 GiB idle and a 4s run peaks at 25.3 GiB. The estimate
+    9.8s; the model held 21.4 GiB idle and a 4s run peaked at 25.3 GiB. The Edit estimate
     allows rtf 0.3 and 2s overhead, which covers the API figures with room.
 
     Base, through the API, warm: design 4s of audio in 28.5s, and clone and edit 4s in 12.0
     and 11.6s. The first design of a process took 55.5s with the load; the load alone took
-    12.7s. The model holds 29.4 GiB and the cold run moved the machine by 29.45 GiB. Design
+    12.7s. The model held 29.4 GiB and the cold run moved the machine by 29.45 GiB. Design
     spends one extra call on its voice sample, so its estimate uses a higher rate: 6.5
     against 2.5.
+
+    From 2026-12-05 the child stores the Linear and Conv1d weights at bf16 on a machine that
+    shares memory. A cold 4s design then moved the machine by 27.5 GiB for Flash and 25.9 for
+    Base, and each idled at about 16 GiB. The f32 weights still exist during the load, so the
+    peak stays above the idle figure. The estimates carry the new pegs.
     """
     if variant == "base":
         return _base_cuda_capabilities()
@@ -388,12 +417,37 @@ def auk_cuda_capabilities(variant: str = "flash") -> Capabilities:
         backend_id="auk_flash",
         name="AuK Flash",
         badge="bf16",
-        description="Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes. Runs on CUDA.",
+        description="Tencent's 1.5B speech model distilled to four steps: voice design, cloning and recording edits for quick takes.",
         max_batch=16,
-        modes=_modes(estimate),
+        default_mode="design",
+        # Spark, warm, BF16. See the 2026-12-12 automatic-length rows.
+        modes=_modes(
+            estimate,
+            design_estimate=Estimate(rtf=0.184, overhead=0.89),
+            clone_estimate=Estimate(rtf=0.179, overhead=0.45),
+        ),
         load_seconds=9.8,
         engine="cuda",
     )
+
+
+BASE_CUDA_LONGEST_REFERENCE_SECONDS = 64.5
+"""Measured on the DGX Spark on 2026-12-07, a cold Base clone at a 24.8 s call took 305 s from a
+44.5 s reference and 505 s from 64.5 s. From 120 s it passed 74.90 GiB and had not finished in 900
+s. Flash made the 64.5 s clone in 34 s and takes references to 120 s."""
+BASE_CUDA_CALL_SECONDS = ParamSpec(
+    id="seconds",
+    kind="number",
+    default=0,
+    minimum=0,
+    maximum=60,
+    step=0.5,
+    limit_note="AuK on CUDA runs a clone or edit call of at most 60 seconds. "
+    "AuK Flash takes calls up to 120 seconds and runs much faster.",
+)
+"""A requested clone or edit length on Base CUDA. 60 s is the longest call that finished: a cold
+clone from a 64.5 s reference took 796 s at 48.05 GiB. An edit at a 120 s call had not finished
+after 600 s."""
 
 
 def _base_cuda_capabilities() -> Capabilities:
@@ -407,9 +461,16 @@ def _base_cuda_capabilities() -> Capabilities:
         backend_id="auk_base",
         name="AuK",
         badge="bf16",
-        description="The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash. Runs on CUDA.",
+        description="The base AuK at its full 32-step recipe: voice design, cloning and recording edits, slower than Flash.",
         max_batch=16,
-        modes=_modes(Estimate(rtf=2.5, overhead=2.0), design_estimate=Estimate(rtf=6.5, overhead=2.0)),
+        default_mode="design",
+        modes=_modes(
+            Estimate(rtf=2.5, overhead=2.0),
+            design_estimate=Estimate(rtf=6.5, overhead=2.0),
+            call_seconds=BASE_CUDA_CALL_SECONDS,
+        ),
+        max_reference_seconds=BASE_CUDA_LONGEST_REFERENCE_SECONDS,
+        reference_limit_note="AuK Flash takes references up to 120 seconds and runs much faster.",
         load_seconds=12.7,
         engine="cuda",
     )

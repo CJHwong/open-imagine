@@ -107,9 +107,15 @@ def check_control_text(page, locator, case, failures):
     record(failures, not selected.strip(), case + "/mouse-drag-selection", selected)
 
 
+def open_section(section):
+    # Look and the music presets start open, so a blind click on a summary closes them.
+    if not section.evaluate("details => details.open"):
+        section.locator(":scope > summary").click()
+
+
 def check_look(page, case, failures, prefix):
     panel = page.locator(prefix)
-    panel.locator("summary").click()
+    open_section(panel)
     trigger = panel.locator(".look-row-toggle").first
     check_control_text(page, trigger.locator(".label"), case + "/look-trigger", failures)
     if trigger.get_attribute("aria-expanded") == "true":
@@ -169,7 +175,7 @@ def check_case(browser, engine_name, locale, width, base, failures):
     open_workspace(page, base, "image")
     check_look(page, case + "/image", failures, "#look")
     open_workspace(page, base, "music")
-    page.locator("#music-style-presets > summary").click()
+    open_section(page.locator("#music-style-presets"))
     trigger = page.locator("#music-genre-toggle")
     check_control_text(page, trigger.locator(".label"), case + "/genre-trigger", failures)
     if trigger.get_attribute("aria-expanded") == "true":

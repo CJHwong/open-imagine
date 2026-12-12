@@ -1,6 +1,6 @@
 """Check Image and Video drafts against a fresh all-backend stub.
 
-Run against `uv run studio --stub --all-backends --backend qwen21 --port <port>`. The
+Run against `uv run studio --stub --all-backends --backend qwen_image_2_1 --port <port>`. The
 Image draft names a step count, which only a backend with an editable step count accepts.
 """
 
@@ -39,9 +39,12 @@ def value(page, selector, setting):
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    # Switchable step counts require the full model.
+    assert context.request.post(URL + "/api/v1/images/backend", data={"backend": "qwen_image_2_1"}).ok
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    assert page.request.post(URL + "/video/backend", form={"backend": "ltx_2_5"}).ok
     page.goto(URL)
     ready(page)
     page.fill("#prompt", "Keep the image draft")
@@ -61,7 +64,8 @@ with sync_playwright() as tool:
     print("PASS Image refresh restores words, settings, and the uploaded reference", flush=True)
     page.locator('label[for="mode-edit"]').click()
     page.fill("#prompt", "Keep this edit instruction")
-    page.locator("#reference").set_input_files(image_file)
+    # Moving from Generate to Edit keeps the uploaded image.
+    assert page.evaluate("references.map(item => item.name)") == ["draft.png"]
     page.wait_for_function("references.length === 1")
     page.wait_for_timeout(150)
     page.reload()

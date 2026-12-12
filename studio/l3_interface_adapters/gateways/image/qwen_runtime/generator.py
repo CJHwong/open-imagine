@@ -10,10 +10,17 @@ from collections.abc import Callable
 from studio.l1_entities.errors import Cancelled
 from studio.l1_entities.image_job import ImageJob, ImageResult
 from studio.l3_interface_adapters.gateways.image.shared.image_sizes import match_reference_size
-from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import StepHook, lora_kwargs, release_mlx_buffers
+from studio.l3_interface_adapters.gateways.image.shared.mflux_runtime import (
+    StepHook,
+    base_download,
+    compile_off,
+    lora_kwargs,
+    release_mlx_buffers,
+)
 from studio.l3_interface_adapters.gateways.image.shared.qwen_image_controls import MATCH
 from studio.l3_interface_adapters.gateways.lora_files import LoraFiles
 from studio.l3_interface_adapters.gateways.png_images import to_pil, to_png
+from studio.l3_interface_adapters.gateways.preparation import fetch_repository
 
 
 def generate_kwargs(job: ImageJob, scheduler: str = "linear") -> dict:
@@ -105,7 +112,11 @@ class Qwen21Generator:
         model_path: str | None = None,
         restore_encoder: Callable | None = None,
         lora_files: LoraFiles | None = None,
+        fetch: Callable = fetch_repository,
+        download: Callable = base_download,
     ):
+        self._fetch = fetch
+        self._download = download
         self._quantize = quantize
         self._build = build
         self._lora_path = lora_path
@@ -121,6 +132,17 @@ class Qwen21Generator:
 
     def load(self) -> None:
         self._loaded()
+
+    def fetch(self) -> None:
+        """Fetch the base weights ahead of a load, in a child a Cancel can kill.
+
+        mflux downloads inside its load, on the studio's own thread, where a Cancel cannot
+        reach it. A model in a folder of its own has nothing to fetch.
+        """
+        if self._model_path is not None:
+            return
+        repository, patterns, revision = self._download()
+        self._fetch(repository, revision=revision, allow_patterns=patterns)
 
     def _loaded(self, loras: tuple[tuple[str, float], ...] | None = None):
         wanted = self._built_with if loras is None else loras
@@ -168,7 +190,7 @@ class Qwen21Generator:
         steps = kwargs["num_inference_steps"]
         on_step(0, steps)
         try:
-            with self._hook.watch(on_step, should_stop, steps):
+            with self._hook.watch(on_step, should_stop, steps), compile_off():
                 image = model.generate_image(**kwargs).image
         finally:
             release_mlx_buffers()
@@ -221,12 +243,18 @@ def _batch_prompts(jobs: list[ImageJob], scheduler: str) -> list[str]:
     return list(prompts)
 
 
+TOKENIZER = "qwen21"
+"""The name mflux gives the Qwen 2.1 tokenizer (`QwenImage21WeightDefinition.get_tokenizers`).
+It is the library's key, not one of this repo's model ids, so a rename of our ids leaves it be.
+A package rename once turned it into "qwen_image_2_1", and every batch of two or more failed."""
+
+
 def _cache_prompt(model, prompt: str) -> None:
     import mlx.core as mx
     from mflux.models.qwen21.model.qwen21_text_encoder.qwen21_prompt_encoder import Qwen21PromptEncoder
 
     embeddings = Qwen21PromptEncoder.encode_prompt(
-        prompt, model.prompt_cache, model.tokenizers["qwen_image_2_1"], model.text_encoder
+        prompt, model.prompt_cache, model.tokenizers[TOKENIZER], model.text_encoder
     )
     mx.eval(*embeddings)
 

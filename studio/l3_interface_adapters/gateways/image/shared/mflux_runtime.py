@@ -1,6 +1,7 @@
 """What every mflux model in this server shares: the step hook and the buffer release."""
 
 import gc
+import os
 from collections.abc import Callable
 from contextlib import contextmanager
 from copy import copy
@@ -81,6 +82,30 @@ def release_mlx_buffers() -> None:
 
 
 @contextmanager
+def compile_off():
+    """Run the Qwen generate loop eager, because its compiled transformer holds memory.
+
+    With mflux aebe2615 and mlx 0.32.2, repeated 512 generates kept more MLX memory
+    active: 14.7 GB after the first, 24.2 GB after the second, 40.1 GB after the tenth, and
+    29.7 GB after a release with no array left in Python. Eager, ten runs stayed at 14.75 GB and each
+    release ended at 0.00 GB. The pixels moved by a PSNR of 46 to 48 dB, and a first 1024
+    run took 5.6% longer.
+
+    The switch is process-wide, but every model call runs on the one GPU thread, so no
+    other engine's call sees it. MLX disables compile when MLX_DISABLE_COMPILE exists with
+    any value, so an operator who set it keeps it.
+    """
+    import mlx.core as mx
+
+    mx.disable_compile()
+    try:
+        yield
+    finally:
+        if "MLX_DISABLE_COMPILE" not in os.environ:
+            mx.enable_compile()
+
+
+@contextmanager
 def active_mlx_memory():
     """Keep active Turbo work resident, then give the prior memory budget back.
 
@@ -129,6 +154,21 @@ def official_turbo_model_config():
     model_config.requires_sigma_shift = False
     model_config.sigma_shift_terminal = None
     return model_config
+
+
+def base_download() -> tuple[str, list[str], str | None]:
+    """The repository, the files and the revision mflux fetches for base Qwen-Image-2.1.
+
+    Asked of mflux, so a fetch ahead of its load takes exactly what the load would take.
+    """
+    from mflux.models.common.resolution.model_revisions import ModelRevisions
+    from mflux.models.qwen21.weights.qwen21_weight_definition import Qwen21WeightDefinition
+
+    repository = base_model_config().model_name
+    patterns = list(Qwen21WeightDefinition.get_download_patterns())
+    for tokenizer in Qwen21WeightDefinition.get_tokenizers():
+        patterns.extend(tokenizer.download_patterns or ())
+    return repository, patterns, ModelRevisions.get(repository)
 
 
 def base_model_config():

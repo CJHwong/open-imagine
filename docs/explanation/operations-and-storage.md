@@ -42,7 +42,8 @@ Requests reject expired results immediately. Background deletion can follow expi
 The GPU worker blocks on its queue between calls. These scheduling changes leave model caching unchanged.
 
 Video thumbnail motion uses small cached contact sheets. Two decoders prepare visible
-previews concurrently, and each prepared group starts moving together. A shared clock
+previews concurrently. Each tile starts moving as soon as its sheet is ready. Cached
+sheets bypass the decoder queue. A shared clock
 draws each frame into a fixed canvas viewport, avoiding a translated sprite. Static posters
 remain visible during preparation, reduced motion and generation. Hidden or offscreen
 previews stop drawing and release their active resources.

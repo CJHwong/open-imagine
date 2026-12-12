@@ -74,10 +74,19 @@ def test_edit_fails_closed_without_a_reference_or_with_too_many():
     assert estimate_peak_gib({"mode": "edit", "resolution": "1024"}, quantize="bf16") is None
 
 
-@pytest.mark.parametrize("flag", ("mask", "each_reference"))
-def test_edit_fails_closed_for_a_reference_mode_this_backend_does_not_offer(flag):
-    payload = {"mode": "edit", "resolution": "1024", "references": [reference()], flag: True}
+def test_a_marked_edit_counts_the_mask_as_a_reference():
+    payload = {"mode": "edit", "resolution": "1024", "references": [reference()] * 2, "mask": True}
+    assert estimate_peak_gib(payload, quantize="bf16") == 69.2
+
+
+def test_a_mask_without_a_picture_fails_closed():
+    payload = {"mode": "edit", "resolution": "1024", "references": [reference()], "mask": True}
     assert estimate_peak_gib(payload, quantize="bf16") is None
+
+
+def test_each_reference_holds_one_reference_at_a_time():
+    payload = {"mode": "edit", "resolution": "1344", "references": [reference()] * 10, "each_reference": True}
+    assert estimate_peak_gib(payload, quantize="bf16") == 69.2
 
 
 def test_edit_fails_closed_for_an_unknown_resolution():
@@ -116,3 +125,15 @@ def test_a_missing_quantize_is_not_the_calibrated_bf16_build():
 
 def test_an_unreadable_reference_list_fails_closed():
     assert estimate_peak_gib({"mode": "edit", "resolution": "1024", "references": "bad"}, quantize="bf16") is None
+
+
+def test_a_mask_charges_every_reference_even_with_each_reference():
+    """The use case runs a marked request as one edit of every reference, so the estimate must too."""
+    payload = {
+        "mode": "edit",
+        "resolution": "1344",
+        "references": [reference()] * 6,
+        "mask": True,
+        "each_reference": True,
+    }
+    assert estimate_peak_gib(payload, quantize="bf16") == 98.8

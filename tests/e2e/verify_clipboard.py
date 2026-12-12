@@ -1,6 +1,6 @@
 """Check the shared paste control on desktop and phone widths without a GPU.
 
-Run against a fresh `uv run studio --stub --backend qwen21 --all-backends --port <port>`:
+Run against a fresh `uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>`:
     uv run --with playwright python tests/e2e/verify_clipboard.py <port>
 """
 
@@ -357,9 +357,10 @@ def verify_import_progress(browser, width):
         NATIVE
         + """
       window.pendingEncoding = [];
-      const encode = HTMLCanvasElement.prototype.toBlob;
-      HTMLCanvasElement.prototype.toBlob = function(callback, ...options) {
-        pendingEncoding.push(() => encode.call(this, callback, ...options));
+      // Original-size PNGs skip canvas conversion. Hold the actual async read.
+      const encode = FileReader.prototype.readAsDataURL;
+      FileReader.prototype.readAsDataURL = function(blob) {
+        pendingEncoding.push(() => encode.call(this, blob));
       };
     """
     )

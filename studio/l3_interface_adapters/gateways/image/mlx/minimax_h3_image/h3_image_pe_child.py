@@ -4,9 +4,11 @@
 # dependencies = [
 #   "mlx-vlm==0.7.3",
 #   "mlx==0.32.2",
-#   "pillow>=12.3,<13",
+#   "pillow==12.3.0",
 #   "transformers==5.17.0",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """MiniMax H3-Image prompt enhancer, run as a script child.
 

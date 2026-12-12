@@ -125,7 +125,7 @@ def main():
         print("PASS the preview steps songs with the arrow keys, left to left", flush=True)
         browse = page.locator('gallery-browser[workspace="music"] .gallery-browse-toggle')
         browse.click()
-        expect(page.locator(".gallery-card .gallery-no-preview")).to_have_text(["♫", "♫"])
+        expect(page.locator(".gallery-card .tile-words .gallery-no-preview")).to_have_text(["♫", "♫"])
         expect(page.locator(".gallery-wave")).to_have_count(0)
         # The switch sits outside the strip's own keys, and the arrows still step the
         # songs from it, keeping focus on the switch so Escape still closes the shelf.

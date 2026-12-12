@@ -3,8 +3,8 @@
 Usage: uv run --with playwright python tests/e2e/verify_queue_position.py <port>
 
 The server reports `queue_position` on a queued operation. This checks every
-surface that shows it: the model download, an image batch, a video run and a
-voice run, plus the cancel each waiting batch offers. The queued records are
+surface that shows it: an image batch, a video run and a voice run, plus the
+cancel each waiting batch offers. verify_first_run.py checks the model download's. The queued records are
 mocked, so no second GPU job has to hold the slot.
 """
 
@@ -31,56 +31,8 @@ with sync_playwright() as playwright:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
 
-    readiness = {"missing": True}
-
-    def models(route):
-        missing = readiness["missing"]
-        fulfill(
-            route,
-            {
-                "models": [
-                    {
-                        "id": ACTIVE_IMAGE,
-                        "workspace": "image",
-                        "name": "Queue test model",
-                        "state": "missing" if missing else "ready",
-                        "bytes": 0,
-                        "missing": ["Weights"] if missing else [],
-                    }
-                ]
-            },
-        )
-
-    page.route("**/api/v1/models", models)
-    page.route(
-        "**/api/v1/operations",
-        lambda route: fulfill(route, {"id": "queue-prepare"}) if route.request.method == "POST" else route.continue_(),
-    )
-    page.route(
-        "**/api/v1/operations/queue-prepare",
-        lambda route: fulfill(
-            route,
-            {
-                "id": "queue-prepare",
-                "kind": "prepare",
-                "status": "queued",
-                "queue_position": 2,
-                "started_at": 0,
-                "progress": {"stage": "queued"},
-            },
-        ),
-    )
     page.goto(URL + "/?workspace=image")
     page.wait_for_function('typeof kept !== "undefined" && Boolean(kept)')
-
-    button = page.locator("#model-download-button")
-    expect(button).to_be_visible()
-    button.click()
-    expect(button.locator(".main")).to_contain_text("position 2", timeout=10000)
-    print("PASS a queued model download names its position", flush=True)
-
-    readiness["missing"] = False
-    page.wait_for_function("!document.body.hasAttribute('data-model-missing')", timeout=10000)
 
     image_batch = {"queued": True}
 

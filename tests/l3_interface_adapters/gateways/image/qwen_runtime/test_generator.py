@@ -1,6 +1,7 @@
 """The mflux half of qwen21: the form mapped to generate_image, and the model's life."""
 
 import weakref
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -259,6 +260,29 @@ def test_a_run_reports_every_step_and_returns_the_image():
     assert result.png[:4] == b"\x89PNG"
 
 
+def test_the_generate_loop_runs_with_compile_off(monkeypatch):
+    """The compiled transformer kept about 9.5 GB per 512 generate that no release freed."""
+    switched = []
+
+    @contextmanager
+    def compile_off():
+        switched.append("off")
+        yield
+        switched.append("on")
+
+    class RecordingEngine(FakeEngine):
+        def generate_image(self, **kwargs):
+            switched.append("generate")
+            return super().generate_image(**kwargs)
+
+    monkeypatch.setattr(generator_module, "compile_off", compile_off)
+    generator = Qwen21Generator(quantize=None, build=EngineBuilder([RecordingEngine()]))
+
+    generator.run(job(), no_steps, never_stop)
+
+    assert switched == ["off", "generate", "on"]
+
+
 def test_a_cancel_leaves_the_loop_and_still_frees_the_buffers(monkeypatch):
     """The release sits in a finally, so a cancelled run gives its 22.42 GB back too."""
     freed = Mock()
@@ -430,7 +454,9 @@ def test_prompt_cache_materializes_both_arrays_before_memory_saver_frees_the_enc
     encoder = Mock()
     encoder.encode_prompt.return_value = ("embedding", "mask")
     evaluate = Mock()
-    model = SimpleNamespace(prompt_cache={}, tokenizers={"qwen_image_2_1": "tokenizer"}, text_encoder="encoder")
+    model = SimpleNamespace(
+        prompt_cache={}, tokenizers={generator_module.TOKENIZER: "tokenizer"}, text_encoder="encoder"
+    )
     with heavy_modules(
         {
             "mflux.models.qwen21.model.qwen21_text_encoder.qwen21_prompt_encoder": {"Qwen21PromptEncoder": encoder},
@@ -440,6 +466,15 @@ def test_prompt_cache_materializes_both_arrays_before_memory_saver_frees_the_enc
         generator_module._cache_prompt(model, "a pear")
     encoder.encode_prompt.assert_called_once_with("a pear", model.prompt_cache, "tokenizer", "encoder")
     evaluate.assert_called_once_with("embedding", "mask")
+
+
+def test_the_prompt_cache_reads_the_tokenizer_by_the_name_mflux_gives_it():
+    # The mock above takes whatever key the code uses, so only the library itself can
+    # say whether a batch finds its tokenizer.
+    from mflux.models.qwen21.weights.qwen_image21_weight_definition import QwenImage21WeightDefinition
+
+    names = [tokenizer.name for tokenizer in QwenImage21WeightDefinition.get_tokenizers()]
+    assert generator_module.TOKENIZER in names
 
 
 class LoraEngine(FakeEngine):
@@ -559,3 +594,30 @@ def test_the_model_takes_the_picked_loras_unbaked():
     assert model.kwargs["lora_paths"] == ["/loras/a.safetensors"]
     assert model.kwargs["lora_scales"] == [0.7]
     assert model.kwargs["bake_lora"] is False
+
+
+def test_a_fetch_takes_the_base_download_through_the_killable_fetch():
+    fetch = Mock()
+    generator = Qwen21Generator(
+        quantize=None, build=EngineBuilder([]), fetch=fetch, download=lambda: ("Qwen/Qwen-Image-2.1", ["vae/*"], "abc")
+    )
+
+    generator.fetch()
+
+    fetch.assert_called_once_with("Qwen/Qwen-Image-2.1", revision="abc", allow_patterns=["vae/*"])
+
+
+def test_a_model_in_a_folder_of_its_own_fetches_nothing():
+    fetch = Mock()
+    generator = Qwen21Generator(quantize=None, build=EngineBuilder([]), model_path="/local/qwen-turbo", fetch=fetch)
+
+    generator.fetch()
+
+    fetch.assert_not_called()
+
+
+def test_the_fetch_defaults_to_the_killable_fetch_of_what_mflux_loads():
+    from studio.l3_interface_adapters.gateways.image.qwen_runtime import generator as module
+
+    generator = Qwen21Generator(quantize=None)
+    assert (generator._fetch, generator._download) == (module.fetch_repository, module.base_download)

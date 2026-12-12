@@ -56,9 +56,9 @@ def reference_text(item: object) -> str:
     browser's FileReader hands back and what a caller already has in hand."""
     text = item
     if isinstance(item, Mapping):
-        text = item.get("png_base64") or item.get("data")
+        text = item.get("png_base64") or item.get("image") or item.get("data")
     if not isinstance(text, str) or not text.strip():
-        raise InvalidJob("Each reference must be a base64 string or an object with png_base64")
+        raise InvalidJob("Each reference must be a base64 string or an object with png_base64 or image")
     marker = "base64,"
     if text.startswith("data:") and marker in text:
         return text.split(marker, 1)[1].strip()

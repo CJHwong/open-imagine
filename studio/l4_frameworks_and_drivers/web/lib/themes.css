@@ -115,6 +115,10 @@
 }
 :is([data-theme=blueprint], [data-theme=cel], [data-theme=broadcast], [data-theme=risograph]) .frame .no { color: #a8b0b3; }
 :is([data-theme=blueprint], [data-theme=cel], [data-theme=broadcast], [data-theme=risograph]) .frame.selected .no { color: #f4f4ef; }
+/* The same colours for the number a strip tile or a gallery card draws beside its button
+   (gallery-tile.js). They weigh no more than the phone pane's rule, as the two above. */
+:is([data-theme=blueprint], [data-theme=cel], [data-theme=broadcast], [data-theme=risograph]) .frame + .tile-words .no { color: #a8b0b3; }
+:is([data-theme=blueprint], [data-theme=cel], [data-theme=broadcast], [data-theme=risograph]) .frame.selected + .tile-words .no { color: #f4f4ef; }
 :is([data-theme=blueprint], [data-theme=cel], [data-theme=broadcast], [data-theme=risograph]) .video-empty { color: var(--text); }
 :is([data-theme=blueprint], [data-theme=cel], [data-theme=broadcast], [data-theme=risograph]) .video-empty > span { color: var(--text-2); }
 :is([data-theme=blueprint], [data-theme=cel], [data-theme=broadcast], [data-theme=risograph]) .video-empty-mark {

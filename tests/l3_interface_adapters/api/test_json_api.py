@@ -7,10 +7,10 @@ from typing import Any, cast
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, InvalidJob, StudioError
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, StudioError
 from studio.l1_entities.image_job import ImageResult
 from studio.l1_entities.run_progress import RunProgress
-from studio.l1_entities.video_capabilities import VideoCapabilities, VideoShape
+from studio.l1_entities.video_capabilities import VideoCapabilities, VideoMode, VideoShape
 from studio.l1_entities.video_job import VideoJob, VideoResult
 from studio.l2_use_cases.complete_operation_use_case import CompleteOperationUseCase
 from studio.l2_use_cases.describe_studio_use_case import StudioView
@@ -93,6 +93,7 @@ class FakeVideo(VideoController):
     def __init__(self, error=None):
         self.payloads = []
         self.error = error
+        self.forgotten = []
 
     def run(self, payload):
         self.payloads.append(payload)
@@ -103,6 +104,31 @@ class FakeVideo(VideoController):
     def cancel(self, payload):
         self.payloads.append(payload)
         return True
+
+    def media_facts(self, payload):
+        return payload
+
+    def forget_media_facts(self, payload):
+        self.forgotten.append(payload)
+
+
+class Checking:
+    """An admission that runs one check and leaves the coverage unrecorded."""
+
+    def __init__(self, check):
+        self._check = check
+
+    def __call__(self, payload):
+        return self._check(payload)
+
+    def refuse_never_fits(self, payload):
+        return None
+
+    def coverage(self, payload):
+        return None
+
+    def prepare(self, payload, **kwargs):
+        return None
 
 
 def response(seed=1, next_run=None, reference=-1):
@@ -117,7 +143,7 @@ def response(seed=1, next_run=None, reference=-1):
     )
 
 
-def batch_of(total, each_reference=False, mask=False):
+def batch_of(total, each_reference=False, mask=False, mode="generate"):
     """A controller whose every answer names the next image until `total` is reached."""
 
     def run(form):
@@ -127,7 +153,7 @@ def batch_of(total, each_reference=False, mask=False):
         return response(
             seed=index,
             next_run=NextRun(
-                mode="generate",
+                mode=mode,
                 prompt="a pear",
                 seed=index + 1,
                 options={"size": "512x512"},
@@ -218,6 +244,18 @@ def test_the_studio_document_carries_the_memory_policy_when_the_studio_reports_o
     assert document["memory"] == memory
 
 
+def test_the_studio_document_carries_the_mlx_allocator_when_available():
+    mlx = {"active_bytes": 1, "cache_bytes": 2, "peak_bytes": 3}
+
+    document = api_for(
+        FakeController(),
+        memory_status=lambda: {"policy": "immediate", "boundary_gib": None, "resident": []},
+        mlx_status=lambda: mlx,
+    ).studio()
+
+    assert document["memory"]["mlx"] == mlx
+
+
 def test_workspaces_names_the_optional_workspaces_the_studio_offers():
     """The page draws its tabs from this before the first state poll."""
     assert api_for(FakeController()).workspaces() == {"voice": False, "music": False}
@@ -248,6 +286,39 @@ def test_a_video_run_carries_the_mode_the_route_names():
     assert result.mp4 == b"mp4"
     assert video.payloads[-1]["mode"] == "generate"
     assert api.cancel_video({"request_id": "r"}) is False
+
+
+def test_a_video_operation_records_no_picture_bytes():
+    video = FakeVideo()
+    api = api_for(FakeController(), video)
+    pictures = [{"name": "hero.png", "image": "cGljdHVyZSBieXRlcw=="}]
+
+    api.video_run({"prompt": "<Picture 1> waves", "pictures": pictures}, "generate")
+
+    operation = api.state()["operations"][0]
+    assert video.payloads[-1]["pictures"] == pictures
+    assert "pictures" not in operation["settings"]
+    assert "cGljdHVyZSBieXRlcw" not in str(operation)
+
+
+def test_a_video_batch_item_records_no_picture_bytes(monkeypatch):
+    video = FakeVideo()
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = api_for(FakeController(), video)
+    pictures = [{"name": "hero.png", "image": "cGljdHVyZSBieXRlcw=="}]
+    payload = {"kind": "video", "items": [{"prompt": "<Picture 1> waves", "pictures": pictures}]}
+
+    manifest = api.execute_operation(api.reserve(payload), payload)
+
+    assert video.payloads[-1]["pictures"] == pictures
+    assert "pictures" not in manifest["items"][0]["settings"]
+    assert "cGljdHVyZSBieXRlcw" not in str(manifest)
 
 
 def test_a_studio_without_a_video_model_refuses_a_video_call():
@@ -347,6 +418,9 @@ def test_operations_record_synchronous_runs_without_reference_bytes():
         ({"kind": "bad"}, "kind"),
         ({"kind": "image", "workspace": "bad"}, "workspace"),
         ({"kind": "video", "mode": "bad"}, "mode"),
+        ({"kind": "video", "adapter": "relight", "clip": {"name": "in.mp4", "data": "AAAA"}}, '"mode": "edit"'),
+        ({"kind": "video", "mode": "", "adapter": "relight"}, '"mode": "edit"'),
+        ({"kind": "video", "items": [{"prompt": "a", "clip": {"name": "in.mp4", "data": "AAAA"}}]}, '"mode": "edit"'),
     ],
 )
 def test_operations_refuse_invalid_envelopes(payload, message):
@@ -560,7 +634,7 @@ def test_structured_image_looks_and_templates_use_the_requested_capabilities(mon
     mode = replace(
         original.mode("generate"),
         looks=(LookRow("Light", (("Soft", "Soft window light."),)),),
-        templates=(Template("Portrait", "", "A portrait of [subject]."),),
+        templates=(Template("Portrait", "", "A portrait of {{subject}}."),),
     )
     capabilities = replace(original, modes=(mode,))
     requested = []
@@ -624,7 +698,7 @@ def test_video_prompt_aids_follow_its_mode_and_templates(monkeypatch):
             VideoMode("generate", "Generate", looks=(LookRow("Camera", (("Fixed", "Fixed camera."),)),)),
             VideoMode("edit", "Edit"),
         ),
-        templates=(Template("Scene", "", "A [subject] rests on a table."),),
+        templates=(Template("Scene", "", "A {{subject}} rests on a table."),),
     )
     video = FakeVideo()
     monkeypatch.setattr(video, "capabilities", lambda backend: capabilities)
@@ -794,6 +868,8 @@ def test_explicit_batches_keep_each_result(kind):
         assert manifest["items"][0]["height"] == 8
         assert manifest["items"][0]["num_frames"] == 9
         assert manifest["items"][0]["frame_rate"] == 24
+        assert manifest["items"][0]["duration"] == round(9 / 24, 4)
+        assert manifest["items"][0]["lora_skips"] == []
         assert manifest["items"][0]["seed"] == 7
     if kind == "voice":
         assert manifest["items"][0]["seconds"] == 1.2
@@ -845,7 +921,7 @@ def test_resource_admission_checks_image_form_before_admission(monkeypatch):
     admitted = []
     monkeypatch.setattr(controller, "plan", lambda form: forms.append(dict(form)))
     api = api_for(controller)
-    api._resource_admission = lambda payload: admitted.append(dict(payload))
+    api._resource_admission = Checking(lambda payload: admitted.append(dict(payload)))
 
     api.reserve({"kind": "image", "mode": "generate", "prompt": "A pear", "size": "512x512"})
 
@@ -867,7 +943,7 @@ def test_resource_admission_maps_typed_image_batch_items_to_forms(monkeypatch):
     forms = []
     monkeypatch.setattr(controller, "plan", lambda form: forms.append(dict(form)))
     api = api_for(controller)
-    api._resource_admission = lambda payload: None
+    api._resource_admission = Checking(lambda payload: None)
 
     api.reserve(
         {
@@ -894,11 +970,11 @@ def test_resource_admission_checks_video_and_voice_with_their_controllers(monkey
     video_forms = []
     monkeypatch.setattr(video, "plan", lambda form: video_forms.append(dict(form)))
     video_api = api_for(FakeController(), video=video)
-    video_api._resource_admission = lambda payload: None
+    video_api._resource_admission = Checking(lambda payload: None)
 
     video_api.reserve({"kind": "video", "backend": "video-fake", "prompt": "A clip"})
     voice_api = api_for(FakeController(), voice=FakeVoice())
-    voice_api._resource_admission = lambda payload: None
+    voice_api._resource_admission = Checking(lambda payload: None)
     voice_operation = voice_api.reserve({"kind": "voice", "text": "Hello", "voice": "A warm voice"})
 
     assert video_forms[0]["mode"] == "generate"
@@ -908,7 +984,7 @@ def test_resource_admission_checks_video_and_voice_with_their_controllers(monkey
 def test_resource_admission_runs_after_busy_check_and_skips_rewrites(monkeypatch):
     api = api_for(FakeController())
     calls = []
-    api._resource_admission = lambda payload: calls.append(dict(payload))
+    api._resource_admission = Checking(lambda payload: calls.append(dict(payload)))
     monkeypatch.setattr(api._operations, "busy", lambda: True)
 
     with pytest.raises(BackendBusy):
@@ -1082,6 +1158,33 @@ def test_native_image_progress_label_does_not_change_other_operations(kind, sour
     assert api.operation(operation["id"])["progress"] == expected
 
 
+def test_a_base_cuda_voice_batch_with_a_call_past_60_seconds_is_refused_before_admission_or_a_run():
+    from unittest.mock import Mock
+
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+    from tests.support.voice_audio import wav
+
+    run = Mock()
+    admitted = []
+    api = api_for(FakeController(), voice=VoiceController(run, auk_cuda_capabilities("base")))
+    api._resource_admission = Checking(admitted.append)
+    reference = {"wav_base64": base64.b64encode(wav(seconds=4)).decode()}
+    item = {"text": "New words.", "reference": reference}
+
+    with pytest.raises(InvalidJob, match="AuK Flash takes calls up to 120 seconds"):
+        api.reserve(
+            {
+                "kind": "voice",
+                "backend": "auk_base",
+                "mode": "clone",
+                "items": [{**item, "seconds": 60}, {**item, "seconds": 61}],
+            }
+        )
+    assert admitted == []
+    run.execute.assert_not_called()
+    run.execute_batch.assert_not_called()
+
+
 def test_omitted_voice_mode_uses_the_active_backend_default():
     from unittest.mock import Mock
 
@@ -1136,7 +1239,7 @@ def test_an_image_plan_reads_the_body_of_a_run_through_its_prompt_step():
     original = FakeController().page().active
     mode = replace(
         original.mode("generate"),
-        templates=(Template("Portrait", "", "A portrait of [subject]."),),
+        templates=(Template("Portrait", "", "A portrait of {{subject}}."),),
         each_reference=True,
     )
     controller = PlanningController(replace(original, modes=(mode,)))
@@ -1230,6 +1333,47 @@ def test_a_video_plan_is_the_video_controller_s_plan_as_a_document():
     assert document["effective_options"] == {"width": 960, "loras": [{"id": "motion", "strength": 0.5}]}
     assert document["estimate"]["excludes"] == ["queue wait"]
     assert document["estimate"]["total_seconds"] == 280.0
+    assert document["reference_labels"] == []
+    assert "notes" not in document
+
+
+def test_a_video_plan_document_carries_the_notes_its_labels_rest_on():
+    from studio.l1_entities.reference import Labelled
+    from studio.l1_entities.video_estimate import ClipEstimate
+    from studio.l2_use_cases.plan_video_use_case import PlanVideoResponse
+
+    estimate = ClipEstimate("provisional", 11, 960, 544, 0, 190.0, 90.0, 280.0)
+    labels = (Labelled("source", ("<Audio 1>", "<Video 1>")),)
+    response = PlanVideoResponse("video-fake", "edit", 1, {}, (), False, estimate, labels, ("assumed sound",))
+
+    document = api_for(FakeController(), video=PlanningVideo(response)).video_plan({"width": 960})
+
+    assert document["notes"] == ["assumed sound"]
+
+
+def test_a_video_plan_document_lists_the_reference_labels():
+    from studio.l1_entities.reference import Labelled
+    from studio.l1_entities.video_estimate import ClipEstimate
+    from studio.l2_use_cases.plan_video_use_case import PlanVideoResponse
+
+    estimate = ClipEstimate("provisional", 11, 960, 544, 0, 190.0, 90.0, 280.0)
+    labels = (Labelled("video", ("<Audio 1>", "<Video 1>")), Labelled("track", ("<Audio 2>",)))
+    video = PlanningVideo(PlanVideoResponse("video-fake", "generate", 1, {}, (), False, estimate, labels))
+
+    document = api_for(FakeController(), video=video).video_plan({"width": 960})
+
+    assert document["reference_labels"] == [
+        {"kind": "video", "labels": ["<Audio 1>", "<Video 1>"]},
+        {"kind": "track", "labels": ["<Audio 2>"]},
+    ]
+
+
+def test_a_video_plan_with_an_adapter_and_no_mode_is_refused():
+    video = PlanningVideo(None)
+
+    with pytest.raises(InvalidJob, match='"mode": "edit"'):
+        api_for(FakeController(), video=video).video_plan({"adapter": "relight"})
+    assert video.payloads == []
 
 
 def test_voice_and_music_plans_answer_the_run_s_settings_and_time_without_a_run():
@@ -1640,13 +1784,13 @@ def test_resource_admission_composes_localized_template_before_image_form_valida
     template = Template(
         "Portrait",
         "",
-        "A portrait of [subject].",
-        translations=(TemplateTranslation("zh-TW", "人像", "", "[subject]的人像。"),),
+        "A portrait of {{subject}}.",
+        translations=(TemplateTranslation("zh-TW", "人像", "", "{{subject}}的人像。"),),
     )
     capabilities = replace(original, modes=(replace(original.mode("generate"), templates=(template,)),))
     controller = PlanningController(capabilities)
     api = api_for(controller)
-    api._resource_admission = lambda payload: None
+    api._resource_admission = Checking(lambda payload: None)
     body = {
         "mode": "generate",
         "template": "Portrait",
@@ -1701,11 +1845,17 @@ def test_a_queued_reservation_waits_and_is_admitted_when_its_turn_comes():
         def __init__(self):
             self.calls = []
 
-        def require(self, payload):
-            self.calls.append("require")
+        def refuse_never_fits(self, payload):
+            return None
+
+        def coverage(self, payload):
+            self.calls.append("coverage")
 
         def __call__(self, payload):
             self.calls.append("check")
+
+        def prepare(self, payload, **kwargs):
+            return None
 
     admission = Admission()
     api = api_for(_planning_controller(), max_queue=1, resource_admission=admission)
@@ -1715,17 +1865,17 @@ def test_a_queued_reservation_waits_and_is_admitted_when_its_turn_comes():
     assert first["status"] == "running"
     assert second["status"] == "queued" and second["queue_position"] == 1
     assert api.operation(second["id"])["queue_position"] == 1
-    assert admission.calls == ["require", "require"]
+    assert admission.calls == ["coverage", "coverage"]
 
     outcome = []
     thread = threading.Thread(target=lambda: outcome.append(api.execute_operation(second, {"kind": "image"})))
     thread.start()
-    assert admission.calls == ["require", "require"]
+    assert admission.calls == ["coverage", "coverage"]
 
     api.complete(first["id"], lambda: {"images": []})
     thread.join(2)
 
-    assert admission.calls == ["require", "require", "check"]
+    assert admission.calls == ["coverage", "coverage", "check"]
     assert api.operation(second["id"])["status"] == "succeeded"
     assert outcome
 
@@ -1734,7 +1884,10 @@ def test_a_queued_request_that_fails_admission_is_recorded_and_releases_the_queu
     from studio.l1_entities.errors import InsufficientMemory
 
     class Admission:
-        def require(self, payload):
+        def refuse_never_fits(self, payload):
+            return None
+
+        def coverage(self, payload):
             return None
 
         def __call__(self, payload):
@@ -1825,11 +1978,17 @@ def test_a_queued_batch_is_admitted_with_its_items_when_its_turn_comes():
         def __init__(self):
             self.payloads = []
 
-        def require(self, payload):
+        def refuse_never_fits(self, payload):
+            return None
+
+        def coverage(self, payload):
             self.payloads.append(payload)
 
         def __call__(self, payload):
             self.payloads.append(payload)
+
+        def prepare(self, payload, **kwargs):
+            return None
 
     admission = Admission()
     api = api_for(_planning_controller(), max_queue=1, resource_admission=admission)
@@ -2080,10 +2239,12 @@ def test_a_run_whose_engine_finds_its_files_out_of_date_marks_the_model_for_a_pr
         readiness=cast(Any, readiness),
     )
 
-    with pytest.raises(ModelOutOfDate):
+    with pytest.raises(ModelOutOfDate) as refused:
         api.image_run({"prompt": "pear"}, "generate")
 
     assert unprepared == ["fake"]
+    # The engine knows only its display name, so the API names the model it ran.
+    assert refused.value.backend_id == "fake"
     assert api.state()["operations"][0]["status"] == "failed"
 
 
@@ -2106,9 +2267,1178 @@ def test_a_queued_reservation_that_starts_at_once_checks_headroom(monkeypatch):
     operation = api.reserve({"kind": "video", "backend": "video-fake", "prompt": "clip"}, queued=True)
     assert operation["status"] == "running"
     calls = []
-    api._resource_admission = lambda payload: calls.append(dict(payload))
+    api._resource_admission = Checking(lambda payload: calls.append(dict(payload)))
 
     api.execute_operation(operation, {"kind": "video", "backend": "video-fake", "prompt": "clip"})
 
     assert calls and calls[0]["kind"] == "video" and calls[0]["mode"] == "generate"
     assert api.operation(operation["id"])["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("path", ["form", "direct", "operation"])
+def test_run_frees_expendable_models_only_after_it_owns_the_operation(path):
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(_planning_controller(), resource_admission=admission)
+    observations = []
+    stopped = []
+
+    def prepare(payload, **kwargs):
+        stopped.append(kwargs["should_stop"]())
+        observations.append((api._operations.active(), dict(payload)))
+
+    admission.prepare.side_effect = prepare
+    payload = {"prompt": "pear", "size": "512x512"}
+    if path == "form":
+        api.image_form_run(payload)
+    elif path == "direct":
+        api.image_run(payload, "generate")
+    else:
+        operation = api.reserve({**payload, "kind": "image"})
+        api.execute_operation(operation, payload)
+
+    assert len(observations) == 1
+    assert stopped == [False]
+    assert observations[0][0] is not None
+    assert observations[0][1]["backend"] == "fake"
+
+
+def test_a_stopping_operation_ends_reclamation_as_a_cancellation():
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import Cancelled
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(_planning_controller(), resource_admission=admission)
+    operation = api.reserve({"prompt": "pear", "size": "512x512", "kind": "image"})
+
+    def prepare(payload, **kwargs):
+        api.cancel_operation(operation["id"])
+        if kwargs["should_stop"]():
+            raise Cancelled("The operation was cancelled before it started.")
+
+    admission.prepare.side_effect = prepare
+
+    with pytest.raises(Cancelled):
+        api.execute_operation(operation, {"prompt": "pear", "size": "512x512"})
+
+
+@pytest.mark.parametrize("path", ["form", "direct", "operation"])
+def test_headroom_failure_ends_the_reserved_operation(path):
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import InsufficientMemory
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    admission.prepare.side_effect = InsufficientMemory("not enough memory")
+    api = api_for(_planning_controller(), resource_admission=admission)
+    payload = {"prompt": "pear", "size": "512x512"}
+    with pytest.raises(InsufficientMemory):
+        if path == "form":
+            api.image_form_run(payload)
+        elif path == "direct":
+            api.image_run(payload, "generate")
+        else:
+            operation = api.reserve({**payload, "kind": "image"})
+            api.execute_operation(operation, payload)
+
+    assert api._operations.active() is None
+
+
+def test_direct_voice_batch_prepares_with_the_reserved_kind():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    voice = FakeVoice()
+    api = api_for(FakeController(), voice=voice, resource_admission=admission)
+    payload = {"mode": "design", "voice": "warm", "items": [{"text": "Hello."}]}
+    operation = api.reserve({**payload, "kind": "voice"})
+
+    api.execute_operation(operation, payload)
+
+    prepared = admission.prepare.call_args.args[0]
+    assert prepared["kind"] == "voice"
+    assert len(prepared["items"]) == 1
+
+
+def test_a_cancelled_operation_does_not_free_a_rewriter():
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import Cancelled
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(_planning_controller(), resource_admission=admission)
+    payload = {"kind": "image", "prompt": "pear"}
+    operation = api.reserve(payload)
+    api._operations.stopping(operation["id"])
+
+    with pytest.raises(Cancelled):
+        api.execute_operation(operation, payload)
+
+    admission.prepare.assert_not_called()
+
+
+def test_page_continuation_supplies_stored_references_to_the_estimate():
+    from unittest.mock import Mock
+
+    controller = batch_of(2)
+    controller.plan = Mock()
+    controller.continuation_references = Mock(return_value=["cGljdHVyZQ=="])
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(controller, resource_admission=admission)
+    first, _ = api.image_form_run({"prompt": "pear", "count": "2", "client_id": "tab"})
+    api.image_form_run({**next_form(first.next_run), "client_id": "tab"})
+
+    assert admission.prepare.call_args.args[0]["references"] == ["cGljdHVyZQ=="]
+    controller.continuation_references.assert_called_once_with("token-1")
+
+
+def test_continuation_estimates_the_reference_used_for_this_image():
+    from unittest.mock import Mock
+
+    controller = batch_of(2, each_reference=True, mode="edit")
+    controller.plan = Mock()
+    controller.continuation_references = Mock(return_value=["first", "second", "third"])
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(controller, resource_admission=admission)
+    first, _ = api.image_form_run({"prompt": "pear", "count": "2", "client_id": "tab", "mode": "edit"})
+    api.image_form_run({**next_form(first.next_run), "client_id": "tab"})
+
+    assert admission.prepare.call_args.args[0]["references"] == ["second"]
+
+
+def test_continuation_estimates_every_reference_the_mode_composes():
+    from unittest.mock import Mock
+
+    # The generate mode composes every reference into one picture, so a stray
+    # each_reference on the request must not shrink the estimate to one image.
+    controller = batch_of(2, each_reference=True)
+    controller.plan = Mock()
+    controller.continuation_references = Mock(return_value=["first", "second", "third"])
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(controller, resource_admission=admission)
+    first, _ = api.image_form_run({"prompt": "pear", "count": "2", "client_id": "tab"})
+    api.image_form_run({**next_form(first.next_run), "client_id": "tab"})
+
+    assert admission.prepare.call_args.args[0]["references"] == ["first", "second", "third"]
+
+
+class UncheckedFormVideo(FakeVideo):
+    """A video model whose form is not under test: its plan accepts every body."""
+
+    def plan(self, payload):
+        return None
+
+
+@pytest.mark.parametrize(("width", "height", "admitted"), ((1280, 704, True), (1920, 1088, False)))
+def test_a_layout_edit_meets_its_memory_charge_through_reserve(width, height, admitted):
+    """A route that loses the edit mode or the effect on the way to admission would let the
+    1920 x 1088 Layout, which ran a 64 GiB Mac out of memory, start unchecked."""
+    import sys
+
+    from studio.l1_entities.errors import InsufficientMemory
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+    from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import (
+        CatalogMemoryEstimateGateway,
+    )
+    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.memory_estimate import estimate_peak_gib
+
+    gib = 1024**3
+    estimates = CatalogMemoryEstimateGateway({("video", "ltx_2_5"): estimate_peak_gib}, platform=sys.platform)
+    admission = ResourceAdmission(lambda: (64 * gib, 54 * gib), estimates, InMemoryStudioSettingsGateway(True))
+    api = api_for(FakeController(), UncheckedFormVideo(), resource_admission=admission)
+    payload = {
+        "kind": "video",
+        "backend": "ltx_2_5",
+        "mode": "edit",
+        "adapter": "layout-to-render",
+        "width": width,
+        "height": height,
+        "num_frames": 49,
+        "references": [{"name": "look.png", "image": "cGljdHVyZQ==", "frame_index": 0, "strength": 1}],
+    }
+
+    if admitted:
+        assert api.reserve(payload)["mode"] == "edit"
+    else:
+        with pytest.raises(InsufficientMemory):
+            api.reserve(payload)
+
+
+LTX_HUGE = {"kind": "video", "backend": "ltx_2_5", "prompt": "A clip", "width": 1920, "height": 1088, "num_frames": 361}
+LTX_SMALL = {**LTX_HUGE, "width": 768, "height": 448, "num_frames": 121}
+
+
+def ltx_scope_api(tmp_path, monkeypatch, *, machine="Apple M5 Pro", total_gib=64, model="pinned", enabled=False):
+    """The studio's own estimate wiring for a simulated Mac: its SoC, its memory, its pack and the
+    check setting. Free memory is the whole machine, so only the never-fits figure can refuse."""
+    import os
+    import sys
+
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+    from studio.l3_interface_adapters.gateways.memory import catalog_memory_estimate_gateway as catalog
+    from studio.l3_interface_adapters.gateways.model_catalog.registry import build_memory_estimates
+    from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_5.storage_assets import PACK
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(catalog, "_machine_name", lambda: machine)
+    folder = tmp_path / "ltx-2.5-q8"
+    records = folder / ".cache" / "huggingface" / "download"
+    records.mkdir(parents=True)
+    for name in PACK.required:
+        (folder / name).write_bytes(b"weights")
+        stamp = os.stat(folder / name).st_mtime + 1
+        (records / f"{name}.metadata").write_text(f"{PACK.revision}\netag\n{stamp}\n")
+
+    class Config:
+        def backend(self, name):
+            if name != "mlx_video":
+                return {}
+            return {"model_ltx25": str(folder) if model == "pinned" else model}
+
+    gib = 1024**3
+    admission = ResourceAdmission(
+        lambda: (total_gib * gib, total_gib * gib),
+        build_memory_estimates(Config()),
+        InMemoryStudioSettingsGateway(enabled),
+    )
+    return api_for(FakeController(), UncheckedFormVideo(), resource_admission=admission)
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+@pytest.mark.parametrize(("total_gib", "refused"), ((32, False), (48, False), (64, True), (96, False), (128, False)))
+def test_the_ltx_never_fits_refusal_holds_only_on_the_calibrated_64_gib_m5_pro(
+    tmp_path, monkeypatch, total_gib, refused, enabled
+):
+    """The line was fitted on a 64 GiB M5 Pro. A 32 or 48 GiB Mac is not refused on its figures,
+    and a 96 or 128 GiB Mac is not held to its 56 GiB: each runs unmeasured."""
+    api = ltx_scope_api(tmp_path, monkeypatch, total_gib=total_gib, enabled=enabled)
+
+    if refused:
+        with pytest.raises(InvalidJob, match=r"about 66\.5 GiB.*not a measured peak.*56\.0 GiB"):
+            api.reserve(LTX_HUGE)
+    else:
+        operation = api.reserve(LTX_HUGE)
+        assert operation.get("memory_check") == ("unmeasured" if enabled else None)
+
+
+@pytest.mark.parametrize("machine", ("Apple M5 Max", "Apple M1 Pro", "Apple M4 Pro", ""))
+def test_another_soc_with_64_gib_does_not_inherit_the_m5_pro_refusal(tmp_path, monkeypatch, machine):
+    api = ltx_scope_api(tmp_path, monkeypatch, machine=machine)
+
+    assert api.reserve(LTX_HUGE)["mode"] == "generate"
+
+
+@pytest.mark.parametrize("model", ("dgrauet/ltx-2.5-mlx-q8", "acme/ltx-2.5-finetune", "~/models/custom-ltx-pack", ""))
+def test_a_custom_ltx_checkpoint_does_not_inherit_the_pinned_pack_refusal(tmp_path, monkeypatch, model):
+    api = ltx_scope_api(tmp_path, monkeypatch, model=model, enabled=True)
+
+    operation = api.reserve(LTX_HUGE)
+    assert operation["memory_check"] == "unmeasured"
+
+
+@pytest.mark.parametrize(
+    ("changes", "coverage"), (({}, "measured"), ({"fast_mode": True, "enhance": False}, "bounded"))
+)
+def test_an_operation_names_an_inferred_bound_as_bounded_not_measured(tmp_path, monkeypatch, changes, coverage):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=True)
+
+    assert api.reserve({**LTX_SMALL, **changes})["memory_check"] == coverage
+
+
+def test_an_ltx_plugin_pack_has_no_figure_and_is_not_refused(tmp_path, monkeypatch):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=True)
+
+    assert api.reserve({**LTX_HUGE, "backend": "acme_pack"})["memory_check"] == "unmeasured"
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+def test_a_batch_with_one_clip_past_the_ceiling_is_refused_before_a_slot(tmp_path, monkeypatch, enabled):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=enabled)
+    batch = {key: value for key, value in LTX_SMALL.items() if key not in ("width", "height", "num_frames")}
+    items = [{"width": 768, "height": 448, "num_frames": 121}, {"width": 1920, "height": 1088, "num_frames": 361}]
+
+    with pytest.raises(InvalidJob, match=r"66\.5 GiB"):
+        api.reserve({**batch, "items": items})
+    assert api.state()["operations"] == []
+    assert api.reserve({**batch, "items": items[:1]})["batch_total"] == 1
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+def test_a_queued_clip_past_the_ceiling_is_refused_at_submit_and_again_at_its_turn(tmp_path, monkeypatch, enabled):
+    api = ltx_scope_api(tmp_path, monkeypatch, enabled=enabled)
+
+    with pytest.raises(InvalidJob, match=r"66\.5 GiB"):
+        api.reserve(LTX_HUGE, queued=True)
+    assert api.state()["operations"] == []
+    operation = {"id": "op", "kind": "video", "workspace": "video", "backend": "ltx_2_5", "mode": "generate"}
+    with pytest.raises(InvalidJob, match=r"66\.5 GiB"):
+        api._admit(operation, LTX_HUGE)
+    api._admit(operation, LTX_SMALL)
+
+
+@pytest.mark.parametrize(
+    "body",
+    (
+        {"kind": "video", "backend": "video-fake", "prompt": "A clip", "has_audio": True},
+        {"kind": "video", "backend": "video-fake", "items": [{"prompt": "A clip", "has_audio": True}]},
+    ),
+)
+def test_a_video_run_with_has_audio_is_refused_before_its_memory_is_charged(body):
+    charged = []
+    api = api_for(FakeController(), video=FakeVideo())
+    api._resource_admission = Checking(lambda payload: charged.append(payload))
+
+    with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
+        api.reserve(body)
+    assert charged == []
+
+
+class FakeVideoWithMedia(FakeVideo):
+    """A video controller on a runtime that declares extend and video-to-audio, and plans
+    with the real request check."""
+
+    def __init__(self, reviewed=False):
+        super().__init__()
+        self.reviewed = reviewed
+        self.plans = []
+
+    def capabilities(self, backend_id=""):
+        from studio.l1_entities.reference import SOURCE, ReferenceKind
+        from studio.l1_entities.video_capabilities import VideoMode
+        from tests.support.fakes import fake_video_capabilities
+
+        if backend_id == "absent":
+            from studio.l1_entities.errors import UnknownBackend
+
+            raise UnknownBackend(backend_id)
+        modes = (
+            VideoMode("generate", "Generate", accepts_audio=True, max_pictures=9),
+            VideoMode("extend", "Extend", references=(ReferenceKind(SOURCE, 1, 1),)),
+            VideoMode("video_to_audio", "Video to audio", references=(ReferenceKind(SOURCE, 1, 1),)),
+        )
+        return replace(fake_video_capabilities(), modes=modes, private_media_reviewed=self.reviewed)
+
+    def plan(self, payload):
+        from studio.l3_interface_adapters.controllers.video_controller import plan_request
+
+        self.plans.append(plan_request(payload, "video-fake", self.capabilities()))
+
+
+SOURCE_CLIP = {"name": "take.mp4", "data": "c291cmNlIGJ5dGVz"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP},
+        {"kind": "video", "references": [{"kind": "video", "name": "walk.mp4", "data": "AAAA"}]},
+        {"kind": "video", "references": [{"kind": "audio", "name": "rain.wav", "data": "AAAA"}]},
+        {"kind": "video", "items": [{"prompt": "a", "mode": "extend", "source": SOURCE_CLIP}]},
+    ],
+)
+def test_a_private_run_with_new_media_waits_for_the_runtime_review(payload):
+    with pytest.raises(InvalidJob, match="does not take reference clips, audio references or source clips"):
+        api_for(FakeController(), FakeVideoWithMedia()).reserve({**payload, "backend": "video-fake"}, owner=OWNER)
+
+    reviewed = api_for(FakeController(), FakeVideoWithMedia(reviewed=True))
+    assert reviewed.reserve({**payload, "backend": "video-fake"}, owner=OWNER)["status"] == "running"
+
+
+def test_the_private_media_gate_leaves_other_runs_alone():
+    api = api_for(FakeController(), FakeVideoWithMedia())
+
+    assert api.reserve({"kind": "video", "prompt": "a"}, owner=OWNER)["status"] == "running"
+
+
+def test_the_private_media_gate_lets_the_run_report_a_missing_model():
+    payload = {"kind": "video", "backend": "absent", "mode": "video_to_audio", "source": SOURCE_CLIP}
+
+    assert api_for(FakeController(), FakeVideoWithMedia()).reserve(payload, owner=OWNER)["status"] == "running"
+
+
+def test_a_public_run_records_no_source_bytes():
+    api = api_for(FakeController(), FakeVideoWithMedia())
+
+    operation = api.reserve({"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP, "prompt": "rain"})
+
+    assert "source" not in operation["settings"]
+    assert "c291cmNlIGJ5dGVz" not in str(api.state())
+
+
+@pytest.mark.parametrize("mode", ["extend", "video_to_audio"])
+def test_a_source_mode_is_offered_only_where_the_runtime_declares_it(mode):
+    class Plain(FakeVideoWithMedia):
+        def capabilities(self, backend_id=""):
+            return replace(super().capabilities(backend_id), modes=())
+
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), Plain()).reserve({"kind": "video", "mode": mode, "backend": "video-fake"})
+    declared = {"kind": "video", "mode": mode, "backend": "video-fake", "source": SOURCE_CLIP}
+    assert api_for(FakeController(), FakeVideoWithMedia()).reserve(declared)["status"] == "running"
+
+
+def test_admission_plans_a_track_in_its_own_role_as_before():
+    video = FakeVideoWithMedia()
+    admission = Checking(lambda payload: None)
+    api = api_for(FakeController(), video, resource_admission=admission)
+    track = {"name": "voice.wav", "data": "UklGRiQAAABXQVZFZm10IA==", "role": "drive"}
+    body = {"kind": "video", "backend": "video-fake", "prompt": "a", "width": 960, "height": 544}
+
+    assert api.reserve({**body, "num_frames": 145, "frame_rate": 24, "audio": track})["status"] == "running"
+    assert video.plans[-1].audio is True
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"kind": "video", "name": "walk.mp4", "data": "AAAA"}, "not 'video'"),
+        (
+            {"kind": "audio", "name": "rain.wav", "data": "AAAA"},
+            "This mode takes its audio as a track. Send it in audio",
+        ),
+    ],
+)
+def test_admission_keeps_the_older_answer_for_a_kind_the_runtime_does_not_list(entry, message):
+    api = api_for(FakeController(), FakeVideoWithMedia(), resource_admission=Checking(lambda payload: None))
+    body = {"kind": "video", "backend": "video-fake", "prompt": "a", "width": 960, "height": 544, "num_frames": 145}
+
+    with pytest.raises(InvalidJob, match=message):
+        api.reserve({**body, "frame_rate": 24, "references": [entry]})
+
+
+def test_a_batch_item_in_an_undeclared_source_mode_is_refused():
+    class Plain(FakeVideoWithMedia):
+        def capabilities(self, backend_id=""):
+            return replace(super().capabilities(backend_id), modes=())
+
+    item = {"prompt": "a", "mode": "extend", "source": SOURCE_CLIP}
+
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), Plain()).reserve({"kind": "video", "backend": "video-fake", "items": [item]})
+    reserved = api_for(FakeController(), FakeVideoWithMedia()).reserve(
+        {"kind": "video", "backend": "video-fake", "items": [item]}
+    )
+    assert reserved["status"] == "running"
+
+
+def test_admission_lets_a_declared_source_mode_through_with_no_seconds():
+    video = FakeVideoWithMedia()
+    api = api_for(FakeController(), video, resource_admission=Checking(lambda payload: None))
+
+    operation = api.reserve({"kind": "video", "backend": "video-fake", "mode": "video_to_audio", "source": SOURCE_CLIP})
+
+    assert operation["status"] == "running"
+    assert video.plans[-1].unpriced == ("Source clip",)
+
+
+def source_api(now, reviewed=False):
+    from studio.l2_use_cases.complete_operation_use_case import CompleteOperationUseCase
+    from studio.l2_use_cases.prepare_batch_use_case import PrepareBatchUseCase
+    from studio.l3_interface_adapters.api.json_api import JsonApi
+    from studio.l3_interface_adapters.gateways.in_memory.operation_gateway import InMemoryOperationGateway
+
+    operations = InMemoryOperationGateway(clock=lambda: now[0])
+    return JsonApi(
+        FakeController(),
+        FakeVideoWithMedia(reviewed=reviewed),
+        operations=operations,
+        completion=CompleteOperationUseCase(operations),
+        batches=PrepareBatchUseCase(),
+    )
+
+
+def finished_clip(api, owner=""):
+    operation = api.reserve({"kind": "video", "prompt": "clip"}, owner=owner)
+    api.execute_operation(operation, {"kind": "video", "prompt": "clip"})
+    return operation["id"]
+
+
+def test_a_source_names_a_result_its_owner_holds():
+    import base64
+
+    now = [1000.0]
+    api = source_api(now)
+    clip = finished_clip(api, owner=OWNER)
+
+    body = api.resolve_sources({"mode": "video_to_audio", "source": {"result_id": clip}}, OWNER)
+
+    assert body["source"] == {"name": f"{clip}.mp4", "data": base64.b64encode(b"mp4").decode("ascii")}
+
+
+@pytest.mark.parametrize("viewer", ["", "b" * 64])
+def test_a_private_result_answers_another_caller_as_missing(viewer):
+    from studio.l1_entities.errors import OperationMissing
+
+    api = source_api([1000.0])
+    clip = finished_clip(api, owner=OWNER)
+
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources({"source": {"result_id": clip}}, viewer)
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources({"source": {"result_id": "no-such-operation"}}, viewer)
+
+
+def test_an_expired_private_result_is_missing():
+    from studio.l1_entities.errors import OperationMissing
+
+    now = [1000.0]
+    api = source_api(now)
+    clip = finished_clip(api, owner=OWNER)
+    now[0] += 3601
+
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources({"source": {"result_id": clip}}, OWNER)
+
+
+def test_a_public_result_needs_no_key():
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+
+    assert api.resolve_sources({"source": {"result_id": clip}})["source"]["name"] == f"{clip}.mp4"
+    assert api.resolve_sources({"source": {"result_id": clip}}, OWNER)["source"]["name"] == f"{clip}.mp4"
+
+
+def test_each_batch_item_source_is_resolved_and_other_fields_stay():
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    payload = {"items": [{"source": {"result_id": clip}}, {"prompt": "b"}, "not an item"], "prompt": "a"}
+
+    body = api.resolve_sources(payload)
+
+    assert body["items"][0]["source"]["name"] == f"{clip}.mp4"
+    assert body["items"][1:] == [{"prompt": "b"}, "not an item"]
+    assert body["prompt"] == "a"
+    assert payload["items"] == [{"source": {"result_id": clip}}, {"prompt": "b"}, "not an item"]
+
+
+def test_an_uploaded_source_passes_unchanged():
+    payload = {"source": SOURCE_CLIP}
+
+    assert source_api([1000.0]).resolve_sources(payload) == payload
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ({"result_id": "x", "data": "AAAA"}, "names a result or carries data, not both"),
+        ({"result_id": ""}, "result_id must be an operation id"),
+        ({"result_id": 7}, "result_id must be an operation id"),
+    ],
+)
+def test_a_source_result_reference_is_checked(source, message):
+    with pytest.raises(InvalidJob, match=message):
+        source_api([1000.0]).resolve_sources({"source": source})
+
+
+def test_a_source_result_must_hold_a_clip():
+    api = source_api([1000.0])
+    rewrite = api.reserve({"kind": "rewrite", "workspace": "video"})
+    api.complete(rewrite["id"], lambda: {"prompt": "longer"})
+
+    with pytest.raises(InvalidJob, match="holds no video clip"):
+        api.resolve_sources({"source": {"result_id": rewrite["id"]}})
+
+
+def test_a_body_that_reserve_refuses_reads_no_result(monkeypatch):
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    reads = []
+    monkeypatch.setattr(api, "operation_result", lambda *args: reads.append(args))
+    many = {"items": [{"source": {"result_id": clip}}] * 17}
+    nested = {"items": [{"items": [{"source": {"result_id": clip}}]}]}
+    voice = {"kind": "voice", "source": {"result_id": clip}}
+
+    assert api.resolve_sources(many) == many
+    assert api.resolve_sources(nested) == nested
+    assert api.resolve_sources(voice) == voice
+    assert reads == []
+
+
+def test_a_source_result_past_the_clip_limit_is_refused(monkeypatch):
+    from studio.l1_entities.video_job import VideoResult
+
+    api = source_api([1000.0])
+    clip = finished_clip(api)
+    limit = 64 * 1024 * 1024
+    monkeypatch.setattr(api, "operation_result", lambda *args: VideoResult(b"m" * (limit + 1), 8, 8, 1, 24, 1))
+    with pytest.raises(InvalidJob, match="The source clip is larger than 64 MB"):
+        api.resolve_sources({"source": {"result_id": clip}})
+    monkeypatch.setattr(api, "operation_result", lambda *args: VideoResult(b"m" * limit, 8, 8, 1, 24, 1))
+    assert api.resolve_sources({"source": {"result_id": clip}})["source"]["name"] == f"{clip}.mp4"
+
+
+def test_a_video_batch_item_records_no_source_bytes(monkeypatch):
+    video = FakeVideoWithMedia()
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = api_for(FakeController(), video)
+    source = {"name": "take.mp4", "data": "c291cmNlIGJ5dGVz"}
+    payload = {"kind": "video", "items": [{"prompt": "a", "mode": "extend", "source": source}]}
+
+    manifest = api.execute_operation(api.reserve(payload), payload)
+
+    assert video.payloads[-1]["source"] == source
+    assert "source" not in manifest["items"][0]["settings"]
+    assert "c291cmNlIGJ5dGVz" not in str(manifest)
+
+
+def test_a_run_from_a_private_source_is_private_under_the_same_key():
+    """Only the owner's key reads a private source, and a run that carries a key is that
+    key's private run, so the clip never reaches a public result or the shared state."""
+    import json
+
+    from studio.l1_entities.errors import OperationMissing
+
+    api = source_api([1000.0], reviewed=True)
+    clip = finished_clip(api, owner=OWNER)
+    run = {"kind": "video", "mode": "video_to_audio", "prompt": "rain", "source": {"result_id": clip}}
+
+    with pytest.raises(OperationMissing, match="expired or does not exist"):
+        api.resolve_sources(run)
+    payload = api.resolve_sources(run, OWNER)
+    operation = api.reserve(payload, owner=OWNER)
+
+    assert operation["private"] is True and operation["settings"] == {} and operation["prompt"] == ""
+    assert operation["id"] not in [one["id"] for one in api.state()["operations"]]
+    assert operation["id"] in [one["id"] for one in api.state(OWNER)["operations"]]
+    assert "bXA0" not in json.dumps(api.state()) and "bXA0" not in json.dumps(api.state(OWNER))
+
+
+def test_a_mode_beyond_generate_and_edit_is_offered_by_its_record_alone():
+    class Restyling(FakeVideoWithMedia):
+        def capabilities(self, backend_id=""):
+            declared = super().capabilities(backend_id)
+            return replace(declared, modes=(*declared.modes, VideoMode("restyle", "Restyle")))
+
+    request = {"kind": "video", "mode": "restyle", "backend": "video-fake", "prompt": "a"}
+    assert api_for(FakeController(), Restyling()).reserve(request)["status"] == "running"
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), FakeVideoWithMedia()).reserve(request)
+
+
+def test_a_plan_refuses_a_mode_its_model_does_not_declare_as_the_run_does():
+    request = {"kind": "video", "mode": "restyle", "backend": "video-fake", "prompt": "a"}
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), FakeVideoWithMedia()).video_plan(request)
+    with pytest.raises(InvalidJob, match="This mode is not offered for the selected workspace"):
+        api_for(FakeController(), FakeVideoWithMedia()).video_plan({**request, "backend": ""})
+
+
+class DecodingVideo(FakeVideoWithMedia):
+    """A video controller whose model decodes a clip's size at Run."""
+
+    def media_facts(self, payload):
+        if not payload.get("source"):
+            return payload
+        return {**payload, "source_width": 1920, "source_height": 1080}
+
+
+def test_a_video_run_is_checked_again_on_its_decoded_media_before_it_runs():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(FakeController(), DecodingVideo(), resource_admission=admission)
+    payload = {"kind": "video", "mode": "video_to_audio", "source": {"name": "s.mp4", "data": "AAAA"}}
+    operation = api.reserve(payload)
+    admission.reset_mock()
+
+    api.execute_operation(operation, payload)
+
+    [checked] = [call.args[0] for call in admission.check.call_args_list]
+    assert checked["source_width"] == 1920 and checked["backend"] == operation["backend"]
+    assert admission.prepare.call_args.args[0] == checked
+
+
+def test_a_video_run_its_model_decodes_nothing_of_is_not_checked_twice():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(FakeController(), DecodingVideo(), resource_admission=admission)
+    payload = {"kind": "video", "prompt": "a pear", "width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+    operation = api.reserve(payload)
+    admission.reset_mock()
+
+    api.execute_operation(operation, payload)
+
+    admission.check.assert_not_called()
+    admission.prepare.assert_called_once()
+
+
+def test_a_refusal_on_the_decoded_media_stops_the_run_before_the_model():
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import InsufficientMemory
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = DecodingVideo()
+    api = api_for(FakeController(), video, resource_admission=admission)
+    payload = {"kind": "video", "mode": "video_to_audio", "source": {"name": "s.mp4", "data": "AAAA"}}
+    operation = api.reserve(payload)
+    admission.check.side_effect = InsufficientMemory("needs 90 GiB")
+
+    with pytest.raises(InsufficientMemory):
+        api.execute_operation(operation, payload)
+    assert video.payloads == []
+
+
+class StrippingVideo(FakeVideoWithMedia):
+    """A model that reads every picture as 1024 x 576, drops the size a request claims, and keeps
+    what it read of a source until the operation ends."""
+
+    def __init__(self):
+        super().__init__()
+        self.kept = {}
+
+    def media_facts(self, payload):
+        decoded = {key: value for key, value in payload.items() if key != "claimed"}
+        references = payload.get("references")
+        if isinstance(references, list):
+            decoded["references"] = [{**entry, "width": 1024, "height": 576} for entry in references]
+        if payload.get("source"):
+            self.kept[payload["source"]["data"]] = (1920, 1080)
+        return decoded
+
+    def forget_media_facts(self, payload):
+        super().forget_media_facts(payload)
+        self.kept.clear()
+
+    def run_batch(self, payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, self.run(payload))
+
+
+def test_each_video_batch_item_is_checked_again_on_its_decoded_media():
+    """An item's claimed picture size, its own or shared by the batch, never reaches the check, and
+    a shared field the reading drops does not come back under an item."""
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    api = api_for(FakeController(), StrippingVideo(), resource_admission=admission)
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 36)).save(buffer, "PNG")
+    image = base64.b64encode(buffer.getvalue()).decode("ascii")
+    picture = {"kind": "picture", "name": "p.png", "image": image, "width": 32, "height": 32}
+    shape = {"width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+    payload = {
+        "kind": "video",
+        "claimed": True,
+        "references": [picture],
+        "items": [{**shape, "prompt": "a"}, {**shape, "prompt": "b", "references": [{**picture, "name": "q.png"}]}],
+    }
+    operation = api.reserve(payload)
+    admission.reset_mock()
+
+    api.execute_operation(operation, payload)
+
+    [checked] = [call.args[0] for call in admission.check.call_args_list]
+    assert "claimed" not in checked and checked["backend"] == operation["backend"]
+    shared = {key: value for key, value in checked.items() if key != "items"}
+    for item in checked["items"]:
+        assert "claimed" not in item
+        assert [(entry["width"], entry["height"]) for entry in {**shared, **item}["references"]] == [(1024, 576)]
+    assert admission.prepare.call_args.args[0] == checked
+
+
+@pytest.mark.parametrize("outcome", ("refused", "cancelled", "ran"))
+def test_what_the_memory_check_read_is_dropped_when_the_operation_ends(outcome):
+    """A refused run never reaches the model, so the model cannot drop what it read; the studio
+    does, on every way out."""
+    from unittest.mock import Mock
+
+    from studio.l1_entities.errors import InsufficientMemory
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = StrippingVideo()
+    api = api_for(FakeController(), video, resource_admission=admission)
+    payload = {"kind": "video", "mode": "video_to_audio", "source": SOURCE_CLIP}
+    operation = api.reserve(payload)
+    if outcome == "refused":
+        admission.prepare.side_effect = InsufficientMemory("needs 90 GiB")
+    if outcome == "cancelled":
+        admission.prepare.side_effect = Cancelled("The operation was cancelled before it started.")
+
+    if outcome == "ran":
+        api.execute_operation(operation, payload)
+    else:
+        with pytest.raises((InsufficientMemory, Cancelled)):
+            api.execute_operation(operation, payload)
+
+    assert video.kept == {} and video.forgotten == [{"backend": operation["backend"]}]
+    assert (video.payloads == []) is (outcome != "ran")
+
+
+def test_an_image_operation_asks_the_video_model_to_forget_nothing():
+    from unittest.mock import Mock
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = FakeVideo()
+    api = api_for(_planning_controller(), video, resource_admission=admission)
+    operation = api.reserve({"kind": "image"})
+
+    api.execute_operation(operation, {"kind": "image"})
+
+    assert video.forgotten == []
+
+
+def finished_image(api, owner=""):
+    import base64
+
+    operation = api.reserve({"kind": "rewrite", "workspace": "image"}, owner=owner)
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), (20, 40, 60)).save(buffer, format="PNG")
+    png = base64.b64encode(buffer.getvalue()).decode("ascii")
+    api.complete(operation["id"], lambda: {"images": [{"png_base64": png, "width": 8, "height": 8}]})
+    return operation["id"], png
+
+
+@pytest.mark.parametrize("viewer", ["", "b" * 64])
+@pytest.mark.parametrize(
+    "named",
+    [
+        lambda clip: {"references": [{"kind": "video", "result_id": clip}]},
+        lambda clip: {"pictures": [{"result_id": clip}]},
+        lambda clip: {"audio": {"result_id": clip}},
+        lambda clip: {"items": [{"prompt": "b", "references": [{"kind": "video", "result_id": clip}]}]},
+    ],
+)
+def test_a_private_reference_result_answers_another_caller_as_missing(viewer, named):
+    """Each field that can name a result reads it as the source does: a caller without the key
+    gets the very answer an id that never existed gets."""
+    from studio.l1_entities.errors import OperationMissing
+
+    api = source_api([1000.0])
+    clip = finished_clip(api, owner=OWNER)
+    answers = []
+    for operation_id in (clip, "no-such-operation"):
+        with pytest.raises(OperationMissing) as raised:
+            api.resolve_sources({"prompt": "a", **named(operation_id)}, viewer)
+        answers.append((type(raised.value), str(raised.value)))
+
+    assert answers[0] == answers[1] == (OperationMissing, "The operation expired or does not exist.")
+    # The owner reads past the missing answer: to the clip, or to the kind's own refusal.
+    try:
+        api.resolve_sources({"prompt": "a", **named(clip)}, OWNER)
+    except InvalidJob as error:
+        assert "holds no" in str(error)
+
+
+def test_a_public_run_records_the_media_it_reads_without_their_bytes():
+    import json
+
+    api = source_api([1000.0])
+    image, png = finished_image(api)
+    upload = {"name": "cast.png", "image": png}
+    payload = api.resolve_sources({"kind": "video", "prompt": "a", "pictures": [{"result_id": image}, upload]})
+
+    operation = api.reserve(payload)
+
+    assert operation["references"] == [
+        {"field": "pictures", "position": 0, "kind": "picture", "origin": "result", "id": image},
+        {"field": "pictures", "position": 1, "kind": "picture", "origin": "upload"},
+    ]
+    assert "_reference_origins" not in operation["settings"]
+    state = json.dumps(api.state())
+    assert png not in state and "cast.png" not in state
+    status = api._operation_document(api._operations.get(operation["id"]), "")
+    assert status["references"] == operation["references"]
+
+
+def test_a_run_without_media_keeps_the_record_it_always_had():
+    api = source_api([1000.0])
+
+    assert "references" not in api.reserve({"kind": "video", "prompt": "a"})
+
+
+def test_a_private_run_records_no_reference_and_no_digest():
+    import json
+
+    api = source_api([1000.0], reviewed=True)
+    image, png = finished_image(api, owner=OWNER)
+    payload = api.resolve_sources({"kind": "video", "prompt": "a", "pictures": [{"result_id": image}]}, OWNER)
+
+    operation = api.reserve(payload, owner=OWNER)
+
+    assert "references" not in operation
+    record = api._operations.get(operation["id"])
+    assert "references" not in record and image not in json.dumps(record) and png not in json.dumps(record)
+
+
+def test_a_client_cannot_forge_where_its_media_came_from():
+    api = source_api([1000.0])
+    _, png = finished_image(api)
+    forged = {"_reference_origins": {"pictures": [{"result_id": "someone-elses"}]}}
+    payload = api.resolve_sources(
+        {"kind": "video", "prompt": "a", "pictures": [{"name": "a.png", "image": png}], **forged}
+    )
+
+    operation = api.reserve(payload)
+
+    assert operation["references"][0]["origin"] == "upload"
+    assert "someone-elses" not in str(operation)
+
+
+def test_a_batch_item_records_its_references_and_inherits_the_body_origins(monkeypatch):
+    video = FakeVideoWithMedia()
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = source_api([1000.0])
+    api._video = video
+    image, png = finished_image(api)
+    body = {
+        "kind": "video",
+        "pictures": [{"result_id": image}],
+        "items": [{"prompt": "a"}, {"prompt": "b", "pictures": [{"name": "own.png", "image": png}]}],
+    }
+    payload = api.resolve_sources(body)
+
+    manifest = api.execute_operation(api.reserve(payload), payload)
+
+    first, second = (item["references"] for item in manifest["items"])
+    assert first == [{"field": "pictures", "position": 0, "kind": "picture", "origin": "result", "id": image}]
+    assert second[0]["origin"] == "upload"
+    assert "_reference_origins" not in manifest["items"][0]["settings"]
+    assert png not in str(manifest)
+
+
+def test_a_batch_reads_a_result_its_items_share_once(monkeypatch):
+    from studio.l2_use_cases.prepare_batch_use_case import BATCH_LIMIT
+    from studio.l3_interface_adapters.api import result_media
+
+    api = source_api([1000.0])
+    image, png = finished_image(api)
+    reads = []
+    original = api.operation_result
+    monkeypatch.setattr(api, "operation_result", lambda *args: reads.append(args) or original(*args))
+    items = [{"prompt": str(index), "pictures": [{"result_id": image}]} for index in range(BATCH_LIMIT)]
+    # Sixteen reads of one image would pass a budget each item kept for itself.
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(base64.b64decode(png)))
+
+    payload = api.resolve_sources({"kind": "video", "pictures": [{"result_id": image}], "items": items})
+
+    assert reads == [(image, "")]
+    shared = payload["pictures"][0]["image"]
+    assert shared == png
+    # One string in memory, not one copy for each item.
+    assert all(item["pictures"][0]["image"] is shared for item in payload["items"])
+
+
+def test_each_batch_item_keeps_its_own_budget_for_the_results_it_names(monkeypatch):
+    from studio.l2_use_cases.prepare_batch_use_case import BATCH_LIMIT
+    from studio.l3_interface_adapters.api import result_media
+
+    api = source_api([1000.0])
+    images = [finished_image(api) for _ in range(BATCH_LIMIT)]
+    # Each item may read 64 MB, as on main: sixteen items over sixteen results pass together.
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(base64.b64decode(images[0][1])))
+    items = [{"prompt": str(index), "pictures": [{"result_id": image}]} for index, (image, _) in enumerate(images)]
+
+    payload = api.resolve_sources({"kind": "video", "items": items})
+
+    assert [item["pictures"][0]["image"] for item in payload["items"]] == [png for _, png in images]
+
+
+def test_one_batch_item_past_its_budget_is_refused(monkeypatch):
+    from studio.l3_interface_adapters.api import result_media
+
+    api = source_api([1000.0])
+    first, png = finished_image(api)
+    second, _ = finished_image(api)
+    monkeypatch.setattr(result_media, "RESULT_BYTES", len(base64.b64decode(png)) * 2 - 1)
+    items = [{"prompt": "a"}, {"prompt": "b", "pictures": [{"result_id": first}, {"result_id": second}]}]
+
+    with pytest.raises(InvalidJob, match="earlier results one video run reads add up to more than 64 MB"):
+        api.resolve_sources({"kind": "video", "items": items})
+
+
+def test_a_private_batch_item_records_no_references(monkeypatch):
+    video = FakeVideoWithMedia(reviewed=True)
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = source_api([1000.0], reviewed=True)
+    api._video = video
+    image, _ = finished_image(api, owner=OWNER)
+    payload = api.resolve_sources(
+        {"kind": "video", "items": [{"prompt": "a", "pictures": [{"result_id": image}]}]}, OWNER
+    )
+
+    manifest = api.execute_operation(api.reserve(payload, owner=OWNER), payload)
+
+    assert "references" not in manifest["items"][0] and image not in str(manifest)
+
+
+def test_the_record_names_the_role_the_mode_gives_a_track():
+    import base64
+
+    api = source_api([1000.0])
+    wav = base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt ").decode("ascii")
+
+    operation = api.reserve({"kind": "video", "prompt": "a", "audio": {"name": "a.wav", "data": wav}})
+    absent = source_api([1000.0]).reserve(
+        {"kind": "video", "backend": "absent", "prompt": "a", "audio": {"name": "a.wav", "data": wav}}
+    )
+
+    assert operation["references"][0]["role"] == "drive"
+    assert absent["references"][0]["role"] == ""
+
+
+@pytest.mark.parametrize("owner", ["", OWNER])
+def test_a_batch_item_is_read_with_the_same_key_rule(monkeypatch, owner):
+    from studio.l1_entities.errors import OperationMissing
+
+    video = FakeVideoWithMedia(reviewed=True)
+
+    def run_batch(payloads, completed, started, cancelled):
+        for index, payload in enumerate(payloads, 1):
+            started(index, len(payloads))
+            completed(index, video.run(payload))
+
+    monkeypatch.setattr(video, "run_batch", run_batch)
+    api = source_api([1000.0], reviewed=True)
+    api._video = video
+    body = {"kind": "video", "items": [{"prompt": "a"}, {"prompt": "b"}]}
+    batch = api.reserve(body, owner=owner)
+    api.execute_operation(batch, body)
+    named = {"prompt": "c", "references": [{"kind": "video", "result_id": batch["id"], "item": 2}]}
+
+    resolved = api.resolve_sources(named, owner)
+
+    assert resolved["references"][0]["name"] == f"{batch['id']}.mp4"
+    if owner:
+        with pytest.raises(OperationMissing, match="expired or does not exist"):
+            api.resolve_sources(named, "b" * 64)
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        {"pictures": [{"result_id": "someone-elses"}]},
+        {"pictures": [{}]},
+        {"pictures": []},
+        {"pictures": 5},
+        "junk",
+    ],
+)
+def test_a_body_of_any_kind_loses_the_origins_a_client_sent(forged):
+    """A page route runs a body as a video whatever kind it names, so the resolver strips the
+    origins on every branch: a forged one never reaches the record, and a malformed one never
+    breaks the reservation."""
+    api = source_api([1000.0])
+    _, png = finished_image(api)
+    body = {"kind": "image", "prompt": "a", "pictures": [{"name": "a.png", "image": png}], "_reference_origins": forged}
+
+    payload = api.resolve_sources(body)
+    operation = api.reserve({**payload, "kind": "video"})
+
+    assert "_reference_origins" not in payload
+    assert operation["references"][0]["origin"] == "upload"
+    assert "someone-elses" not in str(operation)
+
+
+def test_items_past_the_batch_limit_lose_their_origins_too():
+    api = source_api([1000.0])
+    forged = {"prompt": "a", "_reference_origins": {"pictures": [{}]}}
+
+    payload = api.resolve_sources({"kind": "image", "items": [forged, "x"], "_reference_origins": {}})
+    many = api.resolve_sources({"items": [forged] * 17})
+
+    assert payload == {"kind": "image", "items": [{"prompt": "a"}, "x"]}
+    assert many["items"] == [{"prompt": "a"}] * 17
+
+
+def test_a_result_reference_is_decoded_at_run_like_sent_bytes():
+    """The resolver puts a named result's bytes in the run body before the reservation, so the
+    Run's check on decoded media reads the result itself, as it reads an upload."""
+    import base64
+    from unittest.mock import Mock
+
+    class Recording(DecodingVideo):
+        def __init__(self):
+            super().__init__()
+            self.decoded = []
+
+        def media_facts(self, payload):
+            self.decoded.append(payload)
+            return super().media_facts(payload)
+
+    admission = Mock()
+    admission.coverage.return_value = None
+    video = Recording()
+    api = api_for(FakeController(), video, resource_admission=admission)
+    drawn = {"kind": "video", "prompt": "clip", "width": 512, "height": 288, "num_frames": 73, "frame_rate": 24}
+    clip = api.reserve(drawn)["id"]
+    api.execute_operation(api._operations.get(clip), drawn)
+    image, png = finished_image(api)
+    video.decoded.clear()
+    scored = api.resolve_sources({"kind": "video", "mode": "video_to_audio", "source": {"result_id": clip}})
+    api.execute_operation(api.reserve(scored), scored)
+    drawn_from = api.resolve_sources({**drawn, "prompt": "b", "pictures": [{"result_id": image}]})
+    api.execute_operation(api.reserve(drawn_from), drawn_from)
+
+    source, pictures = video.decoded
+    assert source["source"] == {"name": f"{clip}.mp4", "data": base64.b64encode(b"mp4").decode("ascii")}
+    assert pictures["pictures"] == [{"name": f"{image}.png", "image": png}]
+    assert "result_id" not in str([source["source"], pictures["pictures"]])
+    [checked] = [call.args[0] for call in admission.check.call_args_list]
+    assert checked["source_width"] == 1920
+
+
+@pytest.mark.parametrize(("step", "total"), [(16, 0), (1, 1), (2, 8)])
+def test_music_batch_keeps_the_current_stage_counters(step, total):
+    from unittest.mock import Mock
+
+    from studio.l3_interface_adapters.controllers.music_controller import MusicController
+    from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
+
+    catalog = Mock()
+    catalog.active_id.return_value = "yue_2"
+    catalog.visible_ids.return_value = ["yue_2"]
+    catalog.get.return_value.capabilities.return_value = yue2_capabilities()
+    state = RunProgress(kind="music", running=True, stage="running", step=step, total=total)
+    api = api_for(FakeController(state=state), music=MusicController(Mock(), catalog, Mock()))
+    operation = api.reserve({"kind": "music", "style": "piano", "lyrics": "la", "items": [{"seed": 1}, {"seed": 2}]})
+    api._operations.batch_started(operation["id"], 2, 2)
+    result = api.operation(operation["id"])
+    assert (result["batch_index"], result["batch_total"]) == (2, 2)
+    assert (result["progress"]["step"], result["progress"]["total"]) == (step, total)

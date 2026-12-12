@@ -43,17 +43,29 @@ class AudioEstimate:
 
 def estimate_speech(mode: ModeSpec, job: SpeechJob) -> AudioEstimate:
     """voice-studio.js `estimateText`: the overhead and the real-time factor times the audio
-    length. A mode with a length setting reads it. A mode without one reads the length that
-    its script produces, when the backend measured the seconds per character."""
+    length. A length the request chose wins. Otherwise the figure reads the length that the
+    script produces, when the backend declares how its engine sizes one."""
     estimate = mode.estimate
-    has_seconds = any(param.id == "seconds" for param in mode.params)
-    seconds = float(job.options.get("seconds") or 0)
-    if not seconds and estimate is not None and estimate.seconds_per_character and not has_seconds:
-        seconds = len(job.text) * estimate.seconds_per_character
+    seconds = float(job.options.get("seconds") or 0) or _script_seconds(mode, job.text)
     if estimate is None or not seconds:
         return AudioEstimate("unavailable", len(job.references))
     total = round(estimate.overhead + estimate.rtf * seconds, 1)
     return _constants(len(job.references), round(seconds, 1), estimate.fixed_parts, estimate.overhead, total)
+
+
+def _script_seconds(mode: ModeSpec, text: str) -> float:
+    """voice-studio.js `audioSeconds`: the speech a script produces. `speech_rate` serves a
+    mode whose zero `seconds` asks for the script's own length. `seconds_per_character`
+    serves a mode with no length setting at all."""
+    estimate = mode.estimate
+    if estimate is None:
+        return 0.0
+    if estimate.speech_rate is not None:
+        return estimate.speech_rate.seconds(text)
+    has_seconds = any(param.id == "seconds" for param in mode.params)
+    if estimate.seconds_per_character and not has_seconds:
+        return len(text) * estimate.seconds_per_character
+    return 0.0
 
 
 def estimate_song(estimate: MusicEstimate | None, mode: str, lyrics: str, instrumental: bool) -> AudioEstimate:

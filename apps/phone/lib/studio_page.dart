@@ -11,6 +11,8 @@ import 'l10n/app_localizations.dart';
 import 'notifications.dart';
 import 'incoming_download.dart';
 import 'probe.dart';
+import 'connection_recovery.dart';
+import 'connection_sheet.dart';
 import 'studio_inputs.dart';
 
 PlatformWebViewWidgetCreationParams studioWebViewParameters(
@@ -53,6 +55,42 @@ Future<bool> installPage({
     // The page still works without the insets.
   }
   return false;
+}
+
+const MethodChannel _webView = MethodChannel('open_imagine/webview');
+
+/// Android WebView draws a large grey play image over a clip until its first frame or the
+/// page's own poster arrives. The native side replaces that image with a blank one. The
+/// image is presentation only, so a failure here never stops the page from opening.
+Future<void> blankVideoPoster(int webViewIdentifier) async {
+  try {
+    await _webView.invokeMethod<void>('blankVideoPoster', {
+      'webView': webViewIdentifier,
+    });
+  } on Object catch (error) {
+    debugPrint('The WebView keeps its default video poster ($error).');
+  }
+}
+
+/// Sets up the native view of `platform`, the controller's platform object, then loads the
+/// studio. The poster call lands before the first load, so no clip on the first page shows
+/// the WebView's grey play image.
+Future<void> openStudio({
+  required Object platform,
+  required Future<List<String>> Function(FileSelectorParams params) pickFiles,
+  required Future<void> Function() disableZoom,
+  required Future<void> Function() load,
+}) async {
+  if (platform is AndroidWebViewController) {
+    await platform.setOnShowFileSelector(pickFiles);
+    await platform.setMediaPlaybackRequiresUserGesture(false);
+    // The controller's constructor sends the plugin's chrome client without awaiting it.
+    // The awaited calls above use the same messenger, so that client is in place and the
+    // native side wraps it, not the WebView's default one.
+    await blankVideoPoster(platform.webViewIdentifier);
+  }
+  await disableZoom();
+  await load();
 }
 
 /// How long one load of the page may take before it counts as stuck.
@@ -109,28 +147,25 @@ const _safeAreaStyle =
     " + ':root{--safe-top:0px;--safe-right:0px;--safe-bottom:0px;--safe-left:0px;}';"
     "document.head.appendChild(style); })()";
 
-/// How many probes in a row without an answer mark the studio gone.
-///
-/// The probe is the only liveness check, so this is also how long a phone tolerates a
-/// studio that is slow to answer. Three was too few: freeing a large model, or a radio
-/// that stalls for a moment, cut a connection that would have recovered.
-const int missesBeforeLost = 10;
-
-bool studioIsGone(int misses) => misses >= missesBeforeLost;
-
-/// Whether a probe can say anything about the studio now.
-///
-/// Android blocks the network of an app that is not on screen, the image picker included, so
-/// every probe there missed, and a minute in another app ended a connection that was fine.
-/// Only a probe made on screen counts.
-bool probeCounts(AppLifecycleState? state) =>
-    state == AppLifecycleState.resumed;
+/// Tells the studio page that it runs inside this app, and what the recovery
+/// knows: reachable, reconnecting or unreachable. The page shows its "This phone" row in Settings > Phone only while
+/// the flag is set, and the row's Options button posts to PhoneBridge, which
+/// opens the native connection sheet. The page owns the row's words, so they
+/// follow the page's language.
+String phoneAppFlag(StudioReach reach) =>
+    "document.documentElement.dataset.phoneApp = '${reach.name}';";
 
 class StudioPage extends StatefulWidget {
-  const StudioPage({super.key, required this.port, this.onLost});
+  const StudioPage({
+    super.key,
+    required this.port,
+    required this.restart,
+    required this.pairingUri,
+  });
 
   final int port;
-  final VoidCallback? onLost;
+  final Future<void> Function() restart;
+  final String pairingUri;
 
   @override
   State<StudioPage> createState() => _StudioPageState();
@@ -143,16 +178,18 @@ class _StudioPageState extends State<StudioPage> {
   late final StudioInputs _inputs;
   IncomingDownload? _download;
   bool _loading = true;
-  bool _checking = false;
   bool _reading = false;
-  int _misses = 0;
   // Bumped when the page goes away. A read that finishes afterwards must not post a
   // notification for a run nobody is watching any more.
   int _epoch = 0;
   String? _error;
-  Timer? _heartbeat;
   Timer? _progress;
   late final LoadWatchdog _watchdog;
+  // The recovery banner's state, which the sheet and the page's Settings row repeat.
+  final ValueNotifier<StudioReach> _reach = ValueNotifier(
+    StudioReach.reachable,
+  );
+  final ConnectionSheetDoor _sheet = ConnectionSheetDoor();
 
   String get _origin => 'http://127.0.0.1:${widget.port}';
 
@@ -207,6 +244,12 @@ class _StudioPageState extends State<StudioPage> {
               _receive(message.message);
             },
           )
+          ..addJavaScriptChannel(
+            'PhoneBridge',
+            onMessageReceived: (message) {
+              if (message.message == 'connection') _showConnection();
+            },
+          )
           ..setNavigationDelegate(
             NavigationDelegate(
               onPageStarted: (_) {
@@ -232,6 +275,7 @@ class _StudioPageState extends State<StudioPage> {
                       ? AppLocalizations.of(context).pageSetupFailed
                       : null;
                 });
+                unawaited(_tellPage(phoneAppFlag(_reach.value)));
               },
               onWebResourceError: (error) {
                 if (error.isForMainFrame ?? true) {
@@ -254,26 +298,35 @@ class _StudioPageState extends State<StudioPage> {
             ),
           );
     unawaited(_open());
-    _heartbeat = Timer.periodic(const Duration(seconds: 3), (_) => _check());
     // Android can suspend the WebView while a run continues on the Mac.
     _progress = Timer.periodic(const Duration(seconds: 1), (_) => _read());
+  }
+
+  Future<void> _tellPage(String script) async {
+    try {
+      await _controller.runJavaScript(script);
+    } on Object catch (error) {
+      // The studio still works; only the Settings row stays hidden.
+      debugPrint('The page did not take the app flag (${error.runtimeType}).');
+    }
   }
 
   Future<void> _open() async {
     // Native setup and the load both fail with a PlatformException, and an unhandled
     // asynchronous error leaves the page on a spinner with nothing to press.
     try {
-      final platform = _controller.platform;
-      if (platform is AndroidWebViewController) {
-        await platform.setOnShowFileSelector(_inputs.pickFiles);
-        await platform.setMediaPlaybackRequiresUserGesture(false);
+      await openStudio(
+        platform: _controller.platform,
+        pickFiles: _inputs.pickFiles,
         // The page keeps its own pinch zoom in the image viewer. Browser zoom
         // would scale the whole menu instead.
-        await platform.enableZoom(false);
-      }
-      // Armed before the request: a document that never answers starts no page either.
-      _watchdog.started();
-      await _controller.loadRequest(Uri.parse(_origin));
+        disableZoom: () => _controller.enableZoom(false),
+        load: () {
+          // Armed before the request: a document that never answers starts no page either.
+          _watchdog.started();
+          return _controller.loadRequest(Uri.parse(_origin));
+        },
+      );
     } catch (error) {
       _watchdog.ended(loaded: false);
       if (!mounted) return;
@@ -304,31 +357,6 @@ class _StudioPageState extends State<StudioPage> {
       await RunNotifications.observe(progress, outcome: outcome);
     } finally {
       _reading = false;
-    }
-  }
-
-  Future<void> _check() async {
-    if (_checking) return;
-    if (!probeCounts(WidgetsBinding.instance.lifecycleState)) {
-      _misses = 0;
-      return;
-    }
-    _checking = true;
-    try {
-      if (await probeStudio(widget.port, timeout: const Duration(seconds: 5))) {
-        _misses = 0;
-        return;
-      }
-      _misses++;
-      // A probe that misses is not a studio that is gone. The studio frees a model
-      // while a workspace switch runs, and the phone's own radio can stall too, so a
-      // few misses are normal. Only a minute of them ends the connection.
-      if (!studioIsGone(_misses)) return;
-      _heartbeat?.cancel();
-      widget.onLost?.call();
-      if (mounted) Navigator.of(context).pop();
-    } finally {
-      _checking = false;
     }
   }
 
@@ -374,57 +402,99 @@ class _StudioPageState extends State<StudioPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  void _showConnection() {
+    // The bridge can deliver a message after the page has gone.
+    if (!mounted) return;
+    final text = AppLocalizations.of(context);
+    unawaited(
+      _sheet.show(
+        context,
+        state: _reach,
+        copy: () async {
+          await Clipboard.setData(ClipboardData(text: widget.pairingUri));
+          _notify(text.connectionCodeCopied);
+        },
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _epoch++;
     _inputs.dispose();
-    _heartbeat?.cancel();
     _progress?.cancel();
     _watchdog.dispose();
+    _reach.dispose();
     unawaited(RunNotifications.clear());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark.copyWith(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: Colors.transparent,
-      ),
-      child: Scaffold(
-        body: SafeArea(
-          child: Stack(
-            children: [
-              WebViewWidget.fromPlatformCreationParams(
-                params: studioWebViewParameters(_controller),
-              ),
-              if (_loading) const Center(child: CircularProgressIndicator()),
-              if (_error != null)
-                Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyLarge,
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () {
-                          setState(() {
-                            _loading = true;
-                            _error = null;
-                          });
-                          unawaited(_open());
-                        },
-                        child: Text(AppLocalizations.of(context).retry),
-                      ),
-                    ],
-                  ),
+    final text = AppLocalizations.of(context);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        // The studio is the root experience. Back leaves the app instead of
+        // showing a launcher behind it.
+        await SystemNavigator.pop();
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark.copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Colors.transparent,
+        ),
+        child: Scaffold(
+          body: SafeArea(
+            child: Stack(
+              children: [
+                WebViewWidget.fromPlatformCreationParams(
+                  params: studioWebViewParameters(_controller),
                 ),
-            ],
+                if (_loading) const Center(child: CircularProgressIndicator()),
+                if (_error != null)
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyLarge,
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () {
+                            setState(() {
+                              _loading = true;
+                              _error = null;
+                            });
+                            unawaited(_open());
+                          },
+                          child: Text(text.retry),
+                        ),
+                      ],
+                    ),
+                  ),
+                ConnectionRecovery(
+                  probe: () => probeStudio(
+                    widget.port,
+                    timeout: const Duration(seconds: 5),
+                  ),
+                  restart: widget.restart,
+                  reconnecting: text.reconnecting,
+                  offline: text.couldNotReach,
+                  retry: text.retry,
+                  leave: text.showOptions,
+                  onLeave: () => Navigator.of(context).pop('offline'),
+                  onState: (reach) {
+                    _reach.value = reach;
+                    unawaited(_tellPage(phoneAppFlag(reach)));
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),

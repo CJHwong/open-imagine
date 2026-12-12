@@ -18,20 +18,20 @@ const sections = [
 ];
 const icon = (name) =>
   `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
-dialog.innerHTML = `<header class="settings-header"><div><span class="settings-eyebrow">OPEN IMAGINE / ${tr("eyebrow")}</span><h2 id="settings-title">${tr("title")}</h2></div><button type="button" class="settings-close" aria-label="${tr("close")}">${icon("x")}</button></header>
-<div class="settings-layout"><nav class="settings-nav" role="tablist" aria-label="${tr("sections")}">${sections.map(([id, glyph]) => `<button type="button" role="tab" id="settings-tab-${id}" aria-controls="settings-panel-${id}" aria-selected="false" data-section="${id}">${icon(glyph)}<span>${tr(id)}</span><span class="settings-nav-arrow">›</span></button>`).join("")}<p>${tr("sidebarNote")}</p></nav>
+dialog.innerHTML = `<header class="settings-header"><h2 id="settings-title">${tr("title")}</h2><button type="button" class="settings-close" aria-label="${tr("close")}">${icon("x")}</button></header>
+<div class="settings-layout"><nav class="settings-nav" role="tablist" aria-label="${tr("sections")}">${sections.map(([id, glyph]) => `<button type="button" role="tab" id="settings-tab-${id}" aria-controls="settings-panel-${id}" aria-selected="false" data-section="${id}">${icon(glyph)}<span>${tr(id)}</span><span class="settings-nav-arrow">›</span></button>`).join("")}</nav>
 <div class="settings-content">
 <section role="tabpanel" id="settings-panel-appearance" aria-labelledby="settings-tab-appearance" hidden><div class="settings-section-heading"><span class="settings-scope">${tr("browser")}</span><h3>${tr("appearanceTitle")}</h3><p>${tr("appearanceNote")}</p></div><h4>${tr("theme")}</h4><div class="settings-theme-grid" role="radiogroup" aria-label="${tr("theme")}"></div><div class="settings-card"><div><h4>${tr("language")}</h4><p>${tr("languageNote")}</p></div><div class="settings-languages" role="radiogroup" aria-label="${tr("language")}"></div></div></section>
-<section role="tabpanel" id="settings-panel-generation" aria-labelledby="settings-tab-generation" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("generationTitle")}</h3><p>${tr("generationNote")}</p></div><div class="settings-card"><div><h4>${tr("memoryTitle")}</h4><p>${t("settings.memory.help")}</p></div><button type="button" id="require-memory-estimate-toggle" role="switch" aria-checked="true" aria-label="${t("settings.memory.require")}" disabled><span></span></button></div><p class="settings-note">${tr("memoryNote")}</p><div class="settings-card"><div><h4>${tr("release.title")}</h4><p id="release-memory-state" aria-live="polite"></p></div><button type="button" id="release-memory" class="btn" disabled>${tr("release.action")}</button></div><div id="settings-reset" class="settings-tools"></div></section>
+<section role="tabpanel" id="settings-panel-generation" aria-labelledby="settings-tab-generation" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("generationTitle")}</h3><p>${tr("generationNote")}</p></div><div class="settings-card"><div><h4>${tr("memoryTitle")}</h4><p>${t("settings.memory.help")}</p></div><button type="button" id="require-memory-estimate-toggle" role="switch" aria-checked="true" aria-label="${t("settings.memory.require")}" class="settings-switch" disabled></button></div><div class="settings-card"><div><h4>${tr("release.title")}</h4><p id="release-memory-state" aria-live="polite"></p></div><button type="button" id="release-memory" class="btn" disabled>${tr("release.action")}</button></div></section>
 <section role="tabpanel" id="settings-panel-library" aria-labelledby="settings-tab-library" hidden><div class="settings-section-heading"><span class="settings-scope">${tr("browser")}</span><h3>${tr("libraryTitle")}</h3><p>${tr("libraryNote")}</p></div><div id="settings-library-controls" class="settings-tools"></div></section>
-<section role="tabpanel" id="settings-panel-storage" aria-labelledby="settings-tab-storage" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("storageTitle")}</h3><p>${tr("storageNote")}</p></div><div class="settings-storage-summary"><div><span>${tr("diskUsage")}</span><strong id="settings-storage-total">${tr("loading")}</strong></div><button type="button" id="settings-storage-refresh">${tr("refresh")}</button></div><div id="settings-storage-models"></div><label class="settings-runtime"><input type="checkbox" id="settings-include-runtime">${tr("includeRuntime")}</label><p class="settings-note">${tr("protectedNote")}</p><button type="button" class="settings-primary" id="settings-review" disabled>${tr("review")}</button><div id="settings-cleanup-preview" hidden><h4>${tr("reviewTitle")}</h4><div id="settings-cleanup-items"></div><p class="settings-note">${tr("reinstallNote")}</p><button type="button" class="settings-danger" id="settings-remove">${tr("remove")}</button><button type="button" id="settings-back">${tr("back")}</button></div></section>
-<section role="tabpanel" id="settings-panel-phone" aria-labelledby="settings-tab-phone" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("phoneTitle")}</h3><p>${tr("phoneNote")}</p></div><div class="settings-card"><div><h4>${tr("phoneCode")}</h4><p>${tr("phoneCodeNote")}</p></div><button type="button" id="settings-phone-open">${tr("phoneOpen")}</button></div></section>
+<section role="tabpanel" id="settings-panel-storage" aria-labelledby="settings-tab-storage" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("storageTitle")}</h3><p>${tr("storageNote")}</p></div><div class="settings-storage-summary"><div><span>${tr("diskUsage")}</span><strong id="settings-storage-total">${tr("loading")}</strong></div><button type="button" id="settings-storage-refresh">${tr("refresh")}</button></div><div id="settings-storage-models"></div><label class="settings-runtime"><span>${tr("includeRuntime")}</span><input type="checkbox" role="switch" id="settings-include-runtime" class="settings-switch"></label><p class="settings-note">${tr("protectedNote")}</p><button type="button" class="settings-primary" id="settings-review" disabled>${tr("review")}</button><div id="settings-cleanup-preview" hidden><h4>${tr("reviewTitle")}</h4><div id="settings-cleanup-items"></div><p class="settings-note">${tr("reinstallNote")}</p><button type="button" class="settings-danger" id="settings-remove">${tr("remove")}</button><button type="button" id="settings-back">${tr("back")}</button></div></section>
+<section role="tabpanel" id="settings-panel-phone" aria-labelledby="settings-tab-phone" hidden><div class="settings-section-heading"><span class="settings-scope shared">${tr("everyone")}</span><h3>${tr("phoneTitle")}</h3><p>${tr("phoneNote")}</p></div><p id="settings-phone-local">${t("connect.local")}</p><div class="settings-card" id="settings-phone-pair"><div><h4>${tr("phoneCode")}</h4><p>${tr("phoneCodeNote")}</p></div><button type="button" id="settings-phone-open">${tr("phoneOpen")}</button></div><div class="settings-card" id="settings-phone-app" hidden><div><h4><span class="settings-phone-app-dot" aria-hidden="true"></span>${tr("phoneAppTitle")}</h4><p id="settings-phone-app-state" aria-live="polite"></p></div><button type="button" id="settings-phone-app-options" class="btn">${tr("phoneAppOptions")}</button></div></section>
 <p id="settings-status" role="status" aria-live="polite"></p><p id="settings-error" role="alert" hidden></p></div></div>
-<footer class="settings-footer"><span>${tr("footer")}</span><div id="settings-api"></div><button type="button" id="settings-done">${tr("done")}</button></footer>`;
+<footer class="settings-footer"><div id="settings-api"></div><button type="button" id="settings-done">${tr("done")}</button></footer>`;
 document.body.append(dialog);
 const find = (selector) => dialog.querySelector(selector);
 const menu = document.getElementById("theme-menu");
-let target = find("#settings-library-controls");
+const target = find("#settings-library-controls");
 // Existing controls keep their IDs, saved values and event handlers.
 for (const node of [...menu.children]) {
   if (node.matches("[data-theme]")) {
@@ -54,20 +54,20 @@ for (const node of [...menu.children]) {
   } else if (node.id === "api-spec") {
     node.setAttribute("role", "button");
     find("#settings-api").append(node);
-  } else if (node.matches(".menu-head")) {
-    if (node.textContent === t("page.reset.menu"))
-      target = find("#settings-reset");
-    else if (
-      node.textContent === t("page.keep.images") ||
-      node.textContent === t("page.gallery.file")
-    ) {
-      target = find("#settings-library-controls");
-      target.append(node);
-    }
+  } else if (
+    node.matches(".menu-head") &&
+    [t("page.keep.images"), t("page.gallery.file")].includes(node.textContent)
+  ) {
+    target.append(node);
   } else if (node.matches("button")) {
-    if (node.getAttribute("role") === "menuitemcheckbox")
+    // An on/off item reads as the same switch as every other on/off setting here.
+    if (node.getAttribute("role") === "menuitemcheckbox") {
       node.setAttribute("role", "switch");
-    else node.setAttribute("role", "button");
+      const track = document.createElement("span");
+      track.className = "settings-switch";
+      track.setAttribute("aria-hidden", "true");
+      node.append(track);
+    } else node.setAttribute("role", "button");
     target.append(node);
   }
 }
@@ -166,7 +166,13 @@ async function refreshResident() {
     for (const workspace of ["image", "video", "voice", "music"]) {
       for (const backend of studio[workspace]?.backends || []) names.set(backend.id, backend.name);
     }
-    const resident = (studio.memory?.resident || []).map((id) => names.get(id) || id);
+    // A kept prompt rewriter is listed under its backend's id with a ":rewriter" suffix.
+    const named = (id) => {
+      const [backend, part] = id.split(":");
+      if (part === "rewriter" && names.has(backend)) return tr("release.rewriter", { name: names.get(backend) });
+      return names.get(id) || id;
+    };
+    const resident = (studio.memory?.resident || []).map(named);
     releaseState.textContent = resident.length
       ? tr("release.loaded", {
           names: new Intl.ListFormat(document.documentElement.lang || undefined).format(resident),
@@ -195,6 +201,28 @@ release.addEventListener("click", async () => {
   }
   await refreshResident();
 });
+// The Android app sets data-phone-app while it shows this page: "reachable" while the studio
+// answers, "reconnecting" during an outage, "unreachable" once its recovery gives up. A browser sets neither the flag nor the bridge, so
+// the card stays hidden there. Options opens the app's own connection sheet.
+const phoneApp = find("#settings-phone-app");
+const phoneAppState = find("#settings-phone-app-state");
+const PHONE_APP_WORDS = {
+  reachable: "phoneAppReachable",
+  reconnecting: "phoneAppReconnecting",
+  unreachable: "phoneAppUnreachable",
+};
+function showPhoneApp() {
+  const words = PHONE_APP_WORDS[document.documentElement.dataset.phoneApp];
+  phoneApp.hidden = !(words && window.PhoneBridge);
+  if (words) phoneAppState.textContent = tr(words);
+}
+new MutationObserver(showPhoneApp).observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ["data-phone-app"],
+});
+showPhoneApp();
+find("#settings-phone-app-options").addEventListener("click", () => window.PhoneBridge?.postMessage("connection"));
+
 function open() {
   closeMenus();
   dialog.showModal();
@@ -267,30 +295,18 @@ dialog.addEventListener("keydown", (event) => {
   items[next].click();
   items[next].focus();
 });
+// Disk sizes count in GB of 1e9 bytes, as the download footer does. Memory alone reads GiB.
+// Round before the unit is picked: 999,950,000 bytes rounds to 1,000.0 MB, which is 1 GB.
 function bytes(value) {
-  const unit =
-    value >= 1024 ** 3
-      ? "GB"
-      : value >= 1024 ** 2
-        ? "MB"
-        : value >= 1024
-          ? "KB"
-          : "B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let power = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(value || 1) / 3)));
+  if (power < units.length - 1 && Math.round((value / 1000 ** power) * 10) / 10 >= 1000) power++;
   return (
     new Intl.NumberFormat(document.documentElement.lang, {
       maximumFractionDigits: 1,
-    }).format(
-      value /
-        (unit === "GB"
-          ? 1024 ** 3
-          : unit === "MB"
-            ? 1024 ** 2
-            : unit === "KB"
-              ? 1024
-              : 1),
-    ) +
+    }).format(value / 1000 ** power) +
     " " +
-    unit
+    units[power]
   );
 }
 function resetPlan() {
@@ -300,6 +316,39 @@ function resetPlan() {
   find("#settings-cleanup-preview").hidden = true;
   find("#settings-review").hidden = false;
   find("#settings-review").disabled = !selected.size;
+}
+// What a model's size is made of, folded under its row. A shared item names the other
+// models that need it, because removing this model alone keeps that item on disk.
+function storedFiles(model, assets) {
+  const fold = document.createElement("details");
+  fold.className = "settings-model-files";
+  const summary = document.createElement("summary");
+  summary.textContent = tr("storedItems", {count: assets.length});
+  fold.append(summary);
+  for (const asset of assets) {
+    const item = document.createElement("div");
+    item.className = "settings-model-file";
+    const name = document.createElement("strong"),
+      where = document.createElement("small"),
+      size = document.createElement("span");
+    name.textContent = asset.label;
+    where.textContent = asset.location;
+    size.className = "settings-model-size";
+    size.textContent = bytes(asset.bytes);
+    const copy = document.createElement("span");
+    copy.append(name, where);
+    const others = asset.models
+      .filter((id) => id !== model.id)
+      .map((id) => inventory.models.find((one) => one.id === id)?.name || id);
+    if (others.length) {
+      const shared = document.createElement("small");
+      shared.textContent = tr("sharedWith", {models: others.join(", ")});
+      copy.append(shared);
+    }
+    item.append(copy, size);
+    fold.append(item);
+  }
+  return fold;
 }
 async function refreshStorage() {
   if (saving) return;
@@ -354,7 +403,7 @@ async function refreshStorage() {
         assets.reduce((sum, asset) => sum + asset.bytes, 0),
       );
       row.append(checkbox, copy, size);
-      list.append(row);
+      list.append(row, storedFiles(model, assets));
     }
   } catch (error) {
     notice(error.message, true);

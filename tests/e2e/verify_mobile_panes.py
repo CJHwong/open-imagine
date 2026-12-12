@@ -1,5 +1,6 @@
 """Check the narrow-window panes: preview, gallery and controls, one at a time.
 
+Use a fresh stub with Qwen-Image-2.1-Turbo for the five Edit resolutions.
 Run: uv run --with playwright python tests/e2e/verify_mobile_panes.py <port>
 """
 
@@ -15,6 +16,38 @@ def check(name, passed, detail=""):
     print(("PASS " if passed else "FAIL ") + name + ((" " + detail) if detail else ""), flush=True)
     if not passed:
         failures.append(name)
+
+
+def check_intermediate_layout(browser, lang):
+    page = browser.new_page(viewport={"width": 935, "height": 1094})
+    page.goto(f"{BASE}/?workspace=image&lang={lang}")
+    page.locator("label[for=mode-edit]").click()
+    sizes = page.locator("#edit-sizes")
+    sizes.locator("button").first.wait_for()
+    for width in (901, 935, 1024, 1100, 1101, 1440, 600, 900):
+        page.set_viewport_size({"width": width, "height": 1094})
+        if width > 900:
+            separated = page.evaluate("""() => {
+              const box = id => document.getElementById(id).getBoundingClientRect();
+              const tabs = box('workspace-tabs');
+              return box('backend-toggle').right <= tabs.left && tabs.right <= box('guide-toggle').left
+                && box('theme-toggle').right <= box('controls-panel').left;
+            }""")
+            check(f"{lang} {width}px: model, tabs and Help have separate targets", separated)
+        layout = sizes.evaluate("""group => {
+          const rows = new Map();
+          const fits = [...group.querySelectorAll('button')].every(button => {
+            rows.set(button.offsetTop, (rows.get(button.offsetTop) || 0) + 1);
+            return button.scrollWidth <= button.clientWidth + 1;
+          });
+          return {fits, rows: [...rows.values()]};
+        }""")
+        check(
+            f"{lang} {width}px: size labels fit and rows are balanced",
+            layout["fits"] and layout["rows"] in ([[5]] if width > 900 else [[5], [3, 2]]),
+            str(layout),
+        )
+    page.close()
 
 
 with sync_playwright() as tool:
@@ -73,6 +106,28 @@ with sync_playwright() as tool:
         "a wide window keeps the form and the stage",
         page.locator("#form").is_visible() and page.locator("#image-stage").count() >= 0,
     )
+    # Touch browsers can leave :hover on the last button tapped.
+    for width, touch in ((600, True), (800, False), (900, True)):
+        middle = browser.new_page(viewport={"width": width, "height": 900}, has_touch=touch)
+        middle.goto(BASE + "/?workspace=video")
+        toggle = middle.locator("#controls-toggle")
+        toggle.wait_for()
+        panel = middle.locator("#controls-panel")
+        press = toggle.tap if touch else toggle.click
+        for shown in (False, True):
+            press()
+            toggle.evaluate("el => el.getAnimations().forEach(animation => animation.finish())")
+            fill = toggle.evaluate("el => getComputedStyle(el).backgroundColor")
+            check(
+                f"at {width}px the Controls highlight follows the panel (shown={shown})",
+                panel.is_visible() == shown
+                and toggle.get_attribute("aria-pressed") == str(shown).lower()
+                and (fill != "rgba(0, 0, 0, 0)") == shown,
+                fill,
+            )
+        middle.close()
+    for lang in ("en", "zh-TW"):
+        check_intermediate_layout(browser, lang)
     browser.close()
 
 if failures:

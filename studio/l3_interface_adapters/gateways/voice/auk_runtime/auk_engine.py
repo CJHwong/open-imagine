@@ -24,11 +24,15 @@ import numpy as np
 import soundfile
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
-from studio.l1_entities.voice_capabilities import Capabilities
+from studio.l1_entities.voice_capabilities import HAN, Capabilities
 from studio.l1_entities.voice_job import SpeechJob, SpeechResult
 from studio.l3_interface_adapters.gateways.stdio_child import StdioChild
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import HAN, chunk_text, estimate_seconds
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import (
+    REQUESTED_CALL_SECONDS,
+    chunk_text,
+    estimate_seconds,
+)
 from studio.l3_interface_adapters.gateways.voice.wav_audio import to_wav
 
 GAP_SECONDS = 0.2  # the silence between two joined calls
@@ -63,8 +67,11 @@ def _join(clips: list[bytes]) -> tuple[bytes, float, int]:
 
 
 class AukEngine:
-    def __init__(self, child: StdioChild, variant: str, capabilities: Capabilities | None = None):
+    def __init__(
+        self, child: StdioChild, variant: str, *, chunk_seconds: float, capabilities: Capabilities | None = None
+    ):
         self._child = child
+        self._chunk_seconds = chunk_seconds
         self._capabilities = capabilities or auk_capabilities(variant)
         self._voice_samples: dict[tuple[str, bool, bool], bytes] | None = None
 
@@ -95,11 +102,13 @@ class AukEngine:
         """clone and design: one clone call per chunk, in order, then one clip."""
         voice = str(job.options.get("voice", "")).strip()
         if job.mode == "design" and not voice:
-            raise InvalidJob("Describe the voice to build under voice.")
-        chunks = chunk_text(job.text)
+            raise InvalidJob("Describe the voice to build in Voice description.", "voice.design_voice")
+        chunks = chunk_text(job.text, self._chunk_seconds if seconds is None else REQUESTED_CALL_SECONDS)
         if seconds is not None and len(chunks) > 1:
             raise InvalidJob(
-                f"seconds sets the length of one call, but this text needs {len(chunks)}. Set it to 0, or shorten the text."
+                f"seconds sets the length of one call, but this text needs {len(chunks)}. Set it to 0, or shorten the text.",
+                "voice.seconds_calls",
+                count=str(len(chunks)),
             )
         convert = job.options.get("convert", "tw2s") == "tw2s"
         samples = self._voice_samples
@@ -147,5 +156,9 @@ class AukEngine:
             "seconds": seconds,
             "seed": job.seed,
             "convert": convert,
+            # The CUDA engine draws noise when it encodes a reference, before it seeds its own
+            # sampler. A reference the user sent is seeded from the job, so a clone or an edit
+            # repeats. A design's own sample is left as it was, so a design keeps its bytes.
+            "seed_reference": bool(job.references) and audio is not None,
         }
         return self._child.request(payload, on_step, should_stop)

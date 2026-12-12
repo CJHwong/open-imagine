@@ -13,19 +13,42 @@ import {galleryBatch, galleryView, neighbourOf, rememberGalleryView} from '../li
 import {openSheet, dismissSheet} from '../lib/sheet.js';
 import {openRunSheet, openResultSheet} from '../lib/run-sheet.js';
 import {t, plural} from '../lib/i18n.js';
+import {seconds as formatTime} from '../lib/time-format.js';
 import {navigate} from '../lib/navigation.js';
 import {importBusyTile, isImageFile, readImageFile} from '../lib/image-import.js';
-import {insertLabel, renderPictureTray} from './video-picture-tray.js';
+import {insertLabel, labelButton, relabelPrompt, renderReferenceTray, strayLabels, updateTrayLabels} from './video-picture-tray.js';
+import {clipFacts, clipHasSound, trackSeconds} from '../lib/media-facts.js';
+import './audio-card.js';
+
+const phonePlayer = window.matchMedia('(max-width: 599px)');
+const PHONE_CONTROLS = 'nofullscreen nodownload noplaybackrate noremoteplayback';
 
 let nextClipId = 1;
+// A public result stays on the server ten minutes at most, and less once its limits fill
+// (API.md, "Tabs and retained results"); its run's `references` record goes with it. A result
+// younger than five minutes goes by its id unchecked.
+const RESULT_KEPT_MS = 10 * 60 * 1000;
+const RESULT_FRESH_MS = 5 * 60 * 1000;
+// What the page learned of each earlier result, for its lifetime. A result the studio no
+// longer holds never comes back, so that answer stays. One it holds expires on its own clock,
+// so that answer is reused for a minute only: a plan on every form change asks once.
+const RESULT_HELD_RECHECK_MS = 60 * 1000;
+const resultChecks = new Map();
 
-function formatTime(seconds) {
-  const tenths = Math.floor(Math.max(0, seconds) * 10);
-  const minutes = Math.floor(tenths / 600);
-  const wholeSeconds = Math.floor(tenths / 10) % 60;
-  return String(minutes).padStart(2, '0') + ':'
-    + String(wholeSeconds).padStart(2, '0') + '.' + tenths % 10;
+// Whether the studio no longer holds a result. A network fault proves nothing, so it reads as
+// held and is not kept: the run then reports whatever the studio answers.
+async function resultGone(id, now) {
+  const known = resultChecks.get(id);
+  if (known && (known.gone || now - known.at < RESULT_HELD_RECHECK_MS)) return known.gone;
+  const answer = await fetch('/api/v1/operations/' + encodeURIComponent(id), {cache: 'no-store'}).catch(() => null);
+  if (!answer) return false;
+  const gone = answer.status === 404;
+  resultChecks.set(id, {gone, at: now});
+  return gone;
 }
+// The plan names the source clip and a track sent in the track's field by these ids.
+const SOURCE_ENTRY = 'source';
+const SLOT_ENTRY = 'track';
 
 function isVideoFile(file) {
   return file.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name);
@@ -61,6 +84,8 @@ function videoMetadata(settings, result = {}) {
     prompt: settings.prompt || '',
     pipeline: settings.pipeline || '',
     audio: settings.audioName || '',
+    // Whether the run left a `references` record, which the restore door reads.
+    keptMedia: Boolean(settings.keptMedia),
     look: settings.look || '',
     // The page that sent the run names the picks by label. A clip taken in from an operation
     // has only the ids it was sent with, so it names them by id.
@@ -70,10 +95,24 @@ function videoMetadata(settings, result = {}) {
     height: Number(result.height ?? settings.height ?? 0),
     numFrames: Number(result.num_frames ?? settings.numFrames ?? 0),
     frameRate: Number(result.frame_rate ?? settings.frameRate ?? 0),
+    // The length the studio measured. A clip whose rate varies has no whole rate that gives it.
+    duration: Number(result.duration ?? settings.duration ?? 0) || null,
+    // The LoRAs the run applied only in part, as the studio reported them.
+    loraSkips: Array.isArray(result.lora_skips) ? result.lora_skips
+      : Array.isArray(settings.loraSkips) ? settings.loraSkips : [],
+    // The lines the picked LoRAs' authors ask a clip to carry, as the page that sent it saw them.
+    loraCredits: Array.isArray(settings.loraCredits) ? settings.loraCredits : [],
     seed: Number.isInteger(seed) ? seed : null,
     elapsedSeconds: Number(settings.elapsedSeconds) || 0,
     references: references,
   };
+}
+
+// A clip's length: the one the studio measured, or, for a clip saved before it reported one,
+// its frames at its rate.
+function clipSeconds(metadata) {
+  if (metadata.duration) return metadata.duration;
+  return metadata.numFrames && metadata.frameRate ? metadata.numFrames / metadata.frameRate : 0;
 }
 
 async function createVideoThumbnail(sourceUrl) {
@@ -147,6 +186,44 @@ function releaseClipUrls(clip) {
   if (clip.thumbnailUrl) URL.revokeObjectURL(clip.thumbnailUrl);
 }
 
+// A clip or a track in the tray plays from an object URL, which a draft cannot keep, so it is
+// made again from the file when the entry comes back.
+// The fields that name an earlier result in a run body: its id and, in a batch, its item.
+function resultFields(media) {
+  return media.item ? {result_id: media.resultId, item: media.item} : {result_id: media.resultId};
+}
+
+// One medium of an earlier result, read the way the studio reads it for a run: a batch's
+// manifest leads to its item's route, and a run that made several images names one by `item`.
+// Returns the answer and which of its images is meant, or null when the result is gone.
+async function readResult(id, item) {
+  const route = '/api/v1/operations/' + encodeURIComponent(id);
+  const answer = await fetch(route + '/result', {cache: 'no-store'});
+  if (!answer.ok) return null;
+  if (!(answer.headers.get('Content-Type') || '').includes('json')) return {answer, image: 1};
+  const manifest = await answer.clone().json().catch(() => null);
+  if (!Array.isArray(manifest?.items)) return {answer, image: item || 1};
+  const itemAnswer = await fetch(route + '/items/' + (item || 1) + '/result', {cache: 'no-store'});
+  return itemAnswer.ok ? {answer: itemAnswer, image: 1} : null;
+}
+
+// The picture at a place in an image result.
+async function restoredImage(answer, place) {
+  const document = await answer.json().catch(() => null);
+  const image = Array.isArray(document?.images) ? document.images[place - 1] : null;
+  const base64 = typeof image?.png_base64 === 'string' ? image.png_base64 : '';
+  return base64 ? {base64, src: 'data:image/png;base64,' + base64} : null;
+}
+
+function withEntryUrl(entry) {
+  return entry.file && entry.kind !== 'picture' ? {...entry, url: URL.createObjectURL(entry.file)} : entry;
+}
+
+function releaseEntryUrl(entry) {
+  if (entry.url) URL.revokeObjectURL(entry.url);
+  if (entry.thumbnailUrl) URL.revokeObjectURL(entry.thumbnailUrl);
+}
+
 function videoExportMetadata(clip, file) {
   const metadata = clip.metadata || {};
   return {
@@ -186,23 +263,66 @@ function atEnd(video) {
 class VideoStudio extends LitElement {
   clips = [];
   imageReferences = [];
-  // Pictures of who or what the clip shows, on no frame. The page sets the rules from the mode:
-  // how many it takes, whether they sit beside keyframes, whether the track is one of them, and
-  // whether a keyframe goes only on the first or the last frame.
-  pictures = [];
+  // The References tray, in the order the run sends it: pictures of who or what the clip shows,
+  // reference clips and audio references, each on no frame of its own. Each entry keeps a stable
+  // id, so its label can follow it when the order changes. The page sets the rules from the
+  // mode: which kinds it takes and how many, whether they sit beside keyframes, and whether a
+  // keyframe goes only on the first or the last frame. An entry the mode does not take stays,
+  // marked, and the run waits until it goes.
+  trayEntries = [];
+  // The mode's kinds by tray kind, each a reference kind from the record or null.
+  trayKinds = {picture: null, video: null, audio: null};
+  listsMedia = false;
+  maxMediaReferences = null;
+  modeLabel = '';
+  // The plan's names for each entry id, the notes it adds, and the prompt labels that point at
+  // nothing since the last answer.
+  planLabels = new Map();
+  labelNotes = [];
+  labelFlags = [];
+  planError = '';
   maxPictures = 0;
   picturesWithKeyframes = false;
+  clipsWithKeyframes = false;
+  // The clip or track that plays in its tray row, one at a time.
+  trayPlayer = null;
+  slotPlayer = null;
+  entryThumbnailsPending = new Set();
+  audioSeconds = new WeakMap();
+  // On an empty form of a one-kind model, what the next image becomes.
+  intakeKind = 'picture';
   referenceAudio = false;
+  audioRoleRequired = false;
+  // The roles this mode reads a track in, the role of the track in the Audio slot, and where a
+  // soundtrack starts. An audio reference is a tray entry; the slot holds the soundtrack, or on
+  // a mode that lists no media, the one track the run sends.
+  audioRoles = [];
+  audioRole = '';
+  defaultAudioRole = '';
+  audioStart = 0;
+  driveKind = null;
+  numberedKeyframes = false;
+  numberedKeyframesBesidePictures = true;
+  // The modes a gallery clip can go to, and the word a source mode's bar uses for its own.
+  clipModes = [];
+  clipActionLabel = '';
   keyframesAtEnds = false;
+  // The pictures among the tray's entries, in their order.
+  get pictures() {
+    return this.trayEntries.filter((entry) => entry.kind === 'picture');
+  }
+
   // The track a generate run follows, as the file the person chose. The form keeps the file
   // rather than its bytes: a three minute track is read once, when the run is sent.
   audio = null;
   // Set by the page from the mode. An edit changes a clip and takes no image references, so
   // the media door refuses an image while it is on.
   needsClip = false;
+  sourceLabel = false;
   // Whether the empty stage may offer the templates. The page sets it from the mode and the
   // capabilities: an edit's prompt is the effect's own words, so templates stay away there.
   templateShortcut = false;
+  takesClip = true;
   galleryStore = null;
   keepEnabled = true;
   // Whether the browser promised to keep the store. `null` is "not asked yet"; the gallery's
@@ -279,6 +399,7 @@ class VideoStudio extends LitElement {
     this.addEventListener('error', this.onMediaError, true);
     document.addEventListener('paste', this.handleDocumentPaste);
     document.addEventListener('keydown', this.handleDocumentKeydown);
+    document.getElementById('video-prompt')?.addEventListener('input', this.handlePromptInput);
     if (this.sourcePanel) {
       this.sourcePanel.addEventListener('click', this.handleSourceClick);
       this.sourcePanel.addEventListener('change', this.handleSourceChange);
@@ -305,6 +426,7 @@ class VideoStudio extends LitElement {
   disconnectedCallback() {
     this.removeEventListener('click', this.onComponentClick);
     this.removeEventListener('keydown', this.onOutputKeydown);
+    document.getElementById('video-prompt')?.removeEventListener('input', this.handlePromptInput);
     this.removeEventListener('change', this.onComponentChange);
     this.removeEventListener('input', this.onComponentInput);
     this.removeEventListener('loadedmetadata', this.onMetadata, true);
@@ -347,7 +469,7 @@ class VideoStudio extends LitElement {
     this.renderImageReferences();
     this.renderSourceVideos();
     this.renderSelectedClip();
-    const preview = this.querySelector('#video-preview-root');
+    const preview = this.querySelector('#video-preview-content-root');
     if (preview) {
       this.previewResizeObserver = new ResizeObserver(() => this.fitVideoMonitor());
       this.previewResizeObserver.observe(preview);
@@ -442,6 +564,28 @@ class VideoStudio extends LitElement {
     });
   }
 
+  // A reference clip's thumb is a <video> that a browser may leave blank until it plays, so
+  // it gets the source slot's first frame as its poster (V-19).
+  // A sound toggle or a stale result replaces the entry with a copy while the frame is read,
+  // so the capture is keyed by the entry's id and lands on the entry that holds it now.
+  createEntryThumbnail(entry) {
+    const id = entry.id;
+    if (this.entryThumbnailsPending.has(id)) return;
+    this.entryThumbnailsPending.add(id);
+    createVideoThumbnail(entry.url).then((thumbnail) => {
+      this.entryThumbnailsPending.delete(id);
+      const current = this.trayEntries.find((one) => one.id === id);
+      if (!current) return;
+      current.thumbnailUrl = URL.createObjectURL(thumbnail);
+      this.renderPictures();
+    }).catch((error) => {
+      this.entryThumbnailsPending.delete(id);
+      const current = this.trayEntries.find((one) => one.id === id);
+      if (current) current.thumbnailError = true;
+      console.warn('The reference clip has no thumbnail:', error);
+    });
+  }
+
   createThumbnail(clip) {
     // A source clip wants one too, and a redraw arrives per state change, so the flag
     // keeps a second capture off a clip whose first one is still running.
@@ -479,6 +623,7 @@ class VideoStudio extends LitElement {
       model: settings.modelName,
       mode: settings.mode,
       request: settings,
+      memoryCheck: settings.memoryCheck,
       live: () => {
         const progress = this.generationProgress || {};
         return {
@@ -580,7 +725,10 @@ class VideoStudio extends LitElement {
 
   inputSnapshot() {
     const clip = this.clips.find(item => item.id === this.editTargetId);
-    return {imageReferences: this.imageReferences, pictures: this.pictures, audio: this.audio,
+    // `pictures` stays beside `tray` so a draft read by an older page still finds them.
+    const tray = this.trayEntries.map(({url, thumbnailUrl, thumbnailError, previewing, ...kept}) => kept);
+    return {planLabels: [...this.planLabels], labelFlags: this.labelFlags,
+      imageReferences: this.imageReferences, pictures: this.pictures, tray, audio: this.audio, audioRole: this.audioRole,
       clip: clip ? {id: clip.id, kind: clip.kind, name: clip.name, duration: clip.duration,
         metadata: clip.metadata, createdAt: clip.createdAt, nativeMetadata: clip.nativeMetadata,
         stub: clip.stub, file: clip.file || clip.mp4Blob} : null};
@@ -589,8 +737,12 @@ class VideoStudio extends LitElement {
   restoreInputs(snapshot) {
     this.imageReferences = snapshot.imageReferences || [];
     this.selectedReferenceId = this.imageReferences[0]?.id || null;
-    this.pictures = snapshot.pictures || [];
+    // A draft from before the tray held clips and sounds has its pictures alone.
+    this.trayEntries.forEach(releaseEntryUrl);
+    this.trayEntries = (snapshot.tray || (snapshot.pictures || []).map((picture) => ({...picture, kind: 'picture'})))
+      .map(withEntryUrl);
     this.audio = snapshot.audio || null;
+    if (this.audio && snapshot.audioRole && this.audioRoles.includes(snapshot.audioRole)) this.audioRole = snapshot.audioRole;
     const target = snapshot.clip;
     this.editTargetId = null;
     if (target && !this.galleryStore?.videoWasRemoved?.(target)) {
@@ -601,15 +753,57 @@ class VideoStudio extends LitElement {
       this.editTargetId = target.id;
       this.selectedClipId = target.id;
     }
-    [...this.imageReferences, ...this.pictures, ...(target ? [target] : [])].forEach(item => {
+    [...this.imageReferences, ...this.trayEntries, ...(target ? [target] : [])].forEach(item => {
       nextClipId = Math.max(nextClipId, Number(item.id.split('-').at(-1)) + 1 || 1);
     });
+    // The next plan can renumber pictures across backends. Keep the old owners for that transition.
+    this.planLabels = new Map(snapshot.planLabels || []);
+    this.labelFlags = snapshot.labelFlags || [];
     this.renderImageReferences();
     this.renderAudio();
     this.renderPictures();
     this.renderSourceVideos();
     this.renderSelectedClip();
     this.announceSelection();
+  }
+
+  // Remove every input the mode in force does not use: the tray entries it marks, and a
+  // soundtrack it does not follow. The run waits on these until they go.
+  removeUnusedInputs() {
+    const unused = this.unusedEntries();
+    this.trayEntries.filter((entry) => unused.has(entry.id)).forEach(releaseEntryUrl);
+    this.trayEntries = this.trayEntries.filter((entry) => !unused.has(entry.id));
+    if (this.driveUnused()) {
+      this.audio = null;
+      this.audioStart = 0;
+    }
+    // Keyframes past the limit go from the end, so the ones the mode can use stay.
+    if (this.keyframesUnused()) {
+      this.imageReferences = this.imageReferences.slice(0, this.maxReferences);
+      if (!this.imageReferences.some((one) => one.id === this.selectedReferenceId)) {
+        this.selectedReferenceId = this.imageReferences[0]?.id ?? null;
+      }
+      this.renderImageReferences();
+    }
+    this.renderAudio();
+    this.renderPictures();
+    this.inputsChanged();
+  }
+
+  // Why the mode in force does not use the keyframes, or empty when it uses every one.
+  keyframesUnused() {
+    const held = this.imageReferences.length;
+    if (!held || this.maxReferences === null) return '';
+    if (this.maxReferences === 0) return t('video.tray.unused', {mode: this.modeLabel, reason: t('video.tray.none.keyframe')});
+    if (held > this.maxReferences) {
+      return t('video.tray.unused', {mode: this.modeLabel, reason: plural(this.maxReferences, t('video.tray.max.keyframe'))});
+    }
+    return '';
+  }
+
+  // Why the run waits on the inputs, or empty when every one is used.
+  unusedInputsReason() {
+    return this.unusedEntries().size || this.driveUnused() || this.keyframesUnused() ? t('video.tray.unusedBlock') : '';
   }
 
   captureInputEpoch() {
@@ -620,15 +814,21 @@ class VideoStudio extends LitElement {
     return epoch !== null && !this.generationProgress && epoch === this.generationEpoch;
   }
 
-  imageReferenceFitsRequest(reference) {
-    const references = this.imageReferences.concat(reference).map(item => ({
+  // Whether a file joins the run body within its 64 MiB, beside everything the form holds.
+  fileFitsRequest(file) {
+    return this.imageReferenceFitsRequest(null, file);
+  }
+
+  imageReferenceFitsRequest(reference, extraFile = null) {
+    const references = this.imageReferences.concat(reference ? [reference] : []).map(item => ({
       name: item.name, image: item.base64, frame_index: item.frameIndex ?? 0,
       strength: this.normalizeReferenceStrength(item.strength),
     }));
     const prompt = document.getElementById('video-prompt')?.value || '';
     const clip = this.clips.find(item => item.id === this.editTargetId);
     const media = this.needsClip ? clip?.file || clip?.mp4Blob : this.audio?.file;
-    const mediaBytes = 4 * Math.ceil((media?.size || 0) / 3);
+    const files = [media, extraFile, ...this.trayEntries.map((entry) => entry.file)];
+    const mediaBytes = files.reduce((sum, file) => sum + 4 * Math.ceil((file?.size || 0) / 3), 0);
     const pictures = this.pictures.map(item => ({name: item.name, image: item.base64}));
     const referenceBytes = new TextEncoder().encode(JSON.stringify({references, pictures, prompt})).length;
     // Leave room for scalar settings, media names, and prompt aids in the 64 MiB HTTP body.
@@ -666,7 +866,7 @@ class VideoStudio extends LitElement {
     // names no frame goes where it is farthest from the others: frame 0, then the last frame,
     // then the middle. One that names a taken frame, such as a capture at 0:00, takes the
     // nearest free frame.
-    let frameIndex = this.lockedFrame;
+    let frameIndex = this.lockedFrame === null ? null : Math.min(this.railLimit() - 1, this.lockedFrame);
     if (frameIndex === null && this.keyframesAtEnds) {
       frameIndex = this.freeEndFrame(Number.isInteger(reference.frameIndex) ? reference.frameIndex : 0);
     } else if (frameIndex === null) {
@@ -686,23 +886,71 @@ class VideoStudio extends LitElement {
       base64: reference.base64,
       frameIndex: frameIndex,
       strength: this.normalizeReferenceStrength(reference.strength),
+      resultId: reference.resultId || '',
+      item: reference.item || null,
     });
     if (!this.selectedReferenceId) this.selectedReferenceId = reference.id;
     this.renderImageReferences();
+    this.renderPictures();
     this.inputsChanged();
   }
 
   // Why a keyframe cannot join the form now, or empty when it can. A model that runs pictures
-  // and keyframes as two workflows takes one kind at a time, and a reference track is a picture.
+  // and keyframes as two workflows takes one kind at a time, and the tray's clips and sounds
+  // are references too. A model that keeps reference clips and keyframes apart says so itself.
   keyframeBlock() {
-    if (this.needsClip || this.picturesWithKeyframes || !this.maxPictures) return '';
-    if (this.pictures.length || this.referenceTrack()) return t('video.picture.keyframesBlocked');
+    if (this.needsClip) return '';
+    if (!this.clipsWithKeyframes && this.trayEntries.some((entry) => entry.kind === 'video')) {
+      return t('video.tray.keyframesBesideClips');
+    }
+    if (this.picturesWithKeyframes || !this.maxPictures) return '';
+    if (this.trayEntries.length) return t('video.picture.keyframesBlocked');
     return '';
   }
 
-  // A track that this model takes as a reference, beside the pictures and not the timeline.
+  // Whether the tray holds an audio reference. It sits beside the pictures, not on the timeline.
   referenceTrack() {
-    return Boolean(this.referenceAudio && this.audio);
+    return this.trayEntries.some((entry) => entry.kind === 'audio');
+  }
+
+  // An added image shows who or what is in the clip, so it is a picture wherever the model takes
+  // one. It is a keyframe where a picture cannot join and a keyframe can, such as beside the
+  // keyframes of a model that takes one kind per run. A drop on the timeline is a keyframe on
+  // that frame, and does not come through here.
+  addsAsPicture() {
+    if (!this.maxPictures) return false;
+    // An edit's images are pictures where its mode takes them and no keyframes. One that runs
+    // pictures beside keyframes, as MLX H3 Edit does, takes a picture first, as Generate does,
+    // and its switch moves it onto the source's timeline.
+    if (this.needsClip && (!this.maxReferences || !this.picturesWithKeyframes)) return !this.maxReferences;
+    // On an empty form of a one-kind model, the choice says what the first image becomes.
+    if (this.takesOneKind() && !this.pictures.length && !this.imageReferences.length
+      && this.intakeKind === 'keyframe' && !this.keyframeBlock()) return false;
+    return !this.pictureBlock() || Boolean(this.keyframeBlock());
+  }
+
+  // Why the tray cannot take one more of this kind, or empty when it can: the kind's own limit,
+  // then the mode's limit on every reference together.
+  trayKindBlock(kind) {
+    const declared = this.trayKinds[kind];
+    if (!declared) return t(`video.tray.none.${kind}`);
+    const held = this.trayEntries.filter((entry) => entry.kind === kind).length;
+    if (held >= declared.maximum) return plural(declared.maximum, t(`video.tray.max.${kind}`));
+    // A sound the model reads needs a picture or a clip beside it, as its kind says, and a
+    // keyframe is neither. A model that takes one kind per run has no room for the picture.
+    if (kind === 'audio' && this.imageReferences.length && !this.soundHasVisual(declared)) {
+      return !this.picturesWithKeyframes && this.maxPictures ? t('video.audio.keyframesBlocked') : t('video.audio.needsVisual');
+    }
+    if (this.maxMediaReferences !== null && this.trayEntries.length >= this.maxMediaReferences) {
+      return plural(this.maxMediaReferences, t('video.tray.maxTotal'));
+    }
+    return '';
+  }
+
+  // Whether the tray holds what a sound of this kind needs beside it: a picture or a clip.
+  soundHasVisual(declared) {
+    const needs = declared.requires_any || [];
+    return !needs.length || this.trayEntries.some((entry) => needs.includes(entry.kind));
   }
 
   // Why a picture cannot join the form now, or empty when it can.
@@ -710,6 +958,9 @@ class VideoStudio extends LitElement {
     if (!this.maxPictures) return t('video.picture.none');
     if (!this.picturesWithKeyframes && this.imageReferences.length) return t('video.picture.blocked');
     if (this.pictures.length >= this.maxPictures) return plural(this.maxPictures, t('video.picture.max'));
+    if (this.maxMediaReferences !== null && this.trayEntries.length >= this.maxMediaReferences) {
+      return plural(this.maxMediaReferences, t('video.tray.maxTotal'));
+    }
     return '';
   }
 
@@ -728,36 +979,357 @@ class VideoStudio extends LitElement {
       return;
     }
     this.clearError();
-    this.pictures = this.pictures.concat({id: picture.id, name: picture.name, src: picture.src, base64: picture.base64});
+    this.addTrayEntry({id: picture.id, kind: 'picture', name: picture.name, src: picture.src, base64: picture.base64,
+      width: picture.width, height: picture.height, resultId: picture.resultId, item: picture.item || null});
+    this.renderImageReferences();
+  }
+
+  addTrayEntry(entry) {
+    this.trayEntries = this.trayEntries.concat(entry);
+    this.renderPictures();
+    this.inputsChanged();
+  }
+
+  // A model that takes pictures but not beside keyframes runs one kind of image per run.
+  takesOneKind() {
+    return !this.needsClip && this.maxPictures > 0 && !this.picturesWithKeyframes;
+  }
+
+  // The kind the images are now, or on an empty form the kind the next image becomes.
+  imageKind() {
+    if (this.pictures.length) return 'picture';
+    if (this.imageReferences.length) return 'keyframe';
+    // A track that came after the choice refuses a keyframe, so the next image is a picture.
+    return this.intakeKind === 'keyframe' && !this.keyframeBlock() ? 'keyframe' : 'picture';
+  }
+
+  // Why a press on this kind cannot move the images there, or empty when it can.
+  imageKindBlock(kind) {
+    if (kind === this.imageKind()) return '';
+    const first = this.pictures[0] || this.imageReferences[0];
+    if (first) return this.switchBlock(first.id, kind === 'picture');
+    // With no image yet, a keyframe is still refused beside a reference track.
+    return kind === 'keyframe' ? this.keyframeBlock() : '';
+  }
+
+  chooseImageKind(kind) {
+    if (kind === this.imageKind()) return;
+    const reason = this.imageKindBlock(kind);
+    if (reason) {
+      this.setError(reason);
+      return;
+    }
+    // The press also sets what the next image becomes, so the choice holds once the form is empty.
+    this.intakeKind = kind;
+    const first = this.pictures[0] || this.imageReferences[0];
+    if (first) this.switchImageKind(first.id, kind === 'picture');
+    this.renderKindChoice();
+  }
+
+  // A blocked kind stays pressable, so a press on a phone, which has no hover, still says why.
+  renderKindChoice() {
+    const choice = document.getElementById('video-image-kind');
+    if (!choice) return;
+    const shown = this.takesOneKind();
+    choice.hidden = !shown;
+    this.sourcePanel?.toggleAttribute('data-kind-choice', shown);
+    const kind = this.imageKind();
+    choice.querySelectorAll('button[data-kind]').forEach((button) => {
+      const reason = this.imageKindBlock(button.dataset.kind);
+      button.setAttribute('aria-pressed', String(button.dataset.kind === kind));
+      button.setAttribute('aria-disabled', String(Boolean(reason)));
+      button.title = reason;
+    });
+    const count = document.getElementById('video-media-count');
+    if (!count) return;
+    const pictures = this.pictures.length;
+    const keyframes = this.imageReferences.length;
+    count.textContent = !shown ? ''
+      : pictures ? plural(pictures, t('video.picture.count'))
+        : keyframes ? plural(keyframes, t('video.reference.count')) : '';
+  }
+
+  // The hint says how to name an entry in the prompt, so it goes once the prompt names one. It
+  // stays, with the reason, while a label in the prompt names nothing, while the plan refuses the
+  // tray, or while the plan's labels rest on something it could not read.
+  renderPictureHint() {
+    const hint = document.querySelector('#video-picture-tray > .caption');
+    const prompt = document.getElementById('video-prompt');
+    if (!hint || !prompt) return;
+    const stray = this.planLabels.size ? strayLabels(prompt.value, this.planLabels) : [];
+    const flags = [...new Set([...this.labelFlags.filter((label) => prompt.value.includes(label)), ...stray])];
+    const lines = [];
+    if (this.planError) lines.push(this.planError);
+    if (flags.length) lines.push(t('video.tray.labelFlag', {labels: flags.join(', ')}));
+    lines.push(...this.labelNotes);
+    const unused = [...this.unusedEntries().values()];
+    if (unused.length) lines.push(t('video.tray.unusedBlock'));
+    if (!lines.length && /<(Picture|Video|Audio) \d+>/.test(prompt.value)) {
+      hint.hidden = true;
+      return;
+    }
+    hint.hidden = false;
+    hint.classList.toggle('video-tray-warning', lines.length > 0);
+    // Where the tray takes sounds and a sound is on the form, the hint also says how a sound
+    // there differs from a soundtrack. With no sound, the sentence explains nothing on screen.
+    const sound = this.audio || this.trayEntries.some((entry) => entry.kind === 'audio');
+    const plain = this.trayKinds.audio && sound ? `${t('page.video.referencesHint')} ${t('video.tray.audioHint')}` : t('page.video.referencesHint');
+    const text = lines.length ? lines.join(' ') : plain;
+    // The hint is drawn again on every redraw, and a new button under a press that has begun
+    // loses the press, so an unchanged hint keeps its nodes.
+    const drawn = JSON.stringify([text, unused.length > 0]);
+    if (hint.dataset.drawn === drawn) return;
+    hint.dataset.drawn = drawn;
+    hint.textContent = text;
+    if (!unused.length) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'text-btn video-tray-remove-unused';
+    button.dataset.action = 'remove-unused-inputs';
+    button.textContent = t('video.tray.removeUnused');
+    hint.append(' ', button);
+  }
+
+  handlePromptInput = (event) => {
+    this.labelFlags = this.labelFlags.filter(label => event.target.value.includes(label));
+    this.renderPictureHint();
+  };
+
+  // Where the model mixes the kinds, a switch moves the one image. Where a run takes one kind,
+  // it moves every image of that kind, because the two cannot stand side by side.
+  switchMoves(id, toPicture) {
+    const source = toPicture ? this.imageReferences : this.pictures;
+    return this.picturesWithKeyframes ? source.filter((one) => one.id === id) : source.slice();
+  }
+
+  // Why a switch of this image cannot run now, or empty when it can.
+  switchBlock(id, toPicture) {
+    const count = this.switchMoves(id, toPicture).length;
+    if (toPicture) {
+      return this.pictures.length + count > this.maxPictures ? plural(this.maxPictures, t('video.picture.max')) : '';
+    }
+    if (!this.picturesWithKeyframes && this.referenceTrack()) return t('video.picture.keyframesBlocked');
+    if (!this.clipsWithKeyframes && this.trayEntries.some((entry) => entry.kind === 'video')) {
+      return t('video.tray.keyframesBesideClips');
+    }
+    if (this.maxReferences !== null && this.imageReferences.length + count > this.maxReferences) {
+      return plural(this.maxReferences, t('video.reference.max'));
+    }
+    return '';
+  }
+
+  // The image keeps its bytes and its name. It joins the other kind through the same checks as
+  // a new one, and a refusal puts both kinds back as they were.
+  switchImageKind(id, toPicture) {
+    if (!this.canCommitInput(this.captureInputEpoch())) return;
+    const reason = this.switchBlock(id, toPicture);
+    if (reason) {
+      this.setError(reason);
+      return;
+    }
+    const moving = this.switchMoves(id, toPicture);
+    const ids = new Set(moving.map((one) => one.id));
+    const before = {entries: this.trayEntries, keyframes: this.imageReferences, selected: this.selectedReferenceId};
+    if (toPicture) this.imageReferences = this.imageReferences.filter((one) => !ids.has(one.id));
+    else this.trayEntries = this.trayEntries.filter((one) => !ids.has(one.id));
+    if (ids.has(this.selectedReferenceId)) this.selectedReferenceId = this.imageReferences[0]?.id ?? null;
+    const expected = (toPicture ? this.pictures : this.imageReferences).length + moving.length;
+    moving.forEach(({id: movedId, name, src, base64}) => {
+      if (toPicture) this.addPicture({id: movedId, name, src, base64});
+      else this.addImageReference({id: movedId, name, src, base64});
+    });
+    if ((toPicture ? this.pictures : this.imageReferences).length !== expected) {
+      this.trayEntries = before.entries;
+      this.imageReferences = before.keyframes;
+      this.selectedReferenceId = before.selected;
+    }
+    this.renderImageReferences();
     this.renderPictures();
     this.inputsChanged();
   }
 
   removePicture(id) {
-    this.pictures = this.pictures.filter((picture) => picture.id !== id);
+    this.removeTrayEntry(id);
+  }
+
+  removeTrayEntry(id) {
+    const entry = this.trayEntries.find((one) => one.id === id);
+    if (!entry) return;
+    releaseEntryUrl(entry);
+    this.trayEntries = this.trayEntries.filter((one) => one.id !== id);
+    this.renderPictures();
+    this.renderImageReferences();
+    this.inputsChanged();
+  }
+
+  // One step up or down the tray. The order is the run's order, so the labels follow, and the
+  // prompt's labels move with them once the plan names the new order.
+  moveTrayEntry(id, step) {
+    const from = this.trayEntries.findIndex((one) => one.id === id);
+    const to = from + step;
+    if (from < 0 || to < 0 || to >= this.trayEntries.length) return;
+    const entries = this.trayEntries.slice();
+    [entries[from], entries[to]] = [entries[to], entries[from]];
+    this.trayEntries = entries;
     this.renderPictures();
     this.inputsChanged();
+    // The focus stays on the moved entry's same button, so a keyboard can keep moving it.
+    const direction = step < 0 ? '-1' : '1';
+    const button = document.querySelector(
+      `#video-pictures [data-action=move-tray-entry][data-entry-id="${CSS.escape(id)}"][data-step="${direction}"]`);
+    const fallback = document.querySelector(
+      `#video-pictures [data-action=move-tray-entry][data-entry-id="${CSS.escape(id)}"]:not(:disabled)`);
+    (button && !button.disabled ? button : fallback)?.focus();
+  }
+
+  // A clip's own sound goes with it only when the person says so.
+  toggleTraySound(id) {
+    const entry = this.trayEntries.find((one) => one.id === id);
+    if (!entry || entry.kind !== 'video' || !this.takesClipSound()) return;
+    this.trayEntries = this.trayEntries.map((one) => (one.id === id ? {...one, withSound: !one.withSound} : one));
+    this.renderPictures();
+    this.inputsChanged();
+  }
+
+  // Whether a reference clip can bring its own sound on this mode, as its kind declares.
+  takesClipSound() {
+    return Boolean(this.trayKinds.video && this.trayKinds.video.with_sound !== false && this.listsMedia);
+  }
+
+  // Play or stop a clip or a track in its own row. One plays at a time.
+  previewTrayEntry(id) {
+    const row = document.querySelector(`#video-pictures [data-entry-id="${CSS.escape(id)}"].video-picture`);
+    const entry = this.trayEntries.find((one) => one.id === id);
+    if (!row || !entry?.url) return;
+    const playing = this.trayPlayer && this.trayPlayer.dataset.entryId === id && !this.trayPlayer.paused;
+    this.stopTrayPreview();
+    if (playing) return;
+    const player = entry.kind === 'video' ? row.querySelector('video') : new Audio(entry.url);
+    if (!player) return;
+    player.dataset.entryId = id;
+    this.trayPlayer = player;
+    row.querySelector('.video-tray-play')?.setAttribute('aria-pressed', 'true');
+    player.addEventListener('ended', () => this.stopTrayPreview(), {once: true});
+    player.play().catch(() => this.stopTrayPreview());
+  }
+
+  stopTrayPreview() {
+    const player = this.trayPlayer;
+    this.trayPlayer = null;
+    if (!player) return;
+    player.pause();
+    document.querySelectorAll('#video-pictures .video-tray-play[aria-pressed=true]')
+      .forEach((button) => button.setAttribute('aria-pressed', 'false'));
   }
 
   // The rules come from the mode, so a mode or a model change sets them and redraws.
   setPictureRules(mode) {
     this.maxPictures = mode.max_pictures || 0;
     this.picturesWithKeyframes = Boolean(mode.pictures_with_keyframes);
-    this.referenceAudio = Boolean(mode.reference_audio);
+    this.clipsWithKeyframes = Boolean(mode.clips_with_keyframes);
+    this.listsMedia = Boolean(mode.lists_media);
+    this.maxMediaReferences = mode.max_media_references ?? null;
+    this.modeLabel = mode.label || '';
+    const kinds = mode.references || [];
+    const audioKinds = kinds.filter((kind) => kind.kind === 'audio');
+    // A picture kind of a mode that numbers no pictures is still declared by `max_pictures`.
+    const pictureKind = kinds.find((kind) => kind.kind === 'picture')
+      || (this.maxPictures ? {kind: 'picture', minimum: 0, maximum: this.maxPictures} : null);
+    const referenceKind = audioKinds.find((kind) => kind.role === 'reference')
+      || (mode.reference_audio && !audioKinds.length ? {kind: 'audio', role: 'reference', minimum: 0, maximum: 1} : null);
+    this.trayKinds = {picture: pictureKind, video: kinds.find((kind) => kind.kind === 'video') || null, audio: referenceKind};
+    // The Audio slot holds the soundtrack. A mode with no audio kinds that still takes a track
+    // follows it, as a track always has there.
+    this.audioRoles = audioKinds.map((kind) => kind.role);
+    this.driveKind = audioKinds.find((kind) => kind.role === 'drive')
+      || (mode.accepts_audio && !mode.reference_audio && !audioKinds.length ? {kind: 'audio', role: 'drive', minimum: 0, maximum: 1} : null);
+    this.defaultAudioRole = mode.default_audio_role || (referenceKind && !this.driveKind ? 'reference' : 'drive');
+    this.audioRole = 'drive';
+    this.referenceAudio = Boolean(referenceKind);
+    this.audioRoleRequired = Boolean(mode.audio_role_required);
+    this.numberedKeyframes = Boolean(mode.numbered_keyframes);
+    this.numberedKeyframesBesidePictures = mode.numbered_keyframes_beside_pictures !== false;
+    this.sourceLabel = Boolean(mode.source_label);
     this.keyframesAtEnds = Boolean(mode.keyframes_at_ends);
     if (this.keyframesAtEnds) this.moveKeyframesToEnds();
+    // The keyframes are drawn again too: a mode that takes fewer marks the ones it cannot use.
+    if (this.imageReferences.length) this.renderImageReferences();
     this.renderPictures();
     this.renderAudio();
   }
 
+  // Why the mode in force does not use each entry, by entry id. A kind it does not take, or one
+  // past the kind's limit or the limit on all references together, waits in the tray marked.
+  unusedEntries() {
+    const reasons = new Map();
+    const held = {picture: 0, video: 0, audio: 0};
+    let total = 0;
+    this.trayEntries.forEach((entry) => {
+      const kind = this.trayKinds[entry.kind];
+      held[entry.kind] += 1;
+      if (!kind) {
+        reasons.set(entry.id, t('video.tray.unused', {mode: this.modeLabel, reason: t(`video.tray.none.${entry.kind}`)}));
+        return;
+      }
+      if (held[entry.kind] > kind.maximum) {
+        reasons.set(entry.id, t('video.tray.unused', {mode: this.modeLabel,
+          reason: plural(kind.maximum, t(`video.tray.max.${entry.kind}`))}));
+        return;
+      }
+      total += 1;
+      if (this.maxMediaReferences !== null && total > this.maxMediaReferences) {
+        reasons.set(entry.id, t('video.tray.unused', {mode: this.modeLabel,
+          reason: plural(this.maxMediaReferences, t('video.tray.maxTotal'))}));
+      }
+    });
+    return reasons;
+  }
+
+  // The tray shows on every mode that takes a kind of it, and on any mode while it holds
+  // entries, so an entry the mode does not use stays in sight with its reason.
   renderPictures() {
     const tray = document.getElementById('video-picture-tray');
     if (!tray) return;
     const busy = this.importingPicture ? importBusyTile(this.importingPicture) : null;
-    const audio = this.referenceAudio && !this.needsClip ? this.audio : null;
-    const first = this.picturesWithKeyframes ? this.imageReferences.length + 1 : 1;
-    renderPictureTray(tray, {pictures: this.needsClip ? [] : this.pictures, audio, busy, first});
+    // Some engines omit keyframe labels beside any listed media.
+    const labels = this.referencesPanel?.querySelector('.video-keyframe-labels');
+    if (labels) labels.hidden = !this.keyframesNumbered();
+    // A model that mixes the kinds switches one picture from its row. One that takes a kind per
+    // run switches every image with the choice above the trays.
+    const mixes = this.picturesWithKeyframes && !this.needsClip;
+    const unused = this.unusedEntries();
+    this.trayEntries.filter((entry) => entry.kind === 'video' && entry.url && !entry.thumbnailUrl && !entry.thumbnailError)
+      .forEach((entry) => this.createEntryThumbnail(entry));
+    renderReferenceTray(tray, {entries: this.trayEntries, busy, labels: this.planLabels, unused,
+      soundFor: (entry) => this.soundSwitchFor(entry),
+      switchFor: (entry) => {
+        if (entry.kind === 'audio') return this.soundToDriveFor(entry);
+        return mixes && entry.kind === 'picture' && !unused.has(entry.id) ? this.switchButton(entry, false) : null;
+      }});
+    this.renderPictureHint();
     this.renderMediaEmptyState();
+  }
+
+  soundSwitchFor(entry) {
+    if (entry.kind !== 'video' || !this.takesClipSound()) return null;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'video-tray-sound';
+    button.dataset.action = 'toggle-tray-sound';
+    button.dataset.entryId = entry.id;
+    button.disabled = entry.hasAudio === false;
+    button.setAttribute('role', 'switch');
+    button.setAttribute('aria-checked', String(!button.disabled && Boolean(entry.withSound)));
+    button.textContent = t(button.disabled ? 'video.tray.noSound' : 'video.tray.withSound');
+    if (!button.disabled) {
+      button.title = t(entry.withSound ? 'video.tray.withSoundOn' : 'video.tray.withSoundOff');
+      button.setAttribute('aria-description', button.title);
+      const track = document.createElement('span');
+      track.className = 'video-sound-track';
+      track.setAttribute('aria-hidden', 'true');
+      button.prepend(track);
+    }
+    return button;
   }
 
   async addPictureFiles(files, epoch = this.captureInputEpoch()) {
@@ -774,7 +1346,7 @@ class VideoStudio extends LitElement {
         const imported = await readImageFile(file);
         if (!this.canCommitInput(epoch) || !imported) continue;
         this.addPicture({id: 'video-picture-' + nextClipId++, name: file.name,
-          src: studioImageDataUrl(imported.b64), base64: imported.b64}, epoch);
+          src: studioImageDataUrl(imported.b64), base64: imported.b64, width: imported.width, height: imported.height}, epoch);
       } catch (error) {
         if (!this.canCommitInput(epoch)) return;
         this.setError(t('video.error.imageAdd', {error: error.message}));
@@ -785,12 +1357,85 @@ class VideoStudio extends LitElement {
     }
   }
 
+  // A clip read for its motion or its camera, in the tray. Its length, size and sound are read
+  // first, so the row and the plan can show them; a clip the browser cannot read is refused here.
+  async addClipEntry(file, epoch = this.captureInputEpoch(), extra = {}) {
+    if (!this.canCommitInput(epoch)) return false;
+    const reason = this.trayKindBlock('video') || this.keyframeBesideClipBlock();
+    if (reason) {
+      this.setError(reason);
+      return false;
+    }
+    if (this.trayEntries.some((entry) => entry.kind === 'video' && entry.name === file.name && entry.size === file.size)) {
+      this.setError(t('video.media.clipDuplicate'));
+      return false;
+    }
+    if (!extra.resultId && !this.fileFitsRequest(file)) {
+      this.setError(t('image.import.videoTooLarge'));
+      return false;
+    }
+    let facts;
+    try {
+      facts = await clipFacts(file);
+    } catch (error) {
+      if (this.canCommitInput(epoch)) this.setError(t('video.tray.unreadable', {name: file.name}));
+      return false;
+    }
+    if (!this.canCommitInput(epoch)) return false;
+    const limit = this.trayKinds.video?.max_seconds;
+    if (limit && facts.seconds > limit + 1e-6) {
+      this.setError(t('video.tray.clipLong', {seconds: formatTime(facts.seconds, 2), limit: formatTime(limit, 2)}));
+      return false;
+    }
+    this.clearError();
+    this.addTrayEntry(withEntryUrl({id: 'video-tray-' + nextClipId++, kind: 'video', name: file.name, size: file.size,
+      file, withSound: false, ...facts, ...extra}));
+    return true;
+  }
+
+  // Keyframes on a mode that keeps them apart from reference clips refuse a clip, as a clip
+  // refuses a keyframe.
+  keyframeBesideClipBlock() {
+    return !this.clipsWithKeyframes && this.imageReferences.length && !this.needsClip
+      ? t('video.tray.clipsBesideKeyframes') : '';
+  }
+
+  // A sound the model reads as a reference and answers with a new soundtrack, in the tray.
+  async addSoundEntry(file, epoch = this.captureInputEpoch(), extra = {}) {
+    if (!this.canCommitInput(epoch)) return false;
+    const reason = this.trayKindBlock('audio');
+    if (reason) {
+      this.setError(reason);
+      return false;
+    }
+    if (this.trayEntries.some((entry) => entry.kind === 'audio' && entry.name === file.name && entry.size === file.size)) {
+      this.setError(t('video.audio.duplicate'));
+      return false;
+    }
+    if (!extra.resultId && !this.fileFitsRequest(file)) {
+      this.setError(t('image.import.videoTooLarge'));
+      return false;
+    }
+    let seconds = 0;
+    try {
+      seconds = await trackSeconds(file);
+    } catch (error) {
+      seconds = 0;
+    }
+    if (!this.canCommitInput(epoch)) return false;
+    this.clearError();
+    this.addTrayEntry(withEntryUrl({id: 'video-tray-' + nextClipId++, kind: 'audio', name: file.name, size: file.size,
+      file, seconds, ...extra}));
+    return true;
+  }
+
   removeImageReference(id) {
     this.imageReferences = this.imageReferences.filter(function (reference) { return reference.id !== id; });
     if (this.selectedReferenceId === id) {
       this.selectedReferenceId = this.imageReferences.length ? this.imageReferences[0].id : null;
     }
     this.renderImageReferences();
+    this.renderPictures();
     this.inputsChanged();
   }
 
@@ -801,29 +1446,44 @@ class VideoStudio extends LitElement {
     this.inputsChanged();
   }
 
-  addAudioFile(file, epoch = this.captureInputEpoch()) {
-    if (!this.canCommitInput(epoch)) return false;
+  // Why this track cannot become the soundtrack now, or empty when it can. A sender in another
+  // workspace reads it first, so the refusal is said once, where the person is.
+  audioBlock(file) {
     // The track is a generate input: an edit's whole input is the clip it was handed.
-    if (this.needsClip) {
-      this.setError(t('video.audio.editInput'));
-      return false;
-    }
+    if (this.needsClip) return t('video.audio.editInput');
     // The same track twice is the same refusal, named by the file's own identity: a name
     // alone would refuse two different tracks that happen to share one.
     if (this.audio && this.audio.name === file.name && this.audio.size === file.size) {
-      this.setError(t('video.audio.duplicate'));
+      return t('video.audio.duplicate');
+    }
+    // One soundtrack is one timing, and a second would have to fight the first for it.
+    if (this.audio) return t('video.audio.oneAtATimeRemove');
+    if (!this.driveKind) return t('video.audio.noDrive');
+    return '';
+  }
+
+  // Where an added track goes: the tray, as an audio reference, or the Audio slot, as the
+  // soundtrack. The mode's default role decides, and a row's own switch moves it later.
+  audioDestination() {
+    if (this.needsClip) return 'drive';
+    if (!this.trayKinds.audio || (this.defaultAudioRole !== 'reference' && this.driveKind)) return 'drive';
+    // Beside keyframes alone a sound has nothing to see, so a model that also takes a drive
+    // follows the track instead of refusing it.
+    const blind = this.imageReferences.length && !this.soundHasVisual(this.trayKinds.audio);
+    return blind && this.driveKind ? 'drive' : 'tray';
+  }
+
+  // Returns whether the track was added, at once for the soundtrack and after its length is
+  // read for an audio reference.
+  addAudioFile(file, epoch = this.captureInputEpoch(), role = this.audioDestination() === 'tray' ? 'reference' : 'drive', origin = {}) {
+    if (!this.canCommitInput(epoch)) return false;
+    if (role === 'reference') return this.addSoundEntry(file, epoch, origin);
+    const reason = this.audioBlock(file);
+    if (reason) {
+      this.setError(reason);
       return false;
     }
-    // One track is one timing, and a second would have to fight the first for it.
-    if (this.audio) {
-      this.setError(t('video.audio.oneAtATimeRemove'));
-      return false;
-    }
-    if (this.referenceAudio && !this.picturesWithKeyframes && this.imageReferences.length) {
-      this.setError(t('video.audio.keyframesBlocked'));
-      return false;
-    }
-    this.audio = { name: file.name, size: file.size, file: file };
+    this.audio = { name: file.name, size: file.size, file: file, ...origin };
     this.clearError();
     this.renderAudio();
     this.renderPictures();
@@ -834,48 +1494,202 @@ class VideoStudio extends LitElement {
 
   clearAudio() {
     if (!this.audio) return;
+    this.stopSlotPlayback();
     this.audio = null;
+    // A start belongs to the track it was set for; the next track starts at its beginning.
+    this.audioStart = 0;
     this.renderAudio();
     this.renderPictures();
     this.renderMediaEmptyState();
     this.inputsChanged();
   }
 
-  async audioPayload() {
+  // Move a tray sound to the Audio slot, as the soundtrack, or the soundtrack to the tray. The
+  // person presses for it: a track never changes what it does on its own.
+  useSoundAsDrive(id) {
+    const entry = this.trayEntries.find((one) => one.id === id && one.kind === 'audio');
+    if (!entry || !this.driveKind || this.audio) return;
+    this.trayEntries = this.trayEntries.filter((one) => one.id !== id);
+    releaseEntryUrl(entry);
+    this.audio = {name: entry.name, size: entry.size, file: entry.file, resultId: entry.resultId, item: entry.item};
+    this.renderAudio();
+    this.renderPictures();
+    this.inputsChanged();
+  }
+
+  async useDriveAsSound() {
     const audio = this.audio;
+    if (!audio || !this.trayKinds.audio) return;
+    const reason = this.trayKindBlock('audio');
+    if (reason) {
+      this.setError(reason);
+      return;
+    }
+    this.audio = null;
+    this.audioStart = 0;
+    if (!(await this.addSoundEntry(audio.file, this.captureInputEpoch(), {resultId: audio.resultId, item: audio.item}))) {
+      this.audio = audio;
+    }
+    this.renderAudio();
+    this.renderPictures();
+  }
+
+  // The tray's one sound, where the mode lists no media and so takes it in the track's field.
+  slotSound() {
+    if (this.listsMedia || !this.trayKinds.audio) return null;
+    const unused = this.unusedEntries();
+    return this.trayEntries.find((entry) => entry.kind === 'audio' && !unused.has(entry.id)) || null;
+  }
+
+  // Why the mode in force does not use the soundtrack, or empty when it does.
+  driveUnused() {
+    if (!this.audio || this.needsClip) return '';
+    if (!this.driveKind) return t('video.tray.unused', {mode: this.modeLabel, reason: t('video.audio.noDrive')});
+    if (this.slotSound()) return t('video.tray.unused', {mode: this.modeLabel, reason: t('video.audio.oneTrackField')});
+    return '';
+  }
+
+  async audioPayload() {
+    const sound = this.slotSound();
+    const audio = sound || (this.driveKind && !this.driveUnused() ? this.audio : null);
     if (!audio) return undefined;
-    const bytes = new Uint8Array(await audio.file.arrayBuffer());
-    return { name: audio.name, data: base64OfBytes(bytes) };
+    const payload = audio.resultId ? resultFields(audio)
+      : {name: audio.name, data: base64OfBytes(new Uint8Array(await audio.file.arrayBuffer()))};
+    // A mode that reads a track as a reference too, or asks for a role, as an MLX edit does, is
+    // told the role. One that reads a track one way only, such as LTX with its drive, gets the
+    // body it always got, and the controller applies that way.
+    if (this.referenceAudio || this.audioRoles.length > 1 || this.audioRoleRequired) {
+      payload.role = sound ? 'reference' : 'drive';
+    }
+    if (!sound && this.driveKind?.start_offset && this.audioStart > 0) {
+      payload.start_seconds = this.audioStart;
+    }
+    return payload;
+  }
+
+  // The soundtrack plays in its own player, so a press previews the track the run will use.
+  // A track that leaves the slot stops it.
+  toggleSlotPlayback() {
+    const file = this.audio?.file;
+    if (!file) return;
+    if (this.slotPlayer && !this.slotPlayer.paused) { this.stopSlotPlayback(); return; }
+    this.stopSlotPlayback();
+    const player = new Audio(URL.createObjectURL(file));
+    this.slotPlayer = player;
+    player.addEventListener('ended', () => this.stopSlotPlayback(), {once: true});
+    player.addEventListener('play', () => this.paintSlotPlayback());
+    player.play().catch(error => {
+      this.stopSlotPlayback();
+      this.setError(t('audio.error.play_failed'));
+      console.warn('The soundtrack did not play:', error);
+    });
+  }
+
+  stopSlotPlayback() {
+    const player = this.slotPlayer;
+    this.slotPlayer = null;
+    if (player) {
+      player.pause();
+      URL.revokeObjectURL(player.src);
+    }
+    this.paintSlotPlayback();
+  }
+
+  slotPlaying() {
+    return Boolean(this.slotPlayer && !this.slotPlayer.paused);
+  }
+
+  paintSlotPlayback() {
+    const card = document.querySelector('#video-audios audio-card');
+    if (card) card.playing = this.slotPlaying();
+  }
+
+  // A draft, a switch and a result each hand over a file and no length, so the length is read
+  // off the file when the card shows it, once per file.
+  measureAudio(file, card) {
+    if (!file) return;
+    if (!this.audioSeconds.has(file)) this.audioSeconds.set(file, trackSeconds(file));
+    this.audioSeconds.get(file)
+      .then(seconds => { if (this.audio?.file === file) card.seconds = seconds; })
+      .catch(error => console.warn('The soundtrack length could not be read:', error));
   }
 
   renderAudio() {
     const tray = document.getElementById('video-audio-tray');
     const list = document.getElementById('video-audios');
     if (!tray || !list) return;
-    // A reference track is drawn in the References tray, beside the pictures it goes with.
-    tray.hidden = this.needsClip || !this.audio || this.referenceAudio;
+    this.roleChoice();
+    tray.hidden = this.needsClip || !this.audio;
+    // Both slots read Soundtrack. A mode that also takes audio references
+    // explains the difference in the hint.
+    const named = this.trayKinds.audio ? 'page.video.soundtrack' : 'page.video.audio';
+    const head = tray.querySelector('.video-audio-head strong');
+    const hint = tray.querySelector('.video-audio-head span');
+    if (head) head.textContent = t(named);
+    if (hint) hint.textContent = t(named + 'Hint');
+    tray.setAttribute('aria-label', t(named));
     list.replaceChildren();
     if (!this.audio) return;
-    const row = document.createElement('div');
-    row.className = 'video-audio';
-    const picture = document.createElement('div');
-    picture.className = 'video-audio-picture';
-    const badge = document.createElement('span');
-    badge.className = 'video-audio-badge';
-    badge.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>';
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'video-audio-remove labeled-action';
-    remove.dataset.action = 'remove-audio';
-    remove.setAttribute('aria-label', t('video.audio.remove', {name: this.audio.name}));
-    remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label"></span>';
-    remove.querySelector('.control-label').textContent = t('ui.action.remove');
-    picture.append(badge);
-    const name = document.createElement('span');
-    name.className = 'video-audio-name';
-    name.textContent = this.audio.name;
-    row.append(picture, name, remove);
-    list.append(row);
+    const actions = [];
+    if (this.trayKinds.audio && !this.needsClip) actions.push(this.roleButton('drive-to-sound', t('video.audio.toReference'),
+      t('video.audio.toReferenceLabel', {name: this.audio.name}), {}, this.trayKindBlock('audio')));
+    const card = document.createElement('audio-card');
+    Object.assign(card, {name: this.audio.name, unused: this.driveUnused() || '', actions, playing: this.slotPlaying(),
+      playAction: 'play-audio', removeAction: 'remove-audio', removeLabel: t('video.audio.remove', {name: this.audio.name})});
+    this.measureAudio(this.audio.file, card);
+    list.append(card);
+    if (this.driveKind && this.driveKind.start_offset) list.append(this.trackStart());
+  }
+
+  // The button that moves a track between the tray and the Audio slot. A blocked move stays
+  // pressable, so a press on a phone still says why.
+  roleButton(action, text, label, dataset, reason = '') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'video-kind-switch labeled-action';
+    button.dataset.action = action;
+    Object.assign(button.dataset, dataset);
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-disabled', String(Boolean(reason)));
+    button.title = reason;
+    button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg><span class="control-label"></span>';
+    button.querySelector('.control-label').textContent = text;
+    return button;
+  }
+
+  // The tray sound's switch to the Audio slot, where the mode also takes a soundtrack.
+  soundToDriveFor(entry) {
+    if (entry.kind !== 'audio' || !this.driveKind || this.needsClip) return null;
+    const reason = this.audio ? t('video.audio.oneAtATimeRemove') : '';
+    return this.roleButton('sound-to-drive', t('video.audio.toDrive'), t('video.audio.toDriveLabel', {name: entry.name}),
+      {entryId: entry.id}, reason);
+  }
+
+  // The older choice of the track's role. The tray and the Audio slot say the role now, each
+  // in its own place, so the choice stays hidden.
+  roleChoice() {
+    const box = document.getElementById('video-audio-role');
+    if (box) box.hidden = true;
+  }
+
+  // Where in the track the clip starts, for a soundtrack the model reads from an offset.
+  trackStart() {
+    const field = document.createElement('label');
+    field.className = 'video-audio-start';
+    const before = document.createElement('span');
+    before.textContent = t('video.audio.start');
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.id = 'video-audio-start';
+    input.min = '0';
+    input.step = '0.1';
+    input.inputMode = 'decimal';
+    input.value = String(this.audioStart || 0);
+    input.addEventListener('input', () => { this.audioStart = Number(input.value) || 0; this.inputsChanged(); });
+    const after = document.createElement('span');
+    after.textContent = t('video.audio.startUnit');
+    field.append(before, input, after);
+    return field;
   }
 
   selectReference(id) {
@@ -912,6 +1726,11 @@ class VideoStudio extends LitElement {
       (targets.has(reference.id) ? {...reference, frameIndex: targets.get(reference.id)} : reference));
     if (this.keyframesAtEnds) this.imageReferences = this.imageReferences.map((reference) =>
       (reference.frameIndex === 0 ? reference : {...reference, frameIndex: lastFrame}));
+    // A locked rail (an ending frame) follows the new length rather than keeping the old end.
+    if (this.lockedFrame !== null) {
+      const pinned = Math.min(lastFrame, this.lockedFrame);
+      this.imageReferences = this.imageReferences.map((reference) => ({...reference, frameIndex: pinned}));
+    }
     const movedReferences = targets.size;
     // Every chip's x depends on the length, so a new length redraws even with no clamp.
     if (movedReferences || changed) this.renderImageReferences();
@@ -978,7 +1797,7 @@ class VideoStudio extends LitElement {
     scale.setAttribute('aria-hidden', 'true');
     this.scaleTimes().forEach((seconds) => {
       const label = document.createElement('span');
-      label.textContent = t('video.reference.seconds', {time: seconds.toFixed(1)});
+      label.textContent = formatTime(seconds);
       scale.append(label);
     });
     const line = document.createElement('div');
@@ -990,12 +1809,122 @@ class VideoStudio extends LitElement {
     rail.append(scale, line, lanes, caption);
     this.imageReferences.forEach((reference) => lanes.append(this.referenceSlot(reference)));
     list.append(rail);
+    const unused = this.keyframesUnused();
+    if (unused) {
+      const note = document.createElement('p');
+      note.className = 'video-tray-unused';
+      note.textContent = unused + ' ';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'text-btn video-tray-remove-unused';
+      button.dataset.action = 'remove-unused-inputs';
+      button.textContent = t('video.tray.removeUnused');
+      note.append(button);
+      list.append(note);
+    }
+    list.classList.toggle('unused', Boolean(unused));
+    if (this.numberedKeyframes) list.append(this.keyframeLabels());
     if (busy) list.append(busy);
     this.railWidth = rail.clientWidth;
     this.layoutReferenceRail(rail, line, lanes, caption);
     this.renderMediaEmptyState();
     // Where keyframes sit beside pictures, the pictures' numbers start after them.
     if (this.picturesWithKeyframes) this.renderPictures();
+  }
+
+  // The ids a plan body lists, in the order the plan names them: the source, the keyframes, the
+  // tray's entries the run sends, then a track sent in the track's field. `media` is the list
+  // the run's references carry, which `requestEntries` builds.
+  planOrder(source, keyframes) {
+    const sound = this.slotSound();
+    return {source, keyframes: keyframes.map((reference) => reference.id),
+      media: this.sentEntries().map((entry) => entry.id), track: sound ? sound.id : null};
+  }
+
+  // The tray's entries the run sends: the ones the mode in force uses, in the tray's order. A
+  // sound the mode takes in the track's field goes there instead.
+  sentEntries() {
+    const unused = this.unusedEntries();
+    const sound = this.slotSound();
+    return this.trayEntries.filter((entry) => !unused.has(entry.id) && entry !== sound);
+  }
+
+  // Take the plan's labels for the order it was sent, and move the prompt's labels with their
+  // entries. A plan whose kinds do not line up with the order sent names nothing: the tray waits
+  // for the next answer rather than guessing.
+  setPlanLabels(order, labelled, notes = []) {
+    const kinds = new Map(this.trayEntries.map((entry) => [entry.id, entry.kind]));
+    const media = order.media.slice();
+    const keyframes = order.keyframes.slice();
+    const next = new Map();
+    let matched = true;
+    (labelled || []).forEach((one) => {
+      let id = null;
+      if (one.kind === 'source') id = order.source ? SOURCE_ENTRY : null;
+      else if (one.kind === 'keyframe') id = keyframes.shift() ?? null;
+      else if (one.kind === 'track') id = order.track;
+      else {
+        id = media.shift() ?? null;
+        if (id && kinds.get(id) !== one.kind) id = null;
+      }
+      if (id === null) matched = false;
+      else next.set(id, one.labels);
+    });
+    if (!matched) {
+      this.setPlanError(t('video.tray.labelMismatch'));
+      return;
+    }
+    const prompt = document.getElementById('video-prompt');
+    const previous = this.planLabels;
+    this.planLabels = next;
+    // Drafts snapshot the form synchronously on input. Save the new owners
+    // with their new text, or a reload applies a reorder twice.
+    if (prompt && JSON.stringify([...previous]) !== JSON.stringify([...next])) {
+      const {text, flagged} = relabelPrompt(prompt.value, previous, next, this.labelFlags);
+      if (previous.size) this.labelFlags = flagged;
+      if (text !== prompt.value) {
+        prompt.value = text;
+        prompt.dispatchEvent(new Event('input', {bubbles: true}));
+      } else this.inputsChanged();
+    }
+    this.labelNotes = notes || [];
+    this.planError = '';
+    this.renderLabels();
+  }
+
+  // The plan refused the form as it stands. The tray keeps the last labels and says why.
+  setPlanError(message) {
+    this.planError = message || '';
+    this.renderPictureHint();
+  }
+
+  renderLabels() {
+    updateTrayLabels(document.getElementById('video-pictures'), this.trayEntries, this.planLabels);
+    this.renderPictureHint();
+    const keyframeRow = this.referencesPanel?.querySelector('.video-keyframe-labels');
+    if (keyframeRow) {
+      const next = this.keyframeLabels();
+      if (!keyframeRow.isEqualNode(next)) keyframeRow.replaceWith(next);
+    }
+    this.renderSourceVideos();
+  }
+
+  // A model that numbers its keyframes as pictures names each one in the prompt the same way,
+  // in the order the request lists them.
+  // Whether the prompt names the keyframes as <Picture n>, as the plan's labels do.
+  keyframesNumbered() {
+    return this.numberedKeyframes && (this.numberedKeyframesBesidePictures || !this.sentEntries().length);
+  }
+
+  keyframeLabels() {
+    const row = document.createElement('div');
+    row.className = 'video-keyframe-labels';
+    row.hidden = !this.keyframesNumbered();
+    // The plan names each keyframe the run numbers; one it names none of carries no button.
+    this.imageReferences.forEach((reference) => {
+      (this.planLabels.get(reference.id) || []).forEach((label) => row.append(labelButton(label, reference.name)));
+    });
+    return row;
   }
 
   // One picture through the import, with its busy tile in the tray until it is read.
@@ -1025,7 +1954,7 @@ class VideoStudio extends LitElement {
     chip.setAttribute('aria-pressed', String(reference.id === this.selectedReferenceId));
     chip.setAttribute('aria-label', t('video.reference.selectAt', {
       name: reference.name,
-      time: this.referenceTime(reference.frameIndex).toFixed(1),
+      time: formatTime(this.referenceTime(reference.frameIndex)),
     }));
     const image = document.createElement('img');
     image.src = reference.src;
@@ -1129,18 +2058,37 @@ class VideoStudio extends LitElement {
     name.className = 'video-reference-caption';
     name.textContent = t('video.reference.caption', {
       name: selected.name,
-      time: this.referenceTime(selected.frameIndex).toFixed(1),
+      time: formatTime(this.referenceTime(selected.frameIndex)),
       frame: selected.frameIndex,
     });
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.className = 'video-reference-remove labeled-action';
+    remove.className = 'video-reference-remove labeled-action icon-only';
     remove.dataset.action = 'remove-reference';
     remove.dataset.referenceId = selected.id;
     remove.setAttribute('aria-label', t('video.reference.remove', {name: selected.name}));
     remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label"></span>';
     remove.querySelector('.control-label').textContent = t('ui.action.remove');
-    caption.replaceChildren(name, remove);
+    const actions = this.needsClip || !this.picturesWithKeyframes ? [] : [this.switchButton(selected, true)];
+    caption.replaceChildren(name, ...actions, remove);
+  }
+
+  // A blocked switch stays pressable, so a press on a phone, which has no hover, still says why.
+  switchButton(image, toPicture) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'video-kind-switch labeled-action';
+    button.dataset.action = toPicture ? 'keyframe-to-picture' : 'picture-to-keyframe';
+    if (toPicture) button.dataset.referenceId = image.id;
+    else button.dataset.pictureId = image.id;
+    const reason = this.switchBlock(image.id, toPicture);
+    button.setAttribute('aria-disabled', String(Boolean(reason)));
+    button.title = reason;
+    button.setAttribute('aria-label', t(toPicture ? 'video.reference.toPictureLabel' : 'video.picture.toKeyframeLabel',
+      {name: image.name}));
+    button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg><span class="control-label"></span>';
+    button.querySelector('.control-label').textContent = t(toPicture ? 'video.reference.toPicture' : 'video.picture.toKeyframe');
+    return button;
   }
 
   railLimit() {
@@ -1201,7 +2149,7 @@ class VideoStudio extends LitElement {
     if (target === reference.frameIndex) return true;
     if (this.referencesUseFrame(target, id)) {
       this.setError(t('video.reference.taken', {
-        frame: target, time: this.referenceTime(target).toFixed(1),
+        frame: target, time: formatTime(this.referenceTime(target)),
       }));
       return false;
     }
@@ -1220,7 +2168,7 @@ class VideoStudio extends LitElement {
     if (!caption || !reference) return;
     caption.textContent = t('video.reference.caption', {
       name: reference.name,
-      time: this.referenceTime(frame).toFixed(1),
+      time: formatTime(this.referenceTime(frame)),
       frame,
     });
   }
@@ -1300,7 +2248,7 @@ class VideoStudio extends LitElement {
       }
       if (this.lockedFrame !== null && this.referencesUseFrame(this.lockedFrame, null)) {
         this.setError(t('video.reference.taken', {
-          frame: this.lockedFrame, time: this.referenceTime(this.lockedFrame).toFixed(1),
+          frame: this.lockedFrame, time: formatTime(this.referenceTime(this.lockedFrame)),
         }));
         return;
       }
@@ -1516,8 +2464,29 @@ class VideoStudio extends LitElement {
       list.append(item);
       // The first frame of an added video, once its metadata lets the element seek.
       if (!clip.thumbnailUrl && !clip.thumbnailError) this.createThumbnail(clip);
+      // Whether the source carries sound decides the plan's labels on a mode that names it.
+      if (clip.hasAudio === undefined && (clip.file || clip.mp4Blob)) this.readSourceSound(clip);
     });
+    // A mode that names its source clip in the prompt offers the name, as it does a picture's.
+    if (this.sourceLabel) list.append(this.sourceLabels(sources[0]));
     this.renderMediaEmptyState();
+  }
+
+  readSourceSound(clip) {
+    clip.hasAudio = null;
+    clipHasSound(clip.file || clip.mp4Blob).then((sound) => {
+      clip.hasAudio = sound;
+      this.inputsChanged();
+    }).catch(() => { clip.hasAudio = null; });
+  }
+
+  sourceLabels(clip) {
+    const row = document.createElement('div');
+    row.className = 'video-source-labels';
+    // The plan's names for the source: <Video 1>, and <Audio 1> before it where the run hands
+    // the model the source's sound.
+    (this.planLabels.get(SOURCE_ENTRY) || []).forEach((label) => row.append(labelButton(label, clip.name)));
+    return row;
   }
 
   // What the slot lists: every source clip in Generate, and the edit's one target in Edit.
@@ -1538,21 +2507,15 @@ class VideoStudio extends LitElement {
     if (!sourceGroup || !referenceTray || !emptyState) return;
     const hasClips = this.shownClips().length > 0;
     // An edit takes no image references, so one left from Generate stays out of its panel.
-    const hasReferences = (!this.needsClip || this.maxReferences > 0)
-      && (this.imageReferences.length > 0 || Boolean(this.importingImage));
+    // Keyframes show wherever they are held, so a mode that takes none shows them marked.
+    const hasReferences = this.imageReferences.length > 0 || Boolean(this.importingImage);
     const hasAudio = !this.needsClip && Boolean(this.audio);
-    const hasPictures = !this.needsClip && (this.pictures.length > 0 || Boolean(this.importingPicture));
+    // The tray shows wherever it holds entries, so an entry the mode does not use stays in sight.
+    const hasPictures = this.trayEntries.length > 0 || Boolean(this.importingPicture);
     sourceGroup.hidden = !hasClips;
     referenceTray.hidden = !hasReferences;
     emptyState.hidden = hasClips || hasReferences || hasAudio || hasPictures;
-    // A blocked Picture button stays pressable, so a press on a phone, which has no hover,
-    // still says why: a keyframe or a full tray.
-    const addPicture = document.getElementById('video-add-pictures');
-    if (addPicture) {
-      addPicture.hidden = this.needsClip || !this.maxPictures;
-      addPicture.setAttribute('aria-disabled', String(Boolean(this.pictureBlock())));
-      addPicture.title = this.pictureBlock();
-    }
+    this.renderKindChoice();
   }
 
   requestPayload(settings) {
@@ -1580,17 +2543,55 @@ class VideoStudio extends LitElement {
       // A mode that takes no image references sends none, whatever the generate form left
       // behind: references are a generate input, and the clip is the edit's.
       references: settings.maxReferences > 0 ? this.imageReferences.map(function (reference) {
-        return {
-          name: reference.name,
-          image: reference.base64,
-          frame_index: reference.frameIndex,
-          strength: reference.strength,
-        };
+        const media = reference.resultId ? resultFields(reference) : {name: reference.name, image: reference.base64};
+        return {...media, frame_index: reference.frameIndex, strength: reference.strength};
       }) : [],
       // In the tray's order, which is the order the prompt numbers them.
-      pictures: settings.maxPictures > 0
-        ? this.pictures.map((picture) => ({name: picture.name, image: picture.base64})) : [],
+      pictures: settings.maxPictures > 0 && !this.listsClipsOrSounds()
+        ? this.sentEntries().filter((entry) => entry.kind === 'picture')
+          .map((picture) => (picture.resultId ? resultFields(picture) : {name: picture.name, image: picture.base64})) : [],
     };
+  }
+
+  // Whether the run lists a clip or a sound beside the pictures. Then every tray entry goes in
+  // `references`, in the tray's order, which is the order the model numbers them. A tray of
+  // pictures alone keeps the `pictures` field it always sent.
+  listsClipsOrSounds() {
+    return this.listsMedia && this.sentEntries().some((entry) => entry.kind !== 'picture');
+  }
+
+  // The tray's entries as the run's `references` entries, with their bytes read now. A clip or a
+  // sound the studio made goes by its result id while the studio holds it.
+  async listedReferences() {
+    if (!this.listsClipsOrSounds()) return [];
+    return Promise.all(this.sentEntries().map(async (entry) => {
+      if (entry.kind === 'picture') {
+        return entry.resultId ? {kind: 'picture', ...resultFields(entry)} : {kind: 'picture', name: entry.name, image: entry.base64};
+      }
+      // A result goes by its id, with no name or bytes, and the studio reads it.
+      const body = entry.resultId ? {kind: entry.kind, ...resultFields(entry)}
+        : {kind: entry.kind, name: entry.name, data: base64OfBytes(new Uint8Array(await entry.file.arrayBuffer()))};
+      if (entry.kind === 'video') body.with_sound = Boolean(entry.withSound && this.takesClipSound());
+      return body;
+    }));
+  }
+
+  // The same entries as a plan reads them: their kind and what the page knows of them, no bytes.
+  plannedReferences() {
+    if (!this.listsClipsOrSounds()) return [];
+    return this.sentEntries().map((entry) => {
+      const facts = {kind: entry.kind};
+      // The plan counts the bytes of what the run will send; a result is read on the server.
+      if (entry.resultId) facts.result_id = entry.resultId;
+      else if (entry.size) facts.bytes = entry.size;
+      if (entry.seconds) facts.seconds = Number(entry.seconds.toFixed(3));
+      if (entry.kind !== 'audio' && entry.width && entry.height) Object.assign(facts, {width: entry.width, height: entry.height});
+      if (entry.kind === 'video') {
+        facts.with_sound = Boolean(entry.withSound && this.takesClipSound());
+        if (entry.hasAudio !== null && entry.hasAudio !== undefined) facts.has_audio = entry.hasAudio;
+      }
+      return facts;
+    });
   }
 
   clearError() {
@@ -1626,7 +2627,7 @@ class VideoStudio extends LitElement {
       objectUrl: true,
       mp4Blob: blob,
       thumbnailBlob: null,
-      duration: metadata.numFrames / metadata.frameRate,
+      duration: clipSeconds(metadata),
       metadata: metadata,
       createdAt,
       nativeMetadata: settings.nativeMetadata === true,
@@ -1665,8 +2666,8 @@ class VideoStudio extends LitElement {
       }
       return existing;
     }
-    const duration = result.num_frames / result.frame_rate;
     const metadata = videoMetadata(settings, result);
+    const duration = clipSeconds(metadata);
     this.addClip({
       id,
       kind: 'generated',
@@ -1707,7 +2708,7 @@ class VideoStudio extends LitElement {
       openResultSheet({kind: 'video', model: metadata.modelName, mode: metadata.mode,
         request: {...metadata, prompt: metadata.prompt || clip?.name,
           width: metadata.width || preview?.videoWidth, height: metadata.height || preview?.videoHeight,
-          duration: metadata.numFrames && metadata.frameRate ? metadata.numFrames / metadata.frameRate : clip?.duration},
+          duration: clipSeconds(metadata) || clip?.duration},
         elapsed: metadata.elapsedSeconds, trigger: control});
     }
     if (action === 'open-output-prompt') this.openOutputPromptSheet();
@@ -1717,9 +2718,20 @@ class VideoStudio extends LitElement {
       if (menu) toggleMenu(menu);
     }
     if (action === 'add-media') this.openMediaChooser();
-    if (action === 'add-pictures' && this.pictureBlock()) this.setError(this.pictureBlock());
-    else if (action === 'add-pictures') document.getElementById('video-picture-upload')?.click();
-    if (action === 'remove-picture') this.removePicture(control.dataset.pictureId);
+    if (action === 'choose-image-kind') this.chooseImageKind(control.dataset.kind);
+    if (action === 'picture-to-keyframe') this.switchImageKind(control.dataset.pictureId, false);
+    if (action === 'keyframe-to-picture') this.switchImageKind(control.dataset.referenceId, true);
+    if (action === 'remove-picture') this.removeTrayEntry(control.dataset.pictureId);
+    if (action === 'remove-tray-entry') this.removeTrayEntry(control.dataset.entryId);
+    if (action === 'move-tray-entry') this.moveTrayEntry(control.dataset.entryId, Number(control.dataset.step));
+    if (action === 'toggle-tray-sound') this.toggleTraySound(control.dataset.entryId);
+    if (action === 'preview-tray-entry') this.previewTrayEntry(control.dataset.entryId);
+    if (action === 'sound-to-drive' || action === 'drive-to-sound') {
+      if (control.getAttribute('aria-disabled') === 'true') this.setError(control.title);
+      else if (action === 'sound-to-drive') this.useSoundAsDrive(control.dataset.entryId);
+      else this.useDriveAsSound();
+    }
+    if (action === 'remove-unused-inputs') this.removeUnusedInputs();
     if (action === 'insert-picture-label') insertLabel(document.getElementById('video-prompt'), control.dataset.label);
     if (action === 'browse-video-templates') {
       // The click would reach the document and close the menu it just opened.
@@ -1731,6 +2743,7 @@ class VideoStudio extends LitElement {
     if (action === 'remove-clip') this.removeClip(control.dataset.clipId);
     if (action === 'clear-edit-target') this.clearEditTarget();
     if (action === 'remove-audio') this.clearAudio();
+    if (action === 'play-audio') this.toggleSlotPlayback();
     if (action === 'download-all-videos') this.downloadAllVideos();
     if (action === 'clear-video-gallery') this.clearVideoGallery();
     if (action === 'select-clip') this.selectClip(control.dataset.clipId);
@@ -1827,13 +2840,6 @@ class VideoStudio extends LitElement {
       const importing = this.addMediaFiles(files);
       event.detail?.waitUntil?.(importing);
     }
-    if (control.id === 'video-picture-upload') {
-      const files = Array.from(control.files || []);
-      control.value = '';
-      // Started before the optional call: `?.()` skips its own arguments when there is no detail.
-      const importing = this.addPictureFiles(files);
-      event.detail?.waitUntil?.(importing);
-    }
   }
 
   // The zone's own door, beside the drop the panel already takes and the paste the document
@@ -1859,8 +2865,23 @@ class VideoStudio extends LitElement {
     }
   }
 
-  addVideoFiles(files, epoch = this.captureInputEpoch()) {
-    if (!this.canCommitInput(epoch)) return;
+  // Where a clip goes: the source slot of a mode that works on one, until it holds its clip,
+  // then the tray where the mode takes reference clips. Generate's clips are references.
+  async addVideoFiles(files, epoch = this.captureInputEpoch()) {
+    if (!this.canCommitInput(epoch)) return false;
+    const toTray = this.trayKinds.video && (!this.needsClip || this.editTargetId);
+    if (toTray) {
+      let added = true;
+      for (const file of Array.from(files)) {
+        if (!isVideoFile(file)) {
+          this.setError(t('video.media.chooseVideo'));
+          return false;
+        }
+        added = (await this.addClipEntry(file, epoch)) && added;
+        if (!added) return false;
+      }
+      return added;
+    }
     // An edit changes one clip. A second one would sit in a list the mode does not use as a
     // list, so it is refused with the way out named: the row's own remove button.
     if (!this.needsClip) {
@@ -1925,10 +2946,7 @@ class VideoStudio extends LitElement {
   // mode with pictures and no keyframes has one zone.
   async addImageFiles(files, epoch = this.captureInputEpoch()) {
     if (!this.canCommitInput(epoch)) return;
-    const pictureZone = !this.needsClip && this.maxPictures > 0
-      && (this.maxReferences === 0
-        || (!this.imageReferences.length && (this.pictures.length > 0 || this.referenceTrack())));
-    if (pictureZone) {
+    if (this.addsAsPicture()) {
       await this.addPictureFiles(files, epoch);
       return;
     }
@@ -1961,7 +2979,8 @@ class VideoStudio extends LitElement {
     // An edit changes one clip. The page sets this from the mode, and it covers the chooser,
     // a drop and a paste: an image is not an edit input, and taking none of the batch is the
     // honest answer when one arrives beside a clip.
-    if (this.needsClip && Array.from(files).some((file) => (isImageFile(file) && !this.maxReferences) || isAudioFile(file))) {
+    if (this.needsClip && Array.from(files).some((file) => (isImageFile(file) && !this.maxReferences && !this.maxPictures)
+      || (isAudioFile(file) && !this.trayKinds.audio))) {
       this.setError(t('video.media.editChooseVideo'));
       return;
     }
@@ -1973,12 +2992,15 @@ class VideoStudio extends LitElement {
     if (images.length) await this.addImageFiles(images, epoch);
     if (!this.canCommitInput(epoch)) return;
     // A refused intake keeps its own message: clearing it here made the refusal silent.
-    if (videos.length && !this.addVideoFiles(videos, epoch)) return;
-    if (audios.length > 1) {
+    if (videos.length && !(await this.addVideoFiles(videos, epoch))) return;
+    // Audio references are a list; a soundtrack is one track.
+    if (audios.length > 1 && this.audioDestination() !== 'tray') {
       this.setError(t('video.audio.oneAtATime'));
       return;
     }
-    if (audios.length && !this.addAudioFile(audios[0], epoch)) return;
+    for (const audio of audios) {
+      if (!(await this.addAudioFile(audio, epoch))) return;
+    }
     if (unsupported.length) this.setError(t('video.media.chooseAny'));
     else if (images.length || videos.length || audios.length) this.clearError();
   }
@@ -2475,8 +3497,7 @@ class VideoStudio extends LitElement {
     const isSource = !pending && clip.kind === 'source';
     const generated = pending || (!isSource && clip?.kind === 'generated');
     const references = metadata?.references || [];
-    const duration = metadata?.numFrames && metadata?.frameRate
-      ? metadata.numFrames / metadata.frameRate : Number(clip?.duration) || 0;
+    const duration = clipSeconds(metadata || {}) || Number(clip?.duration) || 0;
     const seed = Number.isInteger(metadata?.seed) ? metadata.seed : null;
     const timeLabel = pending ? ''
       : clip.stub ? t('video.output.requestTime', {time: formatTime(metadata.elapsedSeconds)})
@@ -2484,18 +3505,24 @@ class VideoStudio extends LitElement {
     const preview = this.querySelector('#video-preview');
     const facts = [];
     if (metadata) {
-      if (duration) facts.push(t('video.output.seconds', {seconds: duration.toFixed(1)}));
+      if (duration) facts.push(formatTime(duration));
       if (metadata.width && metadata.height) facts.push(metadata.width + ' × ' + metadata.height);
       if (metadata.numFrames) facts.push(plural(metadata.numFrames, t('video.output.frames')));
       if (metadata.fastMode) facts.push(t('video.output.fastMode'));
       if (metadata.loras) facts.push(t('video.output.addons', {loras: metadata.loras}));
+      for (const skip of metadata.loraSkips || []) {
+        const blocks = (skip.blocks || []).join(', ');
+        facts.push(t(blocks ? 'video.output.loraSkip' : 'video.output.loraSkipNoBlocks',
+          {id: skip.id, skipped: skip.skipped, total: skip.total, blocks}));
+      }
+      facts.push(...(metadata.loraCredits || []));
       facts.push(seed === null ? t('video.output.randomSeed') : t('video.output.seed', {seed}));
       if (timeLabel) facts.push(timeLabel);
       if (references.length) {
         facts.push(plural(references.length, t('video.output.imageReferences')));
       }
     } else {
-      facts.push(t('video.output.sourceClip'));
+      // The chip before these facts already says Source clip.
       if (duration) facts.push(t('video.output.duration', {time: formatTime(duration)}));
       if (preview?.videoWidth && preview?.videoHeight) {
         facts.push(preview.videoWidth + ' × ' + preview.videoHeight);
@@ -2526,11 +3553,11 @@ class VideoStudio extends LitElement {
               <svg class="icon" aria-hidden="true"><use href="#i-image-in"></use></svg><span class="control-label">${t('ui.action.reference')}</span></button>` : nothing}
           ${canCapture && this.needsClip ? html`
             <button class="btn quiet preview-primary-action labeled-action" type="button" data-action="edit-this-clip" data-clip-id=${clip.id}
-              aria-label=${t('video.output.editClip')}>
-              <svg class="icon" aria-hidden="true"><use href="#i-brush"></use></svg><span class="control-label">${t('ui.action.edit')}</span></button>` : nothing}
+              aria-label=${this.clipActionLabel ? t('video.output.useAsSource', {mode: this.clipActionLabel}) : t('video.output.editClip')}>
+              <svg class="icon" aria-hidden="true"><use href="#i-brush"></use></svg><span class="control-label">${this.clipActionLabel || t('ui.action.edit')}</span></button>` : nothing}
           ${canShowMore ? html`
             <div class="menu-anchor">
-              <button class="icon-btn labeled-action" type="button" data-action="toggle-output-menu"
+              <button class="icon-btn labeled-action icon-only" type="button" data-action="toggle-output-menu"
                 aria-label=${t('video.output.more')} aria-controls="video-output-menu" aria-expanded="false">
                 <svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span class="control-label">${t('ui.action.more')}</span>
               </button>
@@ -2538,12 +3565,12 @@ class VideoStudio extends LitElement {
             </div>` : nothing}
           ${canShowMore ? html`<span class="rule" aria-hidden="true"></span>` : nothing}
           ${canDownload ? html`
-            <a class="icon-btn preview-secondary-action labeled-action" href=${clip.url} download=${videoDownloadName(clip)}
+            <a class="icon-btn preview-secondary-action labeled-action icon-only" href=${clip.url} download=${videoDownloadName(clip)}
               aria-label=${t('video.output.download')}>
               <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span class="control-label">${t('ui.action.download')}</span>
             </a>` : nothing}
           ${canRemove ? html`
-            <button class="icon-btn danger preview-secondary-action labeled-action" type="button" data-action="remove-clip" data-clip-id=${clip.id}
+            <button class="icon-btn danger preview-secondary-action labeled-action icon-only" type="button" data-action="remove-clip" data-clip-id=${clip.id}
               aria-label=${t('video.output.remove', {name: clip.name})}>
               <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg><span class="control-label">${t('ui.action.remove')}</span>
             </button>` : nothing}
@@ -2563,7 +3590,15 @@ class VideoStudio extends LitElement {
       if (this.needsClip) {
         menu.append(menuItem('image-in', t('video.reference.addFrame'), () => this.captureFrameForVideo()));
       } else {
-        menu.append(menuItem('brush', t('video.output.editClip'), () => this.editThisClip(clip.id)));
+        if (this.trayKinds.video) {
+          menu.append(menuItem('video', t('video.output.useAsReference'), () => this.useClipAsReference(clip.id)));
+        }
+
+        // One door per mode that reads a clip. A model whose only such mode is Edit keeps the
+        // words it always had.
+        this.clipModes.forEach((mode) => menu.append(menuItem('brush',
+          mode.source ? t('video.output.useAsSource', {mode: mode.label}) : t('video.output.editClip'),
+          () => this.editThisClip(clip.id, mode.id))));
       }
     }
     if (this.supportsSeed && seed !== null) {
@@ -2571,6 +3606,12 @@ class VideoStudio extends LitElement {
     }
     if (metadata?.prompt) {
       menu.append(menuItem('text', t('video.output.reusePrompt'), () => this.reuseOutput({prompt: metadata.prompt})));
+    }
+    // A run the studio made keeps a record of its media while it keeps the result. The door shows
+    // only while that record can be there; the clip need not play.
+    if (clip.kind !== 'source' && metadata?.operationId && metadata.keptMedia
+        && Date.now() - clip.createdAt < RESULT_KEPT_MS) {
+      menu.append(menuItem('image-in', t('video.output.restoreReferences'), () => this.restoreReferences(metadata.operationId)));
     }
     if (canDownload) {
       const download = menuItem('download', t('video.output.download'), () => root.querySelector('a[download]').click());
@@ -2584,8 +3625,144 @@ class VideoStudio extends LitElement {
     }
   }
 
+  // A finished clip into the tray as a reference clip. A clip the studio made goes by its
+  // operation id, so the run reads it on the server and the request carries no bytes.
+  async useClipAsReference(clipId) {
+    closeMenus();
+    const clip = this.clips.find((one) => one.id === clipId);
+    if (!clip?.url) return;
+    const epoch = this.captureInputEpoch();
+    let blob;
+    try {
+      blob = await (await fetch(clip.url)).blob();
+    } catch (error) {
+      this.setError(t('video.tray.unreadable', {name: clip.name}));
+      return;
+    }
+    const resultId = clip.kind === 'source' ? '' : (clip.metadata?.operationId || '');
+    const file = new File([blob], `${clip.name}.mp4`, {type: blob.type || 'video/mp4'});
+    const origin = resultId ? {resultId, madeAt: clip.createdAt} : {};
+    if (await this.addClipEntry(file, epoch, origin)) navigate('controls', 'video-prompt');
+  }
+
+  // The media an earlier run read, from the `references` record the studio keeps on a public
+  // operation. A medium named by a result comes back by its id, so the next run reads it on the
+  // server again. An upload's bytes were never kept, so it cannot come back, and the toast says
+  // how many stayed out. The form's own media give way to the run's, and only once one of them
+  // is in hand: a run whose media are all gone leaves the form as it was.
+  async restoreReferences(operationId) {
+    closeMenus();
+    const epoch = this.captureInputEpoch();
+    let record;
+    try {
+      const answer = await fetch('/api/v1/operations/' + encodeURIComponent(operationId), {cache: 'no-store'});
+      if (!answer.ok) throw new Error(String(answer.status));
+      record = (await answer.json()).references;
+    } catch (error) {
+      this.setError(t('video.restore.unreadable'));
+      return;
+    }
+    if (!Array.isArray(record) || !record.length) {
+      this.setError(t('video.restore.none'));
+      return;
+    }
+    const media = await Promise.all(record.map((entry) => this.readRecorded(entry)));
+    if (!this.canCommitInput(epoch)) return;
+    const found = media.filter(Boolean);
+    let missed = record.length - found.length;
+    let replaced = 0;
+    if (found.length) {
+      replaced = this.trayEntries.length + this.imageReferences.length + (this.audio ? 1 : 0);
+      this.clearRestorable();
+      for (const medium of found) {
+        if (!this.canCommitInput(epoch)) return;
+        if (!(await this.placeRecorded(medium, epoch))) missed += 1;
+      }
+    }
+    const said = [replaced ? plural(replaced, t('video.restore.replaced')) : '',
+      missed ? plural(missed, t('video.restore.missed')) : ''].filter(Boolean).join(' ');
+    if (said) this.setError(said);
+    else this.clearError();
+    navigate('controls', 'video-prompt');
+  }
+
+  // Before a plan and before a run. A medium named by an earlier result goes by its id while
+  // the studio holds that result. One older than five minutes, or of unknown age, is checked
+  // first, and one the studio no longer holds goes as the bytes the page has, so neither the
+  // plan nor the run fails on it. A result that expires between the check and the run fails
+  // that run, and its 400 names it. Returns whether a medium changed to its bytes.
+  async settleResults(now = Date.now()) {
+    const media = [...this.trayEntries, ...this.imageReferences, ...(this.audio ? [this.audio] : [])];
+    const doubtful = new Set(media.filter((medium) => medium.resultId
+      && !(medium.madeAt && now - medium.madeAt < RESULT_FRESH_MS)).map((medium) => medium.resultId));
+    const gone = new Set();
+    await Promise.all([...doubtful].map(async (id) => {
+      if (await resultGone(id, now)) gone.add(id);
+    }));
+    if (!gone.size) return false;
+    const asBytes = (medium) => (gone.has(medium.resultId) ? {...medium, resultId: '', item: null, madeAt: null} : medium);
+    this.trayEntries = this.trayEntries.map(asBytes);
+    this.imageReferences = this.imageReferences.map(asBytes);
+    if (this.audio) this.audio = asBytes(this.audio);
+    return true;
+  }
+
+  // Takes the form's keyframes, tray and soundtrack off before a restore puts the run's back.
+  clearRestorable() {
+    [...this.trayEntries].forEach((entry) => this.removeTrayEntry(entry.id));
+    [...this.imageReferences].forEach((reference) => this.removeImageReference(reference.id));
+    this.clearAudio();
+  }
+
+  // One medium of the record, read back by its result id, or null when it cannot come back: an
+  // upload, a source, or a result the studio no longer holds.
+  async readRecorded(entry) {
+    if (!entry || typeof entry !== 'object' || entry.origin !== 'result' || !entry.id || !['picture', 'keyframe', 'video', 'audio'].includes(entry.kind)) {
+      return null;
+    }
+    try {
+      const read = await readResult(entry.id, entry.item);
+      if (!read) return null;
+      if (entry.kind === 'picture' || entry.kind === 'keyframe') {
+        const image = await restoredImage(read.answer, read.image);
+        return image ? {entry, image} : null;
+      }
+      const blob = await read.answer.blob();
+      const [extension, type] = entry.kind === 'video' ? ['mp4', 'video/mp4'] : ['wav', 'audio/wav'];
+      return {entry, file: new File([blob], `${entry.id}.${extension}`, {type: blob.type || type})};
+    } catch (error) {
+      // A network fault reads as a medium that did not come back; the toast counts it.
+      return null;
+    }
+  }
+
+  // Puts one medium that came back into the form, in its recorded place. Returns whether it
+  // joined: the form in force refuses what its mode does not take, with its own reason.
+  async placeRecorded({entry, image, file}, epoch) {
+    const origin = {resultId: entry.id, item: entry.item || null};
+    if (image) {
+      const reference = {id: 'restored-' + nextClipId++, name: t('video.restore.name', {id: entry.id}), src: image.src,
+        base64: image.base64, ...origin};
+      if (entry.kind === 'keyframe') {
+        const before = this.imageReferences.length;
+        this.addImageReference({...reference, frameIndex: entry.frame_index, strength: entry.strength}, epoch);
+        return this.imageReferences.length > before;
+      }
+      const before = this.pictures.length;
+      this.addPicture(reference, epoch);
+      return this.pictures.length > before;
+    }
+    if (entry.kind === 'video') {
+      return this.addClipEntry(file, epoch, {...origin, withSound: Boolean(entry.with_sound) && this.takesClipSound()});
+    }
+    const role = entry.field === 'audio' ? (entry.role || 'drive') : 'reference';
+    const added = await this.addAudioFile(file, epoch, role, origin);
+    if (added && role === 'drive' && entry.start_seconds) this.audioStart = entry.start_seconds;
+    return added;
+  }
+
   // The menu's door into Edit: the clip is in hand, and the page owns the mode switch.
-  async editThisClip(clipId) {
+  async editThisClip(clipId, mode = '') {
     const previous = this.clips.find((clip) => clip.id === this.editTargetId);
     await this.selectClip(clipId);
     if (!this.clips.find(clip => clip.id === clipId)?.url) return;
@@ -2593,7 +3770,7 @@ class VideoStudio extends LitElement {
     if (previous?.kind === 'source' && previous.id !== clipId) this.removeClip(previous.id);
     this.renderSourceVideos();
     this.announceSelection();
-    this.dispatchEvent(new CustomEvent('video-edit-clip', { bubbles: true, composed: true }));
+    this.dispatchEvent(new CustomEvent('video-edit-clip', { detail: {mode}, bubbles: true, composed: true }));
     navigate('controls', 'video-prompt');
   }
 
@@ -2604,6 +3781,15 @@ class VideoStudio extends LitElement {
       bubbles: true,
       composed: true,
     }));
+  }
+
+  // The empty stage asks for what the mode starts from: a clip for a mode that reads one, and
+  // a prompt for a Generate, which has no source to select.
+  setTakesClip(takes) {
+    const next = Boolean(takes);
+    if (this.takesClip === next) return;
+    this.takesClip = next;
+    this.renderPreview();
   }
 
   // The empty stage's template shortcut follows the mode, so the page sets it the way it
@@ -2647,10 +3833,14 @@ class VideoStudio extends LitElement {
     const preview = this.querySelector('#video-preview-content-root');
     if (!monitor || !preview || !preview.clientWidth || !preview.clientHeight) return;
     const ratio = Number(monitor.dataset.mediaRatio) || 16 / 9;
-    const screenWidth = Math.min(1180, preview.clientWidth - 20, (preview.clientHeight - 38) * ratio);
-    if (screenWidth <= 0) return;
-    monitor.style.width = Math.floor(screenWidth + 20) + 'px';
-    monitor.style.height = Math.floor(screenWidth / ratio + 38) + 'px';
+    // Include the screen borders and the actual footer row, which collapses on phones.
+    const screen = monitor.querySelector('.video-tv-screen');
+    const insetX = monitor.offsetWidth - screen.clientWidth;
+    const insetY = monitor.offsetHeight - screen.clientHeight;
+    const width = Math.min(1180, preview.clientWidth - insetX, (preview.clientHeight - insetY) * ratio);
+    if (width <= 0) return;
+    monitor.style.width = Math.floor(width + insetX) + 'px';
+    monitor.style.height = Math.floor(width / ratio + insetY) + 'px';
   }
 
   // Sampler steps cover denoising. Decoding and saving still follow the last step,
@@ -2662,10 +3852,10 @@ class VideoStudio extends LitElement {
         : t('page.queue.waitingUnknown');
       return {name: label, label: label, elapsed: '', percent: null, readout: label};
     }
-    const elapsed = formatTime(progress.elapsedSeconds);
+    const elapsed = formatTime(Math.floor(progress.elapsedSeconds || 0));
     const total = Number(progress.total) || 0;
     const step = Number(progress.step) || 0;
-    const percent = total > 0 ? Math.max(0, Math.min(99, Math.round(step / total * 100))) : null;
+    const percent = total > 0 ? Math.max(0, Math.min(99, Math.floor(step / total * 100))) : null;
     // The progress bar keeps one name for the whole render: a name that changes under a
     // screen reader is read twice. The headline under it names the moment instead.
     const name = progress.stopping ? t('video.progress.stopping') : t('video.progress.generating');
@@ -2769,15 +3959,15 @@ class VideoStudio extends LitElement {
             .starItem=${(id, starred) => this.setStarred(id, starred)}
             .download=${ids => this.downloadAllVideos(ids)} .playback=${() => this.togglePlayback()}></gallery-browser>
           <span class="strip-actions">
-            <button class="text-btn" type="button" id="video-gallery-download"
+            <button class="text-btn" type="button" id="video-gallery-download" aria-describedby="video-gallery-download-help"
               data-action="download-all-videos"
               ?hidden=${!downloadable.length}>${t('video.gallery.downloadAll')}</button>
-            <button class="text-btn" type="button" id="video-gallery-clear"
+            <button class="text-btn" type="button" id="video-gallery-clear" aria-describedby="video-gallery-clear-help"
               data-action="clear-video-gallery"
               ?hidden=${!outputs.some(clip => !clip.starred)}>${t('video.gallery.clearAll')}</button>
           </span>
         </div>
-        <p class="caption control-help gallery-action-help"><span>${t('gallery.downloadAll.title')}</span> <span>${t('gallery.clearAll.title')}</span></p>
+        <p class="caption control-help gallery-action-help"><span id="video-gallery-download-help">${t('gallery.downloadAll.title')}</span> <span id="video-gallery-clear-help">${t('gallery.clearAll.title')}</span></p>
         <div class="strip video-clips" role="group" aria-label=${t('video.gallery.generated')}>
           ${this.pendingRender ? html`
             <div class="video-gallery-item pending">
@@ -2786,7 +3976,8 @@ class VideoStudio extends LitElement {
                 .footer=${() => String(outputs.length + 1).padStart(2, '0')}
                 .mark=${() => pencilLoop()}
                 .onPick=${() => this.showRenderMonitor()}
-                .content=${() => html`<span class="video-pending-indicator" aria-hidden="true"></span><span>${t('video.gallery.rendering')}</span>`}></gallery-tile>
+                .content=${() => nothing}
+                .overlay=${() => html`<span class="video-pending-indicator"></span><span>${t('video.gallery.rendering')}</span>`}></gallery-tile>
             </div>` : ''}
           <gallery-window .items=${newestFirst} .selected=${this.selectedClipId} .renderItem=${(clip, position) => html`
             <div class="video-gallery-item">
@@ -2798,9 +3989,9 @@ class VideoStudio extends LitElement {
                 .mark=${() => pencilLoop(true)}
                 .onPick=${() => this.selectClip(clip.id)}
                 .content=${() => html`${!clip.stub ? html`<gallery-media .identity=${'video-' + clip.id} .video=${true}
-                    .blocked=${Boolean(this.pendingRender)} .load=${() => this.galleryMedia(clip)}></gallery-media>`
-                    : html`<span class="video-clip-placeholder">${t('video.mark.stub')}</span>`}
-                  ${clip.starred ? starMark() : ''}
+                    .blocked=${Boolean(this.pendingRender)} .load=${() => this.galleryMedia(clip)}></gallery-media>` : nothing}
+                  ${clip.starred ? starMark() : ''}`}
+                .overlay=${() => html`${clip.stub ? html`<span class="video-clip-placeholder">${t('video.mark.stub')}</span>` : nothing}
                   <span class="video-clip-duration">${formatTime(clip.duration || 0)}</span>`}></gallery-tile>
             </div>`}></gallery-window>
         </div>
@@ -2813,14 +4004,16 @@ class VideoStudio extends LitElement {
       return html`<div class="video-empty empty">
         <div class="video-empty-mark">${t('video.mark.video')}</div>
         <strong>${t('video.empty.preview')}</strong>
-        <span>${t('video.empty.select')}</span>
+        <span>${this.takesClip ? t('video.empty.select') : t('video.empty.generate')}</span>
         ${this.templateShortcut ? html`<button type="button" class="btn" data-action="browse-video-templates">
           <svg class="icon" aria-hidden="true"><use href="#i-layout"/></svg>${t('video.empty.browseTemplates')}</button>` : ''}
       </div>`;
     }
     const preview = html`<div class="video-preview-pane">
-      <video id="video-preview" src=${clip.url} poster=${clip.thumbnailUrl || ''} ?hidden=${clip.stub} controls controlslist="nofullscreen" playsinline preload="metadata"></video>
-      <button type="button" class="video-play-overlay labeled-action" data-action="toggle-video-playback"
+      <video id="video-preview" src=${clip.url} poster=${clip.thumbnailUrl || ''} ?hidden=${clip.stub} controls
+        controlslist=${phonePlayer.matches ? PHONE_CONTROLS : 'nofullscreen'} ?disablepictureinpicture=${phonePlayer.matches}
+        playsinline preload="metadata"></video>
+      <button type="button" class="video-play-overlay labeled-action icon-only" data-action="toggle-video-playback"
         aria-label=${t('video.action.play')} ?hidden=${clip.stub}>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="control-label">${t('ui.action.play')}</span>
       </button>
@@ -2853,3 +4046,9 @@ class VideoStudio extends LitElement {
 }
 
 customElements.define('video-studio', VideoStudio);
+// The phone layout's player drops its overflow menu: with no download, speed, cast or
+// picture-in-picture item left, the browser draws no menu button. A Fold that opens or closes
+// crosses the width, so the preview is drawn again.
+phonePlayer.addEventListener('change', () => {
+  for (const studio of document.querySelectorAll('video-studio')) studio.renderPreview();
+});

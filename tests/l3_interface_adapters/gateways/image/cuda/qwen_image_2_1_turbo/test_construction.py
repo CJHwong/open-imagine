@@ -31,10 +31,18 @@ def test_the_entry_runs_bf16(monkeypatch):
     gateway = qwen21_cuda_backend(Config({}))
 
     assert gateway._child._command[:5] == ["/bin/uv", "run", "--python", "3.12", "--script"]
-    assert gateway._child._command[-4:] == ["--model", DEFAULT_MODEL, "--quantize", "bf16"]
+    assert gateway._child._command[-6:] == [
+        "--model",
+        DEFAULT_MODEL,
+        "--quantize",
+        "bf16",
+        "--revision",
+        "fc13ba1986fcb905854dc8de2f52eee395f49b5b",
+    ]
     assert gateway.capabilities().badge == "bf16"
     assert gateway.capabilities().name == "Qwen-Image-2.1-Turbo"
-    assert PROVIDER.resident_gib == 34.0
+    assert (PROVIDER.resident_gib, PROVIDER.resident_credit_gib) == (34.0, 34.0)
+    assert (PROVIDER.rewriter_resident_gib, PROVIDER.rewriter_credit_gib) == (15.8, 11.8)
 
 
 def test_the_section_can_name_another_checkpoint_and_bf16(monkeypatch):
@@ -80,6 +88,7 @@ def test_the_provider_declares_the_memory_estimator_for_its_shipped_build():
 
     assert estimator({"mode": "generate", "size": "512x512"}) == 44.9
     assert factory(Config({"quantize": "nvfp4"}))({"mode": "generate", "size": "512x512"}) is None
+    assert factory(Config({"model": "me/my-pack"}))({"mode": "generate", "size": "512x512"}) is None
 
 
 def test_the_storage_names_the_pipeline_files_a_partial_cache_can_lose():
@@ -88,3 +97,118 @@ def test_the_storage_names_the_pipeline_files_a_partial_cache_can_lose():
     assert "transformer/*.safetensors" in asset.required
     assert "text_encoder/*.safetensors" in asset.required
     assert "vae/*.safetensors" in asset.required
+
+
+def test_an_nvfp4_override_takes_its_own_measured_idle():
+    bf16 = Config({"quantize": "bf16"})
+    nvfp4 = Config({"quantize": "nvfp4"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(bf16) == 34.0
+    assert PROVIDER.resident_credit_gib_for_config(bf16) == 34.0
+    assert PROVIDER.resident_gib_for_config(nvfp4) == 24.3
+    assert PROVIDER.resident_credit_gib_for_config(nvfp4) == 23.9
+
+
+def test_another_checkpoint_gets_no_budget_and_no_credit():
+    custom = Config({"model": "me/my-pack"})
+
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    assert PROVIDER.resident_gib_for_config(custom) is None
+    assert PROVIDER.resident_credit_gib_for_config(custom) is None
+    assert PROVIDER.resident_gib_for_config(Config({})) == 34.0
+    assert PROVIDER.resident_credit_gib_for_config(Config({})) == 34.0
+
+
+def test_the_rewriter_slot_holds_the_measured_fp8_cards():
+    measured = Config(
+        {
+            "rewrite_generate_model": "Qwen/Qwen-Image-2.1-PE-T2I",
+            "rewrite_edit_model": "Qwen/Qwen-Image-2.1-PE-I2I",
+            "rewrite_quantize": 8,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(measured) == 15.8
+    assert PROVIDER.rewriter_credit_gib_for_config(measured) == 11.8
+
+
+def test_a_bf16_rewriter_has_no_measured_slot():
+    bf16 = Config(
+        {
+            "rewrite_generate_model": "Qwen/Qwen-Image-2.1-PE-T2I",
+            "rewrite_edit_model": "Qwen/Qwen-Image-2.1-PE-I2I",
+            "rewrite_quantize": 0,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(bf16) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(bf16) is None
+
+
+def test_another_rewriter_card_has_no_measured_slot():
+    custom = Config(
+        {
+            "rewrite_generate_model": "me/card",
+            "rewrite_edit_model": "me/edit",
+            "rewrite_quantize": 8,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(custom) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(custom) is None
+
+
+def test_a_section_without_rewriter_cards_gets_no_slot_before_the_precision():
+    """A hidden section with an old rewrite_quantize must not stop the studio at start."""
+    section = Config({"rewrite_quantize": 4})
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(section) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(section) is None
+
+
+def test_an_invalid_rewriter_width_gets_no_slot_rather_than_stopping_the_memory_map():
+    section = Config(
+        {
+            "rewrite_generate_model": "Qwen/Qwen-Image-2.1-PE-T2I",
+            "rewrite_edit_model": "Qwen/Qwen-Image-2.1-PE-I2I",
+            "rewrite_quantize": 4,
+        }
+    )
+
+    assert PROVIDER.rewriter_resident_gib_for_config is not None
+    assert PROVIDER.rewriter_credit_gib_for_config is not None
+    assert PROVIDER.rewriter_resident_gib_for_config(section) is None
+    assert PROVIDER.rewriter_credit_gib_for_config(section) is None
+
+
+def test_a_configured_revision_reaches_the_child(monkeypatch):
+    monkeypatch.setattr(construction, "uv_launcher", lambda: "/bin/uv")
+
+    gateway = qwen21_cuda_backend(Config({"revision": "abc"}))
+
+    assert gateway._child._command[-2:] == ["--revision", "abc"]
+
+
+def test_another_revision_or_checkpoint_gets_no_budget_no_credit_and_no_estimate():
+    payload = {"mode": "generate", "size": "512x512"}
+    assert PROVIDER.estimator is not None
+    assert PROVIDER.resident_gib_for_config is not None
+    assert PROVIDER.resident_credit_gib_for_config is not None
+    for unmeasured in (Config({"revision": "abc", "quantize": "bf16"}), Config({"model": "me/my-pack"})):
+        assert PROVIDER.estimator(unmeasured)(payload) is None
+        assert PROVIDER.resident_gib_for_config(unmeasured) is None
+        assert PROVIDER.resident_credit_gib_for_config(unmeasured) is None
+    pinned = Config({"revision": "fc13ba1986fcb905854dc8de2f52eee395f49b5b", "quantize": "bf16"})
+    assert PROVIDER.estimator(pinned)(payload) == 44.9
+    assert PROVIDER.resident_credit_gib_for_config(pinned) == 34.0

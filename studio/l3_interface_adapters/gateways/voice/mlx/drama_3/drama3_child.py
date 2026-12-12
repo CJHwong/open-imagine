@@ -7,6 +7,8 @@
 #   "numpy==2.5.4", "soundfile==0.14.0", "soxr==1.1.0",
 #   "transformers==5.20.2", "huggingface-hub==2.2.0",
 # ]
+# [tool.uv]
+# exclude-newer = "2026-12-02T00:00:00Z"
 # ///
 """Resident Drama-3, with JSON pipes and native-rate streaming codec decoding."""
 

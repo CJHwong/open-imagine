@@ -6,13 +6,13 @@
 #   "torch==2.15.0",
 #   "torchao==0.18.0",
 #   "mslk==1.4.0",
-#   "soundfile",
-#   "numpy",
-#   "torchaudio",
-#   "pretty_midi",
-#   "mir_eval",
-#   "mido",
-#   "imageio-ffmpeg",
+#   "soundfile==0.13.1",
+#   "numpy==2.2.6",
+#   "torchaudio==2.11.1",
+#   "pretty_midi==0.2.11.post0",
+#   "mir_eval==0.8.2",
+#   "mido==1.3.3",
+#   "imageio-ffmpeg==0.8.2",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"
@@ -129,6 +129,21 @@ def move_by_way_of_memory(module, device: str) -> None:
             tensor.data = landed
 
 
+def fetch_transcriber(extras_dir: Path) -> tuple[Path, str]:
+    """Install the pinned transcription script and fetch SheetSage2 and MERT-v2.
+
+    A prepare runs this, so a first transcription finds both in the cache. Each step keeps
+    what is already in place.
+    """
+    from huggingface_hub import snapshot_download
+
+    directory = install_transcriber(extras_dir)
+    patterns = ["config.json", "*.json", "*.safetensors", "*.py", "LICENSE"]
+    snapshot_download(SHEETSAGE, revision=SHEETSAGE_REVISION, allow_patterns=patterns)
+    base_model = snapshot_download(MERT, revision=MERT_REVISION, allow_patterns=patterns)
+    return directory, base_model
+
+
 def transcriber(extras_dir: Path):
     """SheetSage2 on MERT-v2, held after the first transcription.
 
@@ -140,12 +155,7 @@ def transcriber(extras_dir: Path):
     """
     if TRANSCRIBER:
         return TRANSCRIBER["model"], TRANSCRIBER["tools"]
-    from huggingface_hub import snapshot_download
-
-    directory = install_transcriber(extras_dir)
-    patterns = ["config.json", "*.json", "*.safetensors", "*.py", "LICENSE"]
-    snapshot_download(SHEETSAGE, revision=SHEETSAGE_REVISION, allow_patterns=patterns)
-    base_model = snapshot_download(MERT, revision=MERT_REVISION, allow_patterns=patterns)
+    directory, base_model = fetch_transcriber(extras_dir)
     import imageio_ffmpeg
 
     # The transcriber's decoder asks for a command called `ffmpeg`. The package ships a
@@ -475,8 +485,11 @@ def load_unpacked(model, model_dir, packed: set[str]) -> int:
     for shard in sorted(model_dir.glob("*.safetensors")):
         with safe_open(str(shard), framework="pt") as handle:
             # `keys()` is the documented call; a safetensors handle is not a mapping.
+            # Land each tensor on the device here, through ordinary memory, one at a time. Left
+            # mapped from the file, the engine's own `.to(device)` moves it at about 0.14 GB/s
+            # on the DGX Spark.
             wanted = {
-                key: handle.get_tensor(key)
+                key: handle.get_tensor(key).clone().to("cuda")
                 for key in handle.keys()  # noqa: SIM118
                 if key not in skipped
             }
@@ -511,6 +524,69 @@ def attach_pack(model, tensors: dict, manifest: dict) -> None:
             ),
             requires_grad=False,
         )
+
+
+def keep_generator(pipe):
+    """Decode a song without moving the generator off a GPU that shares the host's memory.
+
+    The engine's decode moves the generator to the CPU to make room for the audio decoder.
+    On a card with its own memory that frees room, so the move stays. Where the CPU and GPU
+    share one memory it frees nothing, and on a DGX Spark the copy into new host pages took
+    46 s of a 108 s song. Hiding the generator from decode skips the move there; the audio
+    decoder itself still loads and leaves as before.
+    """
+    import torch
+
+    if not torch.cuda.get_device_properties("cuda").is_integrated:
+        return pipe
+    decode = pipe.decode
+
+    def decode_in_place(*args, **kwargs):
+        generator, pipe._model = pipe._model, None
+        try:
+            return decode(*args, **kwargs)
+        finally:
+            pipe._model = generator
+
+    pipe.decode = decode_in_place
+    return pipe
+
+
+def keep_decoder(pipe):
+    """Keep the audio decoder on a GPU that shares the host's memory, after its first song.
+
+    Decode loads the decoder once, moves it to the device, and moves it back to the CPU in a
+    finally. Where the CPU and GPU share one memory the return move frees nothing and costs
+    about 1.9 s of every later decode. The decoder instance is created inside the first
+    decode, so that song still moves it out; every later decode has the instance before it
+    starts. The move to the CPU is skipped for the length of that call only, and the
+    decoder's own move is put back afterwards, so nothing else sees the substitution.
+    """
+    import torch
+
+    if not torch.cuda.get_device_properties("cuda").is_integrated:
+        return pipe
+    decode = pipe.decode
+
+    def decode_keeping_the_decoder(*args, **kwargs):
+        model = getattr(pipe, "_vae", None)
+        if model is None:
+            return decode(*args, **kwargs)
+        move = model.to
+
+        def to(device, *more, **options):
+            if str(device) == "cpu":
+                return model
+            return move(device, *more, **options)
+
+        model.to = to
+        try:
+            return decode(*args, **kwargs)
+        finally:
+            model.to = move
+
+    pipe.decode = decode_keeping_the_decoder
+    return pipe
 
 
 def load_packed(model_name: str, root: Path):
@@ -563,7 +639,7 @@ def serve_packed(pipe, directory: Path, manifest: dict):
     loaded = load_unpacked(model, pipe.model_dir, set(manifest["layers"]))
     attach_pack(
         model,
-        {key: value.to("cuda") for key, value in load_file(str(directory / "weights.safetensors")).items()},
+        {key: value.clone().to("cuda") for key, value in load_file(str(directory / "weights.safetensors")).items()},
         manifest,
     )
     model.eval()
@@ -575,6 +651,32 @@ def serve_packed(pipe, directory: Path, manifest: dict):
     return pipe
 
 
+def land_generator(pipe) -> None:
+    """Load the generator and land it on the device through ordinary memory.
+
+    The engine loads the checkpoint on the CPU, where its tensors stay mapped from the file,
+    and moves the model with one `.to(device)`. A mapped tensor reaches the device at about
+    0.14 GB/s on the DGX Spark: through the studio, a cold bf16 song took 90.55 to 95.24 s
+    that way and 44.02 to 45.40 s through ordinary memory, with the same audio. Given a model
+    already on the device, the engine skips its load, and its move has nothing to copy.
+
+    The fp8 build lands first as well. The engine quantizes the AR layers before its own
+    move, so the first song quantized on the CPU and every later one on the GPU, and the two
+    round differently: the first song after a load gave other audio than the same request
+    after it. Landed first, every song quantizes on the GPU. The first song now also copies
+    the bf16 AR originals back to the CPU, as every later song already did; it still ran
+    128.36 s before and 118.62 s after.
+    """
+    import torch
+    from yue2.modeling_yue2 import YuE2ForCausalLM
+
+    model = YuE2ForCausalLM.from_pretrained(
+        pipe.model_dir, local_files_only=True, torch_dtype=torch.bfloat16, low_cpu_mem_usage=True
+    ).eval()
+    move_by_way_of_memory(model, "cuda")
+    pipe._model = model
+
+
 def load(model: str, name: str = "bf16", root: Path | None = None):
     from yue2 import YuE2Pipeline
 
@@ -583,12 +685,13 @@ def load(model: str, name: str = "bf16", root: Path | None = None):
     if name == "nvfp4":
         if root is None:
             raise SystemExit("nvfp4 needs --pack-dir, where the packed weights are kept")
-        return load_packed(model, root)
+        return keep_decoder(keep_generator(load_packed(model, root)))
     started = time.time()
     pipe = YuE2Pipeline.from_pretrained(model, device="cuda", quantization=ENGINE_QUANTIZATION[name])
     pipe.__enter__()
+    land_generator(pipe)
     say(f"loaded {model} as {name} in {time.time() - started:.1f}s")
-    return pipe
+    return keep_decoder(keep_generator(pipe))
 
 
 class Worker:
@@ -681,6 +784,7 @@ def main() -> int:
     parser.add_argument("--quantize", default="bf16", choices=sorted(QUANTIZERS))
     parser.add_argument("--pack-dir", default="")
     parser.add_argument("--extras-dir", default="~/.cache/open-imagine/yue2")
+    parser.add_argument("--fetch-transcription", action="store_true", help="Fetch the transcriber, then exit.")
     arguments = parser.parse_args()
     import torch
 
@@ -688,6 +792,9 @@ def main() -> int:
     if mismatch:
         say(f"This environment is not the one the script declares: {mismatch}.")
         return 2
+    if arguments.fetch_transcription:
+        fetch_transcriber(Path(arguments.extras_dir))
+        return 0
     if not torch.cuda.is_available():
         say("CUDA is not available in this environment")
         return 2

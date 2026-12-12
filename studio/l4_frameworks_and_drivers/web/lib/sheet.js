@@ -17,7 +17,7 @@ let current = null;
 function closeButton(name) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'icon-btn close labeled-action';
+  button.className = 'icon-btn close labeled-action icon-only';
   button.setAttribute('aria-label', name);
   button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span class="control-label"></span>';
   button.querySelector('.control-label').textContent = t('ui.action.close');
@@ -27,7 +27,7 @@ function closeButton(name) {
 // Open a sheet and return its dialog. The caller owns the body node.
 // `onClose` runs after the node leaves the document, so a caller that marks its
 // trigger can read the tree without the sheet in it.
-export function openSheet({id, title, label = title, closeLabel = 'Close', body, footer = null, className = '', onClose = null}) {
+export function openSheet({id, title, label = title, closeLabel = t('ui.action.close'), body, footer = null, className = '', onClose = null}) {
   dismissSheet();
   const dialog = document.createElement('dialog');
   dialog.className = 'sheet' + (className ? ' ' + className : '');

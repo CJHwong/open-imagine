@@ -5,30 +5,30 @@
 #   "torch==2.8.0",
 #   "torchaudio==2.8.0",
 #   "transformers==5.19.0",
-#   "hydra-core>=1.3.2",
-#   "loguru>=0.6.0",
-#   "kui>=1.6.0",
-#   "uvicorn>=0.30.0",
-#   "pyrootutils>=1.0.4",
-#   "natsort>=8.4.0",
-#   "einops>=0.7.0",
-#   "librosa>=0.10.1",
-#   "resampy>=0.4.3",
+#   "hydra-core==1.3.8",
+#   "loguru==0.8.0",
+#   "kui==1.15.0",
+#   "uvicorn==0.55.0",
+#   "pyrootutils==1.0.4",
+#   "natsort==8.4.0",
+#   "einops==0.8.2",
+#   "librosa==1.0.1",
+#   "resampy==0.4.3",
 #   "einx[torch]==0.2.2",
-#   "pydub",
+#   "pydub==0.25.1",
 #   "modelscope==1.17.1",
 #   "opencc-python-reimplemented==0.1.7",
-#   "silero-vad",
-#   "ormsgpack",
-#   "tiktoken>=0.8.0",
+#   "silero-vad==6.3",
+#   "ormsgpack==1.13.1",
+#   "tiktoken==0.14.0",
 #   "pydantic==2.9.2",
-#   "cachetools",
-#   "descript-audio-codec",
-#   "safetensors",
+#   "cachetools==8.0.4",
+#   "descript-audio-codec==1.0.0",
+#   "safetensors==0.8.0",
 #   "tokenizers==0.23.2",
-#   "soundfile>=0.12.1",
-#   "numpy",
-#   "huggingface-hub",
+#   "soundfile==0.14.0",
+#   "numpy==2.5.5",
+#   "huggingface-hub==1.33.0",
 # ]
 # [tool.uv]
 # index-strategy = "unsafe-best-match"
@@ -61,6 +61,10 @@ from pathlib import Path
 
 REPO = "https://github.com/fishaudio/fish-speech"
 REVISION = "0f8a12e8a651062fdee9c33a894bdccd3a8513f1"
+DEFAULT_CHECKPOINT = "fishaudio/drama-3"
+# The checkpoint snapshot every memory figure was measured on, read from the DGX Spark's
+# cache on 2026-12-06. The studio's storage_assets imports it.
+DEFAULT_CHECKPOINT_REVISION = "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"
 
 
 PTXAS = Path("/usr/local/cuda/bin/ptxas")
@@ -173,14 +177,20 @@ def checkout(cache: Path) -> Path:
     return target
 
 
-def snapshot(repo: str) -> str:
-    """The cached copy of a repository, and a download only when there is none."""
+def snapshot(repo: str, revision: str | None = None) -> str:
+    """The cached copy of a repository at its revision, and a download only when there is none."""
     from huggingface_hub import snapshot_download
 
     try:
-        return snapshot_download(repo, local_files_only=True)
+        return snapshot_download(repo, revision=revision, local_files_only=True)
     except Exception:  # no complete cache; the download path below handles it
-        return snapshot_download(repo, local_files_only=False)
+        return snapshot_download(repo, revision=revision, local_files_only=False)
+
+
+def resolved_revision(checkpoint: str, revision: str | None) -> str | None:
+    """The given revision, else the pin for the released repository. Another repository
+    has no pin."""
+    return revision or (DEFAULT_CHECKPOINT_REVISION if checkpoint == DEFAULT_CHECKPOINT else None)
 
 
 def load(checkpoint: str, half: bool):
@@ -263,7 +273,8 @@ def run(manager, job: dict) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--checkpoint", default="fishaudio/drama-3")
+    parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT)
+    parser.add_argument("--revision", default=None)
     parser.add_argument("--cache", default=str(Path.home() / ".cache" / "open-imagine" / "fish-speech"))
     parser.add_argument("--half", action="store_true")
     arguments = parser.parse_args()
@@ -279,7 +290,7 @@ def main() -> int:
     sys.path.insert(0, str(root))
     checkpoint = arguments.checkpoint
     if not Path(checkpoint).is_dir():
-        checkpoint = snapshot(checkpoint)
+        checkpoint = snapshot(checkpoint, resolved_revision(checkpoint, arguments.revision))
     patch_triton()
     manager = load(checkpoint, arguments.half)
     say("ready")

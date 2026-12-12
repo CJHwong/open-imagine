@@ -61,7 +61,9 @@ def execute(manifest: Path, policy="resident"):
 
     for index, command in enumerate(commands, 1):
         emit("start", index)
-        sys.argv = command
+        # The manifest holds the engine's arguments without its launcher, so argv[0] is the
+        # engine's own name, as its console script would set it.
+        sys.argv = ["ltx-2-mlx", *command]
         main()
         if policy == "sequential":
             cast(Any, importlib.import_module("ltx_core_mlx.utils.memory")).aggressive_cleanup()

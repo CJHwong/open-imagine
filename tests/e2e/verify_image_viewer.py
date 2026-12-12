@@ -11,6 +11,7 @@ import re
 import sys
 import time
 
+from form_controls import fill_steps
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from style_controls import show_controls
@@ -35,7 +36,7 @@ def seed_edit(page, size):
     expect(page.locator("#thumbs .thumb")).to_have_count(1)
     page.locator("#prompt").fill("Make this image blue.")
     page.locator("#advanced > summary").click()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced > summary").click()
     page.locator("#go").click()
     expect(page.locator("#image-stage .pic img.before")).to_be_visible(timeout=30000)
@@ -160,6 +161,14 @@ def check_viewer_bounds(page, case, failures):
     )
 
 
+def size_toggle(dialog, action):
+    """Go to Fit or to 100%. One button carries both and names the size it goes to. A picture
+    that fits at its own size hides it, because the two sizes are the same."""
+    toggle = dialog.locator(".image-zoom-level button")
+    if toggle.is_visible() and toggle.get_attribute("data-zoom-action") == action:
+        toggle.click()
+
+
 def fitted_width(page):
     return page.locator(".image-viewer-image").bounding_box()["width"]
 
@@ -168,7 +177,7 @@ def open_viewer(page, zoom):
     zoom.click()
     dialog = page.locator("#image-viewer")
     expect(dialog).to_be_visible()
-    expect(dialog.locator('[data-zoom-action="fit"]')).to_have_attribute("aria-pressed", "true")
+    expect(dialog.locator('[data-zoom-action="fit"]')).to_have_count(0)
     dialog.evaluate("async dialog=>await Promise.all(dialog.getAnimations().map(animation=>animation.finished))")
     return dialog
 
@@ -185,30 +194,38 @@ def check_viewer(page, zoom, case, failures, native_touch):
     viewport = dialog.locator(".image-viewer-viewport")
     viewport_bounds = viewport.bounding_box()
     record(failures, fitted <= viewport_bounds["width"] + 1, case + "/initial-fit", fitted)
-    for action in ("in", "out", "fit", "actual"):
+    for action in ("in", "out"):
         button = dialog.locator('[data-zoom-action="' + action + '"]')
         expect(button).to_be_visible()
         record(
             failures, bool(button.inner_text().strip()), case + "/caption/" + action, button.get_attribute("aria-label")
         )
-    fit_button = dialog.locator('[data-zoom-action="fit"]')
-    expect(fit_button).to_have_attribute("aria-pressed", "true")
-    pressed = fit_button.evaluate(
-        "button=>({color:getComputedStyle(button).borderTopColor,width:parseFloat(getComputedStyle(button).borderTopWidth)})"
-    )
+    # Fitted, the one size button offers 100%, or hides when the picture already fits at 100%.
+    toggle = dialog.locator(".image-zoom-level button")
+    natural = bitmap.evaluate("image=>image.naturalWidth")
+    offered = toggle.is_visible() and toggle.get_attribute("data-zoom-action") == "actual"
     record(
         failures,
-        pressed["width"] > 0 and pressed["color"] != "rgba(0, 0, 0, 0)",
-        case + "/visible-fit-selection",
-        pressed,
+        offered if natural > fitted + 1 else not toggle.is_visible(),
+        case + "/fitted-offers-actual",
+        [natural, fitted, toggle.is_visible(), toggle.get_attribute("data-zoom-action")],
     )
+    if offered:
+        outline = toggle.evaluate(
+            "button=>({color:getComputedStyle(button).borderTopColor,width:parseFloat(getComputedStyle(button).borderTopWidth)})"
+        )
+        record(
+            failures,
+            outline["width"] > 0 and outline["color"] != "rgba(0, 0, 0, 0)" and toggle.inner_text().strip() == "100%",
+            case + "/visible-size-button",
+            outline,
+        )
     dialog.locator('[data-zoom-action="in"]').click()
     enlarged = fitted_width(page)
     record(failures, enlarged > fitted + 1, case + "/zoom-in", [fitted, enlarged])
     dialog.locator('[data-zoom-action="out"]').click()
     record(failures, fitted_width(page) < enlarged - 1, case + "/zoom-out", fitted_width(page))
-    dialog.locator('[data-zoom-action="actual"]').click()
-    natural = bitmap.evaluate("image=>image.naturalWidth")
+    size_toggle(dialog, "actual")
     record(failures, abs(fitted_width(page) - natural) <= 2, case + "/natural-pixels", [fitted_width(page), natural])
     record(
         failures,
@@ -216,7 +233,7 @@ def check_viewer(page, zoom, case, failures, native_touch):
         case + "/actual-scale-readout",
         dialog.locator(".image-viewer-scale").inner_text(),
     )
-    dialog.locator('[data-zoom-action="fit"]').click()
+    size_toggle(dialog, "fit")
     record(failures, abs(fitted_width(page) - fitted) <= 2, case + "/fit-restores", [fitted, fitted_width(page)])
     for _ in range(6):
         if fitted_width(page) > viewport_bounds["width"] + 100:
@@ -281,7 +298,7 @@ def check_pinch(page, zoom, case, failures):
     session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     session.detach()
     record(failures, fitted_width(page) > before * 1.3, case + "/native-pinch", [before, fitted_width(page)])
-    page.locator('[data-zoom-action="fit"]').click()
+    size_toggle(page.locator("#image-viewer"), "fit")
     page.touchscreen.tap(*middle)
     page.wait_for_timeout(100)
     page.touchscreen.tap(*middle)
@@ -294,7 +311,7 @@ def check_open_fold(page, zoom, case, failures):
     open_viewer(page, zoom)
     for width, height in ((768, 748), (768, 440), (344, 882)):
         page.set_viewport_size({"width": width, "height": height})
-        page.locator('[data-zoom-action="fit"]').click()
+        size_toggle(page.locator("#image-viewer"), "fit")
         check_viewer_bounds(page, case + "/fold=" + str(width) + "x" + str(height), failures)
         record(
             failures,
@@ -379,7 +396,7 @@ def check_gallery_after_viewer(page, zoom, case, failures, native_touch):
     page.locator("#prompt").fill("A second viewer result.")
     if not page.locator("#advanced").evaluate("details=>details.open"):
         page.locator("#advanced > summary").click()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced > summary").click()
     page.locator("#go").click()
     expect(main_image(page)).to_have_attribute("alt", "A second viewer result.", timeout=30000)

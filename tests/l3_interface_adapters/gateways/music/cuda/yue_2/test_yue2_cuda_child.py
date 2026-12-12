@@ -41,6 +41,32 @@ class StubTensor:
         return self
 
 
+class RecordingTensor(StubTensor):
+    """A tensor that records how it travels, to tell a copy from a move of the mapping."""
+
+    def __init__(self, name="tensor"):
+        super().__init__(name)
+        self.calls = []
+
+    def clone(self):
+        self.calls.append("clone")
+        return self
+
+    def to(self, device):
+        self.calls.append(("to", device))
+        return self
+
+
+class Loaded:
+    """What `from_pretrained` returns: `eval()` hands back the model, as torch's does."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def eval(self):
+        return self.model
+
+
 class FakeLinear:
     def __init__(self, weight=None, bias=None):
         self.weight = weight
@@ -88,6 +114,12 @@ class FakePipe:
     def _load_model(self, for_nar=False):
         return self._model
 
+    def decode(self, latents, **kwargs):
+        # The engine's own decode moves the generator to the CPU when it can see one.
+        if self._model is not None:
+            self._model.moved_to = "cpu"
+        return ("audio", latents, kwargs)
+
     def plan(self, **request):
         self.requests.append(("plan", request))
         return SimpleNamespace(abc="X:1")
@@ -95,6 +127,8 @@ class FakePipe:
     def __call__(self, **request):
         self.requests.append(("generate", request))
         self.observed_steps.append(self.generation_config.ode_steps)
+        # The engine's song call decodes through the instance, as upstream does.
+        self.decode("latents")
         return SimpleNamespace(audio=[[0.0, 0.0]], abc="X:1", truncated={"semantic": False})
 
 
@@ -155,6 +189,7 @@ def fake_modules(monkeypatch, *, pipe=None, model=None, recorded=None, shards=No
             is_available=lambda: recorded.get("cuda", True),
             synchronize=Mock(),
             empty_cache=Mock(),
+            get_device_properties=lambda device: SimpleNamespace(is_integrated=recorded.get("integrated", True)),
         ),
         raising=False,
     )
@@ -173,7 +208,23 @@ def fake_modules(monkeypatch, *, pipe=None, model=None, recorded=None, shards=No
         SimpleNamespace(from_pretrained=lambda path: SimpleNamespace(path=path)),
         raising=False,
     )
-    monkeypatch.setattr(modeling, "YuE2ForCausalLM", lambda config: model, raising=False)
+    generator = model if model is not None else (pipe._model if pipe is not None else None)
+
+    class FakeCausalLM:
+        def __new__(cls, config):
+            return model
+
+        @staticmethod
+        def from_pretrained(path, **kwargs):
+            recorded.setdefault("generator_loads", []).append((str(path), kwargs))
+            return Loaded(generator)
+
+    monkeypatch.setattr(modeling, "YuE2ForCausalLM", FakeCausalLM, raising=False)
+    monkeypatch.setattr(
+        child,
+        "move_by_way_of_memory",
+        lambda module, device: recorded.setdefault("landed", []).append((module, device)),
+    )
     monkeypatch.setitem(sys.modules, "yue2.modeling_yue2", modeling)
 
     mslk = types.ModuleType("mslk")
@@ -400,20 +451,23 @@ def test_load_unpacked_reads_only_what_the_pack_does_not_carry(monkeypatch, tmp_
     fake_modules(monkeypatch, model=model, shards=shards)
     shard = tmp_path / "model.safetensors"
     shard.write_bytes(b"")
+    bias, embed = RecordingTensor("bias"), RecordingTensor("embed")
     shards[str(shard)] = {
-        "model.layers.0.mlp.gate_proj.weight": "packed",
-        "model.layers.0.mlp.gate_proj.bias": "bias",
-        "model.embed_tokens.weight": "embed",
+        "model.layers.0.mlp.gate_proj.weight": RecordingTensor("packed"),
+        "model.layers.0.mlp.gate_proj.bias": bias,
+        "model.embed_tokens.weight": embed,
     }
 
     loaded = child.load_unpacked(model, tmp_path, {"model.layers.0.mlp.gate_proj"})
 
     assert loaded == 2
     assert model.loaded[0][0] == {
-        "model.layers.0.mlp.gate_proj.bias": "bias",
-        "model.embed_tokens.weight": "embed",
+        "model.layers.0.mlp.gate_proj.bias": bias,
+        "model.embed_tokens.weight": embed,
     }
     assert model.loaded[0][1:] == (False, True)
+    # Copied out of the file mapping before the device: a mapped tensor moves at 0.14 GB/s.
+    assert bias.calls == embed.calls == ["clone", ("to", "cuda")]
 
 
 def test_load_unpacked_skips_a_shard_with_nothing_wanted(monkeypatch, tmp_path):
@@ -517,13 +571,16 @@ def test_a_matching_pack_is_served_without_touching_the_checkpoint_weights(monke
     (directory / "weights.safetensors").write_bytes(b"")
     monkeypatch.setattr(child, "empty_model", lambda model_dir: model)
     monkeypatch.setattr(child, "load_unpacked", lambda model, model_dir, packed: 3)
-    recorded["pack_tensors"] = {"layer.qdata": StubTensor("q"), "layer.scale": StubTensor("s")}
+    qdata, scale = RecordingTensor("q"), RecordingTensor("s")
+    recorded["pack_tensors"] = {"layer.qdata": qdata, "layer.scale": scale}
 
     result = child.load_packed("m-a-p/YuE2-3B", tmp_path)
 
     assert result is pipe and pipe._model is model
     assert model.evaluated is True
     assert recorded["quantized"] == []
+    # The pack's tensors are mapped from its file too; each is copied before the device.
+    assert qdata.calls == scale.calls == ["clone", ("to", "cuda")]
 
 
 def test_a_pack_from_another_version_is_rebuilt(monkeypatch, tmp_path):
@@ -569,6 +626,23 @@ def test_fp4_hands_the_work_to_the_pack_loader(monkeypatch, tmp_path):
     assert seen == {"model": "me/model", "root": tmp_path}
 
 
+@pytest.mark.parametrize("name", ["bf16", "fp8"])
+def test_load_lands_the_generator_through_ordinary_memory_before_the_engine_can(monkeypatch, name):
+    """The engine moves its CPU-loaded, file-mapped model with one `.to(device)` at 0.14 GB/s,
+    and fp8 quantizes the first song on the CPU and every later one on the GPU."""
+    generator = FakeModel()
+    pipe = FakePipe(model=None)
+    recorded = fake_modules(monkeypatch, pipe=pipe, model=generator)
+
+    assert child.load("me/model", name) is pipe
+
+    assert pipe._model is generator
+    assert recorded["landed"] == [(generator, "cuda")]
+    assert recorded["generator_loads"] == [
+        (str(pipe.model_dir), {"local_files_only": True, "torch_dtype": "torch.bfloat16", "low_cpu_mem_usage": True})
+    ]
+
+
 @pytest.mark.parametrize("name,expected", [("bf16", "none"), ("fp8", "fp8")])
 def test_load_asks_the_engine_for_its_own_arithmetic(monkeypatch, name, expected):
     calls = []
@@ -583,6 +657,163 @@ def test_load_asks_the_engine_for_its_own_arithmetic(monkeypatch, name, expected
 
     assert child.load("me/model", name) is pipe
     assert calls == [("me/model", {"device": "cuda", "quantization": expected})]
+
+
+def test_decode_leaves_the_generator_where_it_is(monkeypatch):
+    fake_modules(monkeypatch)
+    generator = SimpleNamespace(moved_to=None)
+    pipe = child.keep_generator(FakePipe(model=generator))
+
+    assert pipe.decode("latents", full=True) == ("audio", "latents", {"full": True})
+    assert generator.moved_to is None
+    assert pipe._model is generator
+
+
+def test_a_discrete_gpu_still_moves_the_generator_out_for_decode(monkeypatch):
+    """A card with its own memory needs the room; only shared memory gains nothing."""
+    fake_modules(monkeypatch, recorded={"integrated": False})
+    generator = SimpleNamespace(moved_to=None)
+    pipe = child.keep_generator(FakePipe(model=generator))
+
+    pipe.decode("latents")
+
+    assert generator.moved_to == "cpu"
+
+
+class MovableDecoder:
+    def __init__(self):
+        self.device = None
+        self.moves = []
+
+    def to(self, device, *args, **kwargs):
+        self.moves.append(str(device))
+        self.device = str(device)
+        return self
+
+
+class DecodePipe:
+    """The upstream decode shape: load once, move in, move out in a finally."""
+
+    _vae = None
+
+    def __init__(self, decoder):
+        self.decoder = decoder
+
+    def decode(self, latents, **kwargs):
+        if self._vae is None:
+            self._vae = self.decoder
+        self._vae.to("cuda")
+        try:
+            return ("audio", latents, kwargs)
+        finally:
+            self._vae.to("cpu")
+
+
+class FailingDecodePipe(DecodePipe):
+    def __init__(self, decoder, fail_after):
+        super().__init__(decoder)
+        self.calls = 0
+        self.fail_after = fail_after
+
+    def decode(self, latents, **kwargs):
+        self.calls += 1
+        if self._vae is None:
+            self._vae = self.decoder
+        self._vae.to("cuda")
+        if self.calls > self.fail_after:
+            raise RuntimeError("vae")
+        try:
+            return ("audio", latents, kwargs)
+        finally:
+            self._vae.to("cpu")
+
+
+def test_the_decoder_stays_on_a_gpu_that_shares_memory_after_the_first_song(monkeypatch):
+    fake_modules(monkeypatch)
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(DecodePipe(decoder))
+
+    pipe.decode("first")
+    assert decoder.moves == ["cuda", "cpu"]
+
+    pipe.decode("second")
+    assert decoder.moves == ["cuda", "cpu", "cuda"]
+    assert decoder.device == "cuda"
+
+
+def test_the_decoder_move_is_put_back_after_the_song(monkeypatch):
+    fake_modules(monkeypatch)
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(DecodePipe(decoder))
+
+    pipe.decode("first")
+    pipe.decode("second")
+    decoder.to("cpu")
+
+    assert decoder.moves == ["cuda", "cpu", "cuda", "cpu"]
+    assert decoder.device == "cpu"
+
+
+def test_a_failed_song_puts_the_decoder_move_back(monkeypatch):
+    fake_modules(monkeypatch)
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(FailingDecodePipe(decoder, fail_after=1))
+
+    pipe.decode("first")
+    with pytest.raises(RuntimeError, match="vae"):
+        pipe.decode("second")
+    decoder.to("cpu")
+
+    assert decoder.moves == ["cuda", "cpu", "cuda", "cpu"]
+    assert decoder.device == "cpu"
+
+
+def test_a_discrete_gpu_still_moves_the_decoder_out_after_every_song(monkeypatch):
+    fake_modules(monkeypatch, recorded={"integrated": False})
+    decoder = MovableDecoder()
+    pipe = child.keep_decoder(DecodePipe(decoder))
+
+    pipe.decode("first")
+    pipe.decode("second")
+
+    assert decoder.moves == ["cuda", "cpu", "cuda", "cpu"]
+
+
+def test_the_generator_is_hidden_during_a_failed_decode_and_comes_back(monkeypatch):
+    fake_modules(monkeypatch)
+    generator = SimpleNamespace()
+    pipe = FakePipe(model=generator)
+    seen = []
+
+    def fail(*args, **kwargs):
+        seen.append(pipe._model)
+        raise RuntimeError("vae")
+
+    monkeypatch.setattr(pipe, "decode", fail)
+    child.keep_generator(pipe)
+
+    with pytest.raises(RuntimeError, match="vae"):
+        pipe.decode("latents")
+    assert seen == [None]
+    assert pipe._model is generator
+
+
+@pytest.mark.parametrize("name", ["bf16", "nvfp4"])
+def test_a_song_keeps_the_generator_for_every_quantizer(monkeypatch, tmp_path, name):
+    generator = SimpleNamespace(moved_to=None)
+    pipe = FakePipe(model=generator)
+    fake_modules(monkeypatch, pipe=pipe)
+    monkeypatch.setattr(
+        sys.modules["yue2"],
+        "YuE2Pipeline",
+        SimpleNamespace(from_pretrained=lambda model, **kwargs: pipe),
+        raising=False,
+    )
+    monkeypatch.setattr(child, "load_packed", lambda model, root: pipe)
+
+    child.run(child.load("me/model", name, tmp_path), job(), tmp_path)
+
+    assert generator.moved_to is None
 
 
 def job(**overrides):
@@ -1493,3 +1724,34 @@ def test_the_running_check_answers_for_this_process_and_a_dead_one():
     assert child._running(os.getpid()) is True
     assert child._running(4194303) is False
     assert child._running(1) is True, "another user's process is there, we just may not signal it"
+
+
+def test_a_transcriber_fetch_installs_the_script_and_downloads_both_models_at_their_pins(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(child, "install_transcriber", lambda extras: calls.append(("install", extras)) or tmp_path)
+    hub = types.ModuleType("huggingface_hub")
+    monkeypatch.setattr(
+        hub,
+        "snapshot_download",
+        lambda repository, **options: calls.append((repository, options["revision"])) or f"/cache/{repository}",
+        raising=False,
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+
+    assert child.fetch_transcriber(tmp_path / "extras") == (tmp_path, "/cache/m-a-p/MERT-v2-FullSong")
+    assert calls == [
+        ("install", tmp_path / "extras"),
+        (child.SHEETSAGE, child.SHEETSAGE_REVISION),
+        (child.MERT, child.MERT_REVISION),
+    ]
+
+
+def test_main_fetches_the_transcriber_and_exits_before_the_cuda_check(monkeypatch):
+    recorded = fake_modules(monkeypatch)
+    recorded["cuda"] = False
+    fetched = []
+    monkeypatch.setattr(child, "fetch_transcriber", fetched.append)
+    monkeypatch.setattr(sys, "argv", ["child", "--extras-dir", "/extras", "--fetch-transcription"])
+
+    assert child.main() == 0
+    assert fetched == [Path("/extras")]

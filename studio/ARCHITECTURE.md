@@ -65,8 +65,12 @@ to one Studio instance, including LTX's enhancer and its rewrite cache.
 host memory probe. `CatalogMemoryEstimateGateway` handles calibrated host limits,
 estimator lookup and retained batch outputs. Each model owns its measured formula
 and binds its own settings to it; there is no second concrete estimator registry or
-model-specific argument in application assembly. The app policy defaults to off. When enabled, admission requires measured estimates
-and checks available memory. When disabled, admission skips all memory probes and estimates.
+model-specific argument in application assembly. The app policy defaults to off. When enabled, admission checks a measured setup
+against available memory, counting a loaded model that the claim frees as free, and lets an
+unmeasured setup run with `memory_check: "unmeasured"` on its operation. An estimator that
+returns a figure no measured row covers wraps it in `Bounded`, from the same port; admission checks
+it like a measured one and reports `memory_check: "bounded"`, so an inferred bound never reads as
+measured. When disabled, admission skips the free-memory check. In both states `refuse_never_fits` asks the catalog for a provider's `ceiling` figure, an extrapolation past the measured requests, and refuses with 400 when it passes the host's memory less the reserve. The catalog answers only on the calibrated machine, and the provider only for the calibrated pack, so another host or pack gets no figure. A request without a figure reads no memory with the check off.
 
 ## Model gateway ownership
 
@@ -287,6 +291,16 @@ H3-Image on CUDA and YuE2 on CUDA build a quantized pack on the first start and 
 `web/page.html` holds the layout and workspace wiring. The other page logic lives in modules under `web/lib/` and `web/components/`,
 which the static route serves. `web/PAGE-REFACTOR.md` is the design for taking it apart into Lit components, light DOM, with no bundler. Read it before you change how the page is built. It also lists the ids, roles and attributes that the e2e checks pin, and those must not move: `tests/e2e/verify_ui.py` is the executable version of that contract.
 
+A model switch reloads the page. `web/lib/switch-carry.js` holds the inputs the next model
+shares across that reload, and the next page reads them once. Each workspace names what it
+shares: the prompt, the seed, the references, the mode, the shape and the video length.
+A refused switch deletes its record. Steps, guidance, the
+negative, Looks, effects, LoRAs and Voice engine settings stay in each model's own draft. With
+Keep on, the record waits in the drafts database. With Keep off, it waits in the tab's
+sessionStorage, never in storage that outlives the tab. An input the next model cannot take
+stays visible, holds the run where it would change the request, and gets one notice per switch.
+A page never drops it in silence and never submits a subset.
+
 The shared header guide is owned by `web/components/studio-guide.js`, independently of any
 preview renderer. Its overlay lives in the shared workspace grid, so preview redraws cannot
 remove it or hide it inside the Image stage. The page supplies the current workspace and model;
@@ -455,7 +469,8 @@ it on each request; `JsonApi` reads and updates the same instance. The productio
 JSON driver persists only preferences through an atomic replacement; embedded
 and stub instances use an isolated in-memory gateway. The page has no independent
 policy in local storage. `require_memory_estimate` defaults to false. Disabling it
-skips all memory admission checks, including checks against known estimates.
+skips the free-memory check, including checks against known estimates. It does not skip the
+refusal of a request the calibrated machine can never hold.
 
 The `[memory]` table selects the model release policy. `immediate`, the default, frees
 the previous model when another one runs or when the page leaves its workspace.
@@ -466,7 +481,25 @@ never kept. The boundary covers retention only: `ResourceAdmission` still checks
 run's peak against free memory and keeps its 8 GiB system reserve. For a model that is
 loaded already, admission subtracts its `resident_gib` from the peak, because free
 memory excludes a loaded model and the measured peak counts it again; the run pays
-only for what it allocates on top of the weights it holds. `ReleaseModelUseCase`
+only for what it allocates on top of the weights it holds. With the memory check on, a run
+that does not fit may release another loaded model for its own peak, expendable components
+first and then the oldest; it measures the headroom again after each release and stops
+once the budgets of the models still loaded could not cover the shortfall. One model can
+return nothing while the next holds enough, so a release that returns nothing ends the
+loop only when a loaded model without a budget leaves no bound. With the check off, it frees only
+expendable components. A declared budget is an upper bound, so admission uses it only to
+decide whether a release could help: a run is admitted by the measured headroom after the
+releases, never by a budget. A loaded model with no budget leaves that bound unknown,
+so admission tries its release rather than refusing the run, unless the run needs more
+than the machine holds. A request for a loaded model pays its full peak when the model
+declares no credit, so it can be refused for the weights it holds. Then, and only when no
+other model is left to release and the model's budget above its credit could cover the
+shortfall, admission releases that model too and the run loads it cold. A run that fits
+warm keeps it, and a run that could not fit even cold is refused with it still loaded.
+The budget is an upper bound: an 8-bit Qwen Turbo returns about 7.5 GiB against its
+27.94 GiB budget, so a release can still end in a refusal on the measured headroom. That
+costs one reload of the model the next run loads anyway, and the other models released
+before it stay released. `ReleaseModelUseCase`
 takes the conditional path for a workspace leave and the unconditional one for
 `POST /api/v1/memory/release` and asset removal. `/api/v1/studio` reports the policy,
 the boundary, and the resident model IDs.
@@ -477,10 +510,17 @@ owner-only identity file. The binary is precompiled, one build per platform, and
 in `l4_frameworks_and_drivers/bin` under a name that names the platform;
 `connect.dumbpipe_path` overrides it. The ticket is a
 bearer credential, so the server logs neither it nor the identity. The terminal prints
-the pairing QR, the page's Phone button shows it, and New code rotates the identity and
-restarts the listener. A preflight failure stops the studio when the feature is enabled,
+the pairing QR on automatic start. Settings can start or stop the listener during a run,
+and New code rotates the identity only while the listener runs. A preflight failure stops the studio on automatic start,
 so it cannot stay on in a broken state. A Tailcat adapter can implement the same port
 without moving the app.
+
+The desktop's pairing controls are limited to the loopback operator while phone access
+is stopped. `enrollment.py` opens a short-lived TLS listener on the local network.
+The phone pins its certificate from the QR code. Only the first claim gets a receipt.
+Approval binds the scanned device key to the listener and records the public key beside
+the host identity. The phone presents its receipt to fetch its existing-format connection
+details. The pairing listener never forwards studio traffic.
 
 ### Download ownership and cleanup
 
@@ -490,6 +530,11 @@ cache roots outside the shared model/engine directories are declared through the
 provider's `storage_roots`, so L4 wiring never names a concrete model. The L3 model
 catalog collects these declarations and protects configured installed-plugin checkpoint
 paths. The plugin API currently has no removable-asset ownership contract.
+
+A provider whose run starts a PEP 723 script declares it through
+`ModelProvider.environments`, with the Python its run passes to uv. Readiness asks uv, offline
+and without building, whether that environment would run as it is. Storage never lists an
+environment, because uv keys it on the script's path and several models can share one.
 
 L2 inspection/removal use cases enforce shared ownership, runtime opt-in, preview revision
 and idle engine residency. The L4 storage gateway performs generic filesystem/cache I/O:

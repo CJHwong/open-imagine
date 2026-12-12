@@ -1,12 +1,13 @@
 """Check interrupted taps do not combine into a viewer double tap.
 
-Run against a fresh all-backend qwen21 stub. No model is loaded.
+Run against a fresh all-backend qwen_image_2_1 stub. No model is loaded.
 uv run --with playwright python tests/e2e/verify_image_viewer_gestures.py <port>
 """
 
 import json
 import sys
 
+from form_controls import fill_steps
 from playwright.sync_api import expect, sync_playwright
 from style_controls import show_controls
 
@@ -16,7 +17,7 @@ def prepare_image(page, base):
     show_controls(page)
     page.locator("#prompt").fill("A synthetic gesture test image.")
     page.locator("#advanced > summary").click()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced > summary").click()
     page.locator("#go").click()
     expect(page.locator("#image-stage .image-zoom-toggle")).to_be_visible(timeout=20000)
@@ -27,7 +28,7 @@ def open_viewer(page):
     page.locator("#image-stage .image-zoom-toggle").click()
     dialog = page.locator("#image-viewer")
     expect(dialog).to_be_visible()
-    expect(dialog.locator('[data-zoom-action="fit"]')).to_have_attribute("aria-pressed", "true")
+    expect(dialog.locator('[data-zoom-action="fit"]')).to_have_count(0)
     dialog.evaluate("async dialog=>await Promise.all(dialog.getAnimations().map(animation=>animation.finished))")
     viewport = dialog.locator(".image-viewer-viewport")
     viewport.evaluate("""viewport => {

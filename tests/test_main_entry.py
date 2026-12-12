@@ -352,6 +352,38 @@ def test_bad_settings_exit_with_the_message_that_names_the_file(tmp_path, monkey
     assert "no backend called mystery" in message
 
 
+@pytest.mark.parametrize("flags", [(), ("--prepare",)])
+def test_a_key_no_model_reads_stops_the_start_before_any_model_is_built(tmp_path, monkeypatch, flags):
+    """Before this, a misspelled key did nothing at all, and the run used the default."""
+    path = settings_file(tmp_path, SETTINGS + "quantise = 4\n")
+    built = Mock()
+    monkeypatch.setattr(entry, "create_studio", built)
+    monkeypatch.setattr(entry, "prepare_models", built)
+    argv(monkeypatch, "--config", str(path), *flags)
+
+    with pytest.raises(SystemExit) as exits:
+        entry.main()
+
+    assert exit_message(exits) == (
+        f"Bad settings in {path}: studio.toml has an unknown key quantise under [qwen_image_2_1_turbo]"
+    )
+    built.assert_not_called()
+
+
+def test_an_installed_plugin_owns_the_keys_of_its_table(tmp_path, monkeypatch):
+    path = settings_file(tmp_path, SETTINGS + "[external_image]\nanything = 1\n")
+    monkeypatch.setattr(
+        entry, "discover_plugins", lambda: type("Plugins", (), {"ids": lambda self, kind: ("external_" + kind,)})()
+    )
+    monkeypatch.setattr(entry, "create_studio", Mock(side_effect=SystemExit("built")))
+    argv(monkeypatch, "--stub", "--config", str(path))
+
+    with pytest.raises(SystemExit) as exits:
+        entry.main()
+
+    assert exit_message(exits) == "built"
+
+
 def test_a_machine_with_no_engine_exits_before_the_port_is_bound(tmp_path, monkeypatch):
     """The refusal comes first, so a host that cannot run a model never occupies
     the port and never makes the user wait for a load that cannot happen."""
@@ -591,7 +623,7 @@ def test_startup_prints_the_phone_qr_when_the_listener_runs(tmp_path, monkeypatc
     server.serve_forever.side_effect = KeyboardInterrupt
     monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
     monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
-    argv(monkeypatch, "--config", str(settings_file(tmp_path)))
+    argv(monkeypatch, "--config", str(settings_file(tmp_path, SETTINGS + "\n[connect]\nenabled = true\n")))
 
     entry.main()
 
@@ -628,7 +660,7 @@ def test_the_connect_flag_starts_the_phone_listener_without_editing_the_file(tmp
 def test_the_connect_flag_keeps_the_default_and_accepts_on_or_off(tmp_path, monkeypatch):
     argv(monkeypatch)
     assert entry.parse_args().connect is None
-    assert load_config(settings_file(tmp_path), connect_enabled=entry.parse_args().connect).connect_enabled is True
+    assert load_config(settings_file(tmp_path), connect_enabled=entry.parse_args().connect).connect_enabled is False
     argv(monkeypatch, "--connect")
     assert entry.parse_args().connect is True
     argv(monkeypatch, "--connect=on")
@@ -644,6 +676,17 @@ def test_the_connect_flag_rejects_an_unknown_switch(monkeypatch, capsys):
     assert "on or off" in capsys.readouterr().err
 
 
+def test_default_start_waits_for_the_phone_button(tmp_path, monkeypatch):
+    studio = Mock()
+    server = Mock()
+    server.serve_forever.side_effect = KeyboardInterrupt
+    monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
+    monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
+    argv(monkeypatch, "--config", str(settings_file(tmp_path)))
+    entry.main()
+    studio.start_connect.assert_not_called()
+
+
 def test_the_connect_off_flag_overrides_an_enabled_file(tmp_path, monkeypatch):
     studio = SimpleNamespace(handler=Mock(), shutdown=Mock(), expire=Mock(), start_connect=Mock(return_value=None))
     server = Mock()
@@ -655,6 +698,26 @@ def test_the_connect_off_flag_overrides_an_enabled_file(tmp_path, monkeypatch):
     argv(monkeypatch, "--connect=off", "--config", str(path))
     entry.main()
     assert created.call_args.args[0].connect_enabled is False
+    assert created.call_args.args[0].connect_identity_path is None
+    studio.start_connect.assert_not_called()
+
+
+def test_startup_with_no_paired_phone_serves_and_points_at_the_page(tmp_path, monkeypatch, capsys):
+    studio = SimpleNamespace(handler=Mock(), shutdown=Mock(), expire=Mock(), start_connect=Mock(return_value=None))
+    server = Mock()
+    server.serve_forever.side_effect = KeyboardInterrupt
+    monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
+    monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
+    argv(monkeypatch, "--config", str(settings_file(tmp_path, SETTINGS + "\n[connect]\nenabled = true\n")))
+
+    entry.main()
+
+    studio.start_connect.assert_called_once_with()
+    server.serve_forever.assert_called_once_with()
+    printed = capsys.readouterr().out
+    assert "No phone is paired yet" in printed
+    assert "Pair a phone" in printed
+    assert "Scan this code" not in printed
 
 
 def test_startup_exits_when_the_phone_listener_cannot_start(tmp_path, monkeypatch):
@@ -666,7 +729,7 @@ def test_startup_exits_when_the_phone_listener_cannot_start(tmp_path, monkeypatc
     server.serve_forever.side_effect = KeyboardInterrupt
     monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
     monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
-    argv(monkeypatch, "--config", str(settings_file(tmp_path)))
+    argv(monkeypatch, "--config", str(settings_file(tmp_path, SETTINGS + "\n[connect]\nenabled = true\n")))
 
     with pytest.raises(SystemExit) as exits:
         entry.main()
@@ -688,7 +751,7 @@ def test_startup_exits_when_the_pipe_preflight_fails(tmp_path, monkeypatch):
     server.serve_forever.side_effect = KeyboardInterrupt
     monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
     monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
-    argv(monkeypatch, "--config", str(settings_file(tmp_path)))
+    argv(monkeypatch, "--config", str(settings_file(tmp_path, SETTINGS + "\n[connect]\nenabled = true\n")))
 
     with pytest.raises(SystemExit) as exits:
         entry.main()
@@ -760,7 +823,7 @@ def test_termination_signals_are_handled_before_the_phone_listener_starts(tmp_pa
     server = Mock()
     monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
     monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
-    argv(monkeypatch, "--config", str(settings_file(tmp_path)))
+    argv(monkeypatch, "--config", str(settings_file(tmp_path, SETTINGS + "\n[connect]\nenabled = true\n")))
 
     with pytest.raises(SystemExit) as exits:
         entry.main()

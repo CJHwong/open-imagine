@@ -12,6 +12,7 @@
 
 import {t} from './i18n.js';
 import {openSheet} from './sheet.js';
+import {seconds as secondsText} from './time-format.js';
 
 const LABELS = {
   model: 'run.field.model',
@@ -80,7 +81,7 @@ function requestRows(kind, request) {
   add('size', sizeOf(request));
   add('frames', request.numFrames ?? request.num_frames);
   add('seconds', request.seconds);
-  if (typeof request.duration === 'number' && request.duration > 0) add('duration', request.duration.toFixed(1) + ' s');
+  if (typeof request.duration === 'number' && request.duration > 0) add('duration', secondsText(request.duration));
   add('planning', request.cot);
   add('steps', request.steps);
   add('guidance', request.cfg_scale ?? request.guidance);
@@ -105,7 +106,7 @@ function liveRows(live) {
   if (shown(state.step)) {
     rows.push([t('run.field.step'), state.total > 0 ? state.step + ' / ' + state.total : String(state.step)]);
   }
-  if (state.elapsedSeconds >= 0) rows.push([t('run.field.elapsed'), clock(state.elapsedSeconds)]);
+  if (state.elapsedSeconds >= 0) rows.push([t('run.field.elapsed'), secondsText(state.elapsedSeconds)]);
   return rows;
 }
 
@@ -115,11 +116,6 @@ function liveRows(live) {
 function secondsOf(value) {
   if (value === null || value === undefined || value === '') return NaN;
   return Number(value);
-}
-
-function clock(seconds) {
-  const whole = Math.max(0, Math.floor(Number(seconds) || 0));
-  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
 }
 
 function listFor(rows, longValues) {
@@ -135,12 +131,18 @@ function listFor(rows, longValues) {
   return list;
 }
 
-export function openRunSheet({kind, model, mode, request = {}, live = null, id = 'run-sheet'}) {
+// `memoryCheck` is the studio's answer to this page's own request. A measured run needs no note.
+// An unmeasured run says it went ahead unchecked, and a bounded run that its figure was an
+// estimated bound, so neither reads as measured.
+const MEMORY_NOTES = {unmeasured: 'run.memory.unmeasured', bounded: 'run.memory.bounded'};
+
+export function openRunSheet({kind, model, mode, request = {}, live = null, id = 'run-sheet', memoryCheck = ''}) {
   const body = document.createElement('div');
   body.className = 'run-sheet';
   const head = requestRows(kind, request);
   if (shown(model)) head.unshift([LABELS.model, model]);
   if (shown(mode)) head.unshift([LABELS.mode, mode]);
+  if (MEMORY_NOTES[memoryCheck]) head.push(['run.field.memory', t(MEMORY_NOTES[memoryCheck])]);
   body.append(listFor(head, true));
 
   const liveList = document.createElement('dl');
@@ -179,7 +181,7 @@ export function openResultSheet({kind, model, mode, request, elapsed, trigger}) 
   if (shown(model)) rows.unshift([LABELS.model, model]);
   if (shown(mode)) rows.unshift([LABELS.mode, mode]);
   const seconds = secondsOf(elapsed);
-  if (Number.isFinite(seconds)) rows.push(['run.field.elapsed', clock(seconds)]);
+  if (Number.isFinite(seconds)) rows.push(['run.field.elapsed', secondsText(seconds)]);
   return openSheet({
     id: 'result-details-sheet',
     title: t('run.details'),

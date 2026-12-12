@@ -1,17 +1,18 @@
 """Real-run check of two backends behind one page: flux2 first, then a switch to qwen21.
 
 studio.toml offers one model, and the page draws no picker for one, so both flags
-are needed here. `--backend flux2` opens on flux2, which the opening checks read.
+are needed here. `--backend flux_2_klein` opens on flux2, which the opening checks read.
 `--all-backends` puts the rest in the picker, which is the only way the switch to
-qwen21 has a row to click: `--backend flux2` alone would offer flux2 and the
+qwen21 has a row to click: `--backend flux_2_klein` alone would offer flux2 and the
 configured default (Turbo), and the check would have nothing to switch to.
 
-    uv run studio --port <port> --backend flux2 --all-backends
+    uv run studio --port <port> --backend flux_2_klein --all-backends
     uv run --with playwright python tests/e2e/verify_backends.py <port>
 
 It makes three small images and loads both models, so it takes a few minutes.
 """
 
+import re
 import sys
 import time
 
@@ -130,6 +131,12 @@ with sync_playwright() as playwright:
     # Keeping is on by default, so the reload the switch makes leaves the strip as it
     # was. verify_ui.py checks that on its own, with the theme switch either way.
     check("the switch keeps the strip", frames(page) == held, f"{frames(page)} of {held}")
+    # The switch carries Edit and its picture. The final check runs Generate.
+    references = page.locator("#thumbs").get_by_role("button", name=re.compile(r"^Remove "))
+    references.first.wait_for(state="attached")
+    check("the switch carries the edit picture", page.locator("#mode-edit").is_checked() and references.count() == 1)
+    references.first.click()
+    page.click("label[for=mode-generate]")
     small_run(page, "A red apple on a wooden table, soft window light.")
     check(
         "qwen21 adds an image after the switch, and it names qwen21",

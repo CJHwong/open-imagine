@@ -1,5 +1,6 @@
 import base64
 import io
+import random
 import threading
 from dataclasses import replace
 
@@ -22,6 +23,7 @@ from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gatew
     InMemoryVideoBackendCatalogGateway,
 )
 from tests.support.fakes import FakeVideoBackendGateway, fake_video_capabilities
+from tests.support.refusals import unwritable
 
 
 class UnusedVideoRun(RunVideoUseCase):
@@ -589,6 +591,41 @@ def test_a_run_that_names_no_mode_draws_a_clip():
     assert video_job(payload(mode="generate"), editing_capabilities()).edit is None
 
 
+@pytest.mark.parametrize("mode", [None, ""])
+@pytest.mark.parametrize(
+    "edit_fields",
+    [
+        {"adapter": "relight", "clip": clip_payload()},
+        {"adapter": "relight"},
+        {"clip": clip_payload()},
+    ],
+)
+def test_an_edit_field_with_no_mode_is_refused_rather_than_dropped(mode, edit_fields):
+    """A Generate would drop the adapter and the clip, so the request names its mode."""
+    fields = {**edit_fields, **({} if mode is None else {"mode": mode})}
+
+    with pytest.raises(InvalidJob, match='"mode": "edit"'):
+        video_job(payload(**fields), editing_capabilities())
+    with pytest.raises(InvalidJob, match='"mode": "edit"'):
+        plan_request(plan_payload(**fields), "video-fake", editing_capabilities())
+
+
+def test_an_empty_adapter_or_clip_with_no_mode_still_draws_a_clip():
+    for blank in ({"adapter": ""}, {"adapter": None}, {"clip": None}):
+        assert video_job(payload(**blank), editing_capabilities()).edit is None
+        assert plan_request(plan_payload(**blank), "video-fake", editing_capabilities()).adapter == ""
+
+
+def test_keyframes_with_no_mode_stay_a_generate():
+    job = video_job(
+        payload(references=[{"name": "a.png", "image": png_data(), "frame_index": 0, "strength": 0.75}]),
+        editing_capabilities(),
+    )
+
+    assert job.edit is None
+    assert len(job.references) == 1
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
@@ -707,13 +744,13 @@ def test_include_audio_rejects_non_boolean_values(value):
 
 def test_include_audio_defaults_to_on_and_needs_a_model_that_can_skip_it():
     assert video_job(payload(), editing_capabilities()).include_audio is True
-    with pytest.raises(InvalidJob, match="Only a Generate run"):
+    with pytest.raises(InvalidJob, match=r"^This video model always makes its sound\. Send include_audio true"):
         video_job(payload(include_audio=False), editing_capabilities())
 
 
 def test_include_audio_is_refused_for_an_edit_and_for_a_track_driven_run():
     capabilities = editing_capabilities(can_skip_audio=True)
-    with pytest.raises(InvalidJob, match="Only a Generate run"):
+    with pytest.raises(InvalidJob, match="This mode keeps its sound"):
         video_job(
             payload(
                 mode="edit",
@@ -726,8 +763,17 @@ def test_include_audio_is_refused_for_an_edit_and_for_a_track_driven_run():
             ),
             capabilities,
         )
-    with pytest.raises(InvalidJob, match="keeps that track"):
+    with pytest.raises(InvalidJob, match="A clip that takes audio keeps its sound"):
         video_job(payload(audio=audio_payload(), include_audio=False), capabilities)
+
+
+@pytest.mark.parametrize("track", [{}, {"has_audio": False}])
+def test_a_plan_with_no_track_may_leave_out_the_audio(track):
+    capabilities = editing_capabilities(can_skip_audio=True)
+
+    assert plan_request(plan_payload(include_audio=False, **track), "video-fake", capabilities).include_audio is False
+    with pytest.raises(InvalidJob, match="A clip that takes audio keeps its sound"):
+        plan_request(plan_payload(include_audio=False, has_audio=True), "video-fake", capabilities)
 
 
 def test_video_batch_rejects_mixed_fast_mode_before_running():
@@ -1000,6 +1046,54 @@ def test_a_reference_track_needs_a_picture_and_keeps_its_older_keyframe_form():
     assert video_job(payload(audio=audio_payload()), picture_capabilities(reference_audio=False)).audio
 
 
+def keyframe_capabilities(**overrides):
+    """The fake model with a mode that takes keyframes, the way LTX or H3 does."""
+    mode = VideoMode("generate", "Generate", max_references=2, **overrides)
+    return replace(fake_video_capabilities(), modes=(mode,))
+
+
+def test_a_unified_reference_array_splits_pictures_from_keyframes():
+    body = payload(references=[keyframe_payload(), {**picture_payload(), "kind": "picture"}])
+
+    job = video_job(body, picture_capabilities(pictures_with_keyframes=True))
+
+    assert len(job.references) == 1 and len(job.pictures) == 1
+
+
+@pytest.mark.parametrize(
+    ("kind", "answer"),
+    [
+        ("audio", "Send it in audio, not in references"),
+        ("clip", "This mode takes no clip to edit"),
+        ("image", 'kind "picture"'),
+    ],
+)
+def test_a_unified_array_names_the_field_for_a_reference_that_has_its_own(kind, answer):
+    with pytest.raises(InvalidJob, match=answer):
+        video_job(payload(references=[{"kind": kind, "name": "x", "image": png_data()}]), picture_capabilities())
+
+
+def test_a_unified_array_refuses_an_unknown_kind():
+    with pytest.raises(InvalidJob, match="kind must be keyframe or picture"):
+        video_job(payload(references=[{"kind": "mystery"}]), picture_capabilities())
+
+
+def test_a_still_at_ends_is_refused_on_a_middle_frame():
+    with pytest.raises(InvalidJob, match="only on the first or the last frame"):
+        video_job(
+            payload(references=[{**keyframe_payload(), "frame_index": 5}], num_frames=9),
+            keyframe_capabilities(keyframes_at_ends=True),
+        )
+
+
+def test_a_still_at_an_end_is_accepted_on_an_ends_model():
+    job = video_job(
+        payload(references=[keyframe_payload()], num_frames=9), keyframe_capabilities(keyframes_at_ends=True)
+    )
+
+    assert job.references[0].frame_index == 0
+
+
 def test_a_plan_counts_the_pictures_or_takes_a_count_in_their_place():
     capabilities = picture_capabilities()
 
@@ -1014,3 +1108,241 @@ def test_a_plan_counts_the_pictures_or_takes_a_count_in_their_place():
             plan_request(plan_payload(picture_count=count), "video-fake", capabilities)
     with pytest.raises(InvalidJob, match="needs a picture with an audio track"):
         plan_request(plan_payload(has_audio=True), "video-fake", capabilities)
+
+
+@pytest.mark.parametrize("has_audio", (True, False))
+def test_a_run_refuses_has_audio_because_it_only_plans_one(has_audio):
+    controller, _ = build_video_controller(run=UnusedVideoRun())
+
+    with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
+        controller.run(payload(has_audio=has_audio))
+    with pytest.raises(InvalidJob, match="has_audio only plans a run; send audio"):
+        controller.run_batch(
+            [payload(), payload(has_audio=has_audio)],
+            lambda index, result: None,
+            lambda index, total: None,
+            lambda: False,
+        )
+
+
+def test_media_facts_ask_the_named_model_or_the_active_one_and_a_model_that_reads_none_adds_none(monkeypatch):
+    controller, catalog = build_video_controller()
+    asked = []
+    monkeypatch.setattr(catalog.get("video-other"), "media_facts", lambda body: asked.append(body) or {"seen": True})
+    body = {"references": [{"kind": "video", "data": "AAAA"}]}
+
+    assert controller.media_facts(body) is body
+    assert controller.media_facts({**body, "backend": "video-other"}) == {"seen": True}
+    assert controller.media_facts({**body, "backend": 7}) == {**body, "backend": 7}
+    assert asked == [{**body, "backend": "video-other"}]
+
+
+def test_forgetting_media_facts_reaches_the_named_model_or_the_active_one(monkeypatch):
+    controller, catalog = build_video_controller()
+    forgotten = []
+    monkeypatch.setattr(catalog.get("video-other"), "forget_media_facts", lambda: forgotten.append("other"))
+    monkeypatch.setattr(catalog.get(catalog.active_id()), "forget_media_facts", lambda: forgotten.append("active"))
+
+    controller.forget_media_facts({"backend": "video-other"})
+    controller.forget_media_facts({})
+    controller.forget_media_facts({"backend": 7})
+
+    assert forgotten == ["other", "active"]
+
+
+def test_an_effect_edit_keeps_the_body_cap_as_its_only_media_bound():
+    """A layout-to-render edit with a 63.9 MB clip and its look image ran before the one media
+    budget, and still runs: that budget covers modes that list media or take a source only."""
+    from studio.l3_interface_adapters.gateways.video.shared.capabilities import ltx25_mlx_capabilities
+
+    caps = ltx25_mlx_capabilities()
+    clip = clip_payload(data=base64.b64encode(bytes(int(63.9 * 1024 * 1024))).decode("ascii"))
+    buffer = io.BytesIO()
+    Image.frombytes("RGB", (256, 256), random.Random(7).randbytes(256 * 256 * 3)).save(buffer, format="PNG")
+    look = {"name": "look.png", "image": base64.b64encode(buffer.getvalue()).decode("ascii")}
+    look.update(frame_index=0, strength=1.0)
+    value = payload(
+        mode="edit", adapter="layout-to-render", clip=clip, width=768, height=448, num_frames=49, references=[look]
+    )
+
+    job = video_job(value, caps)
+
+    # Together they pass the 64 MB a media budget would hold.
+    assert job.edit is not None and len(job.edit.clip) == int(63.9 * 1024 * 1024)
+    assert len(job.edit.clip) + len(buffer.getvalue()) > caps.max_media_megabytes * 1024 * 1024
+
+
+def _keyframe(**overrides):
+    return {"name": "frame", "image": png_data(), "frame_index": 0, "strength": 1, **overrides}
+
+
+EDIT = {"mode": "edit", "adapter": "relight", "clip": clip_payload()}
+
+
+# Each refusal keeps its English for an API client and carries a code with its values, so a
+# page writes the same rule in its own language. tests/test_refusal_codes.py checks every
+# refusal in the module statically; these cases run the refusals that build their code or
+# their raise at run time, and one of each shared setting code.
+@pytest.mark.parametrize(
+    ("overrides", "english", "code", "values"),
+    [
+        ({"prompt": " "}, "A video prompt is required.", "video.prompt_missing", {}),
+        ({"width": "960"}, "width must be a whole number", "setting.whole", {"setting": "width"}),
+        (
+            {"width": 970},
+            "width must be between 256 and 1280, on a 32-pixel grid",
+            "video.dimension",
+            {"setting": "width", "low": "256", "high": "1280", "step": "32"},
+        ),
+        (
+            {"num_frames": 146},
+            "num_frames must be 8k + 1, between 9 and 361",
+            "video.frames",
+            {"step": "8", "offset": "1", "low": "9", "high": "361"},
+        ),
+        ({"frame_rate": 25}, "frame_rate must be 24", "video.frame_rate", {"rate": "24"}),
+        (
+            {"seed": -1},
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.range",
+            {"setting": "seed", "low": "0", "high": "4294967295"},
+        ),
+        # A value of the wrong type is named as a type fault, not as a range fault.
+        (
+            {"seed": 1.5},
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.whole",
+            {"setting": "seed"},
+        ),
+        (
+            {"references": [_keyframe(frame_index=1.5)]},
+            "frame_index must be between 0 and 144",
+            "setting.whole",
+            {"setting": "frame_index"},
+        ),
+        (
+            {"references": [_keyframe(strength="1")]},
+            "strength must be between 0.05 and 1",
+            "setting.number",
+            {"setting": "strength"},
+        ),
+        ({"enhance": "yes"}, "enhance must be a boolean", "setting.boolean", {"setting": "enhance"}),
+        ({"references": {}}, "references must be a list", "setting.list", {"setting": "references"}),
+        ({"references": [None]}, "Each video reference must be an object", "video.reference_object", {}),
+        (
+            {"references": [_keyframe(frame_index=145)]},
+            "frame_index must be between 0 and 144",
+            "setting.range",
+            {"setting": "frame_index", "low": "0", "high": "144"},
+        ),
+        (
+            {"references": [_keyframe(strength=1.1)]},
+            "strength must be between 0.05 and 1",
+            "setting.range",
+            {"setting": "strength", "low": "0.05", "high": "1"},
+        ),
+        (
+            {"references": [_keyframe(name=str(index)) for index in range(9)]},
+            "A video can use at most 8 image references",
+            "video.max_keyframes",
+            {"high": "8"},
+        ),
+        (
+            {"references": [{"kind": "audio", "name": "a.wav", "data": "AA=="}]},
+            "This mode takes its audio as a track. Send it in audio, not in references.",
+            "video.audio_as_track",
+            {},
+        ),
+        (
+            {"references": [{"kind": "clip", "name": "a.mp4", "data": "AA=="}]},
+            "This mode takes no clip to edit. Remove it from references.",
+            "video.clip_not_taken",
+            {},
+        ),
+        (
+            {**EDIT, "references": [{"kind": "clip", "name": "a.mp4", "data": "AA=="}]},
+            "The clip to edit goes in clip, not in references. Move it there.",
+            "video.clip_elsewhere",
+            {},
+        ),
+        (
+            {"references": [{"kind": "source", "name": "a.mp4", "data": "AA=="}]},
+            "This mode takes no source clip. Remove it from references.",
+            "video.source_not_taken",
+            {},
+        ),
+        (
+            {"references": [{"kind": "image", "name": "a.png", "image": png_data()}]},
+            "A video takes no image reference. Send it as a keyframe, or remove it from references.",
+            "video.image_not_taken",
+            {},
+        ),
+        (
+            {"references": [{"kind": "sticker"}]},
+            "references kind must be keyframe or picture.",
+            "video.reference_kind",
+            {"named": ""},
+        ),
+        (
+            {**EDIT, "audio": audio_payload()},
+            "An edit changes a clip. Audio is a Generate input.",
+            "video.track_on_edit",
+            {},
+        ),
+        ({**EDIT, "clip": None}, "An edit needs a clip to change.", "video.clip_missing", {}),
+        ({**EDIT, "adapter": "nope"}, "adapter must be one of relight", "setting.choice", {"setting": "adapter"}),
+        (
+            {**EDIT, "adapter_strength": "x"},
+            "adapter_strength must be a number",
+            "setting.number",
+            {"setting": "adapter_strength"},
+        ),
+        ({"mode": 4}, "mode must be a string", "setting.string", {"setting": "mode"}),
+        (
+            {"adapter": "relight"},
+            'An adapter or a clip belongs to an edit. Send "mode": "edit" with them.',
+            "video.edit_needs_mode",
+            {},
+        ),
+    ],
+)
+def test_each_refusal_keeps_its_english_and_carries_a_code(overrides, english, code, values):
+    from studio.l3_interface_adapters.controllers.video_controller import video_mode
+
+    body = payload(**overrides)
+    with pytest.raises(InvalidJob) as refused:
+        video_mode(body)
+        video_job(body, editing_capabilities())
+
+    assert (str(refused.value), refused.value.code, refused.value.values) == (english, code, values)
+    assert unwritable(refused.value) == []
+
+
+def test_a_plan_with_has_audio_on_an_edit_carries_the_track_code():
+    """The plan's stand-in for a track gets the refusal a track on an edit always had."""
+    with pytest.raises(InvalidJob) as refused:
+        plan_request({**payload(**EDIT), "has_audio": True}, "video-fake", editing_capabilities())
+
+    assert (str(refused.value), refused.value.code) == (
+        "An edit changes a clip. Audio is a Generate input.",
+        "video.track_on_edit",
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "english"),
+    [
+        ("reference_count", "reference_count must be between 0 and 8"),
+        ("picture_count", "picture_count must be between 0 and 0"),
+    ],
+)
+def test_a_plan_count_of_the_wrong_type_is_a_type_fault(field, english):
+    with pytest.raises(InvalidJob) as refused:
+        plan_request({**payload(), field: 1.5}, "video-fake", editing_capabilities())
+
+    assert (str(refused.value), refused.value.code, refused.value.values) == (
+        english,
+        "setting.whole",
+        {"setting": field},
+    )
+    assert unwritable(refused.value) == []

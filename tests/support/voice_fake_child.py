@@ -36,5 +36,7 @@ for line in sys.stdin:
     print(
         json.dumps({"echo": job.get("echo"), "pid": os.getpid(), "request_id": job.get("request_id", "")}), flush=True
     )
+    if job.get("after"):
+        print(job["after"], flush=True)  # a library printing on stdout once the answer is out
     if job.get("exit"):
         sys.exit(0)  # the engine goes, and a survivor may keep its pipes
