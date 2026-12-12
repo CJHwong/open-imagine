@@ -20,6 +20,7 @@ from studio.l3_interface_adapters.gateways.in_memory.music_backend_catalog_gatew
 )
 from studio.l3_interface_adapters.gateways.in_memory.progress_gateway import InMemoryProgressGateway
 from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+from tests.support.refusals import unwritable
 
 
 def setup(catalog=False):
@@ -112,12 +113,15 @@ def test_batch_callbacks_run_in_order_under_one_lock():
 def test_busy_or_changed_model_never_loads():
     usecase, backend, _, lock, _ = setup(True)
     lock.acquire()
-    with pytest.raises(BackendBusy):
+    with pytest.raises(BackendBusy) as busy:
         usecase.execute(job())
     lock.release()
-    with pytest.raises(BackendChanged):
+    with pytest.raises(BackendChanged) as changed:
         usecase.execute(job(), "other")
     backend.load.assert_not_called()
+    # Both reach the page, so each carries a code that every locale can write.
+    assert (busy.value.code, changed.value.code) == ("model.busy", "music.model_changed")
+    assert unwritable(busy.value) == [] and unwritable(changed.value) == []
     assert not lock.locked()
 
 

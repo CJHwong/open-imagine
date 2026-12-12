@@ -637,20 +637,22 @@
     // the page falls back to it for a code it has no sentence for. A refusal names its setting
     // by the word the form shows for it: a field of the workspace's own form, a run field, a
     // model setting or a template blank. A nested id such as sampling.temperature names its
-    // last part. cfg is the guidance scale under the engine's own id; the others are Music's.
+    // last part, and a word with a dot is a whole key. cfg is the guidance scale under the
+    // engine's own id; cfg_scale to transcription_task are Music's, the last two Voice's.
     const SETTING_WORDS = {cfg: 'guidance', cfg_scale: 'cfg', cot: 'planning', repetition_penalty: 'repetition',
-      transcription_task: 'keep'};
+      transcription_task: 'keep', ref_text: 'voice.reference.transcriptLabel', template_values: 'template'};
     function settingName(id, workspace) {
       if (typeof id !== 'string') return id;
       const last = id.split('.').pop();
       const word = Object.hasOwn(SETTING_WORDS, last) ? SETTING_WORDS[last] : last;
-      const keys = ['run.field.' + word, 'label.param.' + word, 'label.templatefield.' + word];
+      const keys = word.includes('.') ? [word] : ['run.field.' + word, 'label.param.' + word, 'label.templatefield.' + word];
       if (workspace) keys.unshift(workspace + '.field.' + word);
       const key = keys.find(function (candidate) { return (strings[candidate] ?? fallback[candidate]) !== undefined; });
       return key ? t(key) : id;
     }
-    // Only a value past the maximum carries the model's note on where a larger one fits.
-    const NOTED_CODES = new Set(['setting.range', 'setting.max']);
+    // Only a value past a maximum carries the model's note on where a larger one fits.
+    const NOTED_CODES = new Set(['setting.range', 'setting.max', 'voice.reference_seconds', 'voice.template_seconds',
+      'voice.edit_seconds']);
     // Chinese text keeps a half-width space beside Latin letters and digits. A zh sentence holds
     // {setting} with no space, since most setting words are Chinese, so a Latin word such as
     // Top K gains its space here.

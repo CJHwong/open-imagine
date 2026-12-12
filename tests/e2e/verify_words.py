@@ -7,6 +7,7 @@ Run against a stub that offers every backend, so the check can switch models:
 """
 
 import json
+import re
 import sys
 
 from playwright.sync_api import sync_playwright
@@ -124,6 +125,46 @@ FIELDS = [
 ]
 
 
+def auk_note_refusals():
+    """The three AuK refusals that hold a limit note: a long reference, a template that makes
+    the call too long, and an edit with no seconds on a long reference. They come from the
+    server's own controller on the AuK Base CUDA record, which a Mac stub never offers."""
+    import base64
+    import io
+    import wave
+
+    from studio.l1_entities.errors import InvalidJob
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job
+    from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_cuda_capabilities
+
+    def reference(seconds):
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as clip:
+            clip.setnchannels(1)
+            clip.setsampwidth(2)
+            clip.setframerate(8000)
+            clip.writeframes(b"\1\0" * int(8000 * seconds))
+        return {"wav_base64": base64.b64encode(buffer.getvalue()).decode()}
+
+    bodies = {
+        "reference": {"mode": "clone", "text": "Hi", "reference": reference(65)},
+        "template": {
+            "mode": "edit",
+            "template": "Speed",
+            "template_values": {"speed": "0.5"},
+            "reference": reference(31),
+        },
+        "edit": {"mode": "edit", "text": "Slow down.", "reference": reference(60.5)},
+    }
+    refusals = {}
+    for name, body in bodies.items():
+        try:
+            voice_job(body, auk_cuda_capabilities("base"))
+        except InvalidJob as error:
+            refusals[name] = (error.code, error.values)
+    return refusals
+
+
 def check_refusal_words(page):
     open_workspace(page, "image", "zh-TW")
     names = {field: page.evaluate(REFUSAL, ["setting.number", {"setting": field}]) for field in FIELDS}
@@ -149,6 +190,13 @@ def check_refusal_words(page):
         "() => ['label.templatefield.content', 'music.score.playback'].map(key => window.studioI18n.t(key) !== key)"
     )
     check("zh-TW names the content blank and the score player", keys == [True, True], keys)
+    for name, (code, values) in auk_note_refusals().items():
+        text = page.evaluate(REFUSAL, [code, values])
+        check(
+            f"the AuK {name} refusal reads in zh-TW with its note translated",
+            "AuK Flash" in text and "秒" in text and not latin(re.sub(r"AuK|Flash|CUDA", "", text)),
+            text,
+        )
     open_workspace(page, "image")
     past = page.evaluate(REFUSAL, list(server_refusal()))
     check(
@@ -166,6 +214,26 @@ def voice_refusal(page):
     def stale(route):
         body = json.loads(route.request.post_data)
         body["convert"] = "s2t"
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/voice/operations", stale)
+    page.locator("#voice-description").fill("一位三十多歲的女性 語氣平穩")
+    page.locator("#voice-text").fill("你好")
+    page.locator("#voice-generate").click()
+    page.wait_for_selector(".voice-error", timeout=20000)
+    page.unroute("**/voice/operations")
+    return page.locator(".voice-error").inner_text().strip()
+
+
+def voice_seed_refusal(page):
+    """Run AuK Flash Design with a seed past the largest, the way a stale form would, and read
+    the panel. The Voice controller refuses it at the start."""
+    switch(page, "voice", "AuK Flash", "zh-TW")
+    voice_mode(page, "design")
+
+    def stale(route):
+        body = json.loads(route.request.post_data)
+        body["seed"] = 2**32
         route.continue_(post_data=json.dumps(body))
 
     page.route("**/voice/operations", stale)
@@ -244,6 +312,8 @@ def check_panel_refusals(page):
     check(
         "a coded voice refusal reads in zh-TW on the panel", "中文發音處理" in voice and "must be" not in voice, voice
     )
+    seed = voice_seed_refusal(page)
+    check("a refused voice seed reads in zh-TW on the panel", "種子" in seed and "must be" not in seed, seed)
     music = music_refusal(page)
     check("a refused music start reads in zh-TW", "音質" in music and "must be" not in music, music)
     video = video_refusal(page)
@@ -339,6 +409,7 @@ def check_video(page):
     reason = page.locator("#video-go-sub").inner_text().strip()
     check("Extend's run reason uses the panel's words", reason == "Add the source clip", reason)
     switch(page, "video", "LTX-2.5")
+    video_mode(page, "generate")
     check("LTX Generate's verb is Generate video", run_label(page) == "Generate video", run_label(page))
     video_mode(page, "edit")
     check("LTX Edit's verb is Edit video", run_label(page) == "Edit video", run_label(page))

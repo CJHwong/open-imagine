@@ -7,6 +7,7 @@ import pytest
 from studio.l1_entities.errors import InvalidJob
 from studio.l3_interface_adapters.controllers.music_controller import MusicController, music_job
 from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
+from tests.support.refusals import unwritable
 
 CAPS = yue2_capabilities()
 PAYLOAD = {"style": "piano pop", "lyrics": "[Verse]\nA quiet road", "seed": 7}
@@ -346,6 +347,7 @@ def test_each_refusal_keeps_its_english_and_carries_a_code(patch, english, code,
         music_job({**PAYLOAD, **patch}, CAPS)
 
     assert (str(refused.value), refused.value.code, refused.value.values) == (english, code, values)
+    assert unwritable(refused.value) == []
 
 
 def test_a_decoded_reference_past_the_limit_carries_a_code():

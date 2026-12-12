@@ -15,6 +15,7 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.auk_engine import (
 )
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import CUDA_CHUNK_SECONDS, MIN_SECONDS, chunk_text
 from studio.l3_interface_adapters.gateways.voice.wav_audio import to_wav
+from tests.support.refusals import unwritable
 from tests.support.voice_audio import read
 
 RATE = 48000
@@ -134,15 +135,19 @@ def read_back(payload):
 
 def test_design_without_a_voice_is_refused_before_the_engine_runs():
     child = FakeChild()
-    with pytest.raises(InvalidJob, match="Describe the voice"):
+    with pytest.raises(InvalidJob, match="Describe the voice") as refused:
         run(gateway(child), SpeechJob("design", "Hello.", 7, {"voice": "  "}))
+    assert (refused.value.code, refused.value.values) == ("voice.design_voice", {})
+    assert unwritable(refused.value) == []
     assert child.payloads == []
 
 
 def test_a_fixed_length_over_many_chunks_is_refused():
     child = FakeChild()
-    with pytest.raises(InvalidJob, match="this text needs 2"):
+    with pytest.raises(InvalidJob, match="this text needs 2") as refused:
         run(gateway(child), SpeechJob("clone", LONG, 7, {"seconds": 10}, (CLIP,)))
+    assert (refused.value.code, refused.value.values) == ("voice.seconds_calls", {"count": "2"})
+    assert unwritable(refused.value) == []
     assert child.payloads == []
 
 

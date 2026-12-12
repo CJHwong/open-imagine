@@ -42,7 +42,7 @@ class ParamSpec:
         text = (raw or "").strip()
         if self.kind == "text":
             if self.required and not text:
-                raise InvalidJob(f"{self.id} must contain text")
+                raise InvalidJob(f"{self.id} must contain text", "setting.text", setting=self.id)
             return text
         if not text:
             return self.default
@@ -158,9 +158,21 @@ class ModeSpec:
 
     def check_references(self, count: int) -> None:
         if count < self.min_references:
-            raise InvalidJob(f"{self.label} needs at least {_clips(self.min_references)}")
+            raise InvalidJob(
+                f"{self.label} needs at least {_clips(self.min_references)}",
+                "voice.references_min",
+                mode=self.label,
+                count=str(self.min_references),
+                clips=_clips(self.min_references),
+            )
         if count > self.max_references:
-            raise InvalidJob(f"{self.label} takes at most {_clips(self.max_references)}")
+            raise InvalidJob(
+                f"{self.label} takes at most {_clips(self.max_references)}",
+                "voice.references_max",
+                mode=self.label,
+                count=str(self.max_references),
+                clips=_clips(self.max_references),
+            )
 
 
 @dataclass(frozen=True)
@@ -196,7 +208,7 @@ class Capabilities:
         for mode in self.modes:
             if mode.id == mode_id:
                 return mode
-        raise UnsupportedMode(f"{self.name} has no {mode_id} mode")
+        raise UnsupportedMode(f"{self.name} has no {mode_id} mode", "mode.unsupported", model=self.name, mode=mode_id)
 
 
 def _plain(number: float) -> str:

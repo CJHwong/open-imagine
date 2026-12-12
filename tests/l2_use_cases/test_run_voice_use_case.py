@@ -11,6 +11,7 @@ from studio.l2_use_cases.boundaries.voice_backend_gateway import VoiceBackendGat
 from studio.l2_use_cases.run_voice_use_case import RunVoiceUseCase
 from studio.l3_interface_adapters.gateways.in_memory.model_residency_gateway import InMemoryModelResidencyGateway
 from studio.l3_interface_adapters.gateways.in_memory.progress_gateway import InMemoryProgressGateway
+from tests.support.refusals import unwritable
 
 
 def setup():
@@ -91,10 +92,11 @@ def test_batch_preserves_requested_modes_and_does_not_insert_output_references()
 def test_busy_engine_never_loads_voice():
     use_case, backend, _, lock, _ = setup()
     lock.acquire()
-    with pytest.raises(BackendBusy):
+    with pytest.raises(BackendBusy) as busy:
         use_case.execute(job())
     backend.load.assert_not_called()
     lock.release()
+    assert (busy.value.code, unwritable(busy.value)) == ("model.busy", [])
 
 
 def test_each_batch_start_publishes_fresh_progress_before_the_item_index():
@@ -193,8 +195,9 @@ def test_catalog_voice_run_activates_the_selected_model_and_refuses_stale_choice
         {"auk_flash": backend, "auk_base": backend}, "auk_base", ("auk_flash", "auk_base")
     )
     use_case = RunVoiceUseCase(backend, progress, lock, residency, catalog)
-    with pytest.raises(BackendChanged):
+    with pytest.raises(BackendChanged) as changed:
         use_case.execute(job(), "auk_flash")
+    assert (changed.value.code, unwritable(changed.value)) == ("voice.model_changed", [])
     assert not lock.locked()
     use_case.execute(job(), "auk_base")
     residency.claim.assert_called_once_with("auk_base")

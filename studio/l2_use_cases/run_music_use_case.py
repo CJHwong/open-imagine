@@ -30,10 +30,10 @@ class RunMusicUseCase:
 
     def execute_batch(self, jobs, completed, started, backend_id="yue_2"):
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.")
+            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.", "model.busy")
         try:
             if self._catalog is not None and backend_id != self._catalog.active_id():
-                raise BackendChanged("The Music model changed in another tab. Reload the page.")
+                raise BackendChanged("The Music model changed in another tab. Reload the page.", "music.model_changed")
             if self._catalog is not None:
                 self._backend = self._catalog.get(backend_id)
             self._progress.clear_cancel()
