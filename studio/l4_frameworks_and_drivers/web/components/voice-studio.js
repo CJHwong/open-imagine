@@ -44,6 +44,18 @@ function durationLabel(seconds) {
   return Number.isFinite(seconds) ? secondsText(seconds) : '';
 }
 
+// How long a script takes to say at the backend's declared rates, as SpeechRate.seconds in
+// l1_entities/voice_capabilities.py: Han characters and English words each at their own
+// rate, and never less than the engine's shortest clip.
+const HAN = /[\u3400-\u4dbf\u4e00-\u9fff]/g;
+const WORD = /[A-Za-z0-9]+(?:['.][A-Za-z0-9]+)*/g;
+
+function speechSeconds(text, rate) {
+  const han = (text.match(HAN) || []).length / rate.han_per_second;
+  const words = (text.match(WORD) || []).length / rate.words_per_second;
+  return Math.max(rate.minimum_seconds, han + words);
+}
+
 const SEED_MAXIMUM = 4294967295;
 
 class VoiceStudio extends LitElement {
@@ -1379,16 +1391,25 @@ class VoiceStudio extends LitElement {
     </dialog>`;
   }
 
-  // The figure beside the run button, from the mode's measured cost. A mode that takes a
-  // target length reads it; an engine that follows the script reads the audio length that
-  // script produces, from the backend's measured seconds per character.
+  // The audio length one take produces, as audio_estimate.py `estimate_speech` reads it. A
+  // length the form chose wins. AuK at length 0 sizes its clip from the script, and Drama-3
+  // follows its script; the backend declares the rates of either.
+  audioSeconds() {
+    const estimate = this.currentMode?.estimate;
+    const chosen = Number(this.seconds) || 0;
+    if (chosen || !estimate) return chosen;
+    const text = (this.mode === 'edit' ? this.editText : this.script) || '';
+    if (estimate.speech_rate) return speechSeconds(text, estimate.speech_rate);
+    if (estimate.seconds_per_character && !this.hasParam('seconds')) {
+      return text.trim().length * estimate.seconds_per_character;
+    }
+    return 0;
+  }
+
+  // The figure beside the run button, from the mode's measured cost.
   estimateText() {
     const estimate = this.currentMode?.estimate;
-    let seconds = Number(this.seconds) || 0;
-    if (!seconds && estimate?.seconds_per_character && !this.hasParam('seconds')) {
-      const text = this.mode === 'edit' ? this.editText : this.script;
-      seconds = (text || '').trim().length * estimate.seconds_per_character;
-    }
+    const seconds = this.audioSeconds();
     if (!estimate || !seconds) return '';
     return t('form.estimate.about', {time: spell(estimate.overhead + estimate.rtf * seconds)});
   }
@@ -1429,9 +1450,7 @@ class VoiceStudio extends LitElement {
     const takes = plural(count, t('voice.count.takes'));
     if (!one) return t('voice.reason.withNote', {message: takes, note: this.noEstimateText()});
     const estimate = this.currentMode.estimate;
-    const seconds = Number(this.seconds) > 0 ? Number(this.seconds)
-      : (this.script || '').trim().length * (estimate.seconds_per_character || 0);
-    const time = t('form.estimate.about', {time: spell(count * (estimate.overhead + estimate.rtf * seconds))});
+    const time = t('form.estimate.about', {time: spell(count * (estimate.overhead + estimate.rtf * this.audioSeconds()))});
     return t('form.estimate.both', {images: takes, time});
   }
 

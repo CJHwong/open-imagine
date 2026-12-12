@@ -2,7 +2,12 @@ import re
 
 import pytest
 
-from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import EDIT_TEMPLATES, auk_capabilities
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import (
+    EDIT_TEMPLATES,
+    auk_capabilities,
+    auk_cuda_capabilities,
+)
+from studio.l3_interface_adapters.gateways.voice.auk_runtime.chunks import estimate_seconds
 
 
 def test_flash_and_base_are_two_backends():
@@ -106,3 +111,26 @@ def test_design_offers_six_general_templates_with_editable_defaults(variant):
         assert set(re.findall(r"\{(\w+)\}", template.text)) == {field.id for field in template.fields}
         assert all(field.kind == "text" and field.default for field in template.fields)
         assert template.text.format(**{field.id: field.default for field in template.fields})
+
+
+@pytest.mark.parametrize(
+    "capabilities",
+    [
+        auk_capabilities("flash"),
+        auk_capabilities("base"),
+        auk_cuda_capabilities("flash"),
+        auk_cuda_capabilities("base"),
+    ],
+    ids=["mlx-flash", "mlx-base", "cuda-flash", "cuda-base"],
+)
+def test_an_automatic_length_is_priced_from_the_speech_the_engine_fits(capabilities):
+    # AuK fills the length it is given, and with seconds at 0 that length comes from the
+    # script through chunks.estimate_seconds. The estimate reads the same rates, so the page
+    # can price the run. Edit with seconds at 0 keeps the reference's length instead.
+    for mode in ("design", "clone"):
+        estimate = capabilities.mode(mode).estimate
+        assert estimate is not None and estimate.speech_rate is not None
+        text = "今天早上的列車從三號月台出發。 The morning train leaves from platform three at seven."
+        assert estimate.speech_rate.seconds(text) == estimate_seconds(text)
+    edit = capabilities.mode("edit").estimate
+    assert edit is not None and edit.speech_rate is None

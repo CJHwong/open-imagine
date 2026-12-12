@@ -5,6 +5,8 @@ a mode or a parameter simply does not show it. The same declaration checks every
 job before it reaches the backend.
 """
 
+import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -121,6 +123,38 @@ class Template:
     translations: tuple[TemplateTranslation, ...] = ()
 
 
+# One Han character, and one English word with its inner apostrophes and dots. The page's
+# voice-studio.js `speechSeconds` holds the same two patterns. AuK's chunks.py splits on the
+# same Han range.
+HAN_RANGE = r"\u3400-\u4dbf\u4e00-\u9fff"
+HAN = re.compile(f"[{HAN_RANGE}]")
+WORD = re.compile(r"[A-Za-z0-9]+(?:['.][A-Za-z0-9]+)*")
+
+
+@dataclass(frozen=True)
+class SpeechRate:
+    """How long a script takes to say, for an engine that fits its speech into a length it
+    computes from the script.
+
+    Han characters and English words read at different rates: one figure per character
+    reads the two languages about 2x apart. A script never takes less than
+    `minimum_seconds`, because a shorter window cuts the end of its last word."""
+
+    han_per_second: float
+    words_per_second: float
+    minimum_seconds: float
+
+    def __post_init__(self):
+        rates = (self.han_per_second, self.words_per_second)
+        if not all(0 < rate < math.inf for rate in rates) or not 0 <= self.minimum_seconds < math.inf:
+            raise ValueError("A speech rate needs positive finite rates and a minimum of 0 or more.")
+
+    def seconds(self, text: str) -> float:
+        han = len(HAN.findall(text)) / self.han_per_second
+        words = len(WORD.findall(text)) / self.words_per_second
+        return max(self.minimum_seconds, han + words)
+
+
 @dataclass(frozen=True)
 class Estimate:
     """The constants behind a time estimate: seconds of work per second of audio
@@ -128,13 +162,15 @@ class Estimate:
 
     `seconds_per_character` lets a mode that follows its script say a time before it
     runs. Its audio length is not known then, and this is the measured length of speech
-    one character of the script produces. `fixed_parts` names the pieces of `overhead`, in
-    seconds that add up to it, for the stages of a plan."""
+    one character of the script produces. `speech_rate` does the same for a mode whose
+    `seconds` of 0 asks the engine to size the clip from its script. `fixed_parts` names the
+    pieces of `overhead`, in seconds that add up to it, for the stages of a plan."""
 
     rtf: float
     overhead: float
     seconds_per_character: float | None = None
     fixed_parts: tuple[Stage, ...] = ()
+    speech_rate: SpeechRate | None = None
 
     def __post_init__(self):
         check_parts(self.fixed_parts, self.overhead, "The overhead")

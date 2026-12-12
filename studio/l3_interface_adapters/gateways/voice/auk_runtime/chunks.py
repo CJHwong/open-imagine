@@ -23,24 +23,28 @@ makes one call of up to 25 seconds on the Mac: only the automatic split moved.
 
 import re
 
+from studio.l1_entities.voice_capabilities import HAN_RANGE, WORD, SpeechRate
+
 HAN_PER_SECOND = 5.3
 WORDS_PER_SECOND = 2.7
 MIN_SECONDS = 1.5
+# The capability record publishes the same rates, so the page prices an automatic length. It
+# prices the whole script, where the engine sizes each call and joins them with a short gap, so
+# a script of several calls can run a little longer: a short last call still takes the floor.
+AUK_SPEECH_RATE = SpeechRate(HAN_PER_SECOND, WORDS_PER_SECOND, MIN_SECONDS)
 CUDA_CHUNK_SECONDS = 25.0
 MLX_CHUNK_SECONDS = 12.0
 # A requested length is one call on every platform, so a text up to this length is not split.
 REQUESTED_CALL_SECONDS = 25.0
 
-HAN = re.compile(r"[㐀-䶿一-鿿]")
-WORD = re.compile(r"[A-Za-z0-9]+(?:['.][A-Za-z0-9]+)*")
 SENTENCE_END = re.compile(r"(?<=[。！？!?；;])|(?<=\.)\s+|\n+")
 CLAUSE_END = re.compile(r"(?<=[，、,：:])")
 # One Han character, or one run of other characters.
-SPEECH_UNIT = re.compile(r"[㐀-䶿一-鿿]|[^\s㐀-䶿一-鿿]+")
+SPEECH_UNIT = re.compile(rf"[{HAN_RANGE}]|[^\s{HAN_RANGE}]+")
 
 
 def estimate_seconds(text: str) -> float:
-    return max(MIN_SECONDS, len(HAN.findall(text)) / HAN_PER_SECOND + len(WORD.findall(text)) / WORDS_PER_SECOND)
+    return AUK_SPEECH_RATE.seconds(text)
 
 
 def _glue(piece: str) -> str:
