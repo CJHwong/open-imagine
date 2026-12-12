@@ -165,13 +165,19 @@ export function renderReferenceTray(tray, {entries, busy, labels = new Map(), un
   soundFor = () => null, switchFor = () => null}) {
   const list = tray.querySelector('#video-pictures');
   const count = tray.querySelector('#video-picture-count');
-  // Toggling audio refreshes the labels twice, first locally and then with the plan.
-  const focusedSound = list.querySelector('.video-tray-sound:focus')?.dataset.entryId;
+  // A plan can arrive between focusing an action and pressing Enter. Match
+  // the same entry and action after relabelling, even if its row moved.
+  const focused = list.querySelector('button:focus');
+  const entryId = focused?.closest('.video-picture')?.dataset.entryId;
   list.replaceChildren();
   entries.forEach((entry, position) => list.append(
     entryRow(entry, position, entries.length, {labels, unused, soundFor, switchFor})));
-  if (focusedSound) {
-    list.querySelector(`.video-tray-sound[data-entry-id="${CSS.escape(focusedSound)}"]`)?.focus({preventScroll: true});
+  if (entryId) {
+    const {action, step, label} = focused.dataset;
+    const row = list.querySelector(`.video-picture[data-entry-id="${CSS.escape(entryId)}"]`);
+    const replacement = Array.from(row?.querySelectorAll('button') || []).find(({dataset}) =>
+      dataset.action === action && dataset.step === step && dataset.label === label);
+    replacement?.focus({preventScroll: true});
   }
   if (busy) list.append(busy);
   count.textContent = countText(entries);

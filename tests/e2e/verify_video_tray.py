@@ -293,6 +293,15 @@ def check_multimodal(browser, files):
     # Move the sound above the walking clip from the keyboard: focus its Up arrow, press Enter.
     up = page.locator('#video-pictures .video-picture[data-kind="audio"] [data-action=move-tray-entry][data-step="-1"]')
     up.focus()
+    # A plan can return between Tab and Enter, rebuilding the row.
+    kept = page.evaluate("""() => {
+      const before = document.activeElement.dataset;
+      document.getElementById('video-studio').renderPictures();
+      const after = document.activeElement.dataset;
+      return before.action === 'move-tray-entry' && after.action === before.action
+        && after.entryId === before.entryId && after.step === '-1';
+    }""")
+    check("a plan refresh keeps the focused arrow", kept)
     page.keyboard.press("Enter")
     order = [e["kind"] for e in tray(page)["entries"]]
     check("Enter on Up moves the entry", order == ["picture", "audio", "video", "video"], str(order))
