@@ -915,8 +915,11 @@ with sync_playwright() as playwright:
         edit_rows == ["Exposure", "White balance", "Color grading", "Lens", "Finish", "Retouch"],
         ", ".join(edit_rows),
     )
-    # The run that just finished cleared the box, so the words are written here: this pair
-    # is about the switch, not about what a run leaves behind.
+    # A finished edit keeps its pictures. Generate cannot use them, so remove them
+    # before testing the mode switch and the next run.
+    check("the finished edit keeps both pictures", reference_count(page, 2) == 2)
+    page.get_by_role("button", name="Remove all", exact=True).click()
+    reference_count(page, 0)
     page.fill("#prompt", "Keep these words through a switch")
     page.dispatch_event("#prompt", "input")
     page.click("label[for=mode-generate]")
@@ -1478,8 +1481,9 @@ with sync_playwright() as playwright:
         page.inner_text("#region-preview")[-70:],
     )
 
-    # Leave the form as it was found: the mode switch clears the references, and
-    # the checks after this one start from an empty edit.
+    # The cancelled edit put its picture back. Clear it before returning to Generate.
+    page.locator("#thumbs").get_by_role("button", name=re.compile(r"^Remove ")).first.click()
+    reference_count(page, 0)
     page.click("label[for=mode-generate]")
     # LEFT: the theme is a data attribute on the document, not a role. The whole
     # theme block below reads it the same way, and reads the custom properties it
