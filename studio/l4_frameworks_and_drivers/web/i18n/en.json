@@ -49,6 +49,8 @@
   "form.error.notImage": "Only image files can be added. Skipped {name}.",
   "form.error.requestFailed": "Could not complete the request. The task may still be running. Check its status before starting another.",
   "form.error.rewriteUnavailable": "The rewriter did not answer.",
+  "form.seed.randomize": "Use a random seed",
+  "form.seed.replay": "Reusing a reference seed can make this edit look too sharp or oversaturated.",
   "form.error.seed": "Random seed must be a whole number.",
   "form.error.serverSilent": "The server did not answer. Check that the server is still running.",
   "form.estimate.about": "about {time}",

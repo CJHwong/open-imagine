@@ -10,6 +10,8 @@ and `qwen21_turbo_schedule` samples it, so eight is the only count the engine
 accepts, and the count is read from that module rather than typed again here.
 """
 
+from dataclasses import replace
+
 from studio.l1_entities.capabilities import Capabilities, Estimate
 from studio.l3_interface_adapters.gateways.image.shared.qwen21_turbo_schedule import STEPS as SCHEDULE_STEPS
 from studio.l3_interface_adapters.gateways.image.shared.qwen_image_controls import (
@@ -84,7 +86,7 @@ EDIT_ESTIMATE = edit_estimate(3.463, 1.234, 21.9, 0.447)
 STEPS = steps_param(default=SCHEDULE_STEPS, minimum=SCHEDULE_STEPS, maximum=SCHEDULE_STEPS)
 
 GENERATE = generate_mode(STEPS, GENERATE_ESTIMATE, GENERATE_REFERENCE_ESTIMATE)
-EDIT = edit_mode(STEPS, EDIT_ESTIMATE)
+EDIT = replace(edit_mode(STEPS, EDIT_ESTIMATE), avoid_reference_seed=True)
 
 
 def qwen21_turbo_capabilities(badge: str = "bf16") -> Capabilities:

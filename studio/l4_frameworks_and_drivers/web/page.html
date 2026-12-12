@@ -363,6 +363,10 @@
             <lora-picks class="loras" data-form="image" data-name="loras" id="lora-picks"></lora-picks>
           </div>
         </details>
+        <div id="seed-replay" class="caption" hidden>
+          <span id="seed-replay-text" role="status" data-i18n="form.seed.replay"></span>
+          <button type="button" id="seed-randomize" class="text-btn" data-i18n="form.seed.randomize"></button>
+        </div>
         </fieldset>
 
         <fieldset id="video-controls" class="mode-controls video-controls" hidden disabled>
@@ -3345,8 +3349,6 @@
   });
   document.addEventListener('reference-list-ready', function (event) { formApi.useReferences(event.detail); });
 
-  // Edit mode with this image as the only reference, an empty prompt, and the
-  // image's own seed, so a rerun of the same edit gives the same result.
   // An image made in this tab carries its base64. A kept one reads it from its
   // blob only when it is used, so a long strip does not hold every image twice.
   async function referFrom(entry) {
@@ -3367,7 +3369,7 @@
       });
     });
     ready.then(function (b64) {
-      formApi.addReference(b64, t('page.seed.value', {seed: entry.seed}), entry.id);
+      formApi.addReference(b64, t('page.seed.value', {seed: entry.seed}), entry.id, entry);
     }).catch(function (error) {
       showToast('error', t('page.error.imageAsReference', {message: error.message}));
     });
@@ -3381,13 +3383,9 @@
       editRadio.dispatchEvent(new Event('change', { bubbles: true }));
     }
     references = [];
-    // The words in the box are the person's. Editing a frame adds this picture as the
-    // reference and leaves what they typed where it is; only the seed is filled, and only
-    // while the field is empty, because a rerun of this frame wants its own.
     formApi.growPrompt();
     formApi.setLook((entry.look && formApi.picksHere(entry.look.picks)) || {});
-    const seedField = document.getElementById('seed');
-    if (!seedField.value.trim()) seedField.value = entry.seed;
+    formApi.seedForEdit(entry);
     referFrom(entry);
     view = entry.id;
     renderStage();
@@ -4274,6 +4272,7 @@
       paramSpec: formApi.paramSpec,
       withLook: formApi.withLook,
       imageCount: formApi.imageCount,
+      avoidSeedReplay: formApi.avoidSeedReplay,
       eachPlan: formApi.eachPlan,
       lookText: formApi.lookText,
       lookLabels: formApi.lookLabels,

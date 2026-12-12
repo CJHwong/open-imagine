@@ -98,6 +98,7 @@ TURBO_GENERATE = replace(generate_mode(TURBO_STEPS, GENERATE_ESTIMATE, GENERATE_
 
 
 TURBO_EDIT = ModeSpec(
+    avoid_reference_seed=True,
     id="edit",
     label="Edit",
     # The Mac's edit control: diffusers 0.43.0 runs true CFG only above 1 with a negative

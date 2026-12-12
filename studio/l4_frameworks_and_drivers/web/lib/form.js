@@ -186,7 +186,7 @@ function probeSize(entry) {
 
 // `source` is the id of the frame the image came from; an upload has none. A refusal returns
 // false after its one notice, so a drop of many files stops at the first file refused.
-function addReference(b64, name, source, dimensions) {
+function addReference(b64, name, source, metadata) {
   const held = heldReferences();
   if (held.length) {
     page.notify('info', plural(held.length, t('form.reason.heldReferences')).replace('{mode}', held[0].heldLabel));
@@ -206,9 +206,11 @@ function addReference(b64, name, source, dimensions) {
     id: 'reference-' + nextReferenceId++,
     b64: b64,
     name: name,
-    width: dimensions?.width || 0,
-    height: dimensions?.height || 0,
+    width: metadata?.width || 0,
+    height: metadata?.height || 0,
     source: source || null,
+    sourceSeed: metadata?.seed,
+    sourceBackend: metadata?.backendId,
   };
   page.references().push(entry);
   probeSize(entry);
@@ -573,8 +575,49 @@ function renderStrength() {
     t('form.strength.hint', {run: stepsToRun(), steps: steps});
 }
 
+// A result can outlive its gallery entry in a saved draft. Keep its seed with
+// the reference, and compare digits exactly even beyond Number.MAX_SAFE_INTEGER.
+function seedForEdit(entry) {
+  const field = document.getElementById('seed');
+  const value = field.value.trim();
+  if (!currentMode().avoid_reference_seed) {
+    if (!value) field.value = entry.seed;
+  } else if ((!entry.backendId || entry.backendId === page.studio.backend.id)
+      && /^\d+$/.test(value) && /^\d+$/.test(entry.seed) && BigInt(value) === BigInt(entry.seed)) {
+    field.value = '';
+  }
+  refreshForm();
+}
+
+function replaysSeed(seed, count) {
+  const each = chosenEach();
+  const refs = page.references();
+  return refs.some(function (ref, index) {
+    if (ref.sourceBackend && ref.sourceBackend !== page.studio.backend.id) return false;
+    if (!/^\d+$/.test(ref.sourceSeed)) return false;
+    const offset = BigInt(ref.sourceSeed) - seed;
+    return offset >= 0n && offset < BigInt(count) && (!each || Number(offset) % refs.length === index);
+  });
+}
+
+function avoidSeedReplay(parameters) {
+  if (!currentMode().avoid_reference_seed || String(parameters.seed || '').trim()) return;
+  if (!page.references().some(ref => ref.sourceSeed != null)) return;
+  // Keep the field random across runs, including if the random draw collides
+  // with a reference later in a sequential batch.
+  let seed = BigInt(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000001);
+  while (replaysSeed(seed, parameters.count)) seed = (seed + 1n) % 1000000001n;
+  parameters.seed = String(seed);
+}
+
 function renderClearSeed() {
-  document.getElementById('clear-seed').hidden = !document.getElementById('seed').value.trim();
+  const field = document.getElementById('seed');
+  const value = field.value.trim();
+  document.getElementById('clear-seed').hidden = !value;
+  const warn = currentMode().avoid_reference_seed && /^\d+$/.test(value) && replaysSeed(BigInt(value), imageCount());
+  document.getElementById('seed-replay').hidden = !warn;
+  if (warn) field.setAttribute('aria-describedby', 'seed-replay-text');
+  else field.removeAttribute('aria-describedby');
 }
 
 // mflux skips the start of the schedule for a starting image:
@@ -1716,6 +1759,8 @@ const handle = {
   picksHere: picksHere,
   withLook: withLook,
   imageCount: imageCount,
+  seedForEdit,
+  avoidSeedReplay,
   eachPlan: eachPlan,
   typedNegative: typedNegative,
   negativeText: negativeText,
@@ -1870,6 +1915,10 @@ function wire() {
   });
 
   el.countToggle.addEventListener('click', openCount);
+  document.getElementById('seed-randomize').addEventListener('click', function () {
+    document.getElementById('clear-seed').click();
+    document.querySelector('#advanced > summary').focus();
+  });
   document.getElementById('clear-seed').addEventListener('click', function () {
     document.getElementById('seed').value = '';
     refreshForm();

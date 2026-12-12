@@ -781,9 +781,7 @@ with sync_playwright() as playwright:
         words_before_edit and page.input_value("#prompt") == words_before_edit,
         page.input_value("#prompt")[:40],
     )
-    # LEFT: the summary line again.
-    seed = page.locator(".facts span", has_text="Seed").first.inner_text().split()[-1]
-    check("Edit this keeps the seed", page.input_value("#seed") == seed, seed)
+    check("Turbo Edit this starts with fresh noise", page.input_value("#seed") == "", page.input_value("#seed"))
     page.get_by_role("button", name="More actions").click()
     page.get_by_role("menuitem", name="Use as reference").click()
     check("Use as reference adds a second", reference_count(page, 2) == 2)
