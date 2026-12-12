@@ -6,6 +6,7 @@ Run against a stub: `uv run --with playwright python tests/e2e/verify_connect_di
 import json
 import sys
 from itertools import product
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -164,12 +165,79 @@ def verify_case(browser, width, locale):
         context.close()
 
 
+I18N = Path(__file__).resolve().parents[2] / "studio/l4_frameworks_and_drivers/web/i18n"
+# What the Android app adds before the page loads: its bridge. It sets the flag after the load.
+BRIDGE = "window.PhoneBridge = {postMessage: (m) => (window.__posted = window.__posted || []).push(m)};"
+DOT_COLOR = "getComputedStyle(document.querySelector('.settings-phone-app-dot')).backgroundColor"
+MODEL_NAME = """() => {
+  const name = document.querySelector('#backend-toggle .name');
+  return {text: name.textContent, truncated: name.scrollWidth > name.clientWidth};
+}"""
+
+
+def verify_phone_app(browser, width, locale, in_app):
+    words = json.loads((I18N / f"{locale}.json").read_text(encoding="utf-8"))
+    context = browser.new_context(viewport={"width": width, "height": 780}, locale=locale)
+    if in_app:
+        context.add_init_script(BRIDGE)
+    page = context.new_page()
+    case = f"{width}px {locale} {'in the app' if in_app else 'in a browser'}"
+    try:
+        page.goto(URL + "/?lang=" + locale)
+        page.wait_for_function("!document.querySelector('#backend-toggle').disabled")
+        if in_app:
+            page.evaluate("document.documentElement.dataset.phoneApp = 'reachable'")
+        name = page.evaluate(MODEL_NAME)
+        check(case + ": the model name shows in full", not name["truncated"], name)
+        check(case + ": the header holds no phone control", page.locator(".topbar #phone-connection").count() == 0)
+        open_settings(page, "phone")
+        row = page.locator("#settings-phone-app")
+        if not in_app:
+            check(case + ": the app's connection row is absent", row.is_hidden())
+            return
+        check(case + ": the app's connection row shows", row.is_visible())
+        state = page.locator("#settings-phone-app-state")
+        expect(state).to_have_text(words["settings.phoneAppReachable"])
+        check(case + ": the row says the studio answers", True)
+        dot = page.evaluate(DOT_COLOR)
+        check(case + ": the row's dot is green", dot == "rgb(59, 107, 74)", dot)
+        # The dialog opens with a scale animation, which shrinks every box it measures.
+        page.wait_for_function("document.getAnimations().length === 0")
+        options = page.locator("#settings-phone-app-options")
+        box = options.bounding_box()
+        check(case + ": Options gives a 44 px target", box["width"] >= 44 and box["height"] >= 44, box)
+        check(case + ": Options is in the page's language", options.inner_text() == words["settings.phoneAppOptions"])
+        options.click()
+        check(case + ": Options opens the app's sheet", page.evaluate("window.__posted") == ["connection"])
+        page.evaluate("document.documentElement.dataset.phoneApp = 'reconnecting'")
+        expect(state).to_have_text(words["settings.phoneAppReconnecting"])
+        check(case + ": the row follows an outage", True)
+        dot = page.evaluate(DOT_COLOR)
+        check(case + ": the row's dot turns amber", dot == "rgb(154, 107, 47)", dot)
+        page.evaluate("document.documentElement.dataset.phoneApp = 'unreachable'")
+        expect(state).to_have_text(words["settings.phoneAppUnreachable"])
+        check(case + ": the row says when recovery gives up", True)
+        dot = page.evaluate(DOT_COLOR)
+        check(
+            case + ": the row's dot leaves amber when recovery gives up",
+            dot not in ("rgb(59, 107, 74)", "rgb(154, 107, 47)"),
+            dot,
+        )
+    except Exception as error:
+        check(case + ": the phone app row", False, str(error))
+    finally:
+        context.close()
+
+
 with sync_playwright() as tool:
     browser = tool.chromium.launch()
     try:
         for width, locale in product((1440, 390), ("en", "zh-TW")):
             verify_case(browser, width, locale)
         verify_first_pairing(browser)
+        for locale, in_app in product(("en", "zh-TW"), (False, True)):
+            verify_phone_app(browser, 390, locale, in_app)
+        verify_phone_app(browser, 1440, "en", True)
     finally:
         browser.close()
 
