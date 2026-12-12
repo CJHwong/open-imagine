@@ -121,3 +121,13 @@ def test_a_former_guidance_that_is_not_a_number_is_refused_as_cfg():
 
     with pytest.raises(InvalidJob, match="cfg must be a number"):
         mode.parse_options({"guidance": "strong"})
+
+
+def test_generate_offers_every_shared_look_but_deep_focus():
+    # PROMPT_EVALUATION.md beside the backend: on 2026-12-12 Deep focus left a street behind
+    # the subject as soft as the bare control did. Every other option of the catalog worked.
+    looks = qwen21_cuda_capabilities("bf16").mode("generate").looks
+    camera = next(row for row in looks if row.name == "Camera")
+
+    assert [name for name, _ in camera.options] == ["Close-up 85mm", "Wide 24mm", "Top-down", "Low angle", "Telephoto"]
+    assert sum(len(row.options) for row in looks) == 30
