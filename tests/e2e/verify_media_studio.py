@@ -416,6 +416,9 @@ with sync_playwright() as playwright:
         and page.locator("#video-source-panel [data-action='reference-frame']").count() == 0,
         page.locator("#video-source-panel .video-reference-caption").inner_text(),
     )
+    # The previous Edit mode can shorten the clip. Set the five-second rail
+    # explicitly before testing its scale and pointer positions.
+    page.get_by_role("button", name="5 s", exact=True).click()
     rail_initial = page.evaluate(
         """() => {
           const studio = document.getElementById('video-studio');
@@ -1838,12 +1841,12 @@ with sync_playwright() as playwright:
     # The run keeps its prompt and its references, by the user's decisions of 2026-12-11 and
     # 2026-12-12, so the next run is one press.
     check(
-        "a successful video run keeps its prompt and its image references",
+        "a successful video run keeps prompt and references and resets duration",
         page.locator("#video-prompt").input_value() == "A kite rises as the camera pans across the shore"
         and page.locator("#video-source-panel .video-reference").count() == 2
         and page.locator("#video-reference-count").text_content() == "2 images"
         and page.locator("#video-source-list .video-source").count() == 0
-        and page.locator("#video-duration").input_value() == "241"
+        and page.locator("#video-duration").input_value() == "121"
         and page.locator("#video-seed").input_value() == "",
         f"prompt: {page.locator('#video-prompt').input_value()!r}, "
         f"image references: {page.locator('#video-source-panel .video-reference').count()}, "
