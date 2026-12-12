@@ -774,7 +774,7 @@ class MusicStudio extends HTMLElement {
     const cursor = lyrics.selectionStart ?? lyrics.value.length;
     const before = lyrics.value.slice(0, cursor);
     const insertion = (before && !before.endsWith('\n') ? '\n' : '') + tag + '\n';
-    if (Array.from(lyrics.value + insertion).length > this.capabilities.max_lyrics_characters) {
+    if (this.capabilities && Array.from(lyrics.value + insertion).length > this.capabilities.max_lyrics_characters) {
       this.options.notify('error', t('music.error.lyrics_too_long')); return;
     }
     lyrics.focus();
@@ -820,7 +820,10 @@ class MusicStudio extends HTMLElement {
     const rowPhrases = new Set(row.options.flatMap(([, sentence, legacy]) => [sentence.toLowerCase(), legacy.toLowerCase()]));
     const remaining = parts.filter(part => !rowPhrases.has(part.toLowerCase()));
     const next = (picked ? remaining : [...remaining, sentence]).join(', ').replace(/\.\s*,\s*/g, '.\n');
-    if (Array.from(next).length > this.capabilities.max_style_characters) { this.options.notify('error', t('music.error.style_too_long')); return; }
+    if (this.capabilities && Array.from(next).length > this.capabilities.max_style_characters) {
+      this.options.notify('error', t('music.error.style_too_long'));
+      return;
+    }
     input.value = next; input.dispatchEvent(new Event('input', {bubbles: true}));
   }
   draft() {
@@ -1269,8 +1272,11 @@ class MusicStudio extends HTMLElement {
   }
   scoreLimitError(score) {
     const count = Array.from(score).length;
-    const limit = this.capabilities.max_score_characters;
-    return count > limit ? t('music.run.score_too_long', {count: number(count), limit: number(limit)}) : '';
+    // The form can take input before the studio's music record arrives. A limit that is not
+    // known yet cannot be checked here; the server refuses an over-long score anyway.
+    const limit = this.capabilities?.max_score_characters;
+    return limit !== undefined && count > limit
+      ? t('music.run.score_too_long', {count: number(count), limit: number(limit)}) : '';
   }
   async engraveAbc() {
     const dialog = this.controls.querySelector('#music-abc-dialog');
@@ -1572,7 +1578,9 @@ class MusicStudio extends HTMLElement {
     if (transcribe) return this.reference ? '' : t('music.run.need_recording');
     if (!draft.style.trim()) return t('music.run.need_style');
     const style = Array.from(draft.style).length;
-    if (style > this.capabilities.max_style_characters) {
+    // The form can take input before the studio's music record arrives. A limit that is not
+    // known yet cannot be checked here; the server refuses an over-long style anyway.
+    if (this.capabilities && style > this.capabilities.max_style_characters) {
       return t('music.run.style_too_long', {count: number(style), limit: number(this.capabilities.max_style_characters)});
     }
     const scoreError = draft.mode === 'cover' ? '' : this.scoreLimitError(draft.abc);
