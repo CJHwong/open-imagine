@@ -1,0 +1,47 @@
+from unittest.mock import Mock
+
+import pytest
+
+from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
+from studio.l3_interface_adapters.gateways.language.mlx.gemma_3_12b import construction
+
+
+@pytest.mark.parametrize(
+    "settings, repo, max_tokens",
+    [
+        ({}, "mlx-community/gemma-3-12b-it-4bit", 1536),
+        ({"repo": "/weights/gemma", "max_tokens": 320}, "/weights/gemma", 320),
+    ],
+)
+def test_gemma_uses_vision_capabilities_and_its_own_defaults(monkeypatch, settings, repo, max_tokens):
+    config = Mock(spec=ModelConfigurationGateway)
+    config.backend.return_value = settings
+    runtime = Mock()
+    monkeypatch.setattr(construction, "MlxVlmLanguageModelGateway", runtime)
+
+    assert construction.gemma3_language_model(config) is runtime.return_value
+
+    config.backend.assert_called_once_with("gemma_3_12b")
+    caps, weights, sampling = runtime.call_args.args
+    assert caps.backend_id == "gemma_3_12b"
+    assert caps.reads_images and caps.max_images == 4
+    assert caps.max_output_tokens == max_tokens
+    assert weights == repo
+    assert sampling == {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
+
+
+@pytest.mark.parametrize(
+    "settings, expected",
+    [
+        pytest.param({}, 9.7, id="implicit-default"),
+        pytest.param({"repo": "mlx-community/gemma-3-12b-it-4bit"}, 9.7, id="explicit-default"),
+        pytest.param({"repo": "/weights/gemma"}, None, id="overridden-repo"),
+    ],
+)
+def test_resident_estimate_applies_only_to_the_default_repo(settings, expected):
+    config = Mock(spec=ModelConfigurationGateway)
+    config.backend.return_value = settings
+    estimate = construction.PROVIDER.resident_gib_for_config
+    assert estimate is not None
+
+    assert estimate(config) == expected

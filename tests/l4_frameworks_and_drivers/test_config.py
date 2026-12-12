@@ -520,3 +520,39 @@ def test_an_unknown_default_is_left_to_the_unknown_backend_error(tmp_path):
     config = load_config(write(tmp_path, SETTINGS), backend="mystery", quantize=8)
 
     config.refuse_unknown_keys(KNOWN, plugin_sections=())
+
+
+def test_the_prompt_assistant_offers_both_builtin_language_models_by_default(tmp_path):
+    config = load_config(write(tmp_path, SETTINGS))
+
+    assert config.default_language_model == "qwen3_4b_instruct"
+    assert config.visible_language_models == ("qwen3_4b_instruct", "gemma_3_12b")
+
+
+def test_an_explicit_language_model_list_is_independent_of_other_workspaces(tmp_path):
+    config = load_config(
+        write(
+            tmp_path, 'default_language_model = "gemma_3_12b"\nvisible_language_models = ["gemma_3_12b"]\n' + SETTINGS
+        )
+    )
+
+    assert config.default_language_model == "gemma_3_12b"
+    assert config.visible_language_models == ("gemma_3_12b",)
+    assert config.default_backend != config.default_language_model
+
+
+def test_a_startup_language_model_list_overrides_the_file(tmp_path):
+    config = load_config(
+        write(tmp_path, 'visible_language_models = ["qwen3_4b_instruct"]\n' + SETTINGS),
+        visible_language=("gemma_3_12b", "writer"),
+    )
+
+    assert config.visible_language_models == ("qwen3_4b_instruct", "gemma_3_12b", "writer")
+
+
+@pytest.mark.parametrize("value", ["123", '" "'])
+def test_default_language_model_must_be_a_nonblank_id(tmp_path, value):
+    path = write(tmp_path, f"default_language_model = {value}\n" + SETTINGS)
+
+    with pytest.raises(ConfigError, match=r"default_language_model in studio\.toml must be a model id"):
+        load_config(path)

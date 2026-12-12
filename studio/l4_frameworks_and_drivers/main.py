@@ -6,7 +6,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
+from studio.l2_use_cases.assist_prompt_use_case import AssistPromptUseCase
 from studio.l2_use_cases.boundaries.model_readiness_gateway import ModelReadinessGateway
+from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
 from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewriterGateway
 from studio.l2_use_cases.boundaries.studio_settings_gateway import StudioSettingsGateway
 from studio.l2_use_cases.cancel_rewrite_use_case import CancelRewriteUseCase
@@ -30,6 +32,7 @@ from studio.l2_use_cases.run_image_use_case import RunImageUseCase
 from studio.l2_use_cases.run_music_use_case import RunMusicUseCase
 from studio.l2_use_cases.run_video_use_case import RunVideoUseCase
 from studio.l2_use_cases.run_voice_use_case import RunVoiceUseCase
+from studio.l2_use_cases.select_language_model_use_case import SelectLanguageModelUseCase
 from studio.l2_use_cases.switch_backend_use_case import SwitchBackendUseCase
 from studio.l2_use_cases.switch_music_backend_use_case import SwitchMusicBackendUseCase
 from studio.l2_use_cases.switch_video_backend_use_case import SwitchVideoBackendUseCase
@@ -38,12 +41,16 @@ from studio.l3_interface_adapters.api.json_api import JsonApi
 from studio.l3_interface_adapters.api.resource_admission import OS_RESERVE_GIB, ResourceAdmission
 from studio.l3_interface_adapters.controllers.form_controller import FormController
 from studio.l3_interface_adapters.controllers.music_controller import MusicController
+from studio.l3_interface_adapters.controllers.prompt_assistant_controller import PromptAssistantController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController
 from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
 from studio.l3_interface_adapters.gateways.catalog_prompt_rewriter_gateway import CatalogPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.gpu_thread import GpuThread
 from studio.l3_interface_adapters.gateways.image.thread_confined_backend_gateway import ThreadConfinedBackendGateway
 from studio.l3_interface_adapters.gateways.in_memory.backend_catalog_gateway import InMemoryBackendCatalogGateway
+from studio.l3_interface_adapters.gateways.in_memory.language_model_catalog_gateway import (
+    InMemoryLanguageModelCatalogGateway,
+)
 from studio.l3_interface_adapters.gateways.in_memory.model_residency_gateway import InMemoryModelResidencyGateway
 from studio.l3_interface_adapters.gateways.in_memory.music_backend_catalog_gateway import (
     InMemoryMusicBackendCatalogGateway,
@@ -59,12 +66,16 @@ from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gatew
 from studio.l3_interface_adapters.gateways.in_memory.voice_backend_catalog_gateway import (
     InMemoryVoiceBackendCatalogGateway,
 )
+from studio.l3_interface_adapters.gateways.language.thread_confined_language_model_gateway import (
+    ThreadConfinedLanguageModelGateway,
+)
 from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import CatalogMemoryEstimateGateway
 from studio.l3_interface_adapters.gateways.model_catalog.composite_model_catalog_gateway import (
     CompositeModelCatalogGateway,
 )
 from studio.l3_interface_adapters.gateways.model_catalog.plugin_factories import plugin_factories
 from studio.l3_interface_adapters.gateways.model_catalog.registry import (
+    BUILTIN_PROVIDERS,
     backend_factories,
     build_memory_estimates,
     host_providers,
@@ -76,8 +87,11 @@ from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions imp
 )
 from studio.l3_interface_adapters.gateways.model_registration.installed_model_catalog import InstalledModelCatalog
 from studio.l3_interface_adapters.gateways.preparation import PREPARE_PROCESSES
+from studio.l3_interface_adapters.gateways.prompt_profiles.pinned_skill_profile_gateway import PinnedSkillProfileGateway
+from studio.l3_interface_adapters.gateways.prompt_profiles.registry import BUILTIN_PROFILES
 from studio.l3_interface_adapters.gateways.rewriter_lifecycle_gateway import RewriterLifecycle
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
+from studio.l3_interface_adapters.gateways.stub.language_model_gateway import StubLanguageModelGateway
 from studio.l3_interface_adapters.gateways.stub.music_backend_gateway import StubMusicBackendGateway
 from studio.l3_interface_adapters.gateways.stub.video_backend_gateway import StubVideoBackendGateway
 from studio.l3_interface_adapters.gateways.stub.voice_backend_gateway import StubVoiceBackendGateway
@@ -105,6 +119,7 @@ IMAGE_BACKEND_FACTORIES = backend_factories("image", SubprocessRunner().execute)
 VIDEO_BACKEND_FACTORIES = backend_factories("video", SubprocessRunner().execute)
 VOICE_BACKEND_FACTORIES = backend_factories("voice", SubprocessRunner().execute)
 MUSIC_BACKEND_FACTORIES = backend_factories("music", SubprocessRunner().execute)
+LANGUAGE_MODEL_FACTORIES = backend_factories("language", SubprocessRunner().execute)
 
 _build_rewriters = build_rewriters
 
@@ -114,6 +129,9 @@ def build_rewriters(config, plugins=None, stub=False):
 
 
 PAGE = Path(__file__).with_name("web") / "page.html"
+
+# The Prompt Profiles' pinned documents, fetched once per revision and checked by digest.
+PROMPT_PROFILE_CACHE = Path.home() / "Library/Caches/open-imagine/prompt-profiles"
 
 GIB = 1024**3
 # The stub has no GPU and no memory probe. A boundary policy still needs a number, and
@@ -297,6 +315,26 @@ def build_music_backends(config: Config, stub=False):
     }
 
 
+def build_language_models(config: Config, plugins: InstalledModelCatalog | None = None, stub: bool = False):
+    """The Prompt Assistant's language models. Built-ins and installed plugins share one id
+    space, as the generation models do; each loads nothing until its first request."""
+    registry = {
+        **LANGUAGE_MODEL_FACTORIES,
+        **plugin_factories(plugins, "language", stub, SubprocessRunner().execute),
+    }
+    # A built-in that runs on the other platform is left out, not refused: one studio.toml
+    # serves the Mac and the NVIDIA machine, and the default list names the MLX models.
+    elsewhere = {provider.backend_id for provider in BUILTIN_PROVIDERS if provider.kind == "language"} - set(registry)
+    offered = [name for name in config.visible_language_models if name not in elsewhere]
+    unknown = [name for name in offered if name not in registry]
+    if unknown:
+        raise ConfigError(f"no language model called {', '.join(unknown)}. Known: {', '.join(registry)}")
+    models = {name: registry[name](config) for name in offered}
+    if stub:
+        return {name: StubLanguageModelGateway(model.capabilities()) for name, model in models.items()}
+    return models
+
+
 def discover_plugins() -> InstalledModelCatalog:
     return InstalledModelCatalog(
         {
@@ -304,6 +342,7 @@ def discover_plugins() -> InstalledModelCatalog:
             "video": VIDEO_BACKEND_FACTORIES,
             "voice": VOICE_BACKEND_FACTORIES,
             "music": MUSIC_BACKEND_FACTORIES,
+            "language": LANGUAGE_MODEL_FACTORIES,
         },
         entry_points,
     )
@@ -344,6 +383,7 @@ def _offered_on_this_host(config: Config, catalog, stub: bool) -> Config:
     video = keep("video", config.visible_video_backends)
     voice = keep("voice", config.visible_voice_backends)
     music = keep("music", config.visible_music_backends)
+    language = keep("language", config.visible_language_models)
     return replace(
         config,
         default_backend=_first_offered(config.default_backend, image),
@@ -354,6 +394,8 @@ def _offered_on_this_host(config: Config, catalog, stub: bool) -> Config:
         visible_voice_backends=voice,
         default_music_backend=_first_offered(config.default_music_backend, music),
         visible_music_backends=music,
+        default_language_model=_first_offered(config.default_language_model, language),
+        visible_language_models=language,
     )
 
 
@@ -380,6 +422,7 @@ def create_studio(
     video_backends = build_video_backends(config, plugins=plugins, stub=stub, services=services)
     voice_backends = build_voice_backends(config, plugins, stub)
     music_backends = build_music_backends(config, stub)
+    language_models = build_language_models(config, plugins, stub)
     rewriters = _build_rewriters(config, plugins, stub, execute_process=services.run_process, services=services)
     video_rewriters = _build_rewriters(
         config,
@@ -457,6 +500,9 @@ def create_studio(
         queue_max_bytes=config.queue_max_bytes,
         upload_max_bytes=config.upload_max_bytes,
         connect=connect,
+        language_models=language_models,
+        default_language_id=config.default_language_model,
+        prompt_profiles=PinnedSkillProfileGateway(BUILTIN_PROFILES, PROMPT_PROFILE_CACHE),
     )
 
 
@@ -494,6 +540,9 @@ def assemble_studio(
     private_max_bytes: int = 0,
     connect=None,
     readiness: ModelReadinessGateway | None = None,
+    language_models: dict | None = None,
+    default_language_id: str = "",
+    prompt_profiles: PromptProfileGateway | None = None,
 ) -> Studio:
     """Wire both model catalogs and one shared model-memory slot."""
     settings = settings if settings is not None else InMemoryStudioSettingsGateway()
@@ -530,7 +579,18 @@ def assemble_studio(
         music_catalog = InMemoryMusicBackendCatalogGateway(
             music_backends, default_music_id, visible_music_ids or tuple(music_backends)
         )
-    runtimes = {**confined, **(video_backends or {}), **(voice_backends or {}), **(music_backends or {})}
+    # A language model takes the same memory slot as every other model: a run of another
+    # model frees it, and its own request frees the others when they do not fit beside it.
+    confined_language = {
+        name: ThreadConfinedLanguageModelGateway(model, gpu) for name, model in (language_models or {}).items()
+    }
+    runtimes = {
+        **confined,
+        **(video_backends or {}),
+        **(voice_backends or {}),
+        **(music_backends or {}),
+        **confined_language,
+    }
     boundary_gib = None
     if memory_policy == "boundary" and total_memory_gib is not None:
         boundary_gib = total_memory_gib * memory_boundary_percent / 100
@@ -636,6 +696,13 @@ def assemble_studio(
             music_catalog,
             SwitchMusicBackendUseCase(music_catalog, engine_lock, residency),
         )
+    prompts = None
+    if confined_language and prompt_profiles is not None:
+        language_catalog = InMemoryLanguageModelCatalogGateway(confined_language, default_language_id)
+        prompts = PromptAssistantController(
+            AssistPromptUseCase(language_catalog, prompt_profiles, gated, engine_lock),
+            SelectLanguageModelUseCase(language_catalog, prompt_profiles, residency, engine_lock),
+        )
     operations = InMemoryOperationGateway(
         private_directory=private_results_dir,
         max_queue=queue_max_size,
@@ -680,6 +747,7 @@ def assemble_studio(
             allowed_origins,
             connect,
             upload_budget=UploadBudget(upload_max_bytes),
+            prompts=prompts,
         ),
         catalog=catalog,
         video_catalog=video_catalog,

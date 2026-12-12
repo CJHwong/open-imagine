@@ -1,0 +1,184 @@
+"""Enhance or refine a prompt with the selected language model and the target's guide.
+
+The order is the cheap checks first, then the GPU. Every refusal (an unknown model, an
+operation the model does not serve, pictures for a text-only model, a mode the guide does
+not have) happens before the lock and before any weights load, so a wrong request costs
+nothing and frees no other model.
+
+The language model is one more model in the shared memory slot. It loads on the first
+request and stays resident after it, so the next request is a warm start. A run of another
+model claims the slot and frees it, as it frees any idle model.
+"""
+
+import threading
+import time
+from collections.abc import Callable
+
+from studio.l1_entities.errors import BackendBusy, InvalidJob, UnknownBackend, UnsupportedInput
+from studio.l1_entities.language_capabilities import ENHANCE, OPERATIONS, REFINE
+from studio.l1_entities.prompt_assistance import PromptAssistRequest, PromptAssistResult, PromptAssistTimings
+from studio.l1_entities.prompt_profile import ProfileMode, PromptProfile
+from studio.l2_use_cases.boundaries.language_model_catalog_gateway import LanguageModelCatalogGateway
+from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
+from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
+from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
+from studio.l2_use_cases.prompt_assistant_instructions import clean_answer, system_text, user_text
+
+MAX_PROMPT_CHARACTERS = 20_000
+
+
+class AssistPromptUseCase:
+    def __init__(
+        self,
+        catalog: LanguageModelCatalogGateway,
+        profiles: PromptProfileGateway,
+        residency: ModelResidencyGateway,
+        engine_lock: threading.Lock,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self._catalog = catalog
+        self._profiles = profiles
+        self._residency = residency
+        self._engine_lock = engine_lock
+        self._clock = clock
+
+    def execute(self, request: PromptAssistRequest) -> PromptAssistResult:
+        model_id, model = self._model(request)
+        profile, mode = self._target(request, model.capabilities().reads_images)
+        if not self._engine_lock.acquire(blocking=False):
+            raise BackendBusy("The model is busy with another run. Wait for it, or cancel it.")
+        try:
+            return self._run(request, model_id, model, profile, mode)
+        finally:
+            self._engine_lock.release()
+
+    def _model(self, request: PromptAssistRequest) -> tuple[str, LanguageModelGateway]:
+        if request.operation not in OPERATIONS:
+            raise InvalidJob(f"operation must be one of {', '.join(OPERATIONS)}")
+        if not request.prompt.strip():
+            raise InvalidJob("Write a prompt first." if request.operation == ENHANCE else "Send the prompt to refine.")
+        if len(request.prompt) > MAX_PROMPT_CHARACTERS or len(request.instruction) > MAX_PROMPT_CHARACTERS:
+            raise InvalidJob(f"A prompt or an instruction holds at most {MAX_PROMPT_CHARACTERS} characters.")
+        if request.operation == REFINE and not request.instruction.strip():
+            raise InvalidJob("Refine needs an instruction: say what to change.")
+        model_id = request.language_model or self._catalog.active_id()
+        if not model_id:
+            raise InvalidJob("This studio offers no language model.")
+        try:
+            model = self._catalog.get(model_id)
+        except UnknownBackend:
+            raise InvalidJob(
+                f"No language model called {model_id}. Offered: {', '.join(self._catalog.ids())}"
+            ) from None
+        capabilities = model.capabilities()
+        if request.operation not in capabilities.operations:
+            raise InvalidJob(f"{capabilities.name} does not {request.operation} prompts.")
+        if request.images and not capabilities.reads_images:
+            readers = [one for one in self._catalog.ids() if self._catalog.get(one).capabilities().reads_images]
+            hint = f" Models that read pictures: {', '.join(readers)}." if readers else ""
+            raise UnsupportedInput(
+                f"{capabilities.name} reads text only, and the request carries "
+                f"{len(request.images)} picture(s). The studio does not drop them.{hint}"
+            )
+        if len(request.images) > capabilities.max_images:
+            raise InvalidJob(f"{capabilities.name} reads at most {capabilities.max_images} pictures in one request.")
+        return model_id, model
+
+    def _target(self, request: PromptAssistRequest, reads_images: bool) -> tuple[PromptProfile, ProfileMode]:
+        profile = self._profiles.profile_for(request.target_model)
+        if profile is None:
+            covered = sorted({target for one in self._profiles.profiles() for target in one.target_models})
+            raise InvalidJob(
+                f"No prompt profile covers {request.target_model or 'an unnamed target model'}. "
+                f"Covered: {', '.join(covered)}"
+            )
+        mode_id = request.target_mode or (profile.image_mode if request.images else profile.default_mode)
+        try:
+            mode = profile.mode(mode_id)
+        except KeyError:
+            raise InvalidJob(
+                f"{profile.name} has no mode {mode_id}. Modes: {', '.join(one.id for one in profile.modes)}"
+            ) from None
+        if request.images and not mode.takes_images:
+            raise UnsupportedInput(f"{mode.id.upper()} takes no pictures. Send none, or choose another mode.")
+        if len(request.images) > mode.max_images:
+            raise InvalidJob(f"{mode.id.upper()} takes at most {mode.max_images} pictures.")
+        # A text-only model cannot read the pictures, so it gets none. It still writes in the
+        # structure of the mode, such as the subject definitions of Ref2VA.
+        if reads_images and len(request.images) < mode.min_images:
+            raise InvalidJob(
+                f"{mode.id.upper()} needs {mode.min_images} picture(s); the request carries {len(request.images)}."
+            )
+        if request.duration_seconds is not None and profile.duration_seconds is not None:
+            shortest, longest = profile.duration_seconds
+            if not shortest <= request.duration_seconds <= longest:
+                raise InvalidJob(f"{profile.name} writes for clips of {shortest:g} to {longest:g} seconds.")
+        return profile, mode
+
+    def _run(
+        self,
+        request: PromptAssistRequest,
+        model_id: str,
+        model: LanguageModelGateway,
+        profile: PromptProfile,
+        mode: ProfileMode,
+    ) -> PromptAssistResult:
+        started = self._clock()
+        # The guide is read before the claim: a guide that cannot be fetched frees no model.
+        guide = self._profiles.guide(profile.id, mode.id)
+        capabilities = model.capabilities()
+        # The claim frees the models this one does not fit beside, and keeps this one if it
+        # is already resident: that is what makes a second request a warm start.
+        self._residency.claim(model_id)
+        cold = not model.is_loaded()
+        try:
+            # The gateway loads inside its generate, in one call on the GPU thread, so no release
+            # for another request can land between the load and the first token.
+            reply = model.generate(
+                system_text(request.operation, guide),
+                user_text(
+                    request.operation,
+                    request.prompt,
+                    request.instruction,
+                    mode,
+                    len(request.images),
+                    request.duration_seconds,
+                ),
+                request.images,
+                capabilities.max_output_tokens,
+                lambda: False,
+            )
+        except Exception:
+            # A failed inference may leave the engine in any state, so it goes, as a failed run's model goes.
+            self._residency.release_active()
+            raise
+        if not capabilities.stays_resident:
+            self._residency.release_active()
+        if reply.truncated:
+            raise InvalidJob(
+                f"{capabilities.name} reached its {capabilities.max_output_tokens}-token answer budget before the end "
+                "of the prompt. Raise max_tokens in its studio.toml section, or ask for a shorter clip."
+            )
+        prompt = clean_answer(reply.text)
+        if not prompt:
+            raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
+        return PromptAssistResult(
+            prompt=prompt,
+            operation=request.operation,
+            language_model=model_id,
+            profile=profile.id,
+            target_model=request.target_model,
+            target_mode=mode.id,
+            cold_start=cold,
+            timings=PromptAssistTimings(
+                load_seconds=reply.load_seconds,
+                prefill_seconds=reply.prefill_seconds,
+                generate_seconds=reply.generate_seconds,
+                total_seconds=self._clock() - started,
+            ),
+            prompt_tokens=reply.prompt_tokens,
+            cached_prompt_tokens=reply.cached_prompt_tokens,
+            generated_tokens=reply.generated_tokens,
+            images=len(request.images),
+            peak_memory_gib=reply.peak_memory_gib,
+        )

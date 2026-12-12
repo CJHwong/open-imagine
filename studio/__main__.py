@@ -33,6 +33,7 @@ from studio.l4_frameworks_and_drivers.engines import EngineUnavailable
 from studio.l4_frameworks_and_drivers.http_server import StudioHTTPServer
 from studio.l4_frameworks_and_drivers.main import (
     IMAGE_BACKEND_FACTORIES,
+    LANGUAGE_MODEL_FACTORIES,
     VIDEO_BACKEND_FACTORIES,
     VOICE_BACKEND_FACTORIES,
     create_studio,
@@ -231,6 +232,7 @@ def main():
             visible=(*IMAGE_BACKEND_FACTORIES, *plugins.ids("image")) if args.all_backends else None,
             visible_video=(*VIDEO_BACKEND_FACTORIES, *plugins.ids("video")) if args.all_backends else None,
             visible_voice=(*VOICE_BACKEND_FACTORIES, *plugins.ids("voice")) if args.all_backends else None,
+            visible_language=(*LANGUAGE_MODEL_FACTORIES, *plugins.ids("language")) if args.all_backends else None,
             memory_policy=args.memory_policy,
             memory_boundary_percent=args.memory_boundary_percent,
             queue_max_size=args.queue_max_size,
@@ -238,7 +240,7 @@ def main():
         )
         config.refuse_unknown_keys(
             builtin_section_keys(),
-            plugin_sections={name for kind in ("image", "video", "voice") for name in plugins.ids(kind)},
+            plugin_sections={name for kind in ("image", "video", "voice", "language") for name in plugins.ids(kind)},
         )
         if args.prepare:
             if args.stub:

@@ -21,6 +21,7 @@ from studio.l3_interface_adapters.api.openapi_examples import (
     video_examples,
     voice_examples,
 )
+from studio.l3_interface_adapters.api.prompt_assistant_openapi import prompt_assistant_paths
 from studio.l3_interface_adapters.api.settings_paths import settings_paths
 from studio.l3_interface_adapters.api.visual_prompt_guides import IMAGE_PROMPT_REFERENCES, VIDEO_PROMPT_REFERENCES
 from studio.l3_interface_adapters.api.voice_prompt_guides import (
@@ -673,6 +674,9 @@ def openapi_document() -> dict[str, Any]:
     for methods in paths.values():
         for operation in methods.values():
             operation["description"] = GUIDANCE[operation["operationId"]]
+    # The Prompt Assistant's routes carry their own guidance.
+    document["paths"].update(prompt_assistant_paths())
+    document["tags"].append({"name": "prompts", "description": "Enhance and refine prompts with a language model"})
     return document
 
 

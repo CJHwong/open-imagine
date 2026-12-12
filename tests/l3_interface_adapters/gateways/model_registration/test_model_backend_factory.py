@@ -5,9 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 
+from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.lora import Lora
 from studio.l1_entities.voice_capabilities import Capabilities as VoiceCapabilities
 from studio.l1_entities.voice_capabilities import ModeSpec as VoiceMode
+from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
 from studio.l3_interface_adapters.gateways.model_registration.factory_context import create_context
 from studio.l3_interface_adapters.gateways.model_registration.installed_model_catalog import (
     GROUPS,
@@ -16,13 +18,14 @@ from studio.l3_interface_adapters.gateways.model_registration.installed_model_ca
 from studio.l3_interface_adapters.gateways.model_registration.model_backend_factory import ModelBackendFactory
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
+from studio.l3_interface_adapters.gateways.stub.language_model_gateway import StubLanguageModelGateway
 from studio.l3_interface_adapters.gateways.stub.prompt_rewriter_gateway import StubPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.video_backend_gateway import StubVideoBackendGateway
 from studio.l3_interface_adapters.gateways.stub.voice_backend_gateway import StubVoiceBackendGateway
 from studio.l4_frameworks_and_drivers.config import Config, ConfigError
 from studio.l4_frameworks_and_drivers.python_entry_points import entry_points
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
-from studio.plugins import API_VERSION, ModelPlugin
+from studio.plugins import API_VERSION, GatewayModelRegistration, ModelPlugin
 from tests.support.fakes import fake_capabilities, fake_video_capabilities
 from tests.support.plugins import CHECKPOINT, PACK, checkpoint_entries, entry, install, pack_entries
 
@@ -527,3 +530,25 @@ def test_a_checkpoint_record_that_the_host_cannot_trust_is_refused_by_name(monke
     registry = install(monkeypatch, [entry(group, "example_qwen", checkpoint)])
     with pytest.raises(ConfigError, match=rf"open_imagine.models.{group}/example_qwen: {message}"):
         registry.declaration(group, "example_qwen")
+
+
+@pytest.mark.parametrize("stub", [False, True])
+def test_language_gateway_registrations_build_without_loading_the_model(monkeypatch, stub):
+    caps = LanguageCapabilities("example_writer", "Example writer", engine="")
+    gateway = Mock(spec=LanguageModelGateway)
+    gateway.capabilities.return_value = caps
+    create = Mock(return_value=gateway)
+    registry, _ = installed(monkeypatch, {"language": GatewayModelRegistration(caps, create)})
+
+    built = ModelBackendFactory(registry, SubprocessRunner().execute).build(
+        "language", "example_writer", configuration(), stub
+    )
+
+    assert built.capabilities() == caps
+    if stub:
+        assert isinstance(built, StubLanguageModelGateway)
+        create.assert_not_called()
+    else:
+        assert built is gateway
+        create.assert_called_once()
+        gateway.load.assert_not_called()
