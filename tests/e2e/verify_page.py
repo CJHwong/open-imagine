@@ -1382,9 +1382,10 @@ with sync_playwright() as playwright:
     expect(mark).to_have_count(0)
     check("the brush steps aside with two references", mark.count() == 0)
 
-    # Run empties the form, and Cancel puts it back. The region is part of what
-    # comes back: a marked run is the one case where the input is also a drawing,
-    # and losing it means drawing it again.
+    # Run keeps the prompt, the seed and the pictures, by the user's decisions of 2026-12-11 and
+    # 2026-12-12, and empties the rest. Cancel puts it back. The region is part of what comes
+    # back: a marked run is the one case where the input is also a drawing, and losing it means
+    # drawing it again.
     frames(page).first.click()
     page.get_by_role("button", name="Edit this", exact=True).click()
     mark.wait_for(state="visible", timeout=10000)
@@ -1412,13 +1413,12 @@ with sync_playwright() as playwright:
     )
 
     page.click("#go")
-    # The prompt stays in the box through a run, by the user's decision of 2026-12-11.
     check(
-        "Run keeps the prompt and empties the negative and the seed",
+        "Run keeps the prompt and the seed, and empties the negative",
         page.input_value("#prompt") == "make the sky warmer"
         and page.input_value("#negative") == ""
-        and page.input_value("#seed") == "",
-        repr(page.input_value("#prompt")),
+        and page.input_value("#seed") == "1234",
+        f"{page.input_value('#prompt')!r}, seed {page.input_value('#seed')!r}",
     )
     check(
         "Run puts the settings back to the mode's defaults",
@@ -1426,8 +1426,8 @@ with sync_playwright() as playwright:
         f"steps {page.input_value('#steps')} against {steps_default}, count {page.input_value('#count')}",
     )
     check(
-        "Run takes the references and the region with it",
-        reference_count(page, 0) == 0 and mark.count() == 0 and region_rows(page).count() == 0,
+        "Run keeps the reference and takes the region",
+        reference_count(page, 1) == 1 and mark.count() == 0 and region_rows(page).count() == 0,
     )
 
     # LEFT: the shared bar's percentage again.

@@ -43,9 +43,11 @@ with sync_playwright() as tool:
     page.wait_for_timeout(500)
     page.reload()
     ready(page)
-    # The prompt stays after a run, by the user's decision of 2026-12-11; the rest clears.
+    # The prompt stays after a run, by the user's decision of 2026-12-11. The seed, the Look and
+    # the pictures stay too, by the decision of 2026-12-12. Steps tune one run, so they clear.
     assert page.input_value("#prompt") == "A blue ceramic bowl", page.input_value("#prompt")
-    print("PASS Image success after reload clears the stored submitted inputs but the prompt", flush=True)
+    assert page.input_value("#steps") != "12", page.input_value("#steps")
+    print("PASS Image success after reload keeps the prompt and clears the steps", flush=True)
 
     page.get_by_role("button", name="Edit this", exact=True).click()
     mark = page.get_by_label("Mark the area to change")

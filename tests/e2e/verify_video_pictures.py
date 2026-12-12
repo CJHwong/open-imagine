@@ -164,11 +164,11 @@ def sent_body(page, prompt):
         page.fill("#video-prompt", prompt)
         page.locator("#video-generate").click()
     body = sent.value.post_data_json
-    # A finished run empties the timeline and the track. Then the pictures go too, so the next
-    # block starts from an empty form.
+    # A finished run keeps its media, by the user's decision of 2026-12-12, so the form is
+    # emptied here, and the next block starts from an empty form.
     page.wait_for_function(
-        "() => { const s = document.getElementById('video-studio');"
-        " return s.captureInputEpoch() !== null && !s.audio && !s.imageReferences.length; }",
+        "() => document.getElementById('video-studio').captureInputEpoch() !== null"
+        " && !document.body.classList.contains('video-busy')",
         timeout=60000,
     )
     empty(page)

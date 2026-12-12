@@ -796,7 +796,7 @@ class VoiceStudio extends LitElement {
       if (state.result_url) await this.importOperation(state);
       document.dispatchEvent(new CustomEvent('operation-imported', {detail: operation.id}));
       if (state.status === 'failed') throw new Error(refusal(state.error_code, state.error_values, state.error) || t('voice.error.operationFailed'));
-      if (state.status === 'succeeded') this.clearInputs(submittedDraftId);
+      if (state.status === 'succeeded') this.clearAfterRun(submittedDraftId);
       if (state.status === 'cancelled') this.options.notify?.('info', t('voice.toast.operationStopped'));
     } catch (error) {
       this.fail(error instanceof TypeError ? t('form.error.serverSilent')
@@ -846,7 +846,20 @@ class VoiceStudio extends LitElement {
     this.clearInputs();
   }
 
-  clearInputs(expectedDraftId) {
+  // A finished run keeps what says what to make, so one more take is one press: the script,
+  // the voice description, the edit words and the template, by the user's decision of
+  // 2026-12-11 that the prompt stays, and the seed and the reference, by the decision of
+  // 2026-12-12. The take count, the length, the conversion and the engine settings go back to
+  // their defaults, as before. A reset still empties everything.
+  clearAfterRun(expectedDraftId) {
+    this.count = '1';
+    this.seconds = 0;
+    this.convert = 'tw2s';
+    this.engineOptions = {};
+    this.persist(true, null, expectedDraftId);
+  }
+
+  clearInputs() {
     this.invalidateTrack();
     this.script = '';
     this.voice = '';
@@ -863,7 +876,7 @@ class VoiceStudio extends LitElement {
     this.convert = 'tw2s';
     this.engineOptions = {};
     this.segments = this.segments.filter(segment => segment.takes.length).map(segment => ({...segment, inScript: false}));
-    this.persist(true, null, expectedDraftId);
+    this.persist(true);
   }
 
   async importOperation(operation, answer = null) {

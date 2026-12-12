@@ -2908,15 +2908,14 @@
         document.dispatchEvent(new CustomEvent('operation-imported', {detail: settings.operationId}));
         status.textContent = t('page.video.statusStub');
       }
-      // The prompt stays, by the user's decision of 2026-12-11, so one more seed is a press.
-      videoStudio.clearImageReferences();
-      videoStudio.clearAudio();
+      // The prompt, the seed, the Look and the media stay, by the user's decisions of
+      // 2026-12-11 and 2026-12-12, so the next run is one press.
       // A finished edit keeps its clip for the next effect, but not the effect: the next run on
       // that clip is a new choice. A failed or stopped run keeps it, to try again. A Generate
       // run leaves a pick made in Edit alone.
       if (editing) clearVideoAdapter();
-      // The emptied form is saved now. A later poll sees the run end too, and without a newer
-      // draft it would apply the submitted one again and move the selection off this clip.
+      // The form the run leaves is saved now. A later poll sees the run end too, and without a
+      // newer draft it would apply the submitted one again and move the selection off this clip.
       if (drafts) drafts.changedNow('video');
     } catch (error) {
       // A dropped connection may have cut off only the answer. The run can still be going,
@@ -3627,6 +3626,16 @@
       region: {strokes: null, text: {}}};
   }
 
+  // The form a finished run leaves, the same one lib/htmx.js clearInputs leaves on the screen:
+  // the seed, the Look and the pictures with their per-image words stay, and the tuning goes.
+  // The stage stays on what it shows now, the run's result: a restore with pictures would
+  // otherwise move it to the view the run was submitted from.
+  function imageDraftAfterRun(snapshot) {
+    const empty = emptyImageDraft(snapshot);
+    return {...empty, view, seed: snapshot.seed, look: snapshot.look, references: snapshot.references,
+      eachReference: snapshot.eachReference, eachText: snapshot.eachText};
+  }
+
   // The reset clears the settings too, so it is a fuller state than the one a finished run
   // leaves behind.
   function resetVideoDraft(snapshot) {
@@ -3869,16 +3878,14 @@
         const upgraded = {...snapshot, prompt: studioUpgradeDraftBlanks(snapshot.prompt, draftBlankNames(workspace))};
         if (workspace === 'image') restoreImageDraft(upgraded); else restoreVideoDraft(upgraded);
       },
-      // The form a run leaves. A finished run empties it and a failed or stopped one gives
-      // the run's inputs back. Either way the prompt is the one in the box now: the user may
-      // have typed during the run, and those words are newer than the ones the run took.
+      // The form a run leaves. A finished run keeps what says what to make and a failed or
+      // stopped one gives all of the run's inputs back. Either way the prompt is the one in the
+      // box now: the user may have typed during the run, and those words are newer than the
+      // ones the run took.
       afterRun: function (workspace, snapshot, succeeded) {
         const prompt = document.getElementById(workspace === 'video' ? 'video-prompt' : 'prompt').value;
-        if (!succeeded) return {...snapshot, prompt};
-        if (workspace === 'video') {
-          return {...snapshot, prompt, assets: {...snapshot.assets, imageReferences: [], pictures: [], audio: null}};
-        }
-        return {...emptyImageDraft(snapshot), prompt};
+        if (!succeeded || workspace === 'video') return {...snapshot, prompt};
+        return {...imageDraftAfterRun(snapshot), prompt};
       },
     });
     const savedWorkspace = keeping && localStorage.getItem('studio-draft-workspace');

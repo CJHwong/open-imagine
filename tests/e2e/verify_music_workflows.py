@@ -133,7 +133,7 @@ def verify_automatic_instrumental(browser, base):
 
 
 def verify_cancel_restores_words(browser, base):
-    """Run empties the words it sent, and Cancel puts them back."""
+    """Run keeps the words it sent and resets the count, and Cancel puts the count back."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     page.goto(base + "/?workspace=music")
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
@@ -144,8 +144,8 @@ def verify_cancel_restores_words(browser, base):
     # Sixteen variations keep the stub busy long enough to stop it.
     page.locator("#music-count").select_option("16")
     page.locator("#music-generate").click()
-    expect(page.locator("#music-style")).to_have_value("")
-    expect(page.locator("#music-lyrics")).to_have_value("")
+    expect(page.locator("#music-style")).to_have_value("Gentle acoustic piano")
+    expect(page.locator("#music-lyrics")).to_have_value("[Verse]\nMorning melody")
     expect(page.locator("#music-count")).to_have_value("1")
     page.wait_for_function(
         "document.getElementById('music-run-labels').getAttribute('data-state') === 'busy'", timeout=30000
@@ -163,7 +163,7 @@ def verify_cancel_restores_words(browser, base):
 
 
 def verify_failure_restores_inputs(browser, base, audio):
-    """A failed run puts back the words and the reference it emptied."""
+    """A run keeps the words, the seed and the reference, and a failed run puts back the rest."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -182,13 +182,12 @@ def verify_failure_restores_inputs(browser, base, audio):
     chosen.value.set_files({"name": "reference.wav", "mimeType": "audio/wav", "buffer": audio.getvalue()})
     expect(page.locator("#music-mode")).to_have_value("cover")
     page.locator("#music-generate").click()
-    expect(page.locator("#music-style")).to_have_value("")
-    expect(page.locator("#music-lyrics")).to_have_value("")
-    # The run empties the recording with the words; the failed run puts it back.
-    expect(page.locator("#music-reference-name")).to_have_text("")
-    expect(page.locator("#music-reference-choose")).to_be_visible()
-    expect(page.locator("#music-mode")).to_have_value("generate")
-    expect(page.locator("#music-seed")).to_have_value("")
+    # The run keeps the words, the recording and the seed, by the user's decision of 2026-12-12.
+    expect(page.locator("#music-style")).to_have_value("Gentle acoustic piano")
+    expect(page.locator("#music-lyrics")).to_have_value("[Verse]\nMorning melody")
+    expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
+    expect(page.locator("#music-mode")).to_have_value("cover")
+    expect(page.locator("#music-seed")).to_have_value("99")
     expect(page.locator("#music-count")).to_have_value("1")
     expect(page.locator("#music-steps")).to_have_value("32")
     expect(page.locator("#music-cfg-scale")).to_have_value("1")
@@ -254,7 +253,7 @@ def verify_score_sheet(browser, base):
 
 
 def verify_reload_cancel_restores(browser, base, audio):
-    """A reload during a run keeps what the submit emptied, and a cancel puts it back."""
+    """A reload during a run keeps the snapshot the submit took, and a cancel puts it back."""
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -295,8 +294,13 @@ def verify_reload_cancel_restores(browser, base, audio):
     )
     page.reload()
     page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
-    expect(page.locator("#music-style")).to_have_value("")
+    # The submit kept the words, so the reloaded draft holds them.
+    expect(page.locator("#music-style")).to_have_value("Warm piano pop")
     page.wait_for_function("() => !document.querySelector('music-studio').busy", timeout=30000)
+    # The reload's own draft also holds the recording, so it goes first: the cancel below is
+    # what has to bring it back, from the snapshot's id.
+    page.locator("#music-reference-remove").click()
+    expect(page.locator("#music-reference-name")).to_have_text("")
     page.evaluate(
         """(operation) => document.querySelector('music-studio').restoreAfterFailure(operation)""",
         {"id": saved["operationId"], "client_id": "another-tab", "kind": "music", "status": "cancelled"},
@@ -318,7 +322,7 @@ def verify_reload_cancel_restores(browser, base, audio):
     assert page.evaluate("() => sessionStorage.getItem('studio-music-cleared')") is None
     assert errors == [], errors
     page.close()
-    print("PASS a reload during a run keeps what the submit emptied, and Cancel puts it back")
+    print("PASS a reload during a run keeps the submit's snapshot, and Cancel puts it back")
 
 
 def verify_source_across_tabs(browser, base, audio):
@@ -331,8 +335,8 @@ def verify_source_across_tabs(browser, base, audio):
         page.goto(base + "/?workspace=music")
         page.wait_for_function("Boolean(document.querySelector('music-studio').capabilities)")
     try:
-        # A run empties the form before it imports, so the link is the only claimant for a
-        # while. A sweep in any tab must keep that source until the link expires.
+        # A run's link claims its recording before the song imports, and the form may drop the
+        # recording in that time, so the link can be the only claimant for a while. A sweep in any tab must keep that source until the link expires.
         held = second.evaluate("""async () => {
           const store = await import('/page/lib/music-store.js');
           const id = 'held-' + Date.now();
@@ -712,10 +716,11 @@ def main():
         assert submitted[-1]["abc"] == ""
         assert submitted[-1]["seed"] is None
         assert submitted[-1]["steps"] == 32 and submitted[-1]["cfg_scale"] == 1
-        # The run emptied the recording with the words. The score it made points at the
-        # recording, so the same one comes back from the card.
+        # The run keeps the recording, by the user's decision of 2026-12-12. It goes here, so
+        # the card has to bring it back: the score points at the recording that made it.
+        expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
+        page.locator("#music-reference-remove").click()
         expect(page.locator("#music-reference-choose")).to_be_visible()
-        expect(page.locator("#music-reference-name")).to_have_text("")
         # No recording, so the engine mode follows the visible choice, which is Compose.
         expect(page.locator("#music-mode")).to_have_value("plan")
         bar.get_by_role("button", name="More actions", exact=True).click()
@@ -758,13 +763,13 @@ def main():
         assert submitted[-1]["mode"] == "cover" and submitted[-1]["reference_name"] == "reference.wav"
         assert submitted[-1]["abc"] == "" and submitted[-1]["steps"] == 16
         expect(bar.get_by_role("button", name="Artwork", exact=True)).to_be_visible()
-        # The cover run emptied the recording too.
+        # The cover run keeps the recording and the words. The recording goes here by hand.
+        expect(page.locator("#music-reference-name")).to_have_text("reference.wav")
+        expect(page.locator("#music-style")).to_have_value("Warm piano pop")
+        page.locator("#music-reference-remove").click()
         expect(page.locator("#music-reference-choose")).to_be_visible()
-        expect(page.locator("#music-reference-name")).to_have_text("")
         expect(page.locator("#music-mode")).to_have_value("generate")
         expect(page.locator(".music-reference-scope")).to_be_hidden()
-        # The cover run emptied the words, so the form asks for them again.
-        page.locator("#music-style").fill("Warm piano pop")
         expect(page.locator("#music-generate")).to_be_enabled()
         expect(page.locator("#music-controls audio, #music-controls video")).to_have_count(0)
         transfer = page.evaluate_handle(
