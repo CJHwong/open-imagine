@@ -44,6 +44,7 @@ import tempfile
 import time
 import urllib.parse
 
+from form_controls import fill_steps
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
@@ -531,6 +532,11 @@ with sync_playwright() as playwright:
         page.locator("#count-toggle").evaluate("button => button.style.pointerEvents === 'none'"),
     )
     check("leave warning while running", leave_blocked(page))
+    # The bar fills from the shared operation poll and the title from the image's own poll, so
+    # the title may still lag the bar by one poll here.
+    deadline = time.time() + 10
+    while not page.title().startswith("(") and time.time() < deadline:
+        page.wait_for_timeout(200)
     check("tab title shows progress", page.title().startswith("("), page.title())
     page.locator("#shared-operation:not([hidden])").wait_for(timeout=30000)
     check(
@@ -1391,8 +1397,7 @@ with sync_playwright() as playwright:
     page.fill("#prompt", "make the sky warmer")
     page.dispatch_event("#prompt", "input")
     page.fill("#seed", "1234")
-    page.fill("#steps", steps_max)
-    page.dispatch_event("#steps", "input")
+    fill_steps(page, steps_max)
     page.click("#count-toggle")
     page.get_by_role("menuitemradio", name="2 images").click()
     overlay = mark.bounding_box()
@@ -1663,7 +1668,7 @@ with sync_playwright() as playwright:
     page.locator("#tier-sizes").get_by_role("button").first.click()
     if not page.locator("#advanced").evaluate("panel => panel.open"):
         page.click("#advanced summary")
-    page.fill("#steps", "8")
+    fill_steps(page, "8")
     page.click("#count-toggle")
     page.get_by_role("menuitemradio", name="1 image", exact=True).click()
     page.click("#go")
@@ -1699,7 +1704,7 @@ with sync_playwright() as playwright:
     page.dispatch_event("#prompt", "input")
     if not page.locator("#advanced").evaluate("panel => panel.open"):
         page.click("#advanced summary")
-    page.fill("#steps", "8")
+    fill_steps(page, "8")
     page.click("#go")
     wait_idle(page)
     absent = [field for field in ("prompt", "mode", "size", "steps") if not posted.get(field)]
