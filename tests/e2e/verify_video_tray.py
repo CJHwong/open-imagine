@@ -3,18 +3,7 @@
     uv run studio --stub --backend qwen_image_2_1 --all-backends --port <port>
     uv run --with playwright python tests/e2e/verify_video_tray.py <port>
 
-The stub's MiniMax H3 takes pictures alone, so the first check runs on it as served: the tray
-must look and send as it always has. The rest hand the page a record whose Generate takes clips
-and sounds too (`video_tray_records`), answer its plan with the studio's own controller, and read
-the run body the page sends without running it. What they check:
-
-- each kind lands in the tray in the order added, with its length and size;
-- a sound goes to the tray as a reference, and its switch moves it to the soundtrack slot;
-- a clip's own sound is sent only when its switch is on, and a silent clip cannot turn it on;
-- the labels are the plan's, and a reorder or a removal moves or flags the prompt's labels;
-- the arrows reorder from the keyboard;
-- the run body lists every entry in the tray's order;
-- a mode or a model that does not use an entry keeps it, marks it and holds the run.
+Exercise the served MLX record and the production CUDA record with the same controller.
 """
 
 import base64
@@ -27,7 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from video_tray_records import multimodal_capabilities, plan_answer, record_json
 from voice_helpers import choose_voice_profile
 
@@ -200,6 +189,14 @@ def check_pictures_only(browser, files):
         and not [r for r in body.get("references", []) if r.get("kind")],
         str(body and {k: body.get(k) for k in ("pictures", "references")})[:300],
     )
+    page.locator('#video-pictures [data-action=move-tray-entry][data-step="1"]').first.click()
+    prompt = page.locator("#video-prompt")
+    expect(prompt).to_have_value("<Picture 2> meets <Picture 1>.")
+    page.evaluate("drafts.flushed()")
+    page.reload()
+    page.wait_for_function("!drafts.loading() && videoStudio.planLabels.size === 2")
+    assert [entry["name"] for entry in tray(page)["entries"]] == ["b.png", "a.png"]
+    expect(prompt).to_have_value("<Picture 2> meets <Picture 1>.")
     check("no page error (pictures only)", not errors, str(errors))
     page.close()
 
@@ -439,6 +436,39 @@ def check_source_sound(browser, files):
         page.close()
 
 
+def check_full_tray(browser, files, folder):
+    page, _, errors = open_page(browser)
+    for i, name in enumerate(["a.png"] * 6 + ["silent.mp4", "rain.wav"] * 3):
+        path = folder / ("Long location name 風景森林 " * 4 + str(i) + name)
+        path.write_bytes(Path(files[name]).read_bytes())
+        add(page, str(path), count=i + 1)
+    page.wait_for_function("videoStudio.planLabels.size === 12 && !videoStudio.planError")
+    preview = page.locator(".video-tray-video .video-tray-play").first
+    preview.click()
+    page.wait_for_function("videoStudio.trayPlayer?.currentTime > 0")
+    assert page.evaluate("""() => {
+      const v = videoStudio, player = v.trayPlayer;
+      v.renderLabels();
+      return player.isConnected && !player.paused && player === v.trayPlayer;
+    }""")
+    preview.click()
+    expect(preview).to_have_attribute("aria-pressed", "false")
+    for width in (970, 390, 280):
+        page.set_viewport_size({"width": width, "height": 844})
+        if width == 390:
+            page.locator(".pane-switch [data-pane=controls]").click()
+        rows = page.locator("#video-pictures .video-picture")
+        expect(rows.first).to_be_visible()
+        assert rows.evaluate_all("""rows => rows.length === 12 && rows.every(row => {
+          const title = row.querySelector('.video-audio-name');
+          return title.scrollWidth <= title.clientWidth + 1 && title.textContent === title.title
+            && row.scrollWidth <= row.clientWidth + 1 && row.offsetHeight < 150
+            && [...row.querySelectorAll('button')].every(b => b.offsetHeight >= 44);
+        })"""), width
+    check("12 mixed references fit at desktop and phone widths", not errors, str(errors))
+    page.close()
+
+
 def check_hidden_keyframes(browser, files):
     """H3 on CUDA hides keyframes from its vision tower beside pictures, so the plan names the
     picture <Picture 1> and the keyframes take no label."""
@@ -449,6 +479,22 @@ def check_hidden_keyframes(browser, files):
     wait_labels(page, [["<Picture 1>"]], "the picture beside a keyframe is <Picture 1>")
     shown = page.locator(".video-keyframe-labels:visible .video-picture-label").count()
     check("the keyframe takes no label beside a picture", shown == 0, str(shown))
+    # Restore the Mac numbering, then switch to the CUDA plan. Only the listed picture
+    # still has a name. The old keyframe token needs a warning even after a second plan.
+    state = page.evaluate("""() => {
+      const v = videoStudio, snapshot = v.inputSnapshot();
+      const key = snapshot.imageReferences[0].id, picture = snapshot.tray[0].id;
+      snapshot.planLabels = [[key,['<Picture 1>']], [picture,['<Picture 2>']]];
+      v.restoreInputs(snapshot);
+      const prompt = document.querySelector('#video-prompt');
+      prompt.value = 'Move <Picture 2> past <Picture 1>';
+      const order = {keyframes:[key],media:[picture]};
+      const plan = [{kind:'picture',labels:['<Picture 1>']}];
+      v.setPlanLabels(order, plan);
+      v.setPlanLabels(order, plan);
+      return [prompt.value,v.labelFlags];
+    }""")
+    assert state == ["Move <Picture 1> past <Picture 1>", ["<Picture 1>"]], state
     check("no page error (keyframes)", not errors, str(errors))
     page.close()
 
@@ -1204,6 +1250,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_multimodal(browser, files)
     check_model_switch(browser, files)
     check_source_sound(browser, files)
+    check_full_tray(browser, files, Path(folder))
     check_hidden_keyframes(browser, files)
     check_heading(browser, files)
     check_edit_extras(browser, files)
