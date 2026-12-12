@@ -298,8 +298,9 @@ class _StudioPageState extends State<StudioPage> {
       if (platform is AndroidWebViewController) {
         await platform.setOnShowFileSelector(_inputs.pickFiles);
         await platform.setMediaPlaybackRequiresUserGesture(false);
-        // The awaited calls above put the plugin's chrome client in place, so the native
-        // side wraps that client and not the default one.
+        // The controller's constructor sends the plugin's chrome client without awaiting it.
+        // The awaited calls above use the same messenger, so that client is in place and the
+        // native side wraps it, not the WebView's default one.
         await blankVideoPoster(platform.webViewIdentifier);
         // The page keeps its own pinch zoom in the image viewer. Browser zoom
         // would scale the whole menu instead.

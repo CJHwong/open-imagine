@@ -1,5 +1,6 @@
 package com.hoss.open_imagine_phone
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
@@ -46,7 +47,7 @@ class BlankPosterChromeClient(
     override fun onProgressChanged(view: WebView, newProgress: Int) =
         plugin.onProgressChanged(view, newProgress)
 
-    override fun onShowCustomView(view: View, callback: CustomViewCallback) =
+    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) =
         plugin.onShowCustomView(view, callback)
 
     override fun onHideCustomView() = plugin.onHideCustomView()
@@ -64,23 +65,25 @@ class BlankPosterChromeClient(
 
     override fun onPermissionRequest(request: PermissionRequest) = plugin.onPermissionRequest(request)
 
-    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean =
+    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean =
         plugin.onConsoleMessage(consoleMessage)
 
-    override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean =
+    override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean =
         plugin.onJsAlert(view, url, message, result)
 
-    override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean =
+    override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean =
         plugin.onJsConfirm(view, url, message, result)
 
     override fun onJsPrompt(
-        view: WebView,
-        url: String,
-        message: String,
-        defaultValue: String,
-        result: JsPromptResult,
+        view: WebView?,
+        url: String?,
+        message: String?,
+        defaultValue: String?,
+        result: JsPromptResult?,
     ): Boolean = plugin.onJsPrompt(view, url, message, defaultValue, result)
 
+    // The app declares no core-ktx, and one plain call does not need it.
+    @SuppressLint("UseKtx")
     private companion object {
         // A new bitmap holds transparent pixels, so the page shows through until the first frame.
         val blank: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
