@@ -632,15 +632,18 @@ def check_gallery_doors(browser, files):
 
 
 def check_heading(browser, files):
-    """The track slot keeps "Audio" and its old hint where the mode reads no audio reference, as
-    on LTX, and reads "Soundtrack" where a sound can also be a reference."""
+    """Every track slot reads Soundtrack, including modes with no audio references."""
     heading = "() => document.querySelector('#video-audio-tray .video-audio-head').innerText"
     api("/api/v1/videos/backend", {"backend": "ltx_2_5"})
     page, _sent, errors = open_page(browser)
     page.locator("#video-media-upload").set_input_files([files["rain.wav"]])
     page.wait_for_function("() => Boolean(videoStudio.audio)")
     shown = page.evaluate(heading)
-    check("LTX keeps Audio and its hint", shown == "Audio\nUse this audio, trimmed to the selected duration", shown)
+    check(
+        "LTX shows Soundtrack and its hint",
+        shown == "Soundtrack\nUse this audio, trimmed to the selected duration",
+        shown,
+    )
     check("no page error (LTX heading)", not errors, str(errors))
     page.close()
     api("/api/v1/videos/backend", {"backend": "minimax_h3"})

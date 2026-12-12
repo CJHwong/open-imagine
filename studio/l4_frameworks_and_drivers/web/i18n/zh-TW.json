@@ -494,6 +494,7 @@
   "label.mode.generate": "生成",
   "label.mode.generate.hint.flux_2_klein": "描述圖片。說明要顯示什麼，不要說要排除什麼。",
   "label.mode.generate.hint.flux_3_klein": "描述完整場景：主體、取景、背景、光線與風格。",
+  "label.mode.generate.hint.krea_2": "描述畫面。可加入一張參考圖作為起始圖。",
   "label.mode.generate.hint.minimax_h3_image": "描述完整場景。招牌或標籤上的文字請放在引號內。",
   "label.mode.generate.hint.qwen_image_2_1": "描述圖片。要顯示文字時，把文字放在引號內。",
   "label.mode.generate.hint.qwen_image_2_1_turbo": "描述圖片。要顯示文字時，把文字放在引號內。",
@@ -667,7 +668,7 @@
   "music.top_k.hint": "每一步可考慮的候選結果數量。",
   "music.repetition.hint": "數值越高，越能減少重複內容。",
   "music.penalty_window.hint": "模型檢查重複內容時，回顧的範圍。",
-  "music.max_tokens.hint": "達到上限時，生成會失敗。此數值限制每階段產生的 token 數量。",
+  "music.max_tokens.hint": "達到上限時，生成會失敗。此數值限制每階段產生的詞元數量。",
   "music.field.count": "歌曲數量",
   "music.field.keep": "保留錄音內容",
   "music.field.lyrics": "歌詞",
@@ -693,7 +694,7 @@
   "music.generation.steps": "{step} / {total} 步",
   "music.generation.stopping": "正在停止音樂生成",
   "music.generation.tokens": {
-    "other": "已生成 {count} 個 token"
+    "other": "已生成 {count} 個詞元"
   },
   "music.generation.transcribing": "正在轉寫音訊",
   "music.generation.transcribing_reference": "正在轉寫參考音訊",
@@ -1120,7 +1121,7 @@
   "page.video.addMediaHint": "選擇圖片或音訊檔案。",
   "page.video.addMediaTitle": "加入圖片參考或來源影片",
   "page.video.addRefOrAudio": "加入圖片參考或音訊",
-  "page.video.audio": "音訊",
+  "page.video.audio": "配樂",
   "page.video.audioHint": "使用此音訊，並依設定時長裁切",
   "page.video.changeClipWith": "選擇效果",
   "page.video.dropPasteClip": "選擇影片檔，或在作品集挑一段影片。",
