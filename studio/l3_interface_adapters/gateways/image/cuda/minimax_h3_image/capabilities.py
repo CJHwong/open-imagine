@@ -23,13 +23,13 @@ from studio.l3_interface_adapters.gateways.image.qwen_runtime.prompt_aids import
 from studio.l3_interface_adapters.gateways.prompt_aids import pick_looks as pick_from_catalog
 
 # Sampled on this engine on 2026-12-12. Only an option this engine ran and that worked is
-# offered; the Mac's other picks wait for a GPU run. Color is out: Warm and Cool both turned
-# the photo into an illustration.
+# offered. Color is out: Warm and Cool both turned the photo into an illustration. Ektachrome
+# drew a slide mount with the film name lettered on it, so Film keeps the two that worked.
 LOOKS = pick_looks(
     {
-        "Medium": ("Watercolor", "Skeleton"),
+        "Medium": ("Watercolor", "3D render", "Skeleton"),
         "Film": ("Portra 400", "Black and white"),
-        "Light": ("Golden hour", "Night with neon"),
+        "Light": ("Golden hour", "Studio", "Night with neon"),
         "Camera": ("Close-up 85mm", "Wide 24mm"),
         "Room for text": ("Left",),
         "Realism": ("Real person",),
@@ -46,7 +46,7 @@ EDIT_LOOKS = pick_from_catalog(
         "White balance": ("Cooler", "Warmer"),
         "Grade": ("Teal and orange", "Muted filmic"),
         "Lens": ("Shallow depth",),
-        "Finish": ("Film grain", "Halation"),
+        "Finish": ("Film grain", "Vignette", "Halation"),
     },
 )
 # Every template the Mac offers worked here too.

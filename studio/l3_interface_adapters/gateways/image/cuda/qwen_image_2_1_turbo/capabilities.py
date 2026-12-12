@@ -18,6 +18,7 @@ were sampled on this engine's path. PROMPT_EVALUATION.md beside this file holds 
 from dataclasses import replace
 
 from studio.l1_entities.capabilities import Capabilities, Estimate, ModeSpec
+from studio.l3_interface_adapters.gateways.image.qwen_runtime.prompt_aids import GENERATE_LOOKS
 from studio.l3_interface_adapters.gateways.image.shared.qwen_image_controls import (
     CFG,
     EDIT_TEMPLATES,
@@ -28,7 +29,7 @@ from studio.l3_interface_adapters.gateways.image.shared.qwen_image_controls impo
     generate_mode,
     steps_param,
 )
-from studio.l3_interface_adapters.gateways.prompt_aids import pick_templates
+from studio.l3_interface_adapters.gateways.prompt_aids import pick_looks, pick_templates
 
 # The Turbo checkpoint samples eight steps on its own schedule, and it is meant to be
 # sampled without guidance, so 1.0 is the default the form opens on. The pipeline runs the
@@ -36,9 +37,15 @@ from studio.l3_interface_adapters.gateways.prompt_aids import pick_templates
 # eight, as on MLX: a count the run ignores would make the estimate and the strength hint wrong.
 TURBO_STEPS = steps_param(8, 8, 8)
 
-# Generate offers the shared Looks and templates. They were sampled on these weights through
-# the MLX engine, and again on this engine on 2026-12-12: all 18 tested Looks and all 7
-# templates worked, and the other 13 Looks are inferred from their rows.
+# Generate offers the shared templates and every shared Look but one. They were sampled on
+# these weights through the MLX engine, and on this engine on 2026-12-12 in two runs that
+# covered all 31 Looks: all 7 templates and 30 Looks worked. Deep focus left the street behind
+# the subject as soft as the bare control did, so Camera offers the other five.
+NOT_OFFERED = {("Camera", "Deep focus")}
+TURBO_LOOKS = pick_looks(
+    GENERATE_LOOKS,
+    {row.name: tuple(name for name, _ in row.options if (row.name, name) not in NOT_OFFERED) for row in GENERATE_LOOKS},
+)
 #
 # The measured cost, DGX Spark GB10, bf16 weights, eight steps, guidance 1, one operation
 # at a time through the studio API on 2026-11-15. Warm runs, one run of each size unless the
@@ -87,7 +94,7 @@ EDIT_ESTIMATE = Estimate(1.503, 1.093, 0.0, overhead_per_image=True, per_referen
 GENERATE_REFERENCE_ESTIMATE = Estimate(1.146, 1.407, 1.645, overhead_per_image=True, strength_scales_steps=True)
 
 # The shared Generate: the sizes with Match, strength, and one starting picture.
-TURBO_GENERATE = generate_mode(TURBO_STEPS, GENERATE_ESTIMATE, GENERATE_REFERENCE_ESTIMATE)
+TURBO_GENERATE = replace(generate_mode(TURBO_STEPS, GENERATE_ESTIMATE, GENERATE_REFERENCE_ESTIMATE), looks=TURBO_LOOKS)
 
 
 TURBO_EDIT = ModeSpec(
