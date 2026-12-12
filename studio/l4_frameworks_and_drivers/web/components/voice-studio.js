@@ -1719,7 +1719,7 @@ class VoiceStudio extends LitElement {
     // The active operation while this one waits belongs to another run. Its steps
     // and stage are not this run's, so the queue shows an indeterminate bar.
     const progress = queued ? {} : (operation?.progress || {});
-    const percent = progress.total > 0 ? Math.max(0, Math.min(99, Math.round((progress.step || 0) / progress.total * 100))) : null;
+    const percent = progress.total > 0 ? Math.max(0, Math.min(99, Math.floor((progress.step || 0) / progress.total * 100))) : null;
     const editing = (queued ? this.mode : operation?.mode || this.mode) === 'edit';
     let label = editing ? t('voice.generation.editing') : t('voice.generation.generating');
     if (!progress.step) label = t('voice.generation.preparing');

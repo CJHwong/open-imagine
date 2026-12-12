@@ -3422,3 +3422,23 @@ def test_a_result_reference_is_decoded_at_run_like_sent_bytes():
     assert "result_id" not in str([source["source"], pictures["pictures"]])
     [checked] = [call.args[0] for call in admission.check.call_args_list]
     assert checked["source_width"] == 1920
+
+
+@pytest.mark.parametrize(("step", "total"), [(16, 0), (1, 1), (2, 8)])
+def test_music_batch_keeps_the_current_stage_counters(step, total):
+    from unittest.mock import Mock
+
+    from studio.l3_interface_adapters.controllers.music_controller import MusicController
+    from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
+
+    catalog = Mock()
+    catalog.active_id.return_value = "yue_2"
+    catalog.visible_ids.return_value = ["yue_2"]
+    catalog.get.return_value.capabilities.return_value = yue2_capabilities()
+    state = RunProgress(kind="music", running=True, stage="running", step=step, total=total)
+    api = api_for(FakeController(state=state), music=MusicController(Mock(), catalog, Mock()))
+    operation = api.reserve({"kind": "music", "style": "piano", "lyrics": "la", "items": [{"seed": 1}, {"seed": 2}]})
+    api._operations.batch_started(operation["id"], 2, 2)
+    result = api.operation(operation["id"])
+    assert (result["batch_index"], result["batch_total"]) == (2, 2)
+    assert (result["progress"]["step"], result["progress"]["total"]) == (step, total)

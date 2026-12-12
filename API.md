@@ -641,6 +641,9 @@ This keeps the speaker consistent across the batch.
 For later operations, save the first WAV and supply it as a clone reference.
 
 Read `batch_index` and `batch_total` from shared operation status.
+For music, `progress.step` and `progress.total` describe the current stage of the
+current song. A positive step with zero total counts generated tokens. A new stage
+can reset the counter. Use the operation status to detect completion.
 The retained result is a manifest with `items`, `completed`, and `batch_total`.
 You can read that manifest while the batch runs. Fetch each available item without waiting for later items.
 A running single job still returns `409` from its result route.

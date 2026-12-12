@@ -165,7 +165,7 @@ with sync_playwright() as tool:
     check("generation fits the phone viewport", bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 390)
     page.screenshot(path="/tmp/voice-generation-phone.png")
 
-    progress_override = {"step": 4, "total": 10}
+    progress_override = {"step": 3, "total": 8}
 
     def completed_progress(route):
         answer = route.fetch()
@@ -182,11 +182,11 @@ with sync_playwright() as tool:
     # first poll so both progress phases below are read while the run still exists.
     observer.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     observer.wait_for_function(
-        "document.querySelector('.voice-generation-wave')?.getAttribute('aria-valuenow') === '40'"
+        "document.querySelector('.voice-generation-wave')?.getAttribute('aria-valuenow') === '37'"
     )
     check(
         "the waveform resolves according to server progress",
-        observer.locator("#voice-generation-clip rect").get_attribute("width") == "256",
+        observer.locator("#voice-generation-clip rect").get_attribute("width") == "236.8",
     )
     check(
         "generation holds resolved bars steady",
