@@ -1494,6 +1494,8 @@
   "voice.action.templates": "Templates",
   "voice.action.writeScript": "Write the text to read",
   "voice.advanced.automaticDuration": "Automatic duration",
+  "voice.advanced.count": "Takes",
+  "voice.advanced.countHint": "Make several takes with these settings. A set seed counts up by one for each take.",
   "voice.advanced.convertHint": "AuK may misread Traditional Chinese characters. Conversion keeps your original text and Taiwan vocabulary unchanged. Choose As written to turn conversion off.",
   "voice.advanced.convertLabel": "Chinese pronunciation",
   "voice.advanced.convertOff": "As written",
@@ -1507,6 +1509,10 @@
   "voice.advanced.seedPlaceholder": "Random",
   "voice.advanced.seedValue": "seed {seed}",
   "voice.advanced.summary": "Advanced",
+  "voice.count.takes": {
+    "one": "{count} take",
+    "other": "{count} takes"
+  },
   "voice.description.hint": "Describe the speaker, tone, and delivery. The Text to read field supplies the spoken words.",
   "voice.description.label": "Voice description",
   "voice.description.placeholder": "Choose a template, or describe the voice and speaking style.",

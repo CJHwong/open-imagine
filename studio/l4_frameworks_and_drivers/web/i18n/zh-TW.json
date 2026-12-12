@@ -1470,6 +1470,8 @@
   "voice.action.templates": "範本",
   "voice.action.writeScript": "撰寫朗讀內容",
   "voice.advanced.automaticDuration": "自動長度",
+  "voice.advanced.count": "版本數量",
+  "voice.advanced.countHint": "用相同設定產生多個版本。設定種子時，每個版本的種子依序加一。",
   "voice.advanced.convertHint": "AuK 可能誤讀繁體字。轉換會保留原文與台灣用語。選擇「依原文」即可關閉轉換。",
   "voice.advanced.convertLabel": "中文發音處理",
   "voice.advanced.convertOff": "依原文",
@@ -1483,6 +1485,9 @@
   "voice.advanced.seedPlaceholder": "隨機",
   "voice.advanced.seedValue": "種子 {seed}",
   "voice.advanced.summary": "進階設定",
+  "voice.count.takes": {
+    "other": "{count} 個版本"
+  },
   "voice.description.hint": "描述說話者的聲音、語氣與表達方式。實際台詞由朗讀內容提供。",
   "voice.description.label": "聲音描述",
   "voice.description.placeholder": "選擇範本，或描述聲音與說話方式。",

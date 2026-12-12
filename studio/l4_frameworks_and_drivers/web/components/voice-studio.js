@@ -51,7 +51,7 @@ class VoiceStudio extends LitElement {
     reference: {state: true}, referencePending: {state: true}, selectedId: {state: true}, templateName: {state: true},
     fieldValues: {state: true}, activeOperation: {state: true}, showGeneration: {state: true}, recording: {state: true},
     referencePlaying: {state: true},
-    engineOptions: {state: true}, capabilities: {state: true}, seconds: {state: true}, convert: {state: true}, seed: {state: true},
+    engineOptions: {state: true}, capabilities: {state: true}, seconds: {state: true}, convert: {state: true}, seed: {state: true}, count: {state: true},
     busy: {state: true}, stopping: {state: true}, queuedPosition: {state: true}, error: {state: true}, playing: {state: true},
     position: {state: true}, trackDuration: {state: true}, detailsOpen: {state: true}, previewReady: {state: true}, previewBusy: {state: true}, previewSource: {attribute: false}, previewSpeed: {state: true},
   };
@@ -82,6 +82,7 @@ class VoiceStudio extends LitElement {
     this.seconds = 0;
     this.convert = 'tw2s';
     this.seed = '';
+    this.count = '1';
     this.busy = false;
     this.stopping = false;
     this.queuedPosition = 0;
@@ -389,6 +390,7 @@ class VoiceStudio extends LitElement {
     this.seconds = stored.seconds || 0;
     this.convert = stored.convert || 'tw2s';
     this.seed = stored.seed ?? '';
+    this.count = stored.count || '1';
     this.draftBackend = stored.backend || null;
     this.engineOptions = stored.engineOptions || {};
     this.engineOptionsByModel = stored.engineOptionsByModel || {};
@@ -446,7 +448,7 @@ class VoiceStudio extends LitElement {
   snapshot() {
     return {
       backend: this.capabilities.backend_id, script: this.script, draftId: this.draftId, editText: this.editText, voice: this.voice, mode: this.mode, seconds: this.seconds,
-      engineOptions: this.engineOptions, engineOptionsByModel: this.engineOptionsByModel, convert: this.convert, seed: this.seed, reference: this.reference,
+      engineOptions: this.engineOptions, engineOptionsByModel: this.engineOptionsByModel, convert: this.convert, seed: this.seed, count: this.count, reference: this.reference,
       templateName: this.templateName, fieldValues: this.fieldValues, editSegmentId: this.editSegmentId,
       cutoff: this.cutoff, removed: Array.from(this.removed).slice(-2048), selectedId: this.selectedId,
       segments: this.segments.map(segment => ({...segment, takes: segment.takes.map(({url, mediaLoading, mediaError, ...take}) => take)})),
@@ -765,7 +767,13 @@ class VoiceStudio extends LitElement {
       if (this.seed !== '') payload.seed = Number(this.seed);
       const reference = this.needsReference ? this.reference : null;
       if (reference) payload.reference = {wav_base64: await blobBase64(await this.referenceForRun()), name: reference.name};
-      if (items.length === 1) Object.assign(payload, items[0]);
+      const count = segment ? 1 : this.takeCount;
+      if (count > 1) {
+        // Each take is one batch item. A set seed s gives s, s+1 and so on, as Music's count
+        // does; with no seed, each item draws its own.
+        payload.items = Array.from({length: count}, (_, index) => ({...items[0],
+          ...(this.seed === '' ? {} : {seed: (Number(this.seed) + index) >>> 0})}));
+      } else if (items.length === 1) Object.assign(payload, items[0]);
       else payload.items = items;
       this.submittedRun = payload;
       const response = await document.getElementById('model-download').post('/voice/operations', {
@@ -846,6 +854,7 @@ class VoiceStudio extends LitElement {
     this.referencePending = false;
     this.editSegmentId = null;
     this.seed = '';
+    this.count = '1';
     this.seconds = 0;
     this.convert = 'tw2s';
     this.engineOptions = {};
@@ -1315,6 +1324,13 @@ class VoiceStudio extends LitElement {
                 @input=${event => { this.seed = event.target.value; this.persist(true); }}>
               <span class="caption">${t('voice.advanced.seedHint')}</span>
             </div>
+            ${this.mode !== 'edit' && this.countChoices.length > 1 ? html`<div class="field">
+              <div class="field-head"><label for="voice-count">${t('voice.advanced.count')}</label></div>
+              <select id="voice-count" aria-describedby="voice-count-hint" .value=${String(this.takeCount)} ?disabled=${this.locked}
+                @change=${event => { this.count = event.target.value; this.persist(true); }}>
+                ${this.countChoices.map(value => html`<option value=${value} ?selected=${value === this.takeCount}>${value}</option>`)}</select>
+              <span class="caption" id="voice-count-hint">${t('voice.advanced.countHint')}</span>
+            </div>` : nothing}
             ${this.hasParam('convert') ? html`<div class="field">
               <label for="voice-convert">${t('voice.advanced.convertLabel')}</label><select id="voice-convert" aria-describedby="voice-convert-hint" .value=${this.convert} ?disabled=${this.locked}
                 @change=${event => { this.convert = event.target.value; this.persist(true); }}>
@@ -1381,12 +1397,37 @@ class VoiceStudio extends LitElement {
     return automatic ? t('voice.footer.noEstimateAutomatic') : t('voice.footer.noEstimate');
   }
 
+  // The takes one press makes. Edit makes one take of the selected clip.
+  get takeCount() {
+    if (this.mode === 'edit') return 1;
+    return Math.max(1, Math.min(Number(this.count) || 1, this.capabilities?.max_batch || 1));
+  }
+
+  // The choices Music's count offers, up to this model's max_batch.
+  get countChoices() {
+    return [1, 2, 4, 8, 16].filter(value => value <= (this.capabilities?.max_batch || 1));
+  }
+
+  // The button's sub counts the takes, as Image counts its images: each take is its own run.
+  runCaption() {
+    const count = this.takeCount;
+    const one = this.estimateText();
+    if (count === 1) return one || this.noEstimateText();
+    const takes = plural(count, t('voice.count.takes'));
+    if (!one) return t('voice.reason.withNote', {message: takes, note: this.noEstimateText()});
+    const estimate = this.currentMode.estimate;
+    const seconds = Number(this.seconds) > 0 ? Number(this.seconds)
+      : (this.script || '').trim().length * (estimate.seconds_per_character || 0);
+    const time = t('form.estimate.about', {time: spell(count * (estimate.overhead + estimate.rtf * seconds))});
+    return t('form.estimate.both', {images: takes, time});
+  }
+
   footerTemplate() {
     const own = this.busy && this.ownOperationId;
     const stopping = own && (this.stopping || this.activeOperation?.status === 'stopping');
     const starting = this.busy && !this.ownOperationId;
     const state = stopping ? 'stopping' : starting ? 'starting' : own ? 'busy' : 'idle';
-    const caption = this.estimateText() || this.noEstimateText();
+    const caption = this.runCaption();
     // The shared status bar owns Cancel, so this button keeps its verb and waits.
     return html`<button id="voice-generate" class="run-button" type="button" data-state=${state} ?disabled=${starting || stopping || Boolean(own) || Boolean(this.reason)}
       @click=${() => this.generate()}>
