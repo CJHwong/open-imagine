@@ -605,6 +605,9 @@ The batch uses one backend and one media kind: `image`, `video`, `voice`, or `mu
 Top-level fields supply defaults. Each item can override its prompt, seed, settings, or media.
 Each item produces one output. Set `count` to one and keep `each_reference` false.
 A batch accepts 1 to 16 items and runs them in order.
+A Voice or Music batch also takes at most the model's advertised `max_batch`. A longer batch fails
+before its first item, and its `error` names the limit, such as
+"A Voice batch takes at most 16 takes."
 
 For image variations of one prompt, the existing `count` field remains simpler.
 For distinct scenes, use the named `image_storyboard` or `video_shots` examples.

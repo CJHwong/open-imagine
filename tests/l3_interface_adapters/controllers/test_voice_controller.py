@@ -499,3 +499,18 @@ def test_a_refusal_past_a_noted_maximum_names_the_note_by_a_stable_key():
     with pytest.raises(InvalidSetting) as plain:
         parse({"mode": "clone", "text": "Hi", "reference": reference, "seconds": -1}, auk_cuda_capabilities("base"))
     assert "note_key" not in plain.value.values
+
+
+def test_a_voice_batch_over_max_batch_is_refused_before_any_run():
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
+
+    run = Mock()
+    controller = VoiceController(run, replace(auk_capabilities("flash"), max_batch=2))
+    payload = {"mode": "design", "text": "Hello", "voice": "A warm voice", "seed": 7}
+    controller.run_batch([payload, payload], Mock(), Mock(), Mock())
+    with pytest.raises(InvalidJob, match="A Voice batch takes at most 2 takes"):
+        controller.run_batch([payload, payload, payload], Mock(), Mock(), Mock())
+    assert run.execute_batch.call_count == 1
