@@ -88,6 +88,13 @@ def reload(page):
     page.wait_for_timeout(1500)
 
 
+def reset(page):
+    """Press the form's Reset and accept its confirm."""
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Reset inputs", exact=True).click()
+    page.wait_for_timeout(500)
+
+
 def pick_first_look(page, rows):
     """Pick the first real option of the first Look row. The row's first item is "none"."""
     page.locator(f"{rows} .look-row-toggle").first.click()
@@ -146,6 +153,13 @@ def image_case(browser, keep):
     if keep:
         reload(page)
         read_and_check("a reload after the run")
+    reset(page)
+    after = page.evaluate(IMAGE_STATE)
+    check(
+        f"{label}: Reset still empties the seed, the Look and the references",
+        after["seed"] == "" and after["look"] == {} and after["references"] == 0 and after["prompt"] == "",
+        after,
+    )
     context.close()
 
 
@@ -357,6 +371,13 @@ def music_case(browser, keep):
             "async () => { await musicStudio.referenceReady; return Boolean(musicStudio.reference?.blob?.size); }"
         )
         check(f"{label}: the kept recording still has its bytes after a reload", playable, playable)
+    reset(page)
+    after = page.evaluate(MUSIC_STATE)
+    check(
+        f"{label}: Reset still empties the style, the lyrics, the seed and the recording",
+        after["style"] == "" and after["lyrics"] == "" and after["seed"] == "" and after["reference"] == "",
+        after,
+    )
     context.close()
 
 
