@@ -30,6 +30,9 @@ import {clock, seconds, spell} from '../lib/time-format.js';
 // travels as its stored source id, never as bytes.
 const CLEARED_KEY = 'studio-music-cleared';
 
+// The longest recording the Record button takes. The line under the button states it.
+const RECORD_SECONDS = 120;
+
 // The engine's sampling controls, in the order the form draws them. A blank field keeps
 // the engine's own value for that stage; the request carries only the fields it sets.
 const SAMPLING_FIELDS = ['temperature', 'top_p', 'top_k', 'repetition_penalty', 'penalty_window', 'max_tokens'];
@@ -440,7 +443,7 @@ class MusicStudio extends HTMLElement {
         <input type="radio" name="music-workflow" id="music-mode-generate" value="generate" checked>
         <label for="music-mode-generate"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg>${t('music.mode.generate')}</label>
         <input type="radio" name="music-workflow" id="music-mode-plan" value="plan">
-        <label for="music-mode-plan"><svg class="icon" aria-hidden="true"><use href="#i-layout"/></svg>${t('music.mode.compose')}</label>
+        <label for="music-mode-plan"><svg class="icon" aria-hidden="true"><use href="#i-score"/></svg>${t('music.mode.compose')}</label>
       </div>
       <input type="hidden" id="music-mode" value="generate">
       <section class="music-generation-fields field prompt-field">
@@ -1067,7 +1070,7 @@ class MusicStudio extends HTMLElement {
     this.openRecordSheet();
     this.sync();
     this.capture = startRecording({
-      maxSeconds: 120,
+      maxSeconds: RECORD_SECONDS,
       onStart: () => {
         this.recording = true;
         this.recordingPending = false;
@@ -1454,7 +1457,7 @@ class MusicStudio extends HTMLElement {
     const recordHelp = this.controls.querySelector('#music-reference-action-help');
     recordHelp.hidden = record.hidden;
     recordHelp.textContent = this.recording ? t('music.reference.title_stop')
-      : this.busy ? t('music.reference.title_busy') : t('music.reference.title_idle');
+      : this.busy ? t('music.reference.title_busy') : t('music.reference.title_idle', {time: seconds(RECORD_SECONDS)});
     record.setAttribute('aria-describedby', 'music-reference-action-help');
     this.paintRecordingStatus();
     if ((this.busy || this.hidden || needsReference) && this.controls.querySelector('#music-abc-dialog').open) {

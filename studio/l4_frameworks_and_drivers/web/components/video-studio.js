@@ -1066,8 +1066,10 @@ class VideoStudio extends LitElement {
     }
     hint.hidden = false;
     hint.classList.toggle('video-tray-warning', lines.length > 0);
-    // Where the tray takes sounds, the hint also says how a sound there differs from a soundtrack.
-    const plain = this.trayKinds.audio ? `${t('page.video.referencesHint')} ${t('video.tray.audioHint')}` : t('page.video.referencesHint');
+    // Where the tray takes sounds and a sound is on the form, the hint also says how a sound
+    // there differs from a soundtrack. With no sound, the sentence explains nothing on screen.
+    const sound = this.audio || this.trayEntries.some((entry) => entry.kind === 'audio');
+    const plain = this.trayKinds.audio && sound ? `${t('page.video.referencesHint')} ${t('video.tray.audioHint')}` : t('page.video.referencesHint');
     const text = lines.length ? lines.join(' ') : plain;
     // The hint is drawn again on every redraw, and a new button under a press that has begun
     // loses the press, so an unchanged hint keeps its nodes.
@@ -3509,7 +3511,7 @@ class VideoStudio extends LitElement {
         facts.push(plural(references.length, t('video.output.imageReferences')));
       }
     } else {
-      facts.push(t('video.output.sourceClip'));
+      // The chip before these facts already says Source clip.
       if (duration) facts.push(t('video.output.duration', {time: formatTime(duration)}));
       if (preview?.videoWidth && preview?.videoHeight) {
         facts.push(preview.videoWidth + ' × ' + preview.videoHeight);

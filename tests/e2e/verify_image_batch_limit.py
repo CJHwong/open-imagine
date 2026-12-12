@@ -3,6 +3,7 @@
 import io
 import sys
 
+from form_controls import fill_steps
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -32,7 +33,7 @@ with sync_playwright() as tool:
         assert page.locator("#count-menu [role=menuitemradio]").count() == count
         page.keyboard.press("Escape")
         page.locator("#advanced summary").click()
-        page.locator("#steps").fill("1")
+        fill_steps(page, "1")
         with page.expect_response("**/image/operations") as submitted:
             page.locator("#go").click()
         response = submitted.value

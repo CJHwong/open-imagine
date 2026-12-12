@@ -858,7 +858,7 @@
   "music.reference.record": "錄音",
   "music.reference.remove_label": "移除參考錄音",
   "music.reference.title_busy": "生成期間無法錄音。",
-  "music.reference.title_idle": "錄下旋律作為參考",
+  "music.reference.title_idle": "最長可錄 {time}。",
   "music.reference.title_stop": "停止錄音並使用這段錄音作為參考",
   "music.row.genre": "曲風",
   "music.row.instrument": "樂器",

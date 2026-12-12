@@ -7,6 +7,7 @@ import re
 import sys
 import time
 
+from form_controls import fill_steps
 from playwright.sync_api import expect, sync_playwright
 from settings_controls import open_settings
 from style_controls import open_style_section
@@ -28,7 +29,7 @@ def set_steps(page, steps):
     if not panel.evaluate("element => element.open"):
         panel.locator("summary").tap()
     expect(panel).to_have_js_property("open", True)
-    page.locator("#steps").fill(str(steps))
+    fill_steps(page, steps)
     panel.locator("summary").tap()
 
 

@@ -324,7 +324,9 @@
   .image-viewer-tools .image-zoom-level { grid-column: 2; grid-row: 1; }
   .image-viewer-tools .btn { justify-content: center; min-width: 44px; min-height: 44px; padding: 0 10px; }
   .image-viewer-tools [data-zoom-action=in], .image-viewer-tools [data-zoom-action=out] { font-size: 22px; }
-  .image-viewer-tools .btn[aria-pressed=true] { border-color: var(--accent); background: var(--chrome-2); }
+  /* The size toggle is drawn as a button, so it does not read as a second zoom readout. */
+  .image-viewer-tools .image-zoom-level button { border-color: var(--line-strong); }
+  .image-viewer-tools button[hidden] { display: none; }
   .image-viewer-scale { min-width: 36px; text-align: center; font-size: 13px; }
   .image-viewer-viewport { position: relative; min-height: 0; overflow: hidden; touch-action: none;
     background: var(--film); cursor: zoom-in; outline-offset: -3px; user-select: none; -webkit-user-select: none; }
@@ -1285,6 +1287,19 @@
   .strength-field { display: none; }
   form.has-ref .strength-field { display: flex; }
   .modes input:disabled + label { opacity: .4; cursor: not-allowed; }
+  /* A label with a tip fades its own parts instead, so the tip that says why stays at full
+     strength. Only the image form's labels carry one, and their words sit in a span. */
+  .modes input:disabled + label[data-tip] { position: relative; opacity: 1; }
+  .modes input:disabled + label[data-tip] > * { opacity: .4; }
+  .modes label[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 30;
+    top: calc(100% + 6px); right: 0; width: max-content; max-width: 220px;
+    padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--chrome);
+    font: 12px/1.3 var(--sans); white-space: normal; text-align: center; pointer-events: none;
+    opacity: 0; visibility: hidden; transition: opacity .12s; }
+  .modes label[data-tip]:active::after { opacity: 1; visibility: visible; }
+  @media (hover: hover) {
+    .modes label[data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: .35s; }
+  }
 
   details { border-top: 1px solid var(--line); padding-top: 16px; }
   summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none;
@@ -2110,6 +2125,12 @@
   .control-help { display: block; margin: 6px 0 0; color: var(--text-2); font-size: 12px; line-height: 1.45; }
   .form-notice { flex: none; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line);
     background: var(--chrome-2); color: var(--text); }
+  /* On a wide screen the shared status bar above the stage names the run, so the panel
+     drops that reason and keeps any other, such as a rewrite in flight. */
+  @media (min-width: 901px) {
+    .form-notice .named-by-bar { display: none; }
+    .form-notice:not(:has(> :not(.named-by-bar))) { display: none; }
+  }
   :is(#rewrite-toggle, #video-rewrite-toggle)[aria-disabled=true] {
     color: var(--text-2); border-style: dashed; cursor: help; }
   .menu-help { margin: 8px 12px 12px; }

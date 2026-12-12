@@ -17,7 +17,9 @@
 //
 // The card's own parts are what the checks read: `.card .plate`, `.exposure`
 // and `.percent`, and `--exposed` is the property the CSS consumes for the
-// sweep, the drop, the rise and the develop. Every one of them stays.
+// sweep, the drop, the rise and the develop. Every one of them stays. The
+// `.percent` span stays empty: the shared status bar above the stage already
+// shows the run's percentage, and the plate said it a second time.
 
 // The card for the run in flight, fitted and painted by the caller: the page
 // fits it from the stage it was put in, and paints it on the progress it reads.
@@ -44,13 +46,11 @@ function paint(plate, running, percent) {
 }
 
 // Every plate a run has on the page: the card's own, and the waiting frame the
-// strip draws in front of the strip's images. The percentage belongs to the
-// card, so a plate without one is painted and nothing is written into it.
+// strip draws in front of the strip's images. Each shows progress as exposure
+// alone; the number is the shared status bar's.
 export function paintAll(running, percent) {
   document.querySelectorAll('.card, .frame.pending .still').forEach(function (plate) {
     paint(plate, running, percent);
-    const label = plate.querySelector('.percent');
-    if (label) label.textContent = running ? percent + '%' : '';
   });
 }
 

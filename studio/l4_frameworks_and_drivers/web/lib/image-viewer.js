@@ -27,8 +27,9 @@ export function zoomControls(prefix) {
   steps.append(viewerButton('out', '−', t('image.viewer.out')), viewerButton('in', '+', t('image.viewer.in')));
   const level = document.createElement('div');
   level.className = 'image-zoom-level';
-  level.append(output, viewerButton('fit', t('image.viewer.fit'), t('image.viewer.fitLabel')),
-    viewerButton('actual', '100%', t('image.viewer.actual')));
+  // One button jumps between the two sizes, and names the one it goes to. Two buttons beside
+  // the readout said 100% three times when the fitted picture was already at its own size.
+  level.append(output, viewerButton('actual', '100%', t('image.viewer.actual')));
   tools.append(steps, level);
   return tools;
 }
@@ -83,14 +84,27 @@ export function bindImageZoom(viewport, image, tools, hint, preview = null) {
       output.textContent = Math.round(state.scale * state.width / image.naturalWidth * 100) + '%';
       tools.querySelector('[data-zoom-action="out"]').disabled = state.scale <= 1.001;
       tools.querySelector('[data-zoom-action="in"]').disabled = state.scale >= maximum() - .001;
-      tools.querySelector('[data-zoom-action="fit"]').setAttribute('aria-pressed', String(state.scale <= 1.001));
-      tools.querySelector('[data-zoom-action="actual"]').setAttribute('aria-pressed',
-        String(Math.abs(state.scale * state.width - image.naturalWidth) < 1));
+      drawSizeToggle();
     }
     if (!preview) return;
     const key = preview.brush ? 'image.preview.brushHelp' : preview.comparing
       ? 'image.preview.compareHelp' : state.scale > 1.001 ? 'image.preview.panHelp' : 'image.preview.help';
     hint.textContent = t(key);
+  }
+
+  // Fitted, the button offers the picture's own pixels; anywhere else, it offers Fit. A
+  // picture that fits at its own size has nowhere to go, and the readout already says 100%.
+  function drawSizeToggle() {
+    const button = tools.querySelector('.image-zoom-level button');
+    const fitted = state.scale <= 1.001;
+    const hide = fitted && Math.abs(state.width - image.naturalWidth) < 1;
+    // A press on Fit can hide the button it landed on. Focus moves to the picture, which
+    // takes the zoom keys, rather than falling to the page.
+    if (hide && !button.hidden && document.activeElement === button) viewport.focus({preventScroll: true});
+    button.hidden = hide;
+    button.dataset.zoomAction = fitted ? 'actual' : 'fit';
+    button.textContent = fitted ? '100%' : t('image.viewer.fit');
+    button.setAttribute('aria-label', fitted ? t('image.viewer.actual') : t('image.viewer.fitLabel'));
   }
 
   function fit() {

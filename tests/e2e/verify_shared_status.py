@@ -7,6 +7,7 @@ import uuid
 from functools import partial
 from itertools import pairwise
 
+from form_controls import fill_steps
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -38,7 +39,7 @@ with sync_playwright() as p:
             for cancel in ("#shared-operation-cancel",):
                 if page.locator("#advanced").get_attribute("open") is None:
                     page.locator("#advanced summary").click()
-                page.locator("#steps").fill("8")
+                fill_steps(page, "8")
                 prompt = f"restore {mode} {keeping} inputs after {cancel}"
                 page.locator("#prompt").fill(prompt)
                 before = page.evaluate("references.map(ref => ref.b64)")
@@ -73,16 +74,17 @@ with sync_playwright() as p:
         page.wait_for_function("count => references.length === count", arg=index)
     page.locator("label[for=each-each]").click()
     page.locator("#advanced summary").click()
-    page.locator("#steps").fill("8")
+    fill_steps(page, "8")
     page.locator("#prompt").fill("make the background green")
     page.evaluate("""() => {
       window.statusSamples = [];
       window.statusTimer = setInterval(() => {
         const panel = document.getElementById('shared-operation');
         if (panel.hidden) return;
-        const text = document.querySelector('#canvas .percent')?.textContent;
+        // The preview shows progress as the plate's exposure; the percentage is the bar's.
+        const exposed = document.querySelector('#canvas .card')?.style.getPropertyValue('--exposed');
         statusSamples.push({id: panel.dataset.operationId,
-          preview: text?.endsWith('%') ? parseInt(text) : null});
+          preview: exposed?.endsWith('%') ? parseFloat(exposed) : null});
       }, 25);
     }""")
     page.locator("#go").click()

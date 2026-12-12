@@ -8,6 +8,7 @@ Widths exercise layout behavior, not a claimed device viewport.
 import json
 import sys
 
+from form_controls import fill_steps
 from playwright.sync_api import expect, sync_playwright
 from voice_helpers import choose_voice_profile
 
@@ -56,7 +57,7 @@ def seed_result(page, workspace, field, generate, result):
     page.locator('.pane-switch [data-pane="controls"]').tap()
     if workspace == "image":
         page.locator("#advanced > summary").tap()
-        page.locator("#steps").fill("1")
+        fill_steps(page, "1")
         page.locator("#advanced > summary").tap()
     page.locator(field).fill("A short fold layout preview.")
     if workspace == "voice":

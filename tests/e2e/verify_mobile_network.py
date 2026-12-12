@@ -12,6 +12,7 @@ import re
 import sys
 import uuid
 
+from form_controls import fill_steps
 from playwright.sync_api import expect, sync_playwright
 from style_controls import open_style_section
 from voice_helpers import choose_voice_profile
@@ -60,7 +61,7 @@ def check_phone(engine, name, width):
     assert uuid.UUID(standalone).version == 4
     blank.close()
     page.locator("#advanced summary").tap()
-    page.locator("#steps").fill("1")
+    fill_steps(page, "1")
     page.locator("#advanced summary").tap()
     page.locator("#prompt").fill("A phone network preview.")
     page.locator("#go").tap()

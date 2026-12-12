@@ -203,8 +203,10 @@ def set_steps(page, steps):
     panel = page.locator("#advanced")
     if not panel.evaluate("el => el.open"):
         page.click("#advanced summary")
-    page.fill("#steps", str(steps))
-    page.dispatch_event("#steps", "input")
+    # A model that fixes its count, such as Turbo's 8, draws it as text and no slider.
+    if page.locator("#steps").is_visible():
+        page.fill("#steps", str(steps))
+        page.dispatch_event("#steps", "input")
     if panel.evaluate("el => el.open"):
         page.click("#advanced summary")
 
@@ -530,6 +532,13 @@ with sync_playwright() as playwright:
         == ("8", "8", "8"),
         turbo_steps,
     )
+    default.evaluate("document.getElementById('advanced').open = true")
+    check(
+        "and it states that count as text, with no slider that cannot move",
+        not default.locator("#steps").is_visible() and default.locator("#steps-value").inner_text().strip() == "8",
+        default.locator("#steps-value").inner_text(),
+    )
+    default.evaluate("document.getElementById('advanced').open = false")
     check(
         "and it offers the Look rows and the templates the base model has",
         default.locator("#look").is_visible() and default.locator("#templates-toggle").is_visible(),
@@ -920,15 +929,14 @@ with sync_playwright() as playwright:
         and page.locator("#shared-operation").get_by_role("button", name="Cancel", exact=True).count() == 1,
         page.locator("#go").aria_snapshot(),
     )
-    # The progress card is the page's own drawing of a run, and the module that
-    # draws it is new: its plate, its exposure and its percentage are what the
-    # real-run check reads, so the stub reads them here too. The exposure is the
-    # same reading as the percentage, held on the plate where the cascade picks
-    # it up, so the two are asserted against each other and not against a
-    # number. A step has to have landed for the percentage to read anything.
+    # The progress card is the page's own drawing of a run: its plate and its exposure.
+    # The percentage is the shared bar's alone, so the plate writes none, and its exposure
+    # moves once a step has landed.
     page.wait_for_function(
-        "() => { const p = document.querySelector('.card .percent');"
-        " return Boolean(p && p.textContent && p.textContent !== '0%'); }",
+        "() => { const p = document.getElementById('shared-operation-percent');"
+        " const card = document.querySelector('.card');"
+        " return Boolean(p.textContent && p.textContent !== '0%' && card"
+        " && parseFloat(card.style.getPropertyValue('--exposed')) > 0); }",
         timeout=30000,
     )
     card = page.evaluate(
@@ -936,15 +944,18 @@ with sync_playwright() as playwright:
              percent: document.querySelector('.card .percent').textContent,
              exposed: getComputedStyle(document.querySelector('.card .exposure'))
                .getPropertyValue('--exposed').trim(),
+             bar: document.getElementById('shared-operation-percent').textContent,
            })"""
     )
     check(
-        "the progress card paints the exposure the percentage reads",
+        "the progress card paints the exposure and leaves the percentage to the shared bar",
         page.locator(".card .plate").count() == 1
         and page.locator(".card .percent").count() == 1
         and page.locator(".card .edge").inner_text().strip() != ""
-        and card["exposed"] == card["percent"],
-        f"{card['percent']} shown, --exposed {card['exposed']}",
+        and card["percent"] == ""
+        and card["exposed"].endswith("%")
+        and card["bar"].endswith("%"),
+        f"plate {card['percent']!r}, --exposed {card['exposed']}, bar {card['bar']}",
     )
     page.wait_for_timeout(700)
     began = time.monotonic()
