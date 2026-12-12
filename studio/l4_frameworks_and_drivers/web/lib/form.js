@@ -88,8 +88,9 @@ function followModeChoices(preserveValues) {
 // its default the first time a mode applies it, because a range input never
 // starts empty: it reads as the middle of its range, and the new range clamps
 // that to a value that fits, such as 10 for a guidance of 1 to 10. A
-// choice param takes the mode's default on every switch, because a mode
-// switch starts over: an edit keeps the image's shape, a generate is square.
+// choice param takes the mode's default here. Size and resolution then follow
+// openModeChoices: a press on a mode tab gives each mode back its own last pick,
+// and its default only until it has one.
 function applyParams(preserveValues = false) {
   const form = page.el.form;
   form.querySelectorAll('[data-param]').forEach(function (node) {

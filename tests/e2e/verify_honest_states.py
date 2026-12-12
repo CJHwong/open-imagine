@@ -467,6 +467,69 @@ def run_words_reload_case(browser):
     context.close()
 
 
+def shade_of(page, element_id):
+    return page.evaluate(
+        """id => {
+          let node = document.getElementById(id), shade = 1;
+          while (node) { shade *= Number(getComputedStyle(node).opacity); node = node.parentElement; }
+          return shade;
+        }""",
+        element_id,
+    )
+
+
+def other_client_case(browser):
+    """D1: during another client's run, this tab's form is inert, so its prompt cannot take
+    typing. It must look held: a prompt that reads as live but takes no keys is a lie."""
+    use(browser, "image", "qwen_image_2_1")
+    owner = open_page(browser, "image")
+    owner.evaluate("document.getElementById('steps').value = '40'")
+    owner.fill("#prompt", "A blue cup on a table.")
+    owner.click("#go")
+    owner.wait_for_selector("#shared-operation:not([hidden])", timeout=15000)
+    for workspace, box in (("image", "prompt"), ("video", "video-prompt")):
+        other = open_page(browser, workspace)
+        other.wait_for_function("Boolean(sharedOperation) && document.getElementById('form').inert", timeout=10000)
+        other.wait_for_timeout(300)
+        shade = shade_of(other, box)
+        check(f"D1 {workspace}: another client's run dims this tab's prompt", shade < 1, shade)
+        other.close()
+    owner.click("#shared-operation-cancel")
+    owner.wait_for_function("!busy() && !sharedOperation", timeout=20000)
+    owner.close()
+
+
+def keep_mid_run_case(browser):
+    """D1: Keep turned on during a run keeps the words typed in that run across a reload."""
+    use(browser, "image", "qwen_image_2_1")
+    context = browser.new_context(viewport={"width": 1440, "height": 1000})
+    context.add_init_script(
+        "if (!sessionStorage.getItem('seeded')) { localStorage.setItem('studio-keep', 'off'); sessionStorage.setItem('seeded', '1'); }"
+    )
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(f"keep mid run: {error}"))
+    page.goto(f"{BASE}/?lang=en&workspace=image")
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.evaluate("document.getElementById('steps').value = '40'")
+    page.fill("#prompt", "A red kite.")
+    page.click("#go")
+    page.wait_for_selector("#shared-operation:not([hidden])", timeout=15000)
+    page.click("#prompt")
+    page.keyboard.press("End")
+    page.keyboard.type(" Over the sea.")
+    page.evaluate("setKeep(true)")
+    page.wait_for_timeout(1000)
+    page.reload()
+    page.wait_for_selector("#backend-toggle[aria-busy=false]")
+    page.wait_for_timeout(1500)
+    kept = page.input_value("#prompt")
+    check("D1 Keep turned on during a run keeps that run's words", kept == "A red kite. Over the sea.", kept)
+    if page.locator("#shared-operation-cancel").is_visible():
+        page.click("#shared-operation-cancel")
+    page.wait_for_function("!busy() && !sharedOperation", timeout=30000)
+    context.close()
+
+
 def main():
     with sync_playwright() as tool:
         browser = tool.chromium.launch()
@@ -485,6 +548,8 @@ def main():
             lambda browser: prompt_case(browser, True),
             lambda browser: prompt_case(browser, False),
             run_words_reload_case,
+            other_client_case,
+            keep_mid_run_case,
             video_prompt_case,
         ):
             try:

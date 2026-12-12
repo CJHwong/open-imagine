@@ -28,8 +28,10 @@ function createDrafts(page) {
   function changed(workspace, force = false) {
     if (applying || stateDepth || !page.keeping()) return;
     if (!force && paused.has(workspace)) return;
-    if (!force && page.blocked()) return keepRunPrompt(workspace);
     const name = key(workspace);
+    // A run that started with Keep off left no record; Keep turned on during it saves the form
+    // as it stands, so the words typed in that run survive a reload.
+    if (!force && page.blocked() && records[name]?.submitted) return keepRunPrompt(workspace);
     const next = record(page.snapshot(workspace));
     records[name] = next;
     const version = epoch;

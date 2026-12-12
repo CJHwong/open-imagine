@@ -3718,8 +3718,6 @@ class VideoStudio extends LitElement {
     }));
   }
 
-  // The empty stage's template shortcut follows the mode, so the page sets it the way it
-  // sets needsClip, and the stage redraws when the answer changes.
   // The empty stage asks for what the mode starts from: a clip for a mode that reads one, and
   // a prompt for a Generate, which has no source to select.
   setTakesClip(takes) {
@@ -3729,6 +3727,8 @@ class VideoStudio extends LitElement {
     this.renderPreview();
   }
 
+  // The empty stage's template shortcut follows the mode, so the page sets it the way it
+  // sets needsClip, and the stage redraws when the answer changes.
   setTemplateShortcut(offered) {
     const next = Boolean(offered);
     if (this.templateShortcut === next) return;

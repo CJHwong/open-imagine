@@ -1076,11 +1076,12 @@
   #form[data-panel-held=true] .controls #video-rewrite-toggle { pointer-events: auto; }
   /* The prompt boxes take typing during a run; only a rewrite, which writes into them, holds
      them. lib/form.js keeps the same rule for the keyboard. */
-  #form[data-panel-held=true]:not([data-prompt-held=true]) .controls :is(#prompt, #video-prompt) { pointer-events: auto; }
-  /* A box that takes typing does not look held: the panel dims around the prompt field. */
-  #form[data-panel-held=true]:not([data-prompt-held=true]) .controls { opacity: 1; }
-  #form[data-panel-held=true]:not([data-prompt-held=true]) .controls > :not(.mode-controls),
-  #form[data-panel-held=true]:not([data-prompt-held=true]) .mode-controls > :not(.prompt-field) { opacity: .58; }
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .controls :is(#prompt, #video-prompt) { pointer-events: auto; }
+  /* A box that takes typing does not look held: the panel dims around the prompt field. Another
+     client's run makes the whole form inert, so its prompt takes no keys and stays dimmed. */
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .controls { opacity: 1; }
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .controls > :not(.mode-controls),
+  #form[data-panel-held=true]:not([data-prompt-held=true]):not([inert]) .mode-controls > :not(.prompt-field) { opacity: .58; }
   .field { display: flex; flex-direction: column; gap: 8px; }
   /* One label row height in every panel: a row with a pill beside its label is 24 px, so a
      row without one keeps that height instead of pulling its field 6 px closer. */
