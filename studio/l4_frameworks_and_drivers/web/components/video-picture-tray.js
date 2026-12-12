@@ -96,10 +96,10 @@ const THUMBS = {picture: pictureThumb, video: videoThumb, audio: audioThumb};
 function moveButtons(entry, position, count) {
   const box = document.createElement('div');
   box.className = 'video-tray-move';
-  const up = iconButton('move-tray-entry', 'caret', t('video.tray.moveUp', {name: entry.name}),
-    {entryId: entry.id, step: '-1'}, 'video-kind-switch');
-  const down = iconButton('move-tray-entry', 'caret', t('video.tray.moveDown', {name: entry.name}),
-    {entryId: entry.id, step: '1'}, 'video-kind-switch');
+  const up = iconButton('move-tray-entry', 'tray-arrow', t('video.tray.moveUp', {name: entry.name}),
+    {entryId: entry.id, step: '-1'}, 'video-tray-step');
+  const down = iconButton('move-tray-entry', 'tray-arrow', t('video.tray.moveDown', {name: entry.name}),
+    {entryId: entry.id, step: '1'}, 'video-tray-step');
   up.querySelector('.control-label').textContent = t('video.tray.up');
   down.querySelector('.control-label').textContent = t('video.tray.down');
   up.classList.add('video-tray-up');
@@ -114,6 +114,8 @@ function entryRow(entry, position, count, {labels, unused, soundFor, switchFor})
   item.className = `video-audio video-picture video-tray-${entry.kind}`;
   item.dataset.entryId = entry.id;
   item.dataset.kind = entry.kind;
+  item.setAttribute('role', 'group');
+  item.setAttribute('aria-label', entry.name);
   const text = document.createElement('div');
   text.className = 'video-picture-text';
   const names = document.createElement('div');
@@ -128,23 +130,26 @@ function entryRow(entry, position, count, {labels, unused, soundFor, switchFor})
   const title = document.createElement('span');
   title.className = 'video-audio-name';
   title.textContent = entry.name;
-  const details = document.createElement('div');
-  details.className = 'video-tray-details';
-  details.append(facts(entry));
-  if (count > 1) details.append(moveButtons(entry, position, count));
-  text.append(names, title, details);
-  const sound = soundFor(entry);
-  if (sound) text.append(sound);
+  title.title = entry.name;
+  text.append(title, facts(entry), names);
+  item.append(THUMBS[entry.kind](entry), text, removeButton(entry));
+
+  const action = soundFor(entry) || switchFor(entry);
+  if (action || count > 1) {
+    const tools = document.createElement('div');
+    tools.className = 'video-tray-tools';
+    if (action) tools.append(action);
+    if (count > 1) tools.append(moveButtons(entry, position, count));
+    item.append(tools);
+  }
   const reason = unused.get(entry.id);
   if (reason) {
     item.classList.add('unused');
     const note = document.createElement('span');
     note.className = 'video-tray-unused';
     note.textContent = reason;
-    text.append(note);
+    item.append(note);
   }
-  const actions = [switchFor(entry), removeButton(entry)];
-  item.append(THUMBS[entry.kind](entry), text, ...actions.filter(Boolean));
   return item;
 }
 
@@ -160,9 +165,14 @@ export function renderReferenceTray(tray, {entries, busy, labels = new Map(), un
   soundFor = () => null, switchFor = () => null}) {
   const list = tray.querySelector('#video-pictures');
   const count = tray.querySelector('#video-picture-count');
+  // Toggling audio refreshes the labels twice, first locally and then with the plan.
+  const focusedSound = list.querySelector('.video-tray-sound:focus')?.dataset.entryId;
   list.replaceChildren();
   entries.forEach((entry, position) => list.append(
     entryRow(entry, position, entries.length, {labels, unused, soundFor, switchFor})));
+  if (focusedSound) {
+    list.querySelector(`.video-tray-sound[data-entry-id="${CSS.escape(focusedSound)}"]`)?.focus({preventScroll: true});
+  }
   if (busy) list.append(busy);
   count.textContent = countText(entries);
   tray.hidden = !entries.length && !busy;

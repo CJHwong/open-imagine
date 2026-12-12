@@ -1309,26 +1309,24 @@ class VideoStudio extends LitElement {
 
   soundSwitchFor(entry) {
     if (entry.kind !== 'video' || !this.takesClipSound()) return null;
-    const row = document.createElement('div');
-    row.className = 'video-tray-sound-row';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'pill video-tray-sound';
+    button.className = 'video-tray-sound';
     button.dataset.action = 'toggle-tray-sound';
     button.dataset.entryId = entry.id;
-    button.setAttribute('aria-pressed', String(Boolean(entry.withSound)));
-    button.textContent = t('video.tray.withSound');
-    const note = document.createElement('span');
-    note.className = 'caption video-tray-sound-note';
-    // A clip the page read as silent has no sound to send, so the switch says so and stays off.
-    if (entry.hasAudio === false) {
-      button.disabled = true;
-      note.textContent = t('video.tray.noSound');
-    } else {
-      note.textContent = entry.withSound ? t('video.tray.withSoundOn') : t('video.tray.withSoundOff');
+    button.disabled = entry.hasAudio === false;
+    button.setAttribute('role', 'switch');
+    button.setAttribute('aria-checked', String(!button.disabled && Boolean(entry.withSound)));
+    button.textContent = t(button.disabled ? 'video.tray.noSound' : 'video.tray.withSound');
+    if (!button.disabled) {
+      button.title = t(entry.withSound ? 'video.tray.withSoundOn' : 'video.tray.withSoundOff');
+      button.setAttribute('aria-description', button.title);
+      const track = document.createElement('span');
+      track.className = 'video-sound-track';
+      track.setAttribute('aria-hidden', 'true');
+      button.prepend(track);
     }
-    row.append(button, note);
-    return row;
+    return button;
   }
 
   async addPictureFiles(files, epoch = this.captureInputEpoch()) {

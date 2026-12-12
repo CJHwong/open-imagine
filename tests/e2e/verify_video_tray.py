@@ -248,13 +248,43 @@ def check_multimodal(browser, files):
     check("a sound shows its length", state["rows"][2]["facts"].startswith("4 s"), state["rows"][2]["facts"])
     wait_labels(page, [["<Picture 1>"], ["<Video 1>"], ["<Audio 1>"]], "each kind numbers on its own")
 
-    page.locator(".video-tray-sound").first.click()
+    rows = page.locator("#video-pictures .video-picture")
+    check(
+        "each reference is a group named for its file",
+        rows.evaluate_all(
+            """rows => rows.every(row => row.getAttribute('role') === 'group' &&
+            row.getAttribute('aria-label') === row.querySelector('.video-audio-name').textContent)"""
+        ),
+    )
+    for width in (1440, 600):
+        page.set_viewport_size({"width": width, "height": 1000})
+        sizes = rows.evaluate_all("""rows => rows.map(row => {
+          const arrows = row.querySelector('.video-tray-move').getBoundingClientRect();
+          const remove = row.querySelector('.video-audio-remove').getBoundingClientRect();
+          return [Math.round(remove.right - arrows.right), row.scrollWidth - row.clientWidth,
+            Math.min(...[...row.querySelectorAll('button')].map(button => button.offsetHeight))];
+        })""")
+        check(
+            f"at {width}px the arrows align with Remove and every action has room",
+            all(abs(dx) <= 1 and overflow <= 1 and height >= 44 for dx, overflow, height in sizes),
+            str(sizes),
+        )
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    sound = rows.nth(1).locator(".video-tray-sound")
+    check(
+        "the clip starts with its sound off",
+        sound.get_attribute("role") == "switch" and sound.get_attribute("aria-checked") == "false",
+    )
+    sound.focus()
+    sound.press("Space")
+    check("the clip shows that its sound is on", sound.get_attribute("aria-checked") == "true")
     wait_labels(
         page,
         [["<Picture 1>"], ["<Audio 1>", "<Video 1>"], ["<Audio 2>"]],
         "a clip's own sound takes an Audio label before its Video label",
     )
 
+    check("focus stays on the sound switch after relabelling", sound.evaluate("el => document.activeElement === el"))
     add(page, files["silent.mp4"], count=4)
     switches = page.locator(".video-tray-sound")
     check("a silent clip cannot send its sound", switches.nth(1).is_disabled())
