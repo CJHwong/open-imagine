@@ -160,8 +160,8 @@ with sync_playwright() as tool:
         owner.locator(".voice-template-field select").input_value() == "1.5",
     )
     check(
-        "the edit caption describes one edited take",
-        "Creates an edited clip" in owner.locator("#voice-go-sub").inner_text(),
+        "the edit caption says why it has no estimate",
+        owner.locator("#voice-go-sub").inner_text().strip() == "No estimate for automatic length",
     )
     with owner.expect_request(
         lambda request: request.url.endswith("/voice/operations") and request.method == "POST"

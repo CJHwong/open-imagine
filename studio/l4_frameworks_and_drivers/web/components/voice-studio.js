@@ -1373,12 +1373,20 @@ class VoiceStudio extends LitElement {
     return t('form.estimate.about', {time: spell(estimate.overhead + estimate.rtf * seconds)});
   }
 
+  // Image, Video and Music put an estimate under the run button, so Voice does too, and says
+  // why when it has none: a model that does not know how long its speech runs cannot price an
+  // automatic length.
+  noEstimateText() {
+    const automatic = this.hasParam('seconds') && !(Number(this.seconds) > 0);
+    return automatic ? t('voice.footer.noEstimateAutomatic') : t('voice.footer.noEstimate');
+  }
+
   footerTemplate() {
     const own = this.busy && this.ownOperationId;
     const stopping = own && (this.stopping || this.activeOperation?.status === 'stopping');
     const starting = this.busy && !this.ownOperationId;
     const state = stopping ? 'stopping' : starting ? 'starting' : own ? 'busy' : 'idle';
-    const caption = this.mode === 'edit' ? t('voice.footer.editCaption') : this.estimateText() || t('voice.footer.caption');
+    const caption = this.estimateText() || this.noEstimateText();
     // The shared status bar owns Cancel, so this button keeps its verb and waits.
     return html`<button id="voice-generate" class="run-button" type="button" data-state=${state} ?disabled=${starting || stopping || Boolean(own) || Boolean(this.reason)}
       @click=${() => this.generate()}>
