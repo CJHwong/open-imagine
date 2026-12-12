@@ -258,6 +258,25 @@ AUDIO = base64.b64encode(b"audio").decode()
             "setting.range",
             _music(setting="cfg_scale", low="0", high="5"),
         ),
+        # A value of the wrong type is named as a type fault, not as a range fault.
+        (
+            {"cfg_scale": "1"},
+            "cfg_scale must be a number between 0 and 5",
+            "setting.number",
+            _music(setting="cfg_scale"),
+        ),
+        (
+            {"cfg_scale": float("nan")},
+            "cfg_scale must be a number between 0 and 5",
+            "setting.number",
+            _music(setting="cfg_scale"),
+        ),
+        (
+            {"seed": 1.5},
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.whole",
+            _music(setting="seed"),
+        ),
         (
             {"transcription_task": "all"},
             "transcription_task must be full, melody-full or melody-vocal",

@@ -40,6 +40,10 @@ RECORD_FIELDS = frozenset(
         "batch_completed",
     )
 )
+# A refusal's code and values describe the failure the generic error hides, and a value can
+# name what the caller sent, so a private record keeps neither on disk.
+PLAIN_FIELDS = RECORD_FIELDS - {"error_code", "error_values"}
+
 REDACTED_FIELDS = {
     "prompt": "",
     "settings": {},
@@ -109,7 +113,7 @@ class EncryptedResultGateway:
         ]
 
     def save_record(self, record: dict[str, Any]) -> None:
-        record = {key: value for key, value in record.items() if key in RECORD_FIELDS}
+        record = {key: value for key, value in record.items() if key in PLAIN_FIELDS}
         if record.get("error"):
             record["error"] = "The private operation failed."
         with self._connection:

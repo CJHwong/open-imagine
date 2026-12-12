@@ -642,7 +642,8 @@
       transcription_task: 'keep'};
     function settingName(id, workspace) {
       if (typeof id !== 'string') return id;
-      const word = Object.hasOwn(SETTING_WORDS, id) ? SETTING_WORDS[id] : id.split('.').pop();
+      const last = id.split('.').pop();
+      const word = Object.hasOwn(SETTING_WORDS, last) ? SETTING_WORDS[last] : last;
       const keys = ['run.field.' + word, 'label.param.' + word, 'label.templatefield.' + word];
       if (workspace) keys.unshift(workspace + '.field.' + word);
       const key = keys.find(function (candidate) { return (strings[candidate] ?? fallback[candidate]) !== undefined; });
@@ -650,15 +651,22 @@
     }
     // Only a value past the maximum carries the model's note on where a larger one fits.
     const NOTED_CODES = new Set(['setting.range', 'setting.max']);
+    // Chinese text keeps a half-width space beside Latin letters and digits. A zh sentence holds
+    // {setting} with no space, since most setting words are Chinese, so a Latin word such as
+    // Top K gains its space here.
+    function spaced(text) {
+      if (!locale().startsWith('zh')) return text;
+      return text.replace(/([\u3400-\u9fff])([A-Za-z0-9])/g, '$1 $2').replace(/([A-Za-z0-9])([\u3400-\u9fff])/g, '$1 $2');
+    }
     function refusal(code, values, english) {
       if (!code) return english;
       const key = 'error.' + code;
       const text = t(key, Object.assign({}, values, {setting: settingName(values?.setting, values?.workspace)}));
       if (text === key) return english;
-      if (!values?.note || !NOTED_CODES.has(code)) return text;
+      if (!values?.note || !NOTED_CODES.has(code)) return spaced(text);
       // The note is found by its key, as the voice form finds it, and its English is the fallback.
       const note = values.note_key ? label('limit', values.note_key, values.note) : values.note;
-      return t('error.withNote', {message: text, note});
+      return spaced(t('error.withNote', {message: text, note}));
     }
     document.querySelectorAll('[data-i18n]').forEach(function (node) {
       const text = t(node.dataset.i18n);

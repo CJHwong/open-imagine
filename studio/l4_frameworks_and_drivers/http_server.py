@@ -1008,7 +1008,10 @@ def make_handler(
             except Exception as error:  # every failure reaches the page as one line
                 if as_json:
                     line = f"{type(error).__name__}: {error}"
-                    document = _not_ready(error, line) if isinstance(error, ModelNotReady) else {"error": line}
+                    if isinstance(error, ModelNotReady):
+                        document = _not_ready(error, line)
+                    else:
+                        document = {"error": line, **refusal_fields(error)}
                     return json.dumps(document, ensure_ascii=False)
                 return presenter.failure(error)
 

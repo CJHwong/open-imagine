@@ -684,6 +684,23 @@ def test_a_failed_rewrite_is_json_too(served):
     assert json.loads(body)["error"] == "InvalidJob: Write something to rewrite first."
 
 
+def test_a_coded_rewrite_refusal_carries_its_code_in_the_json(served, monkeypatch):
+    """The rewrite route answers in JSON, so its refusal carries the code the other routes send."""
+    from studio.l3_interface_adapters.controllers.form_controller import FormController
+
+    def refuse(self, form):
+        raise StudioError("prompt must be a string", "setting.string", setting="prompt")
+
+    monkeypatch.setattr(FormController, "rewrite", refuse)
+    status, content_type, body = call(served[1], "/rewrite", b"prompt=a pear&mode=generate")
+    assert (status, content_type) == (200, "application/json")
+    assert json.loads(body) == {
+        "error": "StudioError: prompt must be a string",
+        "error_code": "setting.string",
+        "error_values": {"setting": "prompt"},
+    }
+
+
 def test_a_post_to_an_unknown_path_is_a_plain_not_found(served):
     assert call(served[1], "/nope", b"") == (404, "text/plain", "not found")
 

@@ -63,3 +63,18 @@ def test_a_code_s_sentence_names_the_same_values_in_every_locale():
     ]
 
     assert differ == []
+
+
+def test_a_refusal_keeps_its_byte_unit_in_every_locale():
+    """32 MiB is not 32 MB: a sentence that names a size names it in the server's unit."""
+    tables = _tables()
+    unit = re.compile(r"\b(?:[KMGT]i?B)\b")
+    wrong = {
+        (locale, key): (unit.findall(tables["en"][key]), unit.findall(text))
+        for locale, table in tables.items()
+        for key, text in table.items()
+        if key.startswith("error.")
+        and key in tables["en"]
+        and sorted(unit.findall(text)) != sorted(unit.findall(tables["en"][key]))
+    }
+    assert wrong == {}

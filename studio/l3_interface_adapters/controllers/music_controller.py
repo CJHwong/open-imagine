@@ -135,7 +135,9 @@ def music_job(payload: Mapping, capabilities) -> MusicJob:
     if type(steps) is not int or steps not in capabilities.synthesis_steps:
         raise InvalidJob("steps must be 8, 16 or 32", "setting.choice", **_field("steps"))
     cfg_scale = payload.get("cfg_scale", 1.0)
-    if type(cfg_scale) not in (int, float) or not math.isfinite(cfg_scale) or not 0 <= cfg_scale <= 5:
+    if type(cfg_scale) not in (int, float) or not math.isfinite(cfg_scale):
+        raise InvalidJob("cfg_scale must be a number between 0 and 5", "setting.number", **_field("cfg_scale"))
+    if not 0 <= cfg_scale <= 5:
         raise InvalidJob(
             "cfg_scale must be a number between 0 and 5", "setting.range", **_field("cfg_scale", low="0", high="5")
         )
@@ -150,7 +152,9 @@ def music_job(payload: Mapping, capabilities) -> MusicJob:
     seed = payload.get("seed")
     if seed is None or seed == "":
         seed = secrets.randbelow(2**32)
-    if type(seed) is not int or not 0 <= seed < 2**32:
+    if type(seed) is not int:
+        raise InvalidJob("seed must be a whole number between 0 and 4294967295", "setting.whole", **_field("seed"))
+    if not 0 <= seed < 2**32:
         raise InvalidJob(
             "seed must be a whole number between 0 and 4294967295",
             "setting.range",
