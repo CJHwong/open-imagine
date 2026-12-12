@@ -1149,6 +1149,8 @@
       voiceStudio.finishRecording?.();
       voiceStudio.pausePlayback?.();
     }
+    // The soundtrack plays in a detached player that no pane hides, so leaving Video stops it.
+    if (mediaMode === 'video' && next !== 'video') videoStudio.stopSlotPlayback?.();
     if (mediaMode !== next) guide?.close(false);
     if (mediaMode !== next) toastHost?.clearNotices();
     mediaMode = next;
@@ -4323,7 +4325,9 @@
     if (mediaMode === 'video') return STUDIO.video;
     if (mediaMode === 'music') return STUDIO.music;
     if (mediaMode === 'voice') return STUDIO.voice;
-    return { backend: STUDIO.backend, backends: STUDIO.backends };
+    // The image model's modes live on STUDIO itself; the Help reads them to list only the
+    // rows this model offers.
+    return { backend: STUDIO.backend, backends: STUDIO.backends, capabilities: { modes: STUDIO.modes } };
   }
 
   function renderBackendSelector() {

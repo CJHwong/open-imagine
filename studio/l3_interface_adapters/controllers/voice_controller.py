@@ -51,6 +51,8 @@ class VoiceController:
 
     def run_batch(self, payloads, completed, started, cancelled):
         backend_id, capabilities = self._selected(payloads[0])
+        if len(payloads) > capabilities.max_batch:
+            raise InvalidJob(f"A Voice batch takes at most {capabilities.max_batch} takes.")
         jobs = [voice_job(payload, capabilities) for payload in payloads]
         return self._run.execute_batch(jobs, completed, started, backend_id)
 

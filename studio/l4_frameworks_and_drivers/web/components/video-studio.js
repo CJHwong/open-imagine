@@ -18,6 +18,7 @@ import {navigate} from '../lib/navigation.js';
 import {importBusyTile, isImageFile, readImageFile} from '../lib/image-import.js';
 import {insertLabel, labelButton, relabelPrompt, renderReferenceTray, strayLabels} from './video-picture-tray.js';
 import {clipFacts, clipHasSound, trackSeconds} from '../lib/media-facts.js';
+import './audio-card.js';
 
 let nextClipId = 1;
 // A public result stays on the server ten minutes at most, and less once its limits fill
@@ -217,6 +218,7 @@ function withEntryUrl(entry) {
 
 function releaseEntryUrl(entry) {
   if (entry.url) URL.revokeObjectURL(entry.url);
+  if (entry.thumbnailUrl) URL.revokeObjectURL(entry.thumbnailUrl);
 }
 
 function videoExportMetadata(clip, file) {
@@ -281,6 +283,9 @@ class VideoStudio extends LitElement {
   clipsWithKeyframes = false;
   // The clip or track that plays in its tray row, one at a time.
   trayPlayer = null;
+  slotPlayer = null;
+  entryThumbnailsPending = new Set();
+  audioSeconds = new WeakMap();
   // On an empty form of a one-kind model, what the next image becomes.
   intakeKind = 'picture';
   referenceAudio = false;
@@ -556,6 +561,28 @@ class VideoStudio extends LitElement {
     });
   }
 
+  // A reference clip's thumb is a <video> that a browser may leave blank until it plays, so
+  // it gets the source slot's first frame as its poster (V-19).
+  // A sound toggle or a stale result replaces the entry with a copy while the frame is read,
+  // so the capture is keyed by the entry's id and lands on the entry that holds it now.
+  createEntryThumbnail(entry) {
+    const id = entry.id;
+    if (this.entryThumbnailsPending.has(id)) return;
+    this.entryThumbnailsPending.add(id);
+    createVideoThumbnail(entry.url).then((thumbnail) => {
+      this.entryThumbnailsPending.delete(id);
+      const current = this.trayEntries.find((one) => one.id === id);
+      if (!current) return;
+      current.thumbnailUrl = URL.createObjectURL(thumbnail);
+      this.renderPictures();
+    }).catch((error) => {
+      this.entryThumbnailsPending.delete(id);
+      const current = this.trayEntries.find((one) => one.id === id);
+      if (current) current.thumbnailError = true;
+      console.warn('The reference clip has no thumbnail:', error);
+    });
+  }
+
   createThumbnail(clip) {
     // A source clip wants one too, and a redraw arrives per state change, so the flag
     // keeps a second capture off a clip whose first one is still running.
@@ -696,7 +723,7 @@ class VideoStudio extends LitElement {
   inputSnapshot() {
     const clip = this.clips.find(item => item.id === this.editTargetId);
     // `pictures` stays beside `tray` so a draft read by an older page still finds them.
-    const tray = this.trayEntries.map(({url, thumbnailUrl, previewing, ...kept}) => kept);
+    const tray = this.trayEntries.map(({url, thumbnailUrl, thumbnailError, previewing, ...kept}) => kept);
     return {imageReferences: this.imageReferences, pictures: this.pictures, tray, audio: this.audio, audioRole: this.audioRole,
       clip: clip ? {id: clip.id, kind: clip.kind, name: clip.name, duration: clip.duration,
         metadata: clip.metadata, createdAt: clip.createdAt, nativeMetadata: clip.nativeMetadata,
@@ -1263,6 +1290,8 @@ class VideoStudio extends LitElement {
     // run switches every image with the choice above the trays.
     const mixes = this.picturesWithKeyframes && !this.needsClip;
     const unused = this.unusedEntries();
+    this.trayEntries.filter((entry) => entry.kind === 'video' && entry.url && !entry.thumbnailUrl && !entry.thumbnailError)
+      .forEach((entry) => this.createEntryThumbnail(entry));
     renderReferenceTray(tray, {entries: this.trayEntries, busy, labels: this.planLabels, unused,
       soundFor: (entry) => this.soundSwitchFor(entry),
       switchFor: (entry) => {
@@ -1459,6 +1488,7 @@ class VideoStudio extends LitElement {
 
   clearAudio() {
     if (!this.audio) return;
+    this.stopSlotPlayback();
     this.audio = null;
     // A start belongs to the track it was set for; the next track starts at its beginning.
     this.audioStart = 0;
@@ -1531,6 +1561,53 @@ class VideoStudio extends LitElement {
     return payload;
   }
 
+  // The soundtrack plays in its own player, so a press previews the track the run will use.
+  // A track that leaves the slot stops it.
+  toggleSlotPlayback() {
+    const file = this.audio?.file;
+    if (!file) return;
+    if (this.slotPlayer && !this.slotPlayer.paused) { this.stopSlotPlayback(); return; }
+    this.stopSlotPlayback();
+    const player = new Audio(URL.createObjectURL(file));
+    this.slotPlayer = player;
+    player.addEventListener('ended', () => this.stopSlotPlayback(), {once: true});
+    player.addEventListener('play', () => this.paintSlotPlayback());
+    player.play().catch(error => {
+      this.stopSlotPlayback();
+      this.setError(t('audio.error.play_failed'));
+      console.warn('The soundtrack did not play:', error);
+    });
+  }
+
+  stopSlotPlayback() {
+    const player = this.slotPlayer;
+    this.slotPlayer = null;
+    if (player) {
+      player.pause();
+      URL.revokeObjectURL(player.src);
+    }
+    this.paintSlotPlayback();
+  }
+
+  slotPlaying() {
+    return Boolean(this.slotPlayer && !this.slotPlayer.paused);
+  }
+
+  paintSlotPlayback() {
+    const card = document.querySelector('#video-audios audio-card');
+    if (card) card.playing = this.slotPlaying();
+  }
+
+  // A draft, a switch and a result each hand over a file and no length, so the length is read
+  // off the file when the card shows it, once per file.
+  measureAudio(file, card) {
+    if (!file) return;
+    if (!this.audioSeconds.has(file)) this.audioSeconds.set(file, trackSeconds(file));
+    this.audioSeconds.get(file)
+      .then(seconds => { if (this.audio?.file === file) card.seconds = seconds; })
+      .catch(error => console.warn('The soundtrack length could not be read:', error));
+  }
+
   renderAudio() {
     const tray = document.getElementById('video-audio-tray');
     const list = document.getElementById('video-audios');
@@ -1547,40 +1624,14 @@ class VideoStudio extends LitElement {
     tray.setAttribute('aria-label', t(named));
     list.replaceChildren();
     if (!this.audio) return;
-    const row = document.createElement('div');
-    row.className = 'video-audio';
-    const picture = document.createElement('div');
-    picture.className = 'video-audio-picture';
-    const badge = document.createElement('span');
-    badge.className = 'video-audio-badge';
-    badge.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>';
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'video-audio-remove labeled-action icon-only';
-    remove.dataset.action = 'remove-audio';
-    remove.setAttribute('aria-label', t('video.audio.remove', {name: this.audio.name}));
-    remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span class="control-label"></span>';
-    remove.querySelector('.control-label').textContent = t('ui.action.remove');
-    picture.append(badge);
-    const name = document.createElement('span');
-    name.className = 'video-audio-name';
-    name.textContent = this.audio.name;
-    const text = document.createElement('div');
-    text.className = 'video-picture-text';
-    text.append(name);
-    const unused = this.driveUnused();
-    row.classList.toggle('unused', Boolean(unused));
-    if (unused) {
-      const note = document.createElement('span');
-      note.className = 'video-tray-unused';
-      note.textContent = unused;
-      text.append(note);
-    }
     const actions = [];
     if (this.trayKinds.audio && !this.needsClip) actions.push(this.roleButton('drive-to-sound', t('video.audio.toReference'),
       t('video.audio.toReferenceLabel', {name: this.audio.name}), {}, this.trayKindBlock('audio')));
-    row.append(picture, text, ...actions, remove);
-    list.append(row);
+    const card = document.createElement('audio-card');
+    Object.assign(card, {name: this.audio.name, unused: this.driveUnused() || '', actions, playing: this.slotPlaying(),
+      playAction: 'play-audio', removeAction: 'remove-audio', removeLabel: t('video.audio.remove', {name: this.audio.name})});
+    this.measureAudio(this.audio.file, card);
+    list.append(card);
     if (this.driveKind && this.driveKind.start_offset) list.append(this.trackStart());
   }
 
@@ -2679,6 +2730,7 @@ class VideoStudio extends LitElement {
     if (action === 'remove-clip') this.removeClip(control.dataset.clipId);
     if (action === 'clear-edit-target') this.clearEditTarget();
     if (action === 'remove-audio') this.clearAudio();
+    if (action === 'play-audio') this.toggleSlotPlayback();
     if (action === 'download-all-videos') this.downloadAllVideos();
     if (action === 'clear-video-gallery') this.clearVideoGallery();
     if (action === 'select-clip') this.selectClip(control.dataset.clipId);
