@@ -7,6 +7,7 @@ from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import
     auk_capabilities,
     auk_cuda_capabilities,
 )
+from tests.support.refusals import unwritable
 from tests.support.voice_audio import wav
 
 
@@ -514,3 +515,244 @@ def test_a_voice_batch_over_max_batch_is_refused_before_any_run():
     with pytest.raises(InvalidJob, match="A Voice batch takes at most 2 takes"):
         controller.run_batch([payload, payload, payload], Mock(), Mock(), Mock())
     assert run.execute_batch.call_count == 1
+
+
+def _reference(seconds=1.0):
+    return {"wav_base64": base64.b64encode(wav(seconds=seconds)).decode()}
+
+
+def _drama():
+    from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
+
+    return drama_capabilities()
+
+
+DESIGN = {"mode": "design", "text": "Hello", "voice": "warm"}
+EDIT = {"mode": "edit", "reference": _reference()}
+
+
+# Each refusal keeps its English for an API client and carries a code with its values, so a
+# page writes the same rule in its own language. A limit note travels as note and note_key.
+@pytest.mark.parametrize(
+    ("payload", "capabilities", "english", "code", "values"),
+    [
+        (
+            {**DESIGN, "backend": "other"},
+            None,
+            "backend must be auk_flash",
+            "voice.backend_match",
+            {"backend": "auk_flash"},
+        ),
+        (
+            {**DESIGN, "mode": "sing"},
+            None,
+            "AuK Flash has no sing mode",
+            "mode.unsupported",
+            {"model": "AuK Flash", "mode": "sing"},
+        ),
+        (
+            {**DESIGN, "text": ""},
+            None,
+            "text must contain between 1 and 20000 characters",
+            "setting.length",
+            {"setting": "text", "low": "1", "high": "20000"},
+        ),
+        ({**DESIGN, "voice": 4}, None, "voice must contain text", "setting.text", {"setting": "voice"}),
+        ({**DESIGN, "voice": " "}, None, "Describe the voice to build in Voice description.", "voice.design_voice", {}),
+        (
+            {"mode": "clone", "text": "Hi"},
+            None,
+            "Clone needs at least 1 reference clip",
+            "voice.references_min",
+            {"mode": "Clone", "count": "1", "clips": "1 reference clip"},
+        ),
+        (
+            {**DESIGN, "reference": _reference()},
+            None,
+            "Design takes at most 0 reference clips",
+            "voice.references_max",
+            {"mode": "Design", "count": "0", "clips": "0 reference clips"},
+        ),
+        (
+            {"mode": "clone", "text": "Hi", "ref_text": "Hello", "reference": _reference(16)},
+            _drama,
+            "The Drama-3 reference must be 15 seconds or shorter.",
+            "voice.reference_seconds",
+            {"model": "Drama-3", "high": "15"},
+        ),
+        (
+            {"mode": "clone", "text": "Hi", "reference": _reference(65)},
+            lambda: auk_cuda_capabilities("base"),
+            "The AuK reference must be 64.5 seconds or shorter. "
+            "AuK Flash takes references up to 120 seconds and runs much faster.",
+            "voice.reference_seconds",
+            {
+                "model": "AuK",
+                "high": "64.5",
+                "note": "AuK Flash takes references up to 120 seconds and runs much faster.",
+                "note_key": "auk_base.reference",
+            },
+        ),
+        (
+            {"mode": "clone", "text": "Hi", "ref_text": " ", "reference": _reference()},
+            _drama,
+            "ref_text must contain text",
+            "setting.text",
+            {"setting": "ref_text"},
+        ),
+        (
+            {**DESIGN, "seed": -1},
+            None,
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.range",
+            {"setting": "seed", "low": "0", "high": "4294967295"},
+        ),
+        (
+            {**EDIT, "template": "missing"},
+            None,
+            "Choose an offered Voice template for this mode.",
+            "voice.template",
+            {},
+        ),
+        (
+            {**EDIT, "template": "Speed", "template_values": []},
+            None,
+            "template_values must be an object.",
+            "setting.object",
+            {"setting": "template_values"},
+        ),
+        (
+            {**EDIT, "template": "Speed", "template_values": {"typo": "1.5", "also": "2"}},
+            None,
+            "Unknown template fields: also, typo",
+            "voice.template_fields",
+            {"fields": "also, typo"},
+        ),
+        (
+            {**EDIT, "template": "Speed", "template_locale": 4},
+            None,
+            "template_locale must be a language code",
+            "voice.template_locale",
+            {},
+        ),
+        (
+            {**EDIT, "template": "Replace words", "template_values": {"original": 4, "new": "green"}},
+            None,
+            "original must contain text.",
+            "setting.text",
+            {"setting": "original"},
+        ),
+        (
+            {**EDIT, "template": "Replace words", "template_values": {"original": "", "new": "green"}},
+            None,
+            "Fill the original template field.",
+            "voice.template_blank",
+            {"setting": "original"},
+        ),
+        (
+            {"mode": "clone", "text": "Hi", "reference": {"wav": ""}},
+            None,
+            "reference must contain wav_base64",
+            "voice.reference_wav",
+            {},
+        ),
+        (
+            {"mode": "clone", "text": "Hi", "reference": {"wav_base64": base64.b64encode(b"not audio").decode()}},
+            None,
+            "The voice reference must contain readable audio.",
+            "voice.reference_unreadable",
+            {},
+        ),
+        (
+            {"mode": "clone", "text": "Hi", "reference": _reference(0)},
+            None,
+            "The voice reference must contain at most 120 seconds of finite audio.",
+            "voice.reference_length",
+            {},
+        ),
+        (
+            {"mode": "edit", "text": "Slow down.", "reference": _reference(60.5)},
+            lambda: auk_cuda_capabilities("base"),
+            "An edit with no seconds runs as long as its reference, and AuK edits at most 60 seconds. "
+            f"Set seconds to 60 or less. {BASE_CALL_NOTE}",
+            "voice.edit_seconds",
+            {"model": "AuK", "high": "60", "note": BASE_CALL_NOTE, "note_key": "auk_base.seconds"},
+        ),
+        (
+            {**EDIT, "template": "Speed", "template_values": {"speed": "0.5"}, "reference": _reference(31)},
+            lambda: auk_cuda_capabilities("base"),
+            "At 0.5x the Speed template makes this edit 62 seconds long, and AuK edits at most 60 seconds. "
+            f"Choose a faster speed or a shorter reference. {BASE_CALL_NOTE}",
+            "voice.template_seconds",
+            {
+                "factor": "0.5",
+                "template": "Speed",
+                "mode": "edit",
+                "seconds": "62",
+                "model": "AuK",
+                "high": "60",
+                "note": BASE_CALL_NOTE,
+                "note_key": "auk_base.seconds",
+            },
+        ),
+        (
+            {**EDIT, "template": "Speed", "template_values": {"speed": "0.5"}, "reference": _reference(61)},
+            None,
+            "At 0.5x the Speed template makes this edit 122 seconds long, and AuK Flash edits at most 120 seconds. "
+            "Choose a faster speed or a shorter reference.",
+            "voice.template_seconds",
+            {
+                "factor": "0.5",
+                "template": "Speed",
+                "mode": "edit",
+                "seconds": "122",
+                "model": "AuK Flash",
+                "high": "120",
+            },
+        ),
+    ],
+)
+def test_each_refusal_keeps_its_english_and_carries_a_code(payload, capabilities, english, code, values):
+    from studio.l3_interface_adapters.controllers.voice_controller import voice_job as parse
+
+    with pytest.raises(InvalidJob) as refused:
+        parse(payload, capabilities() if capabilities else auk_capabilities("flash"))
+
+    assert (str(refused.value), refused.value.code, refused.value.values) == (english, code, values)
+    assert unwritable(refused.value) == []
+
+
+def test_an_oversize_reference_carries_a_code(monkeypatch):
+    import studio.l3_interface_adapters.controllers.voice_controller as module
+
+    monkeypatch.setattr(module, "MAX_AUDIO_BYTES", 1)
+    with pytest.raises(InvalidJob) as refused:
+        voice_job({"mode": "clone", "text": "Hello", "reference": _reference()})
+
+    assert (str(refused.value), refused.value.code) == ("The voice reference exceeds 32 MiB.", "voice.reference_size")
+
+
+def test_the_controller_s_own_refusals_carry_a_code():
+    from unittest.mock import Mock
+
+    from studio.l3_interface_adapters.controllers.voice_controller import VoiceController
+
+    catalog = Mock()
+    catalog.active_id.return_value = "auk_flash"
+    catalog.get.return_value.capabilities.return_value = auk_capabilities("flash")
+    controller = VoiceController(Mock(), None, catalog=catalog)
+    refusals = []
+    for attempt in (
+        lambda: controller.model_capabilities(4),
+        lambda: controller.run({**DESIGN, "backend": ""}),
+        lambda: controller.run_batch([DESIGN] * 17, Mock(), Mock(), Mock()),
+    ):
+        with pytest.raises(InvalidJob) as refused:
+            attempt()
+        refusals.append((str(refused.value), refused.value.code, refused.value.values))
+
+    assert refusals == [
+        ("backend must be a Voice model id", "voice.backend", {}),
+        ("backend must be a nonempty Voice model id", "voice.backend_empty", {}),
+        ("A Voice batch takes at most 16 takes.", "voice.batch", {"high": "16"}),
+    ]

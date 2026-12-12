@@ -29,7 +29,7 @@ class VoiceController:
     def _backend_id(self, payload):
         backend_id = payload.get("backend", self.active_id())
         if not isinstance(backend_id, str) or not backend_id:
-            raise InvalidJob("backend must be a nonempty Voice model id")
+            raise InvalidJob("backend must be a nonempty Voice model id", "voice.backend_empty")
         return backend_id
 
     def _selected(self, payload):
@@ -52,7 +52,11 @@ class VoiceController:
     def run_batch(self, payloads, completed, started, cancelled):
         backend_id, capabilities = self._selected(payloads[0])
         if len(payloads) > capabilities.max_batch:
-            raise InvalidJob(f"A Voice batch takes at most {capabilities.max_batch} takes.")
+            raise InvalidJob(
+                f"A Voice batch takes at most {capabilities.max_batch} takes.",
+                "voice.batch",
+                high=str(capabilities.max_batch),
+            )
         jobs = [voice_job(payload, capabilities) for payload in payloads]
         return self._run.execute_batch(jobs, completed, started, backend_id)
 
@@ -74,7 +78,7 @@ class VoiceController:
 
     def model_capabilities(self, backend_id=""):
         if not isinstance(backend_id, str):
-            raise InvalidJob("backend must be a Voice model id")
+            raise InvalidJob("backend must be a Voice model id", "voice.backend")
         backend_id = backend_id or self.active_id()
         if self._catalog is not None:
             return self._catalog.get(backend_id).capabilities()
@@ -101,27 +105,38 @@ class VoiceController:
 
 def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     if payload.get("backend", capabilities.backend_id) != capabilities.backend_id:
-        raise InvalidJob(f"backend must be {capabilities.backend_id}")
+        raise InvalidJob(
+            f"backend must be {capabilities.backend_id}", "voice.backend_match", backend=capabilities.backend_id
+        )
     mode = capabilities.mode(str(payload.get("mode") or capabilities.default_mode))
     template, fields, text_template = _template_fields(payload, mode)
     text = payload.get("text", payload.get("prompt", ""))
     if template is not None and template.target == "text":
         text = text_template
     if not isinstance(text, str) or not text.strip() or len(text) > 20000:
-        raise InvalidJob("text must contain between 1 and 20000 characters")
+        raise InvalidJob(
+            "text must contain between 1 and 20000 characters", "setting.length", setting="text", low="1", high="20000"
+        )
     for param in mode.params:
         if param.kind == "text" and param.id in payload and not isinstance(payload[param.id], str):
-            raise InvalidJob(f"{param.id} must contain text")
+            raise InvalidJob(f"{param.id} must contain text", "setting.text", setting=param.id)
     options = _options(mode, payload, capabilities)
     if template is not None and template.target == "voice":
         options["voice"] = text_template
     if mode.id == "design" and not str(options.get("voice", "")).strip():
-        raise InvalidJob("Describe the voice to build in Voice description.")
+        raise InvalidJob("Describe the voice to build in Voice description.", "voice.design_voice")
     references: tuple[ReferenceAudio, ...] = (_reference(payload["reference"]),) if payload.get("reference") else ()
     mode.check_references(len(references))
     if references and references[0].seconds > capabilities.max_reference_seconds:
-        limit = f"The {capabilities.name} reference must be {capabilities.max_reference_seconds:g} seconds or shorter."
-        raise InvalidJob(f"{limit} {capabilities.reference_limit_note}".strip())
+        high = f"{capabilities.max_reference_seconds:g}"
+        limit = f"The {capabilities.name} reference must be {high} seconds or shorter."
+        raise InvalidJob(
+            f"{limit} {capabilities.reference_limit_note}".strip(),
+            "voice.reference_seconds",
+            model=capabilities.name,
+            high=high,
+            **_note(capabilities.reference_limit_note, f"{capabilities.backend_id}.reference"),
+        )
     if template is not None and template.length_by and options.get("seconds", 0) == 0:
         options["seconds"] = _template_seconds(template, fields, next(iter(references)).seconds, mode, capabilities)
     _check_edit_call(mode, options, references, capabilities)
@@ -129,7 +144,13 @@ def voice_job(payload: Mapping, capabilities) -> SpeechJob:
     if seed is None or seed == "":
         seed = secrets.randbelow(2**32)
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**32:
-        raise InvalidJob("seed must be a whole number between 0 and 4294967295")
+        raise InvalidJob(
+            "seed must be a whole number between 0 and 4294967295",
+            "setting.range",
+            setting="seed",
+            low="0",
+            high="4294967295",
+        )
     return SpeechJob(mode.id, text.strip(), seed, options, references)
 
 
@@ -144,6 +165,12 @@ def _options(mode, payload, capabilities):
         raise
 
 
+def _note(note: str, key: str) -> dict[str, str]:
+    """A model's limit note, and the key a page finds its translation by. A model with no note
+    adds neither."""
+    return {"note": note, "note_key": key} if note else {}
+
+
 def _template_seconds(template, fields, reference_seconds, mode, capabilities):
     """The call length a template derives from the reference, refused with its cause past the limit."""
     specification = next(param for param in mode.params if param.id == "seconds")
@@ -151,10 +178,19 @@ def _template_seconds(template, fields, reference_seconds, mode, capabilities):
     seconds = reference_seconds / float(factor)
     limit = specification.maximum
     if limit is not None and seconds > limit:
+        length = f"{math.ceil(seconds * 10) / 10:g}"
         raise InvalidJob(
-            f"At {factor}x the {template.name} template makes this {mode.id} {math.ceil(seconds * 10) / 10:g} seconds long, and "
+            f"At {factor}x the {template.name} template makes this {mode.id} {length} seconds long, and "
             f"{capabilities.name} {mode.id}s at most {limit:g} seconds. Choose a faster speed or a shorter "
-            f"reference. {specification.limit_note}".strip()
+            f"reference. {specification.limit_note}".strip(),
+            "voice.template_seconds",
+            factor=str(factor),
+            template=template.name,
+            mode=mode.id,
+            seconds=length,
+            model=capabilities.name,
+            high=f"{limit:g}",
+            **_note(specification.limit_note, f"{capabilities.backend_id}.seconds"),
         )
     return specification.parse(str(seconds))
 
@@ -169,7 +205,11 @@ def _check_edit_call(mode, options, references, capabilities) -> None:
         return
     raise InvalidJob(
         f"An edit with no seconds runs as long as its reference, and {capabilities.name} edits at most "
-        f"{limit:g} seconds. Set seconds to {limit:g} or less. {specification.limit_note}".strip()
+        f"{limit:g} seconds. Set seconds to {limit:g} or less. {specification.limit_note}".strip(),
+        "voice.edit_seconds",
+        model=capabilities.name,
+        high=f"{limit:g}",
+        **_note(specification.limit_note, f"{capabilities.backend_id}.seconds"),
     )
 
 
@@ -178,16 +218,17 @@ def _template_fields(payload, mode):
         return None, {}, ""
     template = next((item for item in mode.templates if item.name == payload["template"]), None)
     if template is None:
-        raise InvalidJob("Choose an offered Voice template for this mode.")
+        raise InvalidJob("Choose an offered Voice template for this mode.", "voice.template")
     values = payload.get("template_values", {})
     if not isinstance(values, Mapping):
-        raise InvalidJob("template_values must be an object.")
+        raise InvalidJob("template_values must be an object.", "setting.object", setting="template_values")
     unknown = set(values) - {field.id for field in template.fields}
     if unknown:
-        raise InvalidJob("Unknown template fields: " + ", ".join(sorted(map(str, unknown))))
+        fields = ", ".join(sorted(map(str, unknown)))
+        raise InvalidJob("Unknown template fields: " + fields, "voice.template_fields", fields=fields)
     locale = payload.get("template_locale", "en")
     if not isinstance(locale, str):
-        raise InvalidJob("template_locale must be a language code")
+        raise InvalidJob("template_locale must be a language code", "voice.template_locale")
     translated = next((item for item in template.translations if item.locale.lower() == locale.lower()), None)
     localized_fields = {field.id: field for field in translated.fields} if translated else {}
     parsed = {}
@@ -204,29 +245,31 @@ def _template_fields(payload, mode):
 
 def _template_value(field, value):
     if field.kind == "text" and not isinstance(value, str):
-        raise InvalidJob(f"{field.id} must contain text.")
+        raise InvalidJob(f"{field.id} must contain text.", "setting.text", setting=field.id)
     parsed = field.parse(str(value) if value is not None else None)
     if field.kind == "text" and not parsed:
-        raise InvalidJob(f"Fill the {field.id} template field.")
+        raise InvalidJob(f"Fill the {field.id} template field.", "voice.template_blank", setting=field.id)
     return parsed
 
 
 def _reference(reference) -> ReferenceAudio:
     if not isinstance(reference, Mapping) or not isinstance(reference.get("wav_base64"), str):
-        raise InvalidJob("reference must contain wav_base64")
+        raise InvalidJob("reference must contain wav_base64", "voice.reference_wav")
     encoded = reference["wav_base64"].split(",")[-1]
     if len(encoded) > MAX_AUDIO_BYTES * 4 // 3 + 4:
-        raise InvalidJob("The voice reference exceeds 32 MiB.")
+        raise InvalidJob("The voice reference exceeds 32 MiB.", "voice.reference_size")
     try:
         raw = base64.b64decode(encoded, validate=True)
         if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
             raise ValueError("The reference is not WAV.")
         samples, rate = soundfile.read(io.BytesIO(raw), dtype="float32", always_2d=True)
     except (ValueError, binascii.Error, RuntimeError, soundfile.LibsndfileError):
-        raise InvalidJob("The voice reference must contain readable audio.") from None
+        raise InvalidJob("The voice reference must contain readable audio.", "voice.reference_unreadable") from None
     seconds = len(samples) / rate
     if not 0 < seconds <= 120 or not np.isfinite(samples).all():
-        raise InvalidJob("The voice reference must contain at most 120 seconds of finite audio.")
+        raise InvalidJob(
+            "The voice reference must contain at most 120 seconds of finite audio.", "voice.reference_length"
+        )
     output = io.BytesIO()
     soundfile.write(output, samples.mean(axis=1), rate, format="WAV", subtype="PCM_16")
     return ReferenceAudio(output.getvalue(), seconds, rate)
