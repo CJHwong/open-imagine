@@ -57,6 +57,21 @@ Future<bool> installPage({
   return false;
 }
 
+const MethodChannel _webView = MethodChannel('open_imagine/webview');
+
+/// Android WebView draws a large grey play image over a clip until its first frame or the
+/// page's own poster arrives. The native side replaces that image with a blank one. The
+/// image is presentation only, so a failure here never stops the page from opening.
+Future<void> blankVideoPoster(int webViewIdentifier) async {
+  try {
+    await _webView.invokeMethod<void>('blankVideoPoster', {
+      'webView': webViewIdentifier,
+    });
+  } on Object catch (error) {
+    debugPrint('The WebView keeps its default video poster ($error).');
+  }
+}
+
 /// How long one load of the page may take before it counts as stuck.
 const Duration pageLoadLimit = Duration(seconds: 20);
 
@@ -283,6 +298,9 @@ class _StudioPageState extends State<StudioPage> {
       if (platform is AndroidWebViewController) {
         await platform.setOnShowFileSelector(_inputs.pickFiles);
         await platform.setMediaPlaybackRequiresUserGesture(false);
+        // The awaited calls above put the plugin's chrome client in place, so the native
+        // side wraps that client and not the default one.
+        await blankVideoPoster(platform.webViewIdentifier);
         // The page keeps its own pinch zoom in the image viewer. Browser zoom
         // would scale the whole menu instead.
       }

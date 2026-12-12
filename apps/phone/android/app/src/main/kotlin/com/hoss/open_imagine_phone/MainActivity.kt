@@ -35,6 +35,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.plugins.add(VideoPoster())
         studioInputs = StudioInputs(this,
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "open_imagine/inputs"))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "open_imagine/native")
