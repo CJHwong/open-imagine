@@ -149,8 +149,8 @@ disk; run `uv run studio --prepare` once on a new machine. A request downloads n
 |---|---|---|---|---|
 | Qwen3 4B Instruct 2507, 4-bit | `qwen3_4b_instruct` | MLX | Text | Yes, for speed |
 | Gemma 3 12B IT, 4-bit | `gemma_3_12b` | MLX | Text and up to 4 pictures | No, the dialogue-safe choice |
-| Gemma 4 E4B IT, 4-bit | `gemma_4_e4b` | MLX | Text | No; offered only when named |
-| Gemma 4 26B-A4B IT, 4-bit | `gemma_4_26b_a4b` | MLX | Text | No; offered only when named |
+| Gemma 4 E4B IT, 4-bit | `gemma_4_e4b` | MLX | Text and up to 9 pictures | No; offered only when named |
+| Gemma 4 26B-A4B IT, 4-bit | `gemma_4_26b_a4b` | MLX | Text and up to 9 pictures | No; offered only when named |
 
 Qwen3 4B answers a warm request in about 5 seconds and holds about 4.2 GiB idle. Gemma 3 12B
 answers in about 13 seconds, reads pictures natively, and holds about 9.7 GiB idle. Qwen3 4B

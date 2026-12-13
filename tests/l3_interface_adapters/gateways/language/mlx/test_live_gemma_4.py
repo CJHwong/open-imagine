@@ -6,10 +6,13 @@ The tests fetch the weights when they are not cached, so they need a free GPU an
 They are excluded from the default suite by the `live` marker.
 """
 
+import io
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
+from studio.l1_entities.image_job import ReferenceImage
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l3_interface_adapters.gateways.language.mlx.gemma_4_26b_a4b.construction import (
     gemma4_26b_a4b_language_model,
@@ -54,3 +57,34 @@ def test_live_gemma_4_serves_a_shared_guide_from_the_checkpoint_cache(factory):
     finally:
         model.release()
 
+
+def elevator_picture():
+    from PIL import Image
+
+    with Image.open(Path(__file__).parents[5] / "docs/images/edit.jpg") as screenshot:
+        photo = screenshot.convert("RGB").crop((70, 95, 1117, 683))
+    written = io.BytesIO()
+    photo.save(written, format="PNG")
+    return ReferenceImage(written.getvalue(), photo.width, photo.height)
+
+
+@pytest.mark.live
+@FACTORIES
+def test_live_gemma_4_reads_a_picture_the_request_does_not_describe(factory):
+    # The photograph in docs/images/edit.jpg: an elevator whose doors open on a beach.
+    model = writer(factory)
+    try:
+        model.prepare()
+        reply = model.generate(
+            "You describe pictures for a video prompt. Name the main things you see.",
+            "Describe the attached picture in two sentences.",
+            (elevator_picture(),),
+            128,
+            lambda: False,
+        )
+        words = reply.text.lower()
+        assert any(word in words for word in ("beach", "sea", "ocean", "sand", "shore"))
+        assert any(word in words for word in ("elevator", "lift", "door"))
+        assert not reply.truncated
+    finally:
+        model.release()

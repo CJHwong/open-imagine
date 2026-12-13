@@ -111,7 +111,7 @@ max_tokens = 1536
 
 A file without `visible_language_models` offers `qwen3_4b_instruct` and `gemma_3_12b`. The shipped
 files set an empty list, so the feature stays off until an operator names a model. Two more
-built-ins, `gemma_4_e4b` and `gemma_4_26b_a4b`, read text only; name them in
+built-ins, `gemma_4_e4b` and `gemma_4_26b_a4b`, read text and up to 9 pictures; name them in
 `visible_language_models` to offer them. `--all-backends` offers every
 installed language plugin too. An installed plugin is imported only when it is visible.
 
@@ -136,6 +136,13 @@ A text-only model gets no pictures, in any mode. It still reads the guide of the
 request names, so a Ref2VA prompt keeps its subject definitions. The request text tells the
 model that the pictures are not attached, and to keep their labels and subject descriptions.
 
+**A request can keep its pictures back.** A model that reads pictures also takes a request of a
+picture mode with no `images`. The request text is the same as for a text-only model. Such a
+request uses the prefix cache, so it answers faster, and the model does not see the pictures.
+A request that sends pictures must send all that the mode needs: FL2VA with one picture is
+refused. A request with pictures empties the prefix cache, so the next request without
+pictures reads the full guide one time.
+
 **Refine of a prompt with sections.** When the existing prompt has two or more named sections
 (a line that starts with a field name and a colon, such as `summary:`), the model writes only the
 sections that change. The studio puts them in place and keeps each other section character for
@@ -144,7 +151,7 @@ answer that changes no section is refused with 400.
 
 | Status | When |
 |---|---|
-| 400 | An unknown field, model, target or mode; an empty prompt; Refine without an instruction; **pictures for a text-only model** (the message names the models that read pictures); pictures in a mode that takes none; too many pictures; too few pictures for a model that reads them; an `X-Studio-Private-Key` header |
+| 400 | An unknown field, model, target or mode; an empty prompt; Refine without an instruction; **pictures for a text-only model** (the message names the models that read pictures); pictures in a mode that takes none; too many pictures; pictures, but fewer than the mode needs; an `X-Studio-Private-Key` header |
 | 409 | A queued or running operation owns the slot. The prompt evicts nothing and waits for no run. |
 | 503 | The studio offers no language model; the guide is not prepared; the model's weights are neither prepared nor cached |
 
@@ -326,7 +333,21 @@ except Gemma 3 12B (whole rewrite, old rules):
   request passed. The cause is not known.
 - **Memory for Gemma 4 12B.** mlx-vlm stored a checkpoint only with about 9 GiB free beside the
   weights. With another model resident on a 32 GB machine, each request read the full prompt.
-- **No pictures.** Both Gemma 4 built-ins are declared text only, so that the cache works.
+- **Pictures on Gemma 4.** Both Gemma 4 built-ins of that date read up to 9 pictures. One
+  Ref2VA case on an Apple M1 Pro with 32 GB, one run each, total time and peak memory:
+
+  | Request | Gemma 4 E4B | Gemma 4 12B |
+  | --- | --- | --- |
+  | Enhance, no picture, warm cache | 4.9 s, 5.56 GiB | 36.9 s, 13.23 GiB |
+  | Enhance, 1 picture | 22.4 s, 6.03 GiB | 102.0 s, 14.95 GiB |
+  | Enhance, 4 pictures | 27.0 s, 6.06 GiB | 126.0 s, 15.71 GiB |
+  | Enhance, 9 pictures | 31.5 s, 6.18 GiB | 179.9 s, 17.09 GiB |
+  | Refine, 1 picture | 24.6 s, 6.04 GiB | 98.5 s, 15.75 GiB |
+  | Refine, no picture, first after a picture | 23.6 s | 85.1 s |
+  | Refine, no picture, warm cache | 9.6 s | 27.1 s |
+
+  With the picture, both models wrote the hair, the eyes and the clothes that the picture
+  shows. Without it, Gemma 4 E4B wrote no look, or a look that the picture does not have.
 - **Small sample.** Four cases of one prompt. The dialogue check of the section above was not run
   on Gemma 4.
 
@@ -357,27 +378,36 @@ in 2 and leaked `<image|>` in 2.
 | --- | --- |
 | Machine | Apple M5 Pro, 64 GB unified memory, no other GPU job |
 | Runtime | mlx-vlm 0.7.3, in the studio process |
-| Requests | H3 Ref2VA, 6,400 to 7,300 prompt tokens, one run each |
+| Requests | H3 Ref2VA, 6,400 to 8,800 prompt tokens, one run each |
 
 | Request | Gemma 4 E4B | Gemma 4 26B-A4B |
 | --- | --- | --- |
 | Enhance, first after a load | 4.6 s, 6.03 GiB | 11.3 s, 17.42 GiB |
 | Enhance, warm cache | 2.1 s, 5.93 GiB | 8.4 s, 16.74 GiB |
 | Refine, warm cache | 1.8 to 3.6 s, 6.02 to 6.13 GiB | 4.3 to 7.3 s, 16.63 to 16.92 GiB |
+| Enhance, 1 picture | 4.5 s, 6.02 GiB | 11.4 s, 18.37 GiB |
+| Enhance, 4 pictures | 11.0 s, 6.15 GiB | 14.2 s, 19.07 GiB |
+| Enhance, 9 pictures | 8.0 s, 7.79 GiB | 18.7 s, 20.06 GiB |
+| Refine, 1 picture | 5.1 s, 6.04 GiB | 12.5 s, 18.89 GiB |
+| Refine, no picture, first after a picture | 5.1 s | 11.4 s |
 
 On the same machine, each model also ran a few checks once: a section-only Refine of a
-three-section T2VA prompt and a Refine that replaces "Fixed camera".
+three-section T2VA prompt, a Refine that replaces "Fixed camera", Enhance with caller rules,
+and I2VA with the photograph of `docs/images/edit.jpg`.
 
 - **Gemma 4 26B-A4B** changed only the named section and kept the other two character for
-  character in both Refines. It replaced "Fixed camera" and kept the quoted line.
+  character in both Refines. It replaced "Fixed camera" and kept the quoted line. It used the
+  caller's light rule, and wrote `N/A` where the rule asked for `None`. It named the elevator
+  and the beach in the picture.
 - **Gemma 4 E4B** kept the untouched sections in the first Refine. In the camera Refine it also
   wrote the sound section again and lost the quoted line; the retry missed it too, so the answer
-  carries the warning.
+  carries the warning. It did not use the caller's light rule.
 
 ### Not known
 
-- Memory on a 32 GB machine with the official pack. The peak is about 17 GiB, so a 32 GB
-  machine has little room for the checkpoints beside another model.
+- Memory on a 32 GB machine with the official pack. The peak is about 17 GiB with text and
+  20 GiB with 9 pictures, so a 32 GB machine has little room for the checkpoints beside another
+  model.
 - Quality beyond these single runs.
 
 ## What is proven
@@ -397,7 +427,7 @@ three-section T2VA prompt and a Refine that replaces "Fixed camera".
 | A request reads prepared weights, and a request on an unprepared model answers 503 | Yes | Unit |
 | Every quoted request line appears in a `<d>` tag, with one retry and a warning | Yes | Unit (constructed Qwen and Gemma answers) |
 | One `@pytest.mark.live` test loads Qwen3 4B and answers one prompt | Yes | Real, 2026-12-14 |
-| `@pytest.mark.live` tests load Gemma 4 E4B and 26B-A4B: a second request reads the shared guide from the checkpoint cache | Yes | Real, 2026-12-14 |
+| `@pytest.mark.live` tests load Gemma 4 E4B and 26B-A4B: a second request reads the shared guide from the checkpoint cache, and each model reads a picture | Yes | Real, 2026-12-14 |
 | Enhance, text only | Yes | Real, both models |
 | Refine | Yes | Real, both models |
 | Enhance with pictures on the native multimodal model (Ref2VA, I2VA) | Yes | Real, Gemma |
