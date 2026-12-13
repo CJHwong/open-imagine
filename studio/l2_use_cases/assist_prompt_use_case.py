@@ -67,7 +67,7 @@ class AssistPromptUseCase:
 
     def execute(self, request: PromptAssistRequest) -> PromptAssistResult:
         model_id, model = self._model(request)
-        profile, mode = self._target(request, model.capabilities().reads_images)
+        profile, mode = self._target(request)
         if self._operations is None:
             return self._locked(request, model_id, model, profile, mode)
         # A synchronous request takes the same slot as a run through the operation queue.
@@ -127,7 +127,7 @@ class AssistPromptUseCase:
             raise InvalidJob(f"{capabilities.name} reads at most {capabilities.max_images} pictures in one request.")
         return model_id, model
 
-    def _target(self, request: PromptAssistRequest, reads_images: bool) -> tuple[PromptProfile, ProfileMode]:
+    def _target(self, request: PromptAssistRequest) -> tuple[PromptProfile, ProfileMode]:
         profile = self._profiles.profile_for(request.target_model)
         if profile is None:
             covered = sorted({target for one in self._profiles.profiles() for target in one.target_models})
@@ -146,9 +146,11 @@ class AssistPromptUseCase:
             raise UnsupportedInput(f"{mode.id.upper()} takes no pictures. Send none, or choose another mode.")
         if len(request.images) > mode.max_images:
             raise InvalidJob(f"{mode.id.upper()} takes at most {mode.max_images} pictures.")
-        # A text-only model cannot read the pictures, so it gets none. It still writes in the
-        # structure of the mode, such as the subject definitions of Ref2VA.
-        if reads_images and len(request.images) < mode.min_images:
+        # A request can come without its pictures: the model reads text only, or the caller
+        # keeps them back for a fast answer from the prefix cache. The model still writes in
+        # the structure of the mode, such as the subject definitions of Ref2VA. A request that
+        # sends pictures sends all that the mode needs.
+        if request.images and len(request.images) < mode.min_images:
             raise InvalidJob(
                 f"{mode.id.upper()} needs {mode.min_images} picture(s); the request carries {len(request.images)}."
             )

@@ -1,4 +1,4 @@
-"""Composition factory for language/mlx/gemma_4_26b_a4b: a prompt writer that reads text."""
+"""Composition factory for language/mlx/gemma_4_26b_a4b: a prompt writer that reads text and pictures."""
 
 from dataclasses import replace
 
@@ -13,15 +13,16 @@ BACKEND_ID = "gemma_4_26b_a4b"
 REPO = "mlx-community/gemma-4-26b-a4b-it-4bit"
 
 # Peak memory 16.63 to 17.42 GiB in a Ref2VA request of 6.4k to 7.3k tokens (Apple M5 Pro, 64 GB,
-# mlx-vlm 0.7.3, 2026-12-14).
-# The weights hold a vision tower, but this record declares text only. A request with
-# pictures cannot use the prefix cache, and then the model reads the whole guide again.
+# mlx-vlm 0.7.3, 2026-12-14). With pictures the peak is higher: 18.37 GiB with 1 picture,
+# 20.06 GiB with 9. `resident_gib` stays the footprint of a text request.
+# A request with pictures cannot use the prefix cache, so the model reads the whole guide
+# again. The caller sends pictures only when it wants the model to read them.
 CAPABILITIES = LanguageCapabilities(
     backend_id=BACKEND_ID,
     name="Gemma 4 26B-A4B",
-    description="A Gemma 4 mixture-of-experts model, 4-bit, about 15 GB. It writes only the sections that change; it gets no pictures.",
-    inputs=("text",),
-    max_images=0,
+    description="A Gemma 4 mixture-of-experts model, 4-bit, about 15 GB. It writes only the sections that change. It reads up to 9 pictures.",
+    inputs=("text", "image"),
+    max_images=9,
     context_tokens=32_768,
     max_output_tokens=1_536,
     resident_gib=17.5,

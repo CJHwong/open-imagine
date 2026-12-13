@@ -13,7 +13,7 @@ from studio.l3_interface_adapters.gateways.language.mlx.gemma_4_26b_a4b import c
         ({"repo": "/weights/gemma", "max_tokens": 320}, "/weights/gemma", 320),
     ],
 )
-def test_gemma_4_reads_text_only_and_uses_the_checkpoint_cache(monkeypatch, settings, repo, max_tokens):
+def test_gemma_4_reads_pictures_and_uses_the_checkpoint_cache(monkeypatch, settings, repo, max_tokens):
     config = Mock(spec=ModelConfigurationGateway)
     config.backend.return_value = settings
     runtime = Mock()
@@ -24,7 +24,7 @@ def test_gemma_4_reads_text_only_and_uses_the_checkpoint_cache(monkeypatch, sett
     config.backend.assert_called_once_with("gemma_4_26b_a4b")
     caps, weights, sampling = runtime.call_args.args
     assert caps.backend_id == "gemma_4_26b_a4b"
-    assert not caps.reads_images and caps.max_images == 0
+    assert caps.reads_images and caps.max_images == 9
     assert caps.max_output_tokens == max_tokens
     assert weights == repo
     assert sampling == {"temperature": 1.0, "top_p": 0.95, "top_k": 64}

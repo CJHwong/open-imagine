@@ -356,9 +356,18 @@ def test_a_text_model_writes_in_a_picture_mode_without_the_pictures(assistant, m
     assert "Keep each picture label, subject label and subject description" in user
 
 
-def test_a_vision_model_still_needs_the_pictures_of_the_mode(assistant):
-    with pytest.raises(InvalidJob, match=r"REF2VA needs 1 picture\(s\); the request carries 0"):
-        assistant.run(replace(REQUEST, language_model="vision_writer", target_mode="ref2va"))
+def test_a_vision_model_writes_without_the_pictures_that_the_caller_keeps_back(assistant):
+    result = assistant.run(replace(REQUEST, language_model="vision_writer", target_mode="ref2va"))
+
+    assert (result.target_mode, result.images) == ("ref2va", 0)
+    _, user, pictures, *_ = assistant.vision.generate.call_args.args
+    assert pictures == ()
+    assert "No pictures are attached." in user
+
+
+def test_a_request_with_pictures_sends_all_that_the_mode_needs(assistant):
+    with pytest.raises(InvalidJob, match=r"FL2VA needs 2 picture\(s\); the request carries 1"):
+        assistant.run(replace(REQUEST, language_model="vision_writer", target_mode="fl2va", images=(PICTURE,)))
 
     assistant.residency.claim.assert_not_called()
     assistant.vision.generate.assert_not_called()
