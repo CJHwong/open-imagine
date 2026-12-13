@@ -14,6 +14,7 @@ from studio.l1_entities.prompt_assistance import LanguageReply
 from studio.l3_interface_adapters.gateways.language.mlx_vlm_runtime.mlx_vlm_language_model_gateway import (
     MlxVlmLanguageModelGateway,
     smaller_picture,
+    without_thoughts,
 )
 
 TEXT = LanguageCapabilities("writer", "Text writer")
@@ -244,6 +245,81 @@ def test_vision_declaration_requires_a_vision_tower_before_loading_weights(engin
 
     engine.load.assert_not_called()
     assert not gateway.is_loaded()
+
+
+def test_a_checkpoint_cache_stays_in_memory_and_goes_to_the_stream(engine, monkeypatch):
+    manager = Mock(side_effect=lambda **_: object())
+    monkeypatch.setitem(sys.modules, "mlx_vlm.apc", SimpleNamespace(APCManager=manager))
+    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {}, checkpoint_cache=True)
+
+    gateway.generate("guide", "request", (), 32, lambda: False)
+
+    manager.assert_called_once_with(disk=None, overrides={"checkpoint_interval_tokens": 512, "checkpoint_entries": 4})
+    engine.cache.assert_not_called()
+    options = engine.generate.call_args.kwargs
+    assert "prompt_cache_state" not in options
+    cache = options["apc_manager"]
+
+    gateway.generate("guide", "second request", (), 32, lambda: False)
+    assert engine.generate.call_args.kwargs["apc_manager"] is cache
+    manager.assert_called_once()
+
+    gateway.release()
+    gateway.generate("guide", "after release", (), 32, lambda: False)
+    assert engine.generate.call_args.kwargs["apc_manager"] is not cache
+
+
+def test_a_checkpoint_cache_can_be_off(engine):
+    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {}, prefix_cache=False, checkpoint_cache=True)
+
+    gateway.generate("guide", "request", (), 32, lambda: False)
+
+    assert "apc_manager" not in engine.generate.call_args.kwargs
+
+
+def segment(text, finish=None):
+    return SimpleNamespace(
+        text=text, prompt_tokens=27, generation_tokens=1, cached_tokens=0, peak_memory=2.0, finish_reason=finish
+    )
+
+
+@pytest.mark.parametrize(
+    "text, answer",
+    [
+        ("A kite.", "A kite."),
+        ("<o>plan<c>A kite.", "A kite."),
+        ("A kite.<o>more plan", "A kite."),
+        ("A <o>x<c>kite.<o>y<c>", "A kite."),
+    ],
+)
+def test_thought_blocks_leave_the_answer(text, answer):
+    assert without_thoughts(text, "<o>", "<c>") == answer
+
+
+def test_a_thought_before_the_answer_is_removed_and_the_stream_continues(engine):
+    engine.segments[:] = [segment("<o>"), segment("plan"), segment("<c>"), segment("A kite.", "stop")]
+    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {}, thought_marks=("<o>", "<c>"))
+
+    assert gateway.generate("guide", "request", (), 32, lambda: False).text == "A kite."
+
+
+def test_a_thought_after_the_answer_stops_the_stream(engine):
+    read = []
+    parts = [segment("A kite."), segment("<o>"), segment("more plan"), segment("", "length")]
+
+    def stream(*args, **kwargs):
+        for part in parts:
+            read.append(part.text)
+            yield part
+
+    engine.generate.side_effect = stream
+    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {}, thought_marks=("<o>", "<c>"))
+
+    reply = gateway.generate("guide", "request", (), 32, lambda: False)
+
+    assert reply.text == "A kite."
+    assert read == ["A kite.", "<o>"]
+    assert not reply.truncated
 
 
 def test_older_runtime_without_the_cache_class_still_generates(engine, monkeypatch):
