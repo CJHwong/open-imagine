@@ -88,7 +88,7 @@ Assign a unique `client_id` per submission and keep the exact request. Save the 
 and `status_url`. Poll at about two seconds. Terminal statuses are `succeeded`, `failed` and
 `cancelled`; `running` and `stopping` are not finished.
 
-One operation runs on the server. A `409` busy response creates no queued request. Wait or
+One operation runs on the server. Asynchronous operations queue up to the configured limit and answer `429` when full; a synchronous route returns `409` while busy. Wait or
 report it. Cancel only your own operation, with `POST /api/v1/operations/{id}/cancel`.
 
 If a POST times out, read `/api/v1/state` and look for your `client_id` before resubmitting.

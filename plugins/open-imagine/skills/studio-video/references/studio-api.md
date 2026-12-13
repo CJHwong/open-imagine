@@ -2,7 +2,7 @@
 
 Discover `GET /api/docs` and its OpenAPI link, then `GET /api/v1/studio` and `/api/v1/state`. Inspect the actual backend with `/api/v1/{images|videos|voice}/backends/{id}`. Modes and installed models can differ by server; a documentation example is not proof that its model is available.
 
-Prefer asynchronous operations when offered. Only one generation operation owns this Studio's model memory; there is no queue on a conflict. Ordered batches are useful, but choose batch size according to the preview/review stage. Save exact requests separately, including the real supplied references. Inspect the current operation schema and result types rather than assuming image JSON, binary WAV, and binary MP4 use the same parser.
+Prefer asynchronous operations when offered. Only one generation operation owns this Studio's model memory. Asynchronous operations queue up to the configured limit and answer `429` when full; synchronous routes are not queued and return `409` while busy. Ordered batches are useful, but choose batch size according to the preview/review stage. Save exact requests separately, including the real supplied references. Inspect the current operation schema and result types rather than assuming image JSON, binary WAV, and binary MP4 use the same parser.
 
 An acceptance response may have a null `result_url`. Refresh the operation and use its latest non-null URL. A finished sampler may still be decoding or saving. Fetch completed batch items as they become available and after cancellation/failure; preserve them locally. Server results expire and a restart clears them.
 
@@ -66,6 +66,6 @@ For endpoint/intermediate-frame references and motion-onset defects, read [motio
 
 ## Request fields that differ between media
 
-A video keyframe uses `{"name", "image", "frame_index", "strength"}`. `image` takes the PNG bytes as base64. An image reference takes `png_base64` instead. Do not swap the two: the video parser rejects `png_base64` with "Could not read that video reference image". `frame_index` is zero-based, and `strength` must be between 0.05 and 1.0.
+A video keyframe uses `{"name", "image", "frame_index", "strength"}`. `image` takes the PNG bytes as base64. An image reference takes `png_base64` instead. Do not swap the two: the video parser rejects `png_base64` with "Could not read that video reference image". `frame_index` is zero-based. `strength` follows the capability record's range; H3 keyframes declare exactly 1.0.
 
 Between jobs, `POST /api/v1/memory/release`. The server refuses a media request when it has no safe memory estimate. [limits.md](limits.md#the-servers-memory-gate) lists the measured sizes for a 64 GiB machine.

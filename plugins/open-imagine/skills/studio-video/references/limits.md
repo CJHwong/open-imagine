@@ -31,7 +31,7 @@ Each still is generated from words. The staging map is text. The pixels never sh
 
 ## The server's memory gate
 
-The Studio refuses a media request when it has no safe estimate of the memory the request needs. A refusal is a 503 with "No safe memory estimate", not a queued job. It is not a model failure.
+The Studio refuses a media request when the measured memory requirement exceeds current headroom. The refusal is a `503` that names the needed memory, the operating-system reserve and the available memory, with retry suggestions. It is not a model failure.
 
 Measured on the office M5 Pro, 64 GiB, on 2026-11-09:
 

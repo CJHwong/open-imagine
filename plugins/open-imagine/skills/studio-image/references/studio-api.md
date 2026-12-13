@@ -69,7 +69,7 @@ Terminal statuses are `succeeded`, `failed`, and `cancelled`; `running` and `sto
 finished. Read the terminal `error` when present. A progress counter reaching 100% does not mean an
 operation succeeded.
 
-Only one operation runs on the server. A `409` busy response creates no queued request: wait or
+Only one operation runs on the server. Asynchronous operations queue up to the configured limit and answer `429` when full; a synchronous route returns `409` while busy. Wait or
 report it; never cancel someone else's operation to get a turn. Recheck state before submitting, and
 still handle a busy response because another caller can race you. If a POST times out, read
 `/api/v1/state` and look for an operation with that `client_id` before resubmitting: it might have
