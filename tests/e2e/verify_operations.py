@@ -116,6 +116,9 @@ with sync_playwright() as tool:
     check("another tab cancels the matching operation", completed(request, cancel_id)["status"] == "cancelled")
     stale = request.post(URL + "/api/v1/operations/" + operation_id + "/cancel")
     check("a stale cancel cannot stop another run", stale.status == 409)
+    # The brief clip below is 9 frames. The shipped video default is H3 Flash, whose grid
+    # starts higher, so the check names LTX-2.5, which accepts it.
+    request.post(URL + "/api/v1/videos/backend", data={"backend": "ltx_2_5"})
     video = request.post(
         URL + "/api/v1/operations",
         data={

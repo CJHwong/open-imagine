@@ -166,6 +166,9 @@ def check_case(browser, engine_name, locale, width, base, failures):
     context.add_init_script("localStorage.setItem('studio-keep', 'off')")
     page = context.new_page()
     case = engine_name + "/" + locale + "/" + str(width)
+    # The geometry check reads the Fast switch and the audio track, which the shipped H3
+    # Flash default does not offer. Name LTX-2.5, whose controls carry both.
+    page.request.post(base + "/api/v1/videos/backend", data={"backend": "ltx_2_5"})
     open_workspace(page, base, "video")
     expect(page.locator("html")).to_have_attribute("data-locale", locale)
     check_geometry(page, case, failures)

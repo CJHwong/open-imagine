@@ -102,3 +102,9 @@ def test_the_sizes_of_the_pictures_travel_as_one_json_field():
     assert form_value("reference_sizes", [[1024, 768]]) == "[[1024, 768]]"
     with pytest.raises(InvalidJob, match="reference_sizes must be an array"):
         form_value("reference_sizes", "1024x768")
+
+
+def test_a_seed_above_two_to_the_fifty_third_keeps_every_digit_in_the_form():
+    """A JSON number and the digits as a string both reach the parser as the same exact text."""
+    assert image_form({"prompt": "a pear", "seed": 9007199254740993}, "generate")["seed"] == "9007199254740993"
+    assert image_form({"prompt": "a pear", "seed": "9007199254740993"}, "generate")["seed"] == "9007199254740993"

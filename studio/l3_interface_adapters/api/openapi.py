@@ -252,7 +252,7 @@ def openapi_document() -> dict[str, Any]:
                             "examples": ["1024x1024"],
                             "description": "One of the mode's size choices, from /api/v1/studio",
                         },
-                        "seed": {"type": "integer", "description": "Omit to draw one; the answer names it"},
+                        "seed": IMAGE_SEED,
                         "steps": {"type": "integer"},
                         "guidance": {
                             "type": "number",
@@ -300,7 +300,7 @@ def openapi_document() -> dict[str, Any]:
                         "prompt": {"type": "string", "minLength": 1},
                         "backend": {"type": "string"},
                         "size": {"type": "string"},
-                        "seed": {"type": "integer"},
+                        "seed": IMAGE_SEED,
                         "steps": {"type": "integer"},
                         "guidance": {
                             "type": "number",
@@ -1155,6 +1155,12 @@ LORA_PICKS: dict[str, Any] = {
     "examples": [[{"id": "example_warm", "strength": 0.8}]],
 }
 
+IMAGE_SEED: dict[str, Any] = {
+    "anyOf": [{"type": "integer"}, {"type": "string", "pattern": "^[0-9]+$"}],
+    "description": "Omit to draw one; the answer names it. A string of digits is accepted, so a seed above "
+    "2^53 keeps every digit instead of the rounding a JSON number would take.",
+}
+
 
 def prompt_aid_properties() -> dict[str, Any]:
     return {
@@ -1574,6 +1580,7 @@ def plan_schemas() -> dict[str, Any]:
                 },
                 "each_reference": {"type": "boolean"},
                 "mask": {"type": "boolean"},
+                "seed": IMAGE_SEED,
                 "loras": LORA_PICKS,
             },
             "additionalProperties": True,

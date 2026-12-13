@@ -78,7 +78,8 @@ with sync_playwright() as tool:
     operation = posted.value.json()
     assert posted.value.status == 202
     first.wait_for_function("gallery.length > 0 && Boolean(sharedOperation)")
-    assert first.locator("#prompt").input_value() == ""
+    # The prompt stays after a run, by the user's decision of 2026-12-11.
+    assert first.locator("#prompt").input_value() == "a pear in sunlight"
     first.locator("#strip .frame.arrive").first.wait_for(state="attached", timeout=10000)
     # The second tab polls an idle server every five seconds, so the bar arrives on its
     # own schedule rather than with the first tab's response.

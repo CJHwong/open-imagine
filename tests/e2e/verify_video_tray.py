@@ -43,8 +43,9 @@ def ffmpeg(*arguments):
 
 
 def fixtures(folder):
-    paths = {name: folder / name for name in ("a.png", "b.png", "walk.mp4", "silent.mp4", "rain.wav", "beat.wav")}
-    for name, colour in (("a.png", "red"), ("b.png", "blue")):
+    names = ("a.png", "b.png", "c.png", "walk.mp4", "silent.mp4", "rain.wav", "beat.wav")
+    paths = {name: folder / name for name in names}
+    for name, colour in (("a.png", "red"), ("b.png", "blue"), ("c.png", "green")):
         ffmpeg("-f", "lavfi", "-i", f"color=c={colour}:size=256x256", "-frames:v", "1", str(paths[name]))
     ffmpeg(
         "-f", "lavfi", "-i", "testsrc2=size=512x288:rate=24:duration=3",
@@ -496,6 +497,257 @@ def check_hidden_keyframes(browser, files):
     }""")
     assert state == ["Move <Picture 1> past <Picture 1>", ["<Picture 1>"]], state
     check("no page error (keyframes)", not errors, str(errors))
+    page.close()
+
+
+def check_keyframe_label_owners(browser, files):
+    """Three stills added A, B, C land on frames 0, 72 and 36. The runtime packs timed stills
+    by frame, so the middle still is <Picture 2>. A label taken from insertion order gives the
+    middle still <Picture 3> and the last still <Picture 2>, so an instruction written against
+    the visible label changes another still."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    page, _sent, errors = open_page(browser, record=True)
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '73';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.locator("#video-media-upload").set_input_files([files["c.png"]])
+    page.wait_for_function("() => videoStudio.trayEntries.length === 3", timeout=10000)
+    for _ in range(3):
+        page.locator("#video-pictures [data-action=picture-to-keyframe]").nth(0).click()
+        page.wait_for_timeout(200)
+    page.wait_for_function("() => videoStudio.imageReferences.length === 3", timeout=10000)
+    page.wait_for_function("() => videoStudio.planLabels.size >= 3", timeout=8000)
+    state = page.evaluate(
+        """() => {
+          const v = videoStudio;
+          const labels = new Map(v.planLabels);
+          const byFrame = [...v.imageReferences].sort((a, b) => a.frameIndex - b.frameIndex);
+          return {
+            held: v.imageReferences.map(r => [r.name, r.frameIndex]),
+            shown: Object.fromEntries(v.imageReferences.map(r => [r.name, labels.get(r.id) || []])),
+            expected: Object.fromEntries(byFrame.map((r, index) => [r.name, ['<Picture ' + (index + 1) + '>']])),
+          };
+        }"""
+    )
+    check(
+        "each still keeps the frame its spread gave it",
+        [frame for _, frame in state["held"]] == [0, 72, 36],
+        str(state["held"]),
+    )
+    check("a keyframe label names the still the runtime numbers", state["shown"] == state["expected"], str(state))
+    page.locator(".video-keyframe-labels .video-picture-label[aria-label*='c.png']").first.click()
+    inserted = page.input_value("#video-prompt")
+    check("naming the middle still inserts its runtime label", inserted == "<Picture 2>", inserted)
+    check("no page error (keyframe owners)", not errors, str(errors))
+    page.close()
+
+
+def check_plan_before_submit(browser, files):
+    """A reorder moves the labels. A press inside the plan's debounce would send the old label,
+    which now names another still. The run waits for the plan it just asked for, then sends one
+    request whose words name the still the person wrote them for."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    hold = {"next": False}
+    fail = {"next": False}
+    held = []
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        if fail["next"]:
+            fail["next"] = False
+            route.fulfill(status=500, content_type="application/json", body='{"error": "plan failed"}')
+            return
+        if hold["next"]:
+            hold["next"] = False
+            held.append((route, body))
+            return
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.route("**/video/operations", run)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '73';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.locator("#video-media-upload").set_input_files([files["c.png"]])
+    page.wait_for_function("() => videoStudio.trayEntries.length === 3", timeout=10000)
+    for _ in range(3):
+        page.locator("#video-pictures [data-action=picture-to-keyframe]").nth(0).click()
+        page.wait_for_timeout(200)
+    page.wait_for_function("() => videoStudio.imageReferences.length === 3", timeout=10000)
+    page.wait_for_function("() => videoStudio.planLabels.size >= 3", timeout=8000)
+    ids = page.evaluate("() => Object.fromEntries(videoStudio.imageReferences.map(r => [r.name, r.id]))")
+    page.fill("#video-prompt", "Make <Picture 3> the sky.")
+    # Hold the plan the reorder asks for, so the press lands inside the debounce.
+    hold["next"] = True
+    page.evaluate(
+        """([cId, bId]) => {
+          const v = document.getElementById('video-studio');
+          v.assignReferenceFrame(cId, 71);
+          v.assignReferenceFrame(bId, 36);
+          v.assignReferenceFrame(cId, 72);
+        }""",
+        [ids["c.png"], ids["b.png"]],
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(900)
+    check(
+        "a press inside the plan's debounce waits for the plan", not operations and len(held) == 1, str(len(operations))
+    )
+    if held:
+        route, body = held.pop()
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+    for _ in range(60):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    check(
+        "the run sends once, with the label moved to its still",
+        len(operations) == 1 and sent.get("prompt") == "Make <Picture 2> the sky.",
+        str(sent.get("prompt")),
+    )
+    # A failed plan leaves the labels stale. The press asks again, the retry answers, and the
+    # run sends the label the retry moved. The prompt still names the still the person meant.
+    page.wait_for_function("() => videoRunState === 'idle'", timeout=5000)
+    fail["next"] = True
+    page.evaluate(
+        """([cId, bId]) => {
+          const v = document.getElementById('video-studio');
+          v.assignReferenceFrame(bId, 71);
+          v.assignReferenceFrame(cId, 36);
+          v.assignReferenceFrame(bId, 72);
+        }""",
+        [ids["c.png"], ids["b.png"]],
+    )
+    page.wait_for_function("() => videoPlanStale === true", timeout=8000)
+    stale_text = page.locator("#video-go-sub").text_content() or ""
+    check("a failed plan says the labels are not current", "labels are not current" in stale_text, stale_text)
+    page.locator("#video-generate").click()
+    for _ in range(80):
+        if len(operations) == 2:
+            break
+        page.wait_for_timeout(100)
+    retried = operations[1] if len(operations) > 1 else {}
+    check(
+        "the press retries the plan and sends the moved label",
+        len(operations) == 2 and retried.get("prompt") == "Make <Picture 3> the sky.",
+        str(retried.get("prompt")),
+    )
+    check("no page error (plan before submit)", not errors, str(errors))
+    page.close()
+
+
+def check_stale_plan_is_dropped(browser, files):
+    """Two plans are in flight for different forms. The newer answer must own the labels and
+    the figure, even when the older answer arrives last."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    hold = {"next": 0}
+    held = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        if hold["next"] > 0:
+            hold["next"] -= 1
+            held.append((route, body))
+            return
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '73';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    add(page, files["a.png"], count=1)
+    page.locator("#video-pictures [data-action=picture-to-keyframe]").first.click()
+    page.wait_for_function("() => videoStudio.imageReferences.length === 1", timeout=10000)
+    page.wait_for_function("() => videoStudio.planLabels.size === 1", timeout=8000)
+    hold["next"] = 2
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '121';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    page.wait_for_timeout(700)
+    add(page, files["b.png"], count=1)
+    page.locator("#video-pictures [data-action=picture-to-keyframe]").first.click()
+    page.wait_for_function("() => videoStudio.imageReferences.length === 2", timeout=10000)
+    page.wait_for_timeout(700)
+    check("both forms asked the plan", len(held) == 2, str(len(held)))
+    for route, body in reversed(held):  # the newer answer lands first
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+    page.wait_for_timeout(500)
+    state = page.evaluate(
+        """() => ({
+          labels: videoStudio.planLabels.size,
+          buttons: document.querySelectorAll('.video-keyframe-labels .video-picture-label').length,
+        })"""
+    )
+    check(
+        "the newer plan owns both labels after the older one lands",
+        state["labels"] == 2 and state["buttons"] == 2,
+        str(state),
+    )
+    check("no page error (stale plan)", not errors, str(errors))
     page.close()
 
 
@@ -1252,6 +1504,9 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_source_sound(browser, files)
     check_full_tray(browser, files, Path(folder))
     check_hidden_keyframes(browser, files)
+    check_keyframe_label_owners(browser, files)
+    check_plan_before_submit(browser, files)
+    check_stale_plan_is_dropped(browser, files)
     check_heading(browser, files)
     check_edit_extras(browser, files)
     check_gallery_doors(browser, files)

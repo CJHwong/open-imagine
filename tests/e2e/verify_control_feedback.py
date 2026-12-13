@@ -154,6 +154,9 @@ with sync_playwright() as playwright:
     context = browser.new_context(viewport={"width": 280, "height": 882}, has_touch=True, is_mobile=True)
     context.add_init_script("localStorage.setItem('studio-keep','off')")
     page = context.new_page()
+    # These checks read the Fast switch and the shape grid, which the shipped H3 Flash
+    # default does not offer. Name LTX-2.5, whose Edit and Generate show both.
+    page.request.post(BASE + "/api/v1/videos/backend", data={"backend": "ltx_2_5"})
     for width in (280, 600):
         page.set_viewport_size({"width": width, "height": 882})
         check_choices(page, width, failures)
