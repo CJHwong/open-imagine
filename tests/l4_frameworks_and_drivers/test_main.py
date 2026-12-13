@@ -1281,7 +1281,7 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
     if config_name == "all builtins":
         by_kind = {
             kind: tuple(provider.backend_id for provider in main.host_providers() if provider.kind == kind)
-            for kind in ("image", "video", "voice", "music")
+            for kind in ("image", "video", "voice", "music", "language")
         }
         config = replace(
             config,
@@ -1289,6 +1289,7 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
             visible_video_backends=by_kind["video"],
             visible_voice_backends=by_kind["voice"],
             visible_music_backends=by_kind["music"],
+            visible_language_models=by_kind["language"],
         )
     lifecycle = main.PrepareModelsUseCase.execute
     calls = []

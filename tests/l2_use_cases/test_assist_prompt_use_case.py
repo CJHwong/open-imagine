@@ -323,6 +323,17 @@ def test_a_truncated_retry_keeps_the_first_answer_with_the_warning(assistant):
     assert '"Two more minutes!"' in result.warning
 
 
+def test_a_failed_retry_keeps_the_first_answer_with_the_warning(assistant):
+    assistant.text.generate.side_effect = [TRANSLATED, RuntimeError("the second load failed")]
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == TRANSLATED_TEXT
+    assert '"Two more minutes!"' in result.warning
+    assistant.residency.release_active.assert_called_once()
+
+
 def test_a_quoted_line_inside_a_dialogue_tag_is_not_retried(assistant):
     assistant.text.generate.return_value = KEPT
 

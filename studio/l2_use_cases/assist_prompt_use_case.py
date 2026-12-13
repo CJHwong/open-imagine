@@ -191,12 +191,17 @@ class AssistPromptUseCase:
         missing = missing_dialogue(prompt, quoted)
         if missing:
             # One retry with the same request. A model that translated a quoted line may keep it
-            # the second time, and the user does not have to read the warning.
-            retry = self._generate(model, capabilities, system, user, request.images)
-            retry_prompt = clean_answer(retry.text)
-            if retry_prompt and not retry.truncated:
-                reply, prompt = retry, retry_prompt
-                missing = missing_dialogue(prompt, quoted)
+            # the second time, and the user does not have to read the warning. A retry that
+            # fails keeps the first answer: a usable prompt beats an error from the second try.
+            try:
+                retry = self._generate(model, capabilities, system, user, request.images)
+            except Exception:
+                retry = None
+            if retry is not None:
+                retry_prompt = clean_answer(retry.text)
+                if retry_prompt and not retry.truncated:
+                    reply, prompt = retry, retry_prompt
+                    missing = missing_dialogue(prompt, quoted)
         return PromptAssistResult(
             prompt=prompt,
             operation=request.operation,

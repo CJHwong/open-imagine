@@ -1,9 +1,11 @@
-# Prompt Assistant (POC)
+# Prompt Assistant
 
-Status: proof of concept. It is not production ready, and it is opt-in: `uv run studio` starts
-without a language model load, and a prompt route answers 503 until the guide and the weights
-are on disk. `uv run studio --prepare` fetches both. The section [What is proven](#what-is-proven) separates
-what is built, what a real-model run verified, and what is not verified.
+Status: opt-in and MLX only. The shipped `studio.toml` and `studio.cuda.toml` set
+`visible_language_models = []`, so `uv run studio` starts with no language model offered and
+no download. An operator who names a model gets the Assistant; `uv run studio --prepare`
+fetches the guide and the weights that list names. A prompt route answers 503 until they are
+on disk. The section [What is proven](#what-is-proven) separates what is built, what a
+real-model run verified, and what is not verified.
 
 The Prompt Assistant writes a prompt for a generation model with a separate language model. It
 has two operations:
@@ -104,7 +106,8 @@ repo = "mlx-community/gemma-3-12b-it-4bit"
 max_tokens = 1536
 ```
 
-A file without `visible_language_models` offers both built-ins. `--all-backends` offers every
+A file without `visible_language_models` offers both built-ins. The shipped files set an empty
+list, so the feature stays off until an operator names a model. `--all-backends` offers every
 installed language plugin too. An installed plugin is imported only when it is visible.
 
 ## API contract
