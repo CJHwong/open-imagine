@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.lora import LoraUse
 from studio.l1_entities.reference import DRIVE, REFERENCE, Labelled
+from studio.l1_entities.reference_rows import ReferenceRowCount
 from studio.l1_entities.video_capabilities import VideoCapabilities, VideoEstimate
 from studio.l1_entities.video_estimate import SOURCE_CLIP, TRACK_ROLE, ClipEstimate, estimate_clip
 from studio.l2_use_cases.boundaries.video_backend_catalog_gateway import VideoBackendCatalogGateway
@@ -50,6 +51,9 @@ class PlanVideoRequest:
     notes: tuple[str, ...] = ()
     """What the plan assumed because it could not read it: whether the source has sound, or the
     size of a picture it only counts."""
+    reference_rows: ReferenceRowCount | None = None
+    """The rows the plan's listed references take, against the mode's cap, or None when the
+    mode sets no cap."""
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,9 @@ class PlanVideoResponse:
     notes: tuple[str, ...] = ()
     """What the plan assumed because it could not read it: whether the source has sound, or the
     size of a picture it only counts."""
+    reference_rows: ReferenceRowCount | None = None
+    """The rows the plan's listed references take, against the mode's cap, or None when the
+    mode sets no cap."""
 
 
 class PlanVideoUseCase:
@@ -134,6 +141,7 @@ class PlanVideoUseCase:
             estimate,
             request.reference_labels,
             request.notes,
+            request.reference_rows,
         )
 
 

@@ -501,7 +501,12 @@ def main():
         while page.locator("#thumbs button.remove").count():
             page.locator("#thumbs button.remove").first.click()
         expect(page.locator("#size-caption")).to_have_text("Add the first reference to match its dimensions")
-        check("Match asks for the first reference", True)
+        caption = page.inner_text("#size-caption")
+        check(
+            "Match asks for the first reference",
+            caption == "Add the first reference to match its dimensions",
+            caption,
+        )
         files = []
         for name, dimensions in (("first.png", (1600, 900)), ("second.png", (512, 512))):
             content = io.BytesIO()
@@ -510,13 +515,15 @@ def main():
         page.set_input_files("#reference", files)
         page.wait_for_function("() => references.length === 2 && references.every(ref => ref.width > 0)")
         expect(page.locator("#size-caption")).to_have_text(f"1600 {TIMES} 900")
-        check("Match captions the first reference dimensions", True, page.inner_text("#size-caption"))
+        caption = page.inner_text("#size-caption")
+        check("Match captions the first reference dimensions", caption == f"1600 {TIMES} 900", caption)
         page.evaluate("""() => {
           document.querySelector('#size option[value=match]').textContent = 'Localized text';
           document.querySelector('#size').dispatchEvent(new Event('change', {bubbles: true}));
         }""")
         expect(page.locator("#size-caption")).to_have_text(f"1600 {TIMES} 900")
-        check("Match behavior does not depend on its label", True)
+        caption = page.inner_text("#size-caption")
+        check("Match behavior does not depend on its label", caption == f"1600 {TIMES} 900", caption)
         page.fill("#prompt", "change the color")
         page.evaluate("""() => {
           const count = document.getElementById('count');
@@ -589,8 +596,11 @@ def main():
         page.set_input_files("#reference", files)
         page.wait_for_function("() => references.length === 2 && references.every(ref => ref.width > 0)")
         expect(page.locator("#size-caption")).to_have_text(f"1600 {TIMES} 900")
+        caption = page.inner_text("#size-caption")
         check(
-            "Match captions the first reference dimensions after a model switch", True, page.inner_text("#size-caption")
+            "Match captions the first reference dimensions after a model switch",
+            caption == f"1600 {TIMES} 900",
+            caption,
         )
         page.click("label[for=mode-generate]")
         offered = page.locator("#size option").evaluate_all(options)

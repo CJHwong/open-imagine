@@ -286,6 +286,21 @@ def plan_examples(workspace: str) -> dict[str, Any]:
                     "frame_rate": 24,
                 },
             },
+            "extend_a_described_source": {
+                "summary": "Check an extend of a clip you have not uploaded",
+                "description": "source stands in for the clip: result_id names an earlier video result, and "
+                "source_width, source_height and source_frames price it. The plan counts the result and does "
+                "not read it.",
+                "value": {
+                    "backend": "minimax_h3",
+                    "mode": "extend",
+                    "num_frames": 73,
+                    "source": {"result_id": "op-1"},
+                    "source_width": 512,
+                    "source_height": 288,
+                    "source_frames": 73,
+                },
+            },
         }
     return {
         "edit_by_size": {

@@ -73,6 +73,15 @@ class ReferenceRows:
         return math.ceil(min(seconds, target_seconds) * per_channel) * SOUND_CHANNELS
 
 
+@dataclass(frozen=True)
+class ReferenceRowCount:
+    """The rows a plan's listed references take, and the cap it counts them against. The plan
+    reads both from the budget it checks, so a caller sees the rows without a new estimate."""
+
+    used: int
+    limit: int
+
+
 def h3_latent_frames(frames: int) -> int:
     """The latent frames of a clip of `frames` on the 17n + 5 grid: 5n + 2."""
     return (frames - 5) // FRAMES_PER_CHUNK * LATENTS_PER_CHUNK + 2

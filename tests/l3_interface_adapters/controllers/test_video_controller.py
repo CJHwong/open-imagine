@@ -22,6 +22,8 @@ from studio.l3_interface_adapters.gateways.in_memory.progress_gateway import InM
 from studio.l3_interface_adapters.gateways.in_memory.video_backend_catalog_gateway import (
     InMemoryVideoBackendCatalogGateway,
 )
+from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES as H3_CAPABILITIES
+from studio.l3_interface_adapters.presenters.json_presenter import plan_document
 from tests.support.fakes import FakeVideoBackendGateway, fake_video_capabilities
 from tests.support.refusals import unwritable
 
@@ -891,6 +893,111 @@ def test_a_plan_counts_the_images_and_the_track_it_is_sent():
     assert (request.references, request.audio) == (1, True)
     assert (stand_in.references, stand_in.audio) == (1, True)
     assert (bare.references, bare.audio, bare.adapter, bare.adapter_strength) == (0, False, "", None)
+
+
+def test_an_extend_plan_accepts_a_described_source():
+    controller, _ = build_video_controller(capabilities=H3_CAPABILITIES)
+
+    response = controller.plan(
+        {
+            "mode": "extend",
+            "num_frames": 73,
+            "source": {"result_id": "op-1"},
+            "source_width": 512,
+            "source_height": 288,
+            "source_frames": 73,
+        }
+    )
+
+    assert response.mode == "extend"
+    assert (response.effective_options["width"], response.effective_options["height"]) == (512, 288)
+    assert response.effective_options["num_frames"] == 73
+    assert response.reference_rows is None  # Extend sets no reference-row cap.
+    with pytest.raises(InvalidJob, match="source clip belongs"):
+        controller.plan(
+            {
+                "mode": "generate",
+                "width": 960,
+                "height": 544,
+                "num_frames": 124,
+                "frame_rate": 24,
+                "source": {"result_id": "op-1"},
+            }
+        )
+
+
+def test_a_video_to_audio_plan_accepts_a_described_source():
+    controller, _ = build_video_controller(capabilities=H3_CAPABILITIES)
+
+    response = controller.plan(
+        {
+            "mode": "video_to_audio",
+            "source": {"name": "take.mp4"},
+            "source_width": 512,
+            "source_height": 288,
+            "source_frames": 73,
+        }
+    )
+
+    assert response.mode == "video_to_audio"
+    assert (response.effective_options["width"], response.effective_options["height"]) == (512, 288)
+    assert response.effective_options["num_frames"] == 73
+
+
+def test_a_plan_reports_the_rows_declared_media_take():
+    controller, _ = build_video_controller(capabilities=H3_CAPABILITIES)
+
+    document = plan_document(
+        controller.plan(
+            {
+                "mode": "generate",
+                "width": 960,
+                "height": 544,
+                "num_frames": 124,
+                "frame_rate": 24,
+                "references": [
+                    {"kind": "picture", "width": 512, "height": 288},
+                    {"kind": "video", "seconds": 1.0, "with_sound": False},
+                    {"kind": "audio", "seconds": 1.0},
+                ],
+            }
+        )
+    )
+
+    # 448 rows for the picture, 5,698 for the clip and 414 for the sound.
+    assert document["reference_rows"] == {"basis": "computed", "used": 6560, "limit": 21438}
+
+
+def test_a_plan_reports_the_rows_result_id_media_take():
+    controller, _ = build_video_controller(capabilities=H3_CAPABILITIES)
+
+    document = plan_document(
+        controller.plan(
+            {
+                "mode": "generate",
+                "width": 960,
+                "height": 544,
+                "num_frames": 124,
+                "frame_rate": 24,
+                "references": [
+                    {"kind": "picture", "result_id": "op-1"},
+                    {"kind": "video", "result_id": "op-2"},
+                    {"kind": "audio", "result_id": "op-3"},
+                ],
+            }
+        )
+    )
+
+    # A picture the plan cannot read counts at 4:1, 1,024 rows, beside the clip and the sound.
+    assert document["reference_rows"] == {"basis": "computed", "used": 7136, "limit": 21438}
+
+
+def test_a_plan_reports_no_rows_on_a_mode_without_a_cap():
+    controller, _ = build_video_controller()
+
+    document = plan_document(controller.plan(plan_payload()))
+
+    assert document["reference_rows"] == {"basis": "unavailable", "used": None, "limit": None}
 
 
 def test_an_edit_plan_needs_no_clip_and_names_its_effect():

@@ -1673,6 +1673,26 @@ def plan_schemas() -> dict[str, Any]:
                     "description": "As in a run, or entries that describe a medium without its bytes",
                     "items": {"$ref": "#/components/schemas/DeclaredMedium"},
                 },
+                "source": {
+                    "type": "object",
+                    "description": "The source clip, on a mode that keeps one: Extend, Video-to-audio, or an edit that "
+                    "keeps a clip. It carries its bytes as {name, data}, or a plan describes it without them: "
+                    "{result_id} names an earlier result and {bytes} counts its size. A plan counts the result, it does "
+                    "not read it. Send source_width, source_height and source_frames beside it to price the source. A "
+                    "mode that keeps no source refuses it, and a run never takes a described medium.",
+                    "anyOf": [{"required": ["name"]}, {"required": ["result_id"]}, {"required": ["bytes"]}],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "data": {"type": "string", "contentEncoding": "base64"},
+                        **RESULT_MEDIA,
+                        "bytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "The clip's size, counted against max_media_megabytes",
+                        },
+                    },
+                    "additionalProperties": True,
+                },
                 "source_width": {
                     "type": "integer",
                     "minimum": 1,
@@ -1748,6 +1768,25 @@ def plan_schemas() -> dict[str, Any]:
                     "description": "Video only, and present only when the plan assumed what it could not read: "
                     "the sound of an edit's source, planned without source_has_audio, which the labels then "
                     "assume; or the size of a picture_count picture, which the reference budget counts at 4:1",
+                },
+                "reference_rows": {
+                    "type": "object",
+                    "description": "Video only. The packed rows the plan's listed references take, against the "
+                    "mode's max_reference_rows, counted as the run counts them. The plan reads both numbers from "
+                    "the arithmetic it checks, so the answer reports the budget without raising any limit. A mode "
+                    "that sets no cap reports basis unavailable, with used and limit null.",
+                    "required": ["basis", "used", "limit"],
+                    "properties": {
+                        "basis": {
+                            "type": "string",
+                            "enum": ["computed", "unavailable"],
+                            "description": "computed: the mode caps the rows and the plan counted them. "
+                            "unavailable: the mode sets no cap.",
+                        },
+                        "used": {"type": ["integer", "null"]},
+                        "limit": {"type": ["integer", "null"]},
+                    },
+                    "examples": [{"basis": "computed", "used": 6560, "limit": 21438}],
                 },
             },
         },
