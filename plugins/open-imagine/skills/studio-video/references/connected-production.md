@@ -44,6 +44,8 @@ For adjacent shots, identify whether the cut continues an action, changes viewpo
 
 Use a selected scene plate for the same camera, and an actual selected out-frame for a continuation. Once motion exists, replace planned ending/starting assumptions with the real retained frames and [review the moving joins](motion-control.md#review-the-moving-joins).
 
+An action that the request places inside a shot is that shot's end state, not its opening state. Start the shot from the raw selected out-frame, and use the action frame as the last keyframe, or describe the action in the shot prompt. An edit that applies the action to the opening frame makes the action read as a state at the cut, not something that happens during the shot.
+
 ## Diagnose at the earliest broken link
 
 | Observed failure | Trace the cause and repair it upstream |
