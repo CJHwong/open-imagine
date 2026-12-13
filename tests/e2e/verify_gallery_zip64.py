@@ -42,24 +42,23 @@ with sync_playwright() as playwright:
         assert len(names) == COUNT + 1, len(names)
         assert archive.testzip() is None
         sample = archive.read(names[-1])
+    assert sample == bytes([(COUNT - 1) & 255]), sample
     print(
         f"PASS a {COUNT + 1} entry archive is a valid ZIP64 file "
         f"({written['ms']} ms, {os.path.getsize(path) / 1024 / 1024:.1f} MB).",
         flush=True,
     )
-    read = page.evaluate(
+    # Export has no new size limit, but import is capped at 10,000 entries by
+    # docs/how-to/work-with-media.md. A ZIP64-scale archive is written and downloaded,
+    # then refused on read with the documented remedy.
+    refused = page.evaluate(
         """async () => {
           const {decodeBundle} = await import('/page/lib/gallery-bundle.js');
-          const started = performance.now();
-          const back = await decodeBundle(window.__zip64);
-          return {items: back.length, last: back.at(-1)?.id, byte: back.at(-1)?.media?.[0]?.blob?.size,
-            ms: Math.round(performance.now() - started)};
+          try { await decodeBundle(window.__zip64); return ''; }
+          catch (error) { return error.message; }
         }"""
     )
-    assert read["items"] == COUNT, read
-    assert read["last"] == f"z{COUNT - 1}", read
-    assert read["byte"] == 1, read
-    assert sample == bytes([(COUNT - 1) & 255]), sample
-    print(f"PASS the same archive reads back through the ZIP64 end record ({read['ms']} ms).", flush=True)
+    assert "import limit" in refused, refused
+    print("PASS the ZIP64 archive is refused on import by the documented 10,000 entry limit.", flush=True)
     assert errors == [], errors
     browser.close()
