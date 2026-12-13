@@ -48,7 +48,7 @@ server, not from this file.
 Read the selected model's `templates` before you write or submit a request, even for custom work.
 An empty list means you compose from style, lyrics and scores.
 
-One operation runs at a time. A `409` creates no queued request: wait or report it. Never
+One operation runs at a time. Asynchronous operations queue up to the configured limit and answer `429` when full; a synchronous route returns `409` while busy. Wait or report it. Never
 cancel another caller's operation to get a turn. Do not start, stop or restart the server.
 
 A `409` that says the model is not downloaded yet is not a busy server. Read `GET
