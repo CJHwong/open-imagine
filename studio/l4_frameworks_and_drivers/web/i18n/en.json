@@ -1194,6 +1194,7 @@
   "page.video.statusStub": "Test preview added. No video file was generated.",
   "page.video.switchRemoved": "{name} cannot use some pictures or the audio track on the form. They were removed.",
   "page.video.tabHint": "Press Tab to jump to the next {{…}} blank.",
+  "page.video.waitPlan": "Waiting for the reference labels",
   "page.video.waitRewrite": "Wait for the rewrite to finish",
   "page.video.addSource": "Add the source clip",
   "page.video.sourceClip": "Source clip",

@@ -1181,6 +1181,7 @@
   "page.video.statusStub": "已加入測試預覽，未產生影片檔。",
   "page.video.switchRemoved": "{name} 無法使用表單上的部分圖片或音軌，已經移除。",
   "page.video.tabHint": "按 Tab 跳到下一個 {{…}} 空格。",
+  "page.video.waitPlan": "正在等待參考標籤",
   "page.video.waitRewrite": "等改寫完成",
   "page.video.addSource": "加入來源影片",
   "page.video.sourceClip": "來源影片",

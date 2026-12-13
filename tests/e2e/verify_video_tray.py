@@ -672,6 +672,287 @@ def check_plan_before_submit(browser, files):
     page.close()
 
 
+def check_plan_held_past_wait(browser, files):
+    """A reorder asks for a new plan. A press while that plan is held must wait, say it is
+    waiting, and post nothing until the plan answers for the new order. The old code posted at
+    3.05 s with the new order and the old prompt labels."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    hold = {"on": False}
+    held = []
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        if hold["on"]:
+            hold["on"] = False
+            held.append((route, body))
+            return
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.route("**/video/operations", run)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '73';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    page.fill("#video-prompt", "Make <Picture 1> the sky.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending", timeout=8000)
+    hold["on"] = True
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    page.wait_for_function("() => videoPlanPending === true", timeout=5000)
+    for _ in range(40):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    check("the reorder asks the plan for the new order", len(held) == 1, str(len(held)))
+    page.locator("#video-generate").click()
+    # The press must still wait after the old 3 s bound, with the run button held and the line
+    # saying why. The old code posted at 3.05 s.
+    page.wait_for_timeout(3500)
+    waiting = page.evaluate(
+        """() => ({pending: videoPlanPending,
+          disabled: document.getElementById('video-generate').disabled,
+          sub: document.getElementById('video-go-sub').textContent})"""
+    )
+    check(
+        "a held plan keeps the press from posting, with a waiting state",
+        not operations
+        and waiting["pending"]
+        and waiting["disabled"]
+        and "Waiting for the reference labels" in waiting["sub"],
+        str({"operations": len(operations), "state": waiting}),
+    )
+    if held:
+        route, body = held.pop()
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    check(
+        "once the plan answers, the run sends the new order with the moved label",
+        len(operations) == 1
+        and sent.get("prompt") == "Make <Picture 2> the sky."
+        and [p.get("name") for p in sent.get("pictures") or []] == ["b.png", "a.png"],
+        str(
+            {
+                "count": len(operations),
+                "prompt": sent.get("prompt"),
+                "pictures": [p.get("name") for p in sent.get("pictures") or []],
+            }
+        ),
+    )
+    check("no page error (held plan)", not errors, str(errors))
+    page.close()
+
+
+def check_reorder_during_settle(browser, files):
+    """The tray stays live while the press awaits the older-result check. A move in that
+    window must reach the run with the labels the plan moves for it, not the labels it had at
+    the press. The old code posted the new order with the old prompt."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.route("**/video/operations", run)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    page.fill("#video-prompt", "Make <Picture 1> the sky.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending", timeout=8000)
+    # Model a slow expired-result fetch: the tray is live for its whole length.
+    page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          v.settleResults = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            return false;
+          };
+        }"""
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(250)
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    state = tray(page)
+    check(
+        "a move during the result check keeps the new order and moves the label",
+        len(operations) == 1
+        and sent.get("prompt") == "Make <Picture 2> the sky."
+        and [p.get("name") for p in sent.get("pictures") or []] == ["b.png", "a.png"]
+        and [entry["name"] for entry in state["entries"]] == ["b.png", "a.png"]
+        and labels(page) == [["<Picture 1>"], ["<Picture 2>"]],
+        str(
+            {
+                "count": len(operations),
+                "prompt": sent.get("prompt"),
+                "pictures": [p.get("name") for p in sent.get("pictures") or []],
+                "labels": labels(page),
+            }
+        ),
+    )
+    check("no page error (reorder during settle)", not errors, str(errors))
+    page.close()
+
+
+def check_media_size_caps(browser, files, folder):
+    """The page reads the model's advertised caps. A track past the audio cap and a source
+    clip past the clip cap are refused before the upload, and a run past the media budget says
+    so before the press. The old page read none of the three."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    big = folder / "too-big.wav"
+    if not big.exists():
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=405", "-ac", "1", str(big))
+    check(
+        "the check track is past the record's audio cap",
+        big.stat().st_size > capabilities.max_audio_megabytes * 1024 * 1024,
+        f"{big.stat().st_size} bytes",
+    )
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route(
+        "**/video/operations",
+        lambda route: route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held"})),
+    )
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    add(page, files["a.png"], count=1)
+    # The picture's read clears `importingImage` before its intake clears the error. Let the
+    # intake finish, or its clear wipes the track's refusal.
+    page.wait_for_function("() => !videoStudio.importingImage", timeout=5000)
+    page.wait_for_timeout(500)
+    page.locator("#video-media-upload").set_input_files([str(big)])
+    page.wait_for_timeout(800)
+    state = page.evaluate(
+        "() => ({error: videoStudio.error, tray: videoStudio.trayEntries.length, audio: Boolean(videoStudio.audio)})"
+    )
+    cap = f"{capabilities.max_audio_megabytes:g}"
+    check(
+        "a track past the audio cap is refused before upload, and the cap is the record's",
+        state["tray"] == 1 and not state["audio"] and f"larger than {cap} MB" in state["error"],
+        str(state),
+    )
+    # The budget is the record's too: lower it on the page's copy and the button says why.
+    page.evaluate(
+        """() => {
+          STUDIO.video.capabilities = {...STUDIO.video.capabilities, max_media_megabytes: 0.0001};
+          videoStudio.setModelCapabilities(STUDIO.video.capabilities);
+          syncVideoGenerateButton();
+        }"""
+    )
+    budget = page.evaluate(
+        """() => ({block: videoStudio.mediaSizeBlock(),
+          sub: document.getElementById('video-go-sub').textContent})"""
+    )
+    check(
+        "a run past the media budget says so before the press",
+        "add up to more than 0.0001 MB" in budget["block"] and "add up to more than 0.0001 MB" in budget["sub"],
+        str(budget),
+    )
+    # The clip cap is the record's as well, on the source door an edit uses.
+    page.evaluate(
+        """() => {
+          STUDIO.video.capabilities = {...STUDIO.video.capabilities,
+            max_clip_megabytes: 0.001, max_media_megabytes: 64};
+          videoStudio.setModelCapabilities(STUDIO.video.capabilities);
+        }"""
+    )
+    page.locator('label[for="video-mode-edit"]').click()
+    page.wait_for_timeout(300)
+    page.locator("#video-media-upload").set_input_files([files["walk.mp4"]])
+    page.wait_for_timeout(800)
+    clip = page.evaluate(
+        "() => ({error: videoStudio.error, sources: videoStudio.clips.filter((one) => one.kind === 'source').length})"
+    )
+    check(
+        "a source clip past the clip cap is refused before upload",
+        clip["sources"] == 0 and "larger than 0.001 MB" in clip["error"],
+        str(clip),
+    )
+    check("no page error (media caps)", not errors, str(errors))
+    page.close()
+
+
 def check_stale_plan_is_dropped(browser, files):
     """Two plans are in flight for different forms. The newer answer must own the labels and
     the figure, even when the older answer arrives last."""
@@ -1506,6 +1787,9 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     check_hidden_keyframes(browser, files)
     check_keyframe_label_owners(browser, files)
     check_plan_before_submit(browser, files)
+    check_plan_held_past_wait(browser, files)
+    check_reorder_during_settle(browser, files)
+    check_media_size_caps(browser, files, Path(folder))
     check_stale_plan_is_dropped(browser, files)
     check_heading(browser, files)
     check_edit_extras(browser, files)

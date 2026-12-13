@@ -1005,6 +1005,13 @@
   // The last plan for this form failed, so the labels may still name the previous order. A run
   // whose prompt uses a label waits for a plan that answers, and says why when none does.
   let videoPlanStale = false;
+  // The order the last plan that answered was asked for. A run posts only while the form's
+  // order still equals it: a plan for another order names other media, so its labels are not
+  // this form's labels.
+  let videoPlanResolvedOrder = '';
+  // The bound on a press's wait for its plan. Past it the press stops with the reason, because
+  // it never posts while the plan for the order in front is pending.
+  const VIDEO_PLAN_WAIT_MS = 30000;
   // One press waits at a time, so two quick presses after a reorder cannot make two runs.
   let videoSubmitWaiting = false;
 
@@ -1057,7 +1064,8 @@
   // it comes back: a run never leaves out something the form shows.
   function videoInputBlock() {
     const unused = typeof videoStudio.unusedInputsReason === 'function' ? videoStudio.unusedInputsReason() : '';
-    return unused || videoLoraHeld();
+    const oversized = typeof videoStudio.mediaSizeBlock === 'function' ? videoStudio.mediaSizeBlock() : '';
+    return unused || oversized || videoLoraHeld();
   }
 
   function videoRunReason() {
@@ -1142,7 +1150,7 @@
         && !videoInputBlock());
     // The run's only Cancel is the status bar's, as in the other three workspaces, so this
     // button keeps its verb and waits, disabled, until the run ends.
-    button.disabled = sharedBusy() || running || rewriting || !ready;
+    button.disabled = sharedBusy() || running || rewriting || !ready || videoSubmitWaiting;
     // The plan is asked before the line is drawn, so a changed form drops the old figure
     // instead of showing the last shape's time beside the new one.
     // A ready form asks for its plan. A mode that names its inputs in the prompt also asks for
@@ -1151,8 +1159,9 @@
     if ((ready || videoLabelsOwed(mode)) && !running && !rewriting && !sharedBusy()) scheduleVideoPlan();
     document.getElementById('video-go-sub').textContent =
       videoRunState !== 'idle' ? ''
-        : rewriting ? t('page.video.waitRewrite')
-          : videoRunReason() || videoPlanText;
+        : videoSubmitWaiting ? t('page.video.waitPlan')
+          : rewriting ? t('page.video.waitRewrite')
+            : videoRunReason() || videoPlanText;
   }
 
   // Whether the plan owes labels to a form that is not ready: the mode names its inputs in the
@@ -2707,6 +2716,7 @@
       videoPlanKey = '';
       videoPlanPending = false;
       videoPlanStale = false;
+      videoPlanResolvedOrder = '';
       return;
     }
     // A seed changes the run, not its cost, so it stays out of the key. The order of the ids is
@@ -2736,8 +2746,11 @@
         const answer = await response.json().catch(function () { return null; });
         if (token !== videoPlanToken) return;
         if (order && response.ok && answer) {
-          videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
-          videoPlanStale = false;
+          // The order is recorded only when the answer's labels actually moved. A plan whose
+          // kinds do not line up leaves the prompt as it was, so its labels are still stale.
+          const applied = videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
+          videoPlanStale = !applied;
+          if (applied) videoPlanResolvedOrder = JSON.stringify(order);
         } else {
           if (order && answer && answer.error) videoStudio.setPlanError(refusal(answer.error_code, answer.error_values, answer.error));
           videoPlanStale = true;
@@ -2763,16 +2776,63 @@
 
   // The run waits, within a bound, for the plan it has just asked for. That answer rewrites
   // the prompt's labels to their new owners; a submission before it names the previous still.
+  // Answers true when the plan resolved, false when the bound passed with it still pending.
   function waitForVideoPlan(limitMilliseconds) {
-    if (!videoPlanPending) return Promise.resolve();
+    if (!videoPlanPending) return Promise.resolve(true);
     const started = performance.now();
     return new Promise(function (resolve) {
       const poll = function () {
-        if (!videoPlanPending || performance.now() - started >= limitMilliseconds) resolve();
+        if (!videoPlanPending) resolve(true);
+        else if (performance.now() - started >= limitMilliseconds) resolve(false);
         else window.setTimeout(poll, 25);
       };
       window.setTimeout(poll, 25);
     });
+  }
+
+  // The order a plan names, as one string: the source, the keyframes in frame order, the
+  // tray's listed entries in their order, and the track sent in its own field.
+  function videoPlanOrderKey() {
+    if (!videoStudio || typeof videoStudio.planOrder !== 'function') return '';
+    const mode = videoModeInForce();
+    const keyframes = mode.max_references > 0 && typeof videoStudio.sortedReferences === 'function'
+      ? videoStudio.sortedReferences() : [];
+    return JSON.stringify(videoStudio.planOrder(Boolean(mode.source_label), keyframes));
+  }
+
+  // Whether the labels in front name the form's order now: a plan answered for that exact
+  // order, and no newer plan is pending. A failed plan leaves the labels stale.
+  function videoPlanReady() {
+    return !videoPlanPending && !videoPlanStale && videoPlanResolvedOrder === videoPlanOrderKey();
+  }
+
+  // Whether the prompt names a reference, so the plan's labels are the only thing that keeps
+  // the words paired with the media the run sends.
+  function videoPlanLabelsOwed() {
+    return /<(Picture|Video|Audio) \d+>/.test(document.getElementById('video-prompt').value);
+  }
+
+  // Ask for a plan for the form's order in front when the last answer does not cover it, and
+  // wait until a plan answers. A failed plan gets one retry from a press, then the run stops
+  // with the reason, as it always has. Returns true only when the labels name the order now.
+  async function holdForVideoPlan() {
+    let retried = false;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (videoPlanReady()) return true;
+      if (!videoPlanPending) {
+        if (videoPlanStale && retried) break;
+        if (videoPlanStale) retried = true;
+        // A press gives a failed plan one more try; the key is cleared so the same form asks
+        // again rather than keeping the failure.
+        videoPlanKey = '';
+        scheduleVideoPlan();
+      }
+      if (!(await waitForVideoPlan(VIDEO_PLAN_WAIT_MS))) break;
+      if (videoPlanStale) break;
+      // The order moved while the plan was out. Ask again for the order now in front.
+    }
+    videoStudio.setError(t('page.video.reason.labels'));
+    return false;
   }
 
   // The media a plan leaves unpriced, by the name the plan gives it. A run with one of them
@@ -2855,26 +2915,20 @@
 
   document.getElementById('video-generate').addEventListener('click', async function () {
     if (videoRunState !== 'idle' || videoSubmitWaiting) return;
-    // A label in the prompt is only as good as the plan that named it. Ask again when the last
-    // answer failed, then wait for an answer; a run that still has no current labels stops.
-    if ((videoPlanStale || videoPlanPending)
-        && /<(Picture|Video|Audio) \d+>/.test(document.getElementById('video-prompt').value)) {
-      if (videoSubmitWaiting) return;
+    // A label in the prompt is only as good as the plan that named it. Wait for the plan that
+    // covers this exact order; the button says it is waiting, and the form does not post while
+    // the plan is pending. A plan that fails stops the run with the reason.
+    if (videoPlanLabelsOwed() && !videoPlanReady()) {
       videoSubmitWaiting = true;
+      syncVideoGenerateButton();
+      let labelsReady = false;
       try {
-        if (videoPlanStale) {
-          videoPlanKey = '';
-          scheduleVideoPlan();
-        }
-        await waitForVideoPlan(3000);
+        labelsReady = await holdForVideoPlan();
       } finally {
         videoSubmitWaiting = false;
+        syncVideoGenerateButton();
       }
-      if (videoRunState !== 'idle') return;
-      if (videoPlanStale) {
-        videoStudio.setError(t('page.video.reason.labels'));
-        return;
-      }
+      if (videoRunState !== 'idle' || !labelsReady) return;
     }
     const status = document.getElementById('video-request-status');
     // An edit runs at the clip's own geometry, since the shape and duration controls belong
@@ -2926,35 +2980,60 @@
     try {
       // The run sheet reads what this page is about to send.
       await videoStudio.settleResults();
-      videoStudio.rememberRun(settings);
-      // Capture controls and references before reading any media. A switch in another
-      // client may redraw the form while the bytes are being read.
-      const payload = videoStudio.requestPayload({
-        mode: settings.mode,
-        adapter: settings.adapter,
-        adapterStrength: settings.effectStrength,
-        maxReferences: videoModeInForce().max_references,
-        maxPictures: videoModeInForce().max_pictures || 0,
-        // The track goes only from the mode that takes one. An edit carries the clip, and
-        // the controller refuses audio there anyway.
-        prompt: settings.prompt,
-        width: settings.width,
-        height: settings.height,
-        numFrames: settings.numFrames,
-        frameRate: settings.frameRate,
-        seed: settings.seed,
-        backend: settings.backend,
-        enhance: true,
-        fastMode: settings.fastMode,
-        includeAudio: settings.includeAudio,
-        loras: settings.loras,
-        requestId: videoRunRequestId,
-            });
       const sourceMode = videoModeInForce().source ? videoModeInForce() : null;
-      payload.clip = editing && !sourceMode ? await selectedClipPayload() : undefined;
-      payload.audio = !editing ? await videoStudio.audioPayload() : undefined;
-      // The tray's clips and sounds, with its pictures in their order, after the keyframes.
-      payload.references = payload.references.concat(await videoStudio.listedReferences());
+      // Capture controls and references before reading any media. A switch in another
+      // client may redraw the form while the bytes are being read. The order is sampled on
+      // both sides, because the reads await and a move during one makes a body whose
+      // pictures and references name two orders.
+      const buildPayload = async function () {
+        const order = videoPlanOrderKey();
+        const body = videoStudio.requestPayload({
+          mode: settings.mode,
+          adapter: settings.adapter,
+          adapterStrength: settings.effectStrength,
+          maxReferences: videoModeInForce().max_references,
+          maxPictures: videoModeInForce().max_pictures || 0,
+          // The track goes only from the mode that takes one. An edit carries the clip, and
+          // the controller refuses audio there anyway.
+          prompt: settings.prompt,
+          width: settings.width,
+          height: settings.height,
+          numFrames: settings.numFrames,
+          frameRate: settings.frameRate,
+          seed: settings.seed,
+          backend: settings.backend,
+          enhance: true,
+          fastMode: settings.fastMode,
+          includeAudio: settings.includeAudio,
+          loras: settings.loras,
+          requestId: videoRunRequestId,
+        });
+        body.clip = editing && !sourceMode ? await selectedClipPayload() : undefined;
+        if (order !== videoPlanOrderKey()) return null;
+        body.audio = !editing ? await videoStudio.audioPayload() : undefined;
+        if (order !== videoPlanOrderKey()) return null;
+        // The tray's clips and sounds, with its pictures in their order, after the keyframes.
+        body.references = body.references.concat(await videoStudio.listedReferences());
+        if (order !== videoPlanOrderKey()) return null;
+        return body;
+      };
+      // The tray stays live through the result check and the media reads, so a move or a
+      // frame change after the press can reach here. Re-plan for the order in front and build
+      // again: the run never posts the new order with the old prompt labels.
+      let payload = null;
+      for (let attempt = 0; attempt < 4 && !payload; attempt += 1) {
+        if (videoPlanLabelsOwed() && !videoPlanReady()) {
+          if (!(await holdForVideoPlan())) return;
+          // The plan moved the prompt's labels, so the run takes the words as they are now.
+          settings = videoRunSettings();
+        }
+        payload = await buildPayload();
+      }
+      if (!payload) {
+        videoStudio.setError(t('page.video.reason.labels'));
+        return;
+      }
+      videoStudio.rememberRun(settings);
       // The studio answers at once and keeps the run. The page follows it by polling, so a
       // request that drops while the phone sleeps does not take the clip with it.
       const post = function (body) {
