@@ -1,5 +1,4 @@
 import io
-import json
 import shutil
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.minimax_h3
     reference_png,
     uv_launcher,
 )
+from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.minimax_h3_image_child import read_frame
 from studio.plugins.image import Cancelled, ImageJob, InvalidJob, ReferenceImage
 
 CAPABILITIES = minimax_h3_image_capabilities()
@@ -49,6 +49,16 @@ def weights(tmp_path):
 
 def gateway(runner, tmp_path):
     return MinimaxH3ImageBackendGateway(str(weights(tmp_path)), runner)
+
+
+def stage_of(command):
+    return command[4]
+
+
+def answer(kwargs, data):
+    """What a stage child writes to stdout, in the pieces a pipe read can split it into."""
+    kwargs["consume_output"](data[:7])
+    kwargs["consume_output"](data[7:])
 
 
 def test_capabilities_are_the_declared_ones(tmp_path):
@@ -104,10 +114,10 @@ def test_match_restores_exact_output_dimensions_after_grid_generation(tmp_path):
     sizes = []
 
     def run(command, **kwargs):
-        if command[4] == "vae":
-            request = json.loads((Path(command[5]) / "request.json").read_text())
+        request, _ = read_frame(kwargs["input_bytes"])
+        if stage_of(command) == "vae":
             sizes.append((request["width"], request["height"]))
-            (Path(command[5]) / "image.png").write_bytes(png(sizes[-1]))
+        answer(kwargs, png((request["width"], request["height"])))
 
     result = gateway(run, tmp_path).run(job("edit", "match", (reference,)), lambda *args: None, lambda: False)
     assert sizes == [(1024, 576)]
@@ -121,8 +131,7 @@ def test_match_keeps_grid_aligned_output_without_resizing(tmp_path):
     output = png((256, 256))
 
     def run(command, **kwargs):
-        if command[4] == "vae":
-            (Path(command[5]) / "image.png").write_bytes(output)
+        answer(kwargs, output)
 
     result = gateway(run, tmp_path).run(job("edit", "match", (reference,)), lambda *args: None, lambda: False)
     assert (result.width, result.height) == (256, 256)
@@ -148,18 +157,18 @@ def test_a_reference_longer_than_the_measured_shapes_does_not_launch(dimensions,
     "mode,count,stages",
     [("generate", 0, ["text", "dit", "vae"]), ("edit", 2, ["text", "references", "dit", "vae"])],
 )
-def test_each_stage_runs_as_its_own_child_with_the_engine_request(mode, count, stages, tmp_path):
-    ran, saved = [], {}
+def test_each_stage_runs_as_its_own_child_and_hands_its_output_to_the_next(mode, count, stages, tmp_path):
+    ran, frames = [], {}
     refs = tuple(ReferenceImage(png(), 64, 48) for _ in range(count))
+    pictures = {f"reference-{index}": png() for index in range(count)}
+    outputs = {"text": b"embedding bytes", "references": b"latents of the references", "dit": b"latent bytes"}
 
     def run(command, **kwargs):
-        uv, run_flag, script, child, stage, root = command
-        request = json.loads((Path(root) / "request.json").read_text())
-        saved.update(request=request, root=Path(root))
+        uv, run_flag, script, child, stage = command
+        frames[stage] = read_frame(kwargs["input_bytes"])
         ran.append(stage)
         assert [run_flag, script] == ["run", "--script"] and Path(uv).name == "uv"
         assert Path(child).name == "minimax_h3_image_child.py"
-        assert all(Path(path).read_bytes() == png() for path in request["references"])
         # The launcher is absolute, and no stage needs a binary from PATH.
         assert kwargs["environment"] == {"HF_HUB_OFFLINE": "1"}
         assert not kwargs["cancelled"]()
@@ -174,23 +183,46 @@ def test_each_stage_runs_as_its_own_child_with_the_engine_request(mode, count, s
             ]:
                 kwargs["consume"](part)
         kwargs["consume"]('H3_IMAGE_EVENT {"type":"result","stage":"x"}\n')
-        if stage == "vae":
-            (Path(root) / "image.png").write_bytes(png((2048, 2048)))
+        answer(kwargs, outputs.get(stage) or png((2048, 2048)))
 
     progress = []
     model = gateway(run, tmp_path)
     result = model.run(job(mode, "2048x2048", refs), lambda *args: progress.append(args), lambda: False)
     assert ran == stages
     assert (result.width, result.height, result.seed, result.steps) == (2048, 2048, 7, 6)
-    request = saved["request"]
-    assert set(request) == {"prompt", "models", "width", "height", "seed", "references", "backend", "dit_mode"}
+    request = frames["text"][0]
+    assert all(frames[stage][0] == request for stage in stages)
+    assert set(request) == {"prompt", "models", "width", "height", "seed", "backend", "dit_mode"}
     assert request["prompt"] == "A sign that reads OPEN" and request["seed"] == 7
     assert (request["width"], request["height"]) == (2048, 2048)
     assert request["models"] == str(tmp_path / "models")
     assert (request["backend"], request["dit_mode"]) == ("auto", "auto")
-    assert len(request["references"]) == count
+    # Each stage gets what it reads and no more: the pictures, or the earlier stages' output.
+    assert frames["text"][1] == pictures
+    held = {"embedding": b"embedding bytes"}
+    if count:
+        assert frames["references"][1] == pictures
+        held["references"] = b"latents of the references"
+    assert frames["dit"][1] == held
+    assert frames["vae"][1] == {"latent": b"latent bytes"}
     assert progress == [(0, 6), (1, 6), (6, 6)]
-    assert not saved["root"].exists()
+
+
+def test_a_run_writes_no_file(tmp_path, monkeypatch):
+    """A private caller's prompt, references and result must not reach the disk as plaintext.
+    Every scratch file of this process would land in the temp folder, so the run gets its own."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(scratch))
+    model = gateway(lambda command, **kwargs: answer(kwargs, png((256, 256))), tmp_path)
+    before = sorted(path for path in tmp_path.rglob("*"))
+
+    result = model.run(
+        job("edit", "match", (ReferenceImage(png((256, 256)), 256, 256),)), lambda *a: None, lambda: False
+    )
+
+    assert result.png == png((256, 256))
+    assert sorted(path for path in tmp_path.rglob("*")) == before and not list(scratch.iterdir())
 
 
 def test_every_stage_child_runs_under_the_uv_that_runs_the_studio(monkeypatch, tmp_path):
@@ -201,8 +233,7 @@ def test_every_stage_child_runs_under_the_uv_that_runs_the_studio(monkeypatch, t
 
     def run(command, **kwargs):
         commands.append(command[:4])
-        if command[4] == "vae":
-            (Path(command[5]) / "image.png").write_bytes(png((1024, 1024)))
+        answer(kwargs, png((1024, 1024)))
 
     gateway(run, tmp_path).run(job(), lambda *args: None, lambda: False)
 
@@ -227,13 +258,13 @@ def test_a_missing_uv_gives_setup_instruction(monkeypatch):
 
 
 def test_the_prompt_stays_out_of_the_command_line(tmp_path):
-    """A command line shows in the process list, so the prompt travels in the scratch file only."""
+    """A command line shows in the process list, so the prompt travels on stdin only."""
     commands = []
 
     def run(command, **kwargs):
         commands.append(command)
-        if command[4] == "vae":
-            (Path(command[5]) / "image.png").write_bytes(png((1024, 1024)))
+        assert read_frame(kwargs["input_bytes"])[0]["prompt"] == "A sign that reads OPEN"
+        answer(kwargs, png((1024, 1024)))
 
     gateway(run, tmp_path).run(job(), lambda *args: None, lambda: False)
     assert len(commands) == 3 and not any("OPEN" in part for command in commands for part in command)
@@ -245,13 +276,11 @@ def test_a_reference_reaches_the_engine_at_the_measured_pixel_count_at_most(tmp_
     sent = []
 
     def run(command, **kwargs):
-        root = Path(command[5])
-        if command[4] == "text":
-            for name in ("reference-0.png", "reference-1.png"):
-                with Image.open(root / name) as image:
+        if stage_of(command) == "text":
+            for picture in read_frame(kwargs["input_bytes"])[1].values():
+                with Image.open(io.BytesIO(picture)) as image:
                     sent.append(image.size)
-        if command[4] == "vae":
-            (root / "image.png").write_bytes(png((2048, 2048)))
+        answer(kwargs, png((2048, 2048)))
 
     small = png((640, 480))
     references = (ReferenceImage(png((6000, 2000)), 6000, 2000), ReferenceImage(small, 640, 480))
@@ -284,35 +313,33 @@ def test_a_progress_line_that_does_not_parse_is_skipped(line, tmp_path):
 
     def run(command, **kwargs):
         kwargs["consume"](line + '\nH3_IMAGE_EVENT {"type": "step", "step": 3}\nH3_IMAGE_EVENT {"type": "note"}\n')
-        if command[4] == "vae":
-            (Path(command[5]) / "image.png").write_bytes(png((1024, 1024)))
+        answer(kwargs, png((1024, 1024)))
 
     gateway(run, tmp_path).run(job(), lambda step, total: steps.append(step), lambda: False)
 
     assert steps == [0, 3, 3, 3]
 
 
-def test_a_failed_child_removes_the_scratch_files(tmp_path):
-    roots = []
+def test_a_failed_child_ends_the_run_at_its_stage(tmp_path):
+    stages = []
 
     def run(command, **kwargs):
-        roots.append(Path(command[5]))
+        stages.append(stage_of(command))
         raise StudioError("MiniMax H3-Image engine exited 1: boom")
 
     with pytest.raises(StudioError):
         gateway(run, tmp_path).run(
             job("edit", "match", (ReferenceImage(png((256, 256)), 256, 256),)), lambda *args: None, lambda: False
         )
-    assert len(roots) == 1 and not roots[0].exists()
+    assert stages == ["text"]
 
 
 def test_cancel_after_the_last_stage_returns_no_image(tmp_path):
     stages = []
 
     def run(command, **kwargs):
-        stages.append(command[4])
-        if command[4] == "vae":
-            (Path(command[5]) / "image.png").write_bytes(png((1024, 1024)))
+        stages.append(stage_of(command))
+        answer(kwargs, png((1024, 1024)))
 
     with pytest.raises(Cancelled):
         gateway(run, tmp_path).run(job(), lambda *args: None, lambda: len(stages) == 3)
@@ -324,23 +351,23 @@ def test_cancel_before_start_does_not_launch(tmp_path):
         gateway(lambda *args, **kwargs: pytest.fail("launched"), tmp_path).run(job(), lambda *args: None, lambda: True)
 
 
-def test_cancel_propagates_and_removes_the_scratch_files(tmp_path):
-    roots = []
+def test_cancel_inside_a_stage_propagates(tmp_path):
+    stages = []
 
     def run(command, **kwargs):
-        roots.append(Path(command[5]))
+        stages.append(stage_of(command))
         raise Cancelled("Owned child terminated")
 
     with pytest.raises(Cancelled):
         gateway(run, tmp_path).run(job(), lambda *args: None, lambda: False)
-    assert len(roots) == 1 and not roots[0].exists()
+    assert stages == ["text"]
 
 
 def test_cancel_between_stages_launches_no_later_stage(tmp_path):
     stages = []
 
     def run(command, **kwargs):
-        stages.append(command[4])
+        stages.append(stage_of(command))
 
     with pytest.raises(Cancelled):
         gateway(run, tmp_path).run(job(), lambda *args: None, lambda: bool(stages))
@@ -355,22 +382,44 @@ def test_any_missing_weight_file_gives_setup_instruction(missing, tmp_path):
         model.run(job(), lambda *args: None, lambda: False)
 
 
-@pytest.mark.parametrize("bad_output", [None, (16, 16)])
-def test_missing_or_wrong_output_is_not_success(bad_output, tmp_path):
-    def run(command, **kwargs):
-        if bad_output and command[4] == "vae":
-            (Path(command[5]) / "image.png").write_bytes(png(bad_output))
+@pytest.mark.parametrize(
+    "output,message",
+    [
+        (png((16, 16)), "unexpected image format or size"),
+        (b"not a picture", "unexpected image format or size"),
+        # A PNG signature with a chunk PIL refuses.
+        (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + b"\x00" * 17, "unexpected image format or size"),
+    ],
+)
+def test_wrong_output_is_not_success(output, message, tmp_path):
+    with pytest.raises(InvalidJob, match=message):
+        gateway(lambda command, **kwargs: answer(kwargs, output), tmp_path).run(
+            job(), lambda *args: None, lambda: False
+        )
 
-    with pytest.raises(InvalidJob):
+
+@pytest.mark.parametrize("silent", ["text", "dit", "vae"])
+def test_a_stage_that_answers_nothing_ends_the_run_and_is_named(silent, tmp_path):
+    stages = []
+
+    def run(command, **kwargs):
+        stages.append(stage_of(command))
+        if stage_of(command) != silent:
+            answer(kwargs, png((1024, 1024)))
+
+    with pytest.raises(InvalidJob, match=f"returned nothing from its {silent} stage"):
         gateway(run, tmp_path).run(job(), lambda *args: None, lambda: False)
+    assert stages[-1] == silent
 
 
 def test_non_png_output_is_rejected(tmp_path):
-    def run(command, **kwargs):
-        Image.new("RGB", (1024, 1024)).save(Path(command[5]) / "image.png", format="BMP")
+    data = io.BytesIO()
+    Image.new("RGB", (1024, 1024)).save(data, format="BMP")
 
     with pytest.raises(InvalidJob, match="unexpected image format"):
-        gateway(run, tmp_path).run(job(), lambda *args: None, lambda: False)
+        gateway(lambda command, **kwargs: answer(kwargs, data.getvalue()), tmp_path).run(
+            job(), lambda *args: None, lambda: False
+        )
 
 
 def test_release_and_load_are_idempotent(tmp_path):
@@ -414,8 +463,8 @@ def test_match_estimate_uses_the_first_reference_dimensions():
     assert small.total_seconds < large.total_seconds
 
 
-def test_the_model_refuses_private_operations_because_its_engine_reads_files():
-    assert minimax_h3_image_capabilities().private_operations is False
+def test_the_model_takes_private_operations_because_a_run_writes_no_file():
+    assert minimax_h3_image_capabilities().private_operations is True
 
 
 def test_the_prompt_aids_are_the_ones_the_sample_kept():

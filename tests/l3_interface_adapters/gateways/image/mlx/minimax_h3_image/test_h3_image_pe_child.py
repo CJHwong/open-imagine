@@ -68,7 +68,6 @@ def test_a_generate_rewrite_sends_the_release_system_and_task_prompts(tmp_path):
 
 
 def test_an_edit_rewrite_sends_each_picture_with_its_ratio(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
     instance = enhancer(tmp_path)
     instance.ask = Mock(return_value='{"expanded_caption": "A red jacket.", "target_aspect_ratio": "4:3"}')
     import base64
@@ -79,11 +78,35 @@ def test_an_edit_rewrite_sends_each_picture_with_its_ratio(tmp_path, monkeypatch
     assert "Reference Media: <Picture 1>, aspect_ratio 4:3" in message
     assert 'User Editing Instruction (JSON string): "make it red"' in message
     assert "User Aspect Ratio Selection: adaptive" in message
-    assert len(instance.ask.call_args.args[1]) == 1
+    (picture,) = instance.ask.call_args.args[1]
+    assert (picture.mode, picture.size) == ("RGB", (640, 480))
+
+
+def test_an_edit_rewrite_keeps_its_pictures_in_memory(tmp_path, monkeypatch):
+    """The model's loader takes an opened picture, so a private caller's reference reaches no
+    file. The picture arrives as the loader makes one from a path: upright and in RGB."""
+    import base64
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(scratch))
+    sideways = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGBA", (640, 480), "blue").save(sideways, format="PNG", exif=exif)
+    instance = enhancer(tmp_path)
+    instance.ask = Mock(return_value='{"expanded_caption": "A red jacket.", "target_aspect_ratio": "3:4"}')
+
+    instance.answer(
+        {"kind": "edit", "prompt": "make it red", "images": [base64.b64encode(sideways.getvalue()).decode()]}
+    )
+
+    (picture,) = instance.ask.call_args.args[1]
+    assert (picture.mode, picture.size) == ("RGB", (480, 640))
+    assert not list(scratch.iterdir())
 
 
 def test_an_edit_without_a_ratio_answer_keeps_the_requested_one(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
     instance = enhancer(tmp_path)
     instance.ask = Mock(return_value='{"expanded_caption": "A red jacket."}')
 
@@ -169,7 +192,6 @@ def test_the_first_request_loads_the_pack(tmp_path):
 
 
 def test_an_edit_reply_without_a_caption_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPEECH_GEN_SCRATCH", str(tmp_path))
     instance = enhancer(tmp_path)
     instance.ask = Mock(return_value='{"target_aspect_ratio": "1:1"}')
     with pytest.raises(ValueError, match="empty caption"):
