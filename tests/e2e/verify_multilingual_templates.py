@@ -28,7 +28,10 @@ def main():
         expect(page.locator("#go")).to_be_disabled()
         print("PASS Image template text and fillable placeholders follow the UI language", flush=True)
 
-        page.locator("#media-video-mode").click()
+        # Video templates belong to LTX-2.5. The shipped H3 Flash default offers none.
+        context.request.post(BASE + "/api/v1/videos/backend", data={"backend": "ltx_2_5"})
+        page.goto(BASE + "/?lang=zh-TW&workspace=video")
+        page.wait_for_function("STUDIO.video.backend.id === 'ltx_2_5'")
         page.locator("#video-templates-toggle").click()
         expect(page.get_by_role("menuitem", name="第一格", exact=True)).to_have_count(0)
         page.get_by_role("menuitem", name=re.compile("^運鏡")).click()
