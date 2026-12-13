@@ -342,9 +342,11 @@ def test_every_plan_example_passes_the_checks_of_the_model_it_names():
             node = node[key]
         return [example["value"] for example in node.values()]
 
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    video_models = {"ltx_2_5": ltx25_mlx_capabilities, "minimax_h3": lambda: CAPABILITIES}
     for body in examples("/api/v1/videos/plan"):
-        assert body["backend"] == "ltx_2_5"
-        video_plan_request(body, "ltx_2_5", ltx25_mlx_capabilities())
+        video_plan_request(body, body["backend"], video_models[body["backend"]]())
     for body in examples("/api/v1/images/plan"):
         assert body["backend"] == "qwen_image_2_1_turbo"
         values = {key: value for key, value in body.items() if key != "mode"}
@@ -461,6 +463,18 @@ def test_a_source_plan_leaves_out_the_fields_the_run_reads_from_the_clip():
     assert (request.width, request.height, request.num_frames) == (512, 288, 73)
     with pytest.raises(InvalidJob, match="width, height, frame_rate"):
         video_plan_request({**body, "width": 512, "height": 288, "frame_rate": 24}, "minimax_h3", CAPABILITIES)
+
+
+def test_a_video_plan_schema_documents_the_source_a_plan_accepts():
+    """The controller reads a described source medium for a mode that keeps a clip, so the
+    schema documents the same field instead of leaving the caller to guess."""
+    schema = openapi_document()["components"]["schemas"]["VideoPlanRequest"]
+    source = schema["properties"]["source"]
+
+    assert source["type"] == "object"
+    assert {"name", "data", "result_id", "item", "bytes"} <= set(source["properties"])
+    assert source["anyOf"] == [{"required": ["name"]}, {"required": ["result_id"]}, {"required": ["bytes"]}]
+    assert "Extend" in source["description"] and "Video-to-audio" in source["description"]
 
 
 def test_a_video_plan_schema_lists_every_reference_label_kind_the_controller_emits():

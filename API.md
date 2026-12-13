@@ -769,6 +769,7 @@ The JSON body itself is at most 93 MB: 64 MB of media is 85.3 MB of base64, and 
 | `estimate.with_load_seconds` | The time with the model load. See "Load". |
 | `reference_labels` | Video only. The prompt's name for each reference, in the order the model reads them. See below. |
 | `notes` | Video only, and only when the plan assumed what it could not read: a source's sound for its labels, or a picture's size for the reference budget. See below. |
+| `reference_rows` | Video only. The packed rows the plan's listed references take, against the mode's cap: `{"basis": "computed", "used": 6560, "limit": 21438}`. A mode without a cap reports `{"basis": "unavailable", "used": null, "limit": null}`. See "Reference rows". |
 | `estimate.may_add` | Costs that a first run may add, such as a compile for a new shape. No figure holds them. |
 
 ### Stages
@@ -807,7 +808,7 @@ A plan may also send a source without its bytes: `{"name": "take.mp4"}`, or `{"r
 2. If it does not, the memory figure takes the largest canvas, the time leaves the source out, and `notes` says so.
 3. A run refuses a source without bytes or a `result_id`: "Could not read that source clip."
 
-A mode with `max_reference_rows` caps the packed rows its references take together: its clips, its pictures, its sounds, and a track in the `reference` role. The role decides, not the field: a reference track sent as `audio` is a sound the model reads, so it counts. The budget is not the whole conditioning. The source clip of an edit, the keyframes and a `drive` track keep their own limits, and the memory estimate charges them, so the budget leaves them out. A drive track fills the clip's own audio rows and adds none. A run or a plan past it gets `400`, "These references take 9000 rows, and this model takes at most 8000. Remove a reference, or use a shorter or smaller one."
+A mode with `max_reference_rows` caps the packed rows its references take together: its clips, its pictures, its sounds, and a track in the `reference` role. The role decides, not the field: a reference track sent as `audio` is a sound the model reads, so it counts. The budget is not the whole conditioning. The source clip of an edit, the keyframes and a `drive` track keep their own limits, and the memory estimate charges them, so the budget leaves them out. A drive track fills the clip's own audio rows and adds none. A run or a plan past it gets `400`, "These references take 9000 rows, and this model takes at most 8000. Remove a reference, or use a shorter or smaller one." The plan reports the rows it counted in `reference_rows`, from the same arithmetic it checks, and raises no limit.
 
 - A clip is cut to the clip's length and to 17n + 5 frames, then read on its own ratio at `clip_edge`, within 1.75 times the square of that edge. Each latent frame (5n + 2 of them) takes one row per 32-pixel cell.
 - A picture keeps its shape, `picture_edge` on its short side, and takes one row per 32-pixel cell.

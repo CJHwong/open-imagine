@@ -26,7 +26,7 @@ from studio.l1_entities.reference import (
     Labelled,
     reference_labels,
 )
-from studio.l1_entities.reference_rows import ReferenceRows
+from studio.l1_entities.reference_rows import ReferenceRowCount, ReferenceRows
 from studio.l1_entities.video_capabilities import (
     SOURCE_SOUND_ALWAYS,
     SOURCE_SOUND_WHEN_PRESENT,
@@ -341,8 +341,11 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
     counts, held = _media_counts(payload, mode, tracks, capabilities)
     _check_mix(mode, counts)
     _check_declared_entries(payload, mode, capabilities)
+    reference_rows = None
     if mode.max_reference_rows is not None:
-        mode.max_reference_rows.check(_planned_rows(payload, mode, counts, run_target))
+        used = _planned_rows(payload, mode, counts, run_target)
+        mode.max_reference_rows.check(used)
+        reference_rows = ReferenceRowCount(used, mode.max_reference_rows.rows)
     _check_held_media(payload, mode, capabilities, num_frames, held)
     if budgets_media(mode):
         check_budget(capabilities, sent_sizes(payload, declared=True))
@@ -378,6 +381,7 @@ def plan_request(payload: Mapping, backend_id: str, capabilities: VideoCapabilit
         audio_role=role if audio else "",
         reference_labels=labels,
         notes=notes,
+        reference_rows=reference_rows,
     )
 
 
