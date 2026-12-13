@@ -6,6 +6,7 @@ fail there. So a prepare builds each script environment and fetches each reposit
 model's run and its rewriter read, and the run finds them in place.
 """
 
+import base64
 import contextlib
 import json
 import os
@@ -36,6 +37,13 @@ except Exception as error:
     print(f"{{type(error).__name__}}: {{' | '.join(lines)}}", file=sys.stderr)
     sys.exit(1)
 print({FOLDER_MARK!r} + folder, flush=True)
+"""
+# One document over HTTPS, written as base64 so the parent reads bytes and not text.
+FETCH_DOCUMENT_CHILD = """
+import base64, sys
+from urllib.request import urlopen
+with urlopen(sys.argv[1], timeout=30) as response:
+    sys.stdout.write(base64.b64encode(response.read()).decode("ascii"))
 """
 
 
@@ -193,6 +201,21 @@ def fetch_repository(
         if line.startswith(FOLDER_MARK):
             return line[len(FOLDER_MARK) :]
     raise StudioError(f"Could not download {repository}: the download named no folder")
+
+
+def fetch_document(url: str, *, run: Callable = run_in_group) -> bytes:
+    """Read one HTTPS document in a child of the studio's own Python, so a Cancel can kill it.
+
+    A prompt request reads the guide from disk only. A guide that is not cached is fetched
+    during prepare, in this child, never on the request thread.
+    """
+    result = run([sys.executable, "-c", FETCH_DOCUMENT_CHILD, url])
+    if result.returncode:
+        raise StudioError(f"Could not fetch {url}: {_tail(result.stderr) or 'it said nothing'}")
+    try:
+        return base64.b64decode(result.stdout or "", validate=True)
+    except ValueError as error:
+        raise StudioError(f"Could not fetch {url}: the download was not readable: {error}") from error
 
 
 def cached_snapshot(repository: str, allow_patterns: Sequence[str] | None = None) -> str:

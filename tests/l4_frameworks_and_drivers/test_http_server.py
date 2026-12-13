@@ -15,15 +15,21 @@ from email.message import Message
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image
 
-from studio.l1_entities.errors import BackendBusy, Cancelled, StudioError
+from studio.l1_entities.errors import BackendBusy, Cancelled, GuideUnavailable, StudioError
+from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.lora import Lora
+from studio.l1_entities.prompt_profile import PromptGuide
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoMode
 from studio.l1_entities.video_job import VideoJob, VideoResult
+from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
 from studio.l3_interface_adapters.gateways.model_catalog.registry import build_memory_estimates
+from studio.l3_interface_adapters.gateways.prompt_profiles.minimax_h3 import PROFILE
+from studio.l3_interface_adapters.gateways.stub.language_model_gateway import StubLanguageModelGateway
 from studio.l3_interface_adapters.gateways.stub.prompt_rewriter_gateway import StubPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
 from studio.l4_frameworks_and_drivers import http_server
@@ -3074,3 +3080,133 @@ def test_phone_enrollment_operator_routes_are_local_and_require_approval():
             assert call(server, "/connect/status")[0] == 503
         finally:
             server.shutdown()
+
+
+def prompt_request(handler, method, path, payload=None, **headers):
+    """Dispatch a request through the HTTP handler with an in-memory body and response."""
+    body = json.dumps(payload).encode() if payload is not None else b""
+
+    class Stub(handler):
+        def __init__(self):
+            self.path = path
+            self.server = SimpleNamespace(server_address=("127.0.0.1", 8765))
+            self.headers = Message()
+            self.headers["Host"] = "127.0.0.1:8765"
+            self.headers["Content-Type"] = "application/json"
+            self.headers["Content-Length"] = str(len(body))
+            for key, value in headers.items():
+                self.headers[key] = value
+            self.rfile = io.BytesIO(body)
+            self.connection = Mock()
+            self.answer = None
+
+        def _send_json(self, payload, status=200):
+            self.answer = (status, payload)
+
+        def _send_bytes(self, payload, status=200, content_type="", headers=None):
+            self.answer = (status, payload)
+
+    request = Stub()
+    getattr(request, f"do_{method}")()
+    return request.answer
+
+
+@pytest.fixture
+def prompt_profiles():
+    profiles = Mock(spec=PromptProfileGateway)
+    profiles.profiles.return_value = (PROFILE,)
+    profiles.profile_for.return_value = PROFILE
+    profiles.guide.return_value = PromptGuide(PROFILE.id, PROFILE.default_mode, "Guide text", (), PROFILE.source)
+    return profiles
+
+
+@pytest.fixture
+def prompt_studio(prompt_profiles):
+    models = {name: StubLanguageModelGateway(LanguageCapabilities(name, name.title())) for name in ("first", "second")}
+    studio = assemble_studio(
+        {"fake": FakeBackendGateway()},
+        {},
+        "fake",
+        ("fake",),
+        language_models=models,
+        default_language_id="first",
+        prompt_profiles=prompt_profiles,
+    )
+    try:
+        yield studio
+    finally:
+        studio.shutdown()
+
+
+def test_prompt_routes_describe_enhance_select_and_refine_on_the_shared_model_slot(prompt_studio):
+    handler = prompt_studio.handler
+    path = "/api/v1/prompts"
+    payload = {"prompt": "A kite", "target_model": "minimax_h3"}
+
+    status, described = prompt_request(handler, "GET", path)
+    assert status == 200 and described["selected"] == "first"
+    assert described["profiles"][0]["id"] == "minimax_h3"
+    assert [model["loaded"] for model in described["models"]] == [False, False]
+
+    status, enhanced = prompt_request(handler, "POST", path + "/enhance", payload, **{"X-Studio-Client": "browser"})
+    assert status == 200
+    assert enhanced["prompt"].startswith("[stub first ENHANCE, 0 picture(s)]")
+    assert enhanced["target_mode"] == "t2va"
+    assert enhanced["cold_start"] is True
+    assert prompt_studio.residency.active_id() == "first"
+
+    status, selected = prompt_request(handler, "POST", path + "/model", {"model": "second"})
+    assert status == 200 and selected["selected"] == "second"
+    assert [model["loaded"] for model in selected["models"]] == [False, False]
+
+    status, refined = prompt_request(handler, "POST", path + "/refine", {**payload, "instruction": "Make it red"})
+    assert status == 200
+    assert refined["prompt"].startswith("[stub second REFINE, 0 picture(s)]")
+    assert refined["prompt"].endswith("Instruction:\nMake it red")
+    assert prompt_studio.residency.active_id() == "second"
+
+    assert prompt_request(handler, "POST", "/api/v1/memory/release") == (204, b"")
+    assert prompt_studio.residency.active_id() is None
+
+
+@pytest.mark.parametrize("route", ["enhance", "refine", "model"])
+def test_posts_to_prompt_routes_refuse_a_private_key_before_claiming_a_model(prompt_studio, route):
+    status, body = prompt_request(
+        prompt_studio.handler, "POST", f"/api/v1/prompts/{route}", {}, **{http_server.PRIVATE_KEY_HEADER: "p" * 32}
+    )
+
+    assert (status, body) == (400, {"error": http_server.PRIVATE_KEY_ELSEWHERE})
+    assert prompt_studio.residency.active_id() is None
+
+
+def test_get_prompts_refuses_a_private_key_before_describing_models(prompt_studio, prompt_profiles):
+    status, body = prompt_request(
+        prompt_studio.handler, "GET", "/api/v1/prompts", **{http_server.PRIVATE_KEY_HEADER: "p" * 32}
+    )
+
+    assert (status, body) == (400, {"error": http_server.PRIVATE_KEY_ELSEWHERE})
+    prompt_profiles.profiles.assert_not_called()
+
+
+def test_enhance_answers_503_when_the_prompt_guide_is_unavailable(prompt_studio, prompt_profiles):
+    message = "The MiniMax H3 guide could not be fetched."
+    prompt_profiles.guide.side_effect = GuideUnavailable(message)
+
+    status, body = prompt_request(
+        prompt_studio.handler, "POST", "/api/v1/prompts/enhance", {"prompt": "A kite", "target_model": "minimax_h3"}
+    )
+
+    assert (status, body) == (503, {"error": message})
+    assert prompt_studio.residency.active_id() is None
+
+
+@pytest.mark.parametrize("method, suffix", [("GET", ""), ("POST", "/enhance")])
+def test_prompt_routes_report_when_the_prompt_assistant_is_unavailable(method, suffix):
+    studio = assemble_studio({"fake": FakeBackendGateway()}, {}, "fake", ("fake",))
+    try:
+        status, body = prompt_request(studio.handler, method, "/api/v1/prompts" + suffix, {})
+    finally:
+        studio.shutdown()
+
+    assert status == 503
+    assert "The Prompt Assistant is not configured" in body["error"]

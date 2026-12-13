@@ -1261,6 +1261,18 @@ video mode with `loras_with_audio: false` refuses LoRAs on a request that sends 
 `references`, in any role. The plan refuses them the same way. A mode takes the
 model's `loras_with_audio` unless it declares its own.
 
+## Prompt Assistant (POC)
+
+`GET /api/v1/prompts` lists the language models and the Prompt Profiles. `POST /api/v1/prompts/enhance`
+and `POST /api/v1/prompts/refine` answer with the prompt in the response. `POST /api/v1/prompts/model`
+selects the default language model. A text-only model answers 400 to a request with `images`; the
+studio never drops them. The answer carries `warning`, empty unless a quoted request line is missing
+from the answer's `<d>` tags after one retry. The request answers 409 while a queued or running
+operation owns the slot, and 503 until the guide and the weights are on disk. `uv run studio
+--prepare` fetches both. The routes refuse `X-Studio-Private-Key`. A run holds no plaintext copy beyond the request:
+the prompt cache of a warm model holds the last request in memory until the model is freed.
+See [docs/reference/prompt-assistant.md](docs/reference/prompt-assistant.md).
+
 ## Installed model plugins
 
 Installed and enabled model plugins appear in `/api/v1/studio` with their own capabilities.

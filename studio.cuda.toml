@@ -21,6 +21,9 @@ default_voice_backend = "auk_flash"
 visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
 visible_music_backends = ["yue_2", "yue_2_nvfp4"]
+# The Prompt Assistant is off by default, and its built-in language models are MLX only,
+# so this host offers none. A CUDA language plugin can be named here instead.
+visible_language_models = []
 
 # bf16, because the pack leaves grain. NVFP4 was measured on this machine and its entry was
 # dropped: 11.0 s at 1024 against 12.0, 18.1 at 1328 against 19.1, for 4.7 GiB less memory.

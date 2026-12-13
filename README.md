@@ -9,6 +9,7 @@ Both platforms share the page and API. The available modes depend on the backend
 - **Voice:** design, clone and edit speech with AuK Flash (default) or optional AuK Base. Drama-3 generates and clones speech.
 - **Music:** create songs and instrumentals, compose and edit scores, transcribe audio and cover reference recordings with YuE2 on Apple Silicon or CUDA. [Set up Music](docs/how-to/music.md).
   Repeated covers reuse a transcription. See the [measured comparison](docs/how-to/music.md#why-it-looks-like-this).
+- **Prompt (opt-in proof of concept):** Enhance or Refine a prompt with a local language model. Run `uv run studio --prepare` once on a new machine, then use `/api/v1/prompts`. Qwen3 4B is the fast default; Gemma 3 12B reads pictures and keeps quoted dialogue. [Prompt Assistant](docs/reference/prompt-assistant.md).
 
 Run ordered batches through the API and watch progress and results in the browser, synchronized across tabs.
 
@@ -24,7 +25,7 @@ cd open-imagine
 uv run studio
 ```
 
-Open **http://127.0.0.1:8765**. Press **Generate**. A model whose files are not on disk downloads first, with its progress and a Cancel in place of the run button, and the run starts when it is ready. `uv run studio --prepare` downloads every configured model ahead of time instead. The default Image model downloads about 32.5 GB;
+Open **http://127.0.0.1:8765**. Press **Generate**. A model whose files are not on disk downloads first, with its progress and a Cancel in place of the run button, and the run starts when it is ready. `uv run studio --prepare` downloads every configured model ahead of time instead, plus the configured language model and the pinned prompt guide. The default Image model downloads about 32.5 GB;
 Video needs [ffmpeg and the model terms](docs/how-to/set-up-models.md#video-ltx-25). On a Mac, H3 Flash, the default Video model, does not download by itself: [install its packs](docs/how-to/set-up-models.md#default-video-minimax-h3-flash-and-h3) first, or pick LTX-2.5. Use `uv run studio --stub` to explore without models. On an NVIDIA machine, see [Run on an NVIDIA machine](docs/how-to/set-up-models.md#run-on-an-nvidia-machine).
 
 LTX-2.5 on CUDA supports Generate with text, keyframes, an audio track, and optional generated sound.

@@ -21,6 +21,12 @@ from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.constr
     PROVIDER as qwen21_turbo_provider,
 )
 from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.construction import PROVIDER as viggle_turbo_provider
+from studio.l3_interface_adapters.gateways.language.mlx.gemma_3_12b.construction import (
+    PROVIDER as gemma3_language_provider,
+)
+from studio.l3_interface_adapters.gateways.language.mlx.qwen3_4b_instruct.construction import (
+    PROVIDER as qwen3_language_provider,
+)
 from studio.l3_interface_adapters.gateways.memory.catalog_memory_estimate_gateway import CatalogMemoryEstimateGateway
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.construction import (
     NVFP4_PROVIDER as yue2_cuda_nvfp4_provider,
@@ -77,6 +83,8 @@ BUILTIN_PROVIDERS = (
     yue2_provider,
     yue2_cuda_provider,
     yue2_cuda_nvfp4_provider,
+    qwen3_language_provider,
+    gemma3_language_provider,
 )
 
 

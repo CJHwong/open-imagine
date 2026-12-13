@@ -17,6 +17,9 @@ default_voice_backend = "auk_flash"
 visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
 visible_music_backends = ["yue_2"]
+# The Prompt Assistant is off by default. Add a language model id to enable it; the
+# built-ins are MLX only. `uv run studio --prepare` fetches the models a list names.
+visible_language_models = []
 # App-wide memory policy. Settings > Generation can change it for every caller.
 # Saved UI choices override this startup default and survive restarts. Off by
 # default: Studio skips the free-memory check, including known estimates. It still

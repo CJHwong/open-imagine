@@ -10,6 +10,7 @@ only explicitly visible plugins are imported. `--all-backends` makes all install
 | Image | `open_imagine.models.image` | `studio.plugins.image` | `ImageBackendGateway` |
 | Video | `open_imagine.models.video` | `studio.plugins.video` | `VideoBackendGateway` |
 | Voice | `open_imagine.models.voice` | `studio.plugins.voice` | `VoiceBackendGateway` |
+| Language (POC) | `open_imagine.models.language` | `studio.plugins.language` | `LanguageModelGateway` |
 
 Each entry point resolves to `studio.plugins.GatewayModelRegistration`. A video model that runs an LTX pack
 on the studio's own engine resolves to a `studio.plugins.video.LtxCheckpointRegistration` instead. See
@@ -29,6 +30,10 @@ Wrong media types, missing dependencies of a visible plugin, conflicting IDs, in
 and changed capability records produce named startup errors. Hidden plugin code is not imported.
 Stub mode imports the declaration but calls neither its gateway nor rewriter factory.
 A declaration must therefore import no model engine or load any weights.
+
+A language model writes prompts for the Prompt Assistant. It exports a `GatewayModelRegistration`
+with `LanguageCapabilities`, or a data-only `studio.plugins.language.MlxLanguageCheckpointRegistration`
+that runs on the studio's mlx-vlm runtime. See [Prompt Assistant](prompt-assistant.md#plugin-contract).
 
 ## Terms and compatibility
 

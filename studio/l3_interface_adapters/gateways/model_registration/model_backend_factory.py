@@ -5,9 +5,11 @@ from types import MappingProxyType
 from typing import cast
 
 from studio.l1_entities.capabilities import Capabilities as ImageCapabilities
+from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.model_configuration_error import ModelConfigurationError
 from studio.l1_entities.video_capabilities import VideoCapabilities
 from studio.l2_use_cases.boundaries.image_backend_gateway import ImageBackendGateway
+from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
 from studio.l2_use_cases.boundaries.model_configuration_gateway import ModelConfigurationGateway
 from studio.l2_use_cases.boundaries.prompt_rewriter_gateway import PromptRewriterGateway
 from studio.l2_use_cases.boundaries.video_backend_gateway import VideoBackendGateway
@@ -19,12 +21,18 @@ from studio.l3_interface_adapters.gateways.model_registration.catalog import Mod
 from studio.l3_interface_adapters.gateways.model_registration.factory_context import create_context
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.image_backend_gateway import StubBackendGateway
+from studio.l3_interface_adapters.gateways.stub.language_model_gateway import StubLanguageModelGateway
 from studio.l3_interface_adapters.gateways.stub.prompt_rewriter_gateway import StubPromptRewriterGateway
 from studio.l3_interface_adapters.gateways.stub.video_backend_gateway import StubVideoBackendGateway
 from studio.l3_interface_adapters.gateways.stub.voice_backend_gateway import StubVoiceBackendGateway
 from studio.plugins import GatewayModelRegistration
 
-GATEWAYS = {"image": ImageBackendGateway, "video": VideoBackendGateway, "voice": VoiceBackendGateway}
+GATEWAYS = {
+    "image": ImageBackendGateway,
+    "video": VideoBackendGateway,
+    "voice": VoiceBackendGateway,
+    "language": LanguageModelGateway,
+}
 
 
 LORA_POLICY = LoraTablePolicy(mode_scoped=False)
@@ -49,6 +57,8 @@ class ModelBackendFactory:
                 return StubBackendGateway(capabilities)
             if isinstance(capabilities, VideoCapabilities):
                 return StubVideoBackendGateway(capabilities)
+            if isinstance(capabilities, LanguageCapabilities):
+                return StubLanguageModelGateway(capabilities)
             return StubVoiceBackendGateway(capabilities=capabilities)
         context = create_context(config, name, self._execute_process)
         if registration.loras:

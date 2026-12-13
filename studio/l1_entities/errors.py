@@ -37,8 +37,17 @@ class UnsupportedMode(InvalidJob):
     """The active backend declares no such mode."""
 
 
+class UnsupportedInput(InvalidJob):
+    """The request carries an input modality, such as pictures, that the chosen model does
+    not read. The studio refuses it; it never drops the input and answers without it."""
+
+
 class MissingPrompt(StudioError):
     """The run has nothing to make. The mode words the message."""
+
+
+class GuideUnavailable(StudioError):
+    """A Prompt Profile's guide is not on disk and cannot be fetched now."""
 
 
 class UnreadableImage(StudioError):
