@@ -25,6 +25,14 @@ from pathlib import Path
 
 REVIEW = Path(__file__).with_name("review.py")
 
+# Backend ids the runner opens or probes. Both shipped configs, studio.toml and
+# studio.cuda.toml, offer each id, so one mapping serves either platform.
+BACKEND_IDS = {
+    "image": "qwen_image_2_1_turbo",
+    "voice": "drama_3",
+    "video": "ltx_2_5",
+}
+
 
 def resolve_repo(value=None):
     """Find the Studio checkout: --repo, then STUDIO_REPO, then the current directory."""
@@ -151,7 +159,7 @@ class Slot:
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("x") as log:
                 self.server = subprocess.Popen(
-                    ["uv", "run", "studio", "--port", str(self.port), "--backend", "qwen21_turbo"],
+                    ["uv", "run", "studio", "--port", str(self.port), "--backend", BACKEND_IDS["image"]],
                     cwd=self.repo,
                     env={**os.environ, "PATH": "/opt/homebrew/bin:" + os.environ.get("PATH", "")},
                     stdout=log,
@@ -419,9 +427,9 @@ def main():
                 ("studio", "/api/v1/studio"),
                 ("state", "/api/v1/state"),
                 ("openapi", "/api/v1/openapi.json"),
-                ("image", "/api/v1/images/backends/qwen21_turbo"),
-                ("voice", "/api/v1/voice/backends/drama3"),
-                ("video", "/api/v1/videos/backends/ltx25_mlx"),
+                ("image", f"/api/v1/images/backends/{BACKEND_IDS['image']}"),
+                ("voice", f"/api/v1/voice/backends/{BACKEND_IDS['voice']}"),
+                ("video", f"/api/v1/videos/backends/{BACKEND_IDS['video']}"),
             ):
                 save(folder / f"{name}.json", json.loads(slot.call("GET", route)))
             print(f"Discovery saved: {folder}")

@@ -307,6 +307,26 @@ class ProductionRunnerTests(unittest.TestCase):
             runner.run_job(self.slot, self.project, self.job)
         self.slot.call.assert_not_called()
 
+    def test_every_runner_backend_id_resolves_in_both_shipped_configs(self):
+        repo = next(
+            (parent for parent in Path(__file__).resolve().parents if (parent / "studio.toml").is_file()),
+            None,
+        )
+        if repo is None:
+            self.skipTest("the shipped configs are outside this checkout")
+        from studio.l4_frameworks_and_drivers.config import load_config
+
+        offered = {
+            "image": "visible_backends",
+            "voice": "visible_voice_backends",
+            "video": "visible_video_backends",
+        }
+        for config_name in ("studio.toml", "studio.cuda.toml"):
+            config = load_config(repo / config_name)
+            for kind, backend_id in runner.BACKEND_IDS.items():
+                with self.subTest(config=config_name, kind=kind):
+                    self.assertIn(backend_id, getattr(config, offered[kind]))
+
 
 if __name__ == "__main__":
     unittest.main()
