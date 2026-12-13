@@ -1592,8 +1592,48 @@ def plan_schemas() -> dict[str, Any]:
             "needs no clip. A run refuses has_audio with 400: send the audio itself. An entry of references or "
             "pictures, or the audio track, may describe a medium instead of carrying it: an entry with no image and "
             "no data counts by its kind, and the plan checks the facts it declares. A result_id is counted, not read. "
-            "A run never takes a described medium.",
-            "required": ["width", "height", "num_frames", "frame_rate"],
+            "A run never takes a described medium. The mode decides the fields: a plan that renders at its own size, "
+            "such as Generate or Edit, sends width, height, num_frames and frame_rate. A plan that keeps the source's "
+            "size, such as extend or video to audio, must omit width, height and frame_rate. An extend sends "
+            "num_frames, the frames it adds; a video to audio plan must omit num_frames. The server checks every "
+            "field.",
+            "allOf": [
+                {
+                    "if": {
+                        "required": ["mode"],
+                        "properties": {"mode": {"enum": ["extend", "video_to_audio"]}},
+                    },
+                    "then": {
+                        "not": {
+                            "anyOf": [
+                                {"required": ["width"]},
+                                {"required": ["height"]},
+                                {"required": ["frame_rate"]},
+                            ]
+                        }
+                    },
+                },
+                {
+                    "if": {"required": ["mode"], "properties": {"mode": {"const": "extend"}}},
+                    "then": {"required": ["num_frames"]},
+                },
+                {
+                    "if": {"required": ["mode"], "properties": {"mode": {"const": "video_to_audio"}}},
+                    "then": {"not": {"required": ["num_frames"]}},
+                },
+                {
+                    "if": {
+                        "anyOf": [
+                            {"not": {"required": ["mode"]}},
+                            {
+                                "required": ["mode"],
+                                "properties": {"mode": {"enum": ["generate", "edit"]}},
+                            },
+                        ]
+                    },
+                    "then": {"required": ["width", "height", "num_frames", "frame_rate"]},
+                },
+            ],
             "properties": {
                 "mode": {
                     "type": "string",
@@ -1603,10 +1643,23 @@ def plan_schemas() -> dict[str, Any]:
                 "backend": {"type": "string", "description": "Blank plans on the active model and switches nothing"},
                 "adapter": {"type": "string"},
                 "adapter_strength": {"type": "number"},
-                "width": {"type": "integer"},
-                "height": {"type": "integer"},
-                "num_frames": {"type": "integer"},
-                "frame_rate": {"type": "integer"},
+                "width": {
+                    "type": "integer",
+                    "description": "A plan that renders at its own size sends this. A source mode takes it from the clip.",
+                },
+                "height": {
+                    "type": "integer",
+                    "description": "A plan that renders at its own size sends this. A source mode takes it from the clip.",
+                },
+                "num_frames": {
+                    "type": "integer",
+                    "description": "A plan that renders at its own size sends this. An extend sends the frames it adds; "
+                    "a video to audio plan omits it.",
+                },
+                "frame_rate": {
+                    "type": "integer",
+                    "description": "A plan that renders at its own size sends this. A source mode takes it from the clip.",
+                },
                 "seed": {"type": "integer"},
                 "reference_count": {"type": "integer", "minimum": 0},
                 "picture_count": {"type": "integer", "minimum": 0},
@@ -1671,12 +1724,16 @@ def plan_schemas() -> dict[str, Any]:
                 "reference_labels": {
                     "type": "array",
                     "description": "Video only. The prompt's name for each reference, in the order the model reads "
-                    "them. A clip with its own sound takes an <Audio n> before its <Video n>",
+                    "them. A source clip that the prompt names comes first, as kind source. A clip with its own sound "
+                    "takes an <Audio n> before its <Video n>",
                     "items": {
                         "type": "object",
                         "required": ["kind", "labels"],
                         "properties": {
-                            "kind": {"type": "string", "enum": ["keyframe", "picture", "video", "audio", "track"]},
+                            "kind": {
+                                "type": "string",
+                                "enum": ["source", "keyframe", "picture", "video", "audio", "track"],
+                            },
                             "labels": {"type": "array", "items": {"type": "string"}},
                         },
                     },

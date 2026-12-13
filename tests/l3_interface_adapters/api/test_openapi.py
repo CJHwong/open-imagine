@@ -3,7 +3,10 @@
 import base64
 from dataclasses import asdict, fields
 
+import pytest
+
 from studio.l1_entities.capabilities import Capabilities, ModeSpec, ParamSpec, Template
+from studio.l1_entities.errors import InvalidJob
 from studio.l1_entities.lora import Lora
 from studio.l1_entities.video_capabilities import VideoAdapter, VideoCapabilities, VideoEstimate, VideoMode
 from studio.l3_interface_adapters.api.openapi import openapi_document
@@ -391,3 +394,116 @@ def test_every_image_door_documents_the_decimal_string_seed_a_large_seed_needs()
     for name in ("ImageRequest", "ImageEditRequest", "ImagePlanRequest"):
         assert schemas[name]["properties"]["seed"]["anyOf"] == exact, name
     assert schemas["Image"]["properties"]["seed"]["type"] == "integer"
+
+
+def _plan_rule_applies(condition, mode):
+    """Whether an allOf condition holds for a plan mode, for the keywords this schema uses."""
+    if "anyOf" in condition:
+        return any(_plan_rule_applies(part, mode) for part in condition["anyOf"])
+    if "not" in condition:
+        return not _plan_rule_applies(condition["not"], mode)
+    if set(condition) == {"required"}:
+        return mode is not None
+    expected = condition["properties"]["mode"]
+    if mode is None:
+        return False
+    if "enum" in expected:
+        return mode in expected["enum"]
+    return mode == expected["const"]
+
+
+def _plan_fields(schema, mode):
+    """The fields the schema requires, and the fields it forbids, for one plan mode."""
+    required, forbidden = set(), set()
+    for rule in schema["allOf"]:
+        if not _plan_rule_applies(rule["if"], mode):
+            continue
+        branch = rule["then"]
+        required |= set(branch.get("required", ()))
+        for clause in branch.get("not", {}).get("anyOf", ()):
+            forbidden |= set(clause["required"])
+        forbidden |= set(branch.get("not", {}).get("required", ()))
+    return required, forbidden
+
+
+def test_a_video_plan_schema_requires_only_the_fields_its_mode_reads():
+    """The server refuses width, height and frame_rate in a source mode, so the schema must
+    not name them as required there. Generate and Edit render at their own size and need them."""
+    schema = openapi_document()["components"]["schemas"]["VideoPlanRequest"]
+    own_size = {"width", "height", "num_frames", "frame_rate"}
+
+    assert "required" not in schema
+    assert _plan_fields(schema, None) == (own_size, set())
+    assert _plan_fields(schema, "generate") == (own_size, set())
+    assert _plan_fields(schema, "edit") == (own_size, set())
+    assert _plan_fields(schema, "extend") == ({"num_frames"}, {"width", "height", "frame_rate"})
+    assert _plan_fields(schema, "video_to_audio") == (
+        set(),
+        {"width", "height", "frame_rate", "num_frames"},
+    )
+
+
+def test_a_source_plan_leaves_out_the_fields_the_run_reads_from_the_clip():
+    """The corrected schema matches the controller, which stays the judge of every field."""
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    body = {
+        "backend": "minimax_h3",
+        "mode": "extend",
+        "num_frames": 73,
+        "source_width": 512,
+        "source_height": 288,
+        "source_frames": 73,
+    }
+
+    request = video_plan_request(body, "minimax_h3", CAPABILITIES)
+
+    assert (request.width, request.height, request.num_frames) == (512, 288, 73)
+    with pytest.raises(InvalidJob, match="width, height, frame_rate"):
+        video_plan_request({**body, "width": 512, "height": 288, "frame_rate": 24}, "minimax_h3", CAPABILITIES)
+
+
+def test_a_video_plan_schema_lists_every_reference_label_kind_the_controller_emits():
+    """Enumerate the kinds from plans over the model's real modes, not from a copied list."""
+    from studio.l1_entities.reference import AUDIO, KEYFRAME, PICTURE, REFERENCE, SOURCE, VIDEO
+    from studio.l3_interface_adapters.gateways.video.mlx.minimax_h3.capabilities import CAPABILITIES
+
+    def plan_body(mode, capabilities):
+        if mode.kind(SOURCE) is not None and not mode.sized_source:
+            body = {"mode": mode.id, "source_width": 512, "source_height": 288, "source_frames": 73}
+            if mode.adds_frames:
+                body["num_frames"] = 73
+            return body
+        body = {
+            "mode": mode.id,
+            "width": 512,
+            "height": 288,
+            "num_frames": 73,
+            "frame_rate": capabilities.frame_rate,
+        }
+        entries = []
+        for kind in mode.references:
+            if kind.kind == KEYFRAME:
+                entries.append({"kind": KEYFRAME, "frame_index": 0, "strength": capabilities.max_reference_strength})
+            elif kind.kind == PICTURE:
+                entries.append({"kind": PICTURE, "width": 512, "height": 288})
+            elif kind.kind == VIDEO:
+                entries.append({"kind": VIDEO, "with_sound": False, "seconds": 1})
+            elif kind.kind == AUDIO and kind.role == REFERENCE:
+                entries.append({"kind": AUDIO, "seconds": 1})
+        if entries:
+            body["references"] = entries
+        if mode.kind(AUDIO, REFERENCE) is not None:
+            body.update(has_audio=True, audio_role=REFERENCE)
+        return body
+
+    emitted = set()
+    for mode in CAPABILITIES.modes:
+        request = video_plan_request(
+            {**plan_body(mode, CAPABILITIES), "backend": CAPABILITIES.backend_id},
+            CAPABILITIES.backend_id,
+            CAPABILITIES,
+        )
+        emitted |= {label.kind for label in request.reference_labels}
+    schema = openapi_document()["components"]["schemas"]["Plan"]["properties"]["reference_labels"]["items"]
+    assert emitted == set(schema["properties"]["kind"]["enum"])
