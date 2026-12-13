@@ -13,12 +13,17 @@ from unittest.mock import Mock
 import pytest
 
 from studio.l1_entities.errors import StudioError
+from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.video_job import VideoJob
 from studio.l2_use_cases.model_services import ModelServices
 from studio.l3_interface_adapters.api.resource_admission import GIB, OS_RESERVE_GIB
 from studio.l3_interface_adapters.gateways.image.mlx.flux_3_klein.construction import PROVIDER as FLUX3_PROVIDER
+from studio.l3_interface_adapters.gateways.language.mlx_vlm_runtime.mlx_vlm_language_model_gateway import (
+    MlxVlmLanguageModelGateway,
+)
 from studio.l3_interface_adapters.gateways.model_catalog.rewriters import build_rewriters as build_rewriters_of
 from studio.l3_interface_adapters.gateways.no_prompt_rewriter_gateway import NoPromptRewriterGateway
+from studio.l3_interface_adapters.gateways.stub.language_model_gateway import StubLanguageModelGateway
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities
 from studio.l4_frameworks_and_drivers import main as main_module
 from studio.l4_frameworks_and_drivers.config import Config, ConfigError, load_config
@@ -30,8 +35,10 @@ from studio.l4_frameworks_and_drivers.main import (
     prepare_models,
 )
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
+from studio.plugins import GatewayModelRegistration
+from studio.plugins.language import MlxLanguageCheckpointRegistration
 from tests.support.fakes import FakeBackendGateway
-from tests.support.plugins import CHECKPOINT, PACK, checkpoint_entries, install, pack_entries
+from tests.support.plugins import CHECKPOINT, PACK, checkpoint_entries, entry, fake_plugins, install, pack_entries
 
 
 def settings(tmp_path: Path, text: str, **flags):
@@ -1383,3 +1390,81 @@ def test_the_cuda_ltx_backend_and_its_rewriter_share_one_child_in_a_studio(tmp_p
 
     assert rewriter._child is backend._child
     assert rewriter.resident_in() == "ltx_2_5"
+
+
+def test_an_unknown_language_model_lists_the_known_ids(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "LANGUAGE_MODEL_FACTORIES", {"writer": Mock()})
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1"\n'
+        'default_language_model = "missing"\nvisible_language_models = ["missing"]\n',
+    )
+
+    with pytest.raises(ConfigError, match=r"no language model called missing\. Known: writer"):
+        main_module.build_language_models(config)
+
+
+@pytest.mark.parametrize("stub, gateway_type", [(False, MlxVlmLanguageModelGateway), (True, StubLanguageModelGateway)])
+def test_build_language_models_wires_the_visible_installed_checkpoint(monkeypatch, tmp_path, stub, gateway_type):
+    record = MlxLanguageCheckpointRegistration("writer", "Writer", "owner/writer")
+    offered = entry("language", "writer", record)
+    hidden = entry("language", "hidden", replace(record, backend_id="hidden"))
+    plugins = install(monkeypatch, [offered, hidden])
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1"\ndefault_language_model = "writer"\nvisible_language_models = ["writer"]\n',
+    )
+
+    models = main_module.build_language_models(config, plugins, stub)
+
+    assert list(models) == ["writer"]
+    assert isinstance(models["writer"], gateway_type)
+    assert not models["writer"].is_loaded()
+    offered.load.assert_called_once_with()
+    hidden.load.assert_not_called()
+
+
+def test_build_language_models_skips_built_ins_for_the_other_platform(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "LANGUAGE_MODEL_FACTORIES", {})
+    capabilities = LanguageCapabilities("writer", "Writer", engine="cuda")
+    gateway = StubLanguageModelGateway(capabilities)
+    plugins = install(
+        monkeypatch, [entry("language", "writer", GatewayModelRegistration(capabilities, lambda _: gateway))]
+    )
+    config = settings(
+        tmp_path,
+        'default_backend = "qwen_image_2_1"\n'
+        'default_language_model = "qwen3_4b_instruct"\n'
+        'visible_language_models = ["qwen3_4b_instruct", "gemma_3_12b", "writer"]\n',
+    )
+
+    assert main_module.build_language_models(config, plugins) == {"writer": gateway}
+
+
+def test_a_host_without_mlx_keeps_a_language_plugin_with_its_own_engine(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_module, "available_engines", lambda: frozenset())
+    caps = LanguageCapabilities("writer", "Writer", engine="")
+    gateway = StubLanguageModelGateway(caps)
+    create = Mock(return_value=gateway)
+    plugins = install(
+        monkeypatch,
+        [
+            entry("image", "example_image", fake_plugins()["image"]),
+            entry("language", "writer", GatewayModelRegistration(caps, create)),
+        ],
+    )
+    config = settings(
+        tmp_path,
+        'default_backend = "example_image"\n'
+        'visible_language_models = ["qwen3_4b_instruct", "writer"]\n'
+        "visible_video_backends = []\nvisible_voice_backends = []\nvisible_music_backends = []\n",
+    )
+    studio = main_module.create_studio(config, plugins=plugins, private_results_dir=tmp_path / "private")
+    try:
+        handler: Any = object.__new__(studio.handler)
+        description = handler._prompts().describe()
+        assert description["selected"] == "writer"
+        assert [(model["id"], model["loaded"]) for model in description["models"]] == [("writer", False)]
+        create.assert_called_once()
+    finally:
+        studio.shutdown()

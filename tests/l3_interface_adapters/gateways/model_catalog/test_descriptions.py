@@ -19,7 +19,7 @@ from studio.l3_interface_adapters.gateways.image.mlx.minimax_h3_image.capabiliti
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1.capabilities import qwen21_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.capabilities import qwen21_turbo_capabilities
 from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.capabilities import viggle_turbo_capabilities
-from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
+from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS as ALL_PROVIDERS
 from studio.l3_interface_adapters.gateways.music.cuda.yue_2.capabilities import yue2_cuda_capabilities
 from studio.l3_interface_adapters.gateways.music.mlx.yue_2.capabilities import yue2_capabilities
 from studio.l3_interface_adapters.gateways.video.cuda.ltx_2_5.capabilities import ltx25_cuda_capabilities
@@ -40,6 +40,10 @@ from studio.l3_interface_adapters.gateways.video.shared.capabilities import (
 from studio.l3_interface_adapters.gateways.voice.auk_runtime.capabilities import auk_capabilities, auk_cuda_capabilities
 from studio.l3_interface_adapters.gateways.voice.cuda.drama_3.capabilities import drama_cuda_capabilities
 from studio.l3_interface_adapters.gateways.voice.mlx.drama_3.capabilities import drama_capabilities
+
+# The page lists and stores the generation models. A language model serves the Prompt
+# Assistant's API and declares neither a page description nor storage in this version.
+BUILTIN_PROVIDERS = tuple(provider for provider in ALL_PROVIDERS if provider.kind != "language")
 
 I18N = Path(__file__).parents[4] / "studio/l4_frameworks_and_drivers/web/i18n"
 # One host runs one engine, so every row of a menu would end on the same sentence.

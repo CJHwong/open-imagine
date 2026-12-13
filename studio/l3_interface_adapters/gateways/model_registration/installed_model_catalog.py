@@ -11,6 +11,7 @@ GROUPS = {
     "image": "open_imagine.models.image",
     "video": "open_imagine.models.video",
     "voice": "open_imagine.models.voice",
+    "language": "open_imagine.models.language",
 }
 # API-v1 distributions registered Voice under audio; it remains a supported discovery alias.
 LEGACY_GROUPS = {"voice": ("open_imagine.models.audio",)}

@@ -169,6 +169,20 @@ checkpoint on the studio's own mflux engine. The composition root builds the two
 tables, behind the gateway `image/qwen_checkpoint`. The two ComfyUI schedules that a record can
 name live in `image/shared/qwen_schedules.py`, beside the other Qwen schedules.
 
+## Prompt Assistant (POC)
+
+The Prompt Assistant keeps three concepts apart: the inference model (a `LanguageModelGateway`
+under `gateways/language/`), the target model (the request's `target_model`), and the Prompt
+Profile (a `PromptProfileGateway` under `gateways/prompt_profiles/`). `AssistPromptUseCase`
+joins them per request and owns the Enhance and Refine rules in `prompt_assistant_instructions.py`.
+A language model is one more runtime in the shared residency and takes the engine lock, so a run
+frees it and it frees a run's engine. Built-in language models are providers of kind `language`;
+installed ones come from the `open_imagine.models.language` entry point group, as a
+`GatewayModelRegistration` or a data-only `MlxLanguageCheckpointRegistration`. `language/mlx_vlm_runtime`
+is the shared runtime, and `language/mlx_checkpoint` takes its identity from the plugin record. The
+MiniMax H3 profile is fetched at a pinned revision and checked by digest; it is not vendored. See
+[the reference](../docs/reference/prompt-assistant.md).
+
 ## Boundaries and composition
 
 The responsibility split follows the [Clean Architecture examples](https://github.com/CJHwong/py-clean-architecture-examples)

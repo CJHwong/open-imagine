@@ -2,10 +2,14 @@
 
 from types import SimpleNamespace
 
-from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS
+from studio.l3_interface_adapters.gateways.model_catalog.registry import BUILTIN_PROVIDERS as ALL_PROVIDERS
 from studio.l3_interface_adapters.gateways.model_catalog.storage_definitions import storage_definitions
 from studio.l3_interface_adapters.gateways.model_configuration.storage_assets import configured_asset, runtime_asset
 from studio.l3_interface_adapters.gateways.video.mlx.ltx_2_3.storage_assets import storage_assets
+
+# The page lists and stores the generation models. A language model serves the Prompt
+# Assistant's API and declares neither a page description nor storage in this version.
+BUILTIN_PROVIDERS = tuple(provider for provider in ALL_PROVIDERS if provider.kind != "language")
 
 
 def config(sections):

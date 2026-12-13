@@ -36,6 +36,7 @@ from studio.l3_interface_adapters.controllers.image_import_controller import (
     MAX_IMAGE_IMPORT_BYTES,
     ImageImportController,
 )
+from studio.l3_interface_adapters.controllers.prompt_assistant_controller import PromptAssistantController
 from studio.l3_interface_adapters.controllers.video_controller import VideoController
 from studio.l3_interface_adapters.presenters.html_presenter import HtmlPresenter
 from studio.l3_interface_adapters.presenters.json_presenter import (
@@ -184,6 +185,14 @@ class UploadBudget:
 # A caller that sends this header owns private operations. The routes below are the
 # only ones that can keep that promise, so any other route refuses the header.
 PRIVATE_KEY_HEADER = "X-Studio-Private-Key"
+
+# The Prompt Assistant's routes and the controller method each one calls. None takes a
+# private key: a private caller's prompt would pass through a shared, resident model.
+PROMPT_ROUTES = {
+    "/api/v1/prompts/enhance": "enhance",
+    "/api/v1/prompts/refine": "refine",
+    "/api/v1/prompts/model": "select",
+}
 PRIVATE_KEY_ELSEWHERE = f"{PRIVATE_KEY_HEADER} works only with POST /api/v1/operations."
 
 LOGGER = logging.getLogger("studio.http")
@@ -238,6 +247,7 @@ def make_handler(
     allowed_origins: tuple[str, ...] = (),
     connect: ConnectTransport | None = None,
     upload_budget: UploadBudget | None = None,
+    prompts: PromptAssistantController | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     """`allowed_origins` are pages at another address that may post here, such as
     a Tailscale serve URL that proxies to this port. `upload_budget` bounds the request
@@ -562,7 +572,10 @@ def make_handler(
             if status != 200:
                 self._send_json(viewer, status=status)
                 return
-            if path in ("/api/v1/settings", "/api/v1/model-storage", "/api/v1/models") and self._refused_private_key():
+            if (
+                path in ("/api/v1/settings", "/api/v1/model-storage", "/api/v1/models", "/api/v1/prompts")
+                and self._refused_private_key()
+            ):
                 return
             readers = {
                 "/api/v1/openapi.json": api.openapi,
@@ -575,6 +588,7 @@ def make_handler(
                 "/api/v1/progress": lambda: api.progress(viewer),
                 "/api/v1/state": lambda: self._state_document(viewer),
                 "/api/v1/rewrite/state": lambda: api.rewrite_state(viewer),
+                "/api/v1/prompts": lambda: self._prompts().describe(),
             }
             if (
                 path.startswith(
@@ -639,6 +653,14 @@ def make_handler(
                 return
             if path == "/api/v1/operations":
                 self._start_operation(owner=viewer)
+                return
+            if path in PROMPT_ROUTES:
+                # The Prompt Assistant answers in the request: a prompt is short, and the
+                # caller waits for it. The shared lock still keeps it off a running model.
+                body, status = self._api_result(
+                    lambda: getattr(self._prompts(), PROMPT_ROUTES[path])(self._read_json(include_identity=False))
+                )
+                self._send_json(body, status=status)
                 return
             if cancel:
                 operation_id = path.removeprefix("/api/v1/operations/").removesuffix("/cancel")
@@ -781,6 +803,11 @@ def make_handler(
                 return
             body, status = self._api_result(lambda: api.operation(suffix, viewer))
             self._send_json(body, status=status)
+
+        def _prompts(self) -> PromptAssistantController:
+            if prompts is None:
+                raise StudioError("The Prompt Assistant is not configured: this studio offers no language model.")
+            return prompts
 
         def _refused_private_key(self) -> bool:
             """The page's own routes keep no owner. A key sent to one of them would start
