@@ -8,6 +8,7 @@ from typing import Any
 
 from studio.l1_entities.estimate_stages import with_residency
 from studio.l1_entities.lora import LoraSkip, LoraUse
+from studio.l1_entities.reference_rows import ReferenceRowCount
 from studio.l1_entities.run_progress import RunProgress
 from studio.l2_use_cases.describe_studio_use_case import StudioView
 from studio.l2_use_cases.plan_audio_use_case import PlanAudioResponse
@@ -59,9 +60,17 @@ def plan_document(
         document["reference_labels"] = [
             {"kind": one.kind, "labels": list(one.labels)} for one in response.reference_labels
         ]
+        document["reference_rows"] = _reference_rows_document(response.reference_rows)
         if response.notes:
             document["notes"] = list(response.notes)
     return document
+
+
+def _reference_rows_document(count: ReferenceRowCount | None) -> dict[str, Any]:
+    """The rows the plan counts against the mode's cap, or unavailable when the mode sets none."""
+    if count is None:
+        return {"basis": "unavailable", "used": None, "limit": None}
+    return {"basis": "computed", "used": count.used, "limit": count.limit}
 
 
 def lora_document(picks: tuple[LoraUse, ...]) -> list[dict[str, Any]]:
