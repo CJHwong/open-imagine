@@ -203,6 +203,7 @@ Import uses these limits to bound memory use:
 A gallery that fits these limits leaves as one ZIP.
 A larger gallery leaves as numbered archives, each one importable on its own.
 The export message names the number of archives.
+The browser may ask permission before it saves more than one archive from one press. Allow it.
 Import every archive to restore the gallery.
 An item with one media file above 2 GiB cannot be backed up; download that file from its gallery instead.
 

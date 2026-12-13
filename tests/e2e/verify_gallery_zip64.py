@@ -43,8 +43,18 @@ with sync_playwright() as playwright:
               window.__revoked = [];
               const revoke = URL.revokeObjectURL;
               URL.revokeObjectURL = url => { window.__revoked.push(url); return revoke.call(URL, url); };
+              // A 60-second timer would pass a short test. Record every timer this
+              // call schedules, so the assertion is about the code path and not a wait.
+              window.__scheduled = [];
+              const timer = window.setTimeout;
+              window.setTimeout = function (work, delay, ...args) {
+                window.__scheduled.push(delay);
+                return timer.call(this, work, delay, ...args);
+              };
               window.__downloadUrl = saveBundle(blob, 'zip64-test.zip');
-              return {ms: Math.round(performance.now() - started), bytes: blob.size};
+              window.setTimeout = timer;
+              return {ms: Math.round(performance.now() - started), bytes: blob.size,
+                scheduled: window.__scheduled};
             }""",
             COUNT,
         )
@@ -61,10 +71,13 @@ with sync_playwright() as playwright:
         flush=True,
     )
     assert page.evaluate("window.__revoked") == [], "the download URL was revoked while it was needed"
+    assert written["scheduled"] == [], f"saveBundle scheduled a timer: {written['scheduled']}"
+    page.wait_for_timeout(1500)
+    assert page.evaluate("window.__revoked") == [], "the download URL was revoked before pagehide"
     page.evaluate("window.dispatchEvent(new Event('pagehide'))")
     revoked = page.evaluate("window.__revoked")
     assert page.evaluate("window.__downloadUrl") in revoked, revoked
-    print(f"PASS {ENGINE}: the download URL lives until pagehide.", flush=True)
+    print(f"PASS {ENGINE}: the download URL lives until pagehide, with no timer.", flush=True)
 
     # Import is bounded to 10,000 entries, so a backup above that count must leave as
     # more than one complete archive. Each part is a standalone bundle Import accepts.
@@ -161,6 +174,54 @@ with sync_playwright() as playwright:
     assert len(single["empty"]) == 1 and "-part-" not in single["empty"][0], single
     print(f"PASS {ENGINE}: a small or empty gallery stays one archive.", flush=True)
 
+    # The two import-limit refusals export can raise. The second also proves the
+    # final manifest check counts UTF-8 bytes: the CJK record is 5.6M UTF-16 code
+    # units but 16.8M UTF-8 bytes, so a `string.length` check would let it through.
+    refusals = page.evaluate(
+        """async () => {
+          const {encodeBackup, encodeBundle} = await import('/page/lib/gallery-bundle.js');
+          const {t} = await import('/page/lib/i18n.js');
+          const result = {expectedMedia: t('gallery.error.mediaTooLarge'),
+            expectedItem: t('gallery.error.backupItemTooLarge')};
+          const attempt = async (name, work) => {
+            try { await work(); result[name] = 'no error'; }
+            catch (error) { result[name] = error.message; }
+          };
+          const oversized = new Blob([new Uint8Array(1)], {type: 'image/png'});
+          Object.defineProperty(oversized, 'size', {value: 2 * 1024 ** 3 + 1});
+          await attempt('media', () => encodeBackup([{workspace: 'image', id: 'over', at: 0,
+            record: {id: 'over'}, media: [{role: 'png', blob: oversized}]}], Date.now()));
+          const many = Array.from({length: 10000}, (_, index) => ({role: 'png',
+            blob: new Blob([new Uint8Array([index & 255])], {type: 'image/png'})}));
+          await attempt('entries', () => encodeBackup([{workspace: 'image', id: 'many', at: 0,
+            record: {id: 'many'}, media: many}], Date.now()));
+          const wide = '漢'.repeat(5_600_000);
+          await attempt('utf8', () => encodeBundle([{workspace: 'image', id: 'wide', at: 0,
+            record: {id: 'wide', prompt: wide}, media: []}], Date.now()));
+          return result;
+        }"""
+    )
+    assert refusals["media"] == refusals["expectedMedia"], refusals
+    assert refusals["entries"] == refusals["expectedItem"], refusals
+    assert refusals["utf8"] == refusals["expectedItem"], refusals
+    print(f"PASS {ENGINE}: both oversized backups are refused, and the manifest cap counts UTF-8.", flush=True)
+
+    # A real count of 65,535 in the classic end record is read as the ZIP64 marker.
+    # The writer must take the ZIP64 end record at the boundary, not above it.
+    boundary = page.evaluate(
+        """async () => {
+          const {encodeBundle} = await import('/page/lib/gallery-bundle.js');
+          const items = Array.from({length: 65535}, (_, index) => ({workspace: 'image',
+            id: 'c' + index, at: index, record: {id: 'c' + index},
+            media: [{role: 'png', blob: new Blob([new Uint8Array([index & 255])], {type: 'image/png'})}]}));
+          const blob = await encodeBundle(items, Date.now());
+          const tail = new DataView(await blob.slice(blob.size - 42, blob.size - 22).arrayBuffer());
+          return {locator: tail.getUint32(0, true), bytes: blob.size};
+        }"""
+    )
+    assert boundary["locator"] == 0x07064B50, boundary
+    print(f"PASS {ENGINE}: 65,535 entries write the ZIP64 locator at the boundary.", flush=True)
+
     # Export has no new size limit, but import is capped at 10,000 entries by
     # docs/how-to/work-with-media.md. A hand-built ZIP64-scale archive is still
     # refused on read with the documented remedy.
@@ -191,10 +252,14 @@ with sync_playwright() as playwright:
         """async () => {
           const {encodeFiles, saveBundle} = await import('/page/lib/gallery-bundle.js');
           const blob = await encodeFiles([{name: 'bridge.txt', blob: new Blob(['hello bridge'])}]);
-          saveBundle(blob, 'bridge.zip');
+          window.__revoked = [];
+          const revoke = URL.revokeObjectURL;
+          URL.revokeObjectURL = url => { window.__revoked.push(url); return revoke.call(URL, url); };
+          window.__bridgeUrl = saveBundle(blob, 'bridge.zip');
         }"""
     )
     bridged.wait_for_function("window.__bridge.some(message => JSON.parse(message).kind === 'end')", timeout=30000)
+    bridged.wait_for_function("window.__revoked.includes(window.__bridgeUrl)", timeout=10000)
     transfer = bridged.evaluate(
         """() => {
           const messages = window.__bridge.map(message => JSON.parse(message));
@@ -202,14 +267,46 @@ with sync_playwright() as playwright:
           return {kinds: messages.map(message => message.kind),
             name: messages[0]?.name, declared: messages[0]?.bytes,
             received: chunks.reduce((sum, chunk) => sum + atob(chunk.data).length, 0),
-            browserDownloads: window.__browserDownloads};
+            browserDownloads: window.__browserDownloads, revoked: window.__revoked,
+            url: window.__bridgeUrl};
         }"""
     )
     assert transfer["kinds"][0] == "begin" and transfer["kinds"][-1] == "end", transfer
     assert transfer["received"] == transfer["declared"], transfer
     assert transfer["browserDownloads"] == 0, transfer
-    print(f"PASS {ENGINE}: the app bridge receives the bytes and no browser download starts.", flush=True)
+    assert transfer["url"] in transfer["revoked"], transfer
+    print(
+        f"PASS {ENGINE}: the app bridge receives the bytes, no browser download starts, and its URL is released.",
+        flush=True,
+    )
+
+    # Repeated exports are bounded: four groups keep their URLs, and the fifth
+    # revokes the oldest. One export passes one group, so its parts never evict
+    # each other. The downloads are tiny and are not waited for.
+    bounded = context.new_page()
+    bounded.on("pageerror", lambda error: errors.append(str(error)))
+    bounded.goto(BASE + "/")
+    bounded.wait_for_function('typeof kept !== "undefined"')
+    retention = bounded.evaluate(
+        """async () => {
+          const {saveBundle} = await import('/page/lib/gallery-bundle.js');
+          const revoked = [];
+          const revoke = URL.revokeObjectURL;
+          URL.revokeObjectURL = url => { revoked.push(url); return revoke.call(URL, url); };
+          const urls = [];
+          for (let index = 0; index < 5; index++) {
+            urls.push(saveBundle(new Blob(['group-' + index]), 'group-' + index + '.zip'));
+          }
+          const exportUrls = [0, 1, 2].map(index => saveBundle(new Blob(['part-' + index]),
+            'part-' + index + '.zip', 'one-export'));
+          return {urls, exportUrls, revoked};
+        }"""
+    )
+    assert retention["revoked"] == [retention["urls"][0], retention["urls"][1]], retention
+    assert not any(url in retention["revoked"] for url in retention["exportUrls"]), retention
+    print(f"PASS {ENGINE}: five exports revoke the two oldest groups, not a split export's parts.", flush=True)
     assert errors == [], errors
+    bounded.close()
     bridged.close()
     context.close()
     browser.close()

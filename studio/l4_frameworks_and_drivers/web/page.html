@@ -4678,10 +4678,12 @@
       const {encodeBackup, saveBundle} = await import('/page/lib/gallery-bundle.js');
       const items = await window.collectStudioBundle();
       const at = Date.now();
+      // One group per export, so a split backup never evicts its own parts.
+      const group = 'export:' + at + ':' + Math.random();
       const parts = await encodeBackup(items, at, function (step) {
         progress.set(step);
       });
-      for (const part of parts) saveBundle(part.blob, part.name);
+      for (const part of parts) saveBundle(part.blob, part.name, group);
       progress.close();
       showToast('info', parts.length > 1
         ? t('gallery.exportedParts', {count: items.length, parts: parts.length})
@@ -4790,10 +4792,16 @@
       if (channel() && this.download && this.href
         && (this.href.startsWith('blob:') || this.href.startsWith('data:'))) {
         const name = this.download;
-        fetch(this.href)
+        const url = this.href;
+        fetch(url)
           .then(response => response.blob())
           .then(blob => send(blob, name))
-          .then(saved => { if (!saved) nativeClick.call(this); })
+          .then(saved => {
+            // The app has the bytes, so the URL need not outlive the transfer.
+            if (saved) import('/page/lib/gallery-bundle.js')
+              .then(module => module.releaseDownload(url), () => {});
+            else nativeClick.call(this);
+          })
           .catch(() => nativeClick.call(this));
         return;
       }

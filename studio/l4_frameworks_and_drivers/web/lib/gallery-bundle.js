@@ -209,19 +209,52 @@ export function backupPartName(at, part, parts) {
 // object URLs on its own. The listener frees the archive on a real unload; a
 // page that may return from the back/forward cache keeps it, because a revoke
 // while the download is in flight cancels it.
-const downloadUrls = new Set();
+//
+// A tab can run many exports, so four download groups are kept and the oldest
+// group is revoked when a fifth starts. One export passes one group, however
+// many archives it writes, so a split backup never evicts its own parts. A
+// download from an older export that is still running can be canceled; the
+// browser has no completion signal to do better.
+const MAX_DOWNLOAD_GROUPS = 4;
+const downloadGroups = new Map();
+
+function rememberDownload(url, group) {
+  const key = group === undefined ? {} : group;
+  if (!downloadGroups.has(key)) {
+    downloadGroups.set(key, new Set());
+    while (downloadGroups.size > MAX_DOWNLOAD_GROUPS) {
+      const [oldest, urls] = downloadGroups.entries().next().value;
+      for (const dead of urls) URL.revokeObjectURL(dead);
+      downloadGroups.delete(oldest);
+    }
+  }
+  downloadGroups.get(key).add(url);
+}
+
+// The app bridge reads these bytes itself. Once that transfer ends, the URL is
+// no longer needed and the archive can leave memory before the page unloads.
+export function releaseDownload(url) {
+  URL.revokeObjectURL(url);
+  for (const [group, urls] of downloadGroups) {
+    if (!urls.delete(url)) continue;
+    if (!urls.size) downloadGroups.delete(group);
+    return;
+  }
+}
 
 function releaseDownloads(event) {
   if (event && event.persisted) return;
-  for (const url of downloadUrls) URL.revokeObjectURL(url);
-  downloadUrls.clear();
+  for (const urls of downloadGroups.values()) {
+    for (const url of urls) URL.revokeObjectURL(url);
+  }
+  downloadGroups.clear();
 }
 
 if (typeof window !== 'undefined') window.addEventListener('pagehide', releaseDownloads);
 
-export function saveBundle(blob, name) {
+export function saveBundle(blob, name, group) {
   const url = URL.createObjectURL(blob);
-  downloadUrls.add(url);
+  rememberDownload(url, group);
   const link = document.createElement('a');
   link.href = url; link.download = name; link.click();
   return url;
@@ -344,11 +377,14 @@ function centralHeader(record, at) {
   return bytes;
 }
 
-// The classic end record is 22 bytes and stops at 4 GB and 65535 entries. Above
-// either, a ZIP64 end record and its locator come first, and the classic fields
-// hold their markers.
+// The classic end record is 22 bytes and stops at 4 GB and 65535 entries. The
+// sentinel values 0xFFFF and 0xFFFFFFFF mean ZIP64, so the boundary itself takes
+// the extra records: a real count of 65535 written into the classic field is
+// read as a marker, and every ZIP64 reader then looks for a locator that a
+// non-ZIP64 writer never wrote. Above either, a ZIP64 end record and its locator
+// come first, and the classic fields hold their markers.
 function endRecord(count, size, offset) {
-  const zip64 = count > MAX16 || size > MAX32 || offset > MAX32;
+  const zip64 = count >= MAX16 || size >= MAX32 || offset >= MAX32;
   const classic = new Uint8Array(22);
   const view = new DataView(classic.buffer);
   view.setUint32(0, 0x06054b50, true);
