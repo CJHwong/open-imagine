@@ -115,8 +115,10 @@ repo = "mlx-community/gemma-3-12b-it-4bit"
 max_tokens = 1536
 ```
 
-A file without `visible_language_models` offers both built-ins. The shipped files set an empty
-list, so the feature stays off until an operator names a model. `--all-backends` offers every
+A file without `visible_language_models` offers `qwen3_4b_instruct` and `gemma_3_12b`. The shipped
+files set an empty list, so the feature stays off until an operator names a model. Two more
+built-ins, `gemma_4_e4b` and `gemma_4_26b_a4b`, read text only; name them in
+`visible_language_models` to offer them. `--all-backends` offers every
 installed language plugin too. An installed plugin is imported only when it is visible.
 
 ## API contract
@@ -148,6 +150,12 @@ refused. Without `reference_labels`, the assistant numbers pictures from 1 as be
 A text-only model gets no pictures, in any mode. It still reads the guide of the mode that the
 request names, so a Ref2VA prompt keeps its subject definitions. The request text tells the
 model that the pictures are not attached, and to keep their labels and subject descriptions.
+
+**Refine of a prompt with sections.** When the existing prompt has two or more named sections
+(a line that starts with a field name and a colon, such as `summary:`), the model writes only the
+sections that change. The studio puts them in place and keeps each other section character for
+character. A prompt with fewer sections, or with one name two times, is revised as a whole. An
+answer that changes no section is refused with 400.
 
 | Status | When |
 |---|---|
@@ -222,6 +230,15 @@ Ranges cover two full runs of the e2e script and two runs of the repeat probe.
   - The same request again. mlx-vlm reuses a prefix only when it is shorter than the new input.
   - Every Gemma request. Gemma 3's sliding-window attention keeps a cache that mlx-vlm cannot trim,
     so Gemma always prefills the full guide, about 4.3 s.
+- **Gemma 4.** Gemma 4 has sliding-window layers too. Its two built-ins use the mlx-vlm checkpoint
+  cache (`APCManager`, memory only, a checkpoint each 512 tokens, the last 4 kept), and a request
+  starts from the last checkpoint inside the shared prefix. Measured on an Apple M1 Pro with 32 GB
+  (2026-12-12, H3 Ref2VA Refine, about 7,400 prompt tokens): Gemma 4 E4B reads 6,656 to 7,168
+  tokens from the cache, and the time to first token drops from 14.3 s to 0.7 s. Gemma 4 26B-A4B
+  on an Apple M5 Pro with 64 GB (2026-12-14, H3 Ref2VA, 6,400 to 7,300 prompt tokens) reads 6,144
+  to 7,168 tokens from the cache, and the time to first token drops from 4.2 s to 0.3 to 0.4 s.
+  mlx-vlm keeps no checkpoint when the free memory is below its reserve; then each request reads
+  the full prompt again.
 - **Pictures.** One picture adds about 1.5 s (I2VA) to 3.6 s (Ref2VA, which also reads the longer
   `ref-en.txt`) to the time to first token. A request with pictures never uses the text cache.
 - **Memory.** The built-ins declare `resident_gib` 4.2 (Qwen) and 9.7 (Gemma) from these peaks.
@@ -260,6 +277,140 @@ line when the retry also misses. The e2e check "the dialogue stays in its own wo
 strict by default. `--allow-dialogue-translation` prints it as WARN and keeps exit status 0.
 This records a real limit of the small model, not a fault of the studio.
 
+## Model change record: Gemma 4 writers (2026-12-12)
+
+This section records why the text-only writer moved from Qwen3 4B to Gemma 4, and what the move
+did and did not solve.
+
+### Test
+
+| Item | Value |
+| --- | --- |
+| Machine | Apple M1 Pro, 32 GB unified memory, macOS 26 |
+| Runtime | mlx-vlm 0.7.3, in the studio process |
+| Request | H3 Ref2VA Refine, 7 seconds, text only, about 7,400 prompt tokens |
+| Cases | 4 edits of one real prompt of about 2,800 characters: change a light, add timed actions and a close-up, change the pace, name the second shot |
+| Runs | 1 run for each case and model in the comparison; 12 more runs of Gemma 4 E4B after the fixes |
+
+The quality notes below come from a read of these few runs. They are observations, not rates.
+
+### Problems found with Qwen3 4B and Gemma 3 12B
+
+- **Whole rewrite.** A Refine wrote all 2,800 characters again for each edit. Sentences that the
+  instruction did not name changed: deletions, a typographic apostrophe that became a plain one.
+- **Change in the wrong part.** A change of the picture also changed the sound sections.
+- **Edit history in the prompt.** The answer held words about the edit, such as "now" and
+  "instead of the original", where the guide wants a description of the video.
+- **Append, not replace.** The old description stayed beside the new one, and untouched parts
+  (the summary, the list of shots) then disagreed with the changed part.
+- **Times and shots.** "3 seconds" became `00:02`. A cut to a close-up got no `[Shot 2]` label.
+- **Qwen3 4B does not obey the section rule.** With the rule "output only the sections that
+  change", it still wrote the whole prompt (677 to 695 generated tokens).
+- **Gemma 3 12B is slow.** It was more exact than Qwen3 4B, but a Refine took about 100 s: its
+  sliding-window cache gives no prefix reuse, so each request reads the full guide.
+
+### What changed
+
+1. Refine rules that name each problem above (`_REFINE_CONTENT_RULES`).
+2. Section-only Refine (see the API contract). Text outside the changed sections cannot change.
+3. Two built-ins, `gemma_4_e4b` and `gemma_4_12b`, text only. `gemma_4_26b_a4b` replaced
+   `gemma_4_12b` on 2026-12-14; see the next record.
+4. The checkpoint cache for models whose cache mlx-vlm cannot trim (see Measured performance).
+5. Removal of thought blocks (`<|channel>` to `<channel|>`). In 1 of 28 runs Gemma 4 E4B wrote a
+   thought block after its answer, without a request for thinking, and the merged prompt grew to
+   8,133 characters. The gateway now removes such a block and stops the stream when one starts
+   after the answer. The 12 runs after this fix were clean.
+
+### Speed
+
+Total time of one Refine, same cases, section-only Refine and the new rules for each model
+except Gemma 3 12B (whole rewrite, old rules):
+
+| Model | Weights | Peak GiB | Before the cache fix | With the checkpoint cache |
+| --- | --- | --- | --- | --- |
+| Qwen3 4B | `mlx-community/Qwen3-4B-Instruct-2507-4bit` | 4.2 (declared) | 19 to 48 s (its own prefix cache works) | not needed |
+| Gemma 3 12B | `mlx-community/gemma-3-12b-it-4bit` | 9.7 (declared) | about 100 s | not tested |
+| Gemma 4 E4B | `mlx-community/gemma-4-e4b-it-4bit` | 6.18 | 21 to 41 s (prefill about 14 s) | 7 to 18 s (prefill 0.6 to 0.7 s); about 33 s for the first request after a load |
+| Gemma 4 12B | `mlx-community/gemma-4-12B-it-qat-4bit` | 12.74 | 85 to 102 s (prefill about 64 s) | 23 to 40 s; about 96 s for the first request after a load |
+| Qwen3.5 9B | `mlx-community/Qwen3.5-9B-4bit` | not recorded | 62 to 67 s (prefill about 39 s) | not tested |
+
+### Results
+
+- **Gemma 4 E4B** obeys the section rule, so the unchanged sections stay as they are. It gave the
+  close-up a `[Shot 2]` label and changed the least text that the instruction did not name. Its
+  answer to the first case (a small change of one detail) was the weakest of its four. It is the
+  default text writer of the deployment that ran this test, for its speed.
+- **Gemma 4 12B** gave the most exact revisions of the five models, at two to three times the
+  time of E4B. It is no longer a built-in; see the next record.
+- **Qwen3.5 9B** changed more than the instruction asked for. Its linear-attention layers have the
+  same cache limit as Gemma 4. It is not a built-in.
+- **Qwen3 4B and Gemma 3 12B** stay built-in. Gemma 3 12B is the only built-in that reads pictures.
+
+### Not solved
+
+- **Earlier requests get lost.** In the case that changes the pace, each model dropped an action
+  that an earlier Refine added, and most moved the close-up to another time. The model sees the
+  prompt and one instruction only. A fix needs the earlier instructions in the request.
+- **Lists inside an unchanged section.** Gemma 4 does not always revise a list of shots in a
+  section that it leaves out.
+- **One failed run.** One Gemma 4 E4B request answered 400 after 45 s; three repeats of the same
+  request passed. The cause is not known.
+- **Memory for Gemma 4 12B.** mlx-vlm stored a checkpoint only with about 9 GiB free beside the
+  weights. With another model resident on a 32 GB machine, each request read the full prompt.
+- **No pictures.** Both Gemma 4 built-ins are declared text only, so that the cache works.
+- **Small sample.** Four cases of one prompt. The dialogue check of the section above was not run
+  on Gemma 4.
+
+## Model change record: Gemma 4 26B-A4B replaces Gemma 4 12B (2026-12-14)
+
+`gemma_4_26b_a4b` (`mlx-community/gemma-4-26b-a4b-it-4bit`) replaces `gemma_4_12b`. It is a
+mixture-of-experts model with about 4B active parameters, so it writes faster than 12B. The
+section-only Refine needs each section label, and 12B did not always write them.
+
+### Why
+
+On 2026-12-13, an Apple M1 Pro with 32 GB ran 8 Enhance and 1 Refine on each model, one round.
+The 26B-A4B weights of that run were a community conversion, not the official pack.
+
+| | Gemma 4 12B | Gemma 4 26B-A4B (community conversion) |
+| --- | --- | --- |
+| Warm Enhance, median | 25.0 s | 8.9 s |
+| First request after a load | 75 s | 30 s |
+| Peak memory | 13.7 GiB | 17.0 GiB |
+| All three section labels, no control token | 3 of 8 | 8 of 8 |
+
+12B left out `integrated_multimodal_description:` in 4 of 8 answers, wrote `non-diegetic_music`
+in 2 and leaked `<image|>` in 2.
+
+### Test of the official pack
+
+| Item | Value |
+| --- | --- |
+| Machine | Apple M5 Pro, 64 GB unified memory, no other GPU job |
+| Runtime | mlx-vlm 0.7.3, in the studio process |
+| Requests | H3 Ref2VA, 6,400 to 7,300 prompt tokens, one run each |
+
+| Request | Gemma 4 E4B | Gemma 4 26B-A4B |
+| --- | --- | --- |
+| Enhance, first after a load | 4.6 s, 6.03 GiB | 11.3 s, 17.42 GiB |
+| Enhance, warm cache | 2.1 s, 5.93 GiB | 8.4 s, 16.74 GiB |
+| Refine, warm cache | 1.8 to 3.6 s, 6.02 to 6.13 GiB | 4.3 to 7.3 s, 16.63 to 16.92 GiB |
+
+On the same machine, each model also ran a few checks once: a section-only Refine of a
+three-section T2VA prompt and a Refine that replaces "Fixed camera".
+
+- **Gemma 4 26B-A4B** changed only the named section and kept the other two character for
+  character in both Refines. It replaced "Fixed camera" and kept the quoted line.
+- **Gemma 4 E4B** kept the untouched sections in the first Refine. In the camera Refine it also
+  wrote the sound section again and lost the quoted line; the retry missed it too, so the answer
+  carries the warning.
+
+### Not known
+
+- Memory on a 32 GB machine with the official pack. The peak is about 17 GiB, so a 32 GB
+  machine has little room for the checkpoints beside another model.
+- Quality beyond these single runs.
+
 ## What is proven
 
 "Real" means a real model on the machine above. "Unit" means the mocked test suite only.
@@ -276,7 +427,8 @@ This records a real limit of the small model, not a fault of the studio.
 | Prepare the configured language model: fetch its weights in a child process, load once, free | Yes | Unit |
 | A request reads prepared weights, and a request on an unprepared model answers 503 | Yes | Unit |
 | Every quoted request line appears in a `<d>` tag, with one retry and a warning | Yes | Unit (constructed Qwen and Gemma answers) |
-| One `@pytest.mark.live` test loads Qwen3 4B and answers one prompt | Yes | Not run in this closure: it needs the MLX stack and the weights |
+| One `@pytest.mark.live` test loads Qwen3 4B and answers one prompt | Yes | Real, 2026-12-14 |
+| `@pytest.mark.live` tests load Gemma 4 E4B and 26B-A4B: a second request reads the shared guide from the checkpoint cache | Yes | Real, 2026-12-14 |
 | Enhance, text only | Yes | Real, both models |
 | Refine | Yes | Real, both models |
 | Enhance with pictures on the native multimodal model (Ref2VA, I2VA) | Yes | Real, Gemma |
@@ -305,13 +457,13 @@ This records a real limit of the small model, not a fault of the studio.
   request still pays for the decode.
 - A plugin's `LanguageModelGateway.is_loaded()` is called from the HTTP thread. A plugin must make
   it safe to call from any thread.
-- The two built-ins' `resident_gib` is in the boundary budget, because `resident_memory` sums
+- The built-ins' `resident_gib` is in the boundary budget, because `resident_memory` sums
   every built-in provider. A plugin's `resident_gib` is not added to the generation models'
   footprints, because that sum covers built-ins only.
 - No page UI. The POC is the API only.
 - One Prompt Profile (MiniMax H3). The profile registry is a built-in list; there is no entry
   point for profiles yet.
-- `resident_gib` of the two built-ins is the peak of four runs, not a calibrated figure.
+- `resident_gib` of Qwen3 4B and Gemma 3 12B is the peak of four runs, not a calibrated figure.
 - The answer's structure against the guide is not validated. The dialogue check covers only
   quoted lines.
 - Prefix cache gaps: no reuse for a repeated request, and none on Gemma 3 (see above).

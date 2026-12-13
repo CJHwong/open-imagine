@@ -14,7 +14,13 @@ same size give the same ids, so a kept cache could answer with the last caller's
 such as Gemma 3's sliding layers past 1024 tokens, cannot trim back, and mlx-vlm reads the
 whole prompt again; the reply reports the cached tokens it used, so a measurement shows it.
 
-The cache holds the last prompt in memory only, and it goes with the weights on release.
+Such a model, and one with linear-attention layers such as Qwen3.5, sets `checkpoint_cache`.
+Then mlx-vlm keeps restorable checkpoints of the cache at fixed token intervals, and a request
+starts from the last checkpoint inside the shared prefix. The gateway gives this cache no disk
+store, so it stays in memory as the other one does. mlx-vlm keeps no checkpoint when the free
+memory is too small for it; then the request reads the whole prompt again.
+
+The cache holds the last prompts in memory only, and it goes with the weights on release.
 """
 
 import contextlib
@@ -42,6 +48,16 @@ PICTURE_PIXELS = 1024 * 1024
 # spends 256; a tower that tiles a megapixel can spend more, and the check is an estimate.
 IMAGE_TOKENS = 1024
 
+# The checkpoint cache: the tokens between two checkpoints, and the checkpoints it keeps.
+# A request reads again at most one interval of the shared prefix.
+CHECKPOINT_INTERVAL_TOKENS = 512
+CHECKPOINT_ENTRIES = 4
+
+
+def without_thoughts(text: str, opening: str, closing: str) -> str:
+    """The answer without its thought blocks. A block that has no end goes to the end of the text."""
+    return "".join(part.split(opening)[0] for part in text.split(closing))
+
 
 def smaller_picture(png: bytes, pixels: int = PICTURE_PIXELS):
     """The picture as an RGB PIL image of about `pixels`, with its shape kept."""
@@ -65,11 +81,16 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
         prefix_cache: bool = True,
         clock: Callable[[], float] = time.perf_counter,
         fetch: Callable[..., str] = fetch_repository,
+        checkpoint_cache: bool = False,
+        thought_marks: tuple[str, str] | None = None,
     ):
         self._capabilities = capabilities
         self._repo = repo
         self._sampling = dict(sampling)
         self._prefix_cache = prefix_cache
+        self._checkpoint_cache = checkpoint_cache
+        # The tokens that open and close a thought block of the model, when it can write one.
+        self._thought_marks = thought_marks
         self._clock = clock
         self._fetch = fetch
         self._local_repo: str | None = None
@@ -179,7 +200,7 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
         if pictures:
             self._cache_state = self._new_cache_state()
         elif self._cache_state is not None:
-            options["prompt_cache_state"] = self._cache_state
+            options["apc_manager" if self._checkpoint_cache else "prompt_cache_state"] = self._cache_state
         for segment in stream_generate(
             model,
             processor,
@@ -194,11 +215,13 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
                 raise Cancelled("stopped while writing the prompt")
             written.append(segment.text)
             last = segment
+            if self._thought_after_answer(written):
+                break
         finished = self._clock()
         if last is None or first is None:
             raise InvalidJob(f"{self._capabilities.name} wrote nothing.")
         return LanguageReply(
-            text="".join(written),
+            text=self._answer(written),
             prompt_tokens=int(last.prompt_tokens),
             generated_tokens=int(last.generation_tokens),
             prefill_seconds=first - started,
@@ -208,6 +231,18 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
             load_seconds=load_seconds,
             truncated=last.finish_reason == "length",
         )
+
+    def _answer(self, written: list[str]) -> str:
+        text = "".join(written)
+        return without_thoughts(text, *self._thought_marks) if self._thought_marks else text
+
+    def _thought_after_answer(self, written: list[str]) -> bool:
+        """A thought block that starts after the answer adds nothing, so the stream can stop."""
+        if not self._thought_marks or self._thought_marks[0] not in written[-1]:
+            return False
+        opening, closing = self._thought_marks
+        text = "".join(written)
+        return bool(without_thoughts(text, opening, closing).strip()) and closing not in text.rsplit(opening, 1)[1]
 
     def _refuse_overflow(self, processor, formatted: str, pictures: int, max_tokens: int) -> None:
         """Refuse a prompt that leaves no room for the answer, before any token is read.
@@ -225,6 +260,17 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
     def _new_cache_state(self):
         if not self._prefix_cache:
             return None
+        if self._checkpoint_cache:
+            from mlx_vlm.apc import APCManager
+
+            # `disk=None`: no prompt state reaches the disk.
+            return APCManager(
+                disk=None,
+                overrides={
+                    "checkpoint_interval_tokens": CHECKPOINT_INTERVAL_TOKENS,
+                    "checkpoint_entries": CHECKPOINT_ENTRIES,
+                },
+            )
         with contextlib.suppress(ImportError):
             from mlx_vlm.generate.common import PromptCacheState
 
