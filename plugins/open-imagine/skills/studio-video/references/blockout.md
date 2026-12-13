@@ -37,6 +37,8 @@ Build white walls so the silhouettes read. Model only what changes occlusion or 
 | 2 | Figure with visible limbs | A kneeling, reaching, sitting or turning pose | One pose per world time |
 | 3 | Rigged figure with continuous motion | Throws, catches, fights, exact contacts | Needs a rig and keys, so use a 3D program |
 
+The tool names the tiers `capsule` or `geometry`, `figure`, and `rigged`. It also draws a `vehicle` box. A legacy proxy value that is not one of the new names still loads as a figure, as it did before.
+
 More detail in the blockout buys precision and demands more prompt constraints. Less detail gives the model room. The reference's stiff motion can still leak into the take, so leave normal movement to the model and build the special pose. Read [motion-control.md](motion-control.md) for the prompt side.
 
 ## Stage it on one timeline
@@ -74,13 +76,18 @@ Never ask for "more cinematic". Name the shot size, the start, what the camera p
 - `<shot>/layout-people.png`: a mask of the proxies. Use it to compare a look frame with the layout.
 - `<shot>/layout.json`: the projected box of each object and the camera state.
 - With a camera path or an actor path: start, middle and end previews, a GIF, and with `--video` an MP4.
+- `guide`: a deterministic frame grid, a silent MP4, start, middle, end, contact and maximum-occlusion frames, a camera preview, a staging map, optional masks and `guide.json`.
 
 ```bash
 python3 <skill-dir>/scripts/layout.py build /abs/project.json --out-dir storyboard/staging/v001 --gif --update-manifest
 python3 <skill-dir>/scripts/layout.py plate /abs/project.json --shot SH01 --out /abs/storyboard/staging/v001/plate.png
 python3 <skill-dir>/scripts/layout.py shot  /abs/project.json --shot SH01 --out /abs/SH01/layout.png
 python3 <skill-dir>/scripts/layout.py map   /abs/project.json --out /abs/map.png
+python3 <skill-dir>/scripts/layout.py guide /abs/project.json --shot SH01 --out-dir /abs/SH01/guide --masks
+python3 <skill-dir>/scripts/layout.py guide /abs/project.json --shot SH01 --out-dir /abs/SH01/guide --clip SH02
 ```
+
+`guide` samples one frame at `index / fps`, with an exclusive end. `guide.json` records the exact frame count, fps, size, duration and ids. `--clip` selects a `scene.sequence.clips[]` entry; its camera, world time, duration, fps and offset fill any value you do not pass. `--time-offset` overrides the clip offset. The overhead map and camera preview describe the shot; the MP4 is silent by design.
 
 `plate` writes the empty set from one shot's camera. Generate the set image from that frame. If the session has no shell, write the scene file and the camera keys as a plan, and say you will draw the frames when the tools are available. The tool needs a shell; the method does not.
 
@@ -149,6 +156,58 @@ An actor path takes the same keys, plus `facing` and `pose`. The pose switches a
 ```
 
 The tool ships these poses: `stand`, `walk`, `sit`, `kneel`, `reach`, `point`, `hands_up`. Add or override a joint with `joints` on the actor or a named pose under `poses`. A joint is `[x, y, z]` in the character's frame, scaled by `height`, with Y up and Z forward.
+
+## Primitives and one sequence
+
+A camera or actor can use `primitives` instead of a timed `path`. Primitives take precedence over a path and apply in list order. Each primitive has `start` and `end` in seconds (or `t: [start, end]`), an optional `ease` (`linear`, `ease_in`, `ease_out`, `ease_in_out`, `hold`), and its own fields.
+
+Camera moves:
+
+- `fixed`.
+- `pan` or `tilt` with `degrees`.
+- `dolly` with `distance`, positive toward the aim.
+- `truck` with `distance`.
+- `pedestal` with `height`.
+- `crane` with `height` and optional `arc` and `center`.
+- `orbit` or `arc` with `degrees` and optional `center`.
+- `tracking` with `target`, and optional `from` and `offset`.
+- `push_in` with `distance` and optional `zoom`; `pull_back` with `distance`.
+- `handheld` with `amplitude`, `frequency` and `seed`.
+- `combined` with `moves`, a nested camera move list.
+
+The tool keeps a lens at least 0.05 m from its aim, so a full push-in cannot create a zero-length view direction. Tracking follows the actor only inside its window and holds the end state. Handheld shakes only inside its window.
+
+Actor moves: `walk`, `run`, `crossing`, `passing`, `drive`, `turn`, `stop`, `sit`, `stand`, `kneel`, `reach`, `point`, `grasp`, `release`, `push`, `pull`, `throw`, `catch`, `jump`, `land`, `rig`, `occlude`, `reveal`. A move reads `from`, `to`, `distance`, `object`, `height`, `pose` or `degrees` as its type needs. `grasp`, `release` and `throw` also accept a single `at` time. `rig` blends two named poses with `from`, `to` and its window.
+
+Prop moves: `move`, `scroll`, `throw`, `jump`, `turn`, `occlude`, `reveal`. A prop can also take a timed `path` with `x`, `z`, `base` and `yaw` keys; `x` and `z` are required.
+
+A held prop follows the actor's hand when the actor sets `held` to the prop id.
+
+```json
+"cameras": {
+  "C1": {"position": [3.9, 1.55, 0.45], "aim": [1.1, 1.15, 1.9], "fov": 48,
+         "primitives": [
+           {"type": "push_in", "start": 0.0, "end": 4.0, "distance": 1.2, "ease": "ease_in_out"},
+           {"type": "handheld", "start": 0.0, "end": 4.0, "seed": "SH01", "amplitude": 0.015}
+         ]}
+}
+```
+
+`sequence` puts clips on one world timeline. `start` is the clip's position. `offset` delays the sampled animation inside the guide and can express overlaps. `audio_offset` is the audio origin. The helpers in `layout.py` compute overlap and the final duration.
+
+```json
+"sequence": {
+  "fps": 24,
+  "duration": 10.0,
+  "audio_offset": 0.0,
+  "clips": [
+    {"id": "SH01", "start": 0.0, "duration": 5.0, "camera": "C1", "world_time": "T1", "offset": 0.0},
+    {"id": "SH02", "start": 4.5, "duration": 5.0, "camera": "C2", "world_time": "T2", "offset": 0.5}
+  ]
+}
+```
+
+A clip must name an existing camera and world time, and its id must be unique. A repeated prop id, a prop path key without `x` or `z`, an unknown primitive type and an unknown easing are scene errors. An unknown proxy is not an error; it loads as a figure for older scene files.
 
 ## Prompt the shot from the blockout
 

@@ -42,6 +42,7 @@ Vec3 = tuple[float, float, float]
 Polygon = list[Vec3]
 
 NEAR = 0.05
+MIN_CAMERA_DISTANCE = 0.05
 LIGHT = (-0.35, 0.85, 0.40)
 FONT = ImageFont.load_default()
 
@@ -171,7 +172,7 @@ def audio_offset(clip_start: float, audio_start: float, fps: float) -> tuple[flo
     if fps <= 0:
         raise SceneError("fps must be positive")
     seconds = float(clip_start) - float(audio_start)
-    return (seconds, round(seconds * float(fps)))
+    return (seconds, round_half_up(seconds * float(fps)))
 
 
 EASINGS = {
@@ -437,7 +438,7 @@ def load_scene(path: pathlib.Path) -> Scene:
             raise SceneError(f"scene.room.props[{index}].height must be positive")
         prop_ids.append(str(prop.get("id", f"P{index + 1}")))
         validate_primitives(prop.get("primitives"), PROP_PRIMITIVES, f"scene.room.props[{index}].primitives")
-        validate_path(prop.get("path"), f"scene.room.props[{index}].path")
+        validate_path(prop.get("path"), f"scene.room.props[{index}].path", ground=True)
     duplicates = sorted({name for name in prop_ids if prop_ids.count(name) > 1})
     if duplicates:
         raise SceneError(f"scene.room.props repeats an id: {', '.join(duplicates)}")
@@ -445,8 +446,10 @@ def load_scene(path: pathlib.Path) -> Scene:
     characters = {}
     for key, value in (raw.get("characters") or {}).items():
         proxy = str(value.get("proxy", "figure"))
+        # Older scene files used any non-capsule value for the articulated figure.
+        # Keep that meaning instead of refusing a file this tool used to draw.
         if proxy not in PROXY_LEVELS:
-            raise SceneError(f"scene.characters.{key}.proxy must be one of {', '.join(sorted(PROXY_LEVELS))}")
+            proxy = "figure"
         characters[key] = Character(
             color=parse_color(value.get("color"), f"scene.characters.{key}.color"),
             height=float(value.get("height", 1.7)),
@@ -513,7 +516,7 @@ def load_scene(path: pathlib.Path) -> Scene:
     return Scene(room_floor, walls, props, characters, cameras, timeline, poses, sequence)
 
 
-def validate_path(path, where: str) -> None:
+def validate_path(path, where: str, ground: bool = False) -> None:
     if path is None:
         return
     if not isinstance(path, list):
@@ -523,6 +526,10 @@ def validate_path(path, where: str) -> None:
             raise SceneError(f"{where}[{index}] must hold an object")
         if "t" not in key:
             raise SceneError(f"{where}[{index}] needs t")
+        if ground:
+            missing = [name for name in ("x", "z") if name not in key]
+            if missing:
+                raise SceneError(f"{where}[{index}] needs {', '.join(missing)}")
 
 
 def validate_primitives(moves, allowed: set[str], where: str) -> None:
@@ -960,7 +967,7 @@ def _actor_with_moves(actor: dict, seconds: float) -> dict:
                 to_x, to_z = start_x, start_z
             if seconds >= end:
                 state["x"], state["z"] = to_x, to_z
-            elif seconds > start:
+            elif seconds >= start:
                 state["x"] = start_x + (to_x - start_x) * progress
                 state["z"] = start_z + (to_z - start_z) * progress
             state["pose"] = {
@@ -979,11 +986,11 @@ def _actor_with_moves(actor: dict, seconds: float) -> dict:
             amount = float(move.get("degrees", move.get("amount", 0.0)))
             if seconds >= end:
                 state["facing"] += amount
-            elif seconds > start:
+            elif seconds >= start:
                 state["facing"] += amount * progress
         elif kind in {"stop", "sit", "stand", "kneel", "reach", "point"}:
             if seconds >= start:
-                state["pose"] = kind
+                state["pose"] = "stand" if kind == "stop" else kind
         elif kind == "grasp":
             if seconds >= float(move.get("at", start)):
                 state["held"] = str(move.get("object", ""))
@@ -1108,7 +1115,7 @@ def prop_at(prop: dict, seconds: float) -> dict:
             to_x, to_z = parse_ground_point(move["to"], f"{where}.to") if "to" in move else (start_x, start_z)
             if seconds >= end:
                 state["x"], state["z"] = to_x, to_z
-            elif seconds > start:
+            elif seconds >= start:
                 state["x"] = start_x + (to_x - start_x) * progress
                 state["z"] = start_z + (to_z - start_z) * progress
         elif kind in {"throw", "jump"}:
@@ -1120,7 +1127,7 @@ def prop_at(prop: dict, seconds: float) -> dict:
             if seconds >= end:
                 state["x"], state["z"] = to_x, to_z
                 state["base"] = float(move.get("base", state["base"]))
-            elif seconds > start:
+            elif seconds >= start:
                 state["x"] = start_x + (to_x - start_x) * progress
                 state["z"] = start_z + (to_z - start_z) * progress
                 state["base"] += height * 4.0 * progress * (1.0 - progress)
@@ -1128,7 +1135,7 @@ def prop_at(prop: dict, seconds: float) -> dict:
             amount = float(move.get("degrees", move.get("amount", 0.0)))
             if seconds >= end:
                 state["yaw"] += amount
-            elif seconds > start:
+            elif seconds >= start:
                 state["yaw"] += amount * progress
         elif kind == "occlude":
             if start <= seconds < end:
@@ -1405,10 +1412,40 @@ def occlusion_report(
     return scores
 
 
+def occlusion_samples(times: list[float], limit: int = 48) -> tuple[list[float], list[int]]:
+    """A sampled subset of guide times, with the real frame indices.
+
+    The stride is ceil(count / limit), so a guide with 95 frames samples 48, not 95.
+    The last frame is always included.
+    """
+    if not times:
+        return ([], [])
+    if limit < 1:
+        raise SceneError("the occlusion sample limit must be positive")
+    step = max(1, math.ceil(len(times) / limit))
+    indices = list(range(0, len(times), step))
+    if indices[-1] != len(times) - 1:
+        indices.append(len(times) - 1)
+    return ([times[index] for index in indices], indices)
+
+
 def max_occlusion(
-    scene: Scene, camera: Camera, world_time: str, times: list[float], width: int, height: int, lookup=None
+    scene: Scene,
+    camera: Camera,
+    world_time: str,
+    times: list[float],
+    width: int,
+    height: int,
+    indices: list[int],
+    lookup=None,
 ) -> dict:
-    """The earliest sampled time with the highest actor occlusion."""
+    """The earliest sampled time with the highest actor occlusion.
+
+    `indices` maps each sampled time to its real guide frame. The returned
+    `frame` is always the guide frame, never the sample position.
+    """
+    if len(indices) != len(times):
+        raise SceneError("max_occlusion needs one frame index per sampled time")
     best = {"time": 0.0, "frame": 0, "actor": None, "score": 0.0}
     for index, seconds in enumerate(times):
         current = camera_at(camera, seconds, lookup) if lookup is not None else camera
@@ -1417,7 +1454,7 @@ def max_occlusion(
             continue
         actor_id, score = max(scores.items(), key=lambda item: (item[1], item[0]))
         if score > best["score"] + 1e-9:
-            best = {"time": float(seconds), "frame": index, "actor": actor_id, "score": score}
+            best = {"time": float(seconds), "frame": indices[index], "actor": actor_id, "score": score}
     return best
 
 
@@ -1665,9 +1702,19 @@ def camera_at(camera: Camera, seconds: float, actor_lookup=None) -> Camera:
     return _camera_path_at(camera, seconds)
 
 
+def clear_of_aim(position: Vec3, aim: Vec3, fallback_forward: Vec3) -> Vec3:
+    """Keep a lens off its aim point, so a zero-length direction cannot exist."""
+    offset = vec(position, aim)
+    distance = math.sqrt(dot(offset, offset))
+    if distance >= MIN_CAMERA_DISTANCE:
+        return position
+    direction = fallback_forward if distance < 1e-9 else scale(offset, 1.0 / distance)
+    return add(aim, scale(direction, -MIN_CAMERA_DISTANCE))
+
+
 def _camera_with_moves(camera: Camera, seconds: float, actor_lookup=None) -> Camera:
     position, aim, fov = camera.position, camera.aim, camera.fov
-    base_right, _, _ = camera_basis(camera)
+    base_right, _, base_forward = camera_basis(camera)
 
     def right_axis() -> Vec3:
         offset = vec(position, aim)
@@ -1695,8 +1742,13 @@ def _camera_with_moves(camera: Camera, seconds: float, actor_lookup=None) -> Cam
                 distance = -float(move.get("distance", move.get("amount", 1.0)))
             else:
                 distance = float(move.get("distance", move.get("amount", 0.0)))
-            forward = unit(vec(position, aim))
-            position = add(position, scale(forward, distance * progress))
+            offset = vec(position, aim)
+            forward = base_forward if dot(offset, offset) < 1e-12 else unit(offset)
+            travel = distance * progress
+            if travel > 0:
+                reachable = max(0.0, math.sqrt(dot(offset, offset)) - MIN_CAMERA_DISTANCE)
+                travel = min(travel, reachable)
+            position = clear_of_aim(add(position, scale(forward, travel)), aim, base_forward)
             if kind == "push_in" and "zoom" in move:
                 fov = max(5.0, fov - float(move["zoom"]) * progress)
         elif kind == "truck":
@@ -1726,7 +1778,8 @@ def _camera_with_moves(camera: Camera, seconds: float, actor_lookup=None) -> Cam
             origin = (
                 parse_ground_point(move["from"], f"{where}.from") if "from" in move else actor_lookup(target, _start)
             )
-            now = actor_lookup(target, seconds)
+            follow_time = min(max(float(seconds), _start), _end)
+            now = actor_lookup(target, follow_time)
             delta = (now[0] - origin[0], 0.0, now[1] - origin[1])
             position = add(position, delta)
             if move.get("aim", True):
@@ -1734,17 +1787,18 @@ def _camera_with_moves(camera: Camera, seconds: float, actor_lookup=None) -> Cam
             if "offset" in move:
                 position = add(position, parse_point(move["offset"], f"{where}.offset"))
         elif kind == "handheld":
-            amplitude = float(move.get("amplitude", 0.02))
-            frequency = float(move.get("frequency", 2.0))
-            phase = stable_phase(str(move.get("seed", camera.label)))
-            time = float(seconds)
-            shift = (
-                amplitude * math.sin(frequency * time + phase),
-                amplitude * 0.5 * math.sin(frequency * 1.7 * time + phase * 1.3),
-                amplitude * 0.7 * math.sin(frequency * 1.3 * time + phase * 0.7),
-            )
-            position = add(position, shift)
-            aim = add(aim, scale(shift, 0.6))
+            if _start <= seconds <= _end:
+                amplitude = float(move.get("amplitude", 0.02))
+                frequency = float(move.get("frequency", 2.0))
+                phase = stable_phase(str(move.get("seed", camera.label)))
+                time = float(seconds)
+                shift = (
+                    amplitude * math.sin(frequency * time + phase),
+                    amplitude * 0.5 * math.sin(frequency * 1.7 * time + phase * 1.3),
+                    amplitude * 0.7 * math.sin(frequency * 1.3 * time + phase * 0.7),
+                )
+                position = add(position, shift)
+                aim = add(aim, scale(shift, 0.6))
         elif kind == "combined":
             nested = _camera_with_moves(
                 Camera(position, aim, fov, camera.label, [], list(move.get("moves") or [])), seconds, actor_lookup
@@ -1752,7 +1806,7 @@ def _camera_with_moves(camera: Camera, seconds: float, actor_lookup=None) -> Cam
             position, aim, fov = nested.position, nested.aim, nested.fov
         else:
             raise SceneError(f"{where} has an unknown camera move {move.get('type')!r}")
-    return Camera(position, aim, fov, camera.label, [])
+    return Camera(clear_of_aim(position, aim, base_forward), aim, fov, camera.label, [])
 
 
 def _camera_path_at(camera: Camera, seconds: float) -> Camera:
@@ -2008,9 +2062,32 @@ def render_motion_guide(
     masks: bool = False,
     camera_id: str | None = None,
     world_time: str | None = None,
+    clip: str | None = None,
+    time_offset: float | None = None,
     ffmpeg: str | None = None,
 ) -> dict:
-    """Render one deterministic motion guide: frames, silent MP4, keyframes and metadata."""
+    """Render one deterministic motion guide: frames, silent MP4, keyframes and metadata.
+
+    Pass `clip` to select a `scene.sequence.clips[]` entry. Its camera, world
+    time, duration, fps and offset fill any value not passed explicitly.
+    """
+    sequence = scene.sequence or {}
+    selected = None
+    if clip is not None:
+        if not sequence:
+            raise SceneError(f"--clip {clip!r} needs a scene.sequence block")
+        selected = next((item for item in sequence.get("clips", []) if str(item.get("id")) == clip), None)
+        if selected is None:
+            raise SceneError(f"scene.sequence has no clip {clip!r}")
+        camera_id = camera_id or selected.get("camera")
+        world_time = world_time or selected.get("world_time")
+        if duration is None:
+            duration = float(selected.get("duration", shot.get("duration", 5.0)))
+        if fps is None:
+            fps = int(sequence.get("fps", (project.get("settings") or {}).get("fps", 24) or 24))
+        if time_offset is None:
+            time_offset = float(selected.get("offset", 0.0))
+
     card = shot.get("staging") or {}
     camera_id = camera_id or card.get("camera")
     world_time = world_time or card.get("world_time")
@@ -2020,9 +2097,11 @@ def render_motion_guide(
         raise SceneError(f"{shot['id']}: staging.world_time {world_time!r} is not in scene.timeline")
     fps = int(fps if fps is not None else (project.get("settings") or {}).get("fps", 24) or 24)
     duration = float(shot.get("duration", 5.0) if duration is None else duration)
+    time_offset = 0.0 if time_offset is None else float(time_offset)
     count = guide_frame_count(duration, fps, frames)
     actual_duration = duration_for_frames(count, fps)
     times = sample_seconds(actual_duration, fps, count)
+    world_times = [seconds + time_offset for seconds in times]
 
     out_dir.mkdir(parents=True, exist_ok=True)
     frames_dir = out_dir / "frames"
@@ -2037,12 +2116,12 @@ def render_motion_guide(
 
     camera = scene.cameras[camera_id]
     lookup = actor_lookup(scene, world_time)
-    for index, seconds in enumerate(times):
-        current = camera_at(camera, seconds, lookup)
-        image, _ = render_frame(scene, current, world_time, width, height, seconds=seconds)
+    for index, world_seconds in enumerate(world_times):
+        current = camera_at(camera, world_seconds, lookup)
+        image, _ = render_frame(scene, current, world_time, width, height, seconds=world_seconds)
         image.save(frames_dir / f"{index:04d}.png")
         if masks:
-            mask, _ = render_frame(scene, current, world_time, width, height, people_only=True, seconds=seconds)
+            mask, _ = render_frame(scene, current, world_time, width, height, people_only=True, seconds=world_seconds)
             mask.save(masks_dir / f"{index:04d}.png")
 
     video_path = out_dir / "motion-guide.mp4"
@@ -2073,11 +2152,10 @@ def render_motion_guide(
         shutil.copyfile(frames_dir / f"{frame:04d}.png", path)
         contacts.append({"label": label, "time": contact_time, "frame": frame, "file": relative(out_dir, path)})
 
-    sample_step = max(1, count // 48)
-    sampled = times[::sample_step]
-    occlusion = max_occlusion(scene, camera, world_time, sampled, width, height, lookup)
+    sampled, sampled_indices = occlusion_samples(world_times)
+    occlusion = max_occlusion(scene, camera, world_time, sampled, width, height, sampled_indices, lookup)
     occlusion_time = float(occlusion["time"])
-    occlusion_frame = frame_for_time(occlusion_time, fps, count)
+    occlusion_frame = int(occlusion["frame"])
     occlusion_path = keyframes_dir / "max-occlusion.png"
     shutil.copyfile(frames_dir / f"{occlusion_frame:04d}.png", occlusion_path)
 
@@ -2099,6 +2177,10 @@ def render_motion_guide(
         "duration": actual_duration,
         "start": 0.0,
         "end": actual_duration,
+        "clip": clip,
+        "time_offset": time_offset,
+        "world_start": time_offset,
+        "world_end": time_offset + actual_duration,
         "frames": relative(out_dir, frames_dir),
         "masks": relative(out_dir, masks_dir) if masks else None,
         "video": relative(out_dir, video_path),
@@ -2110,6 +2192,7 @@ def render_motion_guide(
             "max_occlusion": {
                 "file": relative(out_dir, occlusion_path),
                 "time": occlusion_time,
+                "local_time": occlusion_time - time_offset,
                 "frame": occlusion_frame,
                 "actor": occlusion["actor"],
                 "score": round(float(occlusion["score"]), 6),
@@ -2252,6 +2335,8 @@ def guide_command(args) -> int:
         masks=args.masks,
         camera_id=args.camera,
         world_time=args.world_time,
+        clip=args.clip,
+        time_offset=args.time_offset,
     )
     print(f"wrote the motion guide for {shot['id']}: {metadata['frame_count']} frames at {metadata['fps']} fps")
     print(f"  video: {out_dir / 'motion-guide.mp4'}")
@@ -2313,6 +2398,8 @@ def main(argv: list[str] | None = None) -> int:
     guide_parser.add_argument("--masks", action="store_true")
     guide_parser.add_argument("--camera", help="override the shot's staging camera")
     guide_parser.add_argument("--world-time", help="override the shot's world time")
+    guide_parser.add_argument("--clip", help="select a scene.sequence.clips[] entry")
+    guide_parser.add_argument("--time-offset", type=float, help="world-time offset in seconds")
     guide_parser.set_defaults(handler=guide_command)
     args = parser.parse_args(argv)
     try:

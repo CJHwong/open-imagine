@@ -88,9 +88,10 @@ class TimeArithmeticTests(unittest.TestCase):
         self.assertEqual(layout.frame_for_time(0.5, 24, 12), 11)
         self.assertEqual(layout.frame_for_time(-1.0, 24, 12), 0)
 
-    def test_audio_offset_can_be_negative(self):
+    def test_audio_offset_can_be_negative_and_rounds_half_up(self):
         self.assertEqual(layout.audio_offset(2.0, 1.5, 24), (0.5, 12))
         self.assertEqual(layout.audio_offset(2.0, 2.5, 24), (-0.5, -12))
+        self.assertEqual(layout.audio_offset(2.5 / 24, 0.0, 24)[1], 3)
 
     def test_easing_endpoints_and_midpoints(self):
         self.assertEqual(layout.ease("linear", 0.0), 0.0)
@@ -128,7 +129,7 @@ class CameraPrimitiveTests(unittest.TestCase):
         dolly = self.state([{"type": "dolly", "start": 0, "end": 1, "distance": 2}], 1)
         truck = self.state([{"type": "truck", "start": 0, "end": 1, "distance": 2}], 1)
         pedestal = self.state([{"type": "pedestal", "start": 0, "end": 1, "height": 2}], 1)
-        self.assertAlmostEqual(dolly.position[2], 2.0)
+        self.assertAlmostEqual(dolly.position[2], 1.0 - layout.MIN_CAMERA_DISTANCE)
         self.assertAlmostEqual(truck.position[0], 2.0)
         self.assertAlmostEqual(pedestal.position[1], 2.0)
 
@@ -157,8 +158,29 @@ class CameraPrimitiveTests(unittest.TestCase):
     def test_push_in_and_pull_back_move_along_the_aim(self):
         push = self.state([{"type": "push_in", "start": 0, "end": 1, "distance": 1.0}], 1)
         pull = self.state([{"type": "pull_back", "start": 0, "end": 1, "distance": 1.0}], 1)
-        self.assertAlmostEqual(push.position[2], 1.0)
+        self.assertAlmostEqual(push.position[2], 1.0 - layout.MIN_CAMERA_DISTANCE)
         self.assertAlmostEqual(pull.position[2], -1.0)
+
+    def test_push_in_to_the_aim_point_keeps_a_valid_camera(self):
+        camera = make_camera([{"type": "push_in", "start": 0, "end": 0.4, "distance": 1.0}])
+        state = layout.camera_at(camera, 0.4)
+        self.assertGreaterEqual(math.dist(state.position, state.aim), layout.MIN_CAMERA_DISTANCE - 1e-9)
+        scene = make_scene(cameras={"C1": state})
+        image, _ = layout.render_frame(scene, state, "T1", 160, 90)
+        self.assertEqual(image.size, (160, 90))
+
+    def test_tracking_holds_its_window(self):
+        lookup = lambda actor_id, seconds: (seconds, 0.0)  # noqa: E731
+        camera = make_camera([{"type": "tracking", "start": 1, "end": 2, "target": "MAYA"}])
+        self.assertAlmostEqual(layout.camera_at(camera, 0.5, lookup).position[0], 0.0)
+        self.assertAlmostEqual(layout.camera_at(camera, 1.5, lookup).position[0], 0.5)
+        self.assertAlmostEqual(layout.camera_at(camera, 3.0, lookup).position[0], 1.0)
+
+    def test_handheld_is_silent_outside_its_window(self):
+        camera = make_camera([{"type": "handheld", "start": 1, "end": 2, "seed": "A", "amplitude": 0.1}])
+        self.assertEqual(layout.camera_at(camera, 0.5).position, camera.position)
+        self.assertEqual(layout.camera_at(camera, 2.5).position, camera.position)
+        self.assertNotEqual(layout.camera_at(camera, 1.5).position, camera.position)
 
     def test_handheld_is_deterministic_and_seed_sensitive(self):
         first = self.state([{"type": "handheld", "start": 0, "end": 2, "seed": "A"}], 1.0)
@@ -183,7 +205,7 @@ class CameraPrimitiveTests(unittest.TestCase):
             1,
         )
         self.assertAlmostEqual(camera.position[0], 1.0)
-        self.assertAlmostEqual(camera.position[2], 1.0)
+        self.assertAlmostEqual(camera.position[2], 1.0 - layout.MIN_CAMERA_DISTANCE)
 
     def test_easing_changes_the_midpoint(self):
         linear = self.state([{"type": "dolly", "start": 0, "end": 1, "distance": 1.0}], 0.5)
@@ -194,7 +216,7 @@ class CameraPrimitiveTests(unittest.TestCase):
     def test_primitives_take_precedence_over_a_path(self):
         camera = make_camera([{"type": "dolly", "start": 0, "end": 1, "distance": 1.0}])
         camera.path = [{"t": 0, "position": [9, 0, 0], "aim": [9, 0, 1]}]
-        self.assertAlmostEqual(layout.camera_at(camera, 1).position[2], 1.0)
+        self.assertAlmostEqual(layout.camera_at(camera, 1).position[2], 1.0 - layout.MIN_CAMERA_DISTANCE)
         self.assertAlmostEqual(layout.camera_at(camera, 1).position[0], 0.0)
 
 
@@ -220,7 +242,14 @@ class ActorPrimitiveTests(unittest.TestCase):
     def test_named_pose_primitives_set_the_pose(self):
         for kind in ("stop", "sit", "stand", "kneel", "reach", "point"):
             state = layout.actor_at(self.actor([{"type": kind, "start": 0, "end": 1}]), 0.5)
-            self.assertEqual(state["pose"], kind)
+            self.assertEqual(state["pose"], "stand" if kind == "stop" else kind)
+
+    def test_stop_renders_as_a_settled_stand(self):
+        scene = make_scene()
+        state = layout.actor_at(self.actor([{"type": "stop", "start": 0, "end": 1}]), 0.5)
+        stopped, _ = layout.actor_faces(state, scene)
+        stood, _ = layout.actor_faces({"id": "MAYA", "x": 0, "z": 0, "facing": 0, "pose": "stand"}, scene)
+        self.assertEqual(stopped, stood)
 
     def test_jump_and_land_use_a_vertical_arc(self):
         state = layout.actor_at(self.actor([{"type": "jump", "start": 0, "end": 2, "height": 1.0}]), 1)
@@ -286,6 +315,12 @@ class ActorPrimitiveTests(unittest.TestCase):
         self.assertAlmostEqual(state["x"], 2.0)
         self.assertAlmostEqual(state["facing"], 90.0)
 
+    def test_walk_from_is_used_at_the_start_instant(self):
+        actor = self.actor([{"type": "walk", "start": 1, "end": 2, "from": [1, 0], "to": [3, 0]}], x=5.0, z=5.0)
+        state = layout.actor_at(actor, 1.0)
+        self.assertAlmostEqual(state["x"], 1.0)
+        self.assertAlmostEqual(state["z"], 0.0)
+
 
 class PropPrimitiveTests(unittest.TestCase):
     def prop(self, primitives=None, path=None):
@@ -311,25 +346,27 @@ class PropPrimitiveTests(unittest.TestCase):
         self.assertAlmostEqual(state["x"], 1.0)
         self.assertAlmostEqual(state["z"], 0.5)
 
+    def test_prop_move_from_is_used_at_the_start_instant(self):
+        prop = {
+            "id": "P",
+            "box": [5.0, 5.0, 0.4, 0.4],
+            "height": 0.4,
+            "primitives": [{"type": "move", "start": 1, "end": 2, "from": [1, 0], "to": [3, 0]}],
+        }
+        state = layout.prop_at(prop, 1.0)
+        self.assertAlmostEqual(state["x"], 1.0)
+        self.assertAlmostEqual(state["z"], 0.0)
+
     def test_held_object_follows_the_hand(self):
-        scene = make_scene(
-            props=[{"id": "PARCEL", "box": [3.0, 2.0, 0.3, 0.3], "height": 0.3, "color": "#aa8866"}],
-            actors=[
-                {
-                    "id": "MAYA",
-                    "x": 1.0,
-                    "z": 1.0,
-                    "facing": 0,
-                    "pose": "reach",
-                    "held": "PARCEL",
-                }
-            ],
-        )
+        prop = {"id": "PARCEL", "box": [-20.0, -20.0, 0.3, 0.3], "height": 0.3, "color": "#aa8866"}
+        actor = {"id": "MAYA", "x": 1.0, "z": 1.0, "facing": 0, "pose": "reach", "held": "PARCEL"}
         camera = make_camera([], (0.2, 1.5, 0.2), (1.0, 1.0, 1.0), 60)
-        _, boxes = layout.render_frame(scene, camera, "T1", 320, 180)
-        self.assertIn("PARCEL", boxes)
-        hand = layout.hand_position(layout.actor_at(scene.timeline["T1"]["actors"][0], 0), scene)
-        self.assertGreater(hand[2], 1.0)
+        held_scene = make_scene(props=[prop], actors=[actor])
+        free_scene = make_scene(props=[prop], actors=[{**actor, "held": None}])
+        _, held_boxes = layout.render_frame(held_scene, camera, "T1", 320, 180)
+        _, free_boxes = layout.render_frame(free_scene, camera, "T1", 320, 180)
+        self.assertIn("PARCEL", held_boxes)
+        self.assertNotIn("PARCEL", free_boxes)
 
 
 class ProxyTierTests(unittest.TestCase):
@@ -349,9 +386,10 @@ class ProxyTierTests(unittest.TestCase):
         vehicle, _ = layout.actor_faces({"id": "CAR", "x": 0, "z": 0, "facing": 0}, vehicle_scene)
         self.assertGreater(len(vehicle), 6)
 
-    def test_a_rigged_pose_differs_from_a_straight_stand(self):
+    def test_rigged_and_figure_share_geometry_but_rigged_blends(self):
         scene = make_scene()
         stand, _ = layout.actor_faces({"id": "RIG", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
+        figure, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
         blended, _ = layout.actor_faces(
             {
                 "id": "RIG",
@@ -359,11 +397,18 @@ class ProxyTierTests(unittest.TestCase):
                 "z": 1,
                 "facing": 0,
                 "pose": "stand",
-                "rig": {"from": "stand", "to": "reach", "blend": 0.5},
+                "rig": {"from": "stand", "to": "reach", "blend": 1.0},
             },
             scene,
         )
+        self.assertEqual(len(stand), len(figure))
         self.assertNotEqual(stand, blended)
+        rigged_pose = layout.resolve_pose(
+            {"id": "RIG", "pose": "stand", "rig": {"from": "stand", "to": "reach", "blend": 1.0}}, scene
+        )
+        figure_pose = layout.resolve_pose({"id": "MAYA", "pose": "stand"}, scene)
+        self.assertEqual(rigged_pose["wrist_right"], layout.POSES["reach"]["wrist_right"])
+        self.assertNotEqual(rigged_pose["wrist_right"], figure_pose["wrist_right"])
 
     def test_a_jump_lifts_the_rendered_figure(self):
         scene = make_scene()
@@ -373,7 +418,7 @@ class ProxyTierTests(unittest.TestCase):
 
 
 class OcclusionTests(unittest.TestCase):
-    def test_a_nearer_prop_hides_an_actor_and_a_hidden_prop_does_not(self):
+    def scene_and_camera(self):
         props = [
             {
                 "id": "BLOCK",
@@ -388,14 +433,34 @@ class OcclusionTests(unittest.TestCase):
             actors=[{"id": "MAYA", "x": 0, "z": 2, "facing": 180, "pose": "stand"}],
             cameras={"C1": make_camera([], (0, 1, 0), (0, 1, 1))},
         )
-        camera = scene.cameras["C1"]
+        return scene, scene.cameras["C1"]
+
+    def test_a_nearer_prop_hides_an_actor_and_a_hidden_prop_does_not(self):
+        scene, camera = self.scene_and_camera()
         hidden = layout.occlusion_report(scene, camera, "T1", 0.5, 320, 180)
         shown = layout.occlusion_report(scene, camera, "T1", 1.5, 320, 180)
         self.assertEqual(hidden["MAYA"], 0.0)
         self.assertGreater(shown["MAYA"], 0.5)
-        best = layout.max_occlusion(scene, camera, "T1", [0.5, 1.5], 320, 180)
+        best = layout.max_occlusion(scene, camera, "T1", [0.5, 1.5], 320, 180, [0, 1])
         self.assertEqual(best["time"], 1.5)
         self.assertEqual(best["actor"], "MAYA")
+
+    def test_max_occlusion_returns_the_real_guide_frame(self):
+        scene, camera = self.scene_and_camera()
+        best = layout.max_occlusion(scene, camera, "T1", [0.5, 1.5], 320, 180, indices=[5, 15])
+        self.assertEqual(best["time"], 1.5)
+        self.assertEqual(best["frame"], 15)
+
+    def test_occlusion_samples_use_ceil_and_include_the_last_frame(self):
+        times = [index / 24 for index in range(95)]
+        sampled, indices = layout.occlusion_samples(times, 48)
+        self.assertLess(len(sampled), 95)
+        self.assertEqual(len(sampled), len(indices))
+        self.assertEqual(indices[-1], 94)
+        self.assertEqual(sampled[-1], times[-1])
+        sampled, indices = layout.occlusion_samples([index / 24 for index in range(96)], 48)
+        self.assertEqual(indices[-1], 95)
+        self.assertLessEqual(len(indices), 49)
 
 
 class SceneFormatTests(unittest.TestCase):
@@ -414,11 +479,13 @@ class SceneFormatTests(unittest.TestCase):
             "cameras": {"C1": {"position": [0, 1, 0], "aim": [1, 1, 1]}},
         }
 
-    def test_ids_are_stable_and_sorted(self):
-        scene = layout.load_scene(self.write(self.base()))
-        self.assertEqual(layout.scene_ids(scene), layout.scene_ids(scene))
-        self.assertEqual(layout.scene_ids(scene)["actors"], ["MAYA"])
-        self.assertEqual(layout.scene_ids(scene)["props"], ["P"])
+    def test_ids_are_stable_across_two_loads_and_sorted(self):
+        path = self.write(self.base())
+        first = layout.load_scene(path)
+        second = layout.load_scene(path)
+        self.assertEqual(layout.scene_ids(first), layout.scene_ids(second))
+        self.assertEqual(layout.scene_ids(first)["actors"], ["MAYA"])
+        self.assertEqual(layout.scene_ids(first)["props"], ["P"])
 
     def test_a_sequence_is_validated_and_kept(self):
         scene = self.base()
@@ -448,9 +515,17 @@ class SceneFormatTests(unittest.TestCase):
         with self.assertRaises(layout.SceneError):
             layout.load_scene(self.write(scene))
 
-    def test_an_unknown_proxy_is_refused(self):
+    def test_a_legacy_proxy_loads_as_a_figure(self):
         scene = self.base()
-        scene["characters"]["MAYA"]["proxy"] = "mannequin"
+        scene["characters"]["MAYA"]["proxy"] = "snowman"
+        loaded = layout.load_scene(self.write(scene))
+        self.assertEqual(loaded.characters["MAYA"].proxy, "figure")
+        faces, _ = layout.actor_faces({"id": "MAYA", "x": 0, "z": 0, "facing": 0}, loaded)
+        self.assertTrue(faces)
+
+    def test_a_prop_path_needs_x_and_z_at_load(self):
+        scene = self.base()
+        scene["room"]["props"][0]["path"] = [{"t": 0}]
         with self.assertRaises(layout.SceneError):
             layout.load_scene(self.write(scene))
 
@@ -516,7 +591,17 @@ GUIDE_SCENE = {
     },
     "sequence": {
         "fps": 24,
-        "clips": [{"id": "SH01", "start": 0, "duration": 0.5, "camera": "C1", "world_time": "T1"}],
+        "clips": [
+            {"id": "SH01", "start": 0, "duration": 0.5, "camera": "C1", "world_time": "T1"},
+            {
+                "id": "SH02",
+                "start": 0,
+                "duration": 0.5,
+                "camera": "C1",
+                "world_time": "T1",
+                "offset": 0.25,
+            },
+        ],
     },
 }
 
@@ -583,13 +668,45 @@ class GuideExportTests(unittest.TestCase):
         self.assertTrue((out / "motion-guide.mp4").exists())
         self.assertEqual(metadata["masks"], "masks")
 
-    def test_repeated_renders_produce_the_same_frames(self):
+    def test_repeated_renders_produce_the_same_frames_and_ids(self):
         out, first = self.guide()
         before = {path.name: path.read_bytes() for path in (out / "frames").glob("*.png")}
         _, second = self.guide()
         after = {path.name: path.read_bytes() for path in (out / "frames").glob("*.png")}
         self.assertEqual(before, after)
         self.assertEqual(first, second)
+        self.assertEqual(first["ids"], second["ids"])
+
+    def test_a_sequence_clip_selects_its_camera_and_time_offset(self):
+        out_a, _first = self.guide(out_name="clip-a", clip="SH01")
+        out_b, second = self.guide(out_name="clip-b", clip="SH02")
+        self.assertEqual(second["clip"], "SH02")
+        self.assertEqual(second["time_offset"], 0.25)
+        self.assertEqual(second["world_start"], 0.25)
+        self.assertEqual(second["world_end"], 0.75)
+        self.assertNotEqual(
+            (out_a / "frames" / "0000.png").read_bytes(),
+            (out_b / "frames" / "0000.png").read_bytes(),
+        )
+
+    def test_the_guide_cli_accepts_a_sequence_clip(self):
+        out = self.root / "cli-clip"
+        status = layout.main(
+            [
+                "guide",
+                str(self.project_path),
+                "--shot",
+                "SH01",
+                "--out-dir",
+                str(out),
+                "--clip",
+                "SH02",
+            ]
+        )
+        self.assertEqual(status, 0)
+        metadata = json.loads((out / "guide.json").read_text())
+        self.assertEqual(metadata["clip"], "SH02")
+        self.assertEqual(metadata["time_offset"], 0.25)
 
     def test_the_video_is_silent_and_has_the_exact_grid(self):
         ffmpeg = shutil.which("ffmpeg")
