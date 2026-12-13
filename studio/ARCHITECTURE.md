@@ -320,7 +320,16 @@ Import live in one place, the Media menu: Export writes the whole gallery, Impor
 The shelves keep their own downloads, because a download gives files: Download all saves each file
 in the shelf, and Download selected saves the checked files. A download leaves as one files-only ZIP
 with its descriptive sidecar, and Import refuses it; only Export gives an archive another browser can
-restore. Export reports its packing as a progress toast with the same bar and percent as a run. Image and Video import through
+restore. Export writes one archive when the gallery fits the import limits. A larger gallery leaves as
+numbered complete archives, each with its own manifest, so Import reads every one on its own and
+one refusal never hides another. A single item never splits across archives, because Import drops
+an item whose referenced file is missing. A media file above the 2 GiB import limit refuses the
+export with a message that names the remedy, instead of writing a backup Import cannot read.
+A download URL is released when the document unloads, never on a timer: the page has no event
+that says a download finished, and a timer races the archive size. The app's bridge probe runs
+only when the bridge exists, so a desktop download reaches the browser without first reading the
+whole archive through `fetch`.
+Export reports its packing as a progress toast with the same bar and percent as a run. Image and Video import through
 `web/lib/store.js`, Voice through `addTake`, and Music through `saveMusicSong`; each store keeps
 its own tombstones and cutoff.
 

@@ -1,7 +1,7 @@
-// The gallery leaves and returns as one ZIP. gallery.json holds the records;
-// media/ holds each picture, clip and track as its own file. Nothing is base64
-// and nothing is gzipped a second time, so the file opens in Finder and the media
-// is usable without Studio.
+// The gallery leaves in one ZIP, or in numbered ZIPs when it exceeds the import
+// limits. gallery.json holds the records; media/ holds each picture, clip and track
+// as its own file. Nothing is base64 and nothing is gzipped a second time, so the
+// file opens in Finder and the media is usable without Studio.
 //
 // The archive is written with stored entries (method 0): PNG, MP4 and WAV are
 // already compressed. Each entry is a header plus the media Blob itself, so the
@@ -28,6 +28,80 @@ const IMPORT_LIMITS = Object.freeze({
 
 export async function encodeBundle(items, at = Date.now(), onProgress) {
   const manifest = {format: FORMAT, version: VERSION, exportedAt: at, items: []};
+  return buildPart(items, at, manifest, onProgress);
+}
+
+// A backup must be importable by the same Studio. Import bounds an archive to
+// 10,000 entries, one media file to 2 GiB and all decoded media to 8 GiB; an
+// export that ignores that hands the user a file Import then refuses. A backup
+// therefore leaves as the smallest number of complete archives that each fit.
+// A gallery that fits keeps the old single file and name.
+const PART_ENTRIES = IMPORT_LIMITS.entries - 1;  // gallery.json takes one entry
+const PART_BYTES = IMPORT_LIMITS.decoded - IMPORT_LIMITS.manifest
+  - IMPORT_LIMITS.directory - 2 * 1024 ** 2;  // local headers and the end records
+
+export async function encodeBackup(items, at = Date.now(), onProgress) {
+  const groups = planBackup(items);
+  const total = groups.reduce((sum, group) => sum + group.bytes, 0);
+  const count = groups.reduce((sum, group) => sum + group.entries, 0);
+  const parts = [];
+  let done = 0;
+  let index = 0;
+  for (const [position, group] of groups.entries()) {
+    const manifest = {format: FORMAT, version: VERSION, exportedAt: at,
+      backup: {part: position + 1, parts: groups.length}, items: []};
+    const offset = done;
+    const first = index;
+    const blob = await buildPart(group.items, at, manifest, function (step) {
+      if (onProgress) onProgress({...step, done: offset + step.done, total,
+        index: first + step.index, count});
+    });
+    done += group.bytes;
+    index += group.entries;
+    parts.push({blob, name: groups.length === 1 ? bundleName(at)
+      : backupPartName(at, position + 1, groups.length)});
+  }
+  return parts;
+}
+
+// An item and its media go in one archive: import drops an item whose referenced
+// file is missing, so the two cannot be split. Grouping keeps that whole and
+// stops at both the entry count and the decoded byte budget.
+function planBackup(items) {
+  // An empty gallery still leaves one archive, as the single-file export did.
+  if (!items.length) return [{items: [], entries: 0, bytes: 0, manifest: 0}];
+  const groups = [];
+  let group = null;
+  for (const item of items) {
+    let bytes = 0;
+    let entries = 0;
+    for (const entry of item.media || []) {
+      if (!(entry.blob instanceof Blob)) continue;
+      if (entry.blob.size > IMPORT_LIMITS.media) throw fail('gallery.error.mediaTooLarge');
+      bytes += entry.blob.size;
+      entries += 1;
+    }
+    // Import refuses a manifest above 16 MiB. Count the record and an allowance
+    // for each media reference, so a part with huge records splits instead of
+    // failing when the finished manifest is measured.
+    const manifest = new TextEncoder().encode(JSON.stringify({workspace: item.workspace,
+      id: item.id, at: item.at, record: item.record})).length + entries * 256;
+    if (bytes > PART_BYTES || entries > PART_ENTRIES
+      || manifest > IMPORT_LIMITS.manifest - 1024) throw fail('gallery.error.backupItemTooLarge');
+    if (!group || group.entries + entries > PART_ENTRIES || group.bytes + bytes > PART_BYTES
+      || group.manifest + manifest > IMPORT_LIMITS.manifest - 1024) {
+      group = {items: [], entries: 0, bytes: 0, manifest: 0};
+      groups.push(group);
+    }
+    group.items.push(item);
+    group.entries += entries;
+    group.bytes += bytes;
+    group.manifest += manifest;
+  }
+  return groups;
+}
+
+function buildPart(items, at, manifest, onProgress) {
   const files = [];
   const used = new Set();
   for (const item of items) {
@@ -41,6 +115,9 @@ export async function encodeBundle(items, at = Date.now(), onProgress) {
     }
     manifest.items.push({workspace: item.workspace, id: item.id, at: item.at,
       record: item.record, media});
+  }
+  if (new TextEncoder().encode(JSON.stringify(manifest)).length > IMPORT_LIMITS.manifest) {
+    throw fail('gallery.error.backupItemTooLarge');
   }
   return buildZip(files, at, manifest, onProgress);
 }
@@ -117,14 +194,37 @@ export function bundleName(at = Date.now()) {
     + '-' + two(when.getHours()) + two(when.getMinutes()) + two(when.getSeconds()) + '.zip';
 }
 
+export function backupPartName(at, part, parts) {
+  if (parts <= 1) return bundleName(at);
+  const two = value => String(value).padStart(2, '0');
+  return bundleName(at).replace(/\.zip$/, '')
+    + '-part-' + two(part) + '-of-' + two(parts) + '.zip';
+}
+
+// A download reads its Blob through this URL for as long as the browser needs,
+// and the page gets no event when it finishes. A timer is a race with the
+// archive size and with any read that runs before the click, and an immediate
+// revoke does cancel a download; a longer timer only moves the race. The URL
+// lives until the document goes away, which is also when the browser revokes
+// object URLs on its own. The listener frees the archive on a real unload; a
+// page that may return from the back/forward cache keeps it, because a revoke
+// while the download is in flight cancels it.
+const downloadUrls = new Set();
+
+function releaseDownloads(event) {
+  if (event && event.persisted) return;
+  for (const url of downloadUrls) URL.revokeObjectURL(url);
+  downloadUrls.clear();
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', releaseDownloads);
+
 export function saveBundle(blob, name) {
   const url = URL.createObjectURL(blob);
+  downloadUrls.add(url);
   const link = document.createElement('a');
   link.href = url; link.download = name; link.click();
-  // A large export is still streaming from this Blob when one second ends, and a
-  // revoked URL cancels the download. Keep it resolvable long enough for a ZIP64
-  // archive; the page drops the URL when it unloads.
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return url;
 }
 
 // A failed read is a bundle error, not a parser error, and the toast should show
@@ -312,7 +412,15 @@ async function decodeZip(file) {
     }
     if (complete) items.push({...item, media});
   }
-  return items.filter(item => typeof item.id !== 'undefined');
+  // A split backup names its own place. Import tells the user when more archives
+  // are needed; a malformed marker is dropped rather than shown.
+  const restored = items.filter(item => typeof item.id !== 'undefined');
+  const backup = manifest.backup;
+  if (backup && Number.isInteger(backup.part) && Number.isInteger(backup.parts)
+    && backup.parts > 1 && backup.part > 0 && backup.part <= backup.parts) {
+    restored.backup = {part: backup.part, parts: backup.parts};
+  }
+  return restored;
 }
 
 function validateReferences(items, entries) {
