@@ -94,7 +94,9 @@ with sync_playwright() as tool:
         assert page.evaluate("new Set(gallery.map(entry => entry.id)).size") == 3
         assert page.evaluate("gallery.every(entry => entry.precision === STUDIO.backend.badge)")
         assert page.locator("#strip .pending").count() == 0
-    first.wait_for_function("document.getElementById('each-all').checked")
+    # #327 keeps the user's inputs after a run, so the per-reference choice
+    # survives the reload instead of resetting to "all".
+    first.wait_for_function("document.getElementById('each-each').checked")
     assert len(submissions) == 1 and not legacy
     assert [item["references"] for item in submissions[0]["items"]] == [[], [], []]
     print(

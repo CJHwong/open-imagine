@@ -134,6 +134,14 @@ with delayed_stub() as url, sync_playwright() as p:
         "document.querySelector('#video-fast-mode').getAttribute('aria-pressed')==='false' && !document.querySelector('#video-fast-mode').disabled"
     )
     check("observer recovers its own default mode after remote Fast render", True)
+    # A completed run resets one-run tuning, so the submitter's own Fast mode is off
+    # again. Turn it back on so the next check proves a remote default render restores
+    # a tab's own choice rather than the remote value.
+    page.click("#video-fast-mode")
+    check(
+        "submitter turns Fast mode on again for the recovery check",
+        page.get_attribute("#video-fast-mode", "aria-pressed") == "true",
+    )
     # API initiated render must also drive the toggle in both tabs.
     payload = {
         "kind": "video",

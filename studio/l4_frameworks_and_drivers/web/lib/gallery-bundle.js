@@ -121,7 +121,10 @@ export function saveBundle(blob, name) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url; link.download = name; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // A large export is still streaming from this Blob when one second ends, and a
+  // revoked URL cancels the download. Keep it resolvable long enough for a ZIP64
+  // archive; the page drops the URL when it unloads.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 // A failed read is a bundle error, not a parser error, and the toast should show

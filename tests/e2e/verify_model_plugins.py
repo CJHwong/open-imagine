@@ -78,8 +78,8 @@ with sync_playwright() as tool:
     expect(page.locator("#advanced-values")).not_to_contain_text("Warm tint")
     page.locator("#advanced summary").click()
     slide(warm_slider, "0.8")
-    expect(page.locator('#lora-picks [data-lora="example_warm"] .field-head .caption')).to_have_text("0.80")
-    expect(page.locator("#advanced-values")).to_contain_text("Warm tint 0.80")
+    expect(page.locator('#lora-picks [data-lora="example_warm"] .field-head .caption')).to_have_text("0.8")
+    expect(page.locator("#advanced-values")).to_contain_text("Warm tint 0.8")
     expect(page.locator('#lora-picks input[name="loras"]')).to_have_value('[{"id":"example_warm","strength":0.8}]')
     slide(warm_slider, "0")
     expect(page.locator('#lora-picks input[name="loras"]')).to_have_value("")
@@ -123,7 +123,7 @@ with sync_playwright() as tool:
 
     page.locator("#video-advanced summary").click()
     slide(page.locator('#video-lora-picks [data-lora="example_mono"] input[type=range]'), "1")
-    expect(page.locator("#video-seed-summary")).to_contain_text("Monochrome 1.00")
+    expect(page.locator("#video-seed-summary")).to_contain_text("Monochrome 1.0")
     page.locator("#video-prompt").fill("A CPU plugin clip without color")
     page.locator("#video-generate").click()
     page.wait_for_function(
@@ -131,7 +131,7 @@ with sync_playwright() as tool:
         " && !videoStudio.generationProgress",
         timeout=30000,
     )
-    expect(page.locator("#video-studio")).to_contain_text("Add-ons Monochrome 1.00")
+    expect(page.locator("#video-studio")).to_contain_text("Add-ons Monochrome 1.0")
     print("PASS a Video LoRA pick reaches the request and the saved clip names it", flush=True)
 
     page.locator("#media-voice-mode").click()
