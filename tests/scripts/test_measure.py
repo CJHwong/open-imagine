@@ -811,6 +811,42 @@ def report_work(tmp_path, row_overrides=None, warm=None):
     return expected
 
 
+def report_cases(tmp_path, cases, times=None, no_time=None):
+    """A work directory with any case list and a successful row for every case.
+
+    A row is written only for a machine the case schedules, which is what a campaign
+    produces. `times` names a figure per (machine, case id); `no_time` leaves the time
+    fields off, to exercise the report's note for a record that carries none.
+    """
+    (tmp_path / "matrix.jsonl").write_text("".join(json.dumps(case) + "\n" for case in cases))
+    manifest = {"git": "abc", "assets": {}}
+    for machine in ("mlx", "cuda"):
+        (tmp_path / f"campaign-{machine}.json").write_text(json.dumps(manifest))
+    expected = {case["id"]: run_matrix.fingerprint(case, manifest) for case in cases}
+    for machine in ("mlx", "cuda"):
+        folder = tmp_path / "results" / machine
+        folder.mkdir(parents=True)
+        lines = []
+        for index, case in enumerate(cases):
+            if machine not in case.get("machines", {}):
+                continue
+            body = f"{machine} {case['id']}".encode()
+            name = f"{index}.bin"
+            (folder / name).write_bytes(body)
+            row = {
+                "id": case["id"],
+                "status": "succeeded",
+                "fingerprint": expected[case["id"]],
+                "file": f"results/{machine}/{name}",
+                "sha256": run_matrix.sha256(body),
+            }
+            if no_time is None or (machine, case["id"]) not in no_time:
+                row["active"] = (times or {}).get((machine, case["id"]), 1.0 + index)
+            lines.append(json.dumps(row))
+        (tmp_path / f"results-{machine}.jsonl").write_text("\n".join(lines) + "\n")
+    return expected
+
+
 def test_a_case_whose_media_is_gone_is_not_counted_as_coverage(tmp_path, monkeypatch, capsys):
     """The runner will not skip a case whose artifact is missing. The report must not count
     one either, or a copied campaign prints a full table nobody can inspect."""
@@ -1039,6 +1075,116 @@ def test_the_report_names_the_precision_each_backend_was_built_at(tmp_path, monk
     printed = capsys.readouterr().out
     assert "mlx models: minimax_h3_image bf16" in printed
     assert "compare hardware, not identical weights" in printed
+
+
+def test_the_report_prints_a_table_for_voice_and_music(tmp_path, monkeypatch, capsys):
+    """The coverage list named these cases while the tables skipped them, because the
+    group names did not match the id prefixes the manifest writes."""
+    voice = "drama3/generate/sentence50"
+    music = "yue2/generate/short"
+    cases = [
+        {"id": voice, "kind": "voice", "machines": {"mlx": {"backend": "drama_3"}, "cuda": {"backend": "drama_3"}}},
+        {"id": music, "kind": "music", "machines": {"mlx": {"backend": "yue_2"}, "cuda": {"backend": "yue_2"}}},
+    ]
+    report_cases(
+        tmp_path,
+        cases,
+        times={("mlx", voice): 2.0, ("cuda", voice): 5.0, ("mlx", music): 3.0, ("cuda", music): 6.0},
+    )
+    monkeypatch.setattr(sys, "argv", ["report.py", "--work", str(tmp_path)])
+
+    assert report.main() == 0
+
+    printed = capsys.readouterr().out
+    assert "### Voice" in printed
+    assert f"| `{voice}` | 2.0 | 5.0 |" in printed
+    assert "### Music" in printed
+    assert f"| `{music}` | 3.0 | 6.0 |" in printed
+
+
+def test_the_report_groups_h3_rows_by_the_backend_each_machine_ran(tmp_path, monkeypatch, capsys):
+    """A boundary case can run one backend on one machine and another on the other. Its
+    row belongs with the rows that name the same pair, so a comparison stays within one
+    pair of weights."""
+    flash = "h3/flash/control"
+    base = "h3/base/control"
+    labels = "h3/labels"
+    cases = [
+        {"id": flash, "kind": "video", "machines": {"cuda": {"backend": "minimax_h3_flash"}}},
+        {"id": base, "kind": "video", "machines": {"cuda": {"backend": "minimax_h3"}}},
+        {
+            "id": labels,
+            "kind": "video",
+            "machines": {"mlx": {"backend": "minimax_h3"}, "cuda": {"backend": "minimax_h3"}},
+        },
+    ]
+    report_cases(tmp_path, cases)
+    monkeypatch.setattr(sys, "argv", ["report.py", "--work", str(tmp_path)])
+
+    assert report.main() == 0
+
+    printed = capsys.readouterr().out
+    flash_heading = "**M5 Pro**: not offered; **DGX Spark**: `minimax_h3_flash`."
+    base_heading = "**M5 Pro**: not offered; **DGX Spark**: `minimax_h3`."
+    labels_heading = "**M5 Pro**: `minimax_h3`; **DGX Spark**: `minimax_h3`."
+    assert "### H3" in printed
+    assert flash_heading in printed and base_heading in printed and labels_heading in printed
+    assert printed.index(flash_heading) < printed.index(f"`{flash}`") < printed.index(base_heading)
+    assert printed.index(base_heading) < printed.index(f"`{base}`") < printed.index(labels_heading)
+    assert printed.index(labels_heading) < printed.index(f"`{labels}`")
+
+
+def test_the_report_names_a_backend_or_a_time_that_was_not_recorded(tmp_path, monkeypatch, capsys):
+    """The grouping reads the recorded backend and never derives it from the id. A record
+    that carries no backend, and a row that carries no time, each say so."""
+    case = "h3/unknown/control"
+    cases = [{"id": case, "kind": "video", "machines": {"mlx": {}, "cuda": {"backend": "minimax_h3"}}}]
+    report_cases(tmp_path, cases, no_time={("cuda", case)})
+    monkeypatch.setattr(sys, "argv", ["report.py", "--work", str(tmp_path)])
+
+    assert report.main() == 0
+
+    printed = capsys.readouterr().out
+    assert "**M5 Pro**: backend not recorded; **DGX Spark**: `minimax_h3`." in printed
+    assert f"| `{case}` | 1.0 | no time |" in printed
+
+
+def test_the_existing_image_and_video_tables_keep_their_shape(tmp_path, monkeypatch, capsys):
+    """The new workspace and H3 sections are additions. The image and video tables keep
+    the same header, separator and row form they had before."""
+    image = "qwen_image_2_1_turbo/generate/one"
+    video = "ltx25/generate/one"
+    cases = [
+        {
+            "id": image,
+            "kind": "image",
+            "machines": {"mlx": {"backend": "qwen_image_2_1_turbo"}, "cuda": {"backend": "qwen_image_2_1_turbo"}},
+        },
+        {
+            "id": video,
+            "kind": "video",
+            "machines": {"mlx": {"backend": "ltx_2_5"}, "cuda": {"backend": "ltx_2_5"}},
+        },
+    ]
+    report_cases(
+        tmp_path,
+        cases,
+        times={("mlx", image): 1.0, ("cuda", image): 2.0, ("mlx", video): 3.0, ("cuda", video): 4.0},
+    )
+    monkeypatch.setattr(sys, "argv", ["report.py", "--work", str(tmp_path)])
+
+    assert report.main() == 0
+
+    printed = capsys.readouterr().out
+    image_start = printed.index("### Image")
+    video_start = printed.index("### Video")
+    coverage_start = printed.index("### Coverage")
+    assert printed[image_start:video_start] == (
+        f"### Image\n\n| Case | M5 Pro (s) | DGX Spark (s) |\n|---|---|---|\n| `{image}` | 1.0 | 2.0 |\n\n"
+    )
+    assert printed[video_start:coverage_start] == (
+        f"### Video\n\n| Case | M5 Pro (s) | DGX Spark (s) |\n|---|---|---|\n| `{video}` | 3.0 | 4.0 |\n\n"
+    )
 
 
 def test_one_case_that_raises_is_one_failed_row_and_the_campaign_goes_on(work, monkeypatch):
