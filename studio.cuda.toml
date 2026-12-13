@@ -11,10 +11,10 @@
 # visible_backends to offer it again.
 default_backend = "qwen_image_2_1_turbo"
 visible_backends = ["qwen_image_2_1_turbo"]
-# Video opens on H3 Flash, and LTX-2.5 stays one pick away. Base H3 stays optional, and its
-# section stays because Flash reads the encoder and the VAEs it names.
+# Video opens on H3 Flash, and LTX-2.5 and Base H3 stay one pick away. The Base section
+# stays because Flash reads the encoder and the VAEs it names.
 default_video_backend = "minimax_h3_flash"
-visible_video_backends = ["ltx_2_5", "minimax_h3_flash"]
+visible_video_backends = ["ltx_2_5", "minimax_h3", "minimax_h3_flash"]
 # AuK Flash is the default. Drama-3 stays one pick away. Base AuK (auk_base) is
 # optional and hidden; it runs the 32-step recipe at about nine times the time.
 default_voice_backend = "auk_flash"
