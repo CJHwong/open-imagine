@@ -130,6 +130,7 @@ def _result(result: PromptAssistResult) -> dict[str, Any]:
             "generated": result.generated_tokens,
         },
         "peak_memory_gib": round(result.peak_memory_gib, 2) if result.peak_memory_gib is not None else None,
+        "warning": result.warning,
     }
 
 

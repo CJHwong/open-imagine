@@ -14,7 +14,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `-q`, `--quantize` | Model configuration | Opening Image model quantization: 0, 3, 4, 5, 6, or 8 bits; 0 means full precision. |
 | `--config` | `studio.toml` | Configuration file. |
 | `--allow-origin` | None | Let a page at this origin post, such as a Tailscale serve URL. Repeat it for each origin. See [Open from another device](../how-to/open-from-another-device.md). |
-| `--prepare` | Off | Load each configured model and its prompt rewriter once, building any pack, then exit. A model with a declared file missing refuses to run, and only a prepare builds a pack. |
+| `--prepare` | Off | Load each configured model and its prompt rewriter once, building any pack, then exit. A configured language model fetches its weights in a child a Cancel can kill, and the pinned prompt guide is fetched and checked the same way. A model with a declared file missing refuses to run, and only a prepare builds a pack. |
 | `--stub` | Off | Simulated engines: placeholder images, a Voice test tone, and Video metadata. No model loading. |
 | `--connect[=on|off]` | Off at startup | Use `--connect` to start the phone listener and print its QR code. `--connect=off` also disables the page controls. |
 
@@ -27,6 +27,8 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `default_backend`, `visible_backends` | Initial and available Image models. |
 | `default_video_backend`, `visible_video_backends` | Initial and available Video models. |
 | `default_voice_backend`, `visible_voice_backends` | Initial and available Voice models. |
+| `default_language_model`, `visible_language_models` | Initial and available Prompt Assistant language models. `qwen3_4b_instruct` is the fast default; `gemma_3_12b` reads pictures and keeps quoted dialogue. A file without `visible_language_models` offers both built-ins. The feature is MLX only, and a prompt route answers 503 until the guide and the weights are on disk; `uv run studio --prepare` fetches both. |
+| `[qwen3_4b_instruct]`, `[gemma_3_12b]` | `repo` overrides the Hugging Face repository, such as a local folder; `max_tokens` lowers the answer budget. The built-in defaults are `mlx-community/Qwen3-4B-Instruct-2507-4bit` and `mlx-community/gemma-3-12b-it-4bit`. Any other key in the table stops the start. |
 | `require_memory_estimate` | `false`. Require a measured peak for every media run and batch item. Settings → Generation or `POST /api/v1/settings` can change this app-wide policy. `false` skips the free-memory check, including checks against known estimates. A request the calibrated machine can never hold is still refused. Saved app preferences override this startup default. |
 | `settings_path` | `~/.config/open-imagine/settings.json`. Stores app preferences across restarts, without operation data. Relative paths resolve beside the TOML file. Stub servers keep preferences in memory and do not read or write this file. |
 | `[memory].policy` | `immediate` or `boundary`. `immediate` frees the previous model when another runs or the page leaves its workspace. `boundary` keeps loaded models and frees the oldest first when the next would pass `boundary_percent` of physical memory. |

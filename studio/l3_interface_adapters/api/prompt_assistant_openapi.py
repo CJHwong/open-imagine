@@ -77,6 +77,11 @@ _RESULT = {
             },
         },
         "peak_memory_gib": {"type": ["number", "null"]},
+        "warning": {
+            "type": "string",
+            "description": "Empty unless a quoted line of the request is not inside a <d> tag. The prompt is still "
+            "returned, and the warning names the line after one retry.",
+        },
     },
 }
 

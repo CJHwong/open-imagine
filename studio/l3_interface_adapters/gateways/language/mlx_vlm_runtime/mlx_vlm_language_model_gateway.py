@@ -31,6 +31,7 @@ from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.prompt_assistance import LanguageReply
 from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
+from studio.l3_interface_adapters.gateways.preparation import cached_snapshot, fetch_repository, is_hub_repository
 
 # A picture costs vision tokens by its size on some towers. The language model reads a
 # picture to know what it shows, so about a megapixel is enough, and a 12 MP phone photo
@@ -63,12 +64,15 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
         sampling: Mapping[str, Any],
         prefix_cache: bool = True,
         clock: Callable[[], float] = time.perf_counter,
+        fetch: Callable[..., str] = fetch_repository,
     ):
         self._capabilities = capabilities
         self._repo = repo
         self._sampling = dict(sampling)
         self._prefix_cache = prefix_cache
         self._clock = clock
+        self._fetch = fetch
+        self._local_repo: str | None = None
         self._resident: tuple[Any, Any, dict] | None = None
         self._cache_state: Any = None
 
@@ -89,7 +93,7 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
         # The server keeps its terminal quiet; the hub prints a bar even for a cached model.
         disable_progress_bars()
         hub_logging.set_verbosity_error()
-        repo = str(Path(self._repo).expanduser())
+        repo = self._resolved_repo()
         config = load_config(repo)
         if self._capabilities.reads_images and "vision_config" not in config:
             raise InvalidJob(f"{self._capabilities.name} declares image input, but {self._repo} has no vision tower.")
@@ -97,7 +101,32 @@ class MlxVlmLanguageModelGateway(LanguageModelGateway):
         self._resident = (model, processor, config)
         self._cache_state = self._new_cache_state()
 
+    def _resolved_repo(self) -> str:
+        """The folder a load reads, never a hub id that would download on the request thread.
+
+        Prepare fetches a hub repository in a child a Cancel can kill and keeps the folder
+        it filled. A model already in the hub cache resolves offline here, so an earlier
+        prepare serves the request. A model that is neither fetched nor cached refuses with
+        a 503 that names the prepare.
+        """
+        if self._local_repo is not None:
+            return self._local_repo
+        repo = str(Path(self._repo).expanduser())
+        if is_hub_repository(self._repo) and not Path(repo).exists():
+            self._local_repo = cached_snapshot(self._repo)
+            return self._local_repo
+        return repo
+
     def prepare(self) -> None:
+        """Fetch the weights in a child a Cancel can kill, load once, then free them.
+
+        mlx-vlm downloads inside its load, on the studio's own thread, where a Cancel cannot
+        reach it. The fetch takes the same files first in a child, so the load finds them in
+        the cache and a request later reads only the disk.
+        """
+        repo = str(Path(self._repo).expanduser())
+        if is_hub_repository(self._repo) and not Path(repo).exists():
+            self._local_repo = self._fetch(self._repo)
         try:
             self.load()
         finally:

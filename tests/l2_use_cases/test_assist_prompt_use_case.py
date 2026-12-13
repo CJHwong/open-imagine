@@ -17,6 +17,7 @@ from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileG
 from studio.l3_interface_adapters.gateways.in_memory.language_model_catalog_gateway import (
     InMemoryLanguageModelCatalogGateway,
 )
+from studio.l3_interface_adapters.gateways.in_memory.operation_gateway import InMemoryOperationGateway
 from studio.l3_interface_adapters.gateways.prompt_profiles.minimax_h3 import PROFILE
 
 REQUEST = PromptAssistRequest("enhance", " A kite rises. ", "minimax_h3")
@@ -283,3 +284,97 @@ def test_a_text_to_video_request_has_no_picture_note(assistant):
 
     _system, user, *_ = assistant.text.generate.call_args.args
     assert "picture" not in user.lower()
+
+
+TRANSLATED_TEXT = "A vendor flips noodles. <d>[Chinese] 两分钟！</d>"  # noqa: RUF001 - the recorded answer
+TRANSLATED = LanguageReply(TRANSLATED_TEXT, 34, 7, 0.25, 0.5, peak_memory_gib=2.5)
+KEPT = LanguageReply("A vendor flips noodles. <d>Two more minutes!</d>", 34, 7, 0.25, 0.5, peak_memory_gib=2.5)
+SPOKEN_REQUEST = replace(REQUEST, prompt='She says "Two more minutes!" to a customer.')
+
+
+def test_a_quoted_line_missing_from_a_dialogue_tag_is_retried_once(assistant):
+    assistant.text.generate.side_effect = [TRANSLATED, KEPT]
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == "A vendor flips noodles. <d>Two more minutes!</d>"
+    assert result.warning == ""
+
+
+def test_a_quoted_line_still_missing_after_one_retry_is_kept_with_a_warning(assistant):
+    assistant.text.generate.side_effect = [TRANSLATED, TRANSLATED]
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == TRANSLATED_TEXT
+    assert '"Two more minutes!"' in result.warning
+    assert "prompt was kept" in result.warning
+
+
+def test_a_truncated_retry_keeps_the_first_answer_with_the_warning(assistant):
+    assistant.text.generate.side_effect = [TRANSLATED, replace(TRANSLATED, truncated=True)]
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == TRANSLATED_TEXT
+    assert '"Two more minutes!"' in result.warning
+
+
+def test_a_quoted_line_inside_a_dialogue_tag_is_not_retried(assistant):
+    assistant.text.generate.return_value = KEPT
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert assistant.text.generate.call_count == 1
+    assert result.warning == ""
+
+
+def test_a_language_note_inside_the_dialogue_tag_still_keeps_the_line(assistant):
+    assistant.text.generate.return_value = LanguageReply(
+        "A vendor flips noodles. <d>[English] Two more minutes!</d>", 34, 7, 0.25, 0.5
+    )
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert assistant.text.generate.call_count == 1
+    assert result.warning == ""
+
+
+def test_a_prompt_takes_the_operation_slot_when_the_slot_is_free(assistant):
+    operations = InMemoryOperationGateway(max_queue=8)
+    run = AssistPromptUseCase(
+        assistant.catalog,
+        assistant.profiles,
+        assistant.residency,
+        assistant.lock,
+        operations=operations,
+    ).execute
+
+    assert run(REQUEST).prompt == "A red kite rises."
+    assert not operations.busy()
+    assert not assistant.lock.locked()
+
+
+def test_a_queued_video_operation_keeps_its_slot_and_the_prompt_is_refused(assistant):
+    operations = InMemoryOperationGateway(max_queue=8)
+    operations.begin({"kind": "image", "workspace": "image", "mode": "generate"})
+    video = operations.begin({"kind": "video", "workspace": "video", "mode": "generate"}, queued=True)
+    run = AssistPromptUseCase(
+        assistant.catalog,
+        assistant.profiles,
+        assistant.residency,
+        assistant.lock,
+        operations=operations,
+    ).execute
+
+    with pytest.raises(BackendBusy, match="studio is busy"):
+        run(REQUEST)
+
+    assert operations.get(video["id"])["status"] == "queued"
+    assert operations.queue_position(video["id"]) == 1
+    assistant.residency.claim.assert_not_called()
+    assistant.text.generate.assert_not_called()
+    assert not assistant.lock.locked()

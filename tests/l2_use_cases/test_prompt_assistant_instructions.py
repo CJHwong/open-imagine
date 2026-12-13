@@ -1,6 +1,11 @@
 import pytest
 
-from studio.l2_use_cases.prompt_assistant_instructions import clean_answer
+from studio.l2_use_cases.prompt_assistant_instructions import (
+    clean_answer,
+    dialogue_warning,
+    missing_dialogue,
+    quoted_lines,
+)
 
 
 @pytest.mark.parametrize(
@@ -23,3 +28,28 @@ from studio.l2_use_cases.prompt_assistant_instructions import clean_answer
 )
 def test_answer_keeps_the_prompt_and_removes_outer_reasoning_and_fences(answer, expected):
     assert clean_answer(answer) == expected
+
+
+def test_quoted_lines_folds_whitespace_and_deduplicates():
+    assert quoted_lines('She says "Two   more minutes!" and "Two more minutes!".', "no quotes") == (
+        "Two more minutes!",
+    )
+
+
+def test_quoted_lines_skips_an_empty_or_whitespace_pair():
+    assert quoted_lines('He said "" aloud.') == ()
+    assert quoted_lines('He said "   " aloud.') == ()
+
+
+def test_missing_dialogue_matches_inside_a_tag_with_a_language_note():
+    assert missing_dialogue("A vendor. <d>[English] Two more minutes!</d>", ("Two more minutes!",)) == ()
+
+
+def test_missing_dialogue_is_case_sensitive():
+    assert missing_dialogue("A vendor. <d>two more minutes!</d>", ("Two more minutes!",)) == ("Two more minutes!",)
+
+
+def test_dialogue_warning_names_each_missing_line():
+    assert dialogue_warning(("A", "B")) == (
+        'The model did not keep the quoted line(s) inside a <d> tag: "A"; "B". The prompt was kept as written.'
+    )

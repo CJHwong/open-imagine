@@ -1,7 +1,9 @@
 # Prompt Assistant (POC)
 
-Status: proof of concept. It is not production ready. The section [What is proven](#what-is-proven)
-separates what is built, what a real-model run verified, and what is not verified.
+Status: proof of concept. It is not production ready, and it is opt-in: `uv run studio` starts
+without a language model load, and a prompt route answers 503 until the guide and the weights
+are on disk. `uv run studio --prepare` fetches both. The section [What is proven](#what-is-proven) separates
+what is built, what a real-model run verified, and what is not verified.
 
 The Prompt Assistant writes a prompt for a generation model with a separate language model. It
 has two operations:
@@ -10,6 +12,10 @@ has two operations:
   target model's official prompting guide.
 - **Refine** changes an existing prompt as an instruction says. Every part that the instruction
   does not name stays word for word.
+
+Both operations run a deterministic dialogue check. Every line inside double quotes in the
+request must appear inside a `<d>` tag of the answer. A miss is retried once with the same
+request; a second miss keeps the answer and adds a `warning` that names the line.
 
 ## Three concepts, kept apart
 
@@ -34,8 +40,10 @@ as they are.
 | The model stays resident after a request (`stays_resident=True`). | The load is the largest cost of a cold request. A second request is a warm start. | It holds 2 to 8 GiB until another model claims the slot. |
 | Keep a prefix KV cache (mlx-vlm `PromptCacheState`) and put the guide first in the system text. | The guide is 4,000 to 6,000 tokens and the same for every request of one mode. A warm request reads only its new tokens. | mlx-vlm reuses the cache only when the new suffix is text. A request with pictures reads the whole prompt. A model whose attention window wraps cannot trim back (see measurements). |
 | Each profile mode reads `SKILL.md` and the one reference that the skill's own workflow names for that mode. | It follows the skill: base modes read `base-en.txt`, Ref2VA reads `ref-en.txt`. Both references for every request would add about 6,000 tokens of rules for another mode. | A future skill revision that changes its workflow needs a new mode table. |
-| Fetch the official skill at a pinned revision and check each file's SHA-256. Do not copy it into this repository. | The skill is under the MiniMax H3 Community License. This repository is MIT and public. Pinning by digest makes the guide reproducible. | The first request on a new machine needs network access to `raw.githubusercontent.com`. |
-| Synchronous HTTP routes, no operation record. | A prompt takes seconds. The caller waits for the text. | No queue, no cancel route, no progress poll in this POC. |
+| Fetch the official skill at a pinned revision and check each file's SHA-256. Do not copy it into this repository. | The skill is under the MiniMax H3 Community License. This repository is MIT and public. Pinning by digest makes the guide reproducible. | The first prepare on a new machine needs network access to `raw.githubusercontent.com`. |
+| Fetch the guide and the weights only in prepare, in a child process. The request reads the verified cache. | A request must not block on a download, and a Cancel cannot kill a download on the studio's own thread. | A studio that was never prepared answers 503, and a first prepare needs network and free disk. |
+| Retry once when a quoted line is not in a `<d>` tag, then warn and keep the answer. | Qwen3 4B translates a quoted line in many runs. One retry recovers some of them; a warning names the rest without hiding the prompt. | A retry can double a request's decode time when the first answer misses. |
+| Synchronous HTTP routes, no operation record. | A prompt takes seconds. The caller waits for the text. | No cancel route and no progress poll in this POC. The request still takes the queue's one slot and answers 409 while a queued or running operation owns it. |
 | Refuse unsupported input before the lock. | An unknown model, an operation the model does not serve, pictures for a text-only model, a mode that takes no pictures: each costs nothing and frees no other model. | None. |
 
 ## Plugin contract
@@ -105,8 +113,11 @@ installed language plugin too. An installed plugin is imported only when it is v
 |---|---|---|
 | `GET /api/v1/prompts` | none | `selected`, `models[]` (id, inputs, max_images, operations, loaded, ...), `profiles[]` (id, target_models, source, modes[]) |
 | `POST /api/v1/prompts/model` | `{"model": id}` | The same document, with the new selection. The previous model is freed. |
-| `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `model`, `duration_seconds` | `prompt`, `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib` |
+| `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `model`, `duration_seconds` | `prompt`, `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance |
+
+`warning` is empty unless a quoted line of the request is missing from the answer's `<d>`
+tags after one retry. The prompt is still in the answer, and the warning names the line.
 
 `images` is an array of base64 strings or data URLs, labelled `<Picture 1>`, `<Picture 2>` in
 order. Without `target_mode`, the profile picks `default_mode` (`t2va`), or `image_mode`
@@ -119,8 +130,8 @@ model that the pictures are not attached, and to keep their labels and subject d
 | Status | When |
 |---|---|
 | 400 | An unknown field, model, target or mode; an empty prompt; Refine without an instruction; **pictures for a text-only model** (the message names the models that read pictures); pictures in a mode that takes none; too many pictures; too few pictures for a model that reads them; an `X-Studio-Private-Key` header |
-| 409 | Another run holds the GPU |
-| 503 | The studio offers no language model; the guide is not on disk and cannot be fetched |
+| 409 | A queued or running operation owns the slot. The prompt evicts nothing and waits for no run. |
+| 503 | The studio offers no language model; the guide is not prepared; the model's weights are neither prepared nor cached |
 
 ## Execution flow
 
@@ -136,20 +147,25 @@ sequenceDiagram
     H->>U: PromptAssistRequest
     U->>U: check operation, model, modality, profile, mode (no lock, no load)
     U-->>H: 400 when refused
-    U->>U: take the engine lock (409 when busy)
-    U->>P: guide(profile, mode): SKILL.md + the mode's reference, digest-checked
+    U->>U: take the operation slot (409 when a queued or running operation owns it)
+    U->>U: take the engine lock
+    U->>P: guide(profile, mode): read SKILL.md + the mode's reference from the verified cache
     U->>R: claim(model): free the models it does not fit beside
-    U->>M: load() when not resident (cold start)
+    U->>M: load() from the prepared folder (cold start only if not resident)
     U->>M: generate(guide + rules, request, pictures)
     M-->>U: text, tokens, time to first token, decode time
-    U-->>H: prompt, cold_start, timings
+    U->>U: quoted lines missing from a <d> tag? retry once, then warn
+    U-->>H: prompt, warning, cold_start, timings
     H-->>C: 200
 ```
 
 ## Measured performance
 
 Measured on 2026-12-11 by `tests/e2e/verify_prompts.py` and a repeat probe, against a studio on
-its own port, with no other GPU job on the machine.
+its own port, with no other GPU job on the machine. The PR body says the script was not run;
+the table is the author's pre-rebase run. The closure commit did not run it on a GPU, so read
+these numbers as the author's record, not as a check of the current head. Every figure needs a
+free GPU and both language models; no CPU run can confirm it.
 
 | Item | Value |
 | --- | --- |
@@ -195,8 +211,16 @@ and not to translate them (`base-en.txt`, line 129). Qwen3 4B wrote `<d>[Chinese
 in 16 of 18 Enhance runs (the built-in and the `acme_writer` plugin, which loads the same weights).
 The night-market scene seems to pull it to Chinese. Gemma 3 12B kept the English line in 2 of 2
 Enhance runs. Refine on either model kept the dialogue of its input word for word.
-The e2e check "the dialogue stays in its own words" stays in the script and fails on Qwen. It
-records a real limit of the small model, not a fault of the studio.
+
+The default stays Qwen3 4B, for speed: its warm request is about 5 seconds against about 13
+for Gemma, and it reads text only. Gemma 3 12B is the dialogue-safe choice, at 2 to 3 times
+the time and about 9.7 GiB resident. A live measurement decides any change to the default.
+
+The deterministic post-check does not change the model. It retries a miss once with the same
+request, so a translated line is sometimes recovered, and it adds a `warning` that names the
+line when the retry also misses. The e2e check "the dialogue stays in its own words" stays
+strict by default. `--allow-dialogue-translation` prints it as WARN and keeps exit status 0.
+This records a real limit of the small model, not a fault of the studio.
 
 ## What is proven
 
@@ -209,7 +233,12 @@ records a real limit of the small model, not a fault of the studio.
 | `GatewayModelRegistration` of kind `language` (own runtime) | Yes | Unit |
 | Select and switch a model; the old model is freed | Yes | Real |
 | Resolve the profile from the target model; infer the mode from the pictures | Yes | Real |
-| Load the pinned skill, check SHA-256, cache it | Yes | Real (cache) and unit (fetch, digest mismatch) |
+| Prepare the guide: fetch a pinned document in a child process, check SHA-256, cache it | Yes | Unit (fetch, digest mismatch, cached path) |
+| A request reads the guide from the verified cache only, and never fetches | Yes | Unit |
+| Prepare the configured language model: fetch its weights in a child process, load once, free | Yes | Unit |
+| A request reads prepared weights, and a request on an unprepared model answers 503 | Yes | Unit |
+| Every quoted request line appears in a `<d>` tag, with one retry and a warning | Yes | Unit (constructed Qwen and Gemma answers) |
+| One `@pytest.mark.live` test loads Qwen3 4B and answers one prompt | Yes | Not run in this closure: it needs the MLX stack and the weights |
 | Enhance, text only | Yes | Real, both models |
 | Refine | Yes | Real, both models |
 | Enhance with pictures on the native multimodal model (Ref2VA, I2VA) | Yes | Real, Gemma |
@@ -218,41 +247,44 @@ records a real limit of the small model, not a fault of the studio.
 | Return the prompt, timings, tokens and peak memory through the API | Yes | Real |
 | Cold and warm latency, prefix cache, switch time | Yes | Real, table above |
 | Private key refused on every prompt route | Yes | Unit |
-| Guide download failure answers 503 | Yes | Unit |
+| A guide or model that is not prepared answers 503, and the request downloads nothing | Yes | Unit |
 | Answer cut by the token budget answers 400 | Yes | Unit |
 | Context overflow refused before generation | Yes | Unit |
 | Linux / non-MLX host | No | Not verified; built-ins are MLX only |
 
 ## Known limitations
 
-- No prepare or readiness for language models: a missing model downloads inside its first load,
-  on the GPU thread, where it cannot be cancelled. A shutdown does not stop it. The page's storage
-  view does not list them.
-- No shared operation reservation. A prompt request takes the engine lock directly, so an image or
-  video job that the queue already accepted can lose the race and wait. A prompt request can also
-  evict a generation model under the immediate residency policy.
+- The page does not prepare a language model and lists none in its storage view. Run
+  `uv run studio --prepare` once on a new machine. Until then the prompt routes answer 503,
+  and the request downloads nothing.
+- A prepare downloads the whole language repository. There is no partial-file set for these
+  models, so the first prepare is the size of the repo.
+- A prompt has no cancel route and no progress poll. It runs until its answer or its token
+  budget. The synchronous request does take the operation slot, so it answers 409 while a
+  queued or running operation owns the slot and evicts nothing.
+- The dialogue retry doubles the decode time of a request whose first answer misses.
 - Pictures are decoded and normalised before the studio checks the model and the mode. A refused
   request still pays for the decode.
 - A plugin's `LanguageModelGateway.is_loaded()` is called from the HTTP thread. A plugin must make
   it safe to call from any thread.
-- The `resident_gib` of a plugin is not added to the residency footprints of the generation models.
-- No cancel route and no progress poll. A request runs until its answer or its token budget.
+- The two built-ins' `resident_gib` is in the boundary budget, because `resident_memory` sums
+  every built-in provider. A plugin's `resident_gib` is not added to the generation models'
+  footprints, because that sum covers built-ins only.
 - No page UI. The POC is the API only.
 - One Prompt Profile (MiniMax H3). The profile registry is a built-in list; there is no entry
   point for profiles yet.
 - `resident_gib` of the two built-ins is the peak of four runs, not a calibrated figure.
-- The answer is checked only for emptiness and truncation. Its structure against the guide, and
-  its dialogue against the request, are not validated.
+- The answer's structure against the guide is not validated. The dialogue check covers only
+  quoted lines.
 - Prefix cache gaps: no reuse for a repeated request, and none on Gemma 3 (see above).
 
 ## Next steps
 
-1. Pick the text-only default by dialogue fidelity, not by speed only. Try a larger text model, or
-   a lower temperature on Qwen3 4B, against the dialogue check above.
-2. Add a deterministic post-check: every quoted line of the request must appear in a `<d>` tag of
-   the answer. Retry once or return a warning.
-3. Put prompt requests into the studio's operation queue, so that they share one reservation with
-   image and video jobs.
-4. Move the first download into `prepare` and readiness, as the generation models do.
-5. Decide whether profiles become an entry point, when a second target model needs one.
-6. Add a page control for Enhance and Refine.
+1. Run `tests/e2e/verify_prompts.py` against the current head on a free GPU, then make one video
+   from an assisted prompt. The closure commit did not run either.
+2. Measure whether a lower temperature on Qwen3 4B fixes the dialogue translation without
+   hurting speed. Change the default only from that measurement.
+3. Prepare a language model from the page, with readiness and a Cancel, as the generation models
+   do. Today only `uv run studio --prepare` prepares one.
+4. Decide whether profiles become an entry point, when a second target model needs one.
+5. Add a page control for Enhance and Refine.

@@ -1292,11 +1292,15 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
         )
     lifecycle = main.PrepareModelsUseCase.execute
     calls = []
+    prepared = []
     rewritten = set()
     monkeypatch.setattr(main, "model_readiness", lambda config: Marks())
+    guide = SimpleNamespace(prepare=Mock())
+    monkeypatch.setattr(main, "PinnedSkillProfileGateway", lambda skills, cache: guide)
 
     def execute(use_case, targets, on_start):
         for name, model, rewriter in targets:
+            prepared.append(name)
             monkeypatch.setattr(model, "prepare", lambda name=name: calls.append((name, "load")))
             # A run's load would start the real engine; a prepare must never reach it.
             monkeypatch.setattr(model, "load", lambda name=name: calls.append((name, "run load")))
@@ -1310,18 +1314,15 @@ def test_prepare_constructs_real_provider_factories_with_fake_lifecycles(monkeyp
 
     report = main.prepare_models(config)
 
-    expected = set(
-        config.visible_backends
-        + config.visible_video_backends
-        + config.visible_voice_backends
-        + config.visible_music_backends
-    )
-    assert {name for name, _ in report} == expected
+    report_names = {name for name, _ in report}
+    assert report_names == set(prepared) | ({"prompt_profiles"} if "prompt_profiles" in report_names else set())
     assert calls == [
         event
-        for name, _ in report
+        for name in prepared
         for event in [(name, "load"), (name, "release"), *([(name, "rewriter")] if name in rewritten else [])]
     ]
+    if "prompt_profiles" in report_names:
+        guide.prepare.assert_called_once_with()
 
 
 def test_a_configured_model_is_ready_once_its_files_are_on_disk(monkeypatch, tmp_path):

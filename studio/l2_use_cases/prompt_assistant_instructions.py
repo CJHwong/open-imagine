@@ -5,8 +5,17 @@ guide is the long, fixed part, so a model that keeps a prefix cache reads it onc
 operations of one mode.
 """
 
+import re
+
 from studio.l1_entities.language_capabilities import ENHANCE
 from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide
+
+# A quoted line in the request, such as `She says "Two more minutes!"`. The task treats
+# every such line as dialogue, because the user quotes it to be spoken.
+_QUOTED_LINE = re.compile(r'"([^"\n]+)"')
+# The reply keeps spoken words in the guide's own tag. The tag may hold a note beside the
+# words, such as a language marker, so the check looks inside the whole tag.
+_DIALOGUE_TAG = re.compile(r"<d>(.*?)</d>", re.IGNORECASE | re.DOTALL)
 
 GUIDE_HEADER = (
     "You are a prompt writer. The guide below is the official prompting guide of the "
@@ -61,6 +70,38 @@ def user_text(
     else:
         lines += ["", "Existing prompt:", prompt.strip(), "", "Instruction:", instruction.strip()]
     return "\n".join(lines)
+
+
+def quoted_lines(*texts: str) -> tuple[str, ...]:
+    """The distinct lines inside double quotes, in the order the request gives them.
+
+    The task defines a quoted line as text inside double quotes. Whitespace is folded to
+    single spaces, so a line that wraps in the request still matches the reply.
+    """
+    lines: list[str] = []
+    for text in texts:
+        for match in _QUOTED_LINE.finditer(text):
+            line = " ".join(match.group(1).split())
+            if line and line not in lines:
+                lines.append(line)
+    return tuple(lines)
+
+
+def missing_dialogue(answer: str, quoted: tuple[str, ...]) -> tuple[str, ...]:
+    """The quoted lines that do not appear inside a `<d>` tag of the answer.
+
+    A line matches when it is a substring of a tag's text, so a tag may add a language
+    note beside the words. The match is case-sensitive: the guide asks for the words
+    verbatim, and a translation or a recased line is not the request's line.
+    """
+    spoken = [" ".join(match.split()) for match in _DIALOGUE_TAG.findall(answer)]
+    return tuple(line for line in quoted if not any(line in one for one in spoken))
+
+
+def dialogue_warning(missing: tuple[str, ...]) -> str:
+    """One sentence that names every quoted line the model failed to keep in a `<d>` tag."""
+    lines = "; ".join(f'"{line}"' for line in missing)
+    return f"The model did not keep the quoted line(s) inside a <d> tag: {lines}. The prompt was kept as written."
 
 
 def clean_answer(text: str) -> str:

@@ -66,7 +66,17 @@ def test_enhance_maps_request_and_returns_the_public_result(controller):
         "timings": {"load_seconds": 0.123, "prefill_seconds": 0.235, "generate_seconds": 0.321, "total_seconds": 1.0},
         "tokens": {"prompt": 100, "cached_prompt": 50, "generated": 3},
         "peak_memory_gib": 2.12,
+        "warning": "",
     }
+
+
+def test_a_dialogue_warning_is_passed_through(controller):
+    prompts, assist, _ = controller
+    assist.execute.return_value = replace(RESULT, warning="The model did not keep the quoted line.")
+
+    result = prompts.enhance(PAYLOAD)
+
+    assert result["warning"] == "The model did not keep the quoted line."
 
 
 def test_refine_decodes_data_url_and_bare_base64_pictures_to_png_in_order(controller):

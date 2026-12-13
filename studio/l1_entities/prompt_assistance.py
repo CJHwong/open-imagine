@@ -71,3 +71,6 @@ class PromptAssistResult:
     generated_tokens: int
     images: int
     peak_memory_gib: float | None = None
+    warning: str = ""
+    """A reason to read the prompt before using it, such as a quoted line the model moved
+    out of its dialogue tag. The prompt is still returned: the warning names the line."""

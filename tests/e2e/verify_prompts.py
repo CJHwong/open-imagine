@@ -3,17 +3,22 @@
 It runs the acceptance flow against a running studio, on the real language models:
 
     uv run studio --port <port>
-    uv run python tests/e2e/verify_prompts.py <port> [report.json]
+    uv run python tests/e2e/verify_prompts.py <port> [report.json] [--allow-dialogue-translation]
 
 The flow: discover the language models and the H3 Prompt Profile, select the text-only
 model, Enhance (cold, then warm), Refine, refuse pictures on the text-only model, switch to
 the multimodal model, Enhance cold and warm, Enhance with a picture in Ref2VA and I2VA,
 and Refine. It loads two models, so it needs a free GPU and about two minutes.
 
+By default the Enhance dialogue check fails when Qwen3 4B translates a quoted line, which
+is a recorded model limit. `--allow-dialogue-translation` prints that check as WARN and
+keeps the exit status zero. Every other check stays strict.
+
 The picture is the photograph inside docs/images/edit.jpg: an elevator whose doors open on a
 beach. The request names neither, so a prompt that names them proves the model read it.
 """
 
+import argparse
 import base64
 import io
 import json
@@ -26,8 +31,17 @@ from pathlib import Path
 
 from PIL import Image
 
-PORT = sys.argv[1]
-REPORT = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("port", type=int)
+parser.add_argument("report", nargs="?")
+parser.add_argument(
+    "--allow-dialogue-translation",
+    action="store_true",
+    help="print the Enhance dialogue check as WARN and exit zero; Qwen3 4B translates the line",
+)
+args = parser.parse_args()
+PORT = str(args.port)
+REPORT = Path(args.report) if args.report else None
 BASE = f"http://127.0.0.1:{PORT}/api/v1"
 TEXT_MODEL = "qwen3_4b_instruct"
 VISION_MODEL = "gemma_3_12b"
@@ -39,6 +53,11 @@ runs: list[dict] = []
 def check(name, passed, detail=""):
     results.append(bool(passed))
     print(("PASS " if passed else "FAIL ") + name + (f"  ({detail})" if detail else ""), flush=True)
+
+
+def warn(name, passed, detail=""):
+    """A known model limit: print it, keep the exit status unaffected."""
+    print(("PASS " if passed else "WARN ") + name + (f"  ({detail})" if detail else ""), flush=True)
 
 
 def call(method, path, body=None):
@@ -107,7 +126,8 @@ check(
     "profile: the prompt keeps the guide's fields",
     "integrated_multimodal_description" in cold.get("prompt", "") and "overall_soundscape" in cold.get("prompt", ""),
 )
-check("enhance text: the dialogue stays in its own words", "Two more minutes!" in cold.get("prompt", ""))
+dialogue_check = warn if args.allow_dialogue_translation else check
+dialogue_check("enhance text: the dialogue stays in its own words", "Two more minutes!" in cold.get("prompt", ""))
 # Each warm request is another request: mlx-vlm reuses a prefix only when the new input is
 # longer than the cached part, so an identical repeat would read everything again.
 WARM_REQUESTS = {

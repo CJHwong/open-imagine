@@ -35,6 +35,21 @@ Its applicable territory excludes the EU, UK, South Korea and US. The built-in i
 license and the runner's Apache-2.0 license do not replace the model terms.
 HyperFlow H3 Flash weights are a derivative of H3 and carry the same model terms.
 
+## Prompt Assistant language models
+
+Qwen3-4B-Instruct-2507 weights carry the [Apache-2.0 license](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).
+The studio loads the four-bit MLX conversion at `mlx-community/Qwen3-4B-Instruct-2507-4bit`, which
+keeps the same terms.
+
+Gemma 3 weights carry the [Gemma Terms of Use](https://ai.google.dev/gemma/terms), not an
+open-source license. Use and redistribution follow those terms, including the prohibited-use
+policy and the commercial restrictions. The studio loads the four-bit MLX conversion at
+`mlx-community/gemma-3-12b-it-4bit`, which keeps the same terms. The studio's MIT license does
+not replace the model terms.
+
+Both models run only on the MLX stack. The Prompt Assistant is an opt-in proof of concept, and
+the studio loads neither model until `uv run studio --prepare` fetches one.
+
 ## YuE2
 
 YuE2 code is Apache-2.0. Its model weights use CC BY-NC 4.0 plus additional permission

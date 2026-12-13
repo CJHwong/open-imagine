@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from PIL import Image
 
-from studio.l1_entities.errors import Cancelled, InvalidJob
+from studio.l1_entities.errors import Cancelled, InvalidJob, StudioError
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.prompt_assistance import LanguageReply
@@ -58,8 +58,15 @@ def engine(monkeypatch):
     reset_peak_memory = Mock()
     disable_bars = Mock()
     quiet = Mock()
+    # A hub id resolves to this folder. The gateway never hands mlx-vlm a hub id, so a
+    # request cannot download on the request thread.
+    snapshot_download = Mock(return_value="owner/writer")
     module("mlx", core=module("mlx.core", clear_cache=clear_cache, reset_peak_memory=reset_peak_memory))
-    module("huggingface_hub", logging=SimpleNamespace(set_verbosity_error=quiet))
+    module(
+        "huggingface_hub",
+        logging=SimpleNamespace(set_verbosity_error=quiet),
+        snapshot_download=snapshot_download,
+    )
     module("huggingface_hub.utils", disable_progress_bars=disable_bars)
     module("mlx_vlm", load=load, stream_generate=stream_generate)
     module("mlx_vlm.prompt_utils", apply_chat_template=template)
@@ -80,6 +87,7 @@ def engine(monkeypatch):
         reset_peak_memory=reset_peak_memory,
         disable_bars=disable_bars,
         quiet=quiet,
+        snapshot_download=snapshot_download,
     )
 
 
@@ -246,12 +254,46 @@ def test_older_runtime_without_the_cache_class_still_generates(engine, monkeypat
     assert "prompt_cache_state" not in engine.generate.call_args.kwargs
 
 
-def test_prepare_loads_to_make_the_weights_ready_then_releases_them(engine):
-    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {})
+def test_prepare_fetches_in_a_child_then_loads_and_releases_them(engine):
+    fetch = Mock(return_value="owner/writer")
+    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {}, fetch=fetch)
+
     gateway.prepare()
+
+    fetch.assert_called_once_with("owner/writer")
     engine.load.assert_called_once_with("owner/writer")
     engine.clear_cache.assert_called_once_with()
     assert not gateway.is_loaded()
+
+
+def test_prepare_loads_a_local_folder_without_a_fetch(engine, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fetch = Mock()
+    gateway = MlxVlmLanguageModelGateway(TEXT, "~/weights", {}, fetch=fetch)
+
+    gateway.prepare()
+
+    fetch.assert_not_called()
+    engine.load.assert_called_once_with(str(tmp_path / "weights"))
+
+
+def test_a_request_resolves_a_cached_model_without_downloading(engine):
+    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {})
+
+    gateway.generate("guide", "request", (), 32, lambda: False)
+
+    engine.snapshot_download.assert_called_once()
+    assert engine.snapshot_download.call_args.kwargs["local_files_only"] is True
+
+
+def test_a_request_refuses_a_model_that_is_neither_fetched_nor_cached(engine):
+    engine.snapshot_download.side_effect = RuntimeError("not cached")
+    gateway = MlxVlmLanguageModelGateway(TEXT, "owner/writer", {})
+
+    with pytest.raises(StudioError, match="Prepare the model first"):
+        gateway.generate("guide", "request", (), 32, lambda: False)
+
+    engine.load.assert_not_called()
 
 
 def test_cancellation_is_checked_between_segments(engine):

@@ -8,6 +8,7 @@ from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.prompt_profile import PromptProfile
 from studio.l2_use_cases.boundaries.language_model_catalog_gateway import LanguageModelCatalogGateway
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
+from studio.l2_use_cases.boundaries.operation_gateway import OperationGateway
 from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
 
 
@@ -31,11 +32,13 @@ class SelectLanguageModelUseCase:
         profiles: PromptProfileGateway,
         residency: ModelResidencyGateway,
         engine_lock: threading.Lock,
+        operations: OperationGateway | None = None,
     ):
         self._catalog = catalog
         self._profiles = profiles
         self._residency = residency
         self._engine_lock = engine_lock
+        self._operations = operations
 
     def describe(self) -> PromptAssistantDescription:
         return PromptAssistantDescription(
@@ -56,8 +59,21 @@ class SelectLanguageModelUseCase:
             raise InvalidJob(
                 f"No language model called {backend_id}. Offered: {', '.join(self._catalog.ids())}"
             ) from None
+        if self._operations is None:
+            return self._locked_select(backend_id)
+        # A switch takes the same operation slot as a run. A queued or running operation
+        # keeps it, and the switch answers 409 instead of taking the engine from it.
+        result: list[PromptAssistantDescription] = []
+
+        def action() -> None:
+            result.append(self._locked_select(backend_id))
+
+        self._operations.exclusive(action)
+        return result[0]
+
+    def _locked_select(self, backend_id: str) -> PromptAssistantDescription:
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with another run. Wait for it, or cancel it.")
+            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.", "model.busy")
         try:
             previous = self._catalog.active_id()
             if previous != backend_id:

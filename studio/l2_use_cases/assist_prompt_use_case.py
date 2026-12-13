@@ -5,9 +5,9 @@ operation the model does not serve, pictures for a text-only model, a mode the g
 not have) happens before the lock and before any weights load, so a wrong request costs
 nothing and frees no other model.
 
-The language model is one more model in the shared memory slot. It loads on the first
-request and stays resident after it, so the next request is a warm start. A run of another
-model claims the slot and frees it, as it frees any idle model.
+The language model is one more model in the shared memory slot. It loads from the prepared
+folder on the first request and stays resident after it, so the next request is a warm start.
+A run of another model claims the slot and frees it, as it frees any idle model.
 """
 
 import threading
@@ -15,14 +15,28 @@ import time
 from collections.abc import Callable
 
 from studio.l1_entities.errors import BackendBusy, InvalidJob, UnknownBackend, UnsupportedInput
-from studio.l1_entities.language_capabilities import ENHANCE, OPERATIONS, REFINE
-from studio.l1_entities.prompt_assistance import PromptAssistRequest, PromptAssistResult, PromptAssistTimings
+from studio.l1_entities.image_job import ReferenceImage
+from studio.l1_entities.language_capabilities import ENHANCE, OPERATIONS, REFINE, LanguageCapabilities
+from studio.l1_entities.prompt_assistance import (
+    LanguageReply,
+    PromptAssistRequest,
+    PromptAssistResult,
+    PromptAssistTimings,
+)
 from studio.l1_entities.prompt_profile import ProfileMode, PromptProfile
 from studio.l2_use_cases.boundaries.language_model_catalog_gateway import LanguageModelCatalogGateway
 from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
+from studio.l2_use_cases.boundaries.operation_gateway import OperationGateway
 from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
-from studio.l2_use_cases.prompt_assistant_instructions import clean_answer, system_text, user_text
+from studio.l2_use_cases.prompt_assistant_instructions import (
+    clean_answer,
+    dialogue_warning,
+    missing_dialogue,
+    quoted_lines,
+    system_text,
+    user_text,
+)
 
 MAX_PROMPT_CHARACTERS = 20_000
 
@@ -35,18 +49,40 @@ class AssistPromptUseCase:
         residency: ModelResidencyGateway,
         engine_lock: threading.Lock,
         clock: Callable[[], float] = time.monotonic,
+        operations: OperationGateway | None = None,
     ):
         self._catalog = catalog
         self._profiles = profiles
         self._residency = residency
         self._engine_lock = engine_lock
         self._clock = clock
+        self._operations = operations
 
     def execute(self, request: PromptAssistRequest) -> PromptAssistResult:
         model_id, model = self._model(request)
         profile, mode = self._target(request, model.capabilities().reads_images)
+        if self._operations is None:
+            return self._locked(request, model_id, model, profile, mode)
+        # A synchronous request takes the same slot as a run through the operation queue.
+        # While a queued or running operation owns it, this answers 409 and evicts nothing.
+        result: list[PromptAssistResult] = []
+
+        def action() -> None:
+            result.append(self._locked(request, model_id, model, profile, mode))
+
+        self._operations.exclusive(action)
+        return result[0]
+
+    def _locked(
+        self,
+        request: PromptAssistRequest,
+        model_id: str,
+        model: LanguageModelGateway,
+        profile: PromptProfile,
+        mode: ProfileMode,
+    ) -> PromptAssistResult:
         if not self._engine_lock.acquire(blocking=False):
-            raise BackendBusy("The model is busy with another run. Wait for it, or cancel it.")
+            raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.", "model.busy")
         try:
             return self._run(request, model_id, model, profile, mode)
         finally:
@@ -124,34 +160,23 @@ class AssistPromptUseCase:
         mode: ProfileMode,
     ) -> PromptAssistResult:
         started = self._clock()
-        # The guide is read before the claim: a guide that cannot be fetched frees no model.
+        # The guide is read before the claim: a guide that is not prepared frees no model.
         guide = self._profiles.guide(profile.id, mode.id)
         capabilities = model.capabilities()
+        system = system_text(request.operation, guide)
+        user = user_text(
+            request.operation,
+            request.prompt,
+            request.instruction,
+            mode,
+            len(request.images),
+            request.duration_seconds,
+        )
         # The claim frees the models this one does not fit beside, and keeps this one if it
         # is already resident: that is what makes a second request a warm start.
         self._residency.claim(model_id)
         cold = not model.is_loaded()
-        try:
-            # The gateway loads inside its generate, in one call on the GPU thread, so no release
-            # for another request can land between the load and the first token.
-            reply = model.generate(
-                system_text(request.operation, guide),
-                user_text(
-                    request.operation,
-                    request.prompt,
-                    request.instruction,
-                    mode,
-                    len(request.images),
-                    request.duration_seconds,
-                ),
-                request.images,
-                capabilities.max_output_tokens,
-                lambda: False,
-            )
-        except Exception:
-            # A failed inference may leave the engine in any state, so it goes, as a failed run's model goes.
-            self._residency.release_active()
-            raise
+        reply = self._generate(model, capabilities, system, user, request.images)
         if not capabilities.stays_resident:
             self._residency.release_active()
         if reply.truncated:
@@ -162,6 +187,16 @@ class AssistPromptUseCase:
         prompt = clean_answer(reply.text)
         if not prompt:
             raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
+        quoted = quoted_lines(request.prompt, request.instruction)
+        missing = missing_dialogue(prompt, quoted)
+        if missing:
+            # One retry with the same request. A model that translated a quoted line may keep it
+            # the second time, and the user does not have to read the warning.
+            retry = self._generate(model, capabilities, system, user, request.images)
+            retry_prompt = clean_answer(retry.text)
+            if retry_prompt and not retry.truncated:
+                reply, prompt = retry, retry_prompt
+                missing = missing_dialogue(prompt, quoted)
         return PromptAssistResult(
             prompt=prompt,
             operation=request.operation,
@@ -181,4 +216,22 @@ class AssistPromptUseCase:
             generated_tokens=reply.generated_tokens,
             images=len(request.images),
             peak_memory_gib=reply.peak_memory_gib,
+            warning=dialogue_warning(missing) if missing else "",
         )
+
+    def _generate(
+        self,
+        model: LanguageModelGateway,
+        capabilities: LanguageCapabilities,
+        system: str,
+        user: str,
+        images: tuple[ReferenceImage, ...],
+    ) -> LanguageReply:
+        try:
+            # The gateway loads inside its generate, in one call on the GPU thread, so no release
+            # for another request can land between the load and the first token.
+            return model.generate(system, user, images, capabilities.max_output_tokens, lambda: False)
+        except Exception:
+            # A failed inference may leave the engine in any state, so it goes, as a failed run's model goes.
+            self._residency.release_active()
+            raise

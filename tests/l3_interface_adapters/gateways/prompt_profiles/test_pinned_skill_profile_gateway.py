@@ -1,18 +1,19 @@
+import base64
 import hashlib
-import io
 import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
-from urllib import request
 
 import pytest
 
-from studio.l1_entities.errors import GuideUnavailable
+from studio.l1_entities.errors import GuideUnavailable, StudioError
 from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide, PromptProfile
+from studio.l3_interface_adapters.gateways.preparation import FETCH_DOCUMENT_CHILD, fetch_document
 from studio.l3_interface_adapters.gateways.prompt_profiles.pinned_skill import PinnedSkill
 from studio.l3_interface_adapters.gateways.prompt_profiles.pinned_skill_profile_gateway import (
     PinnedSkillProfileGateway,
-    fetch_url,
 )
 
 DOCUMENTS = {
@@ -79,6 +80,16 @@ def test_valid_disk_cache_serves_all_documents_in_the_mode_order(skill, tmp_path
     fetch.assert_not_called()
 
 
+def test_a_missing_guide_is_refused_without_a_fetch(skill, tmp_path):
+    fetch = fixture_fetch(skill)
+    gateway = PinnedSkillProfileGateway((skill,), tmp_path, fetch)
+
+    with pytest.raises(GuideUnavailable, match=r"not on this machine.*studio --prepare"):
+        gateway.guide(skill.profile.id, "text")
+
+    fetch.assert_not_called()
+
+
 def test_prepare_fetches_missing_documents_to_atomic_revision_cache_then_reuses_text(skill, tmp_path, monkeypatch):
     fetch = fixture_fetch(skill)
     gateway = PinnedSkillProfileGateway((skill,), tmp_path, fetch)
@@ -109,6 +120,16 @@ def test_prepare_fetches_missing_documents_to_atomic_revision_cache_then_reuses_
     assert fetch.call_count == len(DOCUMENTS)
 
 
+def test_prepare_reads_a_matching_cache_without_the_network(skill, tmp_path):
+    write_documents(tmp_path / skill.profile.id / skill.revision)
+    fetch = Mock(side_effect=AssertionError("a matching cache should need no network"))
+    gateway = PinnedSkillProfileGateway((skill,), tmp_path, fetch)
+
+    gateway.prepare()
+
+    fetch.assert_not_called()
+
+
 def test_invalid_disk_cache_is_replaced_by_the_pinned_document(skill, tmp_path):
     folder = tmp_path / skill.profile.id / skill.revision
     write_documents(folder)
@@ -117,7 +138,8 @@ def test_invalid_disk_cache_is_replaced_by_the_pinned_document(skill, tmp_path):
     fetch = fixture_fetch(skill)
     gateway = PinnedSkillProfileGateway((skill,), tmp_path, fetch)
 
-    assert "Writing rules" in gateway.guide(skill.profile.id, "text").text
+    gateway.prepare()
+
     fetch.assert_called_once_with(skill.base_url + "SKILL.md")
     assert path.read_bytes() == DOCUMENTS["SKILL.md"]
 
@@ -126,7 +148,7 @@ def test_a_download_with_the_wrong_digest_is_refused_without_caching_it(skill, t
     gateway = PinnedSkillProfileGateway((skill,), tmp_path, Mock(return_value=b"tampered"))
 
     with pytest.raises(GuideUnavailable, match=r"SKILL\.md .* does not match its pinned digest"):
-        gateway.guide(skill.profile.id, "text")
+        gateway.prepare()
 
     assert not list(tmp_path.iterdir())
 
@@ -135,16 +157,30 @@ def test_a_fetch_error_names_the_missing_document_and_leaves_the_cache_empty(ski
     gateway = PinnedSkillProfileGateway((skill,), tmp_path, Mock(side_effect=OSError("offline")))
 
     with pytest.raises(GuideUnavailable, match=r"SKILL\.md could not be fetched: offline"):
-        gateway.guide(skill.profile.id, "text")
+        gateway.prepare()
 
     assert not list(tmp_path.iterdir())
 
 
-def test_fetch_url_reads_the_response_as_bytes_and_closes_it(monkeypatch):
-    response = io.BytesIO(b"guide")
-    open_url = Mock(return_value=response)
-    monkeypatch.setattr(request, "urlopen", open_url)
+def test_fetch_document_reads_base64_from_a_child_process():
+    url = "https://example.invalid/guide"
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, base64.b64encode(b"guide").decode(), ""))
 
-    assert fetch_url("https://example.invalid/guide") == b"guide"
-    open_url.assert_called_once_with("https://example.invalid/guide", timeout=30)
-    assert response.closed
+    assert fetch_document(url, run=run) == b"guide"
+    command = run.call_args.args[0]
+    assert command[:3] == [sys.executable, "-c", FETCH_DOCUMENT_CHILD]
+    assert command[3] == url
+
+
+def test_fetch_document_refuses_unreadable_output():
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, "not base64!!", ""))
+
+    with pytest.raises(StudioError, match="the download was not readable"):
+        fetch_document("https://example.invalid/guide", run=run)
+
+
+def test_fetch_document_names_a_failed_download():
+    run = Mock(return_value=subprocess.CompletedProcess([], 1, "", "offline"))
+
+    with pytest.raises(StudioError, match=r"Could not fetch https://example\.invalid/guide: offline"):
+        fetch_document("https://example.invalid/guide", run=run)

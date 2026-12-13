@@ -1,6 +1,7 @@
 """The composition root: builds every part and wires them. No side effects beyond that."""
 
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -167,11 +168,16 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
     """Build and prepare every configured built-in model and its prompt rewriter, freeing
     each before the next, and record each one as ready.
 
+    A configured language model is prepared too: it fetches its weights in a child a Cancel
+    can kill, so no prompt request downloads on the request thread. The Prompt Profiles'
+    pinned guide is fetched in the same way once the models are ready.
+
     Plugins are not prepared: their provider owns its own runtime, and the page discovers
     them at start.
     """
     services = ModelServices(SubprocessRunner().execute)
-    configured = _configured(config)
+    language_ids = set(getattr(config, "visible_language_models", ()))
+    configured = _configured(config) | language_ids
     available = available_engines()
     targets = [
         (
@@ -182,7 +188,15 @@ def prepare_models(config, on_start=lambda backend_id: None) -> list[tuple[str, 
         for provider in host_providers()
         if provider.backend_id in configured and provider.engine in {"", *available}
     ]
-    return PrepareModelsUseCase(model_readiness(config)).execute(targets, on_start)
+    report = PrepareModelsUseCase(model_readiness(config)).execute(targets, on_start)
+    # The guide is fetched only when a language model this host can run was prepared, and in
+    # the same process-group mechanism, so a Cancel can kill it.
+    if language_ids & {backend_id for backend_id, _, _ in targets}:
+        on_start("prompt_profiles")
+        started = time.monotonic()
+        PinnedSkillProfileGateway(BUILTIN_PROFILES, PROMPT_PROFILE_CACHE).prepare()
+        report.append(("prompt_profiles", time.monotonic() - started))
+    return report
 
 
 def resident_memory(config: Config) -> dict[str, float]:
@@ -696,19 +710,23 @@ def assemble_studio(
             music_catalog,
             SwitchMusicBackendUseCase(music_catalog, engine_lock, residency),
         )
-    prompts = None
-    if confined_language and prompt_profiles is not None:
-        language_catalog = InMemoryLanguageModelCatalogGateway(confined_language, default_language_id)
-        prompts = PromptAssistantController(
-            AssistPromptUseCase(language_catalog, prompt_profiles, gated, engine_lock),
-            SelectLanguageModelUseCase(language_catalog, prompt_profiles, residency, engine_lock),
-        )
+    # The prompt routes take the same slot as a run, through this queue, so a prompt never
+    # evicts a queued or running operation. It is built first because both use cases read it.
     operations = InMemoryOperationGateway(
         private_directory=private_results_dir,
         max_queue=queue_max_size,
         max_queue_bytes=queue_max_bytes,
         private_max_bytes=private_max_bytes,
     )
+    prompts = None
+    if confined_language and prompt_profiles is not None:
+        language_catalog = InMemoryLanguageModelCatalogGateway(confined_language, default_language_id)
+        prompts = PromptAssistantController(
+            AssistPromptUseCase(language_catalog, prompt_profiles, gated, engine_lock, operations=operations),
+            SelectLanguageModelUseCase(
+                language_catalog, prompt_profiles, residency, engine_lock, operations=operations
+            ),
+        )
     api = JsonApi(
         controller,
         video_controller,
