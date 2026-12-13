@@ -102,7 +102,7 @@ Preserve original audio by default when recasting without a requested dialogue c
 
 ## Generate and retain
 
-Read [studio-api.md](references/studio-api.md) and discover current modes, shapes, frame counts and reference formats. Render one clip at a time. When the producer asks for a batch, group the jobs by loaded model, because switching is costly. Keep a warm model for consecutive compatible shots. If switching models needs headroom on an owned idle server, use `POST /api/v1/memory/release`. On a 64 GiB machine a resident image model leaves the next reference request without headroom. A continuation waits for the selected take and uses its rendered frame or frames as anchors.
+Read [studio-api.md](references/studio-api.md) and discover current modes, shapes, frame counts and reference formats. For H3 prompt structure, reference labels and mode limits, read [the H3 prompt guide](references/h3-prompt-guide.md). Render one clip at a time. When the producer asks for a batch, group the jobs by loaded model, because switching is costly. Keep a warm model for consecutive compatible shots. If switching models needs headroom on an owned idle server, use `POST /api/v1/memory/release`. On a 64 GiB machine a resident image model leaves the next reference request without headroom. A continuation waits for the selected take and uses its rendered frame or frames as anchors.
 
 Save exact requests before submission. Download partial and terminal media before server retention expires. Each take gets immutable media, request and provenance: backend, model, settings, seed, actual inputs and versions, audio, operation ID and enhanced prompt when available. Keep base64 out of the manifest and review page.
 
