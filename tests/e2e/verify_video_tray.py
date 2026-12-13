@@ -557,11 +557,16 @@ def check_plan_before_submit(browser, files):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     hold = {"next": False}
+    fail = {"next": False}
     held = []
     operations = []
 
     def plan(route):
         body = json.loads(route.request.post_data or "{}")
+        if fail["next"]:
+            fail["next"] = False
+            route.fulfill(status=500, content_type="application/json", body='{"error": "plan failed"}')
+            return
         if hold["next"]:
             hold["next"] = False
             held.append((route, body))
@@ -635,6 +640,33 @@ def check_plan_before_submit(browser, files):
         "the run sends once, with the label moved to its still",
         len(operations) == 1 and sent.get("prompt") == "Make <Picture 2> the sky.",
         str(sent.get("prompt")),
+    )
+    # A failed plan leaves the labels stale. The press asks again, the retry answers, and the
+    # run sends the label the retry moved. The prompt still names the still the person meant.
+    page.wait_for_function("() => videoRunState === 'idle'", timeout=5000)
+    fail["next"] = True
+    page.evaluate(
+        """([cId, bId]) => {
+          const v = document.getElementById('video-studio');
+          v.assignReferenceFrame(bId, 71);
+          v.assignReferenceFrame(cId, 36);
+          v.assignReferenceFrame(bId, 72);
+        }""",
+        [ids["c.png"], ids["b.png"]],
+    )
+    page.wait_for_function("() => videoPlanStale === true", timeout=8000)
+    stale_text = page.locator("#video-go-sub").text_content() or ""
+    check("a failed plan says the labels are not current", "labels are not current" in stale_text, stale_text)
+    page.locator("#video-generate").click()
+    for _ in range(80):
+        if len(operations) == 2:
+            break
+        page.wait_for_timeout(100)
+    retried = operations[1] if len(operations) > 1 else {}
+    check(
+        "the press retries the plan and sends the moved label",
+        len(operations) == 2 and retried.get("prompt") == "Make <Picture 3> the sky.",
+        str(retried.get("prompt")),
     )
     check("no page error (plan before submit)", not errors, str(errors))
     page.close()

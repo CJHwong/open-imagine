@@ -1002,6 +1002,9 @@
   // A plan was asked for a form that no longer matches the answer yet. The run waits for it
   // before it submits, so a label the plan is about to move names the still it was written for.
   let videoPlanPending = false;
+  // The last plan for this form failed, so the labels may still name the previous order. A run
+  // whose prompt uses a label waits for a plan that answers, and says why when none does.
+  let videoPlanStale = false;
   // One press waits at a time, so two quick presses after a reorder cannot make two runs.
   let videoSubmitWaiting = false;
 
@@ -2697,8 +2700,13 @@
       const keyframes = mode.max_references > 0 ? videoStudio.sortedReferences() : [];
       order = videoStudio.planOrder ? videoStudio.planOrder(Boolean(mode.source_label), keyframes) : null;
     } catch (error) {
-      // The form is not a run yet. The button says why, and no figure is owed.
+      // The form is not a run yet. The button says why, and no figure is owed. A plan already
+      // queued for the previous form must not answer into this one.
+      clearTimeout(videoPlanTimer);
+      videoPlanToken += 1;
+      videoPlanKey = '';
       videoPlanPending = false;
+      videoPlanStale = false;
       return;
     }
     // A seed changes the run, not its cost, so it stays out of the key. The order of the ids is
@@ -2727,17 +2735,26 @@
         });
         const answer = await response.json().catch(function () { return null; });
         if (token !== videoPlanToken) return;
-        if (order && response.ok && answer) videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
-        else if (order && answer && answer.error) videoStudio.setPlanError(refusal(answer.error_code, answer.error_values, answer.error));
+        if (order && response.ok && answer) {
+          videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
+          videoPlanStale = false;
+        } else {
+          if (order && answer && answer.error) videoStudio.setPlanError(refusal(answer.error_code, answer.error_values, answer.error));
+          videoPlanStale = true;
+          videoPlanText = t('page.video.reason.labels');
+        }
         const seconds = answer && answer.estimate ? answer.estimate.total_seconds : 0;
         videoPlanText = response.ok && seconds && formApi && formApi.spell
           ? t('form.estimate.about', {time: formApi.spell(seconds)})
           : response.ok && answer?.estimate?.basis === 'unavailable' ? videoNoEstimateText(answer.estimate) : '';
+        // A failed answer leaves only its reason on the line; the figure above is the answer's.
+        if (!response.ok) videoPlanText = t('page.video.reason.labels');
       } catch (error) {
         if (token !== videoPlanToken) return;
         // The key stays, so a failure is not asked again on every redraw. The next change
-        // makes a new key and asks once more.
-        videoPlanText = '';
+        // makes a new key and asks once more. Until an answer arrives, the labels are stale.
+        videoPlanText = t('page.video.reason.labels');
+        videoPlanStale = true;
       }
       if (token === videoPlanToken) videoPlanPending = false;
       syncVideoGenerateButton();
@@ -2758,7 +2775,8 @@
     });
   }
 
-  // The media a plan leaves unpriced, by the name the plan gives it. A run with one of them  // has no time at all, and the button says so and names it, rather than showing nothing.
+  // The media a plan leaves unpriced, by the name the plan gives it. A run with one of them
+  // has no time at all, and the button says so and names it, rather than showing nothing.
   const VIDEO_UNPRICED = {
     'Reference clips': 'page.video.unpriced.referenceClips',
     'Audio references': 'page.video.unpriced.audioReferences',
@@ -2837,16 +2855,26 @@
 
   document.getElementById('video-generate').addEventListener('click', async function () {
     if (videoRunState !== 'idle' || videoSubmitWaiting) return;
-    // A label in the prompt is only as good as the plan that named it. Wait for the answer to
-    // a plan this form just asked for, or the run names a still that moved.
-    if (videoPlanPending && /<(Picture|Video|Audio) \d+>/.test(document.getElementById('video-prompt').value)) {
+    // A label in the prompt is only as good as the plan that named it. Ask again when the last
+    // answer failed, then wait for an answer; a run that still has no current labels stops.
+    if ((videoPlanStale || videoPlanPending)
+        && /<(Picture|Video|Audio) \d+>/.test(document.getElementById('video-prompt').value)) {
+      if (videoSubmitWaiting) return;
       videoSubmitWaiting = true;
       try {
+        if (videoPlanStale) {
+          videoPlanKey = '';
+          scheduleVideoPlan();
+        }
         await waitForVideoPlan(3000);
       } finally {
         videoSubmitWaiting = false;
       }
       if (videoRunState !== 'idle') return;
+      if (videoPlanStale) {
+        videoStudio.setError(t('page.video.reason.labels'));
+        return;
+      }
     }
     const status = document.getElementById('video-request-status');
     // An edit runs at the clip's own geometry, since the shape and duration controls belong
