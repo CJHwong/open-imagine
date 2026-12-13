@@ -21,9 +21,14 @@ from run_matrix import fingerprint, rows, saved
 GROUPS = (
     ("Image", ("qwen_image_2_1_turbo", "minimax_h3_image")),
     ("Video", ("ltx25",)),
-    ("Voice", ("drama_3",)),
-    ("Music", ("yue_2",)),
+    ("Voice", ("drama3",)),
+    ("Music", ("yue2",)),
 )
+# The H3 boundary campaign writes ids under this prefix, on either workspace. It gets
+# its own view because its cases name a different backend on each machine.
+H3_PREFIX = "h3"
+NOT_OFFERED = "not offered"
+NOT_RECORDED = "backend not recorded"
 MACHINES = ("cuda", "mlx")
 # Two machines produced the reference page. The runner is generic, so a column can be
 # renamed without editing the script.
@@ -77,6 +82,41 @@ def cell(record: dict | None, expected: str, archived: bool = True) -> str:
     if seconds is None:
         seconds = record.get("seconds")
     return f"{seconds:.1f}" if isinstance(seconds, (int, float)) else "no time"
+
+
+def backend_name(case: dict, machine: str) -> str:
+    """How the report names the backend this machine ran for a case.
+
+    Only the matrix's `machines` map is read. A machine the case did not schedule says
+    so, and one it scheduled without recording a backend says that too, so the grouping
+    never guesses a backend from the case id.
+    """
+    machines = case.get("machines")
+    if not isinstance(machines, dict):
+        return NOT_RECORDED
+    entry = machines.get(machine)
+    if entry is None:
+        return NOT_OFFERED
+    if not isinstance(entry, dict):
+        return NOT_RECORDED
+    backend = entry.get("backend")
+    return f"`{backend}`" if isinstance(backend, str) and backend else NOT_RECORDED
+
+
+def h3_groups(matrix: list[dict]) -> list[tuple[tuple[str, str], list[str]]]:
+    """H3 cases grouped by the backend each machine ran, in manifest order.
+
+    A boundary case can run on one machine only, or run different weights on the two,
+    so a row belongs with the rows that name the same pair of backends. Two rows are
+    comparable only inside one group.
+    """
+    groups: dict[tuple[str, str], list[str]] = {}
+    for case in matrix:
+        if case["id"].split("/")[0] != H3_PREFIX:
+            continue
+        key = (backend_name(case, "mlx"), backend_name(case, "cuda"))
+        groups.setdefault(key, []).append(case["id"])
+    return list(groups.items())
 
 
 def models_used(matrix: list[dict], machine: str, manifest: dict) -> list[str]:
@@ -183,6 +223,18 @@ def main() -> int:
             picked[key] = (record, record is not None and valid_success(record, value) and saved(work, record))
         return picked[key]
 
+    def table(case_ids: list[str]) -> None:
+        """One comparison table, in the order the matrix gives the cases."""
+        print(f"| Case | {labels['mlx']} (s) | {labels['cuda']} (s) |")
+        print("|---|---|---|")
+        for case in case_ids:
+            left, left_media = chosen("mlx", case)
+            right, right_media = chosen("cuda", case)
+            print(
+                f"| `{case}` | {cell(left, expected(by_id[case], 'mlx'), left_media)} "
+                f"| {cell(right, expected(by_id[case], 'cuda'), right_media)} |"
+            )
+
     print("### Provenance\n")
     print("\n".join(provenance(work, manifests, matrix)))
 
@@ -191,15 +243,16 @@ def main() -> int:
         if not cases:
             continue
         print(f"\n### {title}\n")
-        print(f"| Case | {labels['mlx']} (s) | {labels['cuda']} (s) |")
-        print("|---|---|---|")
-        for case in cases:
-            left, left_media = chosen("mlx", case)
-            right, right_media = chosen("cuda", case)
-            print(
-                f"| `{case}` | {cell(left, expected(by_id[case], 'mlx'), left_media)} "
-                f"| {cell(right, expected(by_id[case], 'cuda'), right_media)} |"
-            )
+        table(cases)
+
+    groups = h3_groups(matrix)
+    if groups:
+        print("\n### H3\n")
+        for index, ((mlx_backend, cuda_backend), cases) in enumerate(groups):
+            if index:
+                print()
+            print(f"**{labels['mlx']}**: {mlx_backend}; **{labels['cuda']}**: {cuda_backend}.\n")
+            table(cases)
 
     print("\n### Coverage\n")
     missing = 0
