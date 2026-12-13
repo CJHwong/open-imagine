@@ -38,13 +38,15 @@ MiniMax H3 keeps its experimental warning in both languages of the model picker.
 | Video | LTX-2.3 | `ltx_2_3` | MLX | Generate only | Optional eight-bit MLX pack |
 | Video | [MiniMax H3](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), experimental | `minimax_h3` | MLX and CUDA | Clips with native sound from text, keyframes, pictures, reference clips and sounds, or an audio track | Q8 on MLX; NVFP4 on CUDA. 3 to 7.3 s on MLX, 3 to 14.4 s on CUDA |
 | Video | [HyperFlow H3 Flash](../../studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md#h3-flash), experimental (default) | `minimax_h3_flash` | MLX and CUDA | Six steps, with pack-dependent reference support | Q8 on MLX; NVFP4 on CUDA; low-rank layers in bf16 on CUDA |
+
+The CUDA setup offers Base H3 beside Flash. The Mac setup still hides Base by default; add `minimax_h3` to `visible_video_backends` to offer it.
 | Voice | **AuK Flash (default)** | `auk_flash` | MLX and CUDA | Design, Clone, Edit | Eight-bit MLX; bf16 CUDA; four steps |
 | Voice | Drama-3 | `drama_3` | MLX and CUDA | Generate and Clone | Eight-bit MLX; FP8 CUDA |
 | Voice | AuK (optional) | `auk_base` | MLX and CUDA | Design, Clone, Edit | Eight-bit MLX; bf16 CUDA; 32 steps, guidance 2 |
 
 Capabilities from `GET /api/v1/studio` are the runtime source of truth for supported modes, controls, sizes, templates, and limits.
 [Measured memory and time](measured-memory-and-time.md) gives the peak memory and elapsed time for each measured case.
-Image quantization is controlled by each backend’s `quantize` setting; `-q 8` overrides the opening Image model. `krea_2` and `minimax_h3_image` run their stored eight-bit weights and refuse any other quantize.
+Image quantization is controlled by each backend’s `quantize` setting; `-q 8` overrides the opening Image model. On the Mac, `krea_2` and `minimax_h3_image` run their stored eight-bit weights and refuse any other quantize. The CUDA H3-Image build takes `fp8`, `nvfp4`, `bf16` or `fp8-encoder`; see [configuration](configuration.md).
 Image Rewrite quantizes its rewriter as it loads when the backend sets `rewrite_quantize`. The shipped `studio.toml` sets 8, which halves a rewrite; 0, the default, keeps full precision.
 
 ## Video
