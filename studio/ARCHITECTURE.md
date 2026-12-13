@@ -314,13 +314,29 @@ writes every stored item and its media as a ZIP. `gallery.json` holds the record
 holds each file as it was stored. Each entry is a header plus the media Blob itself, with a CRC
 per file, so no media passes through a JavaScript string and nothing is compressed twice. A
 browser caps one string near a few hundred megabytes, and the older base64 JSON failed there.
-The archive turns to ZIP64 when a file or the directory passes 4 GB or the entries pass 65535.
+The archive turns to ZIP64 when a file or the directory reaches 4 GB or the entries reach 65535.
+The classic end record uses 0xFFFF and 0xFFFFFFFF as ZIP64 markers, so a real count of 65535 in
+that field reads as a marker. The writer emits ZIP64 at that boundary. The 10,000 import cap makes
+the entry boundary unreachable through Studio Import, but external ZIP readers use it.
 Version 1 (one JSON object) and version 2 (line-delimited JSON) bundles still load. Export and
 Import live in one place, the Media menu: Export writes the whole gallery, Import restores one.
 The shelves keep their own downloads, because a download gives files: Download all saves each file
 in the shelf, and Download selected saves the checked files. A download leaves as one files-only ZIP
 with its descriptive sidecar, and Import refuses it; only Export gives an archive another browser can
-restore. Export reports its packing as a progress toast with the same bar and percent as a run. Image and Video import through
+restore. Export writes one archive when the gallery fits the import limits. A larger gallery leaves as
+numbered complete archives, each with its own manifest, so Import reads every one on its own and
+one refusal never hides another. A single item never splits across archives, because Import drops
+an item whose referenced file is missing. A media file above the 2 GiB import limit refuses the
+export with a message that names the remedy, instead of writing a backup Import cannot read.
+A download URL is released when the document unloads, never on a timer: the page has no event
+that says a download finished, and a timer races the archive size. Four download groups are kept;
+a fifth revokes the oldest group, and one export passes one group so its parts never evict each
+other. The app's bridge probe runs only when the bridge exists, so a desktop download reaches the
+browser without first reading the whole archive through `fetch`; the bridge URL is revoked when
+the transfer ends. A browser may prompt for, or block, the second and later automatic downloads
+from one Export press. Playwright accepts them without a prompt, so this is a manual check that
+has not been performed.
+Export reports its packing as a progress toast with the same bar and percent as a run. Image and Video import through
 `web/lib/store.js`, Voice through `addTake`, and Music through `saveMusicSong`; each store keeps
 its own tombstones and cutoff.
 

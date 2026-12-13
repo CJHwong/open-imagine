@@ -4675,15 +4675,19 @@
   async function exportGalleryFile() {
     const progress = toastHost.progress(t('gallery.exporting'));
     try {
-      const {encodeBundle, bundleName, saveBundle} = await import('/page/lib/gallery-bundle.js');
+      const {encodeBackup, saveBundle} = await import('/page/lib/gallery-bundle.js');
       const items = await window.collectStudioBundle();
       const at = Date.now();
-      const blob = await encodeBundle(items, at, function (step) {
+      // One group per export, so a split backup never evicts its own parts.
+      const group = 'export:' + at + ':' + Math.random();
+      const parts = await encodeBackup(items, at, function (step) {
         progress.set(step);
       });
-      saveBundle(blob, bundleName(at));
+      for (const part of parts) saveBundle(part.blob, part.name, group);
       progress.close();
-      showToast('info', t('gallery.exported', {count: items.length}));
+      showToast('info', parts.length > 1
+        ? t('gallery.exportedParts', {count: items.length, parts: parts.length})
+        : t('gallery.exported', {count: items.length}));
     } catch (error) {
       progress.close();
       showToast('error', t('gallery.exportFailed', {message: error.message}));
@@ -4698,8 +4702,12 @@
       if (!file) return;
       try {
         const {decodeBundle} = await import('/page/lib/gallery-bundle.js');
-        const result = await window.restoreStudioBundle(await decodeBundle(file));
-        showToast(result.failed ? 'error' : 'info', importedMessage(result));
+        const bundle = await decodeBundle(file);
+        const result = await window.restoreStudioBundle(bundle);
+        const message = importedMessage(result);
+        showToast(result.failed ? 'error' : 'info', bundle.backup
+          ? message + ' ' + t('gallery.importPart', bundle.backup)
+          : message);
       } catch (error) {
         showToast('error', t('gallery.importFailed', {message: error.message}));
       }
@@ -4778,12 +4786,22 @@
     };
     const nativeClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function () {
-      if (this.download && this.href && (this.href.startsWith('blob:') || this.href.startsWith('data:'))) {
+      // Only the app needs the bytes. A desktop browser has no bridge, and probing a
+      // large ZIP64 Blob with fetch first can stall the download itself: WebKit never
+      // settled that read for a 65,536-entry archive, so the anchor click never ran.
+      if (channel() && this.download && this.href
+        && (this.href.startsWith('blob:') || this.href.startsWith('data:'))) {
         const name = this.download;
-        fetch(this.href)
+        const url = this.href;
+        fetch(url)
           .then(response => response.blob())
           .then(blob => send(blob, name))
-          .then(saved => { if (!saved) nativeClick.call(this); })
+          .then(saved => {
+            // The app has the bytes, so the URL need not outlive the transfer.
+            if (saved) import('/page/lib/gallery-bundle.js')
+              .then(module => module.releaseDownload(url), () => {});
+            else nativeClick.call(this);
+          })
           .catch(() => nativeClick.call(this));
         return;
       }

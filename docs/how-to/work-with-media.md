@@ -200,7 +200,12 @@ Import uses these limits to bound memory use:
 | ZIP entries or media references | 10,000 |
 | Decoded version 1 or version 2 backup | 256 MiB |
 
-Export has no new size limit. Use smaller backups when an import exceeds a limit.
+A gallery that fits these limits leaves as one ZIP.
+A larger gallery leaves as numbered archives, each one importable on its own.
+The export message names the number of archives.
+The browser may ask permission before it saves more than one archive from one press. Allow it.
+Import every archive to restore the gallery.
+An item with one media file above 2 GiB cannot be backed up; download that file from its gallery instead.
 
 ## Cancel a run
 

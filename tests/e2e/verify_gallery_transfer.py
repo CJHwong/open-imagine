@@ -1,12 +1,16 @@
 """The whole gallery leaves as one gzipped file and returns in a fresh browser.
 
 Run against a fresh `uv run studio --stub --port <port>`. No model is loaded.
+Playwright's WebKit cannot store a Blob in IndexedDB here, so this browser-level
+round trip uses Chromium; the archive and download lifecycle runs on both in
+`verify_gallery_zip64.py`.
 
 uv run --with playwright python tests/e2e/verify_gallery_transfer.py <port>
 """
 
 import base64
 import gzip
+import hashlib
 import io
 import json
 import sys
@@ -24,25 +28,26 @@ PORT = int(sys.argv[1])
 URL = f"http://127.0.0.1:{PORT}"
 
 
-def png_bytes():
+def png_bytes(color=(200, 80, 40), size=(8, 8)):
     buffer = io.BytesIO()
-    Image.new("RGB", (8, 8), (200, 80, 40)).save(buffer, format="PNG")
+    Image.new("RGB", size, color).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
-def wav_bytes(stereo):
+def wav_bytes(stereo, frames=None):
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as track:
         track.setnchannels(2 if stereo else 1)
         track.setsampwidth(2)
         track.setframerate(48000)
-        track.writeframes(b"\x00\x00" * (48000 if stereo else 24000))
+        frames = frames or (48000 if stereo else 24000)
+        track.writeframes(b"\x00\x00" * frames)
     return buffer.getvalue()
 
 
 def seed(page, blobs):
     page.evaluate(
-        """async ({png, wav, music, clip}) => {
+        """async ({png, before, thumb, cover, wav, music, clip, source}) => {
           const blob = (data, type) => new Blob(
             [Uint8Array.from(atob(data), value => value.charCodeAt(0))], {type});
           const open = (name, version, stores) => new Promise((resolve, reject) => {
@@ -64,27 +69,36 @@ def seed(page, blobs):
           });
           const now = Date.now();
           const images = await open('studio', 1, [['images', {keyPath: 'id'}]]);
-          await put(images, 'images', {id: 101, number: 1, mode: 'generate', prompt: 'Seeded image',
-            seed: 1, width: 8, height: 8, steps: 1, at: now, backend: 'Stub', backendId: 'stub',
-            precision: '', png: blob(png, 'image/png')});
+          await put(images, 'images', {id: 101, number: 1, mode: 'edit', prompt: 'Seeded image',
+            typed: 'Seeded image typed', seed: 4294989641, width: 8, height: 8, steps: 1, at: now,
+            backend: 'Stub', backendId: 'stub', precision: 'fp16',
+            look: {sent: 'Seeded image, cinematic', adds: 'cinematic'},
+            negative: 'blur', starred: true, sources: [{role: 'reference', label: '<Picture 1>', id: 'ref-1'}],
+            nativeMetadata: {sampler: 'euler', seed: 4294989641},
+            png: blob(png, 'image/png'), before: blob(before, 'image/png')});
           images.close();
           const videos = await open('studio-video-gallery', 1, [['clips', {keyPath: 'id'}]]);
-          await put(videos, 'clips', {id: 'v-1', name: 'Seeded clip', duration: 1,
-            metadata: {prompt: 'Seeded clip', width: 8, height: 8, modelName: 'Stub'},
-            createdAt: now, mp4: blob(clip, 'video/mp4')});
+          await put(videos, 'clips', {id: 'v-1', name: 'Seeded clip', duration: 1, starred: true,
+            metadata: {prompt: 'Seeded clip', width: 8, height: 8, modelName: 'Stub', mode: 'edit',
+              seed: 987654321, sources: [{role: 'reference', id: 'ref-v'}]},
+            createdAt: now, mp4: blob(clip, 'video/mp4'), thumbnail: blob(thumb, 'image/png')});
           videos.close();
           const voice = await open('studio-voice', 2, [['state', {}], ['media', {}]]);
           await put(voice, 'state', {segments: [{id: 'seg-1', text: 'Seeded take', inScript: false,
             selected: 'take-1', takes: [{id: 'take-1', text: 'Seeded take', createdAt: now, duration: 0.5,
-              model: 'Stub', mode: 'generate', seed: 1, peaks: [0.1, 0.2], stored: true}]}],
+              model: 'Stub', mode: 'clone', seed: 1122334455, peaks: [0.1, 0.2],
+              settings: {backend: 'drama_3', mode: 'clone', voice: 'Warm and clear'}, stored: true}]}],
             selectedId: 'take-1', removed: [], cutoff: 0}, 'project');
           await put(voice, 'media', blob(wav, 'audio/wav'), 'take-1');
           voice.close();
           const musicDb = await open('studio-music', 2, [['songs', {keyPath: 'id'}], ['state', {}],
             ['sources', {keyPath: 'id'}], ['links', {keyPath: 'id'}]]);
           await put(musicDb, 'songs', {id: 'song-1', blob: blob(music, 'audio/wav'), title: 'Seeded song',
-            seconds: 0.5, seed: 1, createdAt: now, score: '', settings: {style: 'piano'},
-            model: 'YuE2', metadata: {}});
+            seconds: 0.5, seed: 556677889, createdAt: now, score: 'C4 D4',
+            settings: {style: 'piano', genre: 'classical', reference_name: 'hum'}, model: 'YuE2',
+            metadata: {seed: 556677889, reference_name: 'hum'}, sourceId: 'src-1',
+            coverBlob: blob(cover, 'image/png')});
+          await put(musicDb, 'sources', {id: 'src-1', blob: blob(source, 'audio/wav'), name: 'hum'});
           musicDb.close();
         }""",
         blobs,
@@ -140,11 +154,74 @@ def broken_bundle(path, png, cases):
         )
 
 
+def read_stored(page):
+    """Every restored record, with a digest of each media Blob, from the stores."""
+    return page.evaluate(
+        """async () => {
+          const open = name => new Promise((resolve, reject) => {
+            const request = indexedDB.open(name);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          const get = (db, store, key) => new Promise((resolve, reject) => {
+            const request = db.transaction(store, 'readonly').objectStore(store).get(key);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          const digest = async blob => {
+            if (!blob) return null;
+            const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+            return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+          };
+          const images = await open('studio');
+          const image = await get(images, 'images', 101);
+          images.close();
+          const videos = await open('studio-video-gallery');
+          const video = await get(videos, 'clips', 'v-1');
+          videos.close();
+          const voice = await open('studio-voice');
+          const project = await get(voice, 'state', 'project');
+          const voiceAudio = await get(voice, 'media', 'take-1');
+          voice.close();
+          const music = await open('studio-music');
+          const song = await get(music, 'songs', 'song-1');
+          const source = await get(music, 'sources', 'src-1');
+          music.close();
+          const take = project.segments[0].takes[0];
+          return {
+            image: {seed: image.seed, typed: image.typed, look: image.look, negative: image.negative,
+              precision: image.precision, starred: image.starred, sources: image.sources,
+              nativeMetadata: image.nativeMetadata, mode: image.mode,
+              png: await digest(image.png), before: await digest(image.before)},
+            video: {name: video.name, starred: video.starred, metadata: video.metadata,
+              mp4: await digest(video.mp4), thumbnail: await digest(video.thumbnail)},
+            voice: {text: take.text, seed: take.seed, mode: take.mode, settings: take.settings,
+              peaks: take.peaks, audio: await digest(voiceAudio)},
+            music: {title: song.title, seed: song.seed, score: song.score, settings: song.settings,
+              metadata: song.metadata, sourceId: song.sourceId, audio: await digest(song.blob),
+              cover: await digest(song.coverBlob), sourceName: source?.name,
+              source: await digest(source?.blob)},
+          };
+        }"""
+    )
+
+
 def main():
+    png = png_bytes()
+    before = png_bytes((10, 20, 30), (6, 6))
+    thumb = png_bytes((30, 60, 90), (5, 5))
+    cover = png_bytes((90, 60, 30), (7, 7))
+    voice_wav = wav_bytes(False)
+    music_wav = wav_bytes(True)
+    source_wav = wav_bytes(True, 16000)
     blobs = {
-        "png": base64.b64encode(png_bytes()).decode(),
-        "wav": base64.b64encode(wav_bytes(False)).decode(),
-        "music": base64.b64encode(wav_bytes(True)).decode(),
+        "png": base64.b64encode(png).decode(),
+        "before": base64.b64encode(before).decode(),
+        "thumb": base64.b64encode(thumb).decode(),
+        "cover": base64.b64encode(cover).decode(),
+        "wav": base64.b64encode(voice_wav).decode(),
+        "music": base64.b64encode(music_wav).decode(),
+        "source": base64.b64encode(source_wav).decode(),
         "clip": base64.b64encode(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64).decode(),
     }
     with sync_playwright() as playwright:
@@ -175,7 +252,7 @@ def main():
         page.locator("#image-gallery-browser .gallery-browse-toggle").click()
         open_menu(page)
         assert visible_description(page.get_by_role("button", name="Export", exact=True)) == (
-            "Export the whole gallery as one ZIP with records and media. Import it in another browser to restore it."
+            "Export the whole gallery as ZIP archives with records and media. Import them in another browser to restore it."
         )
         with page.expect_download(timeout=60000) as download:
             page.get_by_role("button", name="Export", exact=True).click()
@@ -192,7 +269,12 @@ def main():
             workspaces = sorted(item["workspace"] for item in bundle_items)
             assert workspaces == ["image", "music", "video", "voice"], workspaces
             roles = {item["workspace"]: sorted(entry["role"] for entry in item["media"]) for item in bundle_items}
-            assert roles == {"image": ["png"], "video": ["mp4"], "music": ["audio"], "voice": ["audio"]}, roles
+            assert roles == {
+                "image": ["before", "png"],
+                "video": ["mp4", "thumbnail"],
+                "music": ["audio", "cover", "source"],
+                "voice": ["audio"],
+            }, roles
             for item in bundle_items:
                 for entry in item["media"]:
                     assert entry["file"].startswith("media/"), entry
@@ -228,6 +310,46 @@ def main():
             "&& document.querySelector('music-studio').songs.length === 1"
         )
         print("PASS gallery import survives a reload from the stores.", flush=True)
+
+        # A restore is only complete when the records and every byte come back. Seeds
+        # keep full precision, references and native metadata stay text, the before
+        # image, thumbnail, cover and source recording each return to their own field.
+        restored = read_stored(target)
+        assert restored["image"] == {
+            "seed": 4294989641,
+            "typed": "Seeded image typed",
+            "look": {"sent": "Seeded image, cinematic", "adds": "cinematic"},
+            "negative": "blur",
+            "precision": "fp16",
+            "starred": True,
+            "mode": "edit",
+            "sources": [{"role": "reference", "label": "<Picture 1>", "id": "ref-1"}],
+            "nativeMetadata": {"sampler": "euler", "seed": 4294989641},
+            "png": hashlib.sha256(png).hexdigest(),
+            "before": hashlib.sha256(before).hexdigest(),
+        }, restored["image"]
+        assert restored["video"]["name"] == "Seeded clip" and restored["video"]["starred"] is True
+        assert restored["video"]["metadata"]["seed"] == 987654321
+        assert restored["video"]["metadata"]["sources"] == [{"role": "reference", "id": "ref-v"}]
+        assert restored["video"]["mp4"] == hashlib.sha256(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64).hexdigest()
+        assert restored["video"]["thumbnail"] == hashlib.sha256(thumb).hexdigest()
+        assert restored["voice"] == {
+            "text": "Seeded take",
+            "seed": 1122334455,
+            "mode": "clone",
+            "peaks": [0.1, 0.2],
+            "settings": {"backend": "drama_3", "mode": "clone", "voice": "Warm and clear"},
+            "audio": hashlib.sha256(voice_wav).hexdigest(),
+        }, restored["voice"]
+        assert restored["music"]["title"] == "Seeded song" and restored["music"]["seed"] == 556677889
+        assert restored["music"]["score"] == "C4 D4"
+        assert restored["music"]["settings"] == {"style": "piano", "genre": "classical", "reference_name": "hum"}
+        assert restored["music"]["metadata"] == {"seed": 556677889, "reference_name": "hum"}
+        assert restored["music"]["sourceId"] == "src-1" and restored["music"]["sourceName"] == "hum", restored["music"]
+        assert restored["music"]["audio"] == hashlib.sha256(music_wav).hexdigest()
+        assert restored["music"]["cover"] == hashlib.sha256(cover).hexdigest()
+        assert restored["music"]["source"] == hashlib.sha256(source_wav).hexdigest()
+        print("PASS a restore keeps records, seeds, references and every media byte.", flush=True)
 
         # An explicit Import is the user's own choice. The tombstones that hide a deleted
         # item from another tab must not hide it here, and they go with the import.
@@ -309,7 +431,7 @@ def main():
         with zipfile.ZipFile(paged.value.path()) as archive:
             packed = archive.namelist()
         assert "gallery.json" in packed, packed
-        assert len([name for name in packed if name.startswith("media/")]) == 4, packed
+        assert len([name for name in packed if name.startswith("media/")]) == 8, packed
         print("PASS the export pages both stores instead of one getAll.", flush=True)
 
         # Version 1 wrote one JSON object. A file from that build must still land.
@@ -389,6 +511,36 @@ def main():
         chooser.value.set_files(version2)
         reader.wait_for_function("gallery.length === 2")
         print("PASS a version 2 bundle still imports.", flush=True)
+
+        # A split backup names its part, and Import says that more are needed. The
+        # marker is display only: a malformed one is ignored, never shown.
+        parted = Path(tempfile.mkdtemp()) / "part-2-of-2.zip"
+        with zipfile.ZipFile(parted, "w") as archive:
+            name = "media/part.png"
+            archive.writestr(name, png_bytes())
+            archive.writestr(
+                "gallery.json",
+                json.dumps(
+                    {
+                        "format": "studio-gallery",
+                        "version": 3,
+                        "exportedAt": 0,
+                        "backup": {"part": 2, "parts": 2},
+                        "items": [
+                            {
+                                "workspace": "image",
+                                "id": 903,
+                                "at": 0,
+                                "record": {"id": 903, "number": 3, "at": 0},
+                                "media": [{"role": "png", "mime": "image/png", "file": name, "size": len(png_bytes())}],
+                            }
+                        ],
+                    }
+                ),
+            )
+        import_file(reader, parted, "part 2 of 2")
+        reader.wait_for_function("gallery.length === 3")
+        print("PASS an imported part says which archive the user holds.", flush=True)
 
         # A scan of many records reads the tombstone list once, not once per record:
         # another tab's write arrives as a storage event and re-reads it a single time.
