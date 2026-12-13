@@ -22,6 +22,8 @@ from voice_helpers import choose_voice_profile
 
 PORT = sys.argv[1]
 BASE = f"http://127.0.0.1:{PORT}"
+# A run may name the checks it wants, so a mutation proof runs the one check it moves.
+ONLY = set(sys.argv[2:])
 failures = []
 
 
@@ -153,6 +155,32 @@ def submit(page, sent):
             return sent[-1]
         page.wait_for_timeout(100)
     return None
+
+
+def record_page(browser, capabilities, plan=None, run=None):
+    """A page with the H3 record in front, its plan and run routes set before it loads."""
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    if plan is not None:
+        page.route("**/api/v1/videos/plan", plan)
+    if run is not None:
+        page.route("**/video/operations", run)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    return page, errors
 
 
 def check_pictures_only(browser, files):
@@ -669,6 +697,810 @@ def check_plan_before_submit(browser, files):
         str(retried.get("prompt")),
     )
     check("no page error (plan before submit)", not errors, str(errors))
+    page.close()
+
+
+def check_plan_held_past_wait(browser, files):
+    """A reorder asks for a new plan. A press while that plan is held must wait, say it is
+    waiting, and post nothing until the plan answers for the new order. The old code posted at
+    3.05 s with the new order and the old prompt labels."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    hold = {"on": False}
+    held = []
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        if hold["on"]:
+            hold["on"] = False
+            held.append((route, body))
+            return
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.route("**/video/operations", run)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    page.evaluate(
+        """() => {
+          const d = document.getElementById('video-duration');
+          d.value = '73';
+          d.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+    )
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    page.fill("#video-prompt", "Make <Picture 1> the sky.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending", timeout=8000)
+    hold["on"] = True
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    page.wait_for_function("() => videoPlanPending === true", timeout=5000)
+    for _ in range(40):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    check("the reorder asks the plan for the new order", len(held) == 1, str(len(held)))
+    page.locator("#video-generate").click()
+    # The press must still wait after the old 3 s bound, with the run button enabled for the
+    # way out and the line saying how to take it. The old code posted at 3.05 s.
+    page.wait_for_timeout(3500)
+    waiting = page.evaluate(
+        """() => ({pending: videoPlanPending, waiting: videoSubmitWaiting,
+          disabled: document.getElementById('video-generate').disabled,
+          sub: document.getElementById('video-go-sub').textContent})"""
+    )
+    locked = page.evaluate(
+        """() => ({tabs: ['media-image-mode', 'media-video-mode', 'media-voice-mode', 'media-music-mode']
+            .every((id) => document.getElementById(id).disabled),
+          backend: document.getElementById('backend-toggle').disabled})"""
+    )
+    check(
+        "a held plan keeps the press from posting, with a waiting state and a way out",
+        not operations
+        and waiting["pending"]
+        and waiting["waiting"]
+        and not waiting["disabled"]
+        and "Press again to stop" in waiting["sub"]
+        and locked["tabs"]
+        and locked["backend"],
+        str({"operations": len(operations), "state": waiting, "locked": locked}),
+    )
+    # A second press stops the wait and posts nothing. The route it abandoned stays unanswered.
+    page.locator("#video-generate").click()
+    page.wait_for_function("() => !videoSubmitWaiting && !videoPlanPending", timeout=5000)
+    stopped = page.evaluate(
+        """() => ({error: videoStudio.error, waiting: videoSubmitWaiting,
+          pending: videoPlanPending, sub: document.getElementById('video-go-sub').textContent})"""
+    )
+    check(
+        "a second press stops the wait and posts nothing",
+        not operations and not stopped["waiting"] and not stopped["pending"] and not stopped["error"],
+        str({"operations": len(operations), "state": stopped}),
+    )
+    held.clear()
+    # The next press asks again. This time the plan answers, and the run sends the moved label.
+    hold["on"] = True
+    page.locator("#video-generate").click()
+    page.wait_for_function("() => videoPlanPending === true", timeout=5000)
+    for _ in range(40):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    check("the stopped wait is asked again on the next press", len(held) == 1, str(len(held)))
+    if held:
+        route, body = held.pop()
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    check(
+        "once the plan answers, the run sends the new order with the moved label",
+        len(operations) == 1
+        and sent.get("prompt") == "Make <Picture 2> the sky."
+        and [p.get("name") for p in sent.get("pictures") or []] == ["b.png", "a.png"],
+        str(
+            {
+                "count": len(operations),
+                "prompt": sent.get("prompt"),
+                "pictures": [p.get("name") for p in sent.get("pictures") or []],
+            }
+        ),
+    )
+    check("no page error (held plan)", not errors, str(errors))
+    page.close()
+
+
+def check_press_aborts_on_model_change(browser, files):
+    """A model switch in another tab changes the form under a waiting press. The press must
+    end without posting; the tabs and the model picker are disabled for a local switch."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    hold = {"on": False}
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        if hold["on"]:
+            return  # The answer never comes; the switch must end the wait.
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    operations = []
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page, errors = record_page(browser, capabilities, plan=plan, run=run)
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    page.fill("#video-prompt", "Make <Picture 1> the sky.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending && videoPlanReady()", timeout=8000)
+    hold["on"] = True
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    page.wait_for_function("() => videoPlanPending === true", timeout=5000)
+    page.locator("#video-generate").click()
+    page.wait_for_function("() => videoSubmitWaiting === true", timeout=3000)
+    # Another tab switches the model. The press's form is no longer the form in front.
+    page.evaluate("""() => { STUDIO.video.backend = {...STUDIO.video.backend, id: 'ltx_2_5'}; }""")
+    page.wait_for_function("() => !videoSubmitWaiting", timeout=5000)
+    state = page.evaluate(
+        """() => ({waiting: videoSubmitWaiting, pending: videoPlanPending,
+          stale: videoPlanStale, sub: document.getElementById('video-go-sub').textContent})"""
+    )
+    check(
+        "a model switch ends the waiting press without posting",
+        not operations and not state["waiting"] and state["stale"],
+        str({"operations": len(operations), "state": state}),
+    )
+    check("no page error (model switch during wait)", not errors, str(errors))
+    page.close()
+
+
+def check_plan_request_timeout(browser, files):
+    """A plan route that never answers must not hold every later press. The request gives up,
+    the flag clears and the labels go stale, and a later press asks again and sends the run."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    hold = {"on": False}
+    asked = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        asked.append(body)
+        if hold["on"]:
+            return  # MUTATION-style: this route never answers.
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    operations = []
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page, errors = record_page(browser, capabilities, plan=plan, run=run)
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    page.fill("#video-prompt", "Make <Picture 1> the sky.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending", timeout=8000)
+    hold["on"] = True
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    page.wait_for_function("() => videoPlanPending === true", timeout=5000)
+    page.locator("#video-generate").click()
+    # The request bound is 15 s. Before it, the press waits; after it, the flag clears and the
+    # labels are stale, so the next press can ask again.
+    page.wait_for_function("() => !videoPlanPending && videoPlanStale && !videoSubmitWaiting", timeout=25000)
+    timed = page.evaluate(
+        """() => ({waiting: videoSubmitWaiting, pending: videoPlanPending, stale: videoPlanStale,
+          sub: document.getElementById('video-go-sub').textContent})"""
+    )
+    check(
+        "a stalled plan request clears its flag and goes stale instead of holding every press",
+        not operations and not timed["waiting"] and not timed["pending"] and timed["stale"],
+        str({"operations": len(operations), "state": timed}),
+    )
+    hold["on"] = False
+    asked_before = len(asked)
+    page.locator("#video-generate").click()
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    check(
+        "a later press asks the plan again and sends the moved label",
+        len(operations) == 1
+        and sent.get("prompt") == "Make <Picture 2> the sky."
+        and [p.get("name") for p in sent.get("pictures") or []] == ["b.png", "a.png"]
+        and len(asked) > asked_before,
+        str(
+            {
+                "count": len(operations),
+                "prompt": sent.get("prompt"),
+                "pictures": [p.get("name") for p in sent.get("pictures") or []],
+                "asked": len(asked) - asked_before,
+            }
+        ),
+    )
+    check("no page error (plan timeout)", not errors, str(errors))
+    page.close()
+
+
+def check_order_guard_audio(browser, files):
+    """The soundtrack read happens after requestPayload read the tray. With no label in the
+    prompt, the guard after that read is the only one that can catch a move during it; the run
+    must rebuild in the new order."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page, errors = record_page(browser, capabilities, plan=plan, run=run)
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    page.fill("#video-prompt", "Make it daytime.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending && videoPlanReady()", timeout=8000)
+    page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          const original = v.audioPayload.bind(v);
+          v.audioPayload = async (...args) => {
+            await new Promise((r) => setTimeout(r, 1200));
+            return original(...args);
+          };
+        }"""
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(250)
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    check(
+        "a move during the soundtrack read rebuilds the body in the new order",
+        len(operations) == 1 and [p.get("name") for p in sent.get("pictures") or []] == ["b.png", "a.png"],
+        str(
+            {
+                "count": len(operations),
+                "prompt": sent.get("prompt"),
+                "pictures": [p.get("name") for p in sent.get("pictures") or []],
+            }
+        ),
+    )
+    check("no page error (order guard audio)", not errors, str(errors))
+    page.close()
+
+
+def check_order_guard_listed(browser, files):
+    """The listed references are read last. With no label in the prompt, the guard after that
+    read is the only one that can catch a move during it; the run must rebuild in the new
+    order rather than send the order the read captured."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page, errors = record_page(browser, capabilities, plan=plan, run=run)
+    add(page, files["a.png"], files["b.png"], count=2)
+    add(page, files["walk.mp4"], count=3)
+    page.wait_for_function("() => videoStudio.planLabels.size === 3", timeout=8000)
+    page.fill("#video-prompt", "Make it daytime.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending && videoPlanReady()", timeout=8000)
+    page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          const original = v.listedReferences.bind(v);
+          // The read captures its order first and settles slowly, as a slow byte read does.
+          v.listedReferences = async (...args) => {
+            const result = await original(...args);
+            await new Promise((r) => setTimeout(r, 1200));
+            return result;
+          };
+        }"""
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(250)
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    listed = [entry.get("name") for entry in sent.get("references") or []]
+    check(
+        "a move during the listed read rebuilds the body in the new order",
+        len(operations) == 1 and listed == ["b.png", "a.png", "walk.mp4"],
+        str({"count": len(operations), "prompt": sent.get("prompt"), "references": listed}),
+    )
+    check("no page error (order guard listed)", not errors, str(errors))
+    page.close()
+
+
+def check_order_guard_source(browser, files):
+    """A source run reads its clip bytes after the old code posted. A source change during that
+    read must rebuild the body with the new clip, not post the old bytes and geometry."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page, errors = record_page(browser, capabilities, plan=plan, run=run)
+    page.locator('label[for="video-mode-extend"]').click()
+    page.wait_for_timeout(300)
+    page.locator("#video-media-upload").set_input_files([files["walk.mp4"]])
+    page.wait_for_function("() => videoStudio.clips.some((one) => one.kind === 'source')", timeout=10000)
+    # The source's sound fact arrives asynchronously and is part of its identity. Let it land,
+    # or its change alone would rebuild and hide the move under test.
+    page.wait_for_function(
+        "() => { const c = videoStudio.clips.find((one) => one.id === videoStudio.editTargetId);"
+        " return c && c.hasAudio !== undefined; }",
+        timeout=8000,
+    )
+    page.fill("#video-prompt", "Continue the shot.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending", timeout=8000)
+    page.evaluate(
+        """() => {
+          const real = window.fetch;
+          window.fetch = async (url, ...rest) => {
+            if (String(url).startsWith('blob:')) await new Promise((r) => setTimeout(r, 1200));
+            return real(url, ...rest);
+          };
+        }"""
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(250)
+    page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          const first = v.clips.find((one) => one.id === v.editTargetId);
+          const second = {...first, id: 'source-second', name: 'second', width: 288, height: 512, duration: 2};
+          v.clips = v.clips.concat(second);
+          v.editTargetId = second.id;
+          v.announceSelection();
+        }"""
+    )
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    source = sent.get("source") or {}
+    check(
+        "a source change during the source read rebuilds the body with the new clip",
+        len(operations) == 1 and str(source.get("name", "")).startswith("second"),
+        str({"count": len(operations), "source": source.get("name")}),
+    )
+    check("no page error (order guard source)", not errors, str(errors))
+    page.close()
+
+
+def check_order_key_identity(browser, files):
+    """The plan's order key carries the source identity and each clip's sound flag, so a form
+    whose source or sound changed is not served by an answer for the old form."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page, errors = record_page(browser, capabilities)
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    key = page.evaluate("() => videoPlanOrderKey()")
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    moved = page.evaluate("() => videoPlanOrderKey()")
+    check("the order key changes when the tray order moves", key != moved)
+    page.locator('label[for="video-mode-edit"]').click()
+    page.wait_for_timeout(300)
+    page.locator("#video-media-upload").set_input_files([files["walk.mp4"]])
+    page.wait_for_function("() => videoStudio.clips.some((one) => one.kind === 'source')", timeout=10000)
+    first = page.evaluate("() => videoPlanOrderKey()")
+    page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          const first = v.clips.find((one) => one.id === v.editTargetId);
+          const second = {...first, id: 'key-second', width: 288, height: 512};
+          v.clips = v.clips.concat(second);
+          v.editTargetId = second.id;
+          v.announceSelection();
+        }"""
+    )
+    second = page.evaluate("() => videoPlanOrderKey()")
+    check("the order key changes when the source clip changes", first != second, f"{first[:80]} -> {second[:80]}")
+    page.locator('label[for="video-mode-generate"]').click()
+    page.wait_for_timeout(300)
+    page.locator("#video-media-upload").set_input_files([files["walk.mp4"]])
+    page.wait_for_function("() => videoStudio.trayEntries.some((one) => one.kind === 'video')", timeout=10000)
+    before = page.evaluate("() => videoPlanOrderKey()")
+    page.evaluate("""() => { const v = document.getElementById('video-studio');
+        v.toggleTraySound(v.trayEntries.find((one) => one.kind === 'video').id); }""")
+    after = page.evaluate("() => videoPlanOrderKey()")
+    check("the order key changes when a clip's sound switch changes", before != after)
+    check("no page error (order key identity)", not errors, str(errors))
+    page.close()
+
+
+def check_media_cap_boundaries(browser):
+    """The caps compare in decoded bytes at the boundary: equal passes, one byte over refuses.
+    The budget sums the items the run sends, and checks the source clip and the drive track."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page, errors = record_page(browser, capabilities)
+    result = page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          const mb = 1024 * 1024;
+          const size = (bytes, name) => ({name, size: bytes, file: {size: bytes}, kind: 'video'});
+          v.maxAudioMegabytes = 1;
+          v.maxClipMegabytes = 1;
+          v.maxMediaMegabytes = 2;
+          v.budgetsMedia = true;
+          v.needsClip = false;
+          v.takesClip = false;
+          v.driveKind = {kind: 'audio', role: 'drive'};
+          v.trayKinds = {video: {kind: 'video'}, audio: null, picture: null};
+          v.trayEntries = [];
+          v.imageReferences = [];
+          v.audio = null;
+          v.driveUnused = () => '';
+          v.slotSound = () => null;
+          const exact = {name: 'exact.wav', size: mb, file: {size: mb}};
+          const over = {name: 'over.wav', size: mb + 1, file: {size: mb + 1}};
+          v.audio = exact;
+          const audioExact = v.mediaSizeBlock();
+          v.audio = over;
+          const audioOver = v.mediaSizeBlock();
+          v.audio = null;
+          v.takesClip = true;
+          v.clips = [size(mb, 'exact.mp4')];
+          v.editTargetId = v.clips[0].id;
+          const clipExact = v.mediaSizeBlock();
+          v.clips = [size(mb + 1, 'over.mp4')];
+          v.editTargetId = v.clips[0].id;
+          const clipOver = v.mediaSizeBlock();
+          v.takesClip = false;
+          const clipIgnored = v.mediaSizeBlock();
+          // The budget is the limit under test here, so the per-item clip cap is lifted.
+          v.maxClipMegabytes = 4;
+          v.trayEntries = [size(mb, 'a.mp4'), size(mb, 'b.mp4')];
+          const sumExact = v.mediaSizeBlock();
+          v.trayEntries = [size(mb, 'a.mp4'), size(mb + 1, 'b.mp4')];
+          const sumOver = v.mediaSizeBlock();
+          return {audioExact, audioOver, clipExact, clipOver, clipIgnored, sumExact, sumOver};
+        }"""
+    )
+    check(
+        "the audio cap passes at its bound and refuses one byte over",
+        result["audioExact"] == "" and "larger than 1 MB" in result["audioOver"],
+        str(result),
+    )
+    check(
+        "the clip cap passes at its bound and refuses one byte over",
+        result["clipExact"] == "" and "larger than 1 MB" in result["clipOver"],
+        str(result),
+    )
+    check(
+        "a clip the mode does not send is not refused",
+        result["clipIgnored"] == "",
+        str(result),
+    )
+    check(
+        "the media budget sums the items the run sends and refuses one byte over",
+        result["sumExact"] == "" and "add up to more than 2 MB" in result["sumOver"],
+        str(result),
+    )
+    # A base64 still decodes to three quarters of each group less its padding. The old page
+    # rounded the product down, which read up to two bytes over and refused a run on the budget.
+    still = base64.b64encode(b"x" * (1024 * 1024 - 3)).decode("ascii")
+    exact = page.evaluate(
+        """(b64) => {
+          const v = document.getElementById('video-studio');
+          v.trayEntries = [];
+          v.audio = null;
+          v.clips = [];
+          v.editTargetId = null;
+          v.needsClip = false;
+          v.takesClip = false;
+          v.budgetsMedia = true;
+          v.maxReferences = 1;
+          v.maxMediaMegabytes = 1048573.5 / 1048576;
+          v.imageReferences = [{id: 'still', base64: b64, frameIndex: 0}];
+          return v.mediaSizeBlock();
+        }""",
+        still,
+    )
+    check("a base64 still exactly on the budget is not refused", exact == "", exact)
+    check("no page error (media boundaries)", not errors, str(errors))
+    page.close()
+
+
+def check_media_caps_hidden(browser, files):
+    """The pages' caps look at what the run sends. An edit's hidden legacy track and a
+    generate form's leftover target clip are not in the body, so neither is refused."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page, errors = record_page(browser, capabilities)
+    page.locator('label[for="video-mode-edit"]').click()
+    page.wait_for_timeout(300)
+    hidden = page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          const mb = 1024 * 1024;
+          v.maxAudioMegabytes = 1;
+          v.maxClipMegabytes = 1;
+          v.maxMediaMegabytes = 1;
+          v.budgetsMedia = false;
+          v.audio = {name: 'legacy.wav', size: 40 * mb, file: {size: 40 * mb}};
+          return {needsClip: v.needsClip, block: v.mediaSizeBlock()};
+        }"""
+    )
+    check(
+        "an edit with a hidden legacy oversized track is not refused",
+        hidden["needsClip"] and hidden["block"] == "",
+        str(hidden),
+    )
+    page.locator('label[for="video-mode-generate"]').click()
+    page.wait_for_timeout(300)
+    leftover = page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          const mb = 1024 * 1024;
+          v.maxClipMegabytes = 1;
+          v.maxMediaMegabytes = 1;
+          v.budgetsMedia = true;
+          v.trayEntries = [];
+          v.imageReferences = [];
+          v.audio = null;
+          v.clips = v.clips.concat({id: 'legacy-target', kind: 'source', name: 'legacy.mp4',
+            size: 40 * mb, file: {size: 40 * mb}});
+          v.editTargetId = 'legacy-target';
+          return {takesClip: v.takesClip, block: v.mediaSizeBlock()};
+        }"""
+    )
+    check(
+        "a generate form with a leftover over-cap target clip is not refused",
+        not leftover["takesClip"] and leftover["block"] == "",
+        str(leftover),
+    )
+    check("no page error (hidden media)", not errors, str(errors))
+    page.close()
+
+
+def check_reorder_during_settle(browser, files):
+    """The tray stays live while the press awaits the older-result check. A move in that
+    window must reach the run with the labels the plan moves for it, not the labels it had at
+    the press. The old code posted the new order with the old prompt."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    operations = []
+
+    def plan(route):
+        body = json.loads(route.request.post_data or "{}")
+        status, document = plan_answer(body, capabilities)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(document))
+
+    def run(route):
+        operations.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held by the check"}))
+
+    page.route("**/api/v1/videos/plan", plan)
+    page.route("**/video/operations", run)
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    add(page, files["a.png"], files["b.png"], count=2)
+    page.wait_for_function("() => videoStudio.planLabels.size === 2", timeout=8000)
+    page.fill("#video-prompt", "Make <Picture 1> the sky.")
+    page.wait_for_timeout(800)
+    page.wait_for_function("() => !videoPlanPending", timeout=8000)
+    # Model a slow expired-result fetch: the tray is live for its whole length.
+    page.evaluate(
+        """() => {
+          const v = document.getElementById('video-studio');
+          v.settleResults = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            return false;
+          };
+        }"""
+    )
+    page.locator("#video-generate").click()
+    page.wait_for_timeout(250)
+    page.evaluate(
+        "() => { const v = document.getElementById('video-studio'); v.moveTrayEntry(v.trayEntries[0].id, 1); }"
+    )
+    for _ in range(80):
+        if operations:
+            break
+        page.wait_for_timeout(100)
+    sent = operations[0] if operations else {}
+    state = tray(page)
+    check(
+        "a move during the result check keeps the new order and moves the label",
+        len(operations) == 1
+        and sent.get("prompt") == "Make <Picture 2> the sky."
+        and [p.get("name") for p in sent.get("pictures") or []] == ["b.png", "a.png"]
+        and [entry["name"] for entry in state["entries"]] == ["b.png", "a.png"]
+        and labels(page) == [["<Picture 1>"], ["<Picture 2>"]],
+        str(
+            {
+                "count": len(operations),
+                "prompt": sent.get("prompt"),
+                "pictures": [p.get("name") for p in sent.get("pictures") or []],
+                "labels": labels(page),
+            }
+        ),
+    )
+    check("no page error (reorder during settle)", not errors, str(errors))
+    page.close()
+
+
+def check_media_size_caps(browser, files, folder):
+    """The page reads the model's advertised caps. A track past the audio cap and a source
+    clip past the clip cap are refused before the upload, and a run past the media budget says
+    so before the press. The old page read none of the three."""
+    api("/api/v1/videos/backend", {"backend": "minimax_h3"})
+    capabilities = multimodal_capabilities()
+    big = folder / "too-big.wav"
+    if not big.exists():
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=405", "-ac", "1", str(big))
+    check(
+        "the check track is past the record's audio cap",
+        big.stat().st_size > capabilities.max_audio_megabytes * 1024 * 1024,
+        f"{big.stat().st_size} bytes",
+    )
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route(
+        "**/video/operations",
+        lambda route: route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": "held"})),
+    )
+    page.goto(BASE + "/?lang=en")
+    page.evaluate("() => document.getElementById('media-video-mode').click()")
+    page.wait_for_function(
+        "() => document.getElementById('video-studio')?.setPictureRules && typeof STUDIO !== 'undefined' && STUDIO.video"
+    )
+    page.evaluate(
+        """(record) => {
+          STUDIO.video.capabilities = record;
+          applyVideoCapabilities();
+          videoStudio.setModelCapabilities(record);
+          syncVideoMode();
+        }""",
+        record_json(capabilities),
+    )
+    add(page, files["a.png"], count=1)
+    # The picture's read clears `importingImage` before its intake clears the error. Let the
+    # intake finish, or its clear wipes the track's refusal.
+    page.wait_for_function("() => !videoStudio.importingImage", timeout=5000)
+    page.wait_for_timeout(500)
+    page.locator("#video-media-upload").set_input_files([str(big)])
+    page.wait_for_timeout(800)
+    state = page.evaluate(
+        "() => ({error: videoStudio.error, tray: videoStudio.trayEntries.length, audio: Boolean(videoStudio.audio)})"
+    )
+    cap = f"{capabilities.max_audio_megabytes:g}"
+    check(
+        "a track past the audio cap is refused before upload, and the cap is the record's",
+        state["tray"] == 1 and not state["audio"] and f"larger than {cap} MB" in state["error"],
+        str(state),
+    )
+    # The budget is the record's too: lower it on the page's copy and the button says why.
+    page.evaluate(
+        """() => {
+          STUDIO.video.capabilities = {...STUDIO.video.capabilities, max_media_megabytes: 0.0001};
+          videoStudio.setModelCapabilities(STUDIO.video.capabilities);
+          syncVideoGenerateButton();
+        }"""
+    )
+    budget = page.evaluate(
+        """() => ({block: videoStudio.mediaSizeBlock(),
+          sub: document.getElementById('video-go-sub').textContent})"""
+    )
+    check(
+        "a run past the media budget says so before the press",
+        "add up to more than 0.0001 MB" in budget["block"] and "add up to more than 0.0001 MB" in budget["sub"],
+        str(budget),
+    )
+    # The clip cap is the record's as well, on the source door an edit uses.
+    page.evaluate(
+        """() => {
+          STUDIO.video.capabilities = {...STUDIO.video.capabilities,
+            max_clip_megabytes: 0.001, max_media_megabytes: 64};
+          videoStudio.setModelCapabilities(STUDIO.video.capabilities);
+        }"""
+    )
+    page.locator('label[for="video-mode-edit"]').click()
+    page.wait_for_timeout(300)
+    page.locator("#video-media-upload").set_input_files([files["walk.mp4"]])
+    page.wait_for_timeout(800)
+    clip = page.evaluate(
+        "() => ({error: videoStudio.error, sources: videoStudio.clips.filter((one) => one.kind === 'source').length})"
+    )
+    check(
+        "a source clip past the clip cap is refused before upload",
+        clip["sources"] == 0 and "larger than 0.001 MB" in clip["error"],
+        str(clip),
+    )
+    check("no page error (media caps)", not errors, str(errors))
     page.close()
 
 
@@ -1494,27 +2326,44 @@ def check_restore_chain(browser, files, operation_id):
     page.close()
 
 
+def run_check(name, function, *arguments):
+    if ONLY and name not in ONLY:
+        return
+    function(*arguments)
+
+
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
     files = fixtures(Path(folder))
     browser = playwright.chromium.launch()
-    check_pictures_only(browser, files)
-    check_served_sound_default(browser, files)
-    check_multimodal(browser, files)
-    check_model_switch(browser, files)
-    check_source_sound(browser, files)
-    check_full_tray(browser, files, Path(folder))
-    check_hidden_keyframes(browser, files)
-    check_keyframe_label_owners(browser, files)
-    check_plan_before_submit(browser, files)
-    check_stale_plan_is_dropped(browser, files)
-    check_heading(browser, files)
-    check_edit_extras(browser, files)
-    check_gallery_doors(browser, files)
-    check_restore_door(browser, files)
-    check_expired_keyframe(browser, files)
-    check_ltx_plan_gate(browser)
-    check_ltx_soundtrack_body(browser, files)
-    check_restore(browser, files)
+    run_check("check_pictures_only", check_pictures_only, browser, files)
+    run_check("check_served_sound_default", check_served_sound_default, browser, files)
+    run_check("check_multimodal", check_multimodal, browser, files)
+    run_check("check_model_switch", check_model_switch, browser, files)
+    run_check("check_source_sound", check_source_sound, browser, files)
+    run_check("check_full_tray", check_full_tray, browser, files, Path(folder))
+    run_check("check_hidden_keyframes", check_hidden_keyframes, browser, files)
+    run_check("check_keyframe_label_owners", check_keyframe_label_owners, browser, files)
+    run_check("check_plan_before_submit", check_plan_before_submit, browser, files)
+    run_check("check_plan_held_past_wait", check_plan_held_past_wait, browser, files)
+    run_check("check_press_aborts_on_model_change", check_press_aborts_on_model_change, browser, files)
+    run_check("check_plan_request_timeout", check_plan_request_timeout, browser, files)
+    run_check("check_reorder_during_settle", check_reorder_during_settle, browser, files)
+    run_check("check_order_guard_audio", check_order_guard_audio, browser, files)
+    run_check("check_order_guard_listed", check_order_guard_listed, browser, files)
+    run_check("check_order_guard_source", check_order_guard_source, browser, files)
+    run_check("check_order_key_identity", check_order_key_identity, browser, files)
+    run_check("check_media_size_caps", check_media_size_caps, browser, files, Path(folder))
+    run_check("check_media_cap_boundaries", check_media_cap_boundaries, browser)
+    run_check("check_media_caps_hidden", check_media_caps_hidden, browser, files)
+    run_check("check_stale_plan_is_dropped", check_stale_plan_is_dropped, browser, files)
+    run_check("check_heading", check_heading, browser, files)
+    run_check("check_edit_extras", check_edit_extras, browser, files)
+    run_check("check_gallery_doors", check_gallery_doors, browser, files)
+    run_check("check_restore_door", check_restore_door, browser, files)
+    run_check("check_expired_keyframe", check_expired_keyframe, browser, files)
+    run_check("check_ltx_plan_gate", check_ltx_plan_gate, browser)
+    run_check("check_ltx_soundtrack_body", check_ltx_soundtrack_body, browser, files)
+    run_check("check_restore", check_restore, browser, files)
     browser.close()
 
 print("SKIPPED:", skipped, flush=True)

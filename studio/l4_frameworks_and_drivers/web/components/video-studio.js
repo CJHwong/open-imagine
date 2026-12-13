@@ -67,6 +67,15 @@ function base64OfBytes(bytes) {
   return btoa(binary);
 }
 
+// The bytes a base64 string decodes to, as the controller counts them: three quarters of each
+// full group, less the padding. The page used to round the product down, which read up to two
+// bytes over and refused a run whose media sat exactly on the budget.
+function decodedBase64Bytes(value) {
+  if (!value) return 0;
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  return Math.floor(value.length / 4) * 3 - padding;
+}
+
 function videoMetadata(settings, result = {}) {
   const references = Array.isArray(settings.references) ? settings.references : [];
   const seed = result.seed ?? settings.seed ?? null;
@@ -819,6 +828,85 @@ class VideoStudio extends LitElement {
     return this.imageReferenceFitsRequest(null, file);
   }
 
+  // The model's advertised cap in bytes, or 0 when the record names none.
+  mediaCapBytes(megabytes) {
+    return typeof megabytes === 'number' && megabytes > 0 ? megabytes * 1024 * 1024 : 0;
+  }
+
+  // Why a track is past the model's advertised audio cap, or empty. The server refuses it
+  // after the whole upload, so the form refuses it first.
+  audioSizeBlock(file) {
+    const limit = this.mediaCapBytes(this.maxAudioMegabytes);
+    if (!limit || !file || file.size <= limit) return '';
+    return t('error.video.audio_size', {megabytes: String(this.maxAudioMegabytes)});
+  }
+
+  // Why a clip is past the model's advertised clip cap, or empty.
+  clipSizeBlock(file) {
+    const limit = this.mediaCapBytes(this.maxClipMegabytes);
+    if (!limit || !file || file.size <= limit) return '';
+    return t('error.video.clip_size', {megabytes: String(this.maxClipMegabytes)});
+  }
+
+  // The bytes the run sends, as far as the page holds them. A medium named by an earlier
+  // result has no local bytes; the studio reads and counts it.
+  mediaBytesInForm() {
+    const sizes = [];
+    if (this.maxReferences > 0) {
+      this.imageReferences.forEach((reference) => sizes.push(decodedBase64Bytes(reference.base64)));
+    }
+    this.sentEntries().forEach((entry) => {
+      if (entry.base64) sizes.push(decodedBase64Bytes(entry.base64));
+      else if (entry.size) sizes.push(entry.size);
+    });
+    const sound = this.slotSound();
+    if (sound?.size) sizes.push(sound.size);
+    const drive = this.driveInForce();
+    if (drive?.size) sizes.push(drive.size);
+    const clip = this.targetClip();
+    if (clip?.file?.size) sizes.push(clip.file.size);
+    return sizes;
+  }
+
+  // The soundtrack the run would send: the slot sound when the mode reads one, else the drive
+  // track. Empty when this mode takes no track. Only this one is checked and counted: a track
+  // left on the form by another mode is not in the body.
+  driveInForce() {
+    if (this.needsClip) return null;
+    const sound = this.slotSound();
+    if (sound) return null;
+    return this.driveKind && !this.driveUnused() ? this.audio : null;
+  }
+
+  // The clip this mode would send: the edit target or the source. Empty when the mode takes
+  // no clip, so a clip left in the gallery is not checked or counted.
+  targetClip() {
+    return this.takesClip ? this.clips.find((one) => one.id === this.editTargetId) || null : null;
+  }
+
+  // Why the media the run sends is past the caps the model advertises, or empty. The caps are
+  // the record's, never a page constant. Only media the body would carry is checked: a track
+  // or clip another mode left on the form is not in this run. A mode that lists media or takes
+  // a source has one budget over every field, as the controller reads it; other modes have the
+  // body cap alone.
+  mediaSizeBlock() {
+    const audioLimit = this.mediaCapBytes(this.maxAudioMegabytes);
+    const clipLimit = this.mediaCapBytes(this.maxClipMegabytes);
+    const budgetLimit = this.mediaCapBytes(this.maxMediaMegabytes);
+    const sounds = [this.driveInForce(), this.slotSound(), ...this.sentEntries().filter((entry) => entry.kind === 'audio')];
+    if (sounds.some((entry) => entry?.file && audioLimit && entry.file.size > audioLimit)) {
+      return t('error.video.audio_size', {megabytes: String(this.maxAudioMegabytes)});
+    }
+    const clips = [...this.sentEntries().filter((entry) => entry.kind === 'video'), this.targetClip()];
+    if (clips.some((entry) => entry?.file && clipLimit && entry.file.size > clipLimit)) {
+      return t('error.video.clip_size', {megabytes: String(this.maxClipMegabytes)});
+    }
+    if (!this.budgetsMedia || !budgetLimit) return '';
+    const total = this.mediaBytesInForm().reduce((sum, size) => sum + size, 0);
+    return total > budgetLimit
+      ? t('error.video.media_budget', {megabytes: String(this.maxMediaMegabytes)}) : '';
+  }
+
   imageReferenceFitsRequest(reference, extraFile = null) {
     const references = this.imageReferences.concat(reference ? [reference] : []).map(item => ({
       name: item.name, image: item.base64, frame_index: item.frameIndex ?? 0,
@@ -1228,6 +1316,8 @@ class VideoStudio extends LitElement {
     this.picturesWithKeyframes = Boolean(mode.pictures_with_keyframes);
     this.clipsWithKeyframes = Boolean(mode.clips_with_keyframes);
     this.listsMedia = Boolean(mode.lists_media);
+    // The controller's one media budget covers a mode that lists media or takes a source.
+    this.budgetsMedia = Boolean(mode.lists_media || mode.source);
     this.maxMediaReferences = mode.max_media_references ?? null;
     this.modeLabel = mode.label || '';
     const kinds = mode.references || [];
@@ -1370,6 +1460,11 @@ class VideoStudio extends LitElement {
       this.setError(t('video.media.clipDuplicate'));
       return false;
     }
+    const oversized = this.clipSizeBlock(file);
+    if (oversized) {
+      this.setError(oversized);
+      return false;
+    }
     if (!extra.resultId && !this.fileFitsRequest(file)) {
       this.setError(t('image.import.videoTooLarge'));
       return false;
@@ -1403,6 +1498,11 @@ class VideoStudio extends LitElement {
   // A sound the model reads as a reference and answers with a new soundtrack, in the tray.
   async addSoundEntry(file, epoch = this.captureInputEpoch(), extra = {}) {
     if (!this.canCommitInput(epoch)) return false;
+    const oversized = this.audioSizeBlock(file);
+    if (oversized) {
+      this.setError(oversized);
+      return false;
+    }
     const reason = this.trayKindBlock('audio');
     if (reason) {
       this.setError(reason);
@@ -1449,6 +1549,9 @@ class VideoStudio extends LitElement {
   // Why this track cannot become the soundtrack now, or empty when it can. A sender in another
   // workspace reads it first, so the refusal is said once, where the person is.
   audioBlock(file) {
+    // A track past the model's cap would be refused after the upload.
+    const oversized = this.audioSizeBlock(file);
+    if (oversized) return oversized;
     // The track is a generate input: an edit's whole input is the clip it was handed.
     if (this.needsClip) return t('video.audio.editInput');
     // The same track twice is the same refusal, named by the file's own identity: a name
@@ -1477,6 +1580,11 @@ class VideoStudio extends LitElement {
   // read for an audio reference.
   addAudioFile(file, epoch = this.captureInputEpoch(), role = this.audioDestination() === 'tray' ? 'reference' : 'drive', origin = {}) {
     if (!this.canCommitInput(epoch)) return false;
+    const oversized = this.audioSizeBlock(file);
+    if (oversized) {
+      this.setError(oversized);
+      return false;
+    }
     if (role === 'reference') return this.addSoundEntry(file, epoch, origin);
     const reason = this.audioBlock(file);
     if (reason) {
@@ -1740,6 +1848,14 @@ class VideoStudio extends LitElement {
   setModelCapabilities(capabilities) {
     this.outputFrameRate = capabilities.frame_rate;
     this.maxReferences = capabilities.max_references;
+    // The size caps the server enforces. The page refuses past them before the upload, so a
+    // refused track or clip never crosses the wire.
+    this.maxAudioMegabytes = Number.isFinite(capabilities.max_audio_megabytes)
+      ? capabilities.max_audio_megabytes : null;
+    this.maxClipMegabytes = Number.isFinite(capabilities.max_clip_megabytes)
+      ? capabilities.max_clip_megabytes : null;
+    this.maxMediaMegabytes = Number.isFinite(capabilities.max_media_megabytes)
+      ? capabilities.max_media_megabytes : null;
     this.minReferenceStrength = capabilities.min_reference_strength;
     this.maxReferenceStrength = capabilities.max_reference_strength;
     this.referenceStrengthStep = capabilities.reference_strength_step;
@@ -1841,6 +1957,29 @@ class VideoStudio extends LitElement {
       media: this.sentEntries().map((entry) => entry.id), track: sound ? sound.id : null};
   }
 
+  // What makes two plan answers different forms, beyond the label order: the source clip and
+  // the geometry the run reads from it, and whether each listed clip carries its own sound.
+  // A plan for a form with another source names another clip and prices another run.
+  planSignature(order) {
+    const sound = this.slotSound();
+    return JSON.stringify({
+      order,
+      source: this.sourceIdentity(),
+      media: this.sentEntries().map((entry) => [entry.id, entry.kind,
+        entry.kind === 'video' && entry.withSound && this.takesClipSound() ? 1 : 0]),
+      track: sound ? [sound.id, sound.kind] : null,
+    });
+  }
+
+  // The clip a source or an edit run would send, with the facts its geometry comes from.
+  sourceIdentity() {
+    if (!this.takesClip) return '';
+    const clip = this.clips.find((one) => one.id === this.editTargetId);
+    if (!clip) return '';
+    return [clip.id, clip.name || '', clip.size || 0, clip.width || 0, clip.height || 0,
+      Number(clip.duration || 0).toFixed(3), clip.hasAudio === true ? 1 : clip.hasAudio === false ? 0 : ''].join(':');
+  }
+
   // The tray's entries the run sends: the ones the mode in force uses, in the tray's order. A
   // sound the mode takes in the track's field goes there instead.
   sentEntries() {
@@ -1872,7 +2011,7 @@ class VideoStudio extends LitElement {
     });
     if (!matched) {
       this.setPlanError(t('video.tray.labelMismatch'));
-      return;
+      return false;
     }
     const prompt = document.getElementById('video-prompt');
     const previous = this.planLabels;
@@ -1890,6 +2029,7 @@ class VideoStudio extends LitElement {
     this.labelNotes = notes || [];
     this.planError = '';
     this.renderLabels();
+    return true;
   }
 
   // The plan refused the form as it stands. The tray keeps the last labels and says why.
@@ -2889,6 +3029,12 @@ class VideoStudio extends LitElement {
       return false;
     }
     const chosen = Array.from(files).filter(isVideoFile);
+    // A source clip is decoded whole, so the model's own cap refuses it before the upload.
+    const oversized = chosen.map((file) => this.clipSizeBlock(file)).find(Boolean);
+    if (oversized) {
+      this.setError(oversized);
+      return false;
+    }
     // The same file twice is a mistake in both modes, and its own identity says so: a name
     // alone would refuse two different clips that happen to share one.
     const duplicate = chosen.find((file) => this.clips.some((clip) =>
