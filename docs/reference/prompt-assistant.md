@@ -531,6 +531,28 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
 - A CUDA prompt has no cancel route, as on MLX. A cancel would kill the child through
   `StdioChild`, but the API exposes no route to ask for one.
 
+## CUDA Gemma 4 E4B (2026-12-14)
+
+The CUDA Prompt Assistant offers `gemma_4_e4b` beside Qwen3 4B and Gemma 3 12B. It loads the
+official `google/gemma-4-E4B-it` repository in bf16 through transformers 5.24.1, in the same
+pinned PEP 723 child as the other CUDA writers. It reads text and up to 9 pictures, uses the
+model's chat template with thinking off, removes a `<|channel>` to `<channel|>` thought block,
+and keeps the prefix cache across requests. Its weights are one safetensors file of
+15,992,595,884 bytes (14.9 GiB); the credit is that weight total, and the 20 GiB budget is an
+allowance, not a measured idle peak.
+
+| Item | Value |
+| --- | --- |
+| Repository | `google/gemma-4-E4B-it` |
+| Revision | `4ecc2ba63bcac23ba4a767fc87025b1450f84c9c` |
+| License | Apache-2.0 |
+| Weights | 14.9 GiB, bf16 |
+| Prepare | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run studio --config studio.cuda.toml --prepare`, with `gemma_4_e4b` named in `visible_language_models` |
+| Live test | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run pytest -m live tests/l3_interface_adapters/gateways/language/cuda/test_live_gemma_4.py` on the Spark, with no other GPU job |
+
+The live test is pending as of this record. The provider wiring, child payload, image limit,
+truncation, prefix cache and failure handling are unit-tested with a mocked engine.
+
 ## Next steps
 
 1. Run `tests/e2e/verify_prompts.py` against the current head on a free GPU, then make one video

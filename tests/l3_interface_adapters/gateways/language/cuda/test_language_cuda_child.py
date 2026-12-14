@@ -45,9 +45,11 @@ class Processor:
         self.tokenizer = object()
         self.messages: list = []
         self.calls: list[dict] = []
+        self.template_kwargs: dict = {}
 
-    def apply_chat_template(self, messages, tokenize, add_generation_prompt):
+    def apply_chat_template(self, messages, tokenize, add_generation_prompt, **kwargs):
         self.messages = messages
+        self.template_kwargs = kwargs
         return "formatted"
 
     def __call__(self, text, images=None, **kwargs):
@@ -260,7 +262,23 @@ def test_model_inputs_uses_the_text_content_for_a_text_only_request():
         {"role": "user", "content": "request"},
     ]
     assert processor.calls == [{"text": ["formatted"], "images": None, "return_tensors": "pt"}]
+    # A model that cannot think keeps the template's own default, unchanged.
+    assert processor.template_kwargs == {}
     assert inputs.device == "cuda"
+
+
+def test_a_thought_model_turns_thinking_off_in_the_chat_template():
+    processor = Processor([1, 2])
+
+    child.model_inputs(processor, "guide", "request", [], thoughts=True)
+
+    assert processor.template_kwargs == {"enable_thinking": False}
+
+
+def test_a_thought_model_removes_a_closed_and_an_unclosed_thought_block():
+    assert child.without_thoughts("before <|channel>thought\ninside<channel|> answer") == "before  answer"
+    assert child.without_thoughts("before <|channel>thought to the end") == "before "
+    assert child.without_thoughts("plain answer") == "plain answer"
 
 
 def test_model_inputs_places_each_picture_before_the_request():
@@ -316,6 +334,22 @@ def test_generate_streams_the_answer_and_reports_its_costs(monkeypatch):
     assert streamer.ended >= 1
 
 
+def test_a_thought_model_strips_the_thought_block_from_the_answer(monkeypatch):
+    fake_torch(monkeypatch)
+    processor, model = Processor([1, 2]), Model(generated=2, cache=Cache())
+    transformers = fake_transformers(monkeypatch, processor, model)
+    transformers.TextIteratorStreamer = lambda *args, **kwargs: Streamer(
+        ["<|channel>thought\nPlan the prompt.", "<channel|>A red ", "kite."]
+    )
+    current = state(processor, model)
+    current["thoughts"] = True
+
+    reply = child.generate(current, {"system": "g", "user": "u", "max_tokens": 8}, lambda: 0.0)
+
+    assert reply["text"] == "A red kite."
+    assert processor.template_kwargs == {"enable_thinking": False}
+
+
 def test_a_temperature_of_zero_turns_sampling_off(monkeypatch):
     fake_torch(monkeypatch)
     processor, model = Processor([1]), Model(generated=1, cache=Cache())
@@ -359,6 +393,18 @@ def test_a_budget_that_ends_on_the_end_token_is_not_truncated(monkeypatch):
 def test_a_budget_that_ends_on_any_listed_end_token_is_not_truncated(monkeypatch):
     fake_torch(monkeypatch)
     processor, model = Processor([1]), Model(generated=8, cache=Cache(), eos=[7, 9], last=9)
+    transformers = fake_transformers(monkeypatch, processor, model)
+    transformers.TextIteratorStreamer = lambda *args, **kwargs: Streamer(["done"])
+
+    reply = child.generate(state(processor, model), {"system": "g", "user": "u", "max_tokens": 8}, lambda: 0.0)
+
+    assert reply["truncated"] is False
+
+
+def test_a_gemma_4_budget_that_ends_on_one_of_its_end_tokens_is_not_truncated(monkeypatch):
+    """Gemma 4 lists three end tokens: 1, 106 and 50."""
+    fake_torch(monkeypatch)
+    processor, model = Processor([1]), Model(generated=8, cache=Cache(), eos=[1, 106, 50], last=106)
     transformers = fake_transformers(monkeypatch, processor, model)
     transformers.TextIteratorStreamer = lambda *args, **kwargs: Streamer(["done"])
 
@@ -563,7 +609,7 @@ def test_main_answers_each_line_and_survives_a_failed_job(monkeypatch, capsys):
     seen = []
 
     def generate(current, job):
-        seen.append(job)
+        seen.append((current.get("thoughts"), job))
         if job.get("bad") == "input":
             raise child.InputError("the prompt is too long")
         if job.get("bad") == "other":
@@ -611,7 +657,26 @@ def test_main_answers_each_line_and_survives_a_failed_job(monkeypatch, capsys):
     }
     assert lines[1] == {"error": "the prompt is too long", "kind": "input", "request_id": "b"}
     assert lines[2] == {"error": "RuntimeError: boom", "request_id": "c"}
-    assert seen[0] == {"request_id": "a"}
+    assert seen[0] == (False, {"request_id": "a"})
+
+
+def test_main_turns_thoughts_on_only_for_the_flag(monkeypatch, capsys):
+    fake_torch(monkeypatch)
+    monkeypatch.setattr(child, "load", lambda model, vision, allow_download: {"model": model})
+    monkeypatch.setattr(sys, "argv", ["child", "--model", "owner/model", "--thoughts"])
+    states = []
+
+    def generate(current, job):
+        states.append(current.get("thoughts"))
+        return {"text": "ok"}
+
+    monkeypatch.setattr(child, "generate", generate)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"request_id": "a"})))
+
+    assert child.main() == 0
+
+    assert states == [True]
+    assert json.loads(capsys.readouterr().out)["text"] == "ok"
 
 
 def test_the_script_enters_through_its_main_guard(monkeypatch):

@@ -150,7 +150,7 @@ downloads nothing.
 |---|---|---|---|---|
 | Qwen3 4B Instruct 2507 | `qwen3_4b_instruct` | MLX (4-bit) and CUDA (bf16) | Text | Yes, for speed |
 | Gemma 3 12B IT | `gemma_3_12b` | MLX (4-bit) and CUDA (bf16) | Text and up to 4 pictures | No, the dialogue-safe choice |
-| Gemma 4 E4B IT, 4-bit | `gemma_4_e4b` | MLX | Text and up to 9 pictures | No; offered only when named |
+| Gemma 4 E4B IT | `gemma_4_e4b` | MLX (4-bit) and CUDA (bf16) | Text and up to 9 pictures | No; offered only when named |
 | Gemma 4 26B-A4B IT, 4-bit | `gemma_4_26b_a4b` | MLX | Text and up to 9 pictures | No; offered only when named |
 
 On MLX, Qwen3 4B answers a warm request in about 5 seconds and holds about 4.2 GiB idle.
@@ -158,8 +158,9 @@ Gemma 3 12B answers in about 13 seconds, reads pictures natively, and holds abou
 idle. On CUDA both models run in a pinned child: Qwen3 4B peaks at about 8.4 GiB, and Gemma
 3 12B has about 24 GB of bf16 weights and is not yet measured on CUDA. Gemma 4 E4B and Gemma
 4 26B-A4B write only the sections that a Refine changes, and keep a checkpoint cache in
-memory. They hold about 6.3 GiB and 17.5 GiB, and a file offers them only when
-`visible_language_models` names them. Qwen3 4B sometimes translates a quoted English line
+memory. On MLX they hold about 6.3 GiB and 17.5 GiB, and a file offers them only when
+`visible_language_models` names them. On CUDA, Gemma 4 E4B loads the official bf16 weights at
+about 14.9 GiB; its CUDA idle peak is not yet measured. Qwen3 4B sometimes translates a quoted English line
 into Chinese; the request check catches it, retries once, and warns.
 [Prompt Assistant](prompt-assistant.md) has the measured table, the API and the remaining
 limits.

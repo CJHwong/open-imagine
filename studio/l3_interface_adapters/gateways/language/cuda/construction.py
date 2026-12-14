@@ -21,10 +21,12 @@ def uv_launcher() -> str:
     return found
 
 
-def language_child_command(model: str, vision: bool) -> list[str]:
+def language_child_command(model: str, vision: bool, thoughts: bool = False) -> list[str]:
     command = [uv_launcher(), "run", "--python", "3.12", "--script", str(CHILD_SCRIPT), "--model", model]
     if vision:
         command.append("--vision")
+    if thoughts:
+        command.append("--thoughts")
     return command
 
 
