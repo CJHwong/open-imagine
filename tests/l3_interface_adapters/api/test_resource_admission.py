@@ -1410,13 +1410,18 @@ def test_a_bounded_figure_is_charged_exactly_like_a_measured_one(free_gib):
     assert answer(Bounded(30.0)) == answer(30.0) == ("refused" if free_gib < 38 else "admitted")
 
 
-def test_prepare_reclaims_the_file_cache_before_evicting_a_model():
-    """GB10, 2026-12-14: clean model pages held 76 GiB that the CUDA driver would not take."""
+def test_prepare_evicts_a_warm_model_before_dropping_the_file_cache():
+    """GB10, 2026-12-14: the load that follows reads the cached model files again."""
     from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
     from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
 
     state = {"available": 20 * GIB}
     reclaimed, evicted = Mock(), Mock()
+
+    def evict(backend):
+        evicted(backend)
+        state["available"] = 80 * GIB
+        return True
 
     def reclaim():
         reclaimed()
@@ -1430,14 +1435,42 @@ def test_prepare_reclaims_the_file_cache_before_evicting_a_model():
         estimates,
         InMemoryStudioSettingsGateway(True),
         evictable_gib=lambda backend: 30,
-        release_evictable=evicted,
+        release_evictable=evict,
+        reclaim_cache=reclaim,
+    )
+
+    admission.prepare({"backend": "model"})
+
+    evicted.assert_called_once_with("model")
+    reclaimed.assert_not_called()
+
+
+def test_prepare_drops_the_file_cache_when_no_model_is_left_to_evict():
+    from studio.l3_interface_adapters.api.resource_admission import ResourceAdmission
+    from studio.l3_interface_adapters.gateways.in_memory.studio_settings_gateway import InMemoryStudioSettingsGateway
+
+    state = {"available": 20 * GIB}
+    reclaimed = Mock()
+
+    def reclaim():
+        reclaimed()
+        state["available"] = 80 * GIB
+
+    estimates = Mock()
+    estimates.ceiling.return_value = None
+    estimates.estimate.return_value = 40
+    admission = ResourceAdmission(
+        lambda: (128 * GIB, state["available"]),
+        estimates,
+        InMemoryStudioSettingsGateway(True),
+        evictable_gib=lambda backend: 0.0,
+        release_evictable=Mock(return_value=False),
         reclaim_cache=reclaim,
     )
 
     admission.prepare({"backend": "model"})
 
     reclaimed.assert_called_once_with()
-    evicted.assert_not_called()
 
 
 def test_check_reclaims_before_refusing_a_run_that_fits_after_the_cache_is_freed():
