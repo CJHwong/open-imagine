@@ -13,6 +13,15 @@ The M1 Pro is a compatibility target. Its measurements stay in their own section
 historical. They do not set product defaults, model selection, memory budgets, cache policies
 or capability limits for the primary platforms.
 
+## NVFP4 on the Spark
+
+The GB10 reports compute capability 12.1 (`sm_121`). The transformers NVFP4 hub kernel at
+`kernels-community/nvfp4-gemm` ships builds for 10.0a and 12.0a only, so a load with
+`NVFP4Config` fails at quantization with `no kernel image is available for execution on the
+device`. torchao 0.18 has no inference NVFP4 path. The CUDA language providers load bf16.
+An NVFP4 language model needs a vLLM or TensorRT-LLM runtime with an NVFP4 checkpoint, and
+that changes the models it serves.
+
 ## Rules
 
 1. Measure on a primary platform before you choose a default: model variant, quantization,

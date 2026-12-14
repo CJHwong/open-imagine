@@ -326,6 +326,10 @@ This records a real limit of the small model, not a fault of the studio.
 - On the Spark the language model fits beside an image model or a video model, not both.
   Image and video co-residency already fails there without the assistant, so the boundary
   policy does not make that combination safe.
+- NVFP4 is not available for a CUDA language model on the Spark: the GB10 is sm121, and
+  every build of the transformers NVFP4 hub kernel targets sm100 or sm120. A load with
+  `NVFP4Config` fails at quantization with `no kernel image is available for execution on
+  the device`, and torchao 0.18 has no inference NVFP4 path. The providers load bf16.
 - A CUDA prompt has no cancel route, as on MLX. A cancel would kill the child through
   `StdioChild`, but the API exposes no route to ask for one.
 
