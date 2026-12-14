@@ -3,6 +3,7 @@ import pytest
 from studio.l1_entities.prompt_assistance import PromptReference
 from studio.l1_entities.prompt_profile import PromptGuide
 from studio.l2_use_cases.prompt_assistant_instructions import (
+    GENERATION_TASKS,
     MAX_NOTE_CHARACTERS,
     asks_for_replacement,
     clean_answer,
@@ -12,10 +13,13 @@ from studio.l2_use_cases.prompt_assistant_instructions import (
     missing_text,
     missing_text_warning,
     quoted_lines,
+    section_diff,
     section_names,
     split_change_note,
     system_text,
     tagged_lines,
+    unnamed_sections,
+    unnamed_sections_warning,
     user_text,
 )
 from studio.l3_interface_adapters.gateways.prompt_profiles.minimax_h3 import PROFILE
@@ -83,10 +87,74 @@ def test_tagged_lines_folds_whitespace_and_deduplicates():
     )
 
 
+def test_tagged_lines_read_english_traditional_chinese_japanese_and_cantonese():
+    prompt = "<d>I will be late.</d> <d>我會遲到。</d> <d>遅れます。</d> <d>我遲到喇。</d>"
+
+    assert tagged_lines(prompt) == (
+        "I will be late.",
+        "我會遲到。",
+        "遅れます。",
+        "我遲到喇。",
+    )
+
+
+def test_a_mixed_language_tagged_line_stays_one_protected_text():
+    prompt = "A woman waves. She says <d>Hello, 我遲到喇。I am here.</d> Fixed camera."
+
+    assert tagged_lines(prompt) == ("Hello, 我遲到喇。I am here.",)
+    assert missing_text(prompt, ("Hello, 我遲到喇。I am here.",)) == ()
+
+
+def test_quoted_visible_text_is_not_treated_as_spoken_dialogue():
+    # A subtitle, a sign and a title stay visible text: the presence check keeps the words,
+    # and does not require a <d> tag around them.
+    assert missing_text('A sign reads "OPEN".', ("OPEN",)) == ()
+    assert missing_text('A subtitle reads "Two more minutes!".', ("Two more minutes!",)) == ()
+    assert missing_text('The title "Arrival" appears on screen.', ("Arrival",)) == ()
+
+
+def test_quoted_names_and_titles_survive_without_becoming_dialogue():
+    assert missing_text('A poster for "Arrival" hangs on the wall.', ("Arrival",)) == ()
+    assert missing_text('She reads the name "Mara" aloud.', ("Mara",)) == ()
+
+
 def test_asks_for_replacement_reads_english_and_Chinese_instructions():
     assert asks_for_replacement('Replace her line with "我到了。"')
     assert asks_for_replacement("把她的台詞改成「我到了。」")
     assert not asks_for_replacement("Make the camera push in slowly.")
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "Replace the camera movement with a slow push in.",
+        "Replace the red jacket with a blue one.",
+        "Change the lighting to dusk.",
+        "改成夜晚的燈光。",
+        "把鏡頭換成特寫。",
+        "Move her line to three seconds.",
+        "Change the speaker to the man in the doorway.",
+        "把她的台詞移到三秒。",
+        "Change the timing of the scene.",
+    ],
+)
+def test_a_picture_or_appearance_change_does_not_drop_dialogue_protection(instruction):
+    assert not asks_for_replacement(instruction)
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "Replace her line with a whisper.",
+        "Change the dialogue to Japanese.",
+        "Change what she says to a whisper.",
+        "改成她說「我到了。」",
+        "把對白換成日文。",
+        "セリフを変更してください。",
+    ],
+)
+def test_a_deliberate_dialogue_change_allows_the_old_line_to_go(instruction):
+    assert asks_for_replacement(instruction)
 
 
 def test_user_text_uses_the_plan_labels_and_names_media_the_writer_did_not_receive():
@@ -103,6 +171,7 @@ def test_user_text_uses_the_plan_labels_and_names_media_the_writer_did_not_recei
             PromptReference("video", "<Video 1>"),
             PromptReference("audio", "<Audio 1>"),
         ),
+        image_labels=("<Picture 2>",),
     )
 
     assert "Attached pictures, in order: <Picture 2>." in text
@@ -111,7 +180,165 @@ def test_user_text_uses_the_plan_labels_and_names_media_the_writer_did_not_recei
     assert "<Audio 1> (audio)" in text
     assert "did not receive" in text
     assert "do not describe its contents" in text
+    assert "Describe only the attached pictures." in text
     assert "Duration: 3.04 seconds" in text
+    assert "Writing grammar: REF2VA" in text
+    assert "Generation task" not in text
+
+
+def test_user_text_names_each_attached_image_by_its_plan_label():
+    text = user_text(
+        "enhance",
+        "A kite rises.",
+        "",
+        PROFILE.mode("ref2va"),
+        1,
+        None,
+        (
+            PromptReference("picture", "<Picture 1>"),
+            PromptReference("picture", "<Picture 2>"),
+            PromptReference("picture", "<Picture 3>"),
+        ),
+        image_labels=("<Picture 3>",),
+    )
+
+    assert "Attached pictures, in order: <Picture 3>." in text
+    assert "<Picture 1> (picture)" in text
+    assert "<Picture 2> (picture)" in text
+    assert "<Picture 3> (picture)" not in text
+
+
+def test_user_text_keeps_the_old_plan_order_when_image_labels_are_absent():
+    text = user_text(
+        "enhance",
+        "A kite rises.",
+        "",
+        PROFILE.mode("ref2va"),
+        2,
+        None,
+        (PromptReference("picture", "<Picture 1>"), PromptReference("picture", "<Picture 2>")),
+    )
+
+    assert "Attached pictures, in order: <Picture 1>, <Picture 2>." in text
+
+
+def test_user_text_keeps_the_single_picture_plan_contract():
+    text = user_text(
+        "enhance",
+        "A kite rises.",
+        "",
+        PROFILE.mode("ref2va"),
+        1,
+        None,
+        (PromptReference("picture", "<Picture 2>"),),
+    )
+
+    assert "Attached pictures, in order: <Picture 2>." in text
+
+
+def test_user_text_names_a_source_clip_its_sound_and_a_later_track_as_unreceived():
+    text = user_text(
+        "enhance",
+        "A runner crosses the bridge.",
+        "",
+        PROFILE.mode("ref2va"),
+        0,
+        None,
+        (
+            PromptReference("source", "<Audio 1>"),
+            PromptReference("source", "<Video 1>"),
+            PromptReference("video", "<Audio 2>"),
+            PromptReference("video", "<Video 2>"),
+            PromptReference("track", "<Audio 3>"),
+        ),
+        generation_mode="extend",
+    )
+
+    assert "Attached pictures" not in text
+    assert "<Audio 1> (source)" in text
+    assert "<Video 1> (source)" in text
+    assert "<Audio 2> (video)" in text
+    assert "<Video 2> (video)" in text
+    assert "<Audio 3> (track)" in text
+    assert "you did not receive their media" in text
+    assert "do not describe its contents" in text
+    assert "You received no picture, video or audio media. Describe none of them." in text
+    assert "Attached video" not in text
+    assert "Attached audio" not in text
+    assert f"Generation task: {GENERATION_TASKS['extend']}" in text
+
+
+def test_an_audio_drive_adds_no_label_and_no_conditioning_rule():
+    # A drive track has no label. The plan omits it, so the writer is told of no audio and
+    # invents no description of a track it never saw.
+    text = user_text(
+        "enhance",
+        "A kite rises.",
+        "",
+        PROFILE.mode("ref2va"),
+        1,
+        None,
+        (PromptReference("picture", "<Picture 1>"),),
+        image_labels=("<Picture 1>",),
+        generation_mode="generate",
+    )
+
+    assert "<Audio" not in text
+    assert "did not receive" not in text
+    assert "Attached pictures, in order: <Picture 1>." in text
+
+
+def test_a_keyframe_label_can_name_an_attached_picture():
+    text = user_text(
+        "enhance",
+        "A kite rises.",
+        "",
+        PROFILE.mode("ref2va"),
+        1,
+        None,
+        (PromptReference("keyframe", "<Picture 1>"), PromptReference("picture", "<Picture 2>")),
+        image_labels=("<Picture 1>",),
+    )
+
+    assert "Attached pictures, in order: <Picture 1>." in text
+    assert "<Picture 2> (picture)" in text
+
+
+@pytest.mark.parametrize("generation_mode", ["generate", "edit", "extend", "video_to_audio", "remake"])
+def test_each_generation_workflow_is_described_without_inventing_conditioning(generation_mode):
+    text = user_text(
+        "enhance",
+        "A runner crosses the bridge.",
+        "",
+        PROFILE.mode("ref2va"),
+        0,
+        None,
+        (PromptReference("source", "<Video 1>"),),
+        generation_mode=generation_mode,
+    )
+
+    assert f"Generation task: {GENERATION_TASKS[generation_mode]}" in text
+    assert text.count("Generation task:") == 1
+
+
+def test_user_text_separates_the_writing_grammar_from_the_generation_task():
+    text = user_text(
+        "refine",
+        "Existing prompt.",
+        "Change the light.",
+        PROFILE.mode("ref2va"),
+        1,
+        None,
+        (PromptReference("keyframe", "<Picture 1>"),),
+        image_labels=("<Picture 1>",),
+        generation_mode="edit",
+    )
+
+    assert "Writing grammar: REF2VA (full-reference video with audio)" in text
+    assert f"Generation task: {GENERATION_TASKS['edit']}" in text
+    # The grammar's picture meaning is stated, and no separate Edit conditioning is invented.
+    assert PROFILE.mode("ref2va").images in text
+    assert "first frame" not in text
 
 
 def test_user_text_numbers_pictures_from_one_when_the_request_names_no_plan():
@@ -121,15 +348,34 @@ def test_user_text_numbers_pictures_from_one_when_the_request_names_no_plan():
     assert "did not receive" not in text
 
 
-def test_malformed_dialogue_tags_detect_an_unclosed_or_unopened_tag():
-    assert malformed_dialogue_tags("She says <d>また明日。[/d]")
-    assert malformed_dialogue_tags("She says </d>また明日。")
-    assert not malformed_dialogue_tags("She says <d>また明日。</d>")
-    assert not malformed_dialogue_tags("No tag here.")
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "She says <d>また明日。[/d]",
+        "She says </d>また明日。",
+        "She says </d>また明日。<d>",
+        "She says <d>one <d>two</d> three</d>",
+        "She says <d>one</d></d>",
+    ],
+)
+def test_malformed_dialogue_tags_detect_an_unordered_unpaired_or_nested_tag(answer):
+    assert malformed_dialogue_tags(answer)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "She says <d>また明日。</d>",
+        "She says <D>one</D> and <d>two</d>",
+        "No tag here.",
+    ],
+)
+def test_well_ordered_dialogue_tags_pass(answer):
+    assert not malformed_dialogue_tags(answer)
 
 
 def test_malformed_warning_names_the_tag():
-    assert malformed_warning() == "The model wrote an unclosed <d> tag. The prompt was kept as written."
+    assert malformed_warning() == "The model wrote a mismatched <d> tag. The prompt was kept as written."
 
 
 def test_missing_text_warning_names_each_missing_line():
@@ -174,6 +420,17 @@ def test_a_long_change_note_is_cut():
 )
 def test_a_prompt_has_sections_when_it_names_two_or_more_once_each(prompt, names):
     assert section_names(prompt) == names
+
+
+def test_the_refine_rules_keep_dependent_parts_consistent_and_earlier_revisions():
+    guide = PromptGuide(PROFILE.id, PROFILE.modes[0].id, "H3 guide text", (), PROFILE.source)
+    sectioned = system_text("refine", guide, True)
+
+    assert "earlier revision added" in sectioned
+    assert "The parts of the prompt must agree." in sectioned
+    assert "A change of the picture does not change a sound or music part." in sectioned
+    assert "A time in the instruction is exact." in sectioned
+    assert "If the change touches timing, keep the total duration." in sectioned
 
 
 def test_a_sectioned_refine_asks_for_the_changed_sections_only():
@@ -235,3 +492,53 @@ def test_merge_ignores_a_section_that_only_changes_its_layout():
     answer = "summary:\nA girl walks in the rain.\noverall_soundscape: Rain on stone."
 
     assert merge_sections(SECTIONED, answer) == (SECTIONED, ())
+
+
+def test_section_diff_reads_the_merged_result_and_keeps_both_texts():
+    answer = "detailed_description: [Shot 1] She runs.\nsummary: A girl runs in the rain."
+    merged, _ = merge_sections(SECTIONED, answer)
+    names = section_names(SECTIONED)
+
+    diff = section_diff(SECTIONED, merged, names)
+
+    assert [one.name for one in diff] == ["summary", "detailed_description"]
+    assert diff[0].before == "summary: A girl walks in the rain."
+    assert diff[0].after == "summary: A girl runs in the rain."
+    assert diff[1].before.startswith("detailed_description:\n[Shot 1] She walks.")
+    assert diff[1].after.startswith("detailed_description:\n[Shot 1] She runs.")
+
+
+def test_section_diff_is_empty_when_the_model_changed_no_section():
+    answer = "summary:\nA girl walks in the rain.\noverall_soundscape: Rain on stone."
+    merged, _ = merge_sections(SECTIONED, answer)
+
+    assert section_diff(SECTIONED, merged, section_names(SECTIONED)) == ()
+
+
+def test_unnamed_sections_lists_each_changed_section_the_instruction_does_not_name():
+    changed = ("summary", "detailed_description", "overall_soundscape")
+
+    assert unnamed_sections(changed, "Change the summary to dusk.") == (
+        "detailed_description",
+        "overall_soundscape",
+    )
+    assert unnamed_sections(changed, "Change the detailed description to dusk.") == (
+        "summary",
+        "overall_soundscape",
+    )
+    assert unnamed_sections(changed, "Change the overall-soundscape to a storm.") == (
+        "summary",
+        "detailed_description",
+    )
+    # The instruction names no section, so each changed section is outside its named scope.
+    assert unnamed_sections(changed, "Make it dusk.") == changed
+    assert unnamed_sections(("summary",), "Change the summary to dusk.") == ()
+
+
+def test_unnamed_sections_warning_names_each_section():
+    assert unnamed_sections_warning(("summary",)) == (
+        "The model changed a section the instruction did not name: summary. Check the prompt."
+    )
+    assert unnamed_sections_warning(("summary", "overall_soundscape")) == (
+        "The model changed sections the instruction did not name: summary, overall_soundscape. Check the prompt."
+    )

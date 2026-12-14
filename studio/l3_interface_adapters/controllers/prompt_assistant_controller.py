@@ -11,8 +11,14 @@ from PIL import Image, UnidentifiedImageError
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import ENHANCE, REFINE
-from studio.l1_entities.prompt_assistance import PromptAssistRequest, PromptAssistResult, PromptReference
+from studio.l1_entities.prompt_assistance import (
+    PromptAssistRequest,
+    PromptAssistResult,
+    PromptReference,
+    check_reference_mapping,
+)
 from studio.l2_use_cases.assist_prompt_use_case import AssistPromptUseCase
+from studio.l2_use_cases.prompt_assistant_instructions import GENERATION_TASKS
 from studio.l2_use_cases.select_language_model_use_case import (
     PromptAssistantDescription,
     SelectLanguageModelUseCase,
@@ -29,6 +35,8 @@ ENHANCE_FIELDS = frozenset(
         "model",
         "duration_seconds",
         "reference_labels",
+        "image_labels",
+        "generation_mode",
         "custom_instructions",
     }
 )
@@ -74,6 +82,10 @@ class PromptAssistantController:
         if duration is not None and not 1 <= duration <= 60:
             raise InvalidJob("duration_seconds must be from 1 to 60")
         images = _images(payload.get("images"))
+        references = _references(payload.get("reference_labels"))
+        generation_mode = _text(payload, "generation_mode").lower()
+        if generation_mode and generation_mode not in GENERATION_TASKS:
+            raise InvalidJob(f"Unknown generation mode {generation_mode}. Use one of: {', '.join(GENERATION_TASKS)}.")
         request = PromptAssistRequest(
             operation=operation,
             prompt=_text(payload, "prompt"),
@@ -82,7 +94,9 @@ class PromptAssistantController:
             target_model=_text(payload, "target_model"),
             target_mode=_text(payload, "target_mode").lower(),
             images=images,
-            references=_references(payload.get("reference_labels"), len(images)),
+            references=references,
+            image_labels=check_reference_mapping(references, _labels(payload.get("image_labels")), len(images)),
+            generation_mode=generation_mode,
             language_model=_text(payload, "model"),
             duration_seconds=float(duration) if duration is not None else None,
             custom_instructions=_text(payload, "custom_instructions"),
@@ -103,13 +117,13 @@ def _text(payload: Mapping[str, Any], key: str) -> str:
     return value
 
 
-def _references(value: object, images: int) -> tuple[PromptReference, ...]:
+def _references(value: object) -> tuple[PromptReference, ...]:
     """The plan's reference labels, flattened in plan order.
 
     The caller sends the same document that `/api/v1/videos/plan` answers, so the prompt
-    uses the run's own labels. A picture label count below the attached image count is a
-    mismatch the caller can see and fix; a label with no attached image is media the
-    assistant did not receive, and the writer is told so.
+    uses the run's own labels. A label with no attached image is media the assistant did
+    not receive, and the writer is told so. `check_reference_mapping` pairs each attached
+    image with its label and refuses a repeated, unknown or inconsistent explicit mapping.
     """
     if value is None:
         return ()
@@ -131,10 +145,23 @@ def _references(value: object, images: int) -> tuple[PromptReference, ...]:
             references.append(PromptReference(kind.strip(), label.strip()))
     if len(references) > MAX_REFERENCES:
         raise InvalidJob(f"reference_labels holds at most {MAX_REFERENCES} labels")
-    pictures = sum(1 for reference in references if reference.kind == "picture")
-    if pictures and images > pictures:
-        raise InvalidJob(f"reference_labels names {pictures} picture(s); the request carries {images} images")
     return tuple(references)
+
+
+def _labels(value: object) -> tuple[str, ...]:
+    """`image_labels`: one plan label for each attached image, in the order of `images`."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise InvalidJob("image_labels must be an array of labels, one for each attached image")
+    if len(value) > MAX_IMAGES:
+        raise InvalidJob(f"image_labels holds at most {MAX_IMAGES} labels")
+    labels: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidJob("each image_labels entry must be a non-empty label")
+        labels.append(item.strip())
+    return tuple(labels)
 
 
 def _images(value: object) -> tuple[ReferenceImage, ...]:
@@ -186,7 +213,28 @@ def _result(result: PromptAssistResult) -> dict[str, Any]:
             "generated": result.generated_tokens,
         },
         "peak_memory_gib": round(result.peak_memory_gib, 2) if result.peak_memory_gib is not None else None,
+        "max_peak_memory_gib": (
+            round(result.max_peak_memory_gib, 2) if result.max_peak_memory_gib is not None else None
+        ),
         "warning": result.warning,
+        "changed_sections": list(result.changed_sections),
+        "diff": [{"name": section.name, "before": section.before, "after": section.after} for section in result.diff],
+        "attempts": [
+            {
+                "index": attempt.index,
+                "selected": attempt.selected,
+                "prompt_tokens": attempt.prompt_tokens,
+                "cached_prompt_tokens": attempt.cached_prompt_tokens,
+                "generated_tokens": attempt.generated_tokens,
+                "load_seconds": round(attempt.load_seconds, 3),
+                "prefill_seconds": round(attempt.prefill_seconds, 3),
+                "generate_seconds": round(attempt.generate_seconds, 3),
+                "peak_memory_gib": (round(attempt.peak_memory_gib, 2) if attempt.peak_memory_gib is not None else None),
+                "truncated": attempt.truncated,
+            }
+            for attempt in result.attempts
+        ],
+        "selected_attempt": result.selected_attempt,
     }
 
 

@@ -366,7 +366,7 @@ def test_a_text_model_writes_in_a_picture_mode_without_the_pictures(assistant, m
     assistant.profiles.guide.assert_called_once_with(PROFILE.id, mode)
     _system, user, pictures, *_ = assistant.text.generate.call_args.args
     assert pictures == ()
-    assert f"Mode: {mode.upper()}" in user
+    assert f"Writing grammar: {mode.upper()}" in user
     assert "No pictures are attached." in user
     assert PROFILE.mode(mode).images in user
     assert "Keep each picture label, subject label and subject description" in user
@@ -468,7 +468,9 @@ def test_a_sectioned_retry_that_keeps_the_line_gives_its_own_prompt_and_note(ass
     result = assistant.run(SPOKEN_REFINE)
 
     assert result.prompt == "summary: She shouts <d>Two more minutes!</d>\n\noverall_soundscape: Wind."
-    assert (result.note, result.warning) == ("She shouts the line.", "")
+    assert result.note == "She shouts the line."
+    # The instruction names no section, so the changed summary is outside its named scope.
+    assert "changed a section the instruction did not name: summary" in result.warning
 
 
 def test_a_quoted_line_inside_a_dialogue_tag_is_not_retried(assistant):
@@ -529,6 +531,26 @@ def test_refine_protects_a_tagged_line_when_the_instruction_changes_something_el
     assert result.warning == ""
 
 
+def test_a_camera_replacement_keeps_the_tagged_line_protected(assistant):
+    assistant.text.generate.side_effect = [
+        LanguageReply(NO_LINE, 34, 7, 0.25, 0.5),
+        LanguageReply(CANTONESE, 34, 7, 0.25, 0.5),
+    ]
+
+    result = assistant.run(
+        replace(
+            REQUEST,
+            operation="refine",
+            prompt=CANTONESE,
+            instruction="Replace the camera movement with a slow push in.",
+        )
+    )
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == CANTONESE
+    assert result.warning == ""
+
+
 def test_refine_allows_replacing_a_tagged_line_when_the_instruction_asks(assistant):
     replaced = "A woman passes a shop. She says <d>我到了。</d> Fixed camera."
     assistant.text.generate.return_value = LanguageReply(replaced, 34, 7, 0.25, 0.5)
@@ -578,7 +600,7 @@ def test_an_unclosed_tag_after_one_retry_is_kept_with_a_warning(assistant):
 
     assert assistant.text.generate.call_count == 2
     assert result.prompt == "A man speaks <d>また明日。[/d]"
-    assert result.warning == "The model wrote an unclosed <d> tag. The prompt was kept as written."
+    assert result.warning == "The model wrote a mismatched <d> tag. The prompt was kept as written."
 
 
 def test_a_prompt_takes_the_operation_slot_when_the_slot_is_free(assistant):
@@ -626,7 +648,8 @@ def test_a_sectioned_refine_keeps_a_tagged_line_of_an_untouched_section_with_no_
 
     assert assistant.text.generate.call_count == 1
     assert result.prompt == "summary: A vendor at night.\n\ndetailed_description: She says <d>Two more minutes!</d>"
-    assert result.warning == ""
+    assert "did not keep the quoted text" not in result.warning
+    assert "changed a section the instruction did not name: summary" in result.warning
 
 
 def test_profile_needs_no_local_video_model(assistant):
@@ -677,3 +700,339 @@ def test_a_caller_that_left_after_the_first_answer_gets_no_retry(assistant):
     assert assistant.text.generate.call_count == 1
     assert '"Two more minutes!"' in result.warning
     assistant.residency.release_active.assert_not_called()
+
+
+def test_two_plan_pictures_with_no_image_labels_keep_the_old_order(assistant):
+    references = (
+        PromptReference("picture", "<Picture 1>"),
+        PromptReference("picture", "<Picture 2>"),
+    )
+
+    result = assistant.run(
+        replace(
+            REQUEST,
+            language_model="vision_writer",
+            target_mode="ref2va",
+            images=(PICTURE, PICTURE),
+            references=references,
+        )
+    )
+
+    _, user, *_ = assistant.vision.generate.call_args.args
+    assert result.images == 2
+    assert "Attached pictures, in order: <Picture 1>, <Picture 2>." in user
+
+
+def test_the_use_case_pairs_only_the_attached_plan_picture(assistant):
+    references = (
+        PromptReference("picture", "<Picture 1>"),
+        PromptReference("picture", "<Picture 2>"),
+        PromptReference("picture", "<Picture 3>"),
+        PromptReference("audio", "<Audio 1>"),
+    )
+    result = assistant.run(
+        replace(
+            REQUEST,
+            language_model="vision_writer",
+            target_mode="ref2va",
+            images=(PICTURE,),
+            references=references,
+            image_labels=("<Picture 3>",),
+        )
+    )
+
+    _, user, *_ = assistant.vision.generate.call_args.args
+    assert result.images == 1
+    assert "Attached pictures, in order: <Picture 3>." in user
+    assert "<Picture 1> (picture)" in user
+    assert "<Picture 2> (picture)" in user
+    assert "<Audio 1> (audio)" in user
+
+
+def test_a_model_or_host_switch_uses_the_new_plans_labels(assistant):
+    # The same request moves from a plan where a keyframe holds Picture 1 to one where the
+    # attached picture is Picture 1. The writer reads the labels of the plan it was given.
+    assistant.run(
+        replace(
+            REQUEST,
+            language_model="vision_writer",
+            target_mode="ref2va",
+            images=(PICTURE,),
+            references=(PromptReference("keyframe", "<Picture 1>"), PromptReference("picture", "<Picture 2>")),
+            image_labels=("<Picture 2>",),
+        )
+    )
+    assistant.run(
+        replace(
+            REQUEST,
+            language_model="vision_writer",
+            target_mode="ref2va",
+            images=(PICTURE,),
+            references=(PromptReference("picture", "<Picture 1>"),),
+            image_labels=("<Picture 1>",),
+        )
+    )
+
+    first, second = (call.args[1] for call in assistant.vision.generate.call_args_list)
+    assert "Attached pictures, in order: <Picture 2>." in first
+    assert "Attached pictures, in order: <Picture 1>." in second
+    assert "<Picture 1> (keyframe)" in first
+
+
+def test_the_use_case_keeps_the_simple_one_picture_plan_pairing(assistant):
+    assistant.run(
+        replace(
+            REQUEST,
+            language_model="vision_writer",
+            target_mode="ref2va",
+            images=(PICTURE,),
+            references=(PromptReference("picture", "<Picture 2>"),),
+        )
+    )
+
+    _, user, *_ = assistant.vision.generate.call_args.args
+    assert "Attached pictures, in order: <Picture 2>." in user
+
+
+@pytest.mark.parametrize(
+    "references, image_labels, images, message",
+    [
+        (
+            (PromptReference("picture", "<Picture 1>"),),
+            ("<Picture 9>",),
+            (PICTURE,),
+            "which reference_labels does not name",
+        ),
+        (
+            (PromptReference("audio", "<Audio 1>"),),
+            ("<Audio 1>",),
+            (PICTURE,),
+            "not a picture",
+        ),
+        (
+            (PromptReference("picture", "<Picture 1>"),),
+            ("<Picture 1>", "<Picture 2>"),
+            (PICTURE,),
+            "names 2 label\\(s\\); the request carries 1 image\\(s\\)",
+        ),
+        (
+            (PromptReference("picture", "<Picture 1>"),),
+            ("<Picture 1>", "<Picture 1>"),
+            (PICTURE, PICTURE),
+            "image_labels repeats",
+        ),
+        (
+            (PromptReference("picture", "<Picture 1>"), PromptReference("picture", "<Picture 1>")),
+            (),
+            (),
+            "reference_labels repeats",
+        ),
+        (
+            (),
+            ("<Picture 1>",),
+            (PICTURE,),
+            "image_labels needs reference_labels",
+        ),
+        (
+            (PromptReference("picture", "<Picture 1>"),),
+            (" ",),
+            (PICTURE,),
+            "each image_labels entry must be a non-empty label",
+        ),
+    ],
+)
+def test_an_inconsistent_reference_mapping_is_refused(assistant, references, image_labels, images, message):
+    with pytest.raises(InvalidJob, match=message):
+        assistant.run(
+            replace(
+                REQUEST,
+                language_model="vision_writer",
+                target_mode="ref2va",
+                images=images,
+                references=references,
+                image_labels=image_labels,
+            )
+        )
+
+    assistant.residency.claim.assert_not_called()
+    assistant.vision.generate.assert_not_called()
+
+
+def test_an_unknown_generation_mode_is_refused_before_the_claim(assistant):
+    with pytest.raises(InvalidJob, match="Unknown generation mode slideshow"):
+        assistant.run(replace(REQUEST, generation_mode="slideshow"))
+
+    assistant.residency.claim.assert_not_called()
+    assistant.text.generate.assert_not_called()
+
+
+def test_the_generation_task_is_separate_from_the_writing_grammar(assistant):
+    assistant.run(replace(REQUEST, target_mode="ref2va", generation_mode="edit"))
+
+    _, user, *_ = assistant.text.generate.call_args.args
+    assert "Writing grammar: REF2VA (full-reference video with audio)" in user
+    assert "Generation task: edit the source clip." in user
+
+
+def test_a_sectioned_refine_returns_the_changed_names_and_the_diff(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text="summary: A red kite rises.\nCHANGE: The kite is red.")
+    request = replace(REQUEST, operation="refine", prompt=f" {SECTIONED} ", instruction="Make the kite red.")
+
+    refined = assistant.run(request)
+
+    assert refined.changed_sections == ("summary",)
+    assert [(one.name, one.before, one.after) for one in refined.diff] == [
+        ("summary", "summary: A kite rises.", "summary: A red kite rises."),
+    ]
+
+
+def test_a_sectioned_refine_warns_about_a_changed_section_the_instruction_did_not_name(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(
+        reply,
+        text="summary: A storm rises.\noverall_soundscape: A storm.\nCHANGE: Storm.",
+    )
+    request = replace(
+        REQUEST, operation="refine", prompt=SECTIONED, instruction="Change the overall soundscape to a storm."
+    )
+
+    refined = assistant.run(request)
+
+    assert refined.changed_sections == ("summary", "overall_soundscape")
+    assert "changed a section the instruction did not name: summary" in refined.warning
+
+
+def test_a_retry_that_is_worse_does_not_replace_the_first_answer_and_its_cost_is_reported(assistant):
+    first = replace(TRANSLATED, peak_memory_gib=2.5)
+    worse = LanguageReply("A vendor flips noodles. Fixed camera.", 40, 9, 0.3, 0.7, peak_memory_gib=4.5)
+    assistant.text.generate.side_effect = [first, worse]
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert result.prompt == TRANSLATED_TEXT
+    assert result.selected_attempt == 0
+    assert [one.selected for one in result.attempts] == [True, False]
+    assert [one.index for one in result.attempts] == [0, 1]
+    assert result.max_peak_memory_gib == 4.5
+    assert result.peak_memory_gib == 2.5
+    assert result.generated_tokens == TRANSLATED.generated_tokens
+    assert '"Two more minutes!"' in result.warning
+
+
+def test_a_retry_with_the_same_miss_and_more_unnamed_changes_is_not_selected(assistant):
+    existing = 'summary: She says "Two more minutes!".\n\noverall_soundscape: Wind.'
+    first = LanguageReply("summary: A storm.\nCHANGE: Storm.", 34, 7, 0.25, 0.5)
+    extra = LanguageReply("summary: A storm.\noverall_soundscape: Rain.\nCHANGE: Storm and rain.", 34, 7, 0.25, 0.5)
+    assistant.text.generate.side_effect = [first, extra]
+
+    result = assistant.run(
+        replace(
+            REQUEST,
+            operation="refine",
+            prompt=existing,
+            instruction="Change the summary to a storm.",
+        )
+    )
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == "summary: A storm.\n\noverall_soundscape: Wind."
+    assert result.selected_attempt == 0
+    assert result.changed_sections == ("summary",)
+    assert '"Two more minutes!"' in result.warning
+
+
+def test_a_retry_with_the_same_miss_and_fewer_unnamed_changes_is_selected(assistant):
+    existing = 'summary: She says "Two more minutes!".\n\noverall_soundscape: Wind.'
+    first = LanguageReply("summary: A storm.\noverall_soundscape: Rain.\nCHANGE: Storm and rain.", 34, 7, 0.25, 0.5)
+    narrower = LanguageReply("summary: A storm.\nCHANGE: Storm.", 34, 7, 0.25, 0.5)
+    assistant.text.generate.side_effect = [first, narrower]
+
+    result = assistant.run(
+        replace(
+            REQUEST,
+            operation="refine",
+            prompt=existing,
+            instruction="Change the summary to a storm.",
+        )
+    )
+
+    assert result.selected_attempt == 1
+    assert result.prompt == "summary: A storm.\n\noverall_soundscape: Wind."
+    assert result.changed_sections == ("summary",)
+    assert '"Two more minutes!"' in result.warning
+    assert "instruction did not name" not in result.warning
+
+
+def test_a_retry_that_is_more_valid_is_selected_with_the_attempt_costs(assistant):
+    missing = replace(TRANSLATED, peak_memory_gib=3.0)
+    kept = replace(KEPT, peak_memory_gib=2.0)
+    assistant.text.generate.side_effect = [missing, kept]
+
+    result = assistant.run(SPOKEN_REQUEST)
+
+    assert result.prompt == KEPT.text
+    assert result.selected_attempt == 1
+    assert [one.selected for one in result.attempts] == [False, True]
+    assert result.max_peak_memory_gib == 3.0
+    assert result.peak_memory_gib == 2.0
+    assert result.timings.load_seconds == KEPT.load_seconds
+
+
+def test_a_resident_model_is_claimed_once_across_a_retry(assistant):
+    events: list[str] = []
+    assistant.residency.claim.side_effect = lambda model: events.append("claim")
+    assistant.residency.release_active.side_effect = lambda: events.append("release")
+    assistant.text.generate.side_effect = lambda *args: (
+        events.append("generate") or (KEPT if events.count("generate") == 2 else TRANSLATED)
+    )
+
+    assistant.run(SPOKEN_REQUEST)
+
+    assert events == ["claim", "generate", "generate"]
+    assistant.residency.release_active.assert_not_called()
+
+
+def test_a_disconnect_during_the_retry_releases_the_operation_slot_and_the_model(assistant):
+    operations = InMemoryOperationGateway(max_queue=8)
+    assistant.text.generate.side_effect = [TRANSLATED, Cancelled("stopped while writing the prompt")]
+    run = AssistPromptUseCase(
+        assistant.catalog,
+        assistant.profiles,
+        assistant.residency,
+        assistant.lock,
+        operations=operations,
+    ).execute
+
+    with pytest.raises(Cancelled):
+        run(SPOKEN_REQUEST)
+
+    assert not operations.busy()
+    assert not assistant.lock.locked()
+    assistant.residency.release_active.assert_called_once_with()
+
+
+def test_a_disconnect_during_generation_releases_the_operation_slot_and_the_model(assistant):
+    operations = InMemoryOperationGateway(max_queue=8)
+    answers = iter((False, False, True))
+
+    def generate(*args):
+        if args[4]():
+            raise Cancelled("stopped while writing the prompt")
+        return TRANSLATED
+
+    assistant.text.generate.side_effect = generate
+    run = AssistPromptUseCase(
+        assistant.catalog,
+        assistant.profiles,
+        assistant.residency,
+        assistant.lock,
+        operations=operations,
+    ).execute
+
+    with pytest.raises(Cancelled):
+        run(SPOKEN_REQUEST, lambda: next(answers))
+
+    assert not operations.busy()
+    assert not assistant.lock.locked()
+    assistant.residency.release_active.assert_called_once_with()

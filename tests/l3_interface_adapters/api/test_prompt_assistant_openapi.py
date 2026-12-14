@@ -21,3 +21,13 @@ def test_prompt_assistant_routes_publish_their_request_contracts_in_openapi():
                 "maxLength": 2000,
                 "description": schema["properties"]["custom_instructions"]["description"],
             }
+            assert schema["properties"]["image_labels"]["maxItems"] == 16
+            assert schema["properties"]["generation_mode"]["enum"] == [
+                "generate",
+                "edit",
+                "extend",
+                "video_to_audio",
+                "remake",
+            ]
+            result = operation["responses"]["200"]["content"]["application/json"]["schema"]["properties"]
+            assert {"changed_sections", "diff", "attempts", "selected_attempt", "max_peak_memory_gib"} <= set(result)

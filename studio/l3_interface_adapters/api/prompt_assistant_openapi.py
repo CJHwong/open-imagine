@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from studio.l2_use_cases.prompt_assistant_instructions import GENERATION_TASKS
+
 GUIDANCE = {
     "describePromptAssistant": (
         "Read this first. It lists the language models (what each reads: text, or text and pictures; whether it is "
@@ -59,6 +61,25 @@ _PROPERTIES: dict[str, Any] = {
             },
         },
     },
+    "image_labels": {
+        "type": "array",
+        "maxItems": 16,
+        "items": {"type": "string"},
+        "description": (
+            "The plan's label for each attached image, in the order of images. Optional: without it, "
+            "the images pair with the plan's picture labels in order. With it, a reordered or partly "
+            "attached picture never pairs by position, and an inconsistent mapping is refused. Every "
+            "label must name a picture or keyframe of reference_labels."
+        ),
+    },
+    "generation_mode": {
+        "type": "string",
+        "enum": list(GENERATION_TASKS),
+        "description": (
+            "The generation workflow that will read the prompt, such as edit or extend. It is separate "
+            "from the profile's writing grammar. Empty: the request names none."
+        ),
+    },
     "duration_seconds": {"type": "number", "minimum": 1, "maximum": 60},
     "custom_instructions": {
         "type": "string",
@@ -111,10 +132,55 @@ _RESULT = {
             },
         },
         "peak_memory_gib": {"type": ["number", "null"]},
+        "max_peak_memory_gib": {
+            "type": ["number", "null"],
+            "description": "The largest peak memory over every attempt, including a retry that was not selected.",
+        },
         "warning": {
             "type": "string",
-            "description": "Empty unless a quoted line of the request is not inside a <d> tag. The prompt is still "
-            "returned, and the warning names the line after one retry.",
+            "description": "Empty unless a quoted line of the request is not inside a <d> tag, a <d> tag is "
+            "mismatched, or a sectioned Refine changed a section the instruction did not name. The prompt is still "
+            "returned, and the warning names the text, the tag or the section.",
+        },
+        "changed_sections": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Refine of a sectioned prompt: the names of the sections the merged result changed.",
+        },
+        "diff": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "before": {"type": "string"},
+                    "after": {"type": "string"},
+                },
+            },
+            "description": "Refine of a sectioned prompt: each changed section, before and after the merge.",
+        },
+        "attempts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "index": {"type": "integer"},
+                    "selected": {"type": "boolean"},
+                    "prompt_tokens": {"type": "integer"},
+                    "cached_prompt_tokens": {"type": "integer"},
+                    "generated_tokens": {"type": "integer"},
+                    "load_seconds": {"type": "number"},
+                    "prefill_seconds": {"type": "number"},
+                    "generate_seconds": {"type": "number"},
+                    "peak_memory_gib": {"type": ["number", "null"]},
+                    "truncated": {"type": "boolean"},
+                },
+            },
+            "description": "Every inference that returned text, with its own cost and the selected one marked.",
+        },
+        "selected_attempt": {
+            "type": "integer",
+            "description": "The index in attempts of the reply that the returned prompt came from.",
         },
     },
 }
