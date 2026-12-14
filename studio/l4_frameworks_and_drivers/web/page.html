@@ -3308,12 +3308,17 @@
   // module asks the page for what it owns and the module cannot see.
   //
   // The module is deferred, so the page's own draws ask the region questions
-  // before its handle arrives. These are the six they ask, and the answers are
+  // before its handle arrives. These are the ones they ask, and the answers are
   // the true ones while nothing is drawn, which is the case until the module is
   // here. The module replaces the whole object on `region-mark-ready`. A question
   // a user action asks is not answered here: the module is deferred, so it is
   // loaded before the page is, the way the menus are. `colours` is the rewrite
-  // button's own question, and with nothing drawn the true answer is none.
+  // button's own question, and with nothing drawn the true answer is none. The
+  // form draws itself first and asks the run's blocker while it does, so the
+  // fallback must answer every question that blocker asks: `mentions`,
+  // `withoutMarker`, `markable`, `text` and `name`. The token is the module's
+  // own; it is repeated here because this classic script cannot import it.
+  const REGION_TOKEN = '[the region you marked]';
   let region = {
     sync: function () {},
     preview: function () {},
@@ -3321,6 +3326,11 @@
     onPrint: function () { return false; },
     count: function () { return 0; },
     colours: function () { return []; },
+    markable: function () { return false; },
+    mentions: function (text) { return text.indexOf(REGION_TOKEN) >= 0; },
+    withoutMarker: function (text) { return text.split(REGION_TOKEN).join(''); },
+    text: function () { return ''; },
+    name: function () { return ''; },
   };
   document.addEventListener('region-mark-ready', function (event) {
     region = event.detail.configure({
