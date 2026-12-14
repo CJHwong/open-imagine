@@ -45,6 +45,14 @@ def controller():
     return PromptAssistantController(assist, models), assist, models
 
 
+def test_profile_replaces_the_generation_model_id(controller):
+    prompts, assist, _ = controller
+    prompts.enhance({"prompt": "A kite.", "profile": "guide"})
+    request = assist.execute.call_args.args[0]
+    assert request.target_model == ""
+    assert request.profile == "guide"
+
+
 def test_enhance_maps_request_and_returns_the_public_result(controller):
     prompts, assist, _ = controller
     result = prompts.enhance({**PAYLOAD, "target_mode": "T2VA", "model": "writer", "duration_seconds": 5})
@@ -131,6 +139,7 @@ def test_refine_decodes_data_url_and_bare_base64_pictures_to_png_in_order(contro
         ({"duration_seconds": "4"}, "duration_seconds must be a number"),
         ({"duration_seconds": 0.5}, "duration_seconds must be from 1 to 60"),
         ({"duration_seconds": 61}, "duration_seconds must be from 1 to 60"),
+        ({"profile": "guide"}, "either profile or target_model"),
         ({"target_model": ""}, "target_model must name the generation model"),
         ({"prompt": 5}, "prompt must be a string"),
         ({"custom_instructions": ["Name no brand."]}, "custom_instructions must be a string"),
@@ -207,6 +216,7 @@ def test_describe_and_select_publish_model_and_profile_metadata(controller):
     ]
     (profile,) = described["profiles"]
     assert profile["target_models"] == ["minimax_h3", "minimax_h3_flash"]
+    assert profile["modes"][-1]["min_images"] == 1
     assert profile["default_mode"] == "t2va"
     assert profile["image_mode"] == "ref2va"
     assert profile["modes"][-1]["documents"] == ["SKILL.md", "references/ref-en.txt"]

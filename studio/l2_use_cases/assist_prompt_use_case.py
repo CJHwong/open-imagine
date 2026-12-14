@@ -131,7 +131,12 @@ class AssistPromptUseCase:
         return model_id, model
 
     def _target(self, request: PromptAssistRequest) -> tuple[PromptProfile, ProfileMode]:
-        profile = self._profiles.profile_for(request.target_model)
+        if request.profile:
+            profile = next((one for one in self._profiles.profiles() if one.id == request.profile), None)
+            if profile is None:
+                raise InvalidJob(f"Unknown prompt profile {request.profile}.")
+        else:
+            profile = self._profiles.profile_for(request.target_model)
         if profile is None:
             covered = sorted({target for one in self._profiles.profiles() for target in one.target_models})
             raise InvalidJob(

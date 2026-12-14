@@ -389,6 +389,7 @@ AUDIO_TRACK_NOTE = (
 # fell by about 48.6 GiB at its lowest. Other shapes have runs only at 512 x 288. On a 64 GiB
 # Mac the studio's memory gate refuses 175 frames at 1280 x 704 and takes up to 158.
 CAPABILITIES = VideoCapabilities(
+    prompt_profile="minimax_h3",
     backend_id="minimax_h3",
     name="MiniMax H3",
     badge="Q8, 24 fps",

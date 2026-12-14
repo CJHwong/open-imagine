@@ -20,7 +20,7 @@ from studio.l2_use_cases.select_language_model_use_case import (
 from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
 
 ENHANCE_FIELDS = frozenset(
-    {"prompt", "target_model", "target_mode", "images", "model", "duration_seconds", "custom_instructions"}
+    {"prompt", "profile", "target_model", "target_mode", "images", "model", "duration_seconds", "custom_instructions"}
 )
 REFINE_FIELDS = ENHANCE_FIELDS | {"instruction"}
 MAX_IMAGES = 16
@@ -64,6 +64,7 @@ class PromptAssistantController:
             operation=operation,
             prompt=_text(payload, "prompt"),
             instruction=_text(payload, "instruction"),
+            profile=_text(payload, "profile"),
             target_model=_text(payload, "target_model"),
             target_mode=_text(payload, "target_mode").lower(),
             images=_images(payload.get("images")),
@@ -71,7 +72,9 @@ class PromptAssistantController:
             duration_seconds=float(duration) if duration is not None else None,
             custom_instructions=_text(payload, "custom_instructions"),
         )
-        if not request.target_model:
+        if request.profile and request.target_model:
+            raise InvalidJob("Send either profile or target_model, not both.")
+        if not request.target_model and not request.profile:
             raise InvalidJob("target_model must name the generation model the prompt is for, such as minimax_h3")
         return _result(self._assist.execute(request))
 
@@ -171,6 +174,7 @@ def _description(description: PromptAssistantDescription) -> dict[str, Any]:
                         "label": mode.label,
                         "documents": list(mode.documents),
                         "images": mode.images,
+                        "min_images": mode.min_images,
                         "max_images": mode.max_images,
                     }
                     for mode in profile.modes

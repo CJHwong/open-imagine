@@ -558,3 +558,11 @@ def test_a_sectioned_refine_keeps_a_tagged_line_of_an_untouched_section_with_no_
     assert assistant.text.generate.call_count == 1
     assert result.prompt == "summary: A vendor at night.\n\ndetailed_description: She says <d>Two more minutes!</d>"
     assert result.warning == ""
+
+
+def test_profile_needs_no_local_video_model(assistant):
+    result = assistant.run(replace(REQUEST, profile=PROFILE.id, target_model=""))
+    assert result.profile == PROFILE.id
+    assistant.profiles.profile_for.assert_not_called()
+    with pytest.raises(InvalidJob, match="Unknown prompt profile"):
+        assistant.run(replace(REQUEST, profile="missing", target_model=""))
