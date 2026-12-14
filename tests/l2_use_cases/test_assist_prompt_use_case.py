@@ -15,7 +15,11 @@ from studio.l1_entities.prompt_assistance import (
     PromptReference,
 )
 from studio.l1_entities.prompt_profile import PromptGuide
-from studio.l2_use_cases.assist_prompt_use_case import MAX_PROMPT_CHARACTERS, AssistPromptUseCase
+from studio.l2_use_cases.assist_prompt_use_case import (
+    MAX_CUSTOM_INSTRUCTIONS_CHARACTERS,
+    MAX_PROMPT_CHARACTERS,
+    AssistPromptUseCase,
+)
 from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
 from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
@@ -102,6 +106,14 @@ def test_text_enhance_reports_the_gateways_load_time_and_reuses_the_resident_mod
     assert not should_stop()
     assistant.residency.release_active.assert_not_called()
     assert not assistant.lock.locked()
+
+
+def test_the_callers_rules_reach_the_model_after_the_rules_of_the_operation(assistant):
+    assistant.run(replace(REQUEST, custom_instructions="Name no brand."))
+
+    system = assistant.text.generate.call_args.args[0]
+    assert system.index("TASK: ENHANCE") < system.index("USER RULES")
+    assert system.endswith("<user_rules>\nName no brand.\n</user_rules>")
 
 
 @pytest.mark.parametrize("duration_seconds", [3.04, 4.0, 15.0])
@@ -192,6 +204,10 @@ def test_refine_with_only_a_change_note_has_no_prompt(assistant):
         ({"operation": "refine", "instruction": " "}, "Refine needs an instruction"),
         ({"prompt": "x" * (MAX_PROMPT_CHARACTERS + 1)}, "at most 20000 characters"),
         ({"operation": "refine", "instruction": "x" * (MAX_PROMPT_CHARACTERS + 1)}, "at most 20000 characters"),
+        (
+            {"custom_instructions": "x" * (MAX_CUSTOM_INSTRUCTIONS_CHARACTERS + 1)},
+            "custom_instructions holds at most 2000 characters",
+        ),
         ({"language_model": "unknown"}, "Offered: text_writer, vision_writer"),
         ({"target_model": "unknown"}, "No prompt profile covers unknown. Covered: minimax_h3, minimax_h3_flash"),
         ({"target_model": ""}, "No prompt profile covers an unnamed target model"),

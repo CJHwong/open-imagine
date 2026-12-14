@@ -85,6 +85,18 @@ def test_a_dialogue_warning_is_passed_through(controller):
     assert result["warning"] == "The model did not keep the quoted line."
 
 
+@pytest.mark.parametrize("operation", ["enhance", "refine"])
+def test_both_operations_pass_the_callers_rules(controller, operation):
+    prompts, assist, _ = controller
+    payload = {**PAYLOAD, "custom_instructions": "Name no brand."}
+    if operation == "refine":
+        payload["instruction"] = "Make it dusk."
+
+    getattr(prompts, operation)(payload)
+
+    assert assist.execute.call_args.args[0].custom_instructions == "Name no brand."
+
+
 def test_refine_decodes_data_url_and_bare_base64_pictures_to_png_in_order(controller):
     prompts, assist, _ = controller
     pictures = []
@@ -165,6 +177,7 @@ def test_more_images_than_picture_labels_is_refused(controller):
         ({"duration_seconds": 61}, "duration_seconds must be from 1 to 60"),
         ({"target_model": ""}, "target_model must name the generation model"),
         ({"prompt": 5}, "prompt must be a string"),
+        ({"custom_instructions": ["Name no brand."]}, "custom_instructions must be a string"),
         ({"images": "abc"}, "images must be an array"),
         ({"images": ["abc"] * 17}, "images holds at most 16 pictures"),
         ({"images": [None]}, "Each picture must be a base64 string"),

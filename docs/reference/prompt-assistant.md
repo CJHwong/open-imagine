@@ -127,7 +127,7 @@ installed language plugin too. An installed plugin is imported only when it is v
 |---|---|---|
 | `GET /api/v1/prompts` | none | `selected`, `models[]` (id, inputs, max_images, operations, loaded, ...), `profiles[]` (id, target_models, source, modes[]) |
 | `POST /api/v1/prompts/model` | `{"model": id}` | The same document, with the new selection. The previous model is freed. |
-| `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `reference_labels`, `model`, `duration_seconds` | `prompt`, `note` (empty), `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
+| `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `reference_labels`, `model`, `duration_seconds`, `custom_instructions` | `prompt`, `note` (empty), `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance. `note` holds one sentence from the model about its change. |
 
 `warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,
@@ -158,6 +158,13 @@ A request that sends pictures must send all that the mode needs: FL2VA with one 
 refused. A request with pictures empties the prefix cache, so the next request without
 pictures reads the full guide one time.
 
+**The caller's own rules.** `custom_instructions` holds at most 2,000 characters of rules for each
+prompt, such as a house style or the language of the dialogue. The studio puts them after the
+guide and the rules of the operation, so the same prefix cache serves each caller. The guide's
+structure, its notation and the output format come first: a rule cannot change them. In a Refine,
+the rules apply only to the text that the instruction changes. The studio reads the text for
+the request and does not keep it.
+
 **Refine of a prompt with sections.** When the existing prompt has two or more named sections
 (a line that starts with a field name and a colon, such as `summary:`), the model writes only the
 sections that change. The studio puts them in place and keeps each other section character for
@@ -166,7 +173,7 @@ answer that changes no section is refused with 400.
 
 | Status | When |
 |---|---|
-| 400 | An unknown field, model, target or mode; an empty prompt; Refine without an instruction; **pictures for a text-only model** (the message names the models that read pictures); pictures in a mode that takes none; too many pictures; pictures, but fewer than the mode needs; an `X-Studio-Private-Key` header |
+| 400 | An unknown field, model, target or mode; an empty prompt; Refine without an instruction; `custom_instructions` above 2,000 characters; **pictures for a text-only model** (the message names the models that read pictures); pictures in a mode that takes none; too many pictures; pictures, but fewer than the mode needs; an `X-Studio-Private-Key` header |
 | 409 | A queued or running operation owns the slot. The prompt evicts nothing and waits for no run. |
 | 503 | The studio offers no language model; the guide is not prepared; the model's weights are neither prepared nor cached |
 

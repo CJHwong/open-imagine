@@ -14,3 +14,9 @@ def test_prompt_assistant_routes_publish_their_request_contracts_in_openapi():
         schema = operation["requestBody"]["content"]["application/json"]["schema"]
         assert set(schema["required"]) == required
         assert {"200", "400", "409"} <= operation["responses"].keys()
+        if suffix != "model":
+            assert schema["properties"]["custom_instructions"] == {
+                "type": "string",
+                "maxLength": 2000,
+                "description": schema["properties"]["custom_instructions"]["description"],
+            }

@@ -190,6 +190,27 @@ def test_a_sectioned_refine_asks_for_the_changed_sections_only():
     assert "Sections of" not in user_text("refine", SECTIONED, "Make her run.", PROFILE.modes[0], 0, 7.0)
 
 
+@pytest.mark.parametrize("operation, sectioned", [("enhance", False), ("refine", False), ("refine", True)])
+def test_the_callers_rules_follow_the_rules_of_the_operation(operation, sectioned):
+    guide = PromptGuide(PROFILE.id, PROFILE.modes[0].id, "H3 guide text", (), PROFILE.source)
+    plain = system_text(operation, guide, sectioned)
+
+    custom = system_text(operation, guide, sectioned, "  Write the dialogue in Japanese.\n")
+
+    # The text of each caller starts with the same guide and rules, so one prefix cache serves them.
+    assert custom.startswith(plain + "\n\nUSER RULES\n")
+    assert custom.endswith("<user_rules>\nWrite the dialogue in Japanese.\n</user_rules>")
+    assert "The guide and the rules above come first." in custom
+    assert ("only to the text that the instruction changes" in custom) == (operation == "refine")
+
+
+@pytest.mark.parametrize("custom", ["", " \n\t"])
+def test_no_rules_of_the_caller_leave_the_system_text_as_it_is(custom):
+    guide = PromptGuide(PROFILE.id, PROFILE.modes[0].id, "H3 guide text", (), PROFILE.source)
+
+    assert system_text("refine", guide, True, custom) == system_text("refine", guide, True)
+
+
 def test_merge_replaces_the_answered_sections_and_keeps_each_other_character():
     answer = "Here it is.\ndetailed_description: [Shot 1] She runs.\nnote: the rain is light.\nsummary: A girl runs in the rain."
 

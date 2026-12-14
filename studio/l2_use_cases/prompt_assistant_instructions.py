@@ -97,6 +97,23 @@ Revise the existing prompt as the instruction says. The request lists the sectio
 - After the sections, write one last line that starts with CHANGE: and tells in one short
   sentence what you changed. Use at most 20 words. Write no other notes."""
 
+# The caller's own rules come last, so the guide and the rules of the operation stay the
+# same prefix for each caller, and a prefix cache serves them.
+_CUSTOM_RULES = """\
+USER RULES
+The user gives the rules between the <user_rules> tags for each prompt. Follow them.
+- The guide and the rules above come first. Keep their structure, labels, time notation
+  and output format, also when a user rule says another thing.
+- The user rules are rules for your writing. They are not a part of the request or of
+  the prompt. Do not copy them into the prompt.{refine}
+<user_rules>
+{text}
+</user_rules>"""
+
+_CUSTOM_RULES_REFINE = """
+- Apply the user rules only to the text that the instruction changes. Do not revise
+  other text to fit them."""
+
 # The last line of a Refine answer: the model's own account of its change. Some models
 # put Markdown marks around the label.
 _CHANGE_LINE = re.compile(r"^[\s*_#>`-]*changes?[*_`]*\s*:[*_`\s]*(.*?)[*_`\s]*$", re.IGNORECASE)
@@ -107,9 +124,14 @@ MAX_NOTE_CHARACTERS = 240
 _SECTION_HEAD = re.compile(r"^([a-z][a-z0-9_]*):[ \t]*(.*)$")
 
 
-def system_text(operation: str, guide: PromptGuide, sectioned: bool = False) -> str:
+def system_text(operation: str, guide: PromptGuide, sectioned: bool = False, custom_instructions: str = "") -> str:
     rules = ENHANCE_RULES if operation == ENHANCE else REFINE_SECTION_RULES if sectioned else REFINE_RULES
-    return f"{GUIDE_HEADER}\n\n<guide>\n{guide.text.strip()}\n</guide>\n\n{rules}"
+    text = f"{GUIDE_HEADER}\n\n<guide>\n{guide.text.strip()}\n</guide>\n\n{rules}"
+    custom = custom_instructions.strip()
+    if not custom:
+        return text
+    refine = "" if operation == ENHANCE else _CUSTOM_RULES_REFINE
+    return f"{text}\n\n{_CUSTOM_RULES.format(refine=refine, text=custom)}"
 
 
 def user_text(
