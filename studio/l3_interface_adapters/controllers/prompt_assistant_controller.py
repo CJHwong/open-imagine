@@ -155,6 +155,7 @@ def _image(blob: str) -> ReferenceImage:
 def _result(result: PromptAssistResult) -> dict[str, Any]:
     return {
         "prompt": result.prompt,
+        "note": result.note,
         "operation": result.operation,
         "model": result.language_model,
         "profile": result.profile,

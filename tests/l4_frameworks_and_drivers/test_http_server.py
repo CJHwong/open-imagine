@@ -3162,6 +3162,8 @@ def test_prompt_routes_describe_enhance_select_and_refine_on_the_shared_model_sl
     status, refined = prompt_request(handler, "POST", path + "/refine", {**payload, "instruction": "Make it red"})
     assert status == 200
     assert refined["prompt"].startswith("[stub second REFINE, 0 picture(s)]")
+    assert "CHANGE:" not in refined["prompt"]
+    assert refined["note"] == "The stub changed nothing."
     assert refined["prompt"].endswith("Instruction:\nMake it red")
     assert prompt_studio.residency.active_id() == "second"
 

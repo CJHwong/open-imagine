@@ -131,6 +131,58 @@ def test_refine_with_pictures_infers_the_image_mode_and_passes_the_edit_instruct
     assert pictures == (PICTURE, PICTURE)
 
 
+def test_refine_takes_the_change_note_out_of_the_prompt_and_enhance_keeps_each_line(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text="A red kite rises.\nCHANGE: The kite is red now.")
+
+    refined = assistant.run(replace(REQUEST, operation="refine", instruction="Make the kite red."))
+    enhanced = assistant.run(REQUEST)
+
+    assert (refined.prompt, refined.note) == ("A red kite rises.", "The kite is red now.")
+    assert "CHANGE:" in assistant.text.generate.call_args_list[0].args[0]
+    assert (enhanced.prompt, enhanced.note) == ("A red kite rises.\nCHANGE: The kite is red now.", "")
+
+
+SECTIONED = "summary: A kite rises.\n\noverall_soundscape: Wind."
+
+
+def test_refine_of_a_sectioned_prompt_merges_the_changed_sections(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text="summary: A red kite rises.\nCHANGE: The kite is red.")
+    request = replace(REQUEST, operation="refine", prompt=f" {SECTIONED} ", instruction="Make the kite red.")
+
+    refined = assistant.run(request)
+
+    assert refined.prompt == "summary: A red kite rises.\n\noverall_soundscape: Wind."
+    assert refined.note == "The kite is red."
+    system, user = assistant.text.generate.call_args.args[:2]
+    assert "TASK: REFINE SECTIONS" in system
+    assert "Sections of the existing prompt, in order: summary, overall_soundscape." in user
+
+
+@pytest.mark.parametrize(
+    "answer, message",
+    [
+        ("summary: A kite rises.\nCHANGE: Nothing.", "changed no section of the prompt"),
+        ("CHANGE: Nothing.", "returned an empty prompt"),
+    ],
+)
+def test_refine_of_a_sectioned_prompt_refuses_an_answer_without_a_change(assistant, answer, message):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text=answer)
+
+    with pytest.raises(InvalidJob, match=message):
+        assistant.run(replace(REQUEST, operation="refine", prompt=SECTIONED, instruction="Make the kite red."))
+
+
+def test_refine_with_only_a_change_note_has_no_prompt(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text="CHANGE: nothing")
+
+    with pytest.raises(InvalidJob, match="returned an empty prompt"):
+        assistant.run(replace(REQUEST, operation="refine", instruction="Make the kite red."))
+
+
 @pytest.mark.parametrize(
     "changes, message",
     [
@@ -367,6 +419,33 @@ def test_a_failed_retry_keeps_the_first_answer_with_the_warning(assistant):
     assistant.residency.release_active.assert_called_once()
 
 
+SPOKEN_SECTIONS = 'summary: She says "Two more minutes!".\n\noverall_soundscape: Wind.'
+SPOKEN_REFINE = replace(REQUEST, operation="refine", prompt=SPOKEN_SECTIONS, instruction="Make her shout.")
+SHOUTED = replace(KEPT, text="summary: She shouts <d>[Chinese] 两分钟！</d>\nCHANGE: She shouts.")  # noqa: RUF001
+
+
+def test_a_sectioned_retry_that_changes_no_section_keeps_the_first_answer(assistant):
+    unchanged = replace(KEPT, text='summary: She says "Two more minutes!".\nCHANGE: Nothing.')
+    assistant.text.generate.side_effect = [SHOUTED, unchanged]
+
+    result = assistant.run(SPOKEN_REFINE)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == "summary: She shouts <d>[Chinese] 两分钟！</d>\n\noverall_soundscape: Wind."  # noqa: RUF001
+    assert result.note == "She shouts."
+    assert '"Two more minutes!"' in result.warning
+
+
+def test_a_sectioned_retry_that_keeps_the_line_gives_its_own_prompt_and_note(assistant):
+    kept = replace(KEPT, text="summary: She shouts <d>Two more minutes!</d>\nCHANGE: She shouts the line.")
+    assistant.text.generate.side_effect = [SHOUTED, kept]
+
+    result = assistant.run(SPOKEN_REFINE)
+
+    assert result.prompt == "summary: She shouts <d>Two more minutes!</d>\n\noverall_soundscape: Wind."
+    assert (result.note, result.warning) == ("She shouts the line.", "")
+
+
 def test_a_quoted_line_inside_a_dialogue_tag_is_not_retried(assistant):
     assistant.text.generate.return_value = KEPT
 
@@ -512,3 +591,14 @@ def test_a_queued_video_operation_keeps_its_slot_and_the_prompt_is_refused(assis
     assistant.residency.claim.assert_not_called()
     assistant.text.generate.assert_not_called()
     assert not assistant.lock.locked()
+
+
+def test_a_sectioned_refine_keeps_a_tagged_line_of_an_untouched_section_with_no_retry(assistant):
+    prompt = "summary: A vendor at dusk.\n\ndetailed_description: She says <d>Two more minutes!</d>"
+    assistant.text.generate.return_value = replace(KEPT, text="summary: A vendor at night.\nCHANGE: Night.")
+
+    result = assistant.run(replace(REQUEST, operation="refine", prompt=prompt, instruction="Make it night."))
+
+    assert assistant.text.generate.call_count == 1
+    assert result.prompt == "summary: A vendor at night.\n\ndetailed_description: She says <d>Two more minutes!</d>"
+    assert result.warning == ""

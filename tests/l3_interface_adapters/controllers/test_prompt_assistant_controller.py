@@ -61,6 +61,7 @@ def test_enhance_maps_request_and_returns_the_public_result(controller):
     )
     assert result == {
         "prompt": "A red kite.",
+        "note": "",
         "operation": "enhance",
         "model": "writer",
         "profile": "minimax_h3",
