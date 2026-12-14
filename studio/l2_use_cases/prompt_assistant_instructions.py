@@ -16,6 +16,8 @@ from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide
 _QUOTED_LINE = re.compile(r'"([^"\n]+)"')
 # The guide's tag for spoken words.
 _DIALOGUE_TAG = re.compile(r"<d>(.*?)</d>", re.IGNORECASE | re.DOTALL)
+_OPEN_TAG = re.compile(r"<d>", re.IGNORECASE)
+_CLOSE_TAG = re.compile(r"</d>", re.IGNORECASE)
 # An instruction that asks to replace an existing line. Such a line is not protected: the
 # user asked for the change, so the old words are allowed to go.
 _REPLACEMENT_CUES = (
@@ -153,6 +155,20 @@ def missing_text(answer: str, lines: tuple[str, ...]) -> tuple[str, ...]:
     """
     folded = _fold(answer)
     return tuple(line for line in lines if line not in folded)
+
+
+def malformed_dialogue_tags(answer: str) -> bool:
+    """True when a `<d>` tag opens without closing, or closes without opening.
+
+    A model can write `[/d]`, as Gemma 4 E4B did on the Mac, and the words still appear,
+    so the presence check cannot see it. The counts can.
+    """
+    return len(_OPEN_TAG.findall(answer)) != len(_CLOSE_TAG.findall(answer))
+
+
+def malformed_warning() -> str:
+    """One sentence for an answer that still has an unclosed `<d>` tag after one retry."""
+    return "The model wrote an unclosed <d> tag. The prompt was kept as written."
 
 
 def missing_text_warning(missing: tuple[str, ...]) -> str:

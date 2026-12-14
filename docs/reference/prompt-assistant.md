@@ -123,8 +123,8 @@ installed language plugin too. An installed plugin is imported only when it is v
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance |
 
 `warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,
-is missing from the answer after one retry. The prompt is still in the answer, and the
-warning names the text.
+is missing from the answer after one retry, or the answer leaves a `<d>` tag unclosed. The
+prompt is still in the answer, and the warning names the text or the tag.
 
 `images` is an array of base64 strings or data URLs, labelled `<Picture 1>`, `<Picture 2>` in
 order. Without `target_mode`, the profile picks `default_mode` (`t2va`), or `image_mode`
