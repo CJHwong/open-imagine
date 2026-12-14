@@ -19,7 +19,9 @@ from studio.l2_use_cases.select_language_model_use_case import (
 )
 from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
 
-ENHANCE_FIELDS = frozenset({"prompt", "target_model", "target_mode", "images", "model", "duration_seconds"})
+ENHANCE_FIELDS = frozenset(
+    {"prompt", "target_model", "target_mode", "images", "model", "duration_seconds", "custom_instructions"}
+)
 REFINE_FIELDS = ENHANCE_FIELDS | {"instruction"}
 MAX_IMAGES = 16
 
@@ -67,6 +69,7 @@ class PromptAssistantController:
             images=_images(payload.get("images")),
             language_model=_text(payload, "model"),
             duration_seconds=float(duration) if duration is not None else None,
+            custom_instructions=_text(payload, "custom_instructions"),
         )
         if not request.target_model:
             raise InvalidJob("target_model must name the generation model the prompt is for, such as minimax_h3")

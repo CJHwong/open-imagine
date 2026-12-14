@@ -44,6 +44,9 @@ from studio.l2_use_cases.prompt_assistant_instructions import (
 )
 
 MAX_PROMPT_CHARACTERS = 20_000
+# The caller's own rules go into each request, after the guide. A short text keeps the
+# rules of the operation in front of a small model.
+MAX_CUSTOM_INSTRUCTIONS_CHARACTERS = 2_000
 
 
 class AssistPromptUseCase:
@@ -100,6 +103,8 @@ class AssistPromptUseCase:
             raise InvalidJob("Write a prompt first." if request.operation == ENHANCE else "Send the prompt to refine.")
         if len(request.prompt) > MAX_PROMPT_CHARACTERS or len(request.instruction) > MAX_PROMPT_CHARACTERS:
             raise InvalidJob(f"A prompt or an instruction holds at most {MAX_PROMPT_CHARACTERS} characters.")
+        if len(request.custom_instructions) > MAX_CUSTOM_INSTRUCTIONS_CHARACTERS:
+            raise InvalidJob(f"custom_instructions holds at most {MAX_CUSTOM_INSTRUCTIONS_CHARACTERS} characters.")
         if request.operation == REFINE and not request.instruction.strip():
             raise InvalidJob("Refine needs an instruction: say what to change.")
         model_id = request.language_model or self._catalog.active_id()
@@ -169,7 +174,7 @@ class AssistPromptUseCase:
         # A prompt with named sections: the model writes the sections that change only.
         existing = request.prompt.strip()
         sections = section_names(existing) if request.operation == REFINE else ()
-        system = system_text(request.operation, guide, bool(sections))
+        system = system_text(request.operation, guide, bool(sections), request.custom_instructions)
         user = user_text(
             request.operation,
             request.prompt,
