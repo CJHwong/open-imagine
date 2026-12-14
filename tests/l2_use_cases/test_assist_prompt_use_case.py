@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, InvalidJob, UnsupportedInput
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, UnsupportedInput
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.prompt_assistance import LanguageReply, PromptAssistRequest, PromptAssistTimings
@@ -566,3 +566,45 @@ def test_profile_needs_no_local_video_model(assistant):
     assistant.profiles.profile_for.assert_not_called()
     with pytest.raises(InvalidJob, match="Unknown prompt profile"):
         assistant.run(replace(REQUEST, profile="missing", target_model=""))
+
+
+def test_a_caller_that_left_before_the_lock_frees_no_model_and_reads_no_guide(assistant):
+    with pytest.raises(Cancelled, match="stopped before writing the prompt"):
+        assistant.run(REQUEST, lambda: True)
+
+    assistant.profiles.guide.assert_not_called()
+    assistant.residency.claim.assert_not_called()
+    assistant.text.generate.assert_not_called()
+    assert not assistant.lock.locked()
+
+
+def test_a_caller_that_left_while_the_guide_was_read_frees_no_model(assistant):
+    answers = iter((False, True))
+
+    with pytest.raises(Cancelled, match="stopped before writing the prompt"):
+        assistant.run(REQUEST, lambda: next(answers))
+
+    assistant.profiles.guide.assert_called_once()
+    assistant.residency.claim.assert_not_called()
+    assistant.text.generate.assert_not_called()
+    assert not assistant.lock.locked()
+
+
+def test_the_model_reads_the_callers_stop_signal_at_each_token(assistant):
+    def should_stop():
+        return False
+
+    assistant.run(REQUEST, should_stop)
+
+    assert assistant.text.generate.call_args.args[4] is should_stop
+
+
+def test_a_caller_that_left_after_the_first_answer_gets_no_retry(assistant):
+    answers = iter((False, False, True))
+    assistant.text.generate.return_value = TRANSLATED
+
+    result = assistant.run(SPOKEN_REQUEST, lambda: next(answers))
+
+    assert assistant.text.generate.call_count == 1
+    assert '"Two more minutes!"' in result.warning
+    assistant.residency.release_active.assert_not_called()

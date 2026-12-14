@@ -54,7 +54,7 @@ as they are.
 | Fetch the official skill at a pinned revision and check each file's SHA-256. Do not copy it into this repository. | The skill is under the MiniMax H3 Community License. This repository is MIT and public. Pinning by digest makes the guide reproducible. | The first prepare on a new machine needs network access to `raw.githubusercontent.com`. |
 | Fetch the guide and the weights only in prepare, in a child process. The request reads the verified cache. | A request must not block on a download, and a Cancel cannot kill a download on the studio's own thread. | A studio that was never prepared answers 503, and a first prepare needs network and free disk. |
 | Check that quoted and protected text survives, retry once, then warn and keep the answer. | Qwen3 4B translates a quoted line in many runs, and a Refine can drop a tagged line. One retry recovers some of them; a warning names the rest without hiding the prompt. | A retry can double a request's decode time when the first answer misses. |
-| Synchronous HTTP routes, no operation record. | A prompt takes seconds. The caller waits for the text. | No cancel route and no progress poll in this POC. The request still takes the queue's one slot and answers 409 while a queued or running operation owns it. |
+| Synchronous HTTP routes, no operation record. | A prompt takes seconds. The caller waits for the text. | Closing the connection cancels the request. There is no cancel route and no progress poll. The request still takes the queue's one slot and answers 409 while a queued or running operation owns it. |
 | Refuse unsupported input before the lock. | An unknown model, an operation the model does not serve, pictures for a text-only model, a mode that takes no pictures: each costs nothing and frees no other model. | None. |
 
 ## Plugin contract
@@ -447,6 +447,7 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
 | Refuse pictures on a text-only model with 400 that names a model that reads them | Yes | Real |
 | Refuse pictures in a mode that takes none (T2VA), even on the multimodal model | Yes | Real |
 | Return the prompt, timings, tokens and peak memory through the API | Yes | Real |
+| Stop a request when the caller disconnects | Yes | Real, 2026-12-14: a caller closed the connection 2.5 s into a Gemma 4 26B-A4B answer of about 8 s, and the next request did not wait for the slot |
 | Cold and warm latency, prefix cache, switch time | Yes | Real, table above |
 | Private key refused on every prompt route | Yes | Unit |
 | A guide or model that is not prepared answers 503, and the request downloads nothing | Yes | Unit |
@@ -461,9 +462,11 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
   and the request downloads nothing.
 - A prepare downloads the whole language repository. There is no partial-file set for these
   models, so the first prepare is the size of the repo.
-- A prompt has no cancel route and no progress poll. It runs until its answer or its token
-  budget. The synchronous request does take the operation slot, so it answers 409 while a
-  queued or running operation owns the slot and evicts nothing.
+- A prompt has no cancel route and no progress poll. When the connection closes, the writer
+  stops at the next token, and a dialogue retry does not start. Model loading and prefill can
+  finish first. A proxy must close the upstream connection when the caller disconnects for
+  this to work through that proxy. The synchronous request does take the operation slot, so it
+  answers 409 while a queued or running operation owns the slot and evicts nothing.
 - The dialogue retry doubles the decode time of a request whose first answer misses.
 - Pictures are decoded and normalised before the studio checks the model and the mode. A refused
   request still pays for the decode.

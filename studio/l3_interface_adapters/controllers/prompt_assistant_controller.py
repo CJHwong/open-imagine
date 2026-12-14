@@ -2,7 +2,7 @@
 
 import binascii
 import io
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from typing import Any
 
@@ -31,11 +31,11 @@ class PromptAssistantController:
         self._assist = assist
         self._models = models
 
-    def enhance(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        return self._run(ENHANCE, payload, ENHANCE_FIELDS)
+    def enhance(self, payload: Mapping[str, Any], should_stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        return self._run(ENHANCE, payload, ENHANCE_FIELDS, should_stop)
 
-    def refine(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        return self._run(REFINE, payload, REFINE_FIELDS)
+    def refine(self, payload: Mapping[str, Any], should_stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        return self._run(REFINE, payload, REFINE_FIELDS, should_stop)
 
     def describe(self) -> dict[str, Any]:
         return _description(self._models.describe())
@@ -49,7 +49,9 @@ class PromptAssistantController:
             raise InvalidJob("model must name a language model")
         return _description(self._models.select(model))
 
-    def _run(self, operation: str, payload: Mapping[str, Any], fields: frozenset[str]) -> dict[str, Any]:
+    def _run(
+        self, operation: str, payload: Mapping[str, Any], fields: frozenset[str], should_stop: Callable[[], bool]
+    ) -> dict[str, Any]:
         # An unknown field is refused, not ignored: a misspelt `instructions` would otherwise
         # refine nothing in silence.
         unknown = sorted(set(payload) - fields)
@@ -76,7 +78,7 @@ class PromptAssistantController:
             raise InvalidJob("Send either profile or target_model, not both.")
         if not request.target_model and not request.profile:
             raise InvalidJob("target_model must name the generation model the prompt is for, such as minimax_h3")
-        return _result(self._assist.execute(request))
+        return _result(self._assist.execute(request, should_stop))
 
 
 def _text(payload: Mapping[str, Any], key: str) -> str:
