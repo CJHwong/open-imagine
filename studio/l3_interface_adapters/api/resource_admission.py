@@ -120,7 +120,11 @@ class ResourceAdmission:
         return self._memory_headroom()[0] / GIB
 
     def prepare(self, payload: Mapping[str, object], should_stop: Callable[[], bool] = lambda: False) -> None:
-        """Free loaded models until the run fits, then check the measured headroom.
+        """Free loaded models until the run fits, then the file cache, then check the headroom.
+
+        A model goes first: the load that follows reads the cached model files again, so
+        dropping the pages before the eviction would spend the free pages twice. The cache
+        is the room when no model is left, such as before the first load.
 
         With the memory check on, a run may release any other loaded model, expendable
         components first, and last the model it will use, when only a cold load can fit.
@@ -139,20 +143,25 @@ class ResourceAdmission:
         backend = str(payload.get("backend") or "")
         if self._settings.require_memory_estimate() and self._needed(estimate, payload) + OS_RESERVE_GIB > total / GIB:
             self._verify(payload, estimate)
-        if self._reclaim_cache is not None and self._needed(estimate, payload) + OS_RESERVE_GIB > available / GIB:
-            # Clean model-file pages cost a re-read; evicting a warm model costs its load.
-            # Free the pages first, and let the measurement that follows decide.
-            self._reclaim_cache()
-            _total, available = self._memory_headroom()
+        trimmed = False
         while self._needed(estimate, payload) + OS_RESERVE_GIB > available / GIB:
             if should_stop():
                 raise Cancelled("The operation was cancelled before it started.")
             before = available
-            if not release(backend):
+            if release(backend):
+                available = self._wait_for_room(estimate, payload, should_stop)
+                if self._reclaim_is_spent(bound, backend, estimate, payload, available, before):
+                    break
+                continue
+            # A warm model goes before the file cache: the load that follows reads the
+            # cached model files again, so dropping them first spends the free pages twice.
+            # With no model left to free, such as before the first load, the cache is the
+            # only room there is.
+            if self._reclaim_cache is None or trimmed:
                 break
-            available = self._wait_for_room(estimate, payload, should_stop)
-            if self._reclaim_is_spent(bound, backend, estimate, payload, available, before):
-                break
+            trimmed = True
+            self._reclaim_cache()
+            _total, available = self._memory_headroom()
         if self._settings.require_memory_estimate():
             available = self._release_the_warm_model(backend, estimate, payload, available, should_stop)
             self._verify(payload, estimate)
