@@ -65,7 +65,7 @@ eight denoising steps or four with Fast enabled. Flash takes six and has no Fast
 | Platform | Generate frames (default) | Generate reference rows, Base / Flash | Edit alongside a source |
 |---|---|---|---|
 | MLX | 73–175 (73) | 21,438 / 14,430 | Up to 9 pictures, 2 clips and 3 sounds within 9,216 rows, plus up to 3 keyframes |
-| CUDA | 73–345 (124) | 16,858 / 16,858 | Up to 9 pictures, 1 clip and 1 sound. The extra clip and sound together await a hardware check |
+| CUDA | 73–345 (124) | 16,858 / 16,858 | Up to 9 pictures, 1 clip and 1 sound. A mixed-modal Edit with a source, an extra clip, a sound and a picture succeeded on the Spark on 2026-12-13 |
 
 Generate takes up to three timed keyframes and up to twelve listed references
 (9 pictures, 3 clips, 3 sounds). Edit leaves eleven listed slots after the source.

@@ -118,7 +118,12 @@ largest measured Base media point was 108,908 total rows, charged 107.4 GiB.
 An unpriced case is not evidence of spare capacity. See
 [the CUDA measurements](measured-memory-and-time.md#h3-cuda-with-references-and-its-source-modes).
 
-### Hardware execution, deferred
+### Hardware execution (executed 2026-12-13)
+
+These runs were executed on the Spark on 2026-12-13: six Flash cases in
+`evidence/p24/REPORT.md` at `1b7c5260` and six Base cases in
+`evidence/r2-spark/REPORT.md` at `94dc27c2`. The plan below stays as the
+reproduction recipe.
 
 Start the prepared checkout with both H3 variants visible. Use
 `uv run studio --config studio.cuda.toml --all-backends --port 8899` on Spark
