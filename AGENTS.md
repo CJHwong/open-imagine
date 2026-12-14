@@ -2,6 +2,16 @@
 
 Working rules for a coding agent in this repo. The layers, the naming rule and the wiring of a backend are in [studio/ARCHITECTURE.md](studio/ARCHITECTURE.md). This file holds the method: what to prove, and how.
 
+## Hardware targets
+
+The primary platforms are an M5 Pro Mac with 64 GB unified memory (MLX) and an NVIDIA DGX
+Spark GB10 with 128 GB unified memory (CUDA). The M1 Pro 32 GB is an optional compatibility
+target: its measurements stay labeled historical and never set a default, a memory budget, a
+cache policy or a capability limit. Read
+[docs/reference/hardware-targets.md](docs/reference/hardware-targets.md) before you choose a
+model, a quantization, a runtime or a limit. Both primary platforms support a feature; a
+hardware-specific engine sits behind one model ID and one API and page contract.
+
 ## Private operations keep no plaintext on disk
 
 A caller that sends `X-Studio-Private-Key` owns its operations. This is a fixed rule, not a default.

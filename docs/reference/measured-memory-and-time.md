@@ -7,6 +7,10 @@ music. The 17 November figures are in [the 17 November comparison](#the-17-novem
 
 They use the Studio API and public fixtures. Each row is one request unless it says otherwise.
 
+The primary platforms are the M5 Pro with 64 GB and the DGX Spark GB10 with 128 GB. An M1 Pro
+row is historical compatibility evidence; it does not set a default, a memory budget, a cache
+policy or a capability limit. See [hardware targets](hardware-targets.md).
+
 - [Apple M5 Pro](#apple-m5-pro)
 - [DGX Spark](#dgx-spark)
 - [The 17 November comparison](#the-17-november-comparison)
