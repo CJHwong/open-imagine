@@ -114,7 +114,7 @@ from studio.l4_frameworks_and_drivers.model_readiness_gateway import (
 from studio.l4_frameworks_and_drivers.python_entry_points import entry_points
 from studio.l4_frameworks_and_drivers.studio import Studio as Studio
 from studio.l4_frameworks_and_drivers.subprocess_runner import SubprocessRunner
-from studio.l4_frameworks_and_drivers.system_memory import memory_headroom, mlx_allocation
+from studio.l4_frameworks_and_drivers.system_memory import memory_headroom, mlx_allocation, reclaim_model_cache
 
 IMAGE_BACKEND_FACTORIES = backend_factories("image", SubprocessRunner().execute)
 VIDEO_BACKEND_FACTORIES = backend_factories("video", SubprocessRunner().execute)
@@ -490,6 +490,7 @@ def create_studio(
         private_results_dir=private_results_dir,
         private_max_bytes=config.private_results_max_bytes,
         resource_memory_headroom=None if stub else memory_headroom,
+        resource_cache_reclaimer=None if stub else reclaim_model_cache,
         memory_estimates=build_memory_estimates(config),
         model_storage=None
         if stub
@@ -543,6 +544,7 @@ def assemble_studio(
     allowed_origins: tuple[str, ...] = (),
     private_results_dir: Path | None = None,
     resource_memory_headroom: Callable[[], tuple[int, int]] | None = None,
+    resource_cache_reclaimer: Callable[[], None] | None = None,
     memory_estimates=None,
     settings: StudioSettingsGateway | None = None,
     model_storage=None,
@@ -639,9 +641,10 @@ def assemble_studio(
             residency.expendable_gib,
             residency.release_expendable,
             residency.evictable_gib,
-            residency.release_evictable,
+            residency.release_largest,
             residency.warm_release_gib,
             residency.free,
+            reclaim_cache=resource_cache_reclaimer,
         )
         if resource_memory_headroom
         else None

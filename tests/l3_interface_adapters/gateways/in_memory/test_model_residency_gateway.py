@@ -143,6 +143,64 @@ def test_a_release_for_a_request_frees_expendables_first_and_then_the_oldest_mod
     assert residency.release_evictable("next") is False
 
 
+def test_release_largest_frees_the_loaded_model_with_the_most_credit():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("writer", "image", "next")},
+        policy="boundary",
+        boundary_gib=100.0,
+        footprints={"writer": 8.2, "image": 34.0, "next": 68.5},
+        credits={"writer": 8.2, "image": 34.0, "next": 68.5},
+    )
+    residency.claim("writer")
+    residency.claim("image")
+
+    assert residency.release_largest("next") is True
+
+    assert events == ["release image"]
+    assert residency.resident_ids() == ("writer",)
+
+
+def test_release_largest_keeps_the_requested_model_active():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("writer", "image")},
+        policy="boundary",
+        boundary_gib=100.0,
+        footprints={"writer": 8.2, "image": 34.0},
+        credits={"writer": 8.2, "image": 34.0},
+    )
+    residency.claim("writer")
+    residency.claim("image")
+
+    assert residency.release_largest("image") is True
+
+    assert events == ["release writer"]
+    assert residency.active_id() == "image"
+
+
+def test_release_largest_reports_when_no_other_model_is_loaded():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {"only": Runtime("only", events)},
+        policy="boundary",
+        boundary_gib=50.0,
+        footprints={"only": 10.0},
+        credits={"only": 10.0},
+    )
+    residency.claim("only")
+
+    assert residency.release_largest("only") is False
+
+
+def test_the_base_gateway_releases_nothing_for_room():
+    from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
+
+    residency = InMemoryModelResidencyGateway({}, policy="boundary", boundary_gib=1.0)
+
+    assert ModelResidencyGateway.release_largest(residency, "model") is False
+
+
 def test_a_model_released_for_a_request_is_no_longer_counted_as_reclaimable():
     events = []
     residency = InMemoryModelResidencyGateway(

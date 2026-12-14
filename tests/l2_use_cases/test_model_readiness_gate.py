@@ -75,6 +75,10 @@ class Residency(ModelResidencyGateway):
         self.calls.append(("release_evictable", backend_id))
         return True
 
+    def release_largest(self, backend_id):
+        self.calls.append(("release_largest", backend_id))
+        return True
+
 
 def test_a_run_on_a_prepared_model_claims_it():
     inner = Residency()
@@ -119,6 +123,7 @@ def test_everything_else_passes_straight_through():
     gated.release()
     assert gated.evictable_gib("a") == 7.5
     assert gated.release_evictable("a") is True
+    assert gated.release_largest("a") is True
     assert gated.warm_release_gib("a") == 0.0
 
     assert inner.calls == [
@@ -129,6 +134,7 @@ def test_everything_else_passes_straight_through():
         ("release",),
         ("evictable_gib", "a"),
         ("release_evictable", "a"),
+        ("release_largest", "a"),
     ]
 
 

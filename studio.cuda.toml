@@ -21,9 +21,11 @@ default_voice_backend = "auk_flash"
 visible_voice_backends = ["auk_flash", "drama_3"]
 default_music_backend = "yue_2"
 visible_music_backends = ["yue_2", "yue_2_nvfp4"]
-# The Prompt Assistant is off by default. Both built-in language models run here in their
-# own CUDA child: name qwen3_4b_instruct (text) or gemma_3_12b (text and pictures) to offer
-# one. --prepare fetches the weights; a prompt route answers 503 until it has.
+# The Prompt Assistant is off by default. Three built-in language models run here in their
+# own CUDA child: name qwen3_4b_instruct (text), gemma_3_12b (text and pictures) or
+# gemma_4_e4b (text and up to 9 pictures, official bf16 weights) to offer one. --prepare
+# fetches the weights; a prompt route answers 503 until it has. The Gemma 4 repository is
+# ungated; set HF_HUB_DISABLE_IMPLICIT_TOKEN=1 for the prepare when the stored token expired.
 visible_language_models = []
 
 # bf16, because the pack leaves grain. NVFP4 was measured on this machine and its entry was

@@ -5,12 +5,12 @@ from studio.l3_interface_adapters.gateways.video.cuda.minimax_h3.flash_memory_es
 
 
 def test_the_measured_ends_are_the_small_and_large_peaks():
-    assert estimate_peak_gib({"mode": "generate", "width": 512, "height": 288, "num_frames": 124}) == 50.5
-    assert estimate_peak_gib({"mode": "generate", "width": 1280, "height": 704, "num_frames": 124}) == 58.5
+    assert estimate_peak_gib({"mode": "generate", "width": 512, "height": 288, "num_frames": 124}) == 68.5
+    assert estimate_peak_gib({"mode": "generate", "width": 1280, "height": 704, "num_frames": 124}) == 76.5
 
 
 def test_a_longer_clip_moves_up_the_row_line():
-    assert estimate_peak_gib({"mode": "generate", "width": 512, "height": 288, "num_frames": 345}) == 53.2
+    assert estimate_peak_gib({"mode": "generate", "width": 512, "height": 288, "num_frames": 345}) == 71.2
 
 
 def test_pictures_add_rows_and_a_measured_term():
@@ -24,7 +24,7 @@ def test_pictures_add_rows_and_a_measured_term():
                 "pictures": [{"image": "a"}, {"image": "b"}],
             }
         )
-        == 57.6
+        == 75.6
     )
 
 
@@ -40,7 +40,7 @@ def test_a_track_adds_its_measured_term():
                 "audio": {"data": "wav"},
             }
         )
-        == 55.0
+        == 73.0
     )
 
 
@@ -49,30 +49,30 @@ def test_a_track_turns_its_keyframes_into_pictures():
     payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124}
     keyframes = [{"image": "a"}, {"image": "b"}]
 
-    assert estimate_peak_gib({**payload, "references": keyframes}) == 50.6
-    assert estimate_peak_gib({**payload, "references": keyframes, "audio": {"data": "wav"}}) == 58.6
-    assert estimate_peak_gib({**payload, "references": keyframes, "audio": {"data": "wav", "role": "drive"}}) == 50.6
+    assert estimate_peak_gib({**payload, "references": keyframes}) == 68.6
+    assert estimate_peak_gib({**payload, "references": keyframes, "audio": {"data": "wav"}}) == 76.6
+    assert estimate_peak_gib({**payload, "references": keyframes, "audio": {"data": "wav", "role": "drive"}}) == 68.6
 
 
 def test_a_plan_flag_counts_as_a_track():
     assert (
         estimate_peak_gib({"mode": "generate", "width": 512, "height": 288, "num_frames": 124, "has_audio": True})
-        == 51.5
+        == 69.5
     )
 
 
 def test_a_smaller_clip_keeps_the_small_peak():
-    assert estimate_peak_gib({"mode": "generate", "width": 256, "height": 256, "num_frames": 124}) == 50.5
+    assert estimate_peak_gib({"mode": "generate", "width": 256, "height": 256, "num_frames": 124}) == 68.5
 
 
 def test_the_defaults_are_the_small_anchor():
-    assert estimate_peak_gib({"mode": "generate"}) == 50.5
+    assert estimate_peak_gib({"mode": "generate"}) == 68.5
 
 
 def test_an_edit_without_the_sources_size_is_a_bound_on_flash():
     figure = estimate_peak_gib({"mode": "edit", "width": 512, "height": 288, "num_frames": 124})
 
-    assert isinstance(figure, Bounded) and figure == 62.2
+    assert isinstance(figure, Bounded) and figure == 80.2
 
 
 def test_a_shape_past_the_cap_fails_closed():
@@ -106,7 +106,7 @@ def test_a_drive_track_costs_what_its_clip_costs():
     payload = {"mode": "generate", "width": 512, "height": 288, "num_frames": 124, "pictures": [{"image": "a"}]}
 
     assert estimate_peak_gib({**payload, "audio": {"data": "wav", "role": "drive"}}) == estimate_peak_gib(payload)
-    assert estimate_peak_gib({**payload, "audio": {"data": "wav", "role": "reference"}}) == 55.0
+    assert estimate_peak_gib({**payload, "audio": {"data": "wav", "role": "reference"}}) == 73.0
 
 
 def test_the_measured_rows_stay_measured_figures():

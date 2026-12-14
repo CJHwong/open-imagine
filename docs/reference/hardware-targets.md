@@ -22,6 +22,38 @@ device`. torchao 0.18 has no inference NVFP4 path. The CUDA language providers l
 An NVFP4 language model needs a vLLM or TensorRT-LLM runtime with an NVFP4 checkpoint, and
 that changes the models it serves.
 
+## Free pages on the Spark
+
+The GB10 shares its memory between CPU and GPU, but the CUDA driver allocates from free
+pages. It does not take the clean model files that `MemAvailable` counts. Measured on
+2026-12-14 with 76 GiB of model files cached: `MemAvailable` read 118 GiB while the driver
+reported 42 GiB, and a new CUDA context failed when three models held 86 GiB. After
+`posix_fadvise(DONTNEED)` on the cache, `MemFree` rose from 43 to 117 GiB and the driver
+reported 116 GiB free. Swap does not count either: with 9.3 GiB of swap free and 3.6 GiB of
+`MemFree`, the driver still had 2.8 GiB.
+
+Admission on a GB10 therefore reads `MemFree`, and it frees an eligible warm model before
+dropping the model files, because the load that follows reads those files again. The
+language writer is kept warm when a larger model can make the room. The Flash video
+estimates come from free-page runs, 68.5 GiB small and 76.5 GiB large, not from the older
+`MemAvailable` figures. The `boundary` policy still decides which models may stay resident.
+
+## M1 Pro auxiliary envelope
+
+The M1 Pro 32 GB runs lightweight auxiliary work; it does not set defaults. Measured on
+2026-12-14 with the current packs through the studio API:
+
+| Model | Case | Wall s | Peak GiB |
+|---|---|---:|---:|
+| Gemma 4 E4B, 4-bit | text Enhance, warm | 5.5 | 6.01 |
+| Gemma 4 E4B, 4-bit | 9 pictures | 27.7 | 7.70 |
+| Gemma 4 26B-A4B, 4-bit | text Enhance, warm | 20.9 | 16.37 |
+| Gemma 4 26B-A4B, 4-bit | 9 pictures | 69.5 | 19.97 |
+
+Swap stayed flat for E4B. The 26B run raised swap use to 6.6 GiB, so it is an exclusive
+workload on 32 GB. Details are in `measured-memory-and-time.md` and the model's evaluation
+notes. YuE2 and AuK Flash have no M1 row yet.
+
 ## Rules
 
 1. Measure on a primary platform before you choose a default: model variant, quantization,

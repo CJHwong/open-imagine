@@ -1269,11 +1269,16 @@ model's `loras_with_audio` unless it declares its own.
 and `POST /api/v1/prompts/refine` answer with the prompt in the response. `POST /api/v1/prompts/model`
 selects the default language model. A text-only model answers 400 to a request with `images`; the
 studio never drops them. Both take `custom_instructions`, the caller's own rules for each prompt.
-The answer carries `warning`, empty unless a quoted request line is missing
-from the answer's `<d>` tags after one retry. The request answers 409 while a queued or running
-operation owns the slot, and 503 until the guide and the weights are on disk. `uv run studio
---prepare` fetches both. The routes refuse `X-Studio-Private-Key`. A run holds no plaintext copy beyond the request:
-the prompt cache of a warm model holds the last request in memory until the model is freed.
+Send `reference_labels` from a video plan, and optional `image_labels` to name each attached image
+when the plan order does not fit the images. `generation_mode` states the generation workflow apart
+from the profile's writing grammar. The answer carries `warning`, empty unless a quoted request line is
+missing from the answer's `<d>` tags after one retry, a tag is mismatched, or a sectioned Refine
+changed a section the instruction did not name. A sectioned Refine also answers `changed_sections`
+and a structural `diff`. `attempts`, `selected_attempt` and `max_peak_memory_gib` report the cost of
+a retry. The request answers 409 while a queued or running operation owns the slot, and 503 until the
+guide and the weights are on disk. `uv run studio --prepare` fetches both. The routes refuse
+`X-Studio-Private-Key`. A run holds no plaintext copy beyond the request: the prompt cache of a warm
+model holds the last request in memory until the model is freed.
 See [docs/reference/prompt-assistant.md](docs/reference/prompt-assistant.md).
 
 ## Installed model plugins

@@ -11,12 +11,15 @@ Set that directory before starting if you want another disk or already have the 
 
 ## Prompt Assistant on CUDA
 
-Name `qwen3_4b_instruct` or `gemma_3_12b` in `visible_language_models`, then run
-`uv run studio --config studio.cuda.toml --prepare`. The prepare builds the child's pinned
-environment and downloads the bf16 weights: `Qwen/Qwen3-4B-Instruct-2507` (about 8 GB) or
-`google/gemma-3-12b-it` (about 24 GB). The Gemma repository is gated: accept its terms and
-set a valid Hugging Face token first. A prompt request never downloads; it reads the local
-snapshot and answers 503 until the prepare has finished.
+Name `qwen3_4b_instruct`, `gemma_3_12b` or `gemma_4_e4b` in `visible_language_models`, then
+run `uv run studio --config studio.cuda.toml --prepare`. The prepare builds the child's pinned
+environment and downloads the bf16 weights: `Qwen/Qwen3-4B-Instruct-2507` (about 8 GB),
+`google/gemma-3-12b-it` (about 24 GB) or `google/gemma-4-E4B-it` (about 16 GB). The Gemma 3
+repository is gated: accept its terms and set a valid Hugging Face token first. The Gemma 4
+repositories are ungated. If the host stores an expired token, set
+`HF_HUB_DISABLE_IMPLICIT_TOKEN=1` for the prepare, so the hub reads anonymously. A prompt
+request never downloads; it reads the local snapshot and answers 503 until the prepare has
+finished.
 
 ## Video: LTX-2.5
 

@@ -4,8 +4,9 @@ Measured on the DGX Spark GB10, 121.7 GiB unified, six steps, through the studio
 at a time. A cold 512 by 288, 124-frame run moved MemAvailable by 48.96 GiB, which includes the
 load; the model then idled 43.81 GiB below the baseline. Warm runs moved it by 4.79 GiB at 345
 frames, 13.03 at 1280 by 704 and 124 frames, 9.20 with two pictures, and 5.75 with one picture
-and a 5 s track. The declared idle footprint is 43.1 GiB. The peaks are 50.5 and 58.5 GiB, the
-measurements plus 1.5 and 2.4 GiB. The line between the two sizes is straight in H3 rows, the
+and a 5 s track. The declared idle footprint is 43.1 GiB. The MemAvailable peaks were 50.5 and
+58.5 GiB. A free-page run on 2026-12-14 read 67.3 GiB cold; the constants below are the
+free-page peaks, because admission now measures free pages. The line between the two sizes is straight in H3 rows, the
 latent tokens the transformer sees, and the top segment continues past the largest measured
 clip. Each picture adds 3.5 GiB and a track adds 1.0 for the cold case the peak must cover.
 
@@ -23,8 +24,15 @@ from studio.l3_interface_adapters.gateways.video.shared.h3_peak import PeakLine
 FLASH_CUDA_RESIDENT_GIB = 43.1
 FLASH_CUDA_SMALL_ROWS = h3_rows(512, 288, 124, 0)
 FLASH_CUDA_LARGE_ROWS = h3_rows(1280, 704, 124, 0)
-FLASH_CUDA_SMALL_PEAK_GIB = 50.5
-FLASH_CUDA_LARGE_PEAK_GIB = 58.5
+# Free-page peaks, measured on 2026-12-14 after the cache fix. A cold 512 by 288, 73-frame
+# run began with 68.4 GiB of MemFree beside the language model and the image model and left
+# 1.11 GiB, so it took 67.3 GiB of free pages. The MemAvailable figure of 48.96 undercounts
+# it by about 18 GiB because the kernel reclaims clean file pages during the run. The small
+# peak is that 67.3 plus 1.2. The large peak applies the same 18 GiB cold-load correction to
+# its 58.5 GiB MemAvailable figure; no free-page run at that size exists yet. A warm model
+# still credits its 43.1 GiB idle, so the correction only reaches a cold load.
+FLASH_CUDA_SMALL_PEAK_GIB = 68.5
+FLASH_CUDA_LARGE_PEAK_GIB = 76.5
 FLASH_CUDA_PICTURE_GIB = 3.5
 FLASH_CUDA_AUDIO_GIB = 1.0
 FLASH_CUDA_MAX_PICTURES = 9
@@ -54,9 +62,12 @@ FLASH_CUDA_MAX_DIMENSION = 1280
 # still resident when it began, and Flash's own load in it was 47.9 GiB from the baseline.
 # No video to audio of 1152 x 896 ran on Flash, so past 91790 rows, which includes a source of
 # unknown size at the longest length, a video to audio names no figure.
-FLASH_EDIT_LINE = PeakLine(((40508, 62.2), (47932, 67.1)))
-FLASH_EXTEND_LINE = PeakLine(((7442, 50.5), (42770, 62.5), (96250, 83.1)))
-FLASH_SCORE_LINE = PeakLine(((5886, 53.1), (15982, 54.1), (33854, 54.6), (91790, 64.0)))
+# Each point below is its MemAvailable reading plus the measured 18 GiB cold-load
+# correction, because a free-page run pays for cache the old reading reclaimed. See the
+# comment above FLASH_CUDA_SMALL_PEAK_GIB.
+FLASH_EDIT_LINE = PeakLine(((40508, 80.2), (47932, 85.1)))
+FLASH_EXTEND_LINE = PeakLine(((7442, 68.5), (42770, 80.5), (96250, 101.1)))
+FLASH_SCORE_LINE = PeakLine(((5886, 71.1), (15982, 72.1), (33854, 72.6), (91790, 82.0)))
 # A Generate with a reference clip or a sound on Flash: the same Spark est rows as base H3's
 # media line, six steps. Each point takes the larger of the cold load's 48.96 and its reading,
 # keeps 1.5 GiB above it, and rounds up to the next 0.1 GiB.
@@ -79,18 +90,18 @@ FLASH_SCORE_LINE = PeakLine(((5886, 53.1), (15982, 54.1), (33854, 54.6), (91790,
 # measured runs, and each point keeps its own figure.
 FLASH_MEDIA_LINE = PeakLine(
     (
-        (6292, 50.5),
-        (7038, 50.5),
-        (7082, 50.5),
-        (7482, 50.5),
-        (8862, 50.7),
-        (9172, 50.5),
-        (10188, 50.7),
-        (12052, 52.0),
-        (33856, 56.7),
-        (39580, 60.6),
-        (47644, 68.6),
-        (108908, 88.6),
+        (6292, 68.5),
+        (7038, 68.5),
+        (7082, 68.5),
+        (7482, 68.5),
+        (8862, 68.7),
+        (9172, 68.5),
+        (10188, 68.7),
+        (12052, 70.0),
+        (33856, 74.7),
+        (39580, 78.6),
+        (47644, 86.6),
+        (108908, 106.6),
     )
 )
 

@@ -45,8 +45,9 @@ Admission reads each figure in one of three categories, and the operation's `mem
   - an AuK Base CUDA edit on a reference past 24.5 s, on a device that shares the host's memory;
   - a Drama-3 CUDA clone on a reference past 12 s, or an unreadable one;
   - an AuK clone on the Mac on a reference past the rows;
-  - LTX-2.5 with Fast or a LoRA and the prompt pass off or a track, keyframes past 97 frames, and
-    Layout to Render above 1280 x 704 x 49;
+  - LTX-2.5 with Fast or a LoRA and the prompt pass off or a track, and keyframes past 97
+    frames; Layout to Render on the Mac above 1280 x 704 x 49. The Spark ran
+    1280 x 704 x 65 at 74.89 s warm, below;
   - YuE2 CUDA with a token budget past the default (9000, or 4096 for a plan), a guidance other
     than 1 on a generate or a cover, or an nvfp4 plan. These charge the engine's attention cache
     at 0.0001068 GiB a token, twice when the guidance is not 1.

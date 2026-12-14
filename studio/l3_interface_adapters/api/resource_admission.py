@@ -27,10 +27,14 @@ class ResourceAdmission:
         release_evictable: Callable[[str], bool] | None = None,
         warm_release_gib: Callable[[str], float] | None = None,
         release_warm: Callable[[str], None] | None = None,
+        reclaim_cache: Callable[[], None] | None = None,
     ):
         self._memory_headroom = memory_headroom
         self._estimates = estimates
         self._settings = settings
+        # A shared-memory GPU allocates from free pages, not from the file cache. This drops
+        # clean model-file pages before admission gives up or a model is evicted.
+        self._reclaim_cache = reclaim_cache
         self._resident_gib = resident_gib
         self._reclaimable_gib = reclaimable_gib
         self._expendable_gib = expendable_gib
@@ -78,6 +82,12 @@ class ResourceAdmission:
         possible = self._possible_release_gib(backend)
         if possible is not None:
             possible += self._warm_bound(backend)
+        if possible is not None and required_gib > available_gib + possible and self._reclaim_cache is not None:
+            # Free pages the driver cannot take from the file cache before refusing a run
+            # that would fit once they are free.
+            self._reclaim_cache()
+            _total_bytes, available_bytes = self._memory_headroom()
+            available_gib = available_bytes / GIB
         if possible is not None and required_gib > available_gib + possible:
             raise self._refusal(needed_gib, available_gib, estimate_gib)
         if required_gib > total_bytes / GIB:
@@ -110,7 +120,11 @@ class ResourceAdmission:
         return self._memory_headroom()[0] / GIB
 
     def prepare(self, payload: Mapping[str, object], should_stop: Callable[[], bool] = lambda: False) -> None:
-        """Free loaded models until the run fits, then check the measured headroom.
+        """Free loaded models until the run fits, then the file cache, then check the headroom.
+
+        A model goes first: the load that follows reads the cached model files again, so
+        dropping the pages before the eviction would spend the free pages twice. The cache
+        is the room when no model is left, such as before the first load.
 
         With the memory check on, a run may release any other loaded model, expendable
         components first, and last the model it will use, when only a cold load can fit.
@@ -129,15 +143,25 @@ class ResourceAdmission:
         backend = str(payload.get("backend") or "")
         if self._settings.require_memory_estimate() and self._needed(estimate, payload) + OS_RESERVE_GIB > total / GIB:
             self._verify(payload, estimate)
+        trimmed = False
         while self._needed(estimate, payload) + OS_RESERVE_GIB > available / GIB:
             if should_stop():
                 raise Cancelled("The operation was cancelled before it started.")
             before = available
-            if not release(backend):
+            if release(backend):
+                available = self._wait_for_room(estimate, payload, should_stop)
+                if self._reclaim_is_spent(bound, backend, estimate, payload, available, before):
+                    break
+                continue
+            # A warm model goes before the file cache: the load that follows reads the
+            # cached model files again, so dropping them first spends the free pages twice.
+            # With no model left to free, such as before the first load, the cache is the
+            # only room there is.
+            if self._reclaim_cache is None or trimmed:
                 break
-            available = self._wait_for_room(estimate, payload, should_stop)
-            if self._reclaim_is_spent(bound, backend, estimate, payload, available, before):
-                break
+            trimmed = True
+            self._reclaim_cache()
+            _total, available = self._memory_headroom()
         if self._settings.require_memory_estimate():
             available = self._release_the_warm_model(backend, estimate, payload, available, should_stop)
             self._verify(payload, estimate)
