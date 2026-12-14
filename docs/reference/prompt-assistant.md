@@ -1,5 +1,11 @@
 # Prompt Assistant
 
+A video backend declares its writing guide in `prompt_profile`. Match that ID to
+`GET /api/v1/prompts` → `profiles[].id`. Send it as `profile` to Enhance or Refine,
+without sending the video backend ID. The writer host needs only the guide. Legacy
+clients may send `target_model` instead. Each mode declares `min_images` and
+`max_images` for its source pictures. A request may send none of them.
+
 Status: opt-in, MLX and CUDA. The shipped `studio.toml` and `studio.cuda.toml` set
 `visible_language_models = []`, so `uv run studio` starts with no language model offered and
 no download. An operator who names a model gets the Assistant; `uv run studio --prepare`
@@ -127,7 +133,7 @@ installed language plugin too. An installed plugin is imported only when it is v
 |---|---|---|
 | `GET /api/v1/prompts` | none | `selected`, `models[]` (id, inputs, max_images, operations, loaded, ...), `profiles[]` (id, target_models, source, modes[]) |
 | `POST /api/v1/prompts/model` | `{"model": id}` | The same document, with the new selection. The previous model is freed. |
-| `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `reference_labels`, `model`, `duration_seconds`, `custom_instructions` | `prompt`, `note` (empty), `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
+| `POST /api/v1/prompts/enhance` | `prompt`, either `profile` or `target_model`, optional `target_mode`, `images[]`, `reference_labels`, `model`, `duration_seconds`, `custom_instructions` | `prompt`, `note` (empty), `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance. `note` holds one sentence from the model about its change. |
 
 `warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,

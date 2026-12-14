@@ -403,6 +403,7 @@ SHAPES = (
 # A reference run costs five times a text run of the same size: the picture and the track are
 # rows of the same sequence. ESTIMATE above holds the fit.
 CAPABILITIES = VideoCapabilities(
+    prompt_profile="minimax_h3",
     backend_id="minimax_h3",
     name="MiniMax H3",
     badge="NVFP4, 24 fps",

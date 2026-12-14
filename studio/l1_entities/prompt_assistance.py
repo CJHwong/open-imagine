@@ -43,6 +43,7 @@ class PromptAssistRequest:
     """The length of the clip the prompt is for, when the target model needs one."""
     custom_instructions: str = ""
     """The caller's own rules for each prompt. They add to the rules of the operation."""
+    profile: str = ""
 
 
 @dataclass(frozen=True)

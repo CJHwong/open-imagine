@@ -425,6 +425,8 @@ class VideoCapabilities:
     """Whether this runtime's path for reference clips, audio references and source clips
     keeps the private-operation contract. A private run that carries one of them is refused
     until the path is reviewed."""
+    prompt_profile: str = ""
+    """Prompt Assistant profile inherited by variants that share this writing guide."""
 
     def __post_init__(self) -> None:
         check_offer(self.loras, self.max_loras, f"video model {self.backend_id!r}")

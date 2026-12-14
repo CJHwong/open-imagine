@@ -576,6 +576,7 @@ def discovery_schemas() -> dict[str, Any]:
                     "type": "boolean",
                     "description": "Supports optional Fast mode, which can change generated details and motion.",
                 },
+                "prompt_profile": {"type": "string", "description": "Prompt profile ID, or empty when unavailable."},
                 "fast_mode_note": {
                     "type": "string",
                     "description": "What Fast mode changes on this backend. Empty means the LTX-2.5 float16 path.",

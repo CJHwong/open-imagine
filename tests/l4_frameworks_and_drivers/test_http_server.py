@@ -3138,6 +3138,16 @@ def prompt_studio(prompt_profiles):
         studio.shutdown()
 
 
+def test_writer_accepts_a_profile_without_a_video_backend(prompt_studio, prompt_profiles):
+    status, body = prompt_request(
+        prompt_studio.handler, "POST", "/api/v1/prompts/enhance", {"prompt": "A kite", "profile": PROFILE.id}
+    )
+    assert status == 200
+    assert body["profile"] == PROFILE.id
+    assert body["target_model"] == ""
+    prompt_profiles.profile_for.assert_not_called()
+
+
 def test_prompt_routes_describe_enhance_select_and_refine_on_the_shared_model_slot(prompt_studio):
     handler = prompt_studio.handler
     path = "/api/v1/prompts"
