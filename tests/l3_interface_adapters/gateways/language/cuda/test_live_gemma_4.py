@@ -40,14 +40,16 @@ def writer():
     return gemma_4_e4b.gemma4_e4b_language_model(config)
 
 
-def test_live_gemma_4_e4b_serves_a_shared_guide_from_the_prefix_cache():
+def test_live_gemma_4_e4b_reads_the_guide_again_without_a_cached_prefix():
+    """Gemma 4's hybrid cache has no crop, so the CUDA child drops it and the second request
+    reads the guide again. The MLX provider keeps the model's checkpoint cache."""
     model = writer()
     try:
         model.prepare()
         first = model.generate(GUIDE, "Write one sentence about a red kite over a hill.", (), 64, lambda: False)
         second = model.generate(GUIDE, "Write one sentence about a boat on a lake.", (), 64, lambda: False)
         assert first.cached_prompt_tokens == 0
-        assert second.cached_prompt_tokens > 0
+        assert second.cached_prompt_tokens == 0
         for reply in (first, second):
             assert reply.text.strip()
             assert not reply.truncated

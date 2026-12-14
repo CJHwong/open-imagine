@@ -592,10 +592,15 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
 The CUDA Prompt Assistant offers `gemma_4_e4b` beside Qwen3 4B and Gemma 3 12B. It loads the
 official `google/gemma-4-E4B-it` repository in bf16 through transformers 5.24.1, in the same
 pinned PEP 723 child as the other CUDA writers. It reads text and up to 9 pictures, uses the
-model's chat template with thinking off, removes a `<|channel>` to `<channel|>` thought block,
-and keeps the prefix cache across requests. Its weights are one safetensors file of
-15,992,595,884 bytes (14.9 GiB); the credit is that weight total, and the 20 GiB budget is an
-allowance, not a measured idle peak.
+model's chat template with thinking off, and removes a `<|channel>` to `<channel|>` thought
+block. Its weights are one safetensors file of 15,992,595,884 bytes (14.9 GiB); the credit is
+that weight total, and the 20 GiB budget is an allowance, not a measured idle peak.
+
+On 2026-12-14 the live test loaded the real weights on the Spark. A text answer read 2,564
+tokens in 0.47 s of prefill and peaked at 15.25 GiB; a picture answer named the two scenes
+it was given. Gemma 4's hybrid cache has no crop, so the CUDA child drops it: a repeated
+request reads the whole guide again and reports 0 cached tokens. The MLX provider keeps the
+model's checkpoint cache. This is a CUDA limit, not a load fault.
 
 | Item | Value |
 | --- | --- |
@@ -606,8 +611,8 @@ allowance, not a measured idle peak.
 | Prepare | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run studio --config studio.cuda.toml --prepare`, with `gemma_4_e4b` named in `visible_language_models` |
 | Live test | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run pytest -m live tests/l3_interface_adapters/gateways/language/cuda/test_live_gemma_4.py` on the Spark, with no other GPU job |
 
-The live test is pending as of this record. The provider wiring, child payload, image limit,
-truncation, prefix cache and failure handling are unit-tested with a mocked engine.
+The provider wiring, child payload, image limit, truncation and failure handling are
+unit-tested with a mocked engine; the text, picture and cache-gap behavior is live-tested.
 
 ## Next steps
 
