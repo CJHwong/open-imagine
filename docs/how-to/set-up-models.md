@@ -89,8 +89,8 @@ H3 ships with Studio. Follow its [pinned engine and weight setup](../../studio/l
 It clones the engine at its pinned commit and downloads the pre-quantized MLX pack
 [`pipenetwork/MiniMax-H3-MLX-8bit`](https://huggingface.co/pipenetwork/MiniMax-H3-MLX-8bit/tree/e55f97c8ebf340066de8d6b4554a2a6767fe54e9)
 at revision `e55f97c8ebf340066de8d6b4554a2a6767fe54e9` into `h3-dit-q8`. The pack is 35.3 GB
-and needs no local quantization. Then add `minimax_h3` to `visible_video_backends`, or use
-`--all-backends`.
+and needs no local quantization. The shipped `studio.toml` lists `minimax_h3` beside Flash;
+until these weights are on disk, a run answers with the setup gap.
 Keep `uv` on the server's PATH, including for its child processes, as the Drama-3 section says.
 The worker's PEP 723 header pins the engine's packages, so `uv` builds and caches that environment.
 The engine itself stays a source checkout. No model plugin installation is needed.
