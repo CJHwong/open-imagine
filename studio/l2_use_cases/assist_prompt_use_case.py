@@ -32,9 +32,12 @@ from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileG
 from studio.l2_use_cases.prompt_assistant_instructions import (
     asks_for_replacement,
     clean_answer,
+    merge_sections,
     missing_text,
     missing_text_warning,
     quoted_lines,
+    section_names,
+    split_change_note,
     system_text,
     tagged_lines,
     user_text,
@@ -161,7 +164,10 @@ class AssistPromptUseCase:
         # The guide is read before the claim: a guide that is not prepared frees no model.
         guide = self._profiles.guide(profile.id, mode.id)
         capabilities = model.capabilities()
-        system = system_text(request.operation, guide)
+        # A prompt with named sections: the model writes the sections that change only.
+        existing = request.prompt.strip()
+        sections = section_names(existing) if request.operation == REFINE else ()
+        system = system_text(request.operation, guide, bool(sections))
         user = user_text(
             request.operation,
             request.prompt,
@@ -169,6 +175,7 @@ class AssistPromptUseCase:
             mode,
             len(request.images),
             request.duration_seconds,
+            sections,
         )
         # The claim frees the models this one does not fit beside, and keeps this one if it
         # is already resident: that is what makes a second request a warm start.
@@ -182,9 +189,7 @@ class AssistPromptUseCase:
                 f"{capabilities.name} reached its {capabilities.max_output_tokens}-token answer budget before the end "
                 "of the prompt. Raise max_tokens in its studio.toml section, or ask for a shorter clip."
             )
-        prompt = clean_answer(reply.text)
-        if not prompt:
-            raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
+        prompt, note = self._answer(request.operation, capabilities, existing, sections, reply.text)
         protected = list(quoted_lines(request.prompt, request.instruction))
         if request.operation == REFINE and not asks_for_replacement(request.instruction):
             protected += [line for line in tagged_lines(request.prompt) if line not in protected]
@@ -197,13 +202,19 @@ class AssistPromptUseCase:
                 retry = self._generate(model, capabilities, system, user, request.images)
             except Exception:
                 retry = None
-            if retry is not None:
-                retry_prompt = clean_answer(retry.text)
-                if retry_prompt and not retry.truncated:
-                    reply, prompt = retry, retry_prompt
+            if retry is not None and not retry.truncated:
+                try:
+                    retry_prompt, retry_note = self._answer(
+                        request.operation, capabilities, existing, sections, retry.text
+                    )
+                except InvalidJob:
+                    pass
+                else:
+                    reply, prompt, note = retry, retry_prompt, retry_note
                     missing = missing_text(prompt, tuple(protected))
         return PromptAssistResult(
             prompt=prompt,
+            note=note,
             operation=request.operation,
             language_model=model_id,
             profile=profile.id,
@@ -223,6 +234,26 @@ class AssistPromptUseCase:
             peak_memory_gib=reply.peak_memory_gib,
             warning=missing_text_warning(missing) if missing else "",
         )
+
+    @staticmethod
+    def _answer(
+        operation: str, capabilities: LanguageCapabilities, existing: str, sections: tuple[str, ...], text: str
+    ) -> tuple[str, str]:
+        """The prompt and the change note of an answer, or a refusal of an answer that holds no prompt."""
+        prompt, note = clean_answer(text), ""
+        if operation == REFINE:
+            # The note is an account for the user. It is not a part of the prompt.
+            prompt, note = split_change_note(prompt)
+        if sections and prompt:
+            prompt, changed = merge_sections(existing, prompt)
+            if not changed:
+                raise InvalidJob(
+                    f"{capabilities.name} changed no section of the prompt. Say the change in other words, "
+                    "or try another model."
+                )
+        if not prompt:
+            raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
+        return prompt, note
 
     def _generate(
         self,

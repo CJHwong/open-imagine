@@ -71,6 +71,9 @@ class PromptAssistResult:
     generated_tokens: int
     images: int
     peak_memory_gib: float | None = None
+    note: str = ""
+    """Refine only: one sentence from the model that tells what it changed. Empty when the
+    model wrote none. The model can be wrong; the difference of the two prompts is the fact."""
     warning: str = ""
     """A reason to read the prompt before using it, such as a quoted line the model moved
     out of its dialogue tag. The prompt is still returned: the warning names the line."""

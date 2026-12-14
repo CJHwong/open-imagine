@@ -52,6 +52,10 @@ _RESULT = {
     "type": "object",
     "properties": {
         "prompt": {"type": "string"},
+        "note": {
+            "type": "string",
+            "description": "Refine: one sentence from the model about its change. Empty when the model wrote none",
+        },
         "operation": {"enum": ["enhance", "refine"]},
         "model": {"type": "string"},
         "profile": {"type": "string"},

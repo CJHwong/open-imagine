@@ -50,20 +50,62 @@ Write the best prompt for the request, in the structure the guide gives for the 
 - If pictures are attached, read them. Refer to each by its label as the guide says.
 - Output the prompt only. No preamble, no notes, no Markdown code fences."""
 
-REFINE_RULES = """\
+_REFINE_CONTENT_RULES = """\
+- Change only what the instruction asks for. Keep every other fact, also a fact that an
+  earlier revision added, such as an action or its time.
+- Write the result, not the revision. Describe what the video shows. Do not write words
+  such as "now", "instead of", "changed", "original" or "as before" about the edit.
+- If the instruction changes something the prompt already states, replace that statement in
+  each place that states it. For example, a camera move replaces "Fixed camera"; do not keep both.
+- The parts of the prompt must agree. If a part states the thing that changes, such as a
+  summary or a list of shots, revise it too. Do not touch a part that does not state it.
+- A change of the picture does not change a sound or music part. A change of the sound
+  does not change a picture part.
+- A time in the instruction is exact. Write the same value in the guide's notation:
+  3 seconds is 00:03.000. Do not move a time that the instruction does not name.
+- A cut to another framing starts a new shot. Give it the guide's next shot label, such
+  as [Shot 2], with its start time, and revise each list of shots. Do not invent a shot,
+  an action or an object that the instruction does not ask for.
+- The instruction can be in another language. Keep the language of the existing prompt.
+- If the change touches timing, keep the total duration.
+- If pictures are attached, read them only where the instruction refers to them."""
+
+REFINE_RULES = f"""\
 TASK: REFINE
 Revise the existing prompt as the instruction says.
-- Change only what the instruction asks for. Copy every other sentence word for word.
-- If the instruction changes something the prompt already states, replace that statement.
-  For example, a camera move replaces "Fixed camera"; do not keep both.
-- Keep the structure, field names, labels and order of the existing prompt.
-- If the change touches timing, keep the total duration.
-- If pictures are attached, read them only where the instruction refers to them.
-- Output the whole revised prompt only. No preamble, no notes, no Markdown code fences."""
+{_REFINE_CONTENT_RULES}
+- Copy every sentence that does not change word for word. Keep the structure, field names,
+  labels and order of the existing prompt.
+- Output the whole revised prompt. No preamble, no Markdown code fences.
+- After the prompt, write one last line that starts with CHANGE: and tells in one short
+  sentence what you changed. Use at most 20 words. Write no other notes."""
+
+# For a prompt with named sections. The model writes the sections that change, and the
+# studio keeps each other section as it is, so no other text can change.
+REFINE_SECTION_RULES = f"""\
+TASK: REFINE SECTIONS
+Revise the existing prompt as the instruction says. The request lists the sections of the prompt.
+{_REFINE_CONTENT_RULES}
+- Output only the sections that change. Start each with its name and a colon, as in the
+  existing prompt, then write the whole new text of that section. In it, copy every
+  sentence that does not change word for word.
+- Do not output a section that stays the same. The studio keeps it.
+- No preamble, no Markdown code fences.
+- After the sections, write one last line that starts with CHANGE: and tells in one short
+  sentence what you changed. Use at most 20 words. Write no other notes."""
+
+# The last line of a Refine answer: the model's own account of its change. Some models
+# put Markdown marks around the label.
+_CHANGE_LINE = re.compile(r"^[\s*_#>`-]*changes?[*_`]*\s*:[*_`\s]*(.*?)[*_`\s]*$", re.IGNORECASE)
+MAX_NOTE_CHARACTERS = 240
 
 
-def system_text(operation: str, guide: PromptGuide) -> str:
-    rules = ENHANCE_RULES if operation == ENHANCE else REFINE_RULES
+# A section starts with a field name and a colon at the start of a line: `summary:`.
+_SECTION_HEAD = re.compile(r"^([a-z][a-z0-9_]*):[ \t]*(.*)$")
+
+
+def system_text(operation: str, guide: PromptGuide, sectioned: bool = False) -> str:
+    rules = ENHANCE_RULES if operation == ENHANCE else REFINE_SECTION_RULES if sectioned else REFINE_RULES
     return f"{GUIDE_HEADER}\n\n<guide>\n{guide.text.strip()}\n</guide>\n\n{rules}"
 
 
@@ -74,6 +116,7 @@ def user_text(
     mode: ProfileMode,
     images: int,
     duration_seconds: float | None,
+    sections: tuple[str, ...] = (),
 ) -> str:
     lines = [f"Mode: {mode.id.upper()} ({mode.label})"]
     if duration_seconds is not None:
@@ -86,6 +129,8 @@ def user_text(
             f"No pictures are attached. In this mode a picture is {mode.images}. "
             "Keep each picture label, subject label and subject description of the prompt as it is."
         )
+    if sections:
+        lines.append(f"Sections of the existing prompt, in order: {', '.join(sections)}.")
     if operation == ENHANCE:
         lines += ["", "Request:", prompt.strip()]
     else:
@@ -163,3 +208,65 @@ def clean_answer(text: str) -> str:
         # The fence's language tag, such as ```text, is not part of the prompt.
         answer = rest if first.strip().isalnum() or not first.strip() else answer
     return answer.strip()
+
+
+def split_change_note(answer: str) -> tuple[str, str]:
+    """The prompt and the note of a Refine answer. The note is empty when the model wrote none.
+
+    Only the last line can be the note, so a line of the prompt that starts with the same
+    word stays in the prompt."""
+    body, _, last = answer.strip().rpartition("\n")
+    found = _CHANGE_LINE.match(last)
+    if found is None:
+        return answer.strip(), ""
+    note = " ".join(found.group(1).split())
+    if len(note) > MAX_NOTE_CHARACTERS:
+        note = note[: MAX_NOTE_CHARACTERS - 1].rstrip() + "…"
+    return body.strip(), note
+
+
+def section_names(prompt: str) -> tuple[str, ...]:
+    """The names of the sections of a prompt, in order. Empty when the prompt has fewer
+    than two, or a name two times: such a prompt is revised as a whole."""
+    names = tuple(found.group(1) for line in prompt.split("\n") if (found := _SECTION_HEAD.match(line)))
+    return names if len(names) >= 2 and len(set(names)) == len(names) else ()
+
+
+def _sections(text: str, names: tuple[str, ...]) -> tuple[list[str], dict[str, list[str]]]:
+    """The lines before the first section, and the lines of each section with its head line.
+    Only a name of `names` starts a section, so a line of a section that looks like a head stays in it."""
+    before: list[str] = []
+    found: dict[str, list[str]] = {}
+    current = before
+    for line in text.split("\n"):
+        head = _SECTION_HEAD.match(line)
+        if head and head.group(1) in names and head.group(1) not in found:
+            current = found[head.group(1)] = []
+        current.append(line)
+    return before, found
+
+
+def merge_sections(prompt: str, answer: str) -> tuple[str, tuple[str, ...]]:
+    """The prompt with the sections of the answer in place of its own, and their names.
+
+    Each section that the answer does not hold stays as it is, character for character.
+    A new section keeps the layout of the old one: its text on the head line or below it,
+    and the empty lines after it."""
+    names = section_names(prompt)
+    before, old = _sections(prompt, names)
+    _, new = _sections(answer, names)
+    changed = []
+    lines = list(before)
+    for name in names:
+        kept = old[name]
+        if name in new:
+            text = "\n".join(new[name]).split(":", 1)[1].strip()
+            inline = bool(kept[0].split(":", 1)[1].strip())
+            fresh = [f"{name}: {text}"] if inline else [f"{name}:", *text.split("\n")]
+            gap = len(kept) - len("\n".join(kept).rstrip("\n").split("\n"))
+            fresh += [""] * gap
+            if "\n".join(fresh).split() != "\n".join(kept).split():
+                changed.append(name)
+                kept = fresh
+        lines += kept
+    return "\n".join(lines), tuple(changed)
