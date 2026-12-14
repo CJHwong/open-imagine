@@ -53,10 +53,11 @@ the local file must be checked against it once the download finishes.
 | `tokenizer.json` | 32,156,428 | `91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc` |
 | `tokenizer_config.json` | 3,082 | `9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633` |
 
-Download state at the last check (2026-12-14 21:33 Spark time): 12,091,161,454 of
+Download state at the last check (2026-12-14 21:34 Spark time): 12,091,161,454 of
 15,992,595,884 bytes. The fetch process (pid 1471953) was still running but had stopped
-writing at 21:30:53. Resume the same command after the process ends or is stopped. The studio
-prepare path resumes the same partial file.
+writing at 21:30:53. Resume the same command after the process ends or is stopped, then check
+the weight file's SHA-256 against the Hub value above. The studio prepare path uses the same
+`snapshot_download` call.
 
 ## The live run
 
