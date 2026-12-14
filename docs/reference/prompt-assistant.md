@@ -15,9 +15,12 @@ has two operations:
 - **Refine** changes an existing prompt as an instruction says. Every part that the instruction
   does not name stays word for word.
 
-Both operations run a deterministic dialogue check. Every line inside double quotes in the
-request must appear inside a `<d>` tag of the answer. A miss is retried once with the same
-request; a second miss keeps the answer and adds a `warning` that names the line.
+Both operations run a deterministic check that protected text survives. Every text inside
+double quotes in the request must appear verbatim in the answer, and a Refine keeps each
+`<d>` line of the existing prompt unless the instruction asks for a replacement. A miss is
+retried once with the same request; a second miss keeps the answer and adds a `warning` that
+names the text. The check does not decide which quotes are spoken: a sign's words stay
+visible text, and the model decides where they belong.
 
 ## Three concepts, kept apart
 
@@ -44,7 +47,7 @@ as they are.
 | Each profile mode reads `SKILL.md` and the one reference that the skill's own workflow names for that mode. | It follows the skill: base modes read `base-en.txt`, Ref2VA reads `ref-en.txt`. Both references for every request would add about 6,000 tokens of rules for another mode. | A future skill revision that changes its workflow needs a new mode table. |
 | Fetch the official skill at a pinned revision and check each file's SHA-256. Do not copy it into this repository. | The skill is under the MiniMax H3 Community License. This repository is MIT and public. Pinning by digest makes the guide reproducible. | The first prepare on a new machine needs network access to `raw.githubusercontent.com`. |
 | Fetch the guide and the weights only in prepare, in a child process. The request reads the verified cache. | A request must not block on a download, and a Cancel cannot kill a download on the studio's own thread. | A studio that was never prepared answers 503, and a first prepare needs network and free disk. |
-| Retry once when a quoted line is not in a `<d>` tag, then warn and keep the answer. | Qwen3 4B translates a quoted line in many runs. One retry recovers some of them; a warning names the rest without hiding the prompt. | A retry can double a request's decode time when the first answer misses. |
+| Check that quoted and protected text survives, retry once, then warn and keep the answer. | Qwen3 4B translates a quoted line in many runs, and a Refine can drop a tagged line. One retry recovers some of them; a warning names the rest without hiding the prompt. | A retry can double a request's decode time when the first answer misses. |
 | Synchronous HTTP routes, no operation record. | A prompt takes seconds. The caller waits for the text. | No cancel route and no progress poll in this POC. The request still takes the queue's one slot and answers 409 while a queued or running operation owns it. |
 | Refuse unsupported input before the lock. | An unknown model, an operation the model does not serve, pictures for a text-only model, a mode that takes no pictures: each costs nothing and frees no other model. | None. |
 
@@ -119,8 +122,9 @@ installed language plugin too. An installed plugin is imported only when it is v
 | `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `model`, `duration_seconds` | `prompt`, `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance |
 
-`warning` is empty unless a quoted line of the request is missing from the answer's `<d>`
-tags after one retry. The prompt is still in the answer, and the warning names the line.
+`warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,
+is missing from the answer after one retry. The prompt is still in the answer, and the
+warning names the text.
 
 `images` is an array of base64 strings or data URLs, labelled `<Picture 1>`, `<Picture 2>` in
 order. Without `target_mode`, the profile picks `default_mode` (`t2va`), or `image_mode`
@@ -157,7 +161,7 @@ sequenceDiagram
     U->>M: load() from the prepared folder (cold start only if not resident)
     U->>M: generate(guide + rules, request, pictures)
     M-->>U: text, tokens, time to first token, decode time
-    U->>U: quoted lines missing from a <d> tag? retry once, then warn
+    U->>U: quoted or protected text missing? retry once, then warn
     U-->>H: prompt, warning, cold_start, timings
     H-->>C: 200
 ```

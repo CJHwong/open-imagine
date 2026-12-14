@@ -10,12 +10,31 @@ import re
 from studio.l1_entities.language_capabilities import ENHANCE
 from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide
 
-# A quoted line in the request, such as `She says "Two more minutes!"`. The task treats
-# every such line as dialogue, because the user quotes it to be spoken.
+# Quoted text in the request. It may be a spoken line or the visible words on a sign, so the
+# check asks only that the words survive. It does not decide which of them are spoken.
 _QUOTED_LINE = re.compile(r'"([^"\n]+)"')
-# The reply keeps spoken words in the guide's own tag. The tag may hold a note beside the
-# words, such as a language marker, so the check looks inside the whole tag.
+# The guide's tag for spoken words.
 _DIALOGUE_TAG = re.compile(r"<d>(.*?)</d>", re.IGNORECASE | re.DOTALL)
+# An instruction that asks to replace an existing line. Such a line is not protected: the
+# user asked for the change, so the old words are allowed to go.
+_REPLACEMENT_CUES = (
+    "replace",
+    "rewrite the line",
+    "change the line",
+    "say instead",
+    "instead of",
+    "改成",
+    "換成",
+    "改為",
+    "換為",
+    "取代",
+    "替換",
+    "刪掉",
+    "刪除",
+    "変更",
+    "置き換え",
+    "差し替え",
+)
 
 GUIDE_HEADER = (
     "You are a prompt writer. The guide below is the official prompting guide of the "
@@ -35,6 +54,8 @@ REFINE_RULES = """\
 TASK: REFINE
 Revise the existing prompt as the instruction says.
 - Change only what the instruction asks for. Copy every other sentence word for word.
+- If the instruction changes something the prompt already states, replace that statement.
+  For example, a camera move replaces "Fixed camera"; do not keep both.
 - Keep the structure, field names, labels and order of the existing prompt.
 - If the change touches timing, keep the total duration.
 - If pictures are attached, read them only where the instruction refers to them.
@@ -72,36 +93,61 @@ def user_text(
     return "\n".join(lines)
 
 
-def quoted_lines(*texts: str) -> tuple[str, ...]:
-    """The distinct lines inside double quotes, in the order the request gives them.
+def _fold(text: str) -> str:
+    return " ".join(text.split())
 
-    The task defines a quoted line as text inside double quotes. Whitespace is folded to
+
+def quoted_lines(*texts: str) -> tuple[str, ...]:
+    """The distinct texts inside double quotes, in the order the request gives them.
+
+    The task defines a quoted text as anything inside double quotes. It does not decide
+    whether the text is spoken: a sign's words are quoted too. Whitespace is folded to
     single spaces, so a line that wraps in the request still matches the reply.
     """
     lines: list[str] = []
     for text in texts:
         for match in _QUOTED_LINE.finditer(text):
-            line = " ".join(match.group(1).split())
+            line = _fold(match.group(1))
             if line and line not in lines:
                 lines.append(line)
     return tuple(lines)
 
 
-def missing_dialogue(answer: str, quoted: tuple[str, ...]) -> tuple[str, ...]:
-    """The quoted lines that do not appear inside a `<d>` tag of the answer.
+def tagged_lines(prompt: str) -> tuple[str, ...]:
+    """The distinct texts inside the prompt's `<d>` tags, in order.
 
-    A line matches when it is a substring of a tag's text, so a tag may add a language
-    note beside the words. The match is case-sensitive: the guide asks for the words
-    verbatim, and a translation or a recased line is not the request's line.
+    A Refine request protects these unless its instruction asks for a replacement. The tag
+    may hold a language note beside the words, and the whole content is the protected text.
     """
-    spoken = [" ".join(match.split()) for match in _DIALOGUE_TAG.findall(answer)]
-    return tuple(line for line in quoted if not any(line in one for one in spoken))
+    lines: list[str] = []
+    for match in _DIALOGUE_TAG.findall(prompt):
+        line = _fold(match)
+        if line and line not in lines:
+            lines.append(line)
+    return tuple(lines)
 
 
-def dialogue_warning(missing: tuple[str, ...]) -> str:
-    """One sentence that names every quoted line the model failed to keep in a `<d>` tag."""
+def asks_for_replacement(instruction: str) -> bool:
+    """Whether the instruction asks to replace an existing line, so the old line may go."""
+    folded = instruction.casefold()
+    return any(cue in folded for cue in _REPLACEMENT_CUES)
+
+
+def missing_text(answer: str, lines: tuple[str, ...]) -> tuple[str, ...]:
+    """The protected texts that do not appear anywhere in the answer.
+
+    Presence is the check, not a `<d>` tag. A quoted sign must stay a sign; requiring a
+    tag would make the model speak it. The match is case-sensitive: the guide asks for
+    the words verbatim, and a translation or a recased line is not the request's text.
+    """
+    folded = _fold(answer)
+    return tuple(line for line in lines if line not in folded)
+
+
+def missing_text_warning(missing: tuple[str, ...]) -> str:
+    """One sentence that names every protected text the model dropped or rewrote."""
     lines = "; ".join(f'"{line}"' for line in missing)
-    return f"The model did not keep the quoted line(s) inside a <d> tag: {lines}. The prompt was kept as written."
+    return f"The model did not keep the quoted text verbatim: {lines}. The prompt was kept as written."
 
 
 def clean_answer(text: str) -> str:
