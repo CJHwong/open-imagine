@@ -27,10 +27,14 @@ class ResourceAdmission:
         release_evictable: Callable[[str], bool] | None = None,
         warm_release_gib: Callable[[str], float] | None = None,
         release_warm: Callable[[str], None] | None = None,
+        reclaim_cache: Callable[[], None] | None = None,
     ):
         self._memory_headroom = memory_headroom
         self._estimates = estimates
         self._settings = settings
+        # A shared-memory GPU allocates from free pages, not from the file cache. This drops
+        # clean model-file pages before admission gives up or a model is evicted.
+        self._reclaim_cache = reclaim_cache
         self._resident_gib = resident_gib
         self._reclaimable_gib = reclaimable_gib
         self._expendable_gib = expendable_gib
@@ -78,6 +82,12 @@ class ResourceAdmission:
         possible = self._possible_release_gib(backend)
         if possible is not None:
             possible += self._warm_bound(backend)
+        if possible is not None and required_gib > available_gib + possible and self._reclaim_cache is not None:
+            # Free pages the driver cannot take from the file cache before refusing a run
+            # that would fit once they are free.
+            self._reclaim_cache()
+            _total_bytes, available_bytes = self._memory_headroom()
+            available_gib = available_bytes / GIB
         if possible is not None and required_gib > available_gib + possible:
             raise self._refusal(needed_gib, available_gib, estimate_gib)
         if required_gib > total_bytes / GIB:
@@ -129,6 +139,11 @@ class ResourceAdmission:
         backend = str(payload.get("backend") or "")
         if self._settings.require_memory_estimate() and self._needed(estimate, payload) + OS_RESERVE_GIB > total / GIB:
             self._verify(payload, estimate)
+        if self._reclaim_cache is not None and self._needed(estimate, payload) + OS_RESERVE_GIB > available / GIB:
+            # Clean model-file pages cost a re-read; evicting a warm model costs its load.
+            # Free the pages first, and let the measurement that follows decide.
+            self._reclaim_cache()
+            _total, available = self._memory_headroom()
         while self._needed(estimate, payload) + OS_RESERVE_GIB > available / GIB:
             if should_stop():
                 raise Cancelled("The operation was cancelled before it started.")
