@@ -23,6 +23,8 @@ The model picker describes each model's main use in one sentence. Its descriptio
 | YuE2 | [YuE2 model documentation](https://github.com/multimodal-art-projection/YuE) |
 | Qwen3 4B Instruct 2507 | [Qwen3 model card](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) |
 | Gemma 3 12B IT | [Gemma 3 model card](https://huggingface.co/google/gemma-3-12b-it) |
+| Gemma 4 E4B IT | [Gemma 4 E4B model card](https://huggingface.co/google/gemma-4-E4B-it) |
+| Gemma 4 26B-A4B IT | [Gemma 4 26B-A4B model card](https://huggingface.co/google/gemma-4-26B-A4B-it) |
 
 These descriptions do not list every limit. The table and runtime capabilities below define the application's available controls.
 MiniMax H3 keeps its experimental warning in both languages of the model picker.
@@ -148,13 +150,19 @@ downloads nothing.
 |---|---|---|---|---|
 | Qwen3 4B Instruct 2507 | `qwen3_4b_instruct` | MLX (4-bit) and CUDA (bf16) | Text | Yes, for speed |
 | Gemma 3 12B IT | `gemma_3_12b` | MLX (4-bit) and CUDA (bf16) | Text and up to 4 pictures | No, the dialogue-safe choice |
+| Gemma 4 E4B IT, 4-bit | `gemma_4_e4b` | MLX | Text and up to 9 pictures | No; offered only when named |
+| Gemma 4 26B-A4B IT, 4-bit | `gemma_4_26b_a4b` | MLX | Text and up to 9 pictures | No; offered only when named |
 
 On MLX, Qwen3 4B answers a warm request in about 5 seconds and holds about 4.2 GiB idle.
 Gemma 3 12B answers in about 13 seconds, reads pictures natively, and holds about 9.7 GiB
 idle. On CUDA both models run in a pinned child: Qwen3 4B peaks at about 8.4 GiB, and Gemma
-3 12B has about 24 GB of bf16 weights and is not yet measured on CUDA. Qwen3 4B sometimes translates a quoted English line into Chinese; the request
-check catches it, retries once, and warns. [Prompt Assistant](prompt-assistant.md) has the
-measured table, the API and the remaining limits.
+3 12B has about 24 GB of bf16 weights and is not yet measured on CUDA. Gemma 4 E4B and Gemma
+4 26B-A4B write only the sections that a Refine changes, and keep a checkpoint cache in
+memory. They hold about 6.3 GiB and 17.5 GiB, and a file offers them only when
+`visible_language_models` names them. Qwen3 4B sometimes translates a quoted English line
+into Chinese; the request check catches it, retries once, and warns.
+[Prompt Assistant](prompt-assistant.md) has the measured table, the API and the remaining
+limits.
 
-The weights take their own licenses: Qwen3 4B is Apache-2.0, and Gemma 3 is under the Gemma
-Terms of Use. See [model licenses](model-licenses.md).
+The weights take their own licenses: Qwen3 4B and Gemma 4 are Apache-2.0, and Gemma 3 is under
+the Gemma Terms of Use. See [model licenses](model-licenses.md).

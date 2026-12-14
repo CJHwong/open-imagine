@@ -2,7 +2,7 @@
 
 import binascii
 import io
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from typing import Any
 
@@ -20,7 +20,17 @@ from studio.l2_use_cases.select_language_model_use_case import (
 from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
 
 ENHANCE_FIELDS = frozenset(
-    {"prompt", "target_model", "target_mode", "images", "model", "duration_seconds", "reference_labels"}
+    {
+        "prompt",
+        "profile",
+        "target_model",
+        "target_mode",
+        "images",
+        "model",
+        "duration_seconds",
+        "reference_labels",
+        "custom_instructions",
+    }
 )
 REFINE_FIELDS = ENHANCE_FIELDS | {"instruction"}
 MAX_IMAGES = 16
@@ -32,11 +42,11 @@ class PromptAssistantController:
         self._assist = assist
         self._models = models
 
-    def enhance(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        return self._run(ENHANCE, payload, ENHANCE_FIELDS)
+    def enhance(self, payload: Mapping[str, Any], should_stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        return self._run(ENHANCE, payload, ENHANCE_FIELDS, should_stop)
 
-    def refine(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        return self._run(REFINE, payload, REFINE_FIELDS)
+    def refine(self, payload: Mapping[str, Any], should_stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        return self._run(REFINE, payload, REFINE_FIELDS, should_stop)
 
     def describe(self) -> dict[str, Any]:
         return _description(self._models.describe())
@@ -50,7 +60,9 @@ class PromptAssistantController:
             raise InvalidJob("model must name a language model")
         return _description(self._models.select(model))
 
-    def _run(self, operation: str, payload: Mapping[str, Any], fields: frozenset[str]) -> dict[str, Any]:
+    def _run(
+        self, operation: str, payload: Mapping[str, Any], fields: frozenset[str], should_stop: Callable[[], bool]
+    ) -> dict[str, Any]:
         # An unknown field is refused, not ignored: a misspelt `instructions` would otherwise
         # refine nothing in silence.
         unknown = sorted(set(payload) - fields)
@@ -66,16 +78,20 @@ class PromptAssistantController:
             operation=operation,
             prompt=_text(payload, "prompt"),
             instruction=_text(payload, "instruction"),
+            profile=_text(payload, "profile"),
             target_model=_text(payload, "target_model"),
             target_mode=_text(payload, "target_mode").lower(),
             images=images,
             references=_references(payload.get("reference_labels"), len(images)),
             language_model=_text(payload, "model"),
             duration_seconds=float(duration) if duration is not None else None,
+            custom_instructions=_text(payload, "custom_instructions"),
         )
-        if not request.target_model:
+        if request.profile and request.target_model:
+            raise InvalidJob("Send either profile or target_model, not both.")
+        if not request.target_model and not request.profile:
             raise InvalidJob("target_model must name the generation model the prompt is for, such as minimax_h3")
-        return _result(self._assist.execute(request))
+        return _result(self._assist.execute(request, should_stop))
 
 
 def _text(payload: Mapping[str, Any], key: str) -> str:
@@ -155,6 +171,7 @@ def _image(blob: str) -> ReferenceImage:
 def _result(result: PromptAssistResult) -> dict[str, Any]:
     return {
         "prompt": result.prompt,
+        "note": result.note,
         "operation": result.operation,
         "model": result.language_model,
         "profile": result.profile,
@@ -206,6 +223,7 @@ def _description(description: PromptAssistantDescription) -> dict[str, Any]:
                         "label": mode.label,
                         "documents": list(mode.documents),
                         "images": mode.images,
+                        "min_images": mode.min_images,
                         "max_images": mode.max_images,
                     }
                     for mode in profile.modes

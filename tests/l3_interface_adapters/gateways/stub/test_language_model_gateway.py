@@ -18,7 +18,7 @@ def test_the_stub_exposes_the_declared_capabilities_and_echoes_the_task_and_pict
     refine = model.generate("TASK: REFINE", "Make it red", (ReferenceImage(b"picture", 4, 4),), 32, lambda: False)
 
     assert enhance.text == "[stub writer ENHANCE, 0 picture(s)]\nA kite"
-    assert refine.text == "[stub writer REFINE, 1 picture(s)]\nMake it red"
+    assert refine.text == "[stub writer REFINE, 1 picture(s)]\nMake it red\nCHANGE: The stub changed nothing."
     assert refine.prompt_tokens == 5
     assert refine.generated_tokens == len(refine.text.split())
     model.release()

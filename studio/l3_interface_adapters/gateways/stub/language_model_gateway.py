@@ -42,6 +42,9 @@ class StubLanguageModelGateway(LanguageModelGateway):
         self._loaded = True
         task = "REFINE" if "TASK: REFINE" in system else "ENHANCE"
         text = f"[stub {self._capabilities.backend_id} {task}, {len(images)} picture(s)]\n{user}"
+        if task == "REFINE":
+            # A real model ends a Refine answer with its own account of the change.
+            text += "\nCHANGE: The stub changed nothing."
         return LanguageReply(
             text=text,
             prompt_tokens=len(system.split()) + len(user.split()),

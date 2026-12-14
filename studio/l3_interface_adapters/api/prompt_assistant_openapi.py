@@ -9,13 +9,14 @@ GUIDANCE = {
     ),
     "enhancePrompt": (
         "Write a prompt for a target generation model from a loose request, by that model's official prompting guide. "
-        "Send target_model, such as minimax_h3. Without target_mode, the profile picks its text mode, or its "
+        "Send profile from video capabilities (prompt_profile) or a legacy target_model. Without target_mode, the profile picks its text mode, or its "
         "reference mode when images are sent. Images go only to a model that lists image in its inputs; any other "
-        "model answers 400 and the request is not run. Answers in the request; the first request loads the model."
+        "model answers 400 and the request is not run. Answers in the request; the first request loads the model. "
+        "Send custom_instructions to add your own rules to each prompt."
     ),
     "refinePrompt": (
         "Change an existing prompt as an instruction says. Every part the instruction does not name stays word for "
-        "word. Send prompt (the existing prompt), instruction and target_model."
+        "word. Send prompt (the existing prompt), instruction and either profile or target_model."
     ),
     "selectLanguageModel": (
         "Select the language model for requests that name none. The previous one is freed; the new one loads on its "
@@ -34,6 +35,7 @@ _PICTURES = {
 
 _PROPERTIES: dict[str, Any] = {
     "prompt": {"type": "string", "maxLength": 20000},
+    "profile": {"type": "string", "minLength": 1},
     "target_model": {"type": "string", "examples": ["minimax_h3"]},
     "target_mode": {"type": "string", "examples": ["t2va", "i2va", "fl2va", "l2va", "ref2va"]},
     "model": {"type": "string", "description": "The language model. Default: the selected one."},
@@ -58,11 +60,20 @@ _PROPERTIES: dict[str, Any] = {
         },
     },
     "duration_seconds": {"type": "number", "minimum": 1, "maximum": 60},
+    "custom_instructions": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": (
+            "The caller's own rules for each prompt, such as a house style. They add to the rules of the "
+            "operation. The guide's structure and the output format come first. The studio does not keep them."
+        ),
+    },
 }
 
 _REQUEST: dict[str, Any] = {
     "type": "object",
-    "required": ["prompt", "target_model"],
+    "required": ["prompt"],
+    "oneOf": [{"required": ["profile"]}, {"required": ["target_model"]}],
     "additionalProperties": False,
     "properties": _PROPERTIES,
 }
@@ -71,6 +82,10 @@ _RESULT = {
     "type": "object",
     "properties": {
         "prompt": {"type": "string"},
+        "note": {
+            "type": "string",
+            "description": "Refine: one sentence from the model about its change. Empty when the model wrote none",
+        },
         "operation": {"enum": ["enhance", "refine"]},
         "model": {"type": "string"},
         "profile": {"type": "string"},
@@ -132,7 +147,7 @@ def _assist(operation_id: str, summary: str, request: dict[str, Any], example: d
 def prompt_assistant_paths() -> dict[str, Any]:
     refine = {
         **_REQUEST,
-        "required": ["prompt", "instruction", "target_model"],
+        "required": ["prompt", "instruction"],
         "properties": {**_PROPERTIES, "instruction": {"type": "string", "maxLength": 20000}},
     }
     return {

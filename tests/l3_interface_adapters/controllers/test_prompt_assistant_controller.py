@@ -1,7 +1,7 @@
 import base64
 import io
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from PIL import Image
@@ -50,6 +50,14 @@ def controller():
     return PromptAssistantController(assist, models), assist, models
 
 
+def test_profile_replaces_the_generation_model_id(controller):
+    prompts, assist, _ = controller
+    prompts.enhance({"prompt": "A kite.", "profile": "guide"})
+    request = assist.execute.call_args.args[0]
+    assert request.target_model == ""
+    assert request.profile == "guide"
+
+
 def test_enhance_maps_request_and_returns_the_public_result(controller):
     prompts, assist, _ = controller
     result = prompts.enhance({**PAYLOAD, "target_mode": "T2VA", "model": "writer", "duration_seconds": 5})
@@ -57,10 +65,12 @@ def test_enhance_maps_request_and_returns_the_public_result(controller):
     assist.execute.assert_called_once_with(
         PromptAssistRequest(
             "enhance", "A kite.", "minimax_h3", target_mode="t2va", language_model="writer", duration_seconds=5.0
-        )
+        ),
+        ANY,
     )
     assert result == {
         "prompt": "A red kite.",
+        "note": "",
         "operation": "enhance",
         "model": "writer",
         "profile": "minimax_h3",
@@ -82,6 +92,18 @@ def test_a_dialogue_warning_is_passed_through(controller):
     result = prompts.enhance(PAYLOAD)
 
     assert result["warning"] == "The model did not keep the quoted line."
+
+
+@pytest.mark.parametrize("operation", ["enhance", "refine"])
+def test_both_operations_pass_the_callers_rules(controller, operation):
+    prompts, assist, _ = controller
+    payload = {**PAYLOAD, "custom_instructions": "Name no brand."}
+    if operation == "refine":
+        payload["instruction"] = "Make it dusk."
+
+    getattr(prompts, operation)(payload)
+
+    assert assist.execute.call_args.args[0].custom_instructions == "Name no brand."
 
 
 def test_refine_decodes_data_url_and_bare_base64_pictures_to_png_in_order(controller):
@@ -162,8 +184,10 @@ def test_more_images_than_picture_labels_is_refused(controller):
         ({"duration_seconds": "4"}, "duration_seconds must be a number"),
         ({"duration_seconds": 0.5}, "duration_seconds must be from 1 to 60"),
         ({"duration_seconds": 61}, "duration_seconds must be from 1 to 60"),
+        ({"profile": "guide"}, "either profile or target_model"),
         ({"target_model": ""}, "target_model must name the generation model"),
         ({"prompt": 5}, "prompt must be a string"),
+        ({"custom_instructions": ["Name no brand."]}, "custom_instructions must be a string"),
         ({"images": "abc"}, "images must be an array"),
         ({"images": ["abc"] * 17}, "images holds at most 16 pictures"),
         ({"images": [None]}, "Each picture must be a base64 string"),
@@ -244,6 +268,7 @@ def test_describe_and_select_publish_model_and_profile_metadata(controller):
     ]
     (profile,) = described["profiles"]
     assert profile["target_models"] == ["minimax_h3", "minimax_h3_flash"]
+    assert profile["modes"][-1]["min_images"] == 1
     assert profile["default_mode"] == "t2va"
     assert profile["image_mode"] == "ref2va"
     assert profile["modes"][-1]["documents"] == ["SKILL.md", "references/ref-en.txt"]

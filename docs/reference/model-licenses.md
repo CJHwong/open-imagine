@@ -49,8 +49,14 @@ Both keep the same terms. The CUDA repository is gated, so its prepare needs an 
 license and a valid Hugging Face token. The studio's MIT license does not replace the model
 terms.
 
-Both models run on MLX and on CUDA. The Prompt Assistant is an opt-in proof of concept, and
-the studio loads neither model until `uv run studio --prepare` fetches one.
+Gemma 4 E4B IT and Gemma 4 26B-A4B IT weights carry the Apache-2.0 license, with Google's
+[Gemma 4 license notes](https://ai.google.dev/gemma/docs/gemma_4_license). The studio loads the
+four-bit MLX conversions at `mlx-community/gemma-4-e4b-it-4bit` and
+`mlx-community/gemma-4-26b-a4b-it-4bit`.
+
+Qwen3 4B and Gemma 3 12B run on MLX and on CUDA; the Gemma 4 models run on MLX. The Prompt
+Assistant is an opt-in proof of concept, and the studio loads no language model until
+`uv run studio --prepare` fetches one.
 
 ## YuE2
 

@@ -3100,6 +3100,9 @@ def prompt_request(handler, method, path, payload=None, **headers):
             self.connection = Mock()
             self.answer = None
 
+        def _prompt_disconnected(self):
+            return False
+
         def _send_json(self, payload, status=200):
             self.answer = (status, payload)
 
@@ -3138,6 +3141,16 @@ def prompt_studio(prompt_profiles):
         studio.shutdown()
 
 
+def test_writer_accepts_a_profile_without_a_video_backend(prompt_studio, prompt_profiles):
+    status, body = prompt_request(
+        prompt_studio.handler, "POST", "/api/v1/prompts/enhance", {"prompt": "A kite", "profile": PROFILE.id}
+    )
+    assert status == 200
+    assert body["profile"] == PROFILE.id
+    assert body["target_model"] == ""
+    prompt_profiles.profile_for.assert_not_called()
+
+
 def test_prompt_routes_describe_enhance_select_and_refine_on_the_shared_model_slot(prompt_studio):
     handler = prompt_studio.handler
     path = "/api/v1/prompts"
@@ -3162,6 +3175,8 @@ def test_prompt_routes_describe_enhance_select_and_refine_on_the_shared_model_sl
     status, refined = prompt_request(handler, "POST", path + "/refine", {**payload, "instruction": "Make it red"})
     assert status == 200
     assert refined["prompt"].startswith("[stub second REFINE, 0 picture(s)]")
+    assert "CHANGE:" not in refined["prompt"]
+    assert refined["note"] == "The stub changed nothing."
     assert refined["prompt"].endswith("Instruction:\nMake it red")
     assert prompt_studio.residency.active_id() == "second"
 
@@ -3177,6 +3192,50 @@ def test_posts_to_prompt_routes_refuse_a_private_key_before_claiming_a_model(pro
 
     assert (status, body) == (400, {"error": http_server.PRIVATE_KEY_ELSEWHERE})
     assert prompt_studio.residency.active_id() is None
+
+
+def test_disconnecting_stops_the_prompt_writer_and_releases_the_shared_slot(prompt_studio, monkeypatch):
+    started, stopped = threading.Event(), threading.Event()
+    generate = StubLanguageModelGateway.generate
+
+    def write(self, system, user, images, max_tokens, should_stop):
+        if "A slow kite" in user:
+            started.set()
+            for _ in range(300):
+                if should_stop():
+                    stopped.set()
+                    raise Cancelled("stopped")
+                time.sleep(0.01)
+            raise AssertionError("The writer did not see the HTTP disconnect")
+        return generate(self, system, user, images, max_tokens, should_stop)
+
+    monkeypatch.setattr(StubLanguageModelGateway, "generate", write)
+    path = "/api/v1/prompts/enhance"
+    payload = {"prompt": "A slow kite", "target_model": "minimax_h3"}
+    with ThreadingHTTPServer(("127.0.0.1", 0), prompt_studio.handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            body = json.dumps(payload).encode()
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+                client.sendall(
+                    f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                    f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+                    + body
+                )
+                assert started.wait(2)
+            assert stopped.wait(2)
+            quick = json.dumps({**payload, "prompt": "A blue kite"}).encode()
+            for _ in range(100):
+                status, _, answer = call(server, path, quick, **{"Content-Type": "application/json"})
+                if status != 409:
+                    break
+                time.sleep(0.01)
+            assert status == 200, answer
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def test_get_prompts_refuses_a_private_key_before_describing_models(prompt_studio, prompt_profiles):
@@ -3210,3 +3269,28 @@ def test_prompt_routes_report_when_the_prompt_assistant_is_unavailable(method, s
 
     assert status == 503
     assert "The Prompt Assistant is not configured" in body["error"]
+
+
+def test_a_prompt_answer_to_a_caller_that_left_mid_send_closes_the_connection(prompt_studio):
+    handler = prompt_studio.handler.__new__(prompt_studio.handler)
+    handler.close_connection = False
+    handler._api_result = lambda run: ({"prompt": "A kite."}, 200)
+    handler._prompt_disconnected = lambda: False
+
+    def send(body, status):
+        raise BrokenPipeError
+
+    handler._send_json = send
+
+    handler._run_prompt_request("enhance")
+
+    assert handler.close_connection is True
+
+
+def test_a_socket_that_cannot_be_polled_reads_as_a_disconnected_caller(prompt_studio):
+    handler = prompt_studio.handler.__new__(prompt_studio.handler)
+    connection = Mock()
+    connection.fileno.side_effect = OSError("bad file descriptor")
+    handler.connection = connection
+
+    assert handler._prompt_disconnected() is True

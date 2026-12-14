@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from studio.l1_entities.errors import BackendBusy, InvalidJob, UnsupportedInput
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, UnsupportedInput
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import LanguageCapabilities
 from studio.l1_entities.prompt_assistance import (
@@ -15,7 +15,11 @@ from studio.l1_entities.prompt_assistance import (
     PromptReference,
 )
 from studio.l1_entities.prompt_profile import PromptGuide
-from studio.l2_use_cases.assist_prompt_use_case import MAX_PROMPT_CHARACTERS, AssistPromptUseCase
+from studio.l2_use_cases.assist_prompt_use_case import (
+    MAX_CUSTOM_INSTRUCTIONS_CHARACTERS,
+    MAX_PROMPT_CHARACTERS,
+    AssistPromptUseCase,
+)
 from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
 from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidencyGateway
 from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
@@ -104,6 +108,14 @@ def test_text_enhance_reports_the_gateways_load_time_and_reuses_the_resident_mod
     assert not assistant.lock.locked()
 
 
+def test_the_callers_rules_reach_the_model_after_the_rules_of_the_operation(assistant):
+    assistant.run(replace(REQUEST, custom_instructions="Name no brand."))
+
+    system = assistant.text.generate.call_args.args[0]
+    assert system.index("TASK: ENHANCE") < system.index("USER RULES")
+    assert system.endswith("<user_rules>\nName no brand.\n</user_rules>")
+
+
 @pytest.mark.parametrize("duration_seconds", [3.04, 4.0, 15.0])
 def test_refine_with_pictures_infers_the_image_mode_and_passes_the_edit_instruction(assistant, duration_seconds):
     result = assistant.run(
@@ -131,6 +143,58 @@ def test_refine_with_pictures_infers_the_image_mode_and_passes_the_edit_instruct
     assert pictures == (PICTURE, PICTURE)
 
 
+def test_refine_takes_the_change_note_out_of_the_prompt_and_enhance_keeps_each_line(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text="A red kite rises.\nCHANGE: The kite is red now.")
+
+    refined = assistant.run(replace(REQUEST, operation="refine", instruction="Make the kite red."))
+    enhanced = assistant.run(REQUEST)
+
+    assert (refined.prompt, refined.note) == ("A red kite rises.", "The kite is red now.")
+    assert "CHANGE:" in assistant.text.generate.call_args_list[0].args[0]
+    assert (enhanced.prompt, enhanced.note) == ("A red kite rises.\nCHANGE: The kite is red now.", "")
+
+
+SECTIONED = "summary: A kite rises.\n\noverall_soundscape: Wind."
+
+
+def test_refine_of_a_sectioned_prompt_merges_the_changed_sections(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text="summary: A red kite rises.\nCHANGE: The kite is red.")
+    request = replace(REQUEST, operation="refine", prompt=f" {SECTIONED} ", instruction="Make the kite red.")
+
+    refined = assistant.run(request)
+
+    assert refined.prompt == "summary: A red kite rises.\n\noverall_soundscape: Wind."
+    assert refined.note == "The kite is red."
+    system, user = assistant.text.generate.call_args.args[:2]
+    assert "TASK: REFINE SECTIONS" in system
+    assert "Sections of the existing prompt, in order: summary, overall_soundscape." in user
+
+
+@pytest.mark.parametrize(
+    "answer, message",
+    [
+        ("summary: A kite rises.\nCHANGE: Nothing.", "changed no section of the prompt"),
+        ("CHANGE: Nothing.", "returned an empty prompt"),
+    ],
+)
+def test_refine_of_a_sectioned_prompt_refuses_an_answer_without_a_change(assistant, answer, message):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text=answer)
+
+    with pytest.raises(InvalidJob, match=message):
+        assistant.run(replace(REQUEST, operation="refine", prompt=SECTIONED, instruction="Make the kite red."))
+
+
+def test_refine_with_only_a_change_note_has_no_prompt(assistant):
+    reply = assistant.text.generate.return_value
+    assistant.text.generate.return_value = replace(reply, text="CHANGE: nothing")
+
+    with pytest.raises(InvalidJob, match="returned an empty prompt"):
+        assistant.run(replace(REQUEST, operation="refine", instruction="Make the kite red."))
+
+
 @pytest.mark.parametrize(
     "changes, message",
     [
@@ -140,6 +204,10 @@ def test_refine_with_pictures_infers_the_image_mode_and_passes_the_edit_instruct
         ({"operation": "refine", "instruction": " "}, "Refine needs an instruction"),
         ({"prompt": "x" * (MAX_PROMPT_CHARACTERS + 1)}, "at most 20000 characters"),
         ({"operation": "refine", "instruction": "x" * (MAX_PROMPT_CHARACTERS + 1)}, "at most 20000 characters"),
+        (
+            {"custom_instructions": "x" * (MAX_CUSTOM_INSTRUCTIONS_CHARACTERS + 1)},
+            "custom_instructions holds at most 2000 characters",
+        ),
         ({"language_model": "unknown"}, "Offered: text_writer, vision_writer"),
         ({"target_model": "unknown"}, "No prompt profile covers unknown. Covered: minimax_h3, minimax_h3_flash"),
         ({"target_model": ""}, "No prompt profile covers an unnamed target model"),
@@ -304,9 +372,18 @@ def test_a_text_model_writes_in_a_picture_mode_without_the_pictures(assistant, m
     assert "Keep each picture label, subject label and subject description" in user
 
 
-def test_a_vision_model_still_needs_the_pictures_of_the_mode(assistant):
-    with pytest.raises(InvalidJob, match=r"REF2VA needs 1 picture\(s\); the request carries 0"):
-        assistant.run(replace(REQUEST, language_model="vision_writer", target_mode="ref2va"))
+def test_a_vision_model_writes_without_the_pictures_that_the_caller_keeps_back(assistant):
+    result = assistant.run(replace(REQUEST, language_model="vision_writer", target_mode="ref2va"))
+
+    assert (result.target_mode, result.images) == ("ref2va", 0)
+    _, user, pictures, *_ = assistant.vision.generate.call_args.args
+    assert pictures == ()
+    assert "No pictures are attached." in user
+
+
+def test_a_request_with_pictures_sends_all_that_the_mode_needs(assistant):
+    with pytest.raises(InvalidJob, match=r"FL2VA needs 2 picture\(s\); the request carries 1"):
+        assistant.run(replace(REQUEST, language_model="vision_writer", target_mode="fl2va", images=(PICTURE,)))
 
     assistant.residency.claim.assert_not_called()
     assistant.vision.generate.assert_not_called()
@@ -365,6 +442,33 @@ def test_a_failed_retry_keeps_the_first_answer_with_the_warning(assistant):
     assert result.prompt == TRANSLATED_TEXT
     assert '"Two more minutes!"' in result.warning
     assistant.residency.release_active.assert_called_once()
+
+
+SPOKEN_SECTIONS = 'summary: She says "Two more minutes!".\n\noverall_soundscape: Wind.'
+SPOKEN_REFINE = replace(REQUEST, operation="refine", prompt=SPOKEN_SECTIONS, instruction="Make her shout.")
+SHOUTED = replace(KEPT, text="summary: She shouts <d>[Chinese] 两分钟！</d>\nCHANGE: She shouts.")  # noqa: RUF001
+
+
+def test_a_sectioned_retry_that_changes_no_section_keeps_the_first_answer(assistant):
+    unchanged = replace(KEPT, text='summary: She says "Two more minutes!".\nCHANGE: Nothing.')
+    assistant.text.generate.side_effect = [SHOUTED, unchanged]
+
+    result = assistant.run(SPOKEN_REFINE)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == "summary: She shouts <d>[Chinese] 两分钟！</d>\n\noverall_soundscape: Wind."  # noqa: RUF001
+    assert result.note == "She shouts."
+    assert '"Two more minutes!"' in result.warning
+
+
+def test_a_sectioned_retry_that_keeps_the_line_gives_its_own_prompt_and_note(assistant):
+    kept = replace(KEPT, text="summary: She shouts <d>Two more minutes!</d>\nCHANGE: She shouts the line.")
+    assistant.text.generate.side_effect = [SHOUTED, kept]
+
+    result = assistant.run(SPOKEN_REFINE)
+
+    assert result.prompt == "summary: She shouts <d>Two more minutes!</d>\n\noverall_soundscape: Wind."
+    assert (result.note, result.warning) == ("She shouts the line.", "")
 
 
 def test_a_quoted_line_inside_a_dialogue_tag_is_not_retried(assistant):
@@ -512,3 +616,64 @@ def test_a_queued_video_operation_keeps_its_slot_and_the_prompt_is_refused(assis
     assistant.residency.claim.assert_not_called()
     assistant.text.generate.assert_not_called()
     assert not assistant.lock.locked()
+
+
+def test_a_sectioned_refine_keeps_a_tagged_line_of_an_untouched_section_with_no_retry(assistant):
+    prompt = "summary: A vendor at dusk.\n\ndetailed_description: She says <d>Two more minutes!</d>"
+    assistant.text.generate.return_value = replace(KEPT, text="summary: A vendor at night.\nCHANGE: Night.")
+
+    result = assistant.run(replace(REQUEST, operation="refine", prompt=prompt, instruction="Make it night."))
+
+    assert assistant.text.generate.call_count == 1
+    assert result.prompt == "summary: A vendor at night.\n\ndetailed_description: She says <d>Two more minutes!</d>"
+    assert result.warning == ""
+
+
+def test_profile_needs_no_local_video_model(assistant):
+    result = assistant.run(replace(REQUEST, profile=PROFILE.id, target_model=""))
+    assert result.profile == PROFILE.id
+    assistant.profiles.profile_for.assert_not_called()
+    with pytest.raises(InvalidJob, match="Unknown prompt profile"):
+        assistant.run(replace(REQUEST, profile="missing", target_model=""))
+
+
+def test_a_caller_that_left_before_the_lock_frees_no_model_and_reads_no_guide(assistant):
+    with pytest.raises(Cancelled, match="stopped before writing the prompt"):
+        assistant.run(REQUEST, lambda: True)
+
+    assistant.profiles.guide.assert_not_called()
+    assistant.residency.claim.assert_not_called()
+    assistant.text.generate.assert_not_called()
+    assert not assistant.lock.locked()
+
+
+def test_a_caller_that_left_while_the_guide_was_read_frees_no_model(assistant):
+    answers = iter((False, True))
+
+    with pytest.raises(Cancelled, match="stopped before writing the prompt"):
+        assistant.run(REQUEST, lambda: next(answers))
+
+    assistant.profiles.guide.assert_called_once()
+    assistant.residency.claim.assert_not_called()
+    assistant.text.generate.assert_not_called()
+    assert not assistant.lock.locked()
+
+
+def test_the_model_reads_the_callers_stop_signal_at_each_token(assistant):
+    def should_stop():
+        return False
+
+    assistant.run(REQUEST, should_stop)
+
+    assert assistant.text.generate.call_args.args[4] is should_stop
+
+
+def test_a_caller_that_left_after_the_first_answer_gets_no_retry(assistant):
+    answers = iter((False, False, True))
+    assistant.text.generate.return_value = TRANSLATED
+
+    result = assistant.run(SPOKEN_REQUEST, lambda: next(answers))
+
+    assert assistant.text.generate.call_count == 1
+    assert '"Two more minutes!"' in result.warning
+    assistant.residency.release_active.assert_not_called()

@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from studio.l1_entities.errors import BackendBusy, InvalidJob, UnknownBackend, UnsupportedInput
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, UnknownBackend, UnsupportedInput
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import ENHANCE, OPERATIONS, REFINE, LanguageCapabilities
 from studio.l1_entities.prompt_assistance import (
@@ -34,15 +34,21 @@ from studio.l2_use_cases.prompt_assistant_instructions import (
     clean_answer,
     malformed_dialogue_tags,
     malformed_warning,
+    merge_sections,
     missing_text,
     missing_text_warning,
     quoted_lines,
+    section_names,
+    split_change_note,
     system_text,
     tagged_lines,
     user_text,
 )
 
 MAX_PROMPT_CHARACTERS = 20_000
+# The caller's own rules go into each request, after the guide. A short text keeps the
+# rules of the operation in front of a small model.
+MAX_CUSTOM_INSTRUCTIONS_CHARACTERS = 2_000
 
 
 class AssistPromptUseCase:
@@ -62,17 +68,22 @@ class AssistPromptUseCase:
         self._clock = clock
         self._operations = operations
 
-    def execute(self, request: PromptAssistRequest) -> PromptAssistResult:
+    def execute(
+        self, request: PromptAssistRequest, should_stop: Callable[[], bool] = lambda: False
+    ) -> PromptAssistResult:
         model_id, model = self._model(request)
-        profile, mode = self._target(request, model.capabilities().reads_images)
+        profile, mode = self._target(request)
+        # A caller that left takes no slot and frees no model.
+        if should_stop():
+            raise Cancelled("stopped before writing the prompt")
         if self._operations is None:
-            return self._locked(request, model_id, model, profile, mode)
+            return self._locked(request, model_id, model, profile, mode, should_stop)
         # A synchronous request takes the same slot as a run through the operation queue.
         # While a queued or running operation owns it, this answers 409 and evicts nothing.
         result: list[PromptAssistResult] = []
 
         def action() -> None:
-            result.append(self._locked(request, model_id, model, profile, mode))
+            result.append(self._locked(request, model_id, model, profile, mode, should_stop))
 
         self._operations.exclusive(action)
         return result[0]
@@ -84,11 +95,12 @@ class AssistPromptUseCase:
         model: LanguageModelGateway,
         profile: PromptProfile,
         mode: ProfileMode,
+        should_stop: Callable[[], bool],
     ) -> PromptAssistResult:
         if not self._engine_lock.acquire(blocking=False):
             raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.", "model.busy")
         try:
-            return self._run(request, model_id, model, profile, mode)
+            return self._run(request, model_id, model, profile, mode, should_stop)
         finally:
             self._engine_lock.release()
 
@@ -99,6 +111,8 @@ class AssistPromptUseCase:
             raise InvalidJob("Write a prompt first." if request.operation == ENHANCE else "Send the prompt to refine.")
         if len(request.prompt) > MAX_PROMPT_CHARACTERS or len(request.instruction) > MAX_PROMPT_CHARACTERS:
             raise InvalidJob(f"A prompt or an instruction holds at most {MAX_PROMPT_CHARACTERS} characters.")
+        if len(request.custom_instructions) > MAX_CUSTOM_INSTRUCTIONS_CHARACTERS:
+            raise InvalidJob(f"custom_instructions holds at most {MAX_CUSTOM_INSTRUCTIONS_CHARACTERS} characters.")
         if request.operation == REFINE and not request.instruction.strip():
             raise InvalidJob("Refine needs an instruction: say what to change.")
         model_id = request.language_model or self._catalog.active_id()
@@ -124,8 +138,13 @@ class AssistPromptUseCase:
             raise InvalidJob(f"{capabilities.name} reads at most {capabilities.max_images} pictures in one request.")
         return model_id, model
 
-    def _target(self, request: PromptAssistRequest, reads_images: bool) -> tuple[PromptProfile, ProfileMode]:
-        profile = self._profiles.profile_for(request.target_model)
+    def _target(self, request: PromptAssistRequest) -> tuple[PromptProfile, ProfileMode]:
+        if request.profile:
+            profile = next((one for one in self._profiles.profiles() if one.id == request.profile), None)
+            if profile is None:
+                raise InvalidJob(f"Unknown prompt profile {request.profile}.")
+        else:
+            profile = self._profiles.profile_for(request.target_model)
         if profile is None:
             covered = sorted({target for one in self._profiles.profiles() for target in one.target_models})
             raise InvalidJob(
@@ -143,9 +162,11 @@ class AssistPromptUseCase:
             raise UnsupportedInput(f"{mode.id.upper()} takes no pictures. Send none, or choose another mode.")
         if len(request.images) > mode.max_images:
             raise InvalidJob(f"{mode.id.upper()} takes at most {mode.max_images} pictures.")
-        # A text-only model cannot read the pictures, so it gets none. It still writes in the
-        # structure of the mode, such as the subject definitions of Ref2VA.
-        if reads_images and len(request.images) < mode.min_images:
+        # A request can come without its pictures: the model reads text only, or the caller
+        # keeps them back for a fast answer from the prefix cache. The model still writes in
+        # the structure of the mode, such as the subject definitions of Ref2VA. A request that
+        # sends pictures sends all that the mode needs.
+        if request.images and len(request.images) < mode.min_images:
             raise InvalidJob(
                 f"{mode.id.upper()} needs {mode.min_images} picture(s); the request carries {len(request.images)}."
             )
@@ -158,12 +179,18 @@ class AssistPromptUseCase:
         model: LanguageModelGateway,
         profile: PromptProfile,
         mode: ProfileMode,
+        should_stop: Callable[[], bool],
     ) -> PromptAssistResult:
         started = self._clock()
         # The guide is read before the claim: a guide that is not prepared frees no model.
         guide = self._profiles.guide(profile.id, mode.id)
+        if should_stop():
+            raise Cancelled("stopped before writing the prompt")
         capabilities = model.capabilities()
-        system = system_text(request.operation, guide)
+        # A prompt with named sections: the model writes the sections that change only.
+        existing = request.prompt.strip()
+        sections = section_names(existing) if request.operation == REFINE else ()
+        system = system_text(request.operation, guide, bool(sections), request.custom_instructions)
         user = user_text(
             request.operation,
             request.prompt,
@@ -172,6 +199,7 @@ class AssistPromptUseCase:
             len(request.images),
             request.duration_seconds,
             request.references,
+            sections,
         )
         # The claim frees the models this one does not fit beside, and keeps this one if it
         # is already resident: that is what makes a second request a warm start.
@@ -187,7 +215,7 @@ class AssistPromptUseCase:
                 released = True
 
         try:
-            reply = self._generate(model, capabilities, system, user, request.images)
+            reply = self._generate(model, capabilities, system, user, request.images, should_stop)
         except Exception:
             # A failed inference may leave the engine in any state, so it goes.
             release()
@@ -198,29 +226,37 @@ class AssistPromptUseCase:
                 f"{capabilities.name} reached its {capabilities.max_output_tokens}-token answer budget before the end "
                 "of the prompt. Raise max_tokens in its studio.toml section, or ask for a shorter clip."
             )
-        prompt = clean_answer(reply.text)
-        if not prompt:
+        try:
+            prompt, note = self._answer(request.operation, capabilities, existing, sections, reply.text)
+        except InvalidJob:
+            # An answer with no prompt, or no changed section, frees the claimed model.
             release()
-            raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
+            raise
         protected = list(quoted_lines(request.prompt, request.instruction))
         if request.operation == REFINE and not asks_for_replacement(request.instruction):
             protected += [line for line in tagged_lines(request.prompt) if line not in protected]
         missing = missing_text(prompt, tuple(protected))
         malformed = malformed_dialogue_tags(prompt)
-        if missing or malformed:
+        # A caller that left gets no retry: a retry that it stops would free the model.
+        if (missing or malformed) and not should_stop():
             # One retry with the same request. A model that translated a quoted text, or left a
             # <d> tag unclosed, may fix it the second time. A retry that fails keeps the first
             # answer: a usable prompt beats an error from the second try.
             try:
-                retry = self._generate(model, capabilities, system, user, request.images)
+                retry = self._generate(model, capabilities, system, user, request.images, should_stop)
             except Exception:
                 # The failed retry frees the model; the first answer still returns.
                 release()
                 retry = None
-            if retry is not None:
-                retry_prompt = clean_answer(retry.text)
-                if retry_prompt and not retry.truncated:
-                    reply, prompt = retry, retry_prompt
+            if retry is not None and not retry.truncated:
+                try:
+                    retry_prompt, retry_note = self._answer(
+                        request.operation, capabilities, existing, sections, retry.text
+                    )
+                except InvalidJob:
+                    pass
+                else:
+                    reply, prompt, note = retry, retry_prompt, retry_note
                     missing = missing_text(prompt, tuple(protected))
                     malformed = malformed_dialogue_tags(prompt)
         # Release only now: a nonresident model stays claimed through the one retry, so
@@ -229,6 +265,7 @@ class AssistPromptUseCase:
             release()
         return PromptAssistResult(
             prompt=prompt,
+            note=note,
             operation=request.operation,
             language_model=model_id,
             profile=profile.id,
@@ -249,6 +286,26 @@ class AssistPromptUseCase:
             warning=(missing_text_warning(missing) if missing else malformed_warning() if malformed else ""),
         )
 
+    @staticmethod
+    def _answer(
+        operation: str, capabilities: LanguageCapabilities, existing: str, sections: tuple[str, ...], text: str
+    ) -> tuple[str, str]:
+        """The prompt and the change note of an answer, or a refusal of an answer that holds no prompt."""
+        prompt, note = clean_answer(text), ""
+        if operation == REFINE:
+            # The note is an account for the user. It is not a part of the prompt.
+            prompt, note = split_change_note(prompt)
+        if sections and prompt:
+            prompt, changed = merge_sections(existing, prompt)
+            if not changed:
+                raise InvalidJob(
+                    f"{capabilities.name} changed no section of the prompt. Say the change in other words, "
+                    "or try another model."
+                )
+        if not prompt:
+            raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
+        return prompt, note
+
     def _generate(
         self,
         model: LanguageModelGateway,
@@ -256,8 +313,9 @@ class AssistPromptUseCase:
         system: str,
         user: str,
         images: tuple[ReferenceImage, ...],
+        should_stop: Callable[[], bool],
     ) -> LanguageReply:
         # The gateway loads inside its generate, in one call on the GPU thread, so no release
         # for another request can land between the load and the first token. The caller
         # frees the model on a failure, so a retry can run inside the same claim.
-        return model.generate(system, user, images, capabilities.max_output_tokens, lambda: False)
+        return model.generate(system, user, images, capabilities.max_output_tokens, should_stop)
