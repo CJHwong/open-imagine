@@ -15,6 +15,9 @@ from studio.l3_interface_adapters.gateways.language.cuda.cuda_language_model_gat
 
 TEXT = LanguageCapabilities("writer", "Text writer", engine="cuda")
 VISION = LanguageCapabilities("vision", "Vision writer", inputs=("text", "image"), max_images=2, engine="cuda")
+NINE_PICTURES = LanguageCapabilities(
+    "gemma_4_e4b", "Gemma 4 E4B", inputs=("text", "image"), max_images=9, engine="cuda"
+)
 
 REPLY = {
     "text": "A red kite.",
@@ -91,6 +94,21 @@ def test_a_warm_request_reports_no_load_time_and_a_cold_one_does(tmp_path):
     child.wait_ready.assert_called_once_with()
 
 
+def test_the_stop_flag_reaches_the_child_that_streams_the_answer(tmp_path):
+    child = Mock()
+    child.running.return_value = True
+    child.request.return_value = dict(REPLY)
+    model = CudaLanguageModelGateway(TEXT, str(tmp_path / "weights"), {}, child, clock=lambda: 0.0)
+    (tmp_path / "weights").mkdir()
+
+    def stop():
+        return True
+
+    model.generate("guide", "request", (), 32, stop)
+
+    assert child.request.call_args.args[2] is stop
+
+
 def test_a_picture_request_crosses_as_base64_and_carries_the_sampling(tmp_path):
     child = Mock()
     child.running.return_value = True
@@ -128,6 +146,21 @@ def test_a_model_refuses_more_pictures_than_it_declares(tmp_path):
         model.generate("guide", "request", (picture(), picture(), picture()), 32, lambda: False)
 
     child.request.assert_not_called()
+
+
+def test_gemma_4_accepts_nine_pictures_and_refuses_a_tenth(tmp_path):
+    child = Mock()
+    child.running.return_value = True
+    child.request.return_value = dict(REPLY)
+    model = CudaLanguageModelGateway(NINE_PICTURES, str(tmp_path / "weights"), {}, child, clock=lambda: 0.0)
+    (tmp_path / "weights").mkdir()
+
+    model.generate("guide", "request", tuple(picture() for _ in range(9)), 32, lambda: False)
+
+    payload = child.request.call_args.args[0]
+    assert len(payload["images"]) == 9
+    with pytest.raises(InvalidJob, match="at most 9"):
+        model.generate("guide", "request", tuple(picture() for _ in range(10)), 32, lambda: False)
 
 
 def test_a_failed_request_stops_the_child_so_the_next_one_is_cold(tmp_path):

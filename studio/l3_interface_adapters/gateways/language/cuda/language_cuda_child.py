@@ -39,6 +39,17 @@ PICTURE_PIXELS = 1024 * 1024
 """A picture's larger side is reduced to about this many pixels, as the MLX runtime does, so a
 phone photo does not spend many vision tokens for no better prompt."""
 
+THOUGHT_MARKS = ("<|channel>", "<channel|>")
+"""The tokens that open and close a thought block of a model that can write one, such as Gemma 4."""
+
+
+def without_thoughts(text: str, opening: str = THOUGHT_MARKS[0], closing: str = THOUGHT_MARKS[1]) -> str:
+    """The answer without its thought blocks. A block that has no end goes to the end of the text.
+
+    The marks come from the MLX runtime, so one prompt gets the same answer on both platforms.
+    """
+    return "".join(part.split(opening)[0] for part in text.split(closing))
+
 
 class InputError(ValueError):
     """The job itself is wrong, so the studio answers 400 and the child stays healthy."""
@@ -113,15 +124,21 @@ def picture(raw: bytes):
     return image.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.Resampling.LANCZOS)
 
 
-def model_inputs(processor, system: str, user: str, images: list) -> dict:
-    """The processor's own chat template and multimodal inputs, with the pictures in order."""
+def model_inputs(processor, system: str, user: str, images: list, thoughts: bool = False) -> dict:
+    """The processor's own chat template and multimodal inputs, with the pictures in order.
+
+    `thoughts` is true for a model that can write a thought block. Its template then takes
+    `enable_thinking=False`, as the MLX runtime passes it. The other models keep the template's
+    own default, so their answers do not change.
+    """
     content = [{"type": "image"} for _ in images]
     content.append({"type": "text", "text": user})
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": content if images else user},
     ]
-    text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    thinking = {"enable_thinking": False} if thoughts else {}
+    text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **thinking)
     if images:
         inputs = processor(text=[text], images=images, return_tensors="pt")
     else:
@@ -173,9 +190,10 @@ def generate(state: dict, job: dict, clock=time.perf_counter) -> dict:
     from transformers import TextIteratorStreamer
 
     processor, model, tokenizer = state["processor"], state["model"], state["tokenizer"]
+    thoughts = bool(state.get("thoughts"))
     images = [picture(base64.b64decode(raw)) for raw in job.get("images") or []]
     max_tokens = int(job.get("max_tokens", 1536))
-    inputs = model_inputs(processor, str(job.get("system", "")), str(job.get("user", "")), images)
+    inputs = model_inputs(processor, str(job.get("system", "")), str(job.get("user", "")), images, thoughts)
     input_ids = inputs["input_ids"]
     prompt_tokens = int(input_ids.shape[1])
     context = int(job.get("context_tokens") or 0)
@@ -253,8 +271,11 @@ def generate(state: dict, job: dict, clock=time.perf_counter) -> dict:
     generated_tokens = max(0, int(output.sequences.shape[1]) - prompt_tokens)
 
     _remember_cache(state, images, input_ids, output, prompt_tokens)
+    text = "".join(written)
+    if thoughts:
+        text = without_thoughts(text)
     return {
-        "text": "".join(written),
+        "text": text,
         "prompt_tokens": prompt_tokens,
         "cached_prompt_tokens": cached_prompt_tokens,
         "generated_tokens": generated_tokens,
@@ -288,6 +309,11 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--vision", action="store_true", help="load a model with its own vision tower")
     parser.add_argument(
+        "--thoughts",
+        action="store_true",
+        help="turn thinking off and remove a thought block, for a model such as Gemma 4",
+    )
+    parser.add_argument(
         "--allow-download",
         action="store_true",
         help="the prepare child may fetch the weights; a run child reads the local snapshot only",
@@ -299,6 +325,7 @@ def main() -> int:
         say("CUDA is not available in this environment")
         return 2
     state = load(arguments.model, arguments.vision, arguments.allow_download)
+    state["thoughts"] = arguments.thoughts
     say("ready")
     for line in sys.stdin:
         line = line.strip()
