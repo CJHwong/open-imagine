@@ -4,6 +4,7 @@
 import json
 import math
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -20,10 +21,10 @@ def make_camera(moves, position=(0.0, 0.0, 0.0), aim=(0.0, 0.0, 1.0), fov=60.0):
     return layout.Camera(position, aim, fov, "C1", [], moves)
 
 
-def make_scene(characters=None, props=None, actors=None, cameras=None, sequence=None):
+def make_scene(characters=None, props=None, actors=None, cameras=None, sequence=None, walls=None, poses=None):
     return layout.Scene(
         FLOOR,
-        [],
+        walls or [],
         props or [],
         characters
         or {
@@ -34,7 +35,7 @@ def make_scene(characters=None, props=None, actors=None, cameras=None, sequence=
         },
         cameras or {"C1": make_camera([])},
         {"T1": {"actors": actors or []}},
-        {},
+        poses or {},
         sequence,
     )
 
@@ -92,6 +93,15 @@ class TimeArithmeticTests(unittest.TestCase):
         self.assertEqual(layout.audio_offset(2.0, 1.5, 24), (0.5, 12))
         self.assertEqual(layout.audio_offset(2.0, 2.5, 24), (-0.5, -12))
         self.assertEqual(layout.audio_offset(2.5 / 24, 0.0, 24)[1], 3)
+
+    def test_a_backend_frame_count_sets_the_guide_length(self):
+        duration = layout.duration_for_frames(121, 24)
+        self.assertEqual(layout.guide_frame_count(duration, 24, 121), 121)
+        times = layout.sample_seconds(duration, 24, 121)
+        self.assertEqual(len(times), 121)
+        self.assertEqual(times[-1], 5.0)
+        with self.assertRaises(layout.SceneError):
+            layout.guide_frame_count(5.0, 24, 121)
 
     def test_easing_endpoints_and_midpoints(self):
         self.assertEqual(layout.ease("linear", 0.0), 0.0)
@@ -219,6 +229,19 @@ class CameraPrimitiveTests(unittest.TestCase):
         self.assertAlmostEqual(layout.camera_at(camera, 1).position[2], 1.0 - layout.MIN_CAMERA_DISTANCE)
         self.assertAlmostEqual(layout.camera_at(camera, 1).position[0], 0.0)
 
+    def test_a_path_that_passes_through_its_aim_keeps_a_valid_lens(self):
+        camera = make_camera([])
+        camera.path = [
+            {"t": 0, "position": [0, 0, -1], "aim": [0, 0, 0]},
+            {"t": 2, "position": [0, 0, 1], "aim": [0, 0, 0]},
+        ]
+        for seconds in (0.0, 1.0, 2.0):
+            state = layout.camera_at(camera, seconds)
+            self.assertGreaterEqual(math.dist(state.position, state.aim), layout.MIN_CAMERA_DISTANCE - 1e-9)
+        scene = make_scene(cameras={"C1": camera})
+        image, _ = layout.render_frame(scene, layout.camera_at(camera, 1.0), "T1", 160, 90)
+        self.assertEqual(image.size, (160, 90))
+
 
 class ActorPrimitiveTests(unittest.TestCase):
     def actor(self, primitives, **values):
@@ -247,8 +270,8 @@ class ActorPrimitiveTests(unittest.TestCase):
     def test_stop_renders_as_a_settled_stand(self):
         scene = make_scene()
         state = layout.actor_at(self.actor([{"type": "stop", "start": 0, "end": 1}]), 0.5)
-        stopped, _ = layout.actor_faces(state, scene)
-        stood, _ = layout.actor_faces({"id": "MAYA", "x": 0, "z": 0, "facing": 0, "pose": "stand"}, scene)
+        stopped = layout.actor_faces(state, scene)
+        stood = layout.actor_faces({"id": "MAYA", "x": 0, "z": 0, "facing": 0, "pose": "stand"}, scene)
         self.assertEqual(stopped, stood)
 
     def test_jump_and_land_use_a_vertical_arc(self):
@@ -321,6 +344,73 @@ class ActorPrimitiveTests(unittest.TestCase):
         self.assertAlmostEqual(state["x"], 1.0)
         self.assertAlmostEqual(state["z"], 0.0)
 
+    def test_a_later_walk_does_not_change_the_opening_pose(self):
+        actor = self.actor([{"type": "walk", "start": 1, "end": 2, "to": [2, 0]}])
+        self.assertEqual(layout.actor_at(actor, 0.0)["pose"], "stand")
+        self.assertEqual(layout.actor_at(actor, 1.0)["pose"], "walk")
+
+    def test_a_later_walk_does_not_override_an_earlier_pose(self):
+        actor = self.actor(
+            [
+                {"type": "reach", "start": 0, "end": 1},
+                {"type": "walk", "start": 2, "end": 3, "to": [2, 0]},
+            ]
+        )
+        self.assertEqual(layout.actor_at(actor, 0.5)["pose"], "reach")
+        self.assertEqual(layout.actor_at(actor, 2.5)["pose"], "walk")
+
+    def test_push_does_not_attach_its_object_before_its_window(self):
+        actor = self.actor([{"type": "push", "start": 1, "end": 2, "to": [2, 0], "object": "PARCEL"}])
+        self.assertIsNone(layout.actor_at(actor, 0.5)["held"])
+        self.assertEqual(layout.actor_at(actor, 1.5)["held"], "PARCEL")
+
+    def test_a_future_reveal_does_not_hide_an_actor(self):
+        actor = self.actor(
+            [
+                {"type": "occlude", "start": 1, "end": 2},
+                {"type": "reveal", "start": 2, "end": 3},
+            ]
+        )
+        self.assertTrue(layout.actor_at(actor, 0.5)["visible"])
+        self.assertFalse(layout.actor_at(actor, 1.5)["visible"])
+        self.assertTrue(layout.actor_at(actor, 2.5)["visible"])
+
+    def test_a_hidden_actor_stays_hidden_until_its_reveal(self):
+        actor = self.actor([{"type": "reveal", "start": 2, "end": 3}], visible=False)
+        self.assertFalse(layout.actor_at(actor, 1.5)["visible"])
+        self.assertTrue(layout.actor_at(actor, 2.5)["visible"])
+
+    def test_a_later_jump_does_not_cancel_an_earlier_jump(self):
+        actor = self.actor(
+            [
+                {"type": "jump", "start": 0, "end": 1, "height": 1.0},
+                {"type": "jump", "start": 1, "end": 2, "height": 1.0},
+            ]
+        )
+        self.assertAlmostEqual(layout.actor_at(actor, 0.5)["y"], 1.0)
+        self.assertAlmostEqual(layout.actor_at(actor, 1.5)["y"], 1.0)
+
+    def test_a_later_rig_does_not_reset_an_earlier_rig(self):
+        actor = self.actor(
+            [
+                {"type": "rig", "start": 0, "end": 1, "from": "stand", "to": "reach"},
+                {"type": "rig", "start": 2, "end": 3, "from": "stand", "to": "point"},
+            ]
+        )
+        scene = make_scene()
+        joints = layout.resolve_pose(layout.actor_at(actor, 1.5), scene)
+        self.assertEqual(joints["wrist_right"], layout.POSES["reach"]["wrist_right"])
+
+    def test_an_incomplete_custom_pose_names_the_missing_joints(self):
+        joints = {
+            name: (0.0, 0.5, 0.0)
+            for name in ("head", "neck", "hip", "shoulder_left", "shoulder_right", "elbow_left", "elbow_right")
+        }
+        scene = make_scene(poses={"partial": joints})
+        with self.assertRaises(layout.SceneError) as caught:
+            layout.actor_faces({"id": "MAYA", "x": 0, "z": 0, "facing": 0, "pose": "partial"}, scene)
+        self.assertIn("wrist_left", str(caught.exception))
+
 
 class PropPrimitiveTests(unittest.TestCase):
     def prop(self, primitives=None, path=None):
@@ -368,29 +458,84 @@ class PropPrimitiveTests(unittest.TestCase):
         self.assertIn("PARCEL", held_boxes)
         self.assertNotIn("PARCEL", free_boxes)
 
+    def test_a_future_reveal_does_not_hide_a_visible_prop(self):
+        self.assertTrue(layout.prop_at(self.prop([{"type": "reveal", "start": 2, "end": 3}]), 1.0)["visible"])
+        self.assertTrue(layout.prop_at(self.prop([{"type": "reveal", "start": 2, "end": 3}]), 2.5)["visible"])
+
+    def test_a_hidden_prop_stays_hidden_until_its_reveal(self):
+        prop = self.prop([{"type": "reveal", "start": 2, "end": 3}])
+        prop["visible"] = False
+        self.assertFalse(layout.prop_at(prop, 1.5)["visible"])
+        self.assertTrue(layout.prop_at(prop, 2.5)["visible"])
+
+    def prop_center(self, prop, actor, seconds):
+        scene = make_scene(props=[prop], actors=[actor])
+        faces = [face for face in layout.scene_faces(scene, "T1", seconds) if face[2] == "PARCEL"]
+        self.assertTrue(faces)
+        xs = [point[0] for face in faces for point in face[0]]
+        zs = [point[2] for face in faces for point in face[0]]
+        return ((min(xs) + max(xs)) / 2.0, (min(zs) + max(zs)) / 2.0)
+
+    def test_a_released_prop_stays_where_the_hand_let_it_go(self):
+        prop = {"id": "PARCEL", "box": [9.0, 9.0, 0.4, 0.4], "height": 0.4, "color": "#aa8866"}
+        actor = {
+            "id": "MAYA",
+            "x": 1.0,
+            "z": 1.0,
+            "facing": 0,
+            "pose": "reach",
+            "held": "PARCEL",
+            "primitives": [{"type": "release", "at": 1.0, "object": "PARCEL"}],
+        }
+        scene = make_scene(props=[prop], actors=[actor])
+        hand = layout.hand_position(layout.actor_at(actor, 1.0), scene)
+        x, z = self.prop_center(prop, actor, 1.5)
+        self.assertAlmostEqual(x, hand[0])
+        self.assertAlmostEqual(z, hand[2])
+
+    def test_a_released_prop_with_its_own_move_uses_the_move(self):
+        prop = {
+            "id": "PARCEL",
+            "box": [9.0, 9.0, 0.4, 0.4],
+            "height": 0.4,
+            "color": "#aa8866",
+            "primitives": [{"type": "move", "start": 1.0, "end": 2.0, "from": [1.0, 1.0], "to": [2.0, 1.0]}],
+        }
+        actor = {
+            "id": "MAYA",
+            "x": 1.0,
+            "z": 1.0,
+            "facing": 0,
+            "pose": "reach",
+            "held": "PARCEL",
+            "primitives": [{"type": "release", "at": 1.0, "object": "PARCEL"}],
+        }
+        x, _z = self.prop_center(prop, actor, 1.5)
+        self.assertAlmostEqual(x, 1.5)
+
 
 class ProxyTierTests(unittest.TestCase):
     def test_the_three_proxy_tiers_render_and_differ_in_detail(self):
         scene = make_scene()
-        capsule, _ = layout.actor_faces({"id": "SAM", "x": 1, "z": 1, "facing": 0}, scene)
-        figure, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0}, scene)
-        rigged, _ = layout.actor_faces({"id": "RIG", "x": 1, "z": 1, "facing": 0}, scene)
+        capsule = layout.actor_faces({"id": "SAM", "x": 1, "z": 1, "facing": 0}, scene)
+        figure = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0}, scene)
+        rigged = layout.actor_faces({"id": "RIG", "x": 1, "z": 1, "facing": 0}, scene)
         self.assertGreater(len(figure), len(capsule))
         self.assertEqual(len(rigged), len(figure))
 
     def test_geometry_and_vehicle_proxies_render_boxes(self):
         scene = make_scene(characters={"BOX": layout.Character((10, 20, 30), 1.7, "geometry")})
-        faces, _ = layout.actor_faces({"id": "BOX", "x": 0, "z": 0, "facing": 0}, scene)
+        faces = layout.actor_faces({"id": "BOX", "x": 0, "z": 0, "facing": 0}, scene)
         self.assertTrue(faces)
         vehicle_scene = make_scene(characters={"CAR": layout.Character((10, 20, 30), 1.5, "vehicle")})
-        vehicle, _ = layout.actor_faces({"id": "CAR", "x": 0, "z": 0, "facing": 0}, vehicle_scene)
+        vehicle = layout.actor_faces({"id": "CAR", "x": 0, "z": 0, "facing": 0}, vehicle_scene)
         self.assertGreater(len(vehicle), 6)
 
     def test_rigged_and_figure_share_geometry_but_rigged_blends(self):
         scene = make_scene()
-        stand, _ = layout.actor_faces({"id": "RIG", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
-        figure, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
-        blended, _ = layout.actor_faces(
+        stand = layout.actor_faces({"id": "RIG", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
+        figure = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
+        blended = layout.actor_faces(
             {
                 "id": "RIG",
                 "x": 1,
@@ -412,8 +557,8 @@ class ProxyTierTests(unittest.TestCase):
 
     def test_a_jump_lifts_the_rendered_figure(self):
         scene = make_scene()
-        ground, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "y": 0.0}, scene)
-        raised, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "y": 1.0}, scene)
+        ground = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "y": 0.0}, scene)
+        raised = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "y": 1.0}, scene)
         self.assertNotEqual(ground, raised)
 
 
@@ -461,6 +606,29 @@ class OcclusionTests(unittest.TestCase):
         sampled, indices = layout.occlusion_samples([index / 24 for index in range(96)], 48)
         self.assertEqual(indices[-1], 95)
         self.assertLessEqual(len(indices), 49)
+
+    def test_a_long_wall_does_not_hide_an_actor_in_front_of_it(self):
+        wall = {"id": "W", "from": [6, 0], "to": [6, 4], "height": 2.6}
+        camera = make_camera([], (0.2, 1.8, -1.0), (0.5, 1.0, 1.1), 60)
+        scene = make_scene(
+            actors=[{"id": "MAYA", "x": 5.5, "z": 3.4, "facing": 180, "pose": "stand"}],
+            cameras={"C1": camera},
+            walls=[wall],
+        )
+        self.assertEqual(layout.occlusion_report(scene, camera, "T1", 0.0, 384, 216)["MAYA"], 0.0)
+
+    def test_a_vehicle_behind_a_narrow_post_reports_a_fraction(self):
+        post = {"id": "POST", "box": [0.0, 1.5, 0.2, 0.2], "height": 2.6, "color": "#333333"}
+        camera = make_camera([], (0.0, 1.0, 0.0), (0.0, 1.0, 1.0), 60)
+        scene = make_scene(
+            characters={"CAR": layout.Character((60, 120, 140), 1.5, "vehicle")},
+            props=[post],
+            actors=[{"id": "CAR", "x": 0.0, "z": 3.0, "facing": 0, "pose": "stand"}],
+            cameras={"C1": camera},
+        )
+        score = layout.occlusion_report(scene, camera, "T1", 0.0, 384, 216)["CAR"]
+        self.assertGreater(score, 0.0)
+        self.assertLess(score, 1.0)
 
 
 class SceneFormatTests(unittest.TestCase):
@@ -515,12 +683,18 @@ class SceneFormatTests(unittest.TestCase):
         with self.assertRaises(layout.SceneError):
             layout.load_scene(self.write(scene))
 
+    def test_a_timeline_refuses_two_actors_with_one_id(self):
+        scene = self.base()
+        scene["timeline"]["T1"]["actors"].append({"id": "MAYA", "x": 2, "z": 1})
+        with self.assertRaises(layout.SceneError):
+            layout.load_scene(self.write(scene))
+
     def test_a_legacy_proxy_loads_as_a_figure(self):
         scene = self.base()
         scene["characters"]["MAYA"]["proxy"] = "snowman"
         loaded = layout.load_scene(self.write(scene))
         self.assertEqual(loaded.characters["MAYA"].proxy, "figure")
-        faces, _ = layout.actor_faces({"id": "MAYA", "x": 0, "z": 0, "facing": 0}, loaded)
+        faces = layout.actor_faces({"id": "MAYA", "x": 0, "z": 0, "facing": 0}, loaded)
         self.assertTrue(faces)
 
     def test_a_prop_path_needs_x_and_z_at_load(self):
@@ -653,6 +827,7 @@ class GuideExportTests(unittest.TestCase):
         self.assertEqual(metadata["end"], 0.5)
         self.assertEqual(metadata["keyframes"]["start"], "keyframes/start.png")
         self.assertEqual(metadata["keyframes"]["contacts"][0]["frame"], 6)
+        self.assertEqual(metadata["keyframes"]["contacts"][0]["world_time"], 0.25)
         self.assertTrue((out / "guide.json").exists())
 
     def test_the_guide_writes_every_declared_frame_and_keyframe(self):
@@ -671,11 +846,67 @@ class GuideExportTests(unittest.TestCase):
     def test_repeated_renders_produce_the_same_frames_and_ids(self):
         out, first = self.guide()
         before = {path.name: path.read_bytes() for path in (out / "frames").glob("*.png")}
+        before_video = (out / "motion-guide.mp4").read_bytes()
         _, second = self.guide()
         after = {path.name: path.read_bytes() for path in (out / "frames").glob("*.png")}
         self.assertEqual(before, after)
         self.assertEqual(first, second)
         self.assertEqual(first["ids"], second["ids"])
+        self.assertEqual(before_video, (out / "motion-guide.mp4").read_bytes())
+
+    def test_a_contact_outside_the_guide_window_is_refused(self):
+        for contact in ({"time": 7.0, "label": "late"}, {"time": -0.1, "label": "early"}):
+            self.shot["contacts"] = [contact]
+            with self.assertRaises(layout.SceneError):
+                self.guide()
+
+    def test_a_contact_at_the_exclusive_end_maps_to_the_last_frame(self):
+        self.shot["contacts"] = [{"time": 0.5, "label": "end"}]
+        _out, metadata = self.guide()
+        self.assertEqual(metadata["keyframes"]["contacts"][0]["frame"], 11)
+
+    def test_contacts_with_the_same_safe_label_get_distinct_files(self):
+        self.shot["contacts"] = [
+            {"time": 0.1, "label": "A B"},
+            {"time": 0.2, "label": "A/B"},
+        ]
+        out, metadata = self.guide()
+        files = [contact["file"] for contact in metadata["keyframes"]["contacts"]]
+        self.assertEqual(len(set(files)), 2)
+        for file in files:
+            self.assertTrue((out / file).exists(), file)
+
+    def test_an_action_that_starts_later_leaves_the_opening_frame_clean(self):
+        scene = json.loads(json.dumps(GUIDE_SCENE))
+        walk = scene["timeline"]["T1"]["actors"][0]["primitives"][0]
+        walk["start"] = 0.25
+        walk["end"] = 0.5
+        staging = self.root / "storyboard/staging/v001/scene.json"
+        staging.write_text(json.dumps(scene))
+        self.scene = layout.load_scene(staging)
+
+        expected = json.loads(json.dumps(scene))
+        expected["timeline"]["T1"]["actors"][0]["primitives"] = []
+        expected_path = self.root / "expected-scene.json"
+        expected_path.write_text(json.dumps(expected))
+        expected_scene = layout.load_scene(expected_path)
+        expected_camera = layout.camera_at(expected_scene.cameras["C1"], 0.0, layout.actor_lookup(expected_scene, "T1"))
+        expected_image, _ = layout.render_frame(expected_scene, expected_camera, "T1", 320, 180, seconds=0.0)
+
+        out, _metadata = self.guide()
+        with layout.Image.open(out / "keyframes/start.png") as image:
+            self.assertEqual(image.convert("RGB").tobytes(), expected_image.convert("RGB").tobytes())
+
+    def test_the_clean_frames_carry_no_review_overlay(self):
+        out, _metadata = self.guide()
+        frames = sorted((out / "frames").glob("*.png"))
+        for name, index in (("start", 0), ("middle", 6), ("end", 11)):
+            self.assertEqual(frames[index].read_bytes(), (out / "keyframes" / f"{name}.png").read_bytes())
+        review_colors = {(20, 20, 20), (40, 40, 40), (80, 80, 80), (90, 90, 90), (150, 150, 150), (255, 255, 255)}
+        with layout.Image.open(frames[0]) as image:
+            colors = {color for _count, color in image.convert("RGB").getcolors(maxcolors=1_000_000)}
+        self.assertFalse(colors & review_colors)
+        self.assertFalse(any(max(color) <= 30 for color in colors), "a dark gaze or debug marker is in the clean frame")
 
     def test_a_sequence_clip_selects_its_camera_and_time_offset(self):
         out_a, _first = self.guide(out_name="clip-a", clip="SH01")
@@ -746,6 +977,14 @@ class GuideExportTests(unittest.TestCase):
         second, second_boxes = layout.render_frame(self.scene, camera, "T1", 320, 180, seconds=0.2)
         self.assertEqual(first.tobytes(), second.tobytes())
         self.assertEqual(first_boxes, second_boxes)
+
+
+class DocumentationTests(unittest.TestCase):
+    def test_every_documented_pose_exists(self):
+        doc = pathlib.Path(__file__).resolve().parent.parent / "references/blockout.md"
+        line = next(text for text in doc.read_text().splitlines() if "The tool ships these poses" in text)
+        pose_sentence = line.split("Add or override")[0]
+        self.assertEqual(set(re.findall(r"`([a-z_]+)`", pose_sentence)), set(layout.POSES))
 
 
 if __name__ == "__main__":

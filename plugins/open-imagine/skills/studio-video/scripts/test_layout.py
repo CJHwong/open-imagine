@@ -3,6 +3,8 @@
 
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -269,14 +271,14 @@ class ActorTests(unittest.TestCase):
 
     def test_a_figure_has_more_parts_than_a_capsule(self):
         scene = self.scene()
-        figure, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0}, scene)
-        capsule, _ = layout.actor_faces({"id": "SAM", "x": 1, "z": 1, "facing": 0}, scene)
+        figure = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0}, scene)
+        capsule = layout.actor_faces({"id": "SAM", "x": 1, "z": 1, "facing": 0}, scene)
         self.assertGreater(len(figure), len(capsule))
 
     def test_a_pose_moves_a_limb(self):
         scene = self.scene()
-        stand, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
-        reach, _ = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "pose": "reach"}, scene)
+        stand = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "pose": "stand"}, scene)
+        reach = layout.actor_faces({"id": "MAYA", "x": 1, "z": 1, "facing": 0, "pose": "reach"}, scene)
         self.assertNotEqual(stand, reach)
 
     def test_an_unknown_pose_names_the_actor(self):
@@ -402,6 +404,49 @@ class RenderTests(unittest.TestCase):
         layout.main(["build", str(self.project_path), "--out-dir", str(out)])
         second = {path: path.read_bytes() for path in out.rglob("*.png")}
         self.assertEqual(first, second)
+
+    def test_the_video_uses_the_guide_grid_and_clears_stale_frames(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg and ffprobe are not on PATH")
+        project = json.loads(json.dumps(PROJECT))
+        shot = project["shots"][1]
+        shot["duration"] = 0.25
+        scene_path = self.root / "storyboard/staging/v001/scene.json"
+        out = self.root / "video/SH02/layout.png"
+        layout.render_shot(project, self.scene, shot, scene_path, out, 160, 90, False, True, None)
+        frames = sorted((out.parent / "previews/SH02-frames").glob("*.png"))
+        self.assertEqual(len(frames), 6)
+        expected, _ = layout.render_frame(
+            self.scene,
+            layout.camera_at(self.scene.cameras["C2"], 1 / 24, layout.actor_lookup(self.scene, "T2")),
+            "T2",
+            160,
+            90,
+            seconds=1 / 24,
+        )
+        with layout.Image.open(frames[1]) as image:
+            self.assertEqual(image.convert("RGB").tobytes(), expected.convert("RGB").tobytes())
+
+        layout.render_shot(project, self.scene, shot, scene_path, out, 160, 90, False, True, 3)
+        frames = sorted((out.parent / "previews/SH02-frames").glob("*.png"))
+        self.assertEqual(len(frames), 3)
+        result = subprocess.run(
+            [
+                shutil.which("ffprobe"),
+                "-v",
+                "error",
+                "-count_frames",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "json",
+                str(out.parent / "previews/SH02-blockout.mp4"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(result.stdout)["streams"][0]["nb_read_frames"], "3")
 
     def test_build_refuses_a_camera_that_the_scene_does_not_hold(self):
         project = json.loads(json.dumps(PROJECT))
