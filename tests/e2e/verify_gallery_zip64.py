@@ -1,10 +1,11 @@
 """A large gallery exports as downloadable, importable archives; no GPU.
 
 The count is the trigger that can be built quickly. The size and offset fields take the
-same extra records, and a 4 GB file is not something this suite can make.
+same extra records; the size boundary is proved with a Blob whose declared size is the
+marker, because a real 4 GB file is not something this suite can make.
 
 Run against `uv run studio --stub --port <port>`.
-`uv run --with playwright python tests/e2e/verify_gallery_zip64.py <port> [--webkit]`
+`uv run --with playwright python tests/e2e/verify_gallery_zip64.py <port> [--webkit|--firefox]`
 """
 
 import json
@@ -18,7 +19,7 @@ from settings_controls import open_settings
 COUNT = 65_536
 BACKUP_COUNT = 10_001
 BASE = f"http://127.0.0.1:{int(sys.argv[1])}"
-ENGINE = "webkit" if "--webkit" in sys.argv else "chromium"
+ENGINE = next((name for name in ("webkit", "firefox", "chromium") if f"--{name}" in sys.argv), "chromium")
 
 with sync_playwright() as playwright:
     browser = getattr(playwright, ENGINE).launch()
@@ -79,6 +80,43 @@ with sync_playwright() as playwright:
     assert page.evaluate("window.__downloadUrl") in revoked, revoked
     print(f"PASS {ENGINE}: the download URL lives until pagehide, with no timer.", flush=True)
 
+    # A slow download is a real read from the same URL. 128 MiB takes long enough
+    # to still be running while the page keeps working, and it must arrive whole.
+    with page.expect_download(timeout=180000) as slow:
+        slow_info = page.evaluate(
+            """async () => {
+              const {saveBundle} = await import('/page/lib/gallery-bundle.js');
+              const blob = new Blob([new Uint8Array(128 * 1024 * 1024)], {type: 'application/zip'});
+              return {url: saveBundle(blob, 'slow.zip'), bytes: blob.size};
+            }"""
+        )
+    slow_path = slow.value.path()
+    assert os.path.getsize(slow_path) == slow_info["bytes"], (os.path.getsize(slow_path), slow_info)
+    print(f"PASS {ENGINE}: a slow {slow_info['bytes'] // 1024 // 1024} MiB download arrives whole.", flush=True)
+
+    # A canceled download is the user's own choice. The page keeps working, and
+    # the next export starts a fresh download instead of reusing a dead URL.
+    with page.expect_download(timeout=180000) as canceled:
+        page.evaluate(
+            """async () => {
+              const {saveBundle} = await import('/page/lib/gallery-bundle.js');
+              saveBundle(new Blob([new Uint8Array(128 * 1024 * 1024)]), 'cancel.zip');
+            }"""
+        )
+    canceled.value.cancel()
+    with page.expect_download(timeout=180000) as retried:
+        retry = page.evaluate(
+            """async () => {
+              const {saveBundle} = await import('/page/lib/gallery-bundle.js');
+              const blob = new Blob([new Uint8Array(1024)], {type: 'application/zip'});
+              saveBundle(blob, 'retry.zip');
+              return blob.size;
+            }"""
+        )
+    assert os.path.getsize(retried.value.path()) == retry, retry
+    assert errors == [], errors
+    print(f"PASS {ENGINE}: a canceled download leaves the page ready to retry.", flush=True)
+
     # Import is bounded to 10,000 entries, so a backup above that count must leave as
     # more than one complete archive. Each part is a standalone bundle Import accepts.
     downloads = []
@@ -128,7 +166,8 @@ with sync_playwright() as playwright:
         }"""
     )
     assert [part["count"] for part in decoded] == [9_999, 2], decoded
-    assert [part["backup"] for part in decoded] == [{"part": 1, "parts": 2}, {"part": 2, "parts": 2}], decoded
+    assert [(part["backup"]["part"], part["backup"]["parts"]) for part in decoded] == [(1, 2), (2, 2)], decoded
+    assert all(isinstance(part["backup"]["exportedAt"], int) for part in decoded), decoded
     print(f"PASS {ENGINE}: Import reads every part and names its place.", flush=True)
 
     # The Media menu runs that same split. The page's own Export collects the gallery,
@@ -153,8 +192,24 @@ with sync_playwright() as playwright:
     assert len(ui_downloads) == 2, len(ui_downloads)
     names = sorted(download.suggested_filename for download in ui_downloads)
     assert names[0].endswith("-part-01-of-02.zip") and names[1].endswith("-part-02-of-02.zip"), names
-    expect(page.locator("#toasts")).to_contain_text("Exported 10001 items in 2 archives")
+    expect(page.locator("#toasts")).to_contain_text("Started 2 downloads for 10001 items")
     print(f"PASS {ENGINE}: the Export menu writes both archives and says so.", flush=True)
+
+    # The browser gives the page no event when a download is saved or blocked. A
+    # click that produces no download is that block: the toast must name the
+    # download and the remedy, not report that the export finished.
+    page.evaluate("""() => {
+      window.__nativeClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {};
+    }""")
+    page.evaluate("document.getElementById('toasts').clear()")
+    open_settings(page, "library")
+    page.get_by_role("button", name="Export", exact=True).click()
+    page.keyboard.press("Escape")
+    expect(page.locator("#toasts")).to_contain_text("Started 2 downloads")
+    expect(page.locator("#toasts")).not_to_contain_text("Exported")
+    page.evaluate("() => { HTMLAnchorElement.prototype.click = window.__nativeClick; }")
+    print(f"PASS {ENGINE}: a blocked download is not reported as a finished export.", flush=True)
 
     # Export below the limit stays one file with the old name, and an empty
     # gallery still leaves one archive instead of nothing.
@@ -173,6 +228,23 @@ with sync_playwright() as playwright:
     assert "-part-" not in single["parts"][0], single
     assert len(single["empty"]) == 1 and "-part-" not in single["empty"][0], single
     print(f"PASS {ENGINE}: a small or empty gallery stays one archive.", flush=True)
+
+    # The manifest estimate used 256 bytes per media reference. A 15.99 MiB
+    # manifest with 9,999 one-byte files fits Import's 16 MiB cap, but the old
+    # estimate read 17.7 MiB and refused an item that can be restored.
+    exact = page.evaluate(
+        """async () => {
+          const {encodeBackup} = await import('/page/lib/gallery-bundle.js');
+          const record = {id: 'big', filler: 'x'.repeat(14 * 1024 * 1024 + 500000)};
+          const media = Array.from({length: 9999}, (_, index) => ({role: 'png',
+            blob: new Blob([new Uint8Array([index & 255])], {type: 'image/png'})}));
+          const parts = await encodeBackup([{workspace: 'image', id: 'big', at: 0,
+            record, media}], Date.now());
+          return {parts: parts.length, size: parts[0].blob.size};
+        }"""
+    )
+    assert exact["parts"] == 1, exact
+    print(f"PASS {ENGINE}: a valid 15.99 MiB manifest is not refused by an estimate.", flush=True)
 
     # The two import-limit refusals export can raise. The second also proves the
     # final manifest check counts UTF-8 bytes: the CJK record is 5.6M UTF-16 code
@@ -221,6 +293,24 @@ with sync_playwright() as playwright:
     )
     assert boundary["locator"] == 0x07064B50, boundary
     print(f"PASS {ENGINE}: 65,535 entries write the ZIP64 locator at the boundary.", flush=True)
+
+    # At 0xFFFFFFFF the 32-bit size field is the ZIP64 marker, not a value. The
+    # writer must add the extra at the boundary, or every reader looks for a
+    # locator the entry never writes. The declared size is synthetic: no 4 GB
+    # file is built, and only the local header is read.
+    sizeb = page.evaluate(
+        """async () => {
+          const {encodeFiles} = await import('/page/lib/gallery-bundle.js');
+          const fake = new Blob([new Uint8Array(1)], {type: 'application/octet-stream'});
+          Object.defineProperty(fake, 'size', {value: 0xffffffff});
+          const blob = await encodeFiles([{name: 'a.bin', blob: fake}], 0);
+          const head = new DataView(await blob.slice(0, 30).arrayBuffer());
+          return {version: head.getUint16(4, true), extra: head.getUint16(28, true),
+            size: head.getUint32(18, true)};
+        }"""
+    )
+    assert sizeb == {"version": 45, "extra": 20, "size": 0xFFFFFFFF}, sizeb
+    print(f"PASS {ENGINE}: a 0xFFFFFFFF size writes the ZIP64 extra at the boundary.", flush=True)
 
     # Export has no new size limit, but import is capped at 10,000 entries by
     # docs/how-to/work-with-media.md. A hand-built ZIP64-scale archive is still
@@ -280,9 +370,9 @@ with sync_playwright() as playwright:
         flush=True,
     )
 
-    # Repeated exports are bounded: four groups keep their URLs, and the fifth
-    # revokes the oldest. One export passes one group, so its parts never evict
-    # each other. The downloads are tiny and are not waited for.
+    # No archive is evicted when another export starts. The page cannot tell a
+    # blocked download that has not read its URL yet from a saved one, so every
+    # URL lives until pagehide; the browser frees them on navigation.
     bounded = context.new_page()
     bounded.on("pageerror", lambda error: errors.append(str(error)))
     bounded.goto(BASE + "/")
@@ -293,18 +383,19 @@ with sync_playwright() as playwright:
           const revoked = [];
           const revoke = URL.revokeObjectURL;
           URL.revokeObjectURL = url => { revoked.push(url); return revoke.call(URL, url); };
+          window.__revoked = revoked;
           const urls = [];
-          for (let index = 0; index < 5; index++) {
+          for (let index = 0; index < 8; index++) {
             urls.push(saveBundle(new Blob(['group-' + index]), 'group-' + index + '.zip'));
           }
-          const exportUrls = [0, 1, 2].map(index => saveBundle(new Blob(['part-' + index]),
-            'part-' + index + '.zip', 'one-export'));
-          return {urls, exportUrls, revoked};
+          return {urls, revoked};
         }"""
     )
-    assert retention["revoked"] == [retention["urls"][0], retention["urls"][1]], retention
-    assert not any(url in retention["revoked"] for url in retention["exportUrls"]), retention
-    print(f"PASS {ENGINE}: five exports revoke the two oldest groups, not a split export's parts.", flush=True)
+    assert retention["revoked"] == [], retention
+    bounded.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    after = bounded.evaluate("window.__revoked")
+    assert sorted(after) == sorted(retention["urls"]), (after, retention)
+    print(f"PASS {ENGINE}: eight exports keep every URL until pagehide.", flush=True)
     assert errors == [], errors
     bounded.close()
     bridged.close()

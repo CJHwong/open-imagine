@@ -154,6 +154,75 @@ def broken_bundle(path, png, cases):
         )
 
 
+def one_image(path, item_id, png, *, exported_at=7, part=None, parts=None, name=None):
+    """A small version 3 archive with one image, optionally one part of a split."""
+    name = name or f"media/{item_id}.png"
+    manifest = {
+        "format": "studio-gallery",
+        "version": 3,
+        "exportedAt": exported_at,
+        "items": [
+            {
+                "workspace": "image",
+                "id": item_id,
+                "at": 0,
+                "record": {"id": item_id, "number": item_id, "at": 0},
+                "media": [{"role": "png", "mime": "image/png", "file": name, "size": len(png)}],
+            }
+        ],
+    }
+    if part is not None:
+        manifest["backup"] = {"part": part, "parts": parts}
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(name, png)
+        archive.writestr("gallery.json", json.dumps(manifest))
+
+
+def synthetic_zip(path, stored_sizes):
+    """A ZIP whose central directory declares the sizes, with no media bytes."""
+    import struct
+
+    directory = bytearray()
+    for index, stored in enumerate(stored_sizes):
+        name = f"a{index}.png".encode()
+        directory += (
+            struct.pack(
+                "<IHHHHHHIIIHHHHHII",
+                0x02014B50,
+                20,
+                20,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                stored,
+                len(name),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+            + name
+        )
+    local = struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, 0, 0, 0, 0, 0, 1, 0, 0, 0)
+    end = struct.pack(
+        "<IHHHHIIH",
+        0x06054B50,
+        0,
+        0,
+        len(stored_sizes),
+        len(stored_sizes),
+        len(directory),
+        len(local),
+        0,
+    )
+    path.write_bytes(local + directory + end)
+
+
 def read_stored(page):
     """Every restored record, with a digest of each media Blob, from the stores."""
     return page.evaluate(
@@ -394,6 +463,191 @@ def main():
         assert target.evaluate("videoStudio.clips.length") == 1, "a malformed item reached the clip store"
         print("PASS a malformed manifest is refused before any store is touched.", flush=True)
 
+        # An item whose file the archive names but does not hold is dropped whole, as
+        # the reader always did. It must be counted, or the toast reports a complete
+        # import for a record the user lost. This audit starts in its own browser so
+        # the counts in the rest of the check stay the same.
+        audit = browser.new_context(viewport={"width": 1440, "height": 1000})
+        auditor = audit.new_page()
+        auditor.on("pageerror", lambda error: errors.append(str(error)))
+        auditor.goto(URL)
+        auditor.wait_for_function("Boolean(document.querySelector('music-studio')?.capabilities)")
+        missing = Path(tempfile.mkdtemp()) / "missing-media.zip"
+        with zipfile.ZipFile(missing, "w") as archive:
+            archive.writestr("media/1047.png", png_bytes())
+            archive.writestr(
+                "gallery.json",
+                json.dumps(
+                    {
+                        "format": "studio-gallery",
+                        "version": 3,
+                        "exportedAt": 2,
+                        "items": [
+                            {
+                                "workspace": "image",
+                                "id": 1046,
+                                "at": 0,
+                                "record": {"id": 1046},
+                                "media": [{"role": "png", "mime": "image/png", "file": "media/absent.png", "size": 10}],
+                            },
+                            {
+                                "workspace": "image",
+                                "id": 1047,
+                                "at": 0,
+                                "record": {"id": 1047},
+                                "media": [
+                                    {
+                                        "role": "png",
+                                        "mime": "image/png",
+                                        "file": "media/1047.png",
+                                        "size": len(png_bytes()),
+                                    }
+                                ],
+                            },
+                        ],
+                    }
+                ),
+            )
+        import_file(auditor, missing, "Imported 1 items, skipped 1")
+        auditor.wait_for_function("gallery.length === 1")
+        assert auditor.evaluate("gallery.some(item => item.id === 1046)") is False
+        print("PASS an item with missing media is dropped and counted as skipped.", flush=True)
+
+        # A record without an id cannot be keyed in its store. The reader drops it
+        # for every workspace and counts it; the voice store used to accept it.
+        null_id = Path(tempfile.mkdtemp()) / "null-id.zip"
+        with zipfile.ZipFile(null_id, "w") as archive:
+            archive.writestr("media/voice.wav", voice_wav)
+            archive.writestr(
+                "gallery.json",
+                json.dumps(
+                    {
+                        "format": "studio-gallery",
+                        "version": 3,
+                        "exportedAt": 11,
+                        "items": [
+                            {
+                                "workspace": "voice",
+                                "id": None,
+                                "at": 0,
+                                "record": {"id": None, "text": "No id", "createdAt": 1, "segmentId": "null-segment"},
+                                "media": [
+                                    {
+                                        "role": "audio",
+                                        "mime": "audio/wav",
+                                        "file": "media/voice.wav",
+                                        "size": len(voice_wav),
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ),
+            )
+        import_file(auditor, null_id, "Imported 0 items, skipped 1")
+        assert auditor.evaluate("document.querySelector('voice-studio').takesCount") == 0
+        print("PASS a record without an id is refused and counted, not stored.", flush=True)
+
+        # A duplicate path and a path outside the archive are refused before a store
+        # opens. The same two checks also cover a truncated file and a classic end
+        # record whose 65,535 count is the ZIP64 marker with no locator behind it.
+        duplicate_path = Path(tempfile.mkdtemp()) / "duplicate-path.zip"
+        with zipfile.ZipFile(duplicate_path, "w") as archive:
+            archive.writestr("media/a.png", png_bytes())
+            archive.writestr("media/a.png", png_bytes())
+            archive.writestr(
+                "gallery.json",
+                json.dumps({"format": "studio-gallery", "version": 3, "exportedAt": 3, "items": []}),
+            )
+        unsafe_path = Path(tempfile.mkdtemp()) / "unsafe-path.zip"
+        with zipfile.ZipFile(unsafe_path, "w") as archive:
+            archive.writestr("../escape.png", png_bytes())
+            archive.writestr(
+                "gallery.json",
+                json.dumps(
+                    {
+                        "format": "studio-gallery",
+                        "version": 3,
+                        "exportedAt": 4,
+                        "items": [
+                            {
+                                "workspace": "image",
+                                "id": 1048,
+                                "at": 0,
+                                "record": {"id": 1048},
+                                "media": [{"role": "png", "mime": "image/png", "file": "../escape.png", "size": 8}],
+                            }
+                        ],
+                    }
+                ),
+            )
+        truncated = Path(tempfile.mkdtemp()) / "truncated.zip"
+        one_image(truncated, 1049, png_bytes(), exported_at=5)
+        truncated.write_bytes(truncated.read_bytes()[:-8])
+        marker = Path(tempfile.mkdtemp()) / "marker.zip"
+        one_image(marker, 1050, png_bytes(), exported_at=6)
+        raw = bytearray(marker.read_bytes())
+        assert raw[-22:-18] == b"PK\x05\x06", raw[-22:]
+        raw[-14:-10] = b"\xff\xff\xff\xff"  # counts at end +8 and end +10
+        marker.write_bytes(bytes(raw))
+        for broken in (duplicate_path, unsafe_path, truncated, marker):
+            before = auditor.evaluate("gallery.length")
+            import_file(auditor, broken, "not a Studio gallery backup")
+            assert auditor.evaluate("gallery.length") == before, broken
+        print("PASS duplicate, unsafe, truncated and bad-ZIP64 archives are refused.", flush=True)
+
+        # A duplicate id inside one archive is one write; the second copy is refused
+        # and counted. Import the same id again in another archive and it replaces,
+        # which the toast names.
+        duplicate_id = Path(tempfile.mkdtemp()) / "duplicate-id.zip"
+        with zipfile.ZipFile(duplicate_id, "w") as archive:
+            for name in ("media/one.png", "media/two.png"):
+                archive.writestr(name, png_bytes())
+            archive.writestr(
+                "gallery.json",
+                json.dumps(
+                    {
+                        "format": "studio-gallery",
+                        "version": 3,
+                        "exportedAt": 8,
+                        "items": [
+                            {
+                                "workspace": "image",
+                                "id": 1051,
+                                "at": 0,
+                                "record": {"id": 1051},
+                                "media": [{"role": "png", "mime": "image/png", "file": "media/one.png", "size": 8}],
+                            },
+                            {
+                                "workspace": "image",
+                                "id": 1051,
+                                "at": 0,
+                                "record": {"id": 1051},
+                                "media": [{"role": "png", "mime": "image/png", "file": "media/two.png", "size": 8}],
+                            },
+                        ],
+                    }
+                ),
+            )
+        import_file(auditor, duplicate_id, "Imported 1 items, skipped 1")
+        auditor.wait_for_function("gallery.length === 2")
+        replacement = Path(tempfile.mkdtemp()) / "replacement.zip"
+        one_image(replacement, 1051, png_bytes(), exported_at=9)
+        import_file(auditor, replacement, "replaced 1")
+        auditor.wait_for_function("gallery.filter(item => item.id === 1051).length === 1")
+        print("PASS a duplicate id is refused in one archive and replaced across archives.", flush=True)
+
+        # The reader's byte bounds work from the central directory, so a synthetic
+        # archive can declare the size without carrying the bytes.
+        per_media = Path(tempfile.mkdtemp()) / "per-media.zip"
+        synthetic_zip(per_media, [2 * 1024**3 + 1])
+        import_file(auditor, per_media, "exceeds an import limit")
+        decoded = Path(tempfile.mkdtemp()) / "decoded.zip"
+        synthetic_zip(decoded, [int(1.5 * 1024**3)] * 6)  # 9 GiB, each below 2 GiB
+        import_file(auditor, decoded, "exceeds an import limit")
+        print("PASS the reader refuses a 2 GiB file and a 9 GiB decoded backup.", flush=True)
+        audit.close()
+
         # The image store and the clip store are separate transactions, so one can fail
         # while the other lands. The toast says how many landed, how many did not, and the
         # same file imported again is the retry.
@@ -542,6 +796,25 @@ def main():
         reader.wait_for_function("gallery.length === 3")
         print("PASS an imported part says which archive the user holds.", flush=True)
 
+        # Each part is importable on its own, and the toast names the parts still
+        # missing. The record survives a reload, so a later session does not ask
+        # the user to remember which archive was already imported.
+        first = Path(tempfile.mkdtemp()) / "part-1-of-2.zip"
+        one_image(first, 904, png_bytes(), exported_at=0, part=1, parts=2)
+        import_file(reader, first, "Every part is imported")
+        reader.wait_for_function("gallery.length === 4")
+        reader.reload()
+        reader.wait_for_function("gallery.length === 4")
+        import_file(reader, first, "Every part is imported")
+        print("PASS the toast tracks the imported parts across a reload.", flush=True)
+
+        # A fresh export with a fresh identity starts a new missing list: importing
+        # its second part first names the first, not the parts of the older export.
+        other = Path(tempfile.mkdtemp()) / "new-part-2-of-2.zip"
+        one_image(other, 905, png_bytes(), exported_at=10, part=2, parts=2)
+        import_file(reader, other, "Missing parts: 1")
+        print("PASS a new export keeps its own missing-part list.", flush=True)
+
         # A scan of many records reads the tombstone list once, not once per record:
         # another tab's write arrives as a storage event and re-reads it a single time.
         target.evaluate("""async () => {
@@ -580,6 +853,29 @@ def main():
         reads = target.evaluate("window.__tombstoneReads")
         assert reads <= 6, f"the tombstone list was read {reads} times for 64 records"
         print(f"PASS a 64 record scan reads the tombstones {reads} times, not 64.", flush=True)
+
+        # The same Import and Export controls on a phone-sized page: the menu
+        # reaches both, the archive restores, and Export starts a download.
+        mobile = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        phone = mobile.new_page()
+        phone.on("pageerror", lambda error: errors.append(str(error)))
+        phone.goto(URL)
+        phone.wait_for_function("Boolean(document.querySelector('music-studio')?.capabilities)")
+        open_menu(phone)
+        with phone.expect_file_chooser() as chooser:
+            phone.get_by_role("button", name="Import", exact=True).click()
+            phone.keyboard.press("Escape")
+        chooser.value.set_files(saved.path())
+        expect(phone.locator("#toasts")).to_contain_text("Imported 4 items")
+        phone.wait_for_function("gallery.length === 1 && videoStudio.clips.length === 1")
+        open_menu(phone)
+        with phone.expect_download(timeout=60000) as download:
+            phone.get_by_role("button", name="Export", exact=True).click()
+            phone.keyboard.press("Escape")
+        assert download.value.suggested_filename.startswith("studio-gallery-")
+        mobile.close()
+        print("PASS a phone-sized page imports and exports the gallery.", flush=True)
+
         assert errors == [], errors
         older.close()
         fresh.close()

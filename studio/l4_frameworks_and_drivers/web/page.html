@@ -4869,13 +4869,14 @@
       const {encodeBackup, saveBundle} = await import('/page/lib/gallery-bundle.js');
       const items = await window.collectStudioBundle();
       const at = Date.now();
-      // One group per export, so a split backup never evicts its own parts.
-      const group = 'export:' + at + ':' + Math.random();
       const parts = await encodeBackup(items, at, function (step) {
         progress.set(step);
       });
-      for (const part of parts) saveBundle(part.blob, part.name, group);
+      for (const part of parts) saveBundle(part.blob, part.name);
       progress.close();
+      // The browser gives the page no event when a download is saved or blocked,
+      // so the toast says the archive is ready and names the remedy, not that it
+      // was saved.
       showToast('info', parts.length > 1
         ? t('gallery.exportedParts', {count: items.length, parts: parts.length})
         : t('gallery.exported', {count: items.length}));
@@ -4896,14 +4897,47 @@
         const bundle = await decodeBundle(file);
         const result = await window.restoreStudioBundle(bundle);
         const message = importedMessage(result);
-        showToast(result.failed ? 'error' : 'info', bundle.backup
-          ? message + ' ' + t('gallery.importPart', bundle.backup)
-          : message);
+        const part = rememberBackupPart(bundle.backup, result);
+        showToast(result.failed ? 'error' : 'info', part
+          ? message + ' ' + (result.failed ? t('gallery.importPartFailed', part)
+            : t(part.missing ? 'gallery.importPartMissing' : 'gallery.importPartComplete', part))
+          : bundle.backup ? message + ' ' + t('gallery.importPart', bundle.backup) : message);
       } catch (error) {
         showToast('error', t('gallery.importFailed', {message: error.message}));
       }
     };
     input.click();
+  }
+  // A split backup is restored one archive at a time. Remember which parts this
+  // browser imported for each export, so the next toast can name the parts still
+  // missing instead of asking the user to remember them. Only a part whose writes
+  // all landed is recorded; a failed part stays missing until its retry.
+  const BACKUP_PARTS_KEY = 'studio-backup-parts';
+  function backupParts() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(BACKUP_PARTS_KEY) || '{}');
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch (_) { return {}; }
+  }
+  function rememberBackupPart(backup, result) {
+    if (!backup || !Number.isFinite(backup.exportedAt)) return null;
+    const key = backup.exportedAt + ':' + backup.parts;
+    const all = backupParts();
+    if (!result.failed) {
+      const seen = new Set(Array.isArray(all[key]) ? all[key] : []);
+      seen.add(backup.part);
+      all[key] = [...seen].sort((left, right) => left - right);
+      const keys = Object.keys(all);
+      while (keys.length > 8) delete all[keys.shift()];
+      try { localStorage.setItem(BACKUP_PARTS_KEY, JSON.stringify(all)); } catch (_) {}
+    }
+    const seen = new Set(Array.isArray(all[key]) ? all[key] : []);
+    const missing = [];
+    for (let index = 1; index <= backup.parts; index += 1) {
+      if (!seen.has(index)) missing.push(index);
+    }
+    const join = window.studioI18n.locale().startsWith('zh') ? '、' : ', ';
+    return {part: backup.part, parts: backup.parts, missing: missing.join(join)};
   }
   window.collectStudioBundle = async function () {
     const items = [];
@@ -4927,9 +4961,11 @@
       replaced += count.replaced || 0;
     }
     // An item naming a workspace Studio does not own is refused here, and counted:
-    // an import that quietly loses it reports success for a record it dropped.
+    // an import that quietly loses it reports success for a record it dropped. An
+    // item dropped because a media file is missing is counted the same way.
     const known = new Set(['image', 'video', 'voice', 'music']);
     skipped += items.filter(item => !item || !known.has(item.workspace)).length;
+    skipped += items.dropped || 0;
     return {imported, skipped, failed, replaced};
   };
   // A refused item is counted, but only a write that failed is worth another try.
