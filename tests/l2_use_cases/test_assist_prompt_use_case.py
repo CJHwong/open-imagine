@@ -99,7 +99,7 @@ def test_text_enhance_reports_the_gateways_load_time_and_reuses_the_resident_mod
     assert not assistant.lock.locked()
 
 
-@pytest.mark.parametrize("duration_seconds", [4.0, 15.0])
+@pytest.mark.parametrize("duration_seconds", [3.04, 4.0, 15.0])
 def test_refine_with_pictures_infers_the_image_mode_and_passes_the_edit_instruction(assistant, duration_seconds):
     result = assistant.run(
         replace(
@@ -149,8 +149,6 @@ def test_refine_with_pictures_infers_the_image_mode_and_passes_the_edit_instruct
             r"FL2VA needs 2 picture\(s\); the request carries 1",
             id="missing-last-frame",
         ),
-        pytest.param({"duration_seconds": 3.5}, "clips of 4 to 15 seconds", id="clip-too-short"),
-        pytest.param({"duration_seconds": 15.5}, "clips of 4 to 15 seconds", id="clip-too-long"),
     ],
 )
 def test_invalid_requests_are_refused_before_any_claim_or_inference(assistant, changes, message):

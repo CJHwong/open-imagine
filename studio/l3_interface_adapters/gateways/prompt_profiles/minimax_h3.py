@@ -56,8 +56,6 @@ PROFILE = PromptProfile(
     ),
     default_mode="t2va",
     image_mode="ref2va",
-    # SKILL.md, Tips for Better Results: match the requested video length (4-15 seconds).
-    duration_seconds=(4.0, 15.0),
     source=f"github.com/MiniMax-AI/MiniMax-H3@{REVISION[:8]}/skills/h3-prompt-writing",
 )
 
