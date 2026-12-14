@@ -230,14 +230,17 @@ Ranges cover two full runs of the e2e script and two runs of the repeat probe.
 ### CUDA, 2026-12-14
 
 Measured on a DGX Spark GB10 (121 GiB unified memory) with `torch` 2.15.0 and
-`transformers` 5.24.1, bf16, through the studio's own child. Qwen3 4B loaded in 55.4 to
-65.8 s, read 4,400 prompt tokens in 1.27 s cold and 0.06 to 0.17 s warm, decoded at about
-12 to 19 s for a 160 to 324 token answer, and peaked at 8.2 to 8.42 GiB. A warm request
+`transformers` 5.24.1, bf16, through the studio's own child. Qwen3 4B loaded in 56.9 to
+63.2 s, read 4,400 prompt tokens in 1.57 s cold and 0.06 to 0.17 s warm, decoded at about
+5.5 to 15.6 s for a 95 to 300 token answer, and peaked at 8.19 to 8.42 GiB. A warm request
 cached 4,258 to 4,422 of its prompt tokens. Under the `boundary` policy the language model
-stayed resident beside an image or a short video; under `immediate` each media run freed it
-and the next prompt paid a 62.6 to 65.8 s load. Gemma 3 12B is implemented but not measured:
-its gated repository needs a valid Hugging Face token. [Measured memory and time](measured-memory-and-time.md#prompt-assistant-on-cuda-2026-12-14)
-has the table and the clip comparison.
+stayed resident beside an image model or a short video, and the next prompt stayed warm.
+All three together do not fit on this Spark: with the image model resident, the video child
+ended with `CUDA_ERROR_OUT_OF_MEMORY`, and image plus video fails there without the
+assistant too. Under `immediate` each media run freed the language child and the next
+prompt paid a 62.6 to 65.8 s load. Gemma 3 12B is implemented but not measured: its gated
+repository needs a valid Hugging Face token. [Measured memory and time](measured-memory-and-time.md#prompt-assistant-on-cuda-2026-12-14)
+has the tables and the clip comparison.
 
 ### Quality finding: Qwen3 4B translates dialogue
 
@@ -320,6 +323,9 @@ This records a real limit of the small model, not a fault of the studio.
 - Under the `immediate` memory policy a CUDA image or video run frees the language child, so
   the next prompt pays a 62 to 66 s reload and reads no cached prefix. The `boundary` policy
   keeps both when they fit.
+- On the Spark the language model fits beside an image model or a video model, not both.
+  Image and video co-residency already fails there without the assistant, so the boundary
+  policy does not make that combination safe.
 - A CUDA prompt has no cancel route, as on MLX. A cancel would kill the child through
   `StdioChild`, but the API exposes no route to ask for one.
 
