@@ -582,7 +582,7 @@
     padding: 0; cursor: pointer; }
   .swatch[aria-pressed=true] { border-color: var(--text-2); }
   .swatch:hover { border-color: var(--line-strong); }
-  .field-head .head-actions { display: flex; gap: 10px; }
+  .field-head .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 4px;
     color: var(--text-3); font-size: 12px; font-variant-numeric: lining-nums tabular-nums; }
@@ -1175,6 +1175,45 @@
   .voice-script-group textarea:is(:focus, .expanded-editor) { min-height: max(160px, 6lh + 26px); }
   input[type=range] { width: 100%; margin: 0; accent-color: var(--accent-fill); }
   ::placeholder { color: var(--text-3); }
+
+  /* The Prompt Assistant preview: a suggestion under the prompt it would replace. Nothing
+     in it writes the box; Apply is the only press that does. */
+  .prompt-assistant { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--chrome-2); }
+  .prompt-assistant[hidden] { display: none; }
+  .prompt-assistant .pa-models { display: flex; align-items: center; gap: 8px; }
+  .prompt-assistant .pa-models[hidden] { display: none; }
+  .prompt-assistant .pa-models select { flex: 1; min-width: 0; padding: 4px 8px; }
+  .prompt-assistant .pa-instruction { display: flex; align-items: center; gap: 6px; }
+  .prompt-assistant .pa-instruction[hidden] { display: none; }
+  .prompt-assistant .pa-instruction input { flex: 1; min-width: 0; padding: 5px 8px; font-size: 13px; }
+  .prompt-assistant .pa-status { margin: 0; }
+  .prompt-assistant .pa-status[hidden] { display: none; }
+  .prompt-assistant .pa-status.is-error,
+  .prompt-assistant .pa-status.is-warning { color: var(--danger); }
+  .prompt-assistant .pa-result { display: flex; flex-direction: column; gap: 8px; }
+  .prompt-assistant .pa-result[hidden] { display: none; }
+  .prompt-assistant .pa-result-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .prompt-assistant .pa-text { width: 100%; min-height: 96px; max-height: 280px; resize: vertical;
+    font: 14px/1.55 var(--serif); }
+  .prompt-assistant .pa-note, .prompt-assistant .pa-warning { margin: 0; }
+  .prompt-assistant .pa-warning { color: var(--danger); }
+  .prompt-assistant .pa-note[hidden], .prompt-assistant .pa-warning[hidden] { display: none; }
+  .prompt-assistant .pa-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .prompt-assistant .pa-stale[hidden] { display: none; }
+  .prompt-assistant .pa-stale p { margin: 0; flex: 1 1 12em; }
+  .prompt-assistant .pa-changed, .prompt-assistant .pa-diff { font-size: 12px; }
+  .prompt-assistant .pa-changed[hidden], .prompt-assistant .pa-diff[hidden] { display: none; }
+  .prompt-assistant .pa-changed summary, .prompt-assistant .pa-diff summary { cursor: pointer; color: var(--text-2); }
+  .prompt-assistant .pa-changed-body p { margin: 4px 0; white-space: pre-wrap; }
+  .prompt-assistant .pa-changed-body strong { display: block; margin-top: 6px; }
+  .prompt-assistant .pa-diff-body { margin: 4px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap;
+    font: 12px/1.45 var(--mono); }
+  .prompt-assistant .pa-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .prompt-assistant .pa-apply[hidden], .prompt-assistant .pa-discard[hidden] { display: none; }
+  .prompt-assistant .pa-busy { display: flex; align-items: center; gap: 8px; }
+  .prompt-assistant .pa-busy[hidden] { display: none; }
+  .prompt-assistant .pa-busy-text { flex: 1; color: var(--text-2); }
 
   /* The video form's own row rhythm is 18px, the image form's is 22px, so the switch in the
      video form carries the difference itself: the gap under it has to read the same in both

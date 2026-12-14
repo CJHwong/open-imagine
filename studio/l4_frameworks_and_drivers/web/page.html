@@ -234,11 +234,63 @@
                  stays on the button and never on a label. -->
             <button type="button" class="pill" id="rewrite-toggle" hidden
               aria-disabled="true" aria-describedby="rewrite-toggle-help"><svg class="icon"><use href="#i-sparkle"/></svg><span class="rewrite-idle" data-i18n="page.rewrite.action">Rewrite</span><span class="rewrite-preparing" hidden data-i18n="page.rewrite.preparing">Preparing&hellip;</span><span class="rewrite-cancel" hidden data-i18n="page.action.cancel">Cancel</span><span class="rewrite-stopping" hidden data-i18n="page.action.stopping">Stopping&hellip;</span></button>
+            <!-- The Prompt Assistant writes with a language model, not with the image
+                 model, so its two verbs sit beside Rewrite and not in its place. -->
+            <button type="button" class="pill" id="prompt-enhance-image" data-i18n="page.promptAssistant.enhance">Enhance</button>
+            <button type="button" class="pill" id="prompt-refine-image" aria-expanded="false"
+              aria-controls="pa-instruction-image" data-i18n="page.promptAssistant.refine">Refine</button>
             </div>
           </div>
           <div class="menu" id="templates" role="menu" hidden></div>
           <textarea id="prompt" name="prompt" autofocus rows="4"></textarea>
           <div class="control-help-cell"><p class="control-help" id="rewrite-toggle-help" hidden></p><p class="control-help control-help-room" id="rewrite-toggle-room" aria-hidden="true" hidden></p></div>
+          <!-- The Prompt Assistant preview. It never writes the box before Apply. The
+               panel is data-pa="image"; the page wires it beside the prompt it reads. -->
+          <div class="prompt-assistant" id="pa-image" data-pa="image" role="region"
+            aria-label="Prompt Assistant" data-i18n-attr='{"aria-label":"page.promptAssistant.region"}' hidden>
+            <div class="pa-models" hidden>
+              <label class="label" for="pa-model-image" data-i18n="page.promptAssistant.model">Writing model</label>
+              <select id="pa-model-image"></select>
+            </div>
+            <div class="pa-instruction" id="pa-instruction-image" hidden>
+              <label class="visually-hidden" for="pa-instruction-input-image" data-i18n="page.promptAssistant.instruction">Instruction</label>
+              <input id="pa-instruction-input-image" type="text" autocomplete="off"
+                data-i18n-attr='{"placeholder":"page.promptAssistant.instructionPlaceholder"}'>
+              <button type="button" class="pill" id="pa-instruction-send-image" data-i18n="page.promptAssistant.refineSend">Refine prompt</button>
+              <button type="button" class="text-btn" id="pa-instruction-close-image" data-i18n="page.action.cancel">Cancel</button>
+            </div>
+            <p class="pa-status control-help" role="status" aria-live="polite" hidden></p>
+            <div class="pa-result" hidden>
+              <div class="pa-result-head">
+                <span class="label" data-i18n="page.promptAssistant.suggestion">Suggestion</span>
+                <span class="caption pa-meta"></span>
+              </div>
+              <textarea class="pa-text" readonly rows="4"></textarea>
+              <p class="pa-note caption" hidden></p>
+              <p class="pa-warning" role="alert" hidden></p>
+              <div class="pa-stale" hidden>
+                <p class="caption" data-i18n="page.promptAssistant.stale">The prompt or its inputs changed while this was written.</p>
+                <button type="button" class="pill pa-again" data-i18n="page.promptAssistant.again">Request again</button>
+              </div>
+              <details class="pa-changed" hidden>
+                <summary data-i18n="page.promptAssistant.changed">Changed sections</summary>
+                <div class="pa-changed-body"></div>
+              </details>
+              <details class="pa-diff" hidden>
+                <summary data-i18n="page.promptAssistant.diff">Difference</summary>
+                <pre class="pa-diff-body"></pre>
+              </details>
+              <div class="pa-actions">
+                <button type="button" class="pill pa-apply" data-i18n="page.promptAssistant.apply">Apply</button>
+                <button type="button" class="pill pa-discard" data-i18n="page.promptAssistant.discard">Discard</button>
+              </div>
+            </div>
+            <div class="pa-busy" hidden>
+              <span class="operation-indicator" aria-hidden="true"></span>
+              <span class="pa-busy-text" data-i18n="page.promptAssistant.working">Writing a prompt&hellip;</span>
+              <button type="button" class="pill pa-cancel" data-i18n="page.action.cancel">Cancel</button>
+            </div>
+          </div>
           <look-adds class="look-tail" data-form="image" id="look-adds" hidden></look-adds>
         </div>
 
@@ -391,6 +443,9 @@
                 <!-- Video uses LTX's native enhancer, independently of the Image model. -->
                 <button type="button" class="pill" id="video-rewrite-toggle" hidden
                   aria-disabled="true" aria-describedby="video-rewrite-toggle-help"><svg class="icon"><use href="#i-sparkle"/></svg><span class="rewrite-idle" data-i18n="page.rewrite.action">Rewrite</span><span class="rewrite-preparing" hidden data-i18n="page.rewrite.preparing">Preparing&hellip;</span><span class="rewrite-cancel" hidden data-i18n="page.action.cancel">Cancel</span><span class="rewrite-stopping" hidden data-i18n="page.action.stopping">Stopping&hellip;</span></button>
+                <button type="button" class="pill" id="prompt-enhance-video" data-i18n="page.promptAssistant.enhance">Enhance</button>
+                <button type="button" class="pill" id="prompt-refine-video" aria-expanded="false"
+                  aria-controls="pa-instruction-video" data-i18n="page.promptAssistant.refine">Refine</button>
               </div>
             </div>
             <div class="menu" id="video-templates" role="menu" hidden></div>
@@ -398,6 +453,54 @@
             <textarea id="video-prompt" rows="4" placeholder="Describe how the subject should look and move."
               data-i18n-attr='{"placeholder":"page.video.promptPlaceholder"}'></textarea>
             <div class="control-help-cell"><p class="control-help" id="video-rewrite-toggle-help" hidden></p><p class="control-help control-help-room" id="video-rewrite-toggle-room" aria-hidden="true" hidden></p></div>
+            <!-- The same assistant beside the video prompt. It reads the H3 profile of
+                 the mode and the plan's reference labels, so a label in the prompt and
+                 the media sent under it keep the same owner. -->
+            <div class="prompt-assistant" id="pa-video" data-pa="video" role="region"
+              aria-label="Prompt Assistant" data-i18n-attr='{"aria-label":"page.promptAssistant.region"}' hidden>
+              <div class="pa-models" hidden>
+                <label class="label" for="pa-model-video" data-i18n="page.promptAssistant.model">Writing model</label>
+                <select id="pa-model-video"></select>
+              </div>
+              <div class="pa-instruction" id="pa-instruction-video" hidden>
+                <label class="visually-hidden" for="pa-instruction-input-video" data-i18n="page.promptAssistant.instruction">Instruction</label>
+                <input id="pa-instruction-input-video" type="text" autocomplete="off"
+                  data-i18n-attr='{"placeholder":"page.promptAssistant.instructionPlaceholder"}'>
+                <button type="button" class="pill" id="pa-instruction-send-video" data-i18n="page.promptAssistant.refineSend">Refine prompt</button>
+                <button type="button" class="text-btn" id="pa-instruction-close-video" data-i18n="page.action.cancel">Cancel</button>
+              </div>
+              <p class="pa-status control-help" role="status" aria-live="polite" hidden></p>
+              <div class="pa-result" hidden>
+                <div class="pa-result-head">
+                  <span class="label" data-i18n="page.promptAssistant.suggestion">Suggestion</span>
+                  <span class="caption pa-meta"></span>
+                </div>
+                <textarea class="pa-text" readonly rows="4"></textarea>
+                <p class="pa-note caption" hidden></p>
+                <p class="pa-warning" role="alert" hidden></p>
+                <div class="pa-stale" hidden>
+                  <p class="caption" data-i18n="page.promptAssistant.stale">The prompt or its inputs changed while this was written.</p>
+                  <button type="button" class="pill pa-again" data-i18n="page.promptAssistant.again">Request again</button>
+                </div>
+                <details class="pa-changed" hidden>
+                  <summary data-i18n="page.promptAssistant.changed">Changed sections</summary>
+                  <div class="pa-changed-body"></div>
+                </details>
+                <details class="pa-diff" hidden>
+                  <summary data-i18n="page.promptAssistant.diff">Difference</summary>
+                  <pre class="pa-diff-body"></pre>
+                </details>
+                <div class="pa-actions">
+                  <button type="button" class="pill pa-apply" data-i18n="page.promptAssistant.apply">Apply</button>
+                  <button type="button" class="pill pa-discard" data-i18n="page.promptAssistant.discard">Discard</button>
+                </div>
+              </div>
+              <div class="pa-busy" hidden>
+                <span class="operation-indicator" aria-hidden="true"></span>
+                <span class="pa-busy-text" data-i18n="page.promptAssistant.working">Writing a prompt&hellip;</span>
+                <button type="button" class="pill pa-cancel" data-i18n="page.action.cancel">Cancel</button>
+              </div>
+            </div>
           </div>
           <!-- The sentence a Look pick adds to this prompt, under the box the way the image
                form draws its own. -->
@@ -1009,6 +1112,9 @@
   // form's order, source and sound flags still equal it: a plan for another form names other
   // media, so its labels are not this form's labels.
   let videoPlanResolvedOrder = '';
+  // The plan answer the Prompt Assistant sends with a request: the resolved labels in the
+  // plan's order, kept beside the signature they belong to.
+  let videoPromptPlan = null;
   // The fetch of the plan in flight, so a newer plan, a timeout or a press that gives up can
   // stop it. A request that never answers must not keep `videoPlanPending` true.
   let videoPlanAbort = null;
@@ -2764,10 +2870,12 @@
           // whose kinds do not line up leaves the prompt as it was, so its labels are stale.
           const applied = videoStudio.setPlanLabels(order, answer.reference_labels || [], answer.notes || []);
           videoPlanStale = !applied;
+          videoPromptPlan = applied ? {signature: signature, labels: answer.reference_labels || []} : null;
           if (applied) videoPlanResolvedOrder = signature;
         } else {
           if (order && answer && answer.error) videoStudio.setPlanError(refusal(answer.error_code, answer.error_values, answer.error));
           videoPlanStale = true;
+          videoPromptPlan = null;
           videoPlanText = t('page.video.reason.labels');
         }
         const seconds = answer && answer.estimate ? answer.estimate.total_seconds : 0;
@@ -2782,6 +2890,7 @@
         // key stays, so a redraw does not ask again; a press clears it and asks once more.
         videoPlanText = t('page.video.reason.labels');
         videoPlanStale = true;
+        videoPromptPlan = null;
       } finally {
         window.clearTimeout(stop);
         if (videoPlanAbort === controller) videoPlanAbort = null;
@@ -2802,6 +2911,7 @@
     videoPlanToken += 1;
     videoPlanPending = false;
     videoPlanStale = true;
+    videoPromptPlan = null;
   }
 
   // The person pressed again to stop waiting. No labels reason is owed for a stop they asked
@@ -4484,6 +4594,671 @@
   document.getElementById('shared-rewrite-use').addEventListener('click', function () {
     applyRewrite(document.getElementById('shared-rewrite-text').value, sharedRewriteWorkspace);
     hideSharedRewrite();
+  });
+
+  // ---- The Prompt Assistant ---------------------------------------------------
+  // Enhance and Refine write with a language model, into a preview. The box is
+  // not touched until Apply. The request is synchronous, so Cancel is an abort of
+  // the fetch: the server stops when the connection closes. The inputs of a
+  // request are snapshotted at the start, and an answer whose inputs have moved
+  // since is marked stale and offers only Discard or Request again.
+  const promptAssistant = {};
+  let promptAssistantDescription = null;
+  let promptAssistantDescriptionPromise = null;
+
+  function promptAssistantBox(workspace) {
+    return document.getElementById(workspace === 'video' ? 'video-prompt' : 'prompt');
+  }
+
+  function promptAssistantTargetModel(workspace) {
+    return workspace === 'video' ? (STUDIO.video && STUDIO.video.backend ? STUDIO.video.backend.id : '')
+      : (STUDIO.backend ? STUDIO.backend.id : '');
+  }
+
+  function promptAssistantTargetName(workspace) {
+    if (workspace === 'video') return (STUDIO.video && STUDIO.video.backend && STUDIO.video.backend.name) || '';
+    return (STUDIO.backend && STUDIO.backend.name) || '';
+  }
+
+  function promptAssistantProfile(description, workspace) {
+    const target = promptAssistantTargetModel(workspace);
+    return ((description && description.profiles) || []).find(function (profile) {
+      return (profile.target_models || []).includes(target);
+    }) || null;
+  }
+
+  function promptAssistantMode(workspace) {
+    return workspace === 'video' ? videoModeInForce().id : (formApi ? formApi.currentMode().id : '');
+  }
+
+  // The profile mode the page can name. A keyframe mode is read from the frames
+  // the keyframes hold; anything else lets the profile choose from the pictures.
+  function promptAssistantTargetMode(workspace, profile) {
+    if (!profile) return '';
+    const offered = (profile.modes || []).map(function (mode) { return mode.id; });
+    if (workspace !== 'video') {
+      const pageMode = promptAssistantMode('image');
+      return offered.includes(pageMode) ? pageMode : '';
+    }
+    const pageMode = videoModeInForce().id;
+    if (pageMode !== 'generate') return offered.includes(pageMode) ? pageMode : '';
+    const keyframes = videoStudio.sortedReferences ? videoStudio.sortedReferences() : [];
+    const pictures = videoStudio.pictures || [];
+    const lastFrame = Number(document.getElementById('video-duration').value) - 1;
+    if (!pictures.length && keyframes.length === 1) {
+      const frame = keyframes[0].frameIndex;
+      if (frame === 0 && offered.includes('i2va')) return 'i2va';
+      if (frame === lastFrame && offered.includes('l2va')) return 'l2va';
+    }
+    if (!pictures.length && keyframes.length === 2 && offered.includes('fl2va')) {
+      if (keyframes[0].frameIndex === 0 && keyframes[1].frameIndex === lastFrame) return 'fl2va';
+    }
+    if (pictures.length && offered.includes('ref2va')) return 'ref2va';
+    if (!pictures.length && !keyframes.length && offered.includes('t2va')) return 't2va';
+    return '';
+  }
+
+  function promptAssistantReferenceKey(workspace) {
+    if (workspace !== 'video') {
+      return (formApi ? formApi.references() : []).map(function (reference) {
+        return reference.id || String(reference.b64 || '').slice(0, 12);
+      }).join(',');
+    }
+    const keyframes = (videoStudio.sortedReferences ? videoStudio.sortedReferences() : [])
+      .map(function (reference) { return reference.id + '@' + reference.frameIndex; }).join(',');
+    const pictures = (videoStudio.pictures || []).map(function (picture) { return picture.id; }).join(',');
+    const tray = (videoStudio.trayEntries || []).map(function (entry) { return entry.id + ':' + entry.kind; }).join(',');
+    return [keyframes, pictures, tray, videoStudio.editTargetId || '', videoStudio.audio ? videoStudio.audio.id : ''].join('|');
+  }
+
+  function promptAssistantPlanKey(workspace) {
+    if (workspace !== 'video' || typeof videoPlanReady !== 'function' || !videoPlanReady()) return '';
+    return videoPlanOrderKey();
+  }
+
+  // What a request was built from. The page compares this before and after the
+  // answer; any difference marks the answer stale. `plan` is compared only when
+  // the request used the plan's labels.
+  function promptAssistantComparable(workspace, includePlan) {
+    return {
+      prompt: promptAssistantBox(workspace).value,
+      model: promptAssistantTargetModel(workspace),
+      mode: promptAssistantMode(workspace),
+      profile: (promptAssistantProfile(promptAssistantDescription, workspace) || {}).id || '',
+      references: promptAssistantReferenceKey(workspace),
+      duration: workspace === 'video' ? promptAssistantDuration() : '',
+      plan: includePlan ? promptAssistantPlanKey(workspace) : '',
+    };
+  }
+
+  function promptAssistantSignature(workspace, snapshot) {
+    return JSON.stringify(promptAssistantComparable(workspace, Boolean(snapshot && snapshot.includePlan)));
+  }
+
+  function promptAssistantLabelsInUse(workspace) {
+    return workspace === 'video' && videoPromptPlan && videoPlanReady()
+      && videoPromptPlan.signature === videoPlanOrderKey() ? videoPromptPlan.labels : [];
+  }
+
+  // The label that names one attached picture. A tray entry can own two labels,
+  // such as a clip's <Audio 1> and <Video 1>; only a <Picture n> is an image label.
+  function promptAssistantPlanLabel(entry) {
+    const labels = videoStudio.planLabels ? videoStudio.planLabels.get(entry.id) : null;
+    const list = Array.isArray(labels) ? labels : (typeof labels === 'string' ? [labels] : []);
+    return list.find(function (label) { return /^<Picture \d+>$/.test(label); }) || '';
+  }
+
+  // The video pictures the plan labels name, in the plan's own picture order, each
+  // with the label it owns. A picture whose label the plan has not named follows the
+  // named ones in the tray's order. A label is known only when the current plan
+  // resolved this form; the page never numbers one itself.
+  function promptAssistantVideoPictures() {
+    const entries = [...(videoStudio.sortedReferences ? videoStudio.sortedReferences() : []), ...(videoStudio.pictures || [])];
+    if (!promptAssistantLabelsInUse('video').length) {
+      return entries.map(function (entry) { return {base64: entry.base64, label: ''}; }).filter(function (entry) {
+        return entry.base64;
+      });
+    }
+    const labels = promptAssistantLabelsInUse('video');
+    const pictureLabels = labels.flatMap(function (entry) { return entry.labels || []; })
+      .filter(function (label) { return /^<Picture \d+>$/.test(label); });
+    return entries.map(function (entry, index) {
+      const label = promptAssistantPlanLabel(entry);
+      const place = label ? pictureLabels.indexOf(label) : -1;
+      return {base64: entry.base64, label: label, index: index, place: place < 0 ? Infinity : place};
+    }).sort(function (left, right) {
+      return left.place === right.place ? left.index - right.index : left.place - right.place;
+    }).filter(function (entry) { return entry.base64; });
+  }
+
+  // One label per attached image, in the same order as the images. The field is sent
+  // only when every image owns a known label; a partial list would pair the wrong
+  // picture, so an unknown label omits the whole field instead.
+  function promptAssistantImageLabels(entries) {
+    const attached = (entries || []).filter(function (entry) { return entry && entry.base64; });
+    if (!attached.length) return null;
+    const known = attached.every(function (entry) {
+      return typeof entry.label === 'string' && entry.label !== '';
+    });
+    if (!known) return null;
+    const labels = attached.map(function (entry) { return entry.label; });
+    // A label names one picture. A duplicate would pair two images with one
+    // reference, so it omits the field too.
+    return new Set(labels).size === labels.length ? labels : null;
+  }
+
+  function promptAssistantImageEntries(workspace, description) {
+    const models = (description && description.models) || [];
+    const selected = models.find(function (model) { return model.id === description.selected; }) || models[0];
+    if (!selected || !(selected.inputs || []).includes('image')) return [];
+    const limit = Math.max(0, Number(selected.max_images) || 0);
+    if (!limit) return [];
+    let entries = workspace === 'video' ? promptAssistantVideoPictures()
+      : (formApi ? formApi.references() : []).map(function (reference) { return {base64: reference.b64, label: ''}; });
+    entries = entries.filter(function (entry) { return entry.base64; }).slice(0, limit);
+    // When every image owns a label, the labels pair them and no cap is needed.
+    // Without them, more attached images than named pictures is a refusal on the
+    // route that reads `reference_labels`, so the images stop at that count.
+    if (!promptAssistantImageLabels(entries)) {
+      const labels = promptAssistantLabelsInUse(workspace);
+      const named = labels.filter(function (entry) { return entry.kind === 'picture'; }).reduce(function (count, entry) {
+        return count + (entry.labels || []).length;
+      }, 0);
+      if (named && entries.length > named) entries = entries.slice(0, named);
+    }
+    return entries;
+  }
+
+  function promptAssistantDuration() {
+    const capabilities = videoCapabilities ? videoCapabilities() : null;
+    const rate = capabilities && capabilities.frame_rate;
+    const frames = Number(document.getElementById('video-duration').value);
+    if (!rate || !Number.isFinite(frames) || frames <= 0) return undefined;
+    const seconds = frames / rate;
+    if (!Number.isFinite(seconds)) return undefined;
+    return Math.min(60, Math.max(1, Math.round(seconds * 100) / 100));
+  }
+
+  // Put the attached images on the request, with their labels when the tray knows
+  // them. The two lists are parallel, so neither is ever a guess.
+  function promptAssistantAttachImages(payload, entries) {
+    if (!entries.length) return payload;
+    payload.images = entries.map(function (entry) { return entry.base64; });
+    const imageLabels = promptAssistantImageLabels(entries);
+    if (imageLabels) payload.image_labels = imageLabels;
+    return payload;
+  }
+
+  function promptAssistantPayload(workspace, operation, instruction, description, profile) {
+    const payload = {prompt: promptAssistantBox(workspace).value, profile: profile.id};
+    if (description.selected) payload.model = description.selected;
+    const mode = promptAssistantTargetMode(workspace, profile);
+    if (mode) payload.target_mode = mode;
+    const duration = workspace === 'video' ? promptAssistantDuration() : undefined;
+    if (duration) payload.duration_seconds = duration;
+    promptAssistantAttachImages(payload, promptAssistantImageEntries(workspace, description));
+    const labels = promptAssistantLabelsInUse(workspace);
+    if (labels.length) payload.reference_labels = labels;
+    if (operation === 'refine') payload.instruction = instruction;
+    return payload;
+  }
+
+  async function promptAssistantErrorText(response) {
+    try {
+      const body = await response.json();
+      if (body && typeof body.error === 'string' && body.error.trim()) return body.error;
+    } catch (error) {
+      console.warn('The Prompt Assistant answered without JSON:', error);
+    }
+    return t('page.promptAssistant.failed', {status: response.status});
+  }
+
+  function loadPromptAssistantDescription() {
+    if (promptAssistantDescription) return Promise.resolve(promptAssistantDescription);
+    if (promptAssistantDescriptionPromise) return promptAssistantDescriptionPromise;
+    promptAssistantDescriptionPromise = fetch('/api/v1/prompts', {cache: 'no-store'})
+      .then(async function (response) {
+        if (!response.ok) throw new Error(await promptAssistantErrorText(response));
+        promptAssistantDescription = await response.json();
+        Object.keys(promptAssistant).forEach(function (workspace) {
+          renderPromptAssistant(promptAssistant[workspace]);
+        });
+        return promptAssistantDescription;
+      })
+      .catch(function (error) {
+        promptAssistantDescriptionPromise = null;
+        throw error;
+      })
+      .finally(function () { promptAssistantDescriptionPromise = null; });
+    return promptAssistantDescriptionPromise;
+  }
+
+  // The page's own prepare affordance, the one a refused run already reads. A
+  // language model is not in the generation model list today, so a prepare that
+  // names no known model answers with its reason and the error stays readable.
+  async function promptAssistantFetch(operation, payload, signal) {
+    const url = '/api/v1/prompts/' + operation;
+    const init = {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+      signal: signal,
+    };
+    let response = await fetch(url, init);
+    if (response.status !== 409) return response;
+    const body = await response.clone().json().catch(function () { return null; });
+    if (!body || body.code !== 'model_not_ready' || !body.backend) return response;
+    const download = document.getElementById('model-download');
+    if (!download || typeof download.prepare !== 'function') return response;
+    const reason = await download.prepare(body.backend);
+    if (reason) {
+      return new Response(JSON.stringify({error: reason}),
+        {status: 409, headers: {'Content-Type': 'application/json'}});
+    }
+    return fetch(url, init);
+  }
+
+  function setPromptAssistantMessage(state, text, kind) {
+    state.message = text || '';
+    state.messageKind = kind || '';
+  }
+
+  function renderChangedSections(node, value) {
+    const body = node.querySelector('.pa-changed-body');
+    body.replaceChildren();
+    let shown = false;
+    const items = Array.isArray(value) ? value : [value];
+    function line(text) {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = text;
+      body.append(paragraph);
+      shown = true;
+    }
+    items.forEach(function (item) {
+      if (item == null) return;
+      if (typeof item === 'string') {
+        line(item);
+        return;
+      }
+      if (typeof item !== 'object') {
+        line(String(item));
+        return;
+      }
+      const name = item.name || item.section || item.id || '';
+      const text = item.text || item.content || item.prompt || item.body || '';
+      if (name) {
+        const heading = document.createElement('strong');
+        heading.textContent = name;
+        body.append(heading);
+        shown = true;
+      }
+      if (text) line(text);
+      if (!name && !text) line(JSON.stringify(item, null, 2));
+    });
+    node.hidden = !shown;
+  }
+
+  function renderDiff(node, value) {
+    const body = node.querySelector('.pa-diff-body');
+    const text = typeof value === 'string' ? value
+      : Array.isArray(value)
+        ? value.map(function (entry) { return typeof entry === 'string' ? entry : JSON.stringify(entry); }).join('\n')
+        : JSON.stringify(value, null, 2);
+    body.textContent = text || '';
+    node.hidden = !text;
+  }
+
+  function promptAssistantMeta(result) {
+    const id = result.language_model || result.model || '';
+    if (!id) return '';
+    const known = ((promptAssistantDescription && promptAssistantDescription.models) || [])
+      .find(function (model) { return model.id === id; });
+    const model = (known && known.name) || id;
+    return result.cold_start
+      ? t('page.promptAssistant.metaCold', {model: model})
+      : t('page.promptAssistant.meta', {model: model});
+  }
+
+  function renderPromptAssistant(state) {
+    if (!state) return;
+    const panel = state.el.panel;
+    const models = (promptAssistantDescription && promptAssistantDescription.models) || [];
+    const multi = models.length > 1;
+    if (multi) {
+      const wanted = models.map(function (model) { return model.id + ':' + (model.name || model.id); }).join('|');
+      if (state.modelOptions !== wanted) {
+        state.modelOptions = wanted;
+        state.el.select.replaceChildren.apply(state.el.select, models.map(function (model) {
+          return new Option(model.name || model.id, model.id);
+        }));
+      }
+      const selected = promptAssistantDescription.selected || models[0].id;
+      if (state.el.select.value !== selected) state.el.select.value = selected;
+    }
+    state.el.models.hidden = !multi;
+    state.el.select.disabled = state.busy;
+    panel.hidden = !(state.busy || state.result || state.message || multi || state.instructionOpen);
+    panel.setAttribute('aria-busy', String(state.busy));
+    state.el.instruction.hidden = !(state.instructionOpen && !state.busy);
+    state.el.refine.setAttribute('aria-expanded', String(state.instructionOpen && !state.busy));
+    state.el.send.disabled = state.busy;
+    state.el.status.hidden = !state.message;
+    state.el.status.textContent = state.message || '';
+    state.el.status.classList.toggle('is-error', state.messageKind === 'error');
+    state.el.status.classList.toggle('is-warning', state.messageKind === 'unavailable');
+    state.el.busy.hidden = !state.busy;
+    state.el.result.hidden = state.busy || !state.result;
+    if (state.busy || !state.result) return;
+    const result = state.result;
+    state.el.text.value = result.prompt || '';
+    state.el.meta.textContent = promptAssistantMeta(result);
+    state.el.note.hidden = !result.note;
+    state.el.note.textContent = result.note || '';
+    state.el.warning.hidden = !result.warning;
+    state.el.warning.textContent = result.warning || '';
+    state.el.stale.hidden = !state.stale;
+    state.el.apply.hidden = state.stale;
+    state.el.again.hidden = !state.stale;
+    if (result.changed_sections != null) {
+      renderChangedSections(state.el.changed, result.changed_sections);
+      if (!state.el.changed.hidden) state.el.changed.open = true;
+    } else state.el.changed.hidden = true;
+    if (result.diff != null) renderDiff(state.el.diff, result.diff);
+    else state.el.diff.hidden = true;
+  }
+
+  function promptAssistantRefresh(workspace) {
+    const state = promptAssistant[workspace];
+    if (!state || state.busy || !state.result) return;
+    const stale = promptAssistantSignature(workspace, state.snapshot) !== state.snapshot.signature;
+    if (stale === state.stale) return;
+    state.stale = stale;
+    renderPromptAssistant(state);
+  }
+
+  function focusPromptAssistantResult(state, workspace) {
+    if (!state.result) return;
+    // A person who moved on to another field keeps their focus. A person still on
+    // the button that asked, with focus on the page, or in the preview gets the
+    // next press. Hiding the instruction row returns focus to the page, so that
+    // counts as still asking.
+    const active = document.activeElement;
+    const asked = active === document.body
+      || active === document.getElementById('prompt-enhance-' + workspace)
+      || active === document.getElementById('prompt-refine-' + workspace)
+      || (active && state.el.panel.contains(active));
+    if (!asked) return;
+    const target = state.stale ? state.el.again : state.el.apply;
+    if (target) target.focus();
+  }
+
+  function clearPromptAssistant(state, workspace, focus) {
+    state.requestSeq += 1;
+    if (state.controller) state.controller.abort();
+    state.controller = null;
+    state.busy = false;
+    state.result = null;
+    state.snapshot = null;
+    state.stale = false;
+    state.instructionOpen = false;
+    state.message = '';
+    state.messageKind = '';
+    renderPromptAssistant(state);
+    if (focus) promptAssistantBox(workspace).focus();
+  }
+
+  function applyPromptAssistant(state, workspace) {
+    if (!state.result || state.stale) return;
+    const text = state.result.prompt || '';
+    clearPromptAssistant(state, workspace, false);
+    if (workspace === 'video') setVideoPrompt(text);
+    else {
+      promptInput.value = text;
+      promptInput.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+    if (drafts) drafts.changedNow(workspace);
+    promptAssistantBox(workspace).focus();
+  }
+
+  async function promptAssistantRequest(workspace, operation, instructionOverride) {
+    const state = promptAssistant[workspace];
+    if (state.busy) return;
+    const prompt = promptAssistantBox(workspace).value.trim();
+    if (!prompt) {
+      setPromptAssistantMessage(state, t('page.promptAssistant.needPrompt'), 'error');
+      renderPromptAssistant(state);
+      return;
+    }
+    const instruction = operation === 'refine'
+      ? (instructionOverride != null ? instructionOverride : state.el.instructionInput.value.trim()) : '';
+    if (operation === 'refine' && !instruction) {
+      state.el.instructionInput.focus();
+      return;
+    }
+    // The busy state starts before the model list is read, so a second press
+    // cannot start a second request. A Cancel raises the sequence and ends it.
+    const sequence = ++state.requestSeq;
+    state.operation = operation;
+    state.instruction = instruction;
+    state.busy = true;
+    state.result = null;
+    state.snapshot = null;
+    state.stale = false;
+    state.instructionOpen = false;
+    state.message = '';
+    state.messageKind = '';
+    state.controller = null;
+    renderPromptAssistant(state);
+    let description;
+    try {
+      description = await loadPromptAssistantDescription();
+    } catch (error) {
+      if (sequence !== state.requestSeq) return;
+      state.busy = false;
+      setPromptAssistantMessage(state, error.message, 'unavailable');
+      renderPromptAssistant(state);
+      return;
+    }
+    if (sequence !== state.requestSeq) return;
+    if (!((description && description.models) || []).length) {
+      state.busy = false;
+      setPromptAssistantMessage(state, t('page.promptAssistant.noModel'), 'unavailable');
+      renderPromptAssistant(state);
+      return;
+    }
+    const profile = promptAssistantProfile(description, workspace);
+    if (!profile) {
+      state.busy = false;
+      setPromptAssistantMessage(state, t('page.promptAssistant.noProfile', {model: promptAssistantTargetName(workspace)}), 'unavailable');
+      renderPromptAssistant(state);
+      return;
+    }
+    const includePlan = workspace === 'video' && promptAssistantLabelsInUse('video').length > 0;
+    const snapshot = promptAssistantComparable(workspace, includePlan);
+    snapshot.includePlan = includePlan;
+    snapshot.signature = promptAssistantSignature(workspace, snapshot);
+    const payload = promptAssistantPayload(workspace, operation, instruction, description, profile);
+    state.controller = new AbortController();
+    renderPromptAssistant(state);
+    let response;
+    try {
+      response = await promptAssistantFetch(operation, payload, state.controller.signal);
+    } catch (error) {
+      if (sequence !== state.requestSeq) return;
+      state.busy = false;
+      state.controller = null;
+      if (error.name === 'AbortError') setPromptAssistantMessage(state, t('page.promptAssistant.cancelled'), 'info');
+      else setPromptAssistantMessage(state, t('page.promptAssistant.network', {message: error.message}), 'error');
+      renderPromptAssistant(state);
+      return;
+    }
+    if (sequence !== state.requestSeq) return;
+    state.busy = false;
+    state.controller = null;
+    if (!response.ok) {
+      const text = await promptAssistantErrorText(response);
+      const kind = response.status === 404 || response.status === 503 ? 'unavailable' : 'error';
+      setPromptAssistantMessage(state, text, kind);
+      renderPromptAssistant(state);
+      return;
+    }
+    const result = await response.json().catch(function () { return null; });
+    if (!result || typeof result.prompt !== 'string') {
+      setPromptAssistantMessage(state, t('page.promptAssistant.empty'), 'error');
+      renderPromptAssistant(state);
+      return;
+    }
+    state.result = result;
+    state.snapshot = snapshot;
+    state.stale = promptAssistantSignature(workspace, snapshot) !== snapshot.signature;
+    renderPromptAssistant(state);
+    focusPromptAssistantResult(state, workspace);
+  }
+
+  function choosePromptModel(state, workspace, modelId) {
+    if (!modelId || state.busy) return;
+    const previous = promptAssistantDescription && promptAssistantDescription.selected;
+    fetch('/api/v1/prompts/model', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({model: modelId}),
+    }).then(async function (response) {
+      if (!response.ok) throw new Error(await promptAssistantErrorText(response));
+      promptAssistantDescription = await response.json();
+      Object.keys(promptAssistant).forEach(function (name) {
+        const other = promptAssistant[name];
+        if (other !== state) renderPromptAssistant(other);
+      });
+      state.message = '';
+      state.messageKind = '';
+      renderPromptAssistant(state);
+    }).catch(function (error) {
+      if (previous) state.el.select.value = previous;
+      setPromptAssistantMessage(state, error.message, 'error');
+      renderPromptAssistant(state);
+    });
+  }
+
+  function promptAssistantElements(root) {
+    const find = function (selector) { return root.querySelector(selector); };
+    return {
+      panel: root,
+      models: find('.pa-models'),
+      select: find('.pa-models select'),
+      instruction: find('.pa-instruction'),
+      instructionInput: find('.pa-instruction input'),
+      send: find('.pa-instruction .pill'),
+      close: find('.pa-instruction .text-btn'),
+      status: find('.pa-status'),
+      result: find('.pa-result'),
+      text: find('.pa-text'),
+      meta: find('.pa-meta'),
+      note: find('.pa-note'),
+      warning: find('.pa-warning'),
+      stale: find('.pa-stale'),
+      again: find('.pa-again'),
+      changed: find('.pa-changed'),
+      diff: find('.pa-diff'),
+      apply: find('.pa-apply'),
+      discard: find('.pa-discard'),
+      busy: find('.pa-busy'),
+      cancel: find('.pa-cancel'),
+    };
+  }
+
+  function setupPromptAssistant(workspace, panel, enhanceButton, refineButton) {
+    const state = {
+      busy: false,
+      controller: null,
+      requestSeq: 0,
+      result: null,
+      snapshot: null,
+      stale: false,
+      instructionOpen: false,
+      message: '',
+      messageKind: '',
+      modelOptions: '',
+      el: promptAssistantElements(panel),
+    };
+    state.el.refine = refineButton;
+    promptAssistant[workspace] = state;
+
+    enhanceButton.addEventListener('click', function () { promptAssistantRequest(workspace, 'enhance'); });
+    refineButton.addEventListener('click', function () {
+      if (state.busy) return;
+      state.instructionOpen = !state.instructionOpen;
+      if (state.instructionOpen) {
+        state.message = '';
+        state.messageKind = '';
+      }
+      renderPromptAssistant(state);
+      if (state.instructionOpen) state.el.instructionInput.focus();
+    });
+    state.el.send.addEventListener('click', function () { promptAssistantRequest(workspace, 'refine'); });
+    state.el.close.addEventListener('click', function () {
+      state.instructionOpen = false;
+      renderPromptAssistant(state);
+      promptAssistantBox(workspace).focus();
+    });
+    state.el.instructionInput.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        promptAssistantRequest(workspace, 'refine');
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        state.instructionOpen = false;
+        renderPromptAssistant(state);
+        promptAssistantBox(workspace).focus();
+      }
+    });
+    state.el.apply.addEventListener('click', function () { applyPromptAssistant(state, workspace); });
+    state.el.discard.addEventListener('click', function () { clearPromptAssistant(state, workspace, true); });
+    state.el.again.addEventListener('click', function () {
+      state.instructionOpen = false;
+      state.result = null;
+      renderPromptAssistant(state);
+      promptAssistantRequest(workspace, state.operation || 'enhance', state.instruction || '');
+    });
+    state.el.cancel.addEventListener('click', function () { clearPromptAssistant(state, workspace, true); });
+    state.el.select.addEventListener('change', function () {
+      choosePromptModel(state, workspace, state.el.select.value);
+    });
+    // Escape closes the preview from anywhere in the prompt field: the box, the
+    // two buttons, or the preview itself. Focus goes back to the box.
+    const field = panel.closest('.prompt-field') || panel;
+    [field, promptAssistantBox(workspace)].forEach(function (node) {
+      node.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || state.busy) return;
+        if (!state.result && !state.instructionOpen) return;
+        event.preventDefault();
+        clearPromptAssistant(state, workspace, true);
+      });
+    });
+    document.addEventListener('draft-change', function (event) {
+      if (event.detail === workspace) promptAssistantRefresh(workspace);
+    });
+  }
+
+  setupPromptAssistant('image', document.getElementById('pa-image'),
+    document.getElementById('prompt-enhance-image'), document.getElementById('prompt-refine-image'));
+  if (STUDIO.video && STUDIO.video.backend) {
+    setupPromptAssistant('video', document.getElementById('pa-video'),
+      document.getElementById('prompt-enhance-video'), document.getElementById('prompt-refine-video'));
+  } else {
+    document.getElementById('pa-video').hidden = true;
+    document.getElementById('prompt-enhance-video').hidden = true;
+    document.getElementById('prompt-refine-video').hidden = true;
+  }
+  [promptAssistantBox('image'), promptAssistantBox('video')].forEach(function (box) {
+    if (!box) return;
+    box.addEventListener('input', function () {
+      promptAssistantRefresh(box.id === 'video-prompt' ? 'video' : 'image');
+    });
+  });
+  // Learn whether a language model is offered, so the writing-model chooser can
+  // appear without a press. A refusal stays quiet until a press asks again.
+  loadPromptAssistantDescription().catch(function (error) {
+    console.warn('The Prompt Assistant is not offered:', error.message);
   });
 
   // ---- Toasts -----------------------------------------------------------------

@@ -13,6 +13,14 @@ fetches the guide and the weights that list names. A prompt route answers 503 un
 on disk. The section [What is proven](#what-is-proven) separates what is built, what a
 real-model run verified, and what is not verified.
 
+The page offers **Enhance** and **Refine** beside the image and video prompt boxes when a
+Prompt Profile covers the current target model. The answer opens as a preview: Apply writes
+the draft, and nothing writes it before Apply. Refine opens a short instruction input. A
+chooser names the writing model when the studio offers more than one. The page sends the
+request's `profile`, `target_mode`, `duration_seconds`, `reference_labels`, and, when the
+tray knows them, `image_labels`. A request whose prompt, references, plan labels, mode,
+duration or target model changed while it ran is marked stale and is not applied.
+
 On CUDA each model runs in a PEP 723 child with pinned torch, transformers and accelerate.
 The child streams the answer, keeps the last text prompt's KV cache, and reports its tokens,
 time and peak memory. A run child reads the local hub snapshot only; the prepare child is
@@ -553,7 +561,8 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
 - The built-ins' `resident_gib` is in the boundary budget, because `resident_memory` sums
   every built-in provider. A plugin's `resident_gib` is not added to the generation models'
   footprints, because that sum covers built-ins only.
-- No page UI. The POC is the API only.
+- No page control prepares a language model or its guide. Run `uv run studio --prepare` once
+  on a new machine. The page's chooser switches only the writing model.
 - One Prompt Profile (MiniMax H3). The profile registry is a built-in list; there is no entry
   point for profiles yet.
 - `resident_gib` of Qwen3 4B and Gemma 3 12B is the peak of four runs, not a calibrated figure.
@@ -609,4 +618,3 @@ truncation, prefix cache and failure handling are unit-tested with a mocked engi
 3. Prepare a language model from the page, with readiness and a Cancel, as the generation models
    do. Today only `uv run studio --prepare` prepares one.
 4. Decide whether profiles become an entry point, when a second target model needs one.
-5. Add a page control for Enhance and Refine.
