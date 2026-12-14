@@ -41,8 +41,6 @@ class PromptProfile:
     """The mode of a request that names none and carries pictures."""
     source: str
     """Where the guide comes from, with its pinned revision."""
-    duration_seconds: tuple[float, float] | None = None
-    """The clip lengths the guide writes for, or None when it states none."""
 
     def __post_init__(self) -> None:
         ids = [mode.id for mode in self.modes]

@@ -145,10 +145,6 @@ class AssistPromptUseCase:
             raise InvalidJob(
                 f"{mode.id.upper()} needs {mode.min_images} picture(s); the request carries {len(request.images)}."
             )
-        if request.duration_seconds is not None and profile.duration_seconds is not None:
-            shortest, longest = profile.duration_seconds
-            if not shortest <= request.duration_seconds <= longest:
-                raise InvalidJob(f"{profile.name} writes for clips of {shortest:g} to {longest:g} seconds.")
         return profile, mode
 
     def _run(
