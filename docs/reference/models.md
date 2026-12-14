@@ -139,20 +139,22 @@ Both allow 4,000 style characters and 100,000 ABC characters. Song duration foll
 
 ## Prompt
 
-The Prompt Assistant is an opt-in proof of concept. It is MLX only, and `uv run studio` loads
-no language model at start. A prompt route answers 503 until the guide and the weights are on
-disk; run `uv run studio --prepare` once on a new machine. A request downloads nothing.
+The Prompt Assistant is an opt-in proof of concept. It runs on MLX and on CUDA, and
+`uv run studio` loads no language model at start. A prompt route answers 503 until the guide
+and the weights are on disk; run `uv run studio --prepare` once on a new machine. A request
+downloads nothing.
 
 | Model | API backend ID | Platform | Inputs | Default |
 |---|---|---|---|---|
-| Qwen3 4B Instruct 2507, 4-bit | `qwen3_4b_instruct` | MLX | Text | Yes, for speed |
-| Gemma 3 12B IT, 4-bit | `gemma_3_12b` | MLX | Text and up to 4 pictures | No, the dialogue-safe choice |
+| Qwen3 4B Instruct 2507 | `qwen3_4b_instruct` | MLX (4-bit) and CUDA (bf16) | Text | Yes, for speed |
+| Gemma 3 12B IT | `gemma_3_12b` | MLX (4-bit) and CUDA (bf16) | Text and up to 4 pictures | No, the dialogue-safe choice |
 
-Qwen3 4B answers a warm request in about 5 seconds and holds about 4.2 GiB idle. Gemma 3 12B
-answers in about 13 seconds, reads pictures natively, and holds about 9.7 GiB idle. Qwen3 4B
-sometimes translates a quoted English line into Chinese; the request check catches it, retries
-once, and warns. [Prompt Assistant](prompt-assistant.md) has the measured table, the API and
-the remaining limits.
+On MLX, Qwen3 4B answers a warm request in about 5 seconds and holds about 4.2 GiB idle.
+Gemma 3 12B answers in about 13 seconds, reads pictures natively, and holds about 9.7 GiB
+idle. On CUDA both models run in a pinned child: Qwen3 4B peaks at about 8.4 GiB, and Gemma
+3 12B has about 24 GB of bf16 weights and is not yet measured on CUDA. Qwen3 4B sometimes translates a quoted English line into Chinese; the request
+check catches it, retries once, and warns. [Prompt Assistant](prompt-assistant.md) has the
+measured table, the API and the remaining limits.
 
 The weights take their own licenses: Qwen3 4B is Apache-2.0, and Gemma 3 is under the Gemma
 Terms of Use. See [model licenses](model-licenses.md).

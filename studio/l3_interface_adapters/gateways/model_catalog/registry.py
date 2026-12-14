@@ -21,6 +21,12 @@ from studio.l3_interface_adapters.gateways.image.mlx.qwen_image_2_1_turbo.constr
     PROVIDER as qwen21_turbo_provider,
 )
 from studio.l3_interface_adapters.gateways.image.mlx.viggle_turbo.construction import PROVIDER as viggle_turbo_provider
+from studio.l3_interface_adapters.gateways.language.cuda.gemma_3_12b import (
+    PROVIDER as gemma3_cuda_language_provider,
+)
+from studio.l3_interface_adapters.gateways.language.cuda.qwen3_4b_instruct import (
+    PROVIDER as qwen3_cuda_language_provider,
+)
 from studio.l3_interface_adapters.gateways.language.mlx.gemma_3_12b.construction import (
     PROVIDER as gemma3_language_provider,
 )
@@ -85,6 +91,8 @@ BUILTIN_PROVIDERS = (
     yue2_cuda_nvfp4_provider,
     qwen3_language_provider,
     gemma3_language_provider,
+    qwen3_cuda_language_provider,
+    gemma3_cuda_language_provider,
 )
 
 

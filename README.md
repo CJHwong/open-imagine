@@ -9,7 +9,7 @@ Both platforms share the page and API. The available modes depend on the backend
 - **Voice:** design, clone and edit speech with AuK Flash (default) or optional AuK Base. Drama-3 generates and clones speech.
 - **Music:** create songs and instrumentals, compose and edit scores, transcribe audio and cover reference recordings with YuE2 on Apple Silicon or CUDA. [Set up Music](docs/how-to/music.md).
   Repeated covers reuse a transcription. See the [measured comparison](docs/how-to/music.md#why-it-looks-like-this).
-- **Prompt (opt-in proof of concept):** Enhance or Refine a prompt with a local language model. Run `uv run studio --prepare` once on a new machine, then use `/api/v1/prompts`. Qwen3 4B is the fast default; Gemma 3 12B reads pictures and keeps quoted dialogue. [Prompt Assistant](docs/reference/prompt-assistant.md).
+- **Prompt (opt-in proof of concept):** Enhance or Refine a prompt with a local language model on MLX or CUDA. Run `uv run studio --prepare` once on a new machine, then use `/api/v1/prompts`. Qwen3 4B is the fast default; Gemma 3 12B reads pictures and keeps quoted dialogue. On CUDA each model runs in its own pinned child. [Prompt Assistant](docs/reference/prompt-assistant.md).
 
 Run ordered batches through the API and watch progress and results in the browser, synchronized across tabs.
 

@@ -9,6 +9,15 @@ For model capabilities and reference requirements, see [Models](../reference/mod
 Press **Generate** on the page, or run `uv run studio --prepare`, to download `Qwen/Qwen-Image-2.1-Turbo` into `[qwen_image_2_1_turbo].model_dir` (about 32.5 GB). The first Generate downloads the model, then runs. No later generation downloads.
 Set that directory before starting if you want another disk or already have the checkpoint.
 
+## Prompt Assistant on CUDA
+
+Name `qwen3_4b_instruct` or `gemma_3_12b` in `visible_language_models`, then run
+`uv run studio --config studio.cuda.toml --prepare`. The prepare builds the child's pinned
+environment and downloads the bf16 weights: `Qwen/Qwen3-4B-Instruct-2507` (about 8 GB) or
+`google/gemma-3-12b-it` (about 24 GB). The Gemma repository is gated: accept its terms and
+set a valid Hugging Face token first. A prompt request never downloads; it reads the local
+snapshot and answers 503 until the prepare has finished.
+
 ## Video: LTX-2.5
 
 Video builds its own engine environment in its prepare, which the first run starts. The studio ships a wrapper,

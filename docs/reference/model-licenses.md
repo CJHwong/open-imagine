@@ -38,16 +38,18 @@ HyperFlow H3 Flash weights are a derivative of H3 and carry the same model terms
 ## Prompt Assistant language models
 
 Qwen3-4B-Instruct-2507 weights carry the [Apache-2.0 license](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).
-The studio loads the four-bit MLX conversion at `mlx-community/Qwen3-4B-Instruct-2507-4bit`, which
-keeps the same terms.
+The studio loads the four-bit MLX conversion at `mlx-community/Qwen3-4B-Instruct-2507-4bit`, or
+the bf16 release at `Qwen/Qwen3-4B-Instruct-2507` on CUDA. Both keep the same terms.
 
 Gemma 3 weights carry the [Gemma Terms of Use](https://ai.google.dev/gemma/terms), not an
 open-source license. Use and redistribution follow those terms, including the prohibited-use
 policy and the commercial restrictions. The studio loads the four-bit MLX conversion at
-`mlx-community/gemma-3-12b-it-4bit`, which keeps the same terms. The studio's MIT license does
-not replace the model terms.
+`mlx-community/gemma-3-12b-it-4bit`, or the bf16 release at `google/gemma-3-12b-it` on CUDA.
+Both keep the same terms. The CUDA repository is gated, so its prepare needs an accepted
+license and a valid Hugging Face token. The studio's MIT license does not replace the model
+terms.
 
-Both models run only on the MLX stack. The Prompt Assistant is an opt-in proof of concept, and
+Both models run on MLX and on CUDA. The Prompt Assistant is an opt-in proof of concept, and
 the studio loads neither model until `uv run studio --prepare` fetches one.
 
 ## YuE2

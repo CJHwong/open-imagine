@@ -146,6 +146,9 @@ def _configured(config) -> set[str]:
         *config.visible_video_backends,
         *config.visible_voice_backends,
         *config.visible_music_backends,
+        # A language model's child environment and weights are checked too: a prompt request
+        # must not build a uv environment or read half a snapshot on the request thread.
+        *getattr(config, "visible_language_models", ()),
     }
 
 

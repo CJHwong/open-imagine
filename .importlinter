@@ -88,6 +88,7 @@ modules =
     studio.l3_interface_adapters.gateways.music.cuda.yue_2
     studio.l3_interface_adapters.gateways.language.mlx.qwen3_4b_instruct
     studio.l3_interface_adapters.gateways.language.mlx.gemma_3_12b
+    studio.l3_interface_adapters.gateways.language.cuda
     studio.l3_interface_adapters.gateways.language.mlx_checkpoint
 
 [importlinter:contract:api-isolation]

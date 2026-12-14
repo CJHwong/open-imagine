@@ -2902,3 +2902,44 @@ The matrix does not measure output quality equivalence.
   started with `--all-backends`.
 
 Older experiments and full provenance remain available in [the previous revision](https://github.com/CJHwong/open-imagine/blob/6530af727d5d1e664593e426372d9c713f1536a5/docs/reference/measured-memory-and-time.md).
+
+## Prompt Assistant on CUDA, 2026-12-14
+
+Machine: DGX Spark GB10, 121 GiB unified memory, torch 2.15.0, transformers 5.24.1, bf16
+weights, CUDA child on port 18766. The target was the MiniMax H3 profile at
+`duration_seconds` 3.04, and the text model was `Qwen/Qwen3-4B-Instruct-2507`.
+
+All figures are seconds from the API's own `timings`. "Load" is the child's cold load.
+The guide is about 4,400 prompt tokens. The cache is the child's last text prompt's KV state.
+
+| Run | Load | Prefill | Decode | Total | Prompt tokens (cached) | Generated | Peak GiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen, cold Enhance | 55.4 | 1.27 | 10.8 | 67.5 | 4,400 (0) | 185 | 8.42 |
+| Qwen, warm Enhance, new request | 0 | 0.10 | 19.0 | 19.1 | 4,412 (4,382) | 324 | 8.19 |
+| Qwen, warm Japanese request | 0 | 0.09 | 13.6 | 13.7 | 4,419 (4,382) | 233 | 8.21 |
+| Qwen, warm Refine, preserve | 0 | 0.11 | 6.9 | 7.0 | 4,448 (4,258) | 119 | 8.21 |
+| Qwen, warm Refine, replace | 0 | 0.09 | 5.5 | 5.6 | 4,448 (4,422) | 95 | 8.20 |
+
+Five Enhance runs of one request decoded for 12.4 to 14.9 s. Three of the five retried once
+because the first answer missed a quoted line, so their API total was 27.5 to 30.9 s while
+the second attempt itself was about 14 s. Five Refine runs decoded for 15.0 s each, with
+4,684 of 4,685 prompt tokens cached after the first.
+
+Under the shipped `boundary` policy at 84%, an image run (31.5 s) and a video run (19.0 s,
+warm) both fit beside the 8.2 GiB language model; the next prompt stayed warm at 10.2 to
+12.8 s. Under `immediate`, each media run freed the language child. The next prompt was
+cold again: 77.0 s (load 63.7), 78.6 s (load 65.8) and 77.7 s (load 62.6), with no cached
+prompt tokens. A media model therefore costs one language reload under `immediate`, and
+none under `boundary` while both fit.
+
+Gemma 3 12B is not measured. Its repository `google/gemma-3-12b-it` is gated, the machine's
+Hugging Face token is invalid, and a prepare ends with `401` "Cannot access gated repo".
+Requests with 0, 1 and 4 pictures answer `503` and name the missing snapshot, so there is no
+prefill or memory scaling figure.
+
+The assisted clip used the enhanced prompt above and the bare clip the original sentence,
+both at 512x288, 73 frames, 24 fps and seed 7. The assisted run took 92.4 s from a cold video
+load; the bare run took 15.0 s with the video model warm. The assisted prompt put one red
+kite in a clear sunrise; the bare prompt put two kites in a hazier sky and lost the sun disk.
+Neither frame showed the boy the assistant's prompt added. The MP4s are kept in the
+validation folder, not in the repository.
