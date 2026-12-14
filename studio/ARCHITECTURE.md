@@ -343,16 +343,22 @@ one refusal never hides another. A single item never splits across archives, bec
 an item whose referenced file is missing. A media file above the 2 GiB import limit refuses the
 export with a message that names the remedy, instead of writing a backup Import cannot read.
 A download URL is released when the document unloads, never on a timer: the page has no event
-that says a download finished, and a timer races the archive size. Four download groups are kept;
-a fifth revokes the oldest group, and one export passes one group so its parts never evict each
-other. The app's bridge probe runs only when the bridge exists, so a desktop download reaches the
-browser without first reading the whole archive through `fetch`; the bridge URL is revoked when
-the transfer ends. A browser may prompt for, or block, the second and later automatic downloads
-from one Export press. Playwright accepts them without a prompt, so this is a manual check that
-has not been performed.
+that says a download finished, and a timer races the archive size. Older exports are not evicted
+when a new export starts. A started download survives a revoke in current browsers, but a download
+queued behind a permission prompt may not have read its URL yet, and the page cannot tell the two
+apart. Every URL therefore lives until `pagehide`, and the browser frees them on navigation. The
+app's bridge probe runs only when the bridge exists, so a desktop download reaches the browser
+without first reading the whole archive through `fetch`; the bridge URL is revoked when the
+transfer ends. The browser gives no event when it blocks a download, so the export toast says a
+download started and names the remedy; it never says the export finished. A browser may prompt
+for, or block, the second and later automatic downloads from one Export press, and the check
+simulates the block by making the click produce no download.
 Export reports its packing as a progress toast with the same bar and percent as a run. Image and Video import through
 `web/lib/store.js`, Voice through `addTake`, and Music through `saveMusicSong`; each store keeps
-its own tombstones and cutoff.
+its own tombstones and cutoff. An imported item whose referenced file is missing is dropped and
+counted as skipped, not silently lost. For a split backup, the page records each fully imported
+part under its export identity in local storage, so the import toast names the parts still missing
+instead of asking the user to remember them.
 
 Import validates ZIP offsets, safe integer sizes, duplicate paths, decoded sizes, and CRC32 checksums.
 It bounds decompression while reading and counts repeated references before decoding.

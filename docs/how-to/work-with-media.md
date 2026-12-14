@@ -204,7 +204,13 @@ A gallery that fits these limits leaves as one ZIP.
 A larger gallery leaves as numbered archives, each one importable on its own.
 The export message names the number of archives.
 The browser may ask permission before it saves more than one archive from one press. Allow it.
+The toast says a download started. It does not say the export finished, because the browser
+gives the page no event when it blocks a download. If a download is blocked, allow downloads,
+then export again.
 Import every archive to restore the gallery.
+The import toast names the parts still missing for that export. The page remembers the parts
+already imported, including after a reload.
+An imported item whose file is missing is dropped and counted as skipped.
 An item with one media file above 2 GiB cannot be backed up; download that file from its gallery instead.
 
 ## Cancel a run

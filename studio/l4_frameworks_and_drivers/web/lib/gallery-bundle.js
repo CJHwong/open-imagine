@@ -39,6 +39,12 @@ export async function encodeBundle(items, at = Date.now(), onProgress) {
 const PART_ENTRIES = IMPORT_LIMITS.entries - 1;  // gallery.json takes one entry
 const PART_BYTES = IMPORT_LIMITS.decoded - IMPORT_LIMITS.manifest
   - IMPORT_LIMITS.directory - 2 * 1024 ** 2;  // local headers and the end records
+// The JSON around the item entries: the format fields, the backup marker and the
+// brackets. The marker's numbers grow with the part count, so the constant leaves
+// room for a thirteen-digit timestamp and five-digit part numbers.
+const MANIFEST_SKELETON = new TextEncoder().encode(JSON.stringify({
+  format: FORMAT, version: VERSION, exportedAt: 0, backup: {part: 0, parts: 0}, items: [],
+})).length + 32;
 
 export async function encodeBackup(items, at = Date.now(), onProgress) {
   const groups = planBackup(items);
@@ -69,7 +75,7 @@ export async function encodeBackup(items, at = Date.now(), onProgress) {
 // stops at both the entry count and the decoded byte budget.
 function planBackup(items) {
   // An empty gallery still leaves one archive, as the single-file export did.
-  if (!items.length) return [{items: [], entries: 0, bytes: 0, manifest: 0}];
+  if (!items.length) return [{items: [], entries: 0, bytes: 0, json: 0, used: new Set()}];
   const groups = [];
   let group = null;
   for (const item of items) {
@@ -81,24 +87,55 @@ function planBackup(items) {
       bytes += entry.blob.size;
       entries += 1;
     }
-    // Import refuses a manifest above 16 MiB. Count the record and an allowance
-    // for each media reference, so a part with huge records splits instead of
-    // failing when the finished manifest is measured.
-    const manifest = new TextEncoder().encode(JSON.stringify({workspace: item.workspace,
-      id: item.id, at: item.at, record: item.record})).length + entries * 256;
-    if (bytes > PART_BYTES || entries > PART_ENTRIES
-      || manifest > IMPORT_LIMITS.manifest - 1024) throw fail('gallery.error.backupItemTooLarge');
-    if (!group || group.entries + entries > PART_ENTRIES || group.bytes + bytes > PART_BYTES
-      || group.manifest + manifest > IMPORT_LIMITS.manifest - 1024) {
-      group = {items: [], entries: 0, bytes: 0, manifest: 0};
-      groups.push(group);
+    if (bytes > PART_BYTES || entries > PART_ENTRIES) throw fail('gallery.error.backupItemTooLarge');
+    // Measure the entry Import will read, not an allowance per media file. A
+    // record near the 16 MiB manifest cap used to be refused although the real
+    // manifest fit. The names are the ones the writer gives this part, and a
+    // group that cannot take them takes its set back.
+    if (group && group.entries + entries <= PART_ENTRIES && group.bytes + bytes <= PART_BYTES) {
+      const measured = measureItem(item, group.used);
+      const json = group.json + (group.items.length ? 1 : 0) + measured.json;
+      if (MANIFEST_SKELETON + json <= IMPORT_LIMITS.manifest) {
+        group.items.push(item);
+        group.entries += entries;
+        group.bytes += bytes;
+        group.json = json;
+        continue;
+      }
+      for (const name of measured.added) group.used.delete(name);
     }
+    const used = new Set();
+    const measured = measureItem(item, used);
+    if (MANIFEST_SKELETON + measured.json > IMPORT_LIMITS.manifest) {
+      throw fail('gallery.error.backupItemTooLarge');
+    }
+    group = {items: [], entries: 0, bytes: 0, json: 0, used};
     group.items.push(item);
-    group.entries += entries;
-    group.bytes += bytes;
-    group.manifest += manifest;
+    group.entries = entries;
+    group.bytes = bytes;
+    group.json = measured.json;
+    groups.push(group);
   }
   return groups;
+}
+
+// The manifest entry for one item, with the file names this part gives its media.
+// `added` names the entries this call put in `used`, so a rejected candidate can
+// put them back.
+function measureItem(item, used) {
+  const media = [];
+  const added = [];
+  for (const entry of item.media || []) {
+    if (!(entry.blob instanceof Blob)) continue;
+    if (entry.blob.size > IMPORT_LIMITS.media) throw fail('gallery.error.mediaTooLarge');
+    const name = freeName(used, mediaName(item, entry));
+    added.push(name);
+    media.push({role: entry.role, mime: entry.blob.type || entry.mime || '',
+      file: name, size: entry.blob.size});
+  }
+  const json = JSON.stringify({workspace: item.workspace, id: item.id, at: item.at,
+    record: item.record, media});
+  return {added, json: new TextEncoder().encode(json).length};
 }
 
 function buildPart(items, at, manifest, onProgress) {
@@ -204,57 +241,41 @@ export function backupPartName(at, part, parts) {
 // A download reads its Blob through this URL for as long as the browser needs,
 // and the page gets no event when it finishes. A timer is a race with the
 // archive size and with any read that runs before the click, and an immediate
-// revoke does cancel a download; a longer timer only moves the race. The URL
+// revoke can cancel a download; a longer timer only moves the race. The URL
 // lives until the document goes away, which is also when the browser revokes
 // object URLs on its own. The listener frees the archive on a real unload; a
 // page that may return from the back/forward cache keeps it, because a revoke
 // while the download is in flight cancels it.
 //
-// A tab can run many exports, so four download groups are kept and the oldest
-// group is revoked when a fifth starts. One export passes one group, however
-// many archives it writes, so a split backup never evicts its own parts. A
-// download from an older export that is still running can be canceled; the
-// browser has no completion signal to do better.
-const MAX_DOWNLOAD_GROUPS = 4;
-const downloadGroups = new Map();
+// Do not evict an older archive when a new export starts. Current Chromium and
+// WebKit keep a started download through a revoke, but a download the browser
+// has queued behind a permission prompt may not have read its URL yet, and the
+// page has no completion signal to tell the two apart. Keeping every URL until
+// pagehide is the safe, simpler bound; the browser frees them on navigation.
+const downloads = new Set();
 
-function rememberDownload(url, group) {
-  const key = group === undefined ? {} : group;
-  if (!downloadGroups.has(key)) {
-    downloadGroups.set(key, new Set());
-    while (downloadGroups.size > MAX_DOWNLOAD_GROUPS) {
-      const [oldest, urls] = downloadGroups.entries().next().value;
-      for (const dead of urls) URL.revokeObjectURL(dead);
-      downloadGroups.delete(oldest);
-    }
-  }
-  downloadGroups.get(key).add(url);
+function rememberDownload(url) {
+  downloads.add(url);
 }
 
 // The app bridge reads these bytes itself. Once that transfer ends, the URL is
 // no longer needed and the archive can leave memory before the page unloads.
 export function releaseDownload(url) {
+  downloads.delete(url);
   URL.revokeObjectURL(url);
-  for (const [group, urls] of downloadGroups) {
-    if (!urls.delete(url)) continue;
-    if (!urls.size) downloadGroups.delete(group);
-    return;
-  }
 }
 
 function releaseDownloads(event) {
   if (event && event.persisted) return;
-  for (const urls of downloadGroups.values()) {
-    for (const url of urls) URL.revokeObjectURL(url);
-  }
-  downloadGroups.clear();
+  for (const url of downloads) URL.revokeObjectURL(url);
+  downloads.clear();
 }
 
 if (typeof window !== 'undefined') window.addEventListener('pagehide', releaseDownloads);
 
-export function saveBundle(blob, name, group) {
+export function saveBundle(blob, name) {
   const url = URL.createObjectURL(blob);
-  rememberDownload(url, group);
+  rememberDownload(url);
   const link = document.createElement('a');
   link.href = url; link.download = name; link.click();
   return url;
@@ -316,13 +337,14 @@ function zip64Extra(values) {
 }
 
 // The header returns its own bytes and the CRC the central directory needs. A file
-// above 4 GB takes the ZIP64 extra: the 32-bit fields hold the marker, and the sizes
-// follow in the extra field.
+// of 4 GB takes the ZIP64 extra: the 32-bit fields hold the marker, and the sizes
+// follow in the extra field. The boundary itself takes the extra, because 0xFFFFFFFF
+// in the 32-bit field means ZIP64 to every reader.
 function localHeader(name, source, at, knownCrc) {
   const nameBytes = new TextEncoder().encode(name);
   const size = source.length === undefined ? source.size : source.length;
   const crc = knownCrc === undefined ? crc32(source) : knownCrc;
-  const zip64 = size > MAX32;
+  const zip64 = size >= MAX32;
   const extra = zip64 ? zip64Extra([size, size]) : new Uint8Array(0);
   const bytes = new Uint8Array(30 + nameBytes.length + extra.length);
   const view = new DataView(bytes.buffer);
@@ -344,12 +366,13 @@ function localHeader(name, source, at, knownCrc) {
 }
 
 // A central entry names the values the 32-bit fields cannot hold in a ZIP64 extra,
-// in the order uncompressed size, compressed size, local header offset.
+// in the order uncompressed size, compressed size, local header offset. A value at
+// 0xFFFFFFFF is the marker itself, so it takes the extra too.
 function centralHeader(record, at) {
   const nameBytes = new TextEncoder().encode(record.name);
   const values = [];
-  if (record.size > MAX32) values.push(record.size, record.size);
-  if (record.offset > MAX32) values.push(record.offset);
+  if (record.size >= MAX32) values.push(record.size, record.size);
+  if (record.offset >= MAX32) values.push(record.offset);
   const zip64 = values.length > 0;
   const extra = zip64 ? zip64Extra(values) : new Uint8Array(0);
   const bytes = new Uint8Array(46 + nameBytes.length + extra.length);
@@ -363,15 +386,15 @@ function centralHeader(record, at) {
   view.setUint16(12, stamp.time, true);
   view.setUint16(14, stamp.date, true);
   view.setUint32(16, record.crc, true);
-  view.setUint32(20, record.size > MAX32 ? MAX32 : record.size, true);
-  view.setUint32(24, record.size > MAX32 ? MAX32 : record.size, true);
+  view.setUint32(20, record.size >= MAX32 ? MAX32 : record.size, true);
+  view.setUint32(24, record.size >= MAX32 ? MAX32 : record.size, true);
   view.setUint16(28, nameBytes.length, true);
   view.setUint16(30, extra.length, true);
   view.setUint16(32, 0, true);
   view.setUint16(34, 0, true);
   view.setUint16(36, 0, true);
   view.setUint32(38, 0, true);
-  view.setUint32(42, record.offset > MAX32 ? MAX32 : record.offset, true);
+  view.setUint32(42, record.offset >= MAX32 ? MAX32 : record.offset, true);
   bytes.set(nameBytes, 46);
   bytes.set(extra, 46 + nameBytes.length);
   return bytes;
@@ -421,6 +444,15 @@ function concat(parts) {
 
 // ---- reading ----
 
+// A record needs the id its store keys it by. An image or a clip id is a number,
+// a take or a song id is a string; anything else is a malformed record and goes
+// with the other refused items, counted as skipped.
+function hasId(item) {
+  if (!item) return false;
+  return typeof item.id === 'string' ? item.id.length > 0
+    : typeof item.id === 'number' && Number.isFinite(item.id);
+}
+
 async function decodeZip(file) {
   const entries = await readDirectory(file);
   const manifestEntry = entries.get('gallery.json');
@@ -433,13 +465,15 @@ async function decodeZip(file) {
   validateReferences(manifest.items || [], entries);
   const items = [];
   const decoded = new Map();
+  let dropped = 0;
   for (const item of manifest.items || []) {
     const media = [];
     let complete = true;
     for (const ref of item.media || []) {
       const entry = entries.get(ref.file);
       // A file the archive names but does not hold is corruption. Drop the whole
-      // item, or a restored record would point at a picture it never had.
+      // item, or a restored record would point at a picture it never had. Count
+      // it: a silent drop reports a complete import for a record it lost.
       if (!entry) { complete = false; break; }
       if (!decoded.has(ref.file)) decoded.set(ref.file, await entryBlob(file, entry));
       const original = decoded.get(ref.file);
@@ -447,15 +481,17 @@ async function decodeZip(file) {
       media.push({role: ref.role, mime: ref.mime || '', blob});
     }
     if (complete) items.push({...item, media});
+    else dropped += 1;
   }
   // A split backup names its own place. Import tells the user when more archives
   // are needed; a malformed marker is dropped rather than shown.
-  const restored = items.filter(item => typeof item.id !== 'undefined');
+  const restored = items.filter(hasId);
   const backup = manifest.backup;
   if (backup && Number.isInteger(backup.part) && Number.isInteger(backup.parts)
     && backup.parts > 1 && backup.part > 0 && backup.part <= backup.parts) {
-    restored.backup = {part: backup.part, parts: backup.parts};
+    restored.backup = {part: backup.part, parts: backup.parts, exportedAt: manifest.exportedAt};
   }
+  restored.dropped = dropped + items.length - restored.length;
   return restored;
 }
 
@@ -636,7 +672,9 @@ async function decodeLines(stream) {
     throw fail('gallery.error.notBundle');
   }
   if (!header) throw fail('gallery.error.notBundle');
-  return items.filter(item => typeof item.id !== 'undefined');
+  const restored = items.filter(hasId);
+  restored.dropped = items.length - restored.length;
+  return restored;
 }
 
 // Pieces wait in an array and join once per line. Growing one string chunk by
