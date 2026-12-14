@@ -641,7 +641,7 @@ def assemble_studio(
             residency.expendable_gib,
             residency.release_expendable,
             residency.evictable_gib,
-            residency.release_evictable,
+            residency.release_largest,
             residency.warm_release_gib,
             residency.free,
             reclaim_cache=resource_cache_reclaimer,

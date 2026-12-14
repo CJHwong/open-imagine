@@ -62,6 +62,9 @@ class ReadyModelResidency(ModelResidencyGateway):
     def release_evictable(self, backend_id: str) -> bool:
         return self._residency.release_evictable(backend_id)
 
+    def release_largest(self, backend_id: str) -> bool:
+        return self._residency.release_largest(backend_id)
+
     def warm_release_gib(self, backend_id: str) -> float:
         return self._residency.warm_release_gib(backend_id)
 

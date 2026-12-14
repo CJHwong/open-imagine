@@ -58,6 +58,15 @@ class ModelResidencyGateway(ABC):
         """
         return False
 
+    def release_largest(self, backend_id: str) -> bool:
+        """Free the loaded model with the largest credit that is not this request's.
+
+        Admission uses this release to leave the most room per eviction and to keep a
+        smaller model, such as the language writer, warm. True when one model was
+        released, False when none is left.
+        """
+        return False
+
     @abstractmethod
     def select(self, backend_id: str) -> None:
         """Record the model that the next run will use. Load nothing; free the old model
