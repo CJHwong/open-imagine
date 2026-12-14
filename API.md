@@ -117,7 +117,7 @@ curl -sS http://localhost:8765/api/v1/operations \
 Open Imagine keeps the SHA-256 of the key, not the key.
 `/api/v1/studio` reports `"private_operations": true` when the server supports this.
 An image model can refuse the key. Its capabilities then report `"private_operations": false`, and a request with the key answers `400`.
-MiniMax H3-Image refuses it, because its engine reads the prompt and the references from plaintext files.
+No built-in model refuses it.
 
 | What | A private operation |
 |---|---|
@@ -162,7 +162,7 @@ These copies stay on the machine that runs Open Imagine. No HTTP answer to anoth
 | Copy | How long it lasts |
 |---|---|
 | Prompt and inputs in the engine's memory | Until the run ends |
-| Scratch files in the system temp folder, from FLUX3, Qwen edit, MiniMax H3-Image, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3-Image writes the prompt and settings in `request.json`, and one `reference-N.png` per reference. MiniMax H3 on CUDA writes a drive track into the scratch MP4 it encodes, as the clip's sound |
+| Scratch files in the system temp folder, from FLUX3, Qwen edit, LTX video, MiniMax H3 on CUDA, voice, Music reference transcription and the video prompt enhancer | Until the run ends. A crash or `kill -9` can leave them. MiniMax H3 on CUDA writes a drive track into the scratch MP4 it encodes, as the clip's sound |
 | The prompt on the command line of an LTX video child | Until the clip is done. The process list shows it |
 | The duration, frame rate, frame count, size and crop of the source clip and of each reference clip, on the command line of an MLX H3 ffmpeg child. The length of the clip being made, plus 1 s, on the command line of the ffprobe child that reads each audio reference | Until the run ends. The process list shows them |
 | Music reference transcription score and exports in worker memory | Until another reference/task replaces them or the worker unloads |
@@ -174,6 +174,8 @@ It does not keep your work from a person who can read the memory, disk or proces
 
 The optional built-in MiniMax H3 backend on MLX (`minimax_h3`) transfers prompts, keyframes, pictures, audio tracks, source clips and MP4 results through memory pipes.
 It writes no plaintext prompt, metrics or media files and uses no persistent prompt cache.
+MiniMax H3-Image on MLX (`minimax_h3_image`) sends the prompt, the references, the tensors between its four stage children and the PNG result through memory pipes.
+Its prompt enhancer reads the references from memory. Neither writes a file.
 MiniMax H3 on CUDA (`minimax_h3`) and HyperFlow H3 Flash on CUDA (`minimax_h3_flash`) keep the prompt, the stills, the pictures, the reference clips, the audio references, the track and the source clip in memory. They write the finished MP4 to a scratch file while they encode it.
 A cancel kills the engine child, and the studio then removes the child's scratch folder with that file in it.
 Both take reference clips, audio references and source clips in a private operation.

@@ -1,11 +1,15 @@
-"""Run the pinned h3-image-mlx engine, one owned child per stage, from its own script environment."""
+"""Run the pinned h3-image-mlx engine, one owned child per stage, from its own script environment.
+
+A run writes no file. Each stage child takes its inputs on stdin and answers on stdout, and this
+gateway holds what one stage hands to the next, so a private run leaves no plaintext on disk.
+"""
 
 import io
 import json
 import math
 import os
 import shutil
-import tempfile
+import struct
 from pathlib import Path
 
 from studio.l1_entities.errors import Cancelled, InvalidJob
@@ -37,6 +41,16 @@ MAX_REFERENCE_PIXELS = 2048 * 2048
 # The reference and Match paths stay within the measured 4:1 aspect ratio.
 MAX_MATCH_RATIO = 4.0
 EVENT = "H3_IMAGE_EVENT "
+# What each stage produces, and what it reads from the stages before it. The text and the
+# references stages read the reference pictures instead.
+PRODUCES = {"text": "embedding", "references": "references", "dit": "latent", "vae": "image"}
+READS = {"dit": ("embedding", "references"), "vae": ("latent",)}
+
+
+def stage_frame(request: dict, blobs: dict[str, bytes]) -> bytes:
+    """The stage child's input: an 8-byte length, a JSON header, then the named blobs in order."""
+    header = json.dumps({"request": request, "blobs": [[name, len(blob)] for name, blob in blobs.items()]}).encode()
+    return b"".join((struct.pack(">Q", len(header)), header, *blobs.values()))
 
 
 def match_canvas(width: int, height: int) -> tuple[int, int]:
@@ -148,47 +162,45 @@ class MinimaxH3ImageBackendGateway(ImageBackendGateway):
                         on_step(step, STEP_COUNT)
             pending = pending[-16384:]
 
-        with tempfile.TemporaryDirectory(prefix="studio-h3-image-") as directory:
-            root = Path(directory)
-            references = []
-            for index, reference in enumerate(job.references):
-                path = root / f"reference-{index}.png"
-                path.write_bytes(reference_png(reference))
-                references.append(str(path))
-            # The engine's own request format. "auto" lets it pick the kernel and the resident
-            # transformer from the machine, as its command line does.
-            (root / "request.json").write_text(
-                json.dumps(
-                    {
-                        "prompt": job.prompt,
-                        "models": self._model_dir,
-                        "width": width,
-                        "height": height,
-                        "seed": job.seed,
-                        "references": references,
-                        "backend": "auto",
-                        "dit_mode": "auto",
-                    }
-                )
+        pictures = {f"reference-{index}": reference_png(reference) for index, reference in enumerate(job.references)}
+        # The engine's own request fields, without its list of reference paths: the pictures
+        # travel beside the request. "auto" lets the engine pick the kernel and the resident
+        # transformer from the machine, as its command line does.
+        request = {
+            "prompt": job.prompt,
+            "models": self._model_dir,
+            "width": width,
+            "height": height,
+            "seed": job.seed,
+            "backend": "auto",
+            "dit_mode": "auto",
+        }
+        child = str(Path(__file__).with_name("minimax_h3_image_child.py"))
+        held: dict[str, bytes] = {}
+        for stage in ("text", *(("references",) if pictures else ()), "dit", "vae"):
+            # A tensor leaves this process once the stage that reads it holds it.
+            blobs = {name: held.pop(name) for name in READS[stage] if name in held} if stage in READS else pictures
+            received = bytearray()
+            self._execute(
+                [launcher, "run", "--script", child, stage],
+                cancelled=should_stop,
+                consume=consume,
+                # The stage runs on the script environment's Python, so no external binary
+                # comes from PATH. The launcher is absolute.
+                environment={"HF_HUB_OFFLINE": "1"},
+                timeout_seconds=1500,
+                failure_message=engine_failure,
+                input_bytes=stage_frame(request, blobs),
+                consume_output=received.extend,
             )
-            child = str(Path(__file__).with_name("minimax_h3_image_child.py"))
-            for stage in ("text", *(("references",) if references else ()), "dit", "vae"):
-                self._execute(
-                    [launcher, "run", "--script", child, stage, str(root)],
-                    cancelled=should_stop,
-                    consume=consume,
-                    # The engine launches its own stages with the script environment's Python,
-                    # so no external binary comes from PATH. The launcher is absolute.
-                    environment={"HF_HUB_OFFLINE": "1"},
-                    timeout_seconds=1500,
-                    failure_message=engine_failure,
-                )
-                if should_stop():
-                    raise Cancelled("MiniMax H3-Image stopped")
-            output = root / "image.png"
-            if not output.is_file():
-                raise InvalidJob("MiniMax H3-Image engine returned no image.")
-            png = output.read_bytes()
+            if should_stop():
+                raise Cancelled("MiniMax H3-Image stopped")
+            if not received:
+                # Name the stage that failed, before the next one fails on an empty input.
+                raise InvalidJob(f"MiniMax H3-Image engine returned nothing from its {stage} stage.")
+            held[PRODUCES[stage]] = bytes(received)
+        png = held["image"]
+        try:
             with Image.open(io.BytesIO(png)) as image:
                 image.load()
                 if image.format != "PNG" or image.size != (width, height):
@@ -201,4 +213,7 @@ class MinimaxH3ImageBackendGateway(ImageBackendGateway):
                         resized.save(data, format="PNG")
                         png = data.getvalue()
                         width, height = first.width, first.height
-            return ImageResult(png, width, height, job.seed, STEP_COUNT)
+        except (OSError, SyntaxError, ValueError) as error:
+            # PIL raises any of the three for bytes that are not a whole picture.
+            raise InvalidJob("MiniMax H3-Image engine returned an unexpected image format or size.") from error
+        return ImageResult(png, width, height, job.seed, STEP_COUNT)

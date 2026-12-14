@@ -22,11 +22,10 @@ One JSON job per line on stdin, one reply per line on stdout, logs on stderr.
 import argparse
 import base64
 import contextlib
+import io
 import json
-import os
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 MAX_TOKENS = 4096
 
@@ -43,6 +42,16 @@ from h3_image_pe_text import (  # noqa: E402  (a script's own directory is not o
     image_messages,
     picture_ratio,
 )
+
+
+def opened_picture(raw):
+    """A picture as the model's loader makes one from a path: upright and in RGB.
+
+    The loader takes an opened picture as it is, so the pictures of a run stay in memory."""
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(raw)) as picture:
+        return ImageOps.exif_transpose(picture).convert("RGB")
 
 
 class Enhancer:
@@ -102,13 +111,7 @@ class Enhancer:
         pictures = [base64.b64decode(raw) for raw in job.get("images") or []]
         ratio = str(job.get("ratio") or "adaptive")
         messages = edit_messages(self.prompt_dir, prompt, [picture_ratio(raw) for raw in pictures], ratio)
-        with TemporaryDirectory(prefix="h3-pe-", dir=os.environ.get("SPEECH_GEN_SCRATCH")) as scratch:
-            paths = []
-            for index, raw in enumerate(pictures, start=1):
-                path = Path(scratch) / f"picture-{index}.png"
-                path.write_bytes(raw)
-                paths.append(str(path))
-            text = self.ask(messages, paths)
+        text = self.ask(messages, [opened_picture(raw) for raw in pictures])
         return caption_reply(text, "target_aspect_ratio", ratio)
 
 
