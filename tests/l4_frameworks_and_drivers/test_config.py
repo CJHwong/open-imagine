@@ -147,7 +147,7 @@ def test_the_shipping_config_opens_voice_on_auk_flash_with_a_picker():
 @pytest.mark.parametrize(
     "name, visible",
     [
-        ("studio.toml", ("ltx_2_5", "minimax_h3_flash")),
+        ("studio.toml", ("ltx_2_5", "minimax_h3", "minimax_h3_flash")),
         ("studio.cuda.toml", ("ltx_2_5", "minimax_h3", "minimax_h3_flash")),
     ],
 )

@@ -4,7 +4,7 @@ A local Image, Video, Voice, and Music studio for Apple Silicon and selected NVI
 Both platforms share the page and API. The available modes depend on the backend.
 
 - **Image:** generate and edit with Qwen Image Turbo, references, and region marking.
-- **Video:** opens on [MiniMax H3 Flash](studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), with sound and clips up to 7.3 seconds on Mac or 14.4 seconds on CUDA. [Reference support](docs/reference/models.md#h3) depends on installed packs. It also extends a clip, adds sound to a clip, and edits a clip. The CUDA setup offers Base H3 beside Flash; the Mac setup hides Base by default.
+- **Video:** opens on [MiniMax H3 Flash](studio/l3_interface_adapters/gateways/video/mlx/minimax_h3/README.md), with sound and clips up to 7.3 seconds on Mac or 14.4 seconds on CUDA. [Reference support](docs/reference/models.md#h3) depends on installed packs. It also extends a clip, adds sound to a clip, and edits a clip. Both setups offer Base H3 beside Flash, and Flash stays the default.
   LTX-2.5 stays one pick away: clips from text, keyframes, and audio, editing effects, or a layout animation and look image turned into a rendered shot.
 - **Voice:** design, clone and edit speech with AuK Flash (default) or optional AuK Base. Drama-3 generates and clones speech.
 - **Music:** create songs and instrumentals, compose and edit scores, transcribe audio and cover reference recordings with YuE2 on Apple Silicon or CUDA. [Set up Music](docs/how-to/music.md).
