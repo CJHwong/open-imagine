@@ -1,7 +1,7 @@
 import base64
 import io
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from PIL import Image
@@ -65,7 +65,8 @@ def test_enhance_maps_request_and_returns_the_public_result(controller):
     assist.execute.assert_called_once_with(
         PromptAssistRequest(
             "enhance", "A kite.", "minimax_h3", target_mode="t2va", language_model="writer", duration_seconds=5.0
-        )
+        ),
+        ANY,
     )
     assert result == {
         "prompt": "A red kite.",

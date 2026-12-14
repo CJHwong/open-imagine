@@ -5,6 +5,8 @@ import hashlib
 import ipaddress
 import json
 import logging
+import select
+import socket
 import socketserver
 import threading
 import time
@@ -655,12 +657,7 @@ def make_handler(
                 self._start_operation(owner=viewer)
                 return
             if path in PROMPT_ROUTES:
-                # The Prompt Assistant answers in the request: a prompt is short, and the
-                # caller waits for it. The shared lock still keeps it off a running model.
-                body, status = self._api_result(
-                    lambda: getattr(self._prompts(), PROMPT_ROUTES[path])(self._read_json(include_identity=False))
-                )
-                self._send_json(body, status=status)
+                self._run_prompt_request(PROMPT_ROUTES[path])
                 return
             if cancel:
                 operation_id = path.removeprefix("/api/v1/operations/").removesuffix("/cancel")
@@ -920,6 +917,34 @@ def make_handler(
                 return {"error": str(error), **refusal_fields(error)}, 503
             except Exception:
                 return unexpected_answer(self.path), 500
+
+        def _run_prompt_request(self, action: str) -> None:
+            def run():
+                assistant = self._prompts()
+                payload = self._read_json(include_identity=False)
+                if action == "select":
+                    return assistant.select(payload)
+                if action == "enhance":
+                    return assistant.enhance(payload, self._prompt_disconnected)
+                return assistant.refine(payload, self._prompt_disconnected)
+
+            body, status = self._api_result(run)
+            if self._prompt_disconnected():
+                self.close_connection = True
+                return
+            try:
+                self._send_json(body, status=status)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+
+        def _prompt_disconnected(self) -> bool:
+            # This request has read its body and the socket has no other reader until it
+            # returns. A non-consuming read leaves any next HTTP request intact.
+            try:
+                readable, _, _ = select.select([self.connection], [], [], 0)
+                return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+            except OSError:
+                return True
 
         def _run_video(self, mode: str | None = None) -> None:
             if video_controller is None:

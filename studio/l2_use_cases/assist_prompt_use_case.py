@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from studio.l1_entities.errors import BackendBusy, InvalidJob, UnknownBackend, UnsupportedInput
+from studio.l1_entities.errors import BackendBusy, Cancelled, InvalidJob, UnknownBackend, UnsupportedInput
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import ENHANCE, OPERATIONS, REFINE, LanguageCapabilities
 from studio.l1_entities.prompt_assistance import (
@@ -68,17 +68,22 @@ class AssistPromptUseCase:
         self._clock = clock
         self._operations = operations
 
-    def execute(self, request: PromptAssistRequest) -> PromptAssistResult:
+    def execute(
+        self, request: PromptAssistRequest, should_stop: Callable[[], bool] = lambda: False
+    ) -> PromptAssistResult:
         model_id, model = self._model(request)
         profile, mode = self._target(request)
+        # A caller that left takes no slot and frees no model.
+        if should_stop():
+            raise Cancelled("stopped before writing the prompt")
         if self._operations is None:
-            return self._locked(request, model_id, model, profile, mode)
+            return self._locked(request, model_id, model, profile, mode, should_stop)
         # A synchronous request takes the same slot as a run through the operation queue.
         # While a queued or running operation owns it, this answers 409 and evicts nothing.
         result: list[PromptAssistResult] = []
 
         def action() -> None:
-            result.append(self._locked(request, model_id, model, profile, mode))
+            result.append(self._locked(request, model_id, model, profile, mode, should_stop))
 
         self._operations.exclusive(action)
         return result[0]
@@ -90,11 +95,12 @@ class AssistPromptUseCase:
         model: LanguageModelGateway,
         profile: PromptProfile,
         mode: ProfileMode,
+        should_stop: Callable[[], bool],
     ) -> PromptAssistResult:
         if not self._engine_lock.acquire(blocking=False):
             raise BackendBusy("The model is busy. Wait for it, or cancel the active operation.", "model.busy")
         try:
-            return self._run(request, model_id, model, profile, mode)
+            return self._run(request, model_id, model, profile, mode, should_stop)
         finally:
             self._engine_lock.release()
 
@@ -173,10 +179,13 @@ class AssistPromptUseCase:
         model: LanguageModelGateway,
         profile: PromptProfile,
         mode: ProfileMode,
+        should_stop: Callable[[], bool],
     ) -> PromptAssistResult:
         started = self._clock()
         # The guide is read before the claim: a guide that is not prepared frees no model.
         guide = self._profiles.guide(profile.id, mode.id)
+        if should_stop():
+            raise Cancelled("stopped before writing the prompt")
         capabilities = model.capabilities()
         # A prompt with named sections: the model writes the sections that change only.
         existing = request.prompt.strip()
@@ -206,7 +215,7 @@ class AssistPromptUseCase:
                 released = True
 
         try:
-            reply = self._generate(model, capabilities, system, user, request.images)
+            reply = self._generate(model, capabilities, system, user, request.images, should_stop)
         except Exception:
             # A failed inference may leave the engine in any state, so it goes.
             release()
@@ -228,12 +237,13 @@ class AssistPromptUseCase:
             protected += [line for line in tagged_lines(request.prompt) if line not in protected]
         missing = missing_text(prompt, tuple(protected))
         malformed = malformed_dialogue_tags(prompt)
-        if missing or malformed:
+        # A caller that left gets no retry: a retry that it stops would free the model.
+        if (missing or malformed) and not should_stop():
             # One retry with the same request. A model that translated a quoted text, or left a
             # <d> tag unclosed, may fix it the second time. A retry that fails keeps the first
             # answer: a usable prompt beats an error from the second try.
             try:
-                retry = self._generate(model, capabilities, system, user, request.images)
+                retry = self._generate(model, capabilities, system, user, request.images, should_stop)
             except Exception:
                 # The failed retry frees the model; the first answer still returns.
                 release()
@@ -303,8 +313,9 @@ class AssistPromptUseCase:
         system: str,
         user: str,
         images: tuple[ReferenceImage, ...],
+        should_stop: Callable[[], bool],
     ) -> LanguageReply:
         # The gateway loads inside its generate, in one call on the GPU thread, so no release
         # for another request can land between the load and the first token. The caller
         # frees the model on a failure, so a retry can run inside the same claim.
-        return model.generate(system, user, images, capabilities.max_output_tokens, lambda: False)
+        return model.generate(system, user, images, capabilities.max_output_tokens, should_stop)
