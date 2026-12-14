@@ -169,6 +169,7 @@ class AssistPromptUseCase:
             mode,
             len(request.images),
             request.duration_seconds,
+            request.references,
         )
         # The claim frees the models this one does not fit beside, and keeps this one if it
         # is already resident: that is what makes a second request a warm start.

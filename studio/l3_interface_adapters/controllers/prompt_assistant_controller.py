@@ -11,7 +11,7 @@ from PIL import Image, UnidentifiedImageError
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import ENHANCE, REFINE
-from studio.l1_entities.prompt_assistance import PromptAssistRequest, PromptAssistResult
+from studio.l1_entities.prompt_assistance import PromptAssistRequest, PromptAssistResult, PromptReference
 from studio.l2_use_cases.assist_prompt_use_case import AssistPromptUseCase
 from studio.l2_use_cases.select_language_model_use_case import (
     PromptAssistantDescription,
@@ -19,9 +19,12 @@ from studio.l2_use_cases.select_language_model_use_case import (
 )
 from studio.l3_interface_adapters.controllers.image_import_controller import ImageImportController, decode_image_base64
 
-ENHANCE_FIELDS = frozenset({"prompt", "target_model", "target_mode", "images", "model", "duration_seconds"})
+ENHANCE_FIELDS = frozenset(
+    {"prompt", "target_model", "target_mode", "images", "model", "duration_seconds", "reference_labels"}
+)
 REFINE_FIELDS = ENHANCE_FIELDS | {"instruction"}
 MAX_IMAGES = 16
+MAX_REFERENCES = 64
 
 
 class PromptAssistantController:
@@ -58,13 +61,15 @@ class PromptAssistantController:
             raise InvalidJob("duration_seconds must be a number")
         if duration is not None and not 1 <= duration <= 60:
             raise InvalidJob("duration_seconds must be from 1 to 60")
+        images = _images(payload.get("images"))
         request = PromptAssistRequest(
             operation=operation,
             prompt=_text(payload, "prompt"),
             instruction=_text(payload, "instruction"),
             target_model=_text(payload, "target_model"),
             target_mode=_text(payload, "target_mode").lower(),
-            images=_images(payload.get("images")),
+            images=images,
+            references=_references(payload.get("reference_labels"), len(images)),
             language_model=_text(payload, "model"),
             duration_seconds=float(duration) if duration is not None else None,
         )
@@ -80,6 +85,40 @@ def _text(payload: Mapping[str, Any], key: str) -> str:
     if not isinstance(value, str):
         raise InvalidJob(f"{key} must be a string")
     return value
+
+
+def _references(value: object, images: int) -> tuple[PromptReference, ...]:
+    """The plan's reference labels, flattened in plan order.
+
+    The caller sends the same document that `/api/v1/videos/plan` answers, so the prompt
+    uses the run's own labels. A picture label count below the attached image count is a
+    mismatch the caller can see and fix; a label with no attached image is media the
+    assistant did not receive, and the writer is told so.
+    """
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise InvalidJob("reference_labels must be an array of {kind, labels} objects")
+    references: list[PromptReference] = []
+    for entry in value:
+        if not isinstance(entry, Mapping):
+            raise InvalidJob("reference_labels must be an array of {kind, labels} objects")
+        kind = entry.get("kind")
+        labels = entry.get("labels")
+        if not isinstance(kind, str) or not kind.strip():
+            raise InvalidJob("each reference_labels entry needs a kind")
+        if not isinstance(labels, list) or not labels:
+            raise InvalidJob(f"reference_labels entry {kind} needs a non-empty labels array")
+        for label in labels:
+            if not isinstance(label, str) or not label.strip():
+                raise InvalidJob(f"reference_labels entry {kind} has an empty label")
+            references.append(PromptReference(kind.strip(), label.strip()))
+    if len(references) > MAX_REFERENCES:
+        raise InvalidJob(f"reference_labels holds at most {MAX_REFERENCES} labels")
+    pictures = sum(1 for reference in references if reference.kind == "picture")
+    if pictures and images > pictures:
+        raise InvalidJob(f"reference_labels names {pictures} picture(s); the request carries {images} images")
+    return tuple(references)
 
 
 def _images(value: object) -> tuple[ReferenceImage, ...]:

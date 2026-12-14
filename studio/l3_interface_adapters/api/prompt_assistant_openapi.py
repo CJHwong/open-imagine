@@ -38,6 +38,25 @@ _PROPERTIES: dict[str, Any] = {
     "target_mode": {"type": "string", "examples": ["t2va", "i2va", "fl2va", "l2va", "ref2va"]},
     "model": {"type": "string", "description": "The language model. Default: the selected one."},
     "images": _PICTURES,
+    "reference_labels": {
+        "type": "array",
+        "maxItems": 64,
+        "description": (
+            "The generation plan's reference_labels document. The prompt then names each reference by the "
+            "label the run will read, such as <Picture 2> when a keyframe holds <Picture 1>. Media named here "
+            "but not sent as an image is described to the writer as unreceived: it refers to it and does not "
+            "describe its contents."
+        ),
+        "items": {
+            "type": "object",
+            "required": ["kind", "labels"],
+            "additionalProperties": False,
+            "properties": {
+                "kind": {"type": "string", "examples": ["keyframe", "picture", "video", "audio"]},
+                "labels": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+            },
+        },
+    },
     "duration_seconds": {"type": "number", "minimum": 1, "maximum": 60},
 }
 

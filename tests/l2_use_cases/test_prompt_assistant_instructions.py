@@ -1,5 +1,6 @@
 import pytest
 
+from studio.l1_entities.prompt_assistance import PromptReference
 from studio.l2_use_cases.prompt_assistant_instructions import (
     asks_for_replacement,
     clean_answer,
@@ -7,7 +8,9 @@ from studio.l2_use_cases.prompt_assistant_instructions import (
     missing_text_warning,
     quoted_lines,
     tagged_lines,
+    user_text,
 )
+from studio.l3_interface_adapters.gateways.prompt_profiles.minimax_h3 import PROFILE
 
 
 @pytest.mark.parametrize(
@@ -66,6 +69,38 @@ def test_asks_for_replacement_reads_english_and_Chinese_instructions():
     assert asks_for_replacement('Replace her line with "我到了。"')
     assert asks_for_replacement("把她的台詞改成「我到了。」")
     assert not asks_for_replacement("Make the camera push in slowly.")
+
+
+def test_user_text_uses_the_plan_labels_and_names_media_the_writer_did_not_receive():
+    text = user_text(
+        "enhance",
+        "A kite rises.",
+        "",
+        PROFILE.mode("ref2va"),
+        1,
+        3.04,
+        (
+            PromptReference("keyframe", "<Picture 1>"),
+            PromptReference("picture", "<Picture 2>"),
+            PromptReference("video", "<Video 1>"),
+            PromptReference("audio", "<Audio 1>"),
+        ),
+    )
+
+    assert "Attached pictures, in order: <Picture 2>." in text
+    assert "<Picture 1> (keyframe)" in text
+    assert "<Video 1> (video)" in text
+    assert "<Audio 1> (audio)" in text
+    assert "did not receive" in text
+    assert "do not describe its contents" in text
+    assert "Duration: 3.04 seconds" in text
+
+
+def test_user_text_numbers_pictures_from_one_when_the_request_names_no_plan():
+    text = user_text("enhance", "A kite rises.", "", PROFILE.mode("ref2va"), 2, None)
+
+    assert "Attached pictures, in order: <Picture 1>, <Picture 2>." in text
+    assert "did not receive" not in text
 
 
 def test_missing_text_warning_names_each_missing_line():
