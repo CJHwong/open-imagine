@@ -2902,3 +2902,51 @@ The matrix does not measure output quality equivalence.
   started with `--all-backends`.
 
 Older experiments and full provenance remain available in [the previous revision](https://github.com/CJHwong/open-imagine/blob/6530af727d5d1e664593e426372d9c713f1536a5/docs/reference/measured-memory-and-time.md).
+
+## Prompt Assistant on CUDA, 2026-12-14
+
+Machine: DGX Spark GB10, 121 GiB unified memory, torch 2.15.0, transformers 5.24.1, bf16
+weights, CUDA child on port 18766. The target was the MiniMax H3 profile at
+`duration_seconds` 3.04, and the text model was `Qwen/Qwen3-4B-Instruct-2507`.
+
+All figures are seconds from the API's own `timings`. "Load" is the child's cold load.
+The guide is about 4,400 prompt tokens. The cache is the child's last text prompt's KV state.
+
+These rows are the run on the reviewed commit `648c7ed3`, with the same five cases.
+
+| Run | Load | Prefill | Decode | Total | Prompt tokens (cached) | Generated | Peak GiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen, cold Enhance | 56.9 | 1.57 | 10.9 | 69.5 | 4,400 (0) | 186 | 8.42 |
+| Qwen, warm Enhance, new request | 0 | 0.10 | 14.3 | 14.4 | 4,412 (4,382) | 244 | 8.19 |
+| Qwen, warm Japanese request | 0 | 0.09 | 13.7 | 13.8 | 4,419 (4,382) | 233 | 8.20 |
+| Qwen, warm Refine, preserve | 0 | 0.13 | 5.8 | 5.9 | 4,448 (4,258) | 99 | 8.21 |
+| Qwen, warm Refine, replace | 0 | 0.09 | 5.5 | 5.6 | 4,448 (4,422) | 95 | 8.19 |
+
+Five more Enhance runs decoded for 12.2 to 15.6 s, each with 4,411 of 4,412 prompt tokens
+cached. Two retried once because the first answer missed the sign text "OPEN", so their API
+totals were 27.9 and 35.8 s. Five Refine runs decoded for 16.2 to 17.8 s, with 4,693 of
+4,694 prompt tokens cached after the first.
+
+Under the shipped `boundary` policy at 84%, the language model stayed beside either media
+model alone. With Qwen resident, an image run took 25.9 s cold and the next prompt stayed
+warm at 9.9 s. A video run after a cold prompt (70.1 s) took 95.1 s and left the language
+model loaded, so the next prompt is warm. All three do not fit on this Spark: with the
+image model resident, the video child ended after 12.5 s with
+`CUDA_ERROR_OUT_OF_MEMORY`. A control run with no language model, image then video, also
+failed to finish, so image plus video co-residency is the limit, not the Prompt Assistant.
+Under `immediate`, each media run freed the language child and the next prompt paid a 62.6
+to 65.8 s load.
+
+Gemma 3 12B is not measured. Its repository `google/gemma-3-12b-it` is gated, the machine's
+Hugging Face token is invalid, and a prepare ends with `401` "Cannot access gated repo".
+Requests with 0, 1 and 4 pictures answer `503` and name the missing snapshot, so there is no
+prefill or memory scaling figure.
+
+The assisted clip used this run's enhanced prompt and the bare clip the original sentence,
+both at 512x288, 73 frames, 24 fps and seed 7, with the video model warm. The assisted run
+took 15.7 s and the bare run 14.9 s. At 1.0 s both show one red kite; the assisted frame
+keeps the sunrise and the sun disk, and at 2.5 s the camera is closer. The bare frame shows
+the sun disk at 1.0 s but loses it by 2.5 s. Neither frame shows a person, because the
+prompt names none. An earlier pair from the same feature, with the assisted video cold,
+took 92.4 s against 15.0 s and showed the same sun disk only in the assisted clip. The
+MP4s are kept in the validation folder, not in the repository.

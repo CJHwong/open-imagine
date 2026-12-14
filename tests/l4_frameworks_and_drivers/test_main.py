@@ -519,6 +519,19 @@ def test_the_boundary_figures_follow_a_configured_quantization(monkeypatch):
     assert main_module.resident_credits(config) == {"yue_2": 7.2}
 
 
+def test_a_configured_language_model_is_checked_for_readiness():
+    """A prompt request must not start a child that has no environment or half its weights."""
+    config = SimpleNamespace(
+        visible_backends=set(),
+        visible_video_backends=set(),
+        visible_voice_backends=set(),
+        visible_music_backends=set(),
+        visible_language_models=("qwen3_4b_instruct",),
+    )
+
+    assert main_module._configured(config) == {"qwen3_4b_instruct"}
+
+
 def test_readiness_carries_the_setup_each_provider_declares(monkeypatch, tmp_path):
     providers = (
         SimpleNamespace(backend_id="h3", setup="Install it by hand."),

@@ -54,6 +54,7 @@ ignore = ["E501"]
 exclude = [
     "tests/e2e/verify_*.py",
     "studio/l3_interface_adapters/gateways/image/qwen_cuda_runtime/qwen21_cuda_child.py",
+    "studio/l3_interface_adapters/gateways/language/cuda/language_cuda_child.py",
     "studio/l3_interface_adapters/gateways/image/cuda/minimax_h3_image/minimax_h3_image_cuda_child.py",
     "studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/ltx25_cuda_child.py",
     "studio/l3_interface_adapters/gateways/video/cuda/ltx_2_5/layout.py",
