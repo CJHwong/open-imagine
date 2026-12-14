@@ -8,7 +8,7 @@ operations of one mode.
 import re
 
 from studio.l1_entities.language_capabilities import ENHANCE
-from studio.l1_entities.prompt_assistance import PromptReference
+from studio.l1_entities.prompt_assistance import PromptReference, PromptSectionDiff
 from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide
 
 # Quoted text in the request. It may be a spoken line or the visible words on a sign, so the
@@ -16,14 +16,14 @@ from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide
 _QUOTED_LINE = re.compile(r'"([^"\n]+)"')
 # The guide's tag for spoken words.
 _DIALOGUE_TAG = re.compile(r"<d>(.*?)</d>", re.IGNORECASE | re.DOTALL)
-_OPEN_TAG = re.compile(r"<d>", re.IGNORECASE)
-_CLOSE_TAG = re.compile(r"</d>", re.IGNORECASE)
-# An instruction that asks to replace an existing line. Such a line is not protected: the
-# user asked for the change, so the old words are allowed to go.
+_TAG = re.compile(r"</?d>", re.IGNORECASE)
+# An instruction replaces dialogue only when it asks for a replacement of a spoken part. A
+# camera or an appearance instruction can also say "replace", and that must not drop the
+# protection from an existing line.
 _REPLACEMENT_CUES = (
     "replace",
-    "rewrite the line",
-    "change the line",
+    "rewrite",
+    "change",
     "say instead",
     "instead of",
     "改成",
@@ -38,6 +38,46 @@ _REPLACEMENT_CUES = (
     "置き換え",
     "差し替え",
 )
+_DIALOGUE_TERMS = (
+    "line",
+    "dialogue",
+    "dialog",
+    "speech",
+    "spoken",
+    "says",
+    "say",
+    "saying",
+    "words",
+    "quote",
+    "voice",
+    "subtitle",
+    "台詞",
+    "台词",
+    "對白",
+    "对白",
+    "說",
+    "说",
+    "講",
+    "讲",
+    "說話",
+    "说话",
+    "講話",
+    "讲话",
+    "口白",
+    "セリフ",
+    "台詞",
+    "発話",
+)
+
+# The generation workflow, apart from the profile's writing grammar. The value is neutral so
+# the writer describes the task without inventing a conditioning rule that the mode lacks.
+GENERATION_TASKS = {
+    "generate": "generate a new clip.",
+    "edit": "edit the source clip. Describe the whole result, not the edit.",
+    "extend": "extend the source clip. Describe the whole result, including what follows it.",
+    "video_to_audio": "write the sound of the source clip. Do not change its picture.",
+    "remake": "remake the source clip from its keyframes.",
+}
 
 GUIDE_HEADER = (
     "You are a prompt writer. The guide below is the official prompting guide of the "
@@ -143,16 +183,28 @@ def user_text(
     duration_seconds: float | None,
     references: tuple[PromptReference, ...] = (),
     sections: tuple[str, ...] = (),
+    image_labels: tuple[str, ...] = (),
+    generation_mode: str = "",
 ) -> str:
-    lines = [f"Mode: {mode.id.upper()} ({mode.label})"]
+    # The profile mode is a writing grammar, not the generation workflow. An Edit that uses
+    # the Ref2VA grammar says both, so the writer does not read "Ref2VA" as an instruction.
+    lines = [f"Writing grammar: {mode.id.upper()} ({mode.label})"]
+    if generation_mode:
+        lines.append(f"Generation task: {GENERATION_TASKS[generation_mode]}")
     if duration_seconds is not None:
         lines.append(f"Duration: {duration_seconds:g} seconds")
-    picture_labels = [reference.label for reference in references if reference.kind == "picture"]
-    attached = picture_labels[:images]
-    unseen = [reference for reference in references if reference.label not in set(attached)]
+    attached = list(image_labels)
+    if images and not attached:
+        # The old contract: the caller sends its images in the plan's picture order, and a
+        # request without a plan numbers them from 1. An explicit image_labels list is the
+        # only way to name a reordered or partly attached picture.
+        attached = [one.label for one in references if one.kind == "picture"][:images]
+        if not attached:
+            attached = [f"<Picture {index}>" for index in range(1, images + 1)]
+    received = set(attached)
+    unseen = [reference for reference in references if reference.label not in received]
     if images:
-        labels = attached or [f"<Picture {index}>" for index in range(1, images + 1)]
-        lines.append(f"Attached pictures, in order: {', '.join(labels)}. In this mode a picture is {mode.images}.")
+        lines.append(f"Attached pictures, in order: {', '.join(attached)}. In this mode a picture is {mode.images}.")
     elif mode.takes_images:
         lines.append(
             f"No pictures are attached. In this mode a picture is {mode.images}. "
@@ -161,9 +213,13 @@ def user_text(
     if unseen:
         described = ", ".join(f"{reference.label} ({reference.kind})" for reference in unseen)
         lines.append(
-            f"This run also takes these references, whose media you did not receive: {described}. "
+            f"These references are in the plan, and you did not receive their media: {described}. "
             "Refer to each by its label; do not describe its contents."
         )
+        if images:
+            lines.append("Describe only the attached pictures.")
+        else:
+            lines.append("You received no picture, video or audio media. Describe none of them.")
     if sections:
         lines.append(f"Sections of the existing prompt, in order: {', '.join(sections)}.")
     if operation == ENHANCE:
@@ -208,9 +264,15 @@ def tagged_lines(prompt: str) -> tuple[str, ...]:
 
 
 def asks_for_replacement(instruction: str) -> bool:
-    """Whether the instruction asks to replace an existing line, so the old line may go."""
+    """Whether the instruction asks to replace an existing line, so the old line may go.
+
+    A replacement cue alone is not enough. "Replace the camera movement" is an instruction
+    about the picture, and the dialogue must stay. The instruction must also name a spoken
+    part, such as a line or the speech, so a camera or an appearance change never drops the
+    protection from an existing `<d>` line.
+    """
     folded = instruction.casefold()
-    return any(cue in folded for cue in _REPLACEMENT_CUES)
+    return any(cue in folded for cue in _REPLACEMENT_CUES) and any(term in folded for term in _DIALOGUE_TERMS)
 
 
 def missing_text(answer: str, lines: tuple[str, ...]) -> tuple[str, ...]:
@@ -225,17 +287,28 @@ def missing_text(answer: str, lines: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def malformed_dialogue_tags(answer: str) -> bool:
-    """True when a `<d>` tag opens without closing, or closes without opening.
+    """True when the `<d>` tags are not one open before each close, in order.
 
-    A model can write `[/d]`, as Gemma 4 E4B did on the Mac, and the words still appear,
-    so the presence check cannot see it. The counts can.
+    This refuses a closing tag before its opening tag, an unclosed tag, and a tag inside a
+    tag. A model can write `[/d]`, as Gemma 4 E4B did on the Mac, and the words still
+    appear, so the presence check cannot see it. The order can.
     """
-    return len(_OPEN_TAG.findall(answer)) != len(_CLOSE_TAG.findall(answer))
+    depth = 0
+    for match in _TAG.finditer(answer):
+        if match.group(0).startswith("</"):
+            if depth == 0:
+                return True
+            depth -= 1
+        else:
+            if depth != 0:
+                return True
+            depth += 1
+    return depth != 0
 
 
 def malformed_warning() -> str:
-    """One sentence for an answer that still has an unclosed `<d>` tag after one retry."""
-    return "The model wrote an unclosed <d> tag. The prompt was kept as written."
+    """One sentence for an answer that still has a mismatched `<d>` tag after one retry."""
+    return "The model wrote a mismatched <d> tag. The prompt was kept as written."
 
 
 def missing_text_warning(missing: tuple[str, ...]) -> str:
@@ -319,3 +392,49 @@ def merge_sections(prompt: str, answer: str) -> tuple[str, tuple[str, ...]]:
                 kept = fresh
         lines += kept
     return "\n".join(lines), tuple(changed)
+
+
+def _section_text(lines: list[str]) -> str:
+    """One section's text for a diff: its head line and body, without the blank lines that
+    only lay it out against the next section."""
+    return "\n".join(lines).strip("\n")
+
+
+def section_diff(before: str, after: str, names: tuple[str, ...]) -> tuple[PromptSectionDiff, ...]:
+    """Each named section whose text the merged result changed, before and after.
+
+    This reads the merged prompt, not the model's answer, so a section that the model left
+    out and the studio kept shows no change. A layout-only change shows none either.
+    """
+    _, old = _sections(before, names)
+    _, new = _sections(after, names)
+    diffs = []
+    for name in names:
+        old_text = _section_text(old.get(name, []))
+        new_text = _section_text(new.get(name, []))
+        if old_text != new_text:
+            diffs.append(PromptSectionDiff(name, old_text, new_text))
+    return tuple(diffs)
+
+
+def _names_section(instruction: str, name: str) -> bool:
+    folded = _fold(instruction.casefold())
+    variants = (name.casefold(), name.replace("_", " ").casefold(), name.replace("_", "-").casefold())
+    return any(variant in folded for variant in variants)
+
+
+def unnamed_sections(changed: tuple[str, ...], instruction: str) -> tuple[str, ...]:
+    """The changed sections whose names the instruction does not hold.
+
+    The studio reads only the section names. A name that the instruction does not hold is a
+    structural warning, not a claim that the change is wrong. An instruction that names no
+    section therefore warns about each section that changed.
+    """
+    return tuple(name for name in changed if not _names_section(instruction, name))
+
+
+def unnamed_sections_warning(names: tuple[str, ...]) -> str:
+    """One sentence for a change outside the sections that the instruction named."""
+    listed = ", ".join(names)
+    noun = "a section" if len(names) == 1 else "sections"
+    return f"The model changed {noun} the instruction did not name: {listed}. Check the prompt."

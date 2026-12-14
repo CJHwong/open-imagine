@@ -29,10 +29,16 @@ has two operations:
 
 Both operations run a deterministic check that protected text survives. Every text inside
 double quotes in the request must appear verbatim in the answer, and a Refine keeps each
-`<d>` line of the existing prompt unless the instruction asks for a replacement. A miss is
-retried once with the same request; a second miss keeps the answer and adds a `warning` that
-names the text. The check does not decide which quotes are spoken: a sign's words stay
-visible text, and the model decides where they belong.
+`<d>` line of the existing prompt unless the instruction asks to replace dialogue. A
+replacement cue alone is not enough: "replace the camera movement" changes the picture, and
+the existing line stays protected. The instruction must also name a spoken part, such as a
+line, the dialogue or the speech. The check reads tag order as well as counts: a closing tag
+before its opening tag, an unclosed tag and a nested tag all count as malformed. A miss is
+retried once with the same request. The studio keeps the answer with fewer protected-text or
+tag problems, or with the same problems and fewer changes outside the named sections, so a
+retry that is not more valid does not replace a usable first answer. A second miss keeps the
+answer and adds a `warning` that names the text. The check does not decide which quotes are
+spoken: a sign's words stay visible text, and the model decides where they belong.
 
 ## Three concepts, kept apart
 
@@ -133,25 +139,49 @@ installed language plugin too. An installed plugin is imported only when it is v
 |---|---|---|
 | `GET /api/v1/prompts` | none | `selected`, `models[]` (id, inputs, max_images, operations, loaded, ...), `profiles[]` (id, target_models, source, modes[]) |
 | `POST /api/v1/prompts/model` | `{"model": id}` | The same document, with the new selection. The previous model is freed. |
-| `POST /api/v1/prompts/enhance` | `prompt`, either `profile` or `target_model`, optional `target_mode`, `images[]`, `reference_labels`, `model`, `duration_seconds`, `custom_instructions` | `prompt`, `note` (empty), `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
+| `POST /api/v1/prompts/enhance` | `prompt`, either `profile` or `target_model`, optional `target_mode`, `images[]`, `reference_labels`, `image_labels[]`, `generation_mode`, `model`, `duration_seconds`, `custom_instructions` | `prompt`, `note` (empty), `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `max_peak_memory_gib`, `attempts[]`, `selected_attempt`, `changed_sections[]`, `diff[]`, `warning` |
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance. `note` holds one sentence from the model about its change. |
 
 `warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,
-is missing from the answer after one retry, or the answer leaves a `<d>` tag unclosed. The
-prompt is still in the answer, and the warning names the text or the tag.
+is missing from the answer after one retry, the answer has a mismatched `<d>` tag, or a
+sectioned Refine changes a section the instruction did not name. The prompt is still in the
+answer, and the warning names the text, the tag or the section.
 
-`images` is an array of base64 strings or data URLs, labelled `<Picture 1>`, `<Picture 2>` in
-order. Without `target_mode`, the profile picks `default_mode` (`t2va`), or `image_mode`
-(`ref2va`) when pictures come with the request.
+**Retry cost.** `attempts` lists every inference that returned text, selected or not. Each
+entry carries its own tokens, load, prefill, generate and peak memory, and its `selected`
+flag. `selected_attempt` is the index of the reply that the returned prompt came from.
+`timings.total_seconds` is the wall time of the whole operation, retries included.
+`max_peak_memory_gib` is the largest peak over all attempts. The per-stage figures and the
+top-level tokens describe the selected attempt only.
+
+`images` is an array of base64 strings or data URLs. Without `target_mode`, the profile picks
+`default_mode` (`t2va`), or `image_mode` (`ref2va`) when pictures come with the request.
 
 `reference_labels` is the generation plan's own document, copied from
 `POST /api/v1/videos/plan`: `[{"kind": "picture", "labels": ["<Picture 2>"]}, ...]`. The
 prompt then uses the labels the run will read. This matters where a keyframe holds
 `<Picture 1>` and the first picture is `<Picture 2>`, or where a source clip with sound takes
-`<Audio 1>` and `<Video 1>` before an added track's `<Audio 2>`. A label whose media is not
-attached as an image is named to the writer as unreceived: it refers to the reference by its
-label and does not describe its contents. A request with more images than picture labels is
-refused. Without `reference_labels`, the assistant numbers pictures from 1 as before.
+`<Audio 1>` and `<Video 1>` before an added track's `<Audio 2>`. Each label must be distinct.
+
+`image_labels` names the label of each attached image, in the order of `images`, for example
+`["<Picture 3>"]` when the caller attaches only `Picture 3` of a three-picture plan. It is
+optional. Without it, the old contract stays: the images pair with the plan's picture labels
+in order, and a request with no plan numbers pictures from 1 as before. With it, the studio
+does not pair pictures and labels by position. It refuses an inconsistent explicit mapping
+with `400`: a mapping label with no image, an image with no label, a repeated image label, a
+label that the plan does not name, a label that names a video or an audio track rather than a
+picture, and a wrong count. It does not fall back to the old order. A picture label that the
+mapping leaves out is a reference whose media the writer did not receive: the writer refers
+to it by its label and does not describe its contents. The same rule covers a source clip, a
+reference clip and an audio track. The writer never reads or describes media that is not
+attached.
+
+`generation_mode` is the generation workflow, separate from the profile's writing grammar:
+`generate`, `edit`, `extend`, `video_to_audio` or `remake`. The request text states the
+grammar, such as `Writing grammar: REF2VA (...)`, and the task, such as
+`Generation task: edit the source clip.` The task line is neutral: it does not add a
+conditioning rule that the mode does not have. Without `generation_mode`, the writer sees the
+grammar only.
 
 A text-only model gets no pictures, in any mode. It still reads the guide of the mode that the
 request names, so a Ref2VA prompt keeps its subject definitions. The request text tells the
@@ -176,6 +206,12 @@ the request and does not keep it.
 sections that change. The studio puts them in place and keeps each other section character for
 character. A prompt with fewer sections, or with one name two times, is revised as a whole. An
 answer that changes no section is refused with 400.
+
+The answer describes the merge, not the model's claim. `changed_sections` names each section
+whose text the merged result changed, and `diff` gives each one's `before` and `after` text.
+The `warning` names each changed section whose name the instruction does not hold. The studio
+reads only section names; it does not claim that an unnamed section was semantically safe to
+change. An instruction that names no section warns about each section that changed.
 
 | Status | When |
 |---|---|
@@ -470,6 +506,14 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
 | Prepare the configured language model: fetch its weights in a child process, load once, free | Yes | Unit |
 | A request reads prepared weights, and a request on an unprepared model answers 503 | Yes | Unit |
 | Every quoted request line appears in a `<d>` tag, with one retry and a warning | Yes | Unit (constructed Qwen and Gemma answers) |
+| A tagged line stays protected unless the instruction names dialogue | Yes | Unit |
+| A `<d>` tag that is out of order, unclosed or nested is retried, then warned | Yes | Unit |
+| Plan labels pair each attached image through `image_labels` when supplied; without it the old order stays; an inconsistent explicit mapping is refused | Yes | Unit |
+| The generation task is separate from the profile's writing grammar | Yes | Unit |
+| A sectioned Refine returns `changed_sections` and a structural `diff` from the merged prompt | Yes | Unit |
+| A retry reports every attempt, the selected attempt and the maximum peak memory | Yes | Unit |
+| A retry that is worse does not replace a usable first answer | Yes | Unit |
+| A disconnect during generation releases the operation slot | Yes | Unit |
 | One `@pytest.mark.live` test loads Qwen3 4B and answers one prompt | Yes | Real, 2026-12-14 |
 | `@pytest.mark.live` tests load Gemma 4 E4B and 26B-A4B: a second request reads the shared guide from the checkpoint cache, and each model reads a picture | Yes | Real, 2026-12-14 |
 | Enhance, text only | Yes | Real, both models |
@@ -494,10 +538,13 @@ and I2VA with the photograph of `docs/images/edit.jpg`.
 - A prepare downloads the whole language repository. There is no partial-file set for these
   models, so the first prepare is the size of the repo.
 - A prompt has no cancel route and no progress poll. When the connection closes, the writer
-  stops at the next token, and a dialogue retry does not start. Model loading and prefill can
-  finish first. A proxy must close the upstream connection when the caller disconnects for
-  this to work through that proxy. The synchronous request does take the operation slot, so it
-  answers 409 while a queued or running operation owns the slot and evicts nothing.
+  stops at the next token, and a dialogue retry does not start. A retry already running stops
+  the same way and returns no answer. The load and the prefill
+  cannot be interrupted: a token is the first point that reads the stop signal. A proxy must
+  close the upstream connection when the caller disconnects for this to work through that
+  proxy. The synchronous request takes the operation slot, and a disconnect releases it on
+  the way out, so the next request does not wait for a caller that is gone. It answers 409
+  while a queued or running operation owns the slot and evicts nothing.
 - The dialogue retry doubles the decode time of a request whose first answer misses.
 - Pictures are decoded and normalised before the studio checks the model and the mode. A refused
   request still pays for the decode.

@@ -25,6 +25,14 @@ from studio.l3_interface_adapters.controllers.prompt_assistant_controller import
 from studio.l3_interface_adapters.gateways.prompt_profiles.minimax_h3 import PROFILE
 
 PAYLOAD = {"prompt": "A kite.", "target_model": "minimax_h3"}
+
+
+def _picture() -> str:
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(output, "PNG")
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
 RESULT = PromptAssistResult(
     "A red kite.",
     "enhance",
@@ -81,7 +89,12 @@ def test_enhance_maps_request_and_returns_the_public_result(controller):
         "timings": {"load_seconds": 0.123, "prefill_seconds": 0.235, "generate_seconds": 0.321, "total_seconds": 1.0},
         "tokens": {"prompt": 100, "cached_prompt": 50, "generated": 3},
         "peak_memory_gib": 2.12,
+        "max_peak_memory_gib": None,
         "warning": "",
+        "changed_sections": [],
+        "diff": [],
+        "attempts": [],
+        "selected_attempt": 0,
     }
 
 
@@ -174,6 +187,154 @@ def test_more_images_than_picture_labels_is_refused(controller):
                 "reference_labels": [{"kind": "picture", "labels": ["<Picture 1>"]}],
             }
         )
+
+
+def test_image_labels_pair_each_attached_picture_with_its_plan_label(controller):
+    prompts, assist, _ = controller
+    picture = _picture()
+
+    prompts.enhance(
+        {
+            **PAYLOAD,
+            "images": [picture],
+            "reference_labels": [
+                {"kind": "picture", "labels": ["<Picture 1>", "<Picture 2>", "<Picture 3>"]},
+                {"kind": "audio", "labels": ["<Audio 1>"]},
+            ],
+            "image_labels": ["<Picture 3>"],
+        }
+    )
+
+    request = assist.execute.call_args.args[0]
+    assert request.references[-1] == PromptReference("audio", "<Audio 1>")
+    assert request.image_labels == ("<Picture 3>",)
+
+
+def test_a_plan_with_two_pictures_keeps_the_old_order_when_image_labels_are_absent(controller):
+    prompts, assist, _ = controller
+
+    prompts.enhance(
+        {
+            **PAYLOAD,
+            "images": [_picture(), _picture()],
+            "reference_labels": [{"kind": "picture", "labels": ["<Picture 1>", "<Picture 2>"]}],
+        }
+    )
+
+    assert assist.execute.call_args.args[0].image_labels == ()
+
+
+def test_one_picture_with_a_plan_keeps_the_simple_order_contract(controller):
+    prompts, assist, _ = controller
+
+    prompts.enhance(
+        {
+            **PAYLOAD,
+            "images": [_picture()],
+            "reference_labels": [{"kind": "picture", "labels": ["<Picture 2>"]}],
+        }
+    )
+
+    assert assist.execute.call_args.args[0].image_labels == ()
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"image_labels": ["<Picture 1>"]}, "image_labels needs reference_labels"),
+        (
+            {
+                "images": [_picture()],
+                "reference_labels": [{"kind": "picture", "labels": ["<Picture 1>"]}],
+                "image_labels": ["<Picture 1>", "<Picture 2>"],
+            },
+            r"names 2 label\(s\); the request carries 1 image\(s\)",
+        ),
+        (
+            {
+                "images": [_picture()],
+                "reference_labels": [{"kind": "picture", "labels": ["<Picture 1>"]}],
+                "image_labels": ["<Picture 9>"],
+            },
+            "which reference_labels does not name",
+        ),
+        (
+            {
+                "images": [_picture()],
+                "reference_labels": [{"kind": "audio", "labels": ["<Audio 1>"]}],
+                "image_labels": ["<Audio 1>"],
+            },
+            "not a picture",
+        ),
+        (
+            {
+                "images": [_picture(), _picture()],
+                "reference_labels": [{"kind": "picture", "labels": ["<Picture 1>"]}],
+                "image_labels": ["<Picture 1>", "<Picture 1>"],
+            },
+            "image_labels repeats",
+        ),
+        (
+            {
+                "reference_labels": [
+                    {"kind": "picture", "labels": ["<Picture 1>"]},
+                    {"kind": "picture", "labels": ["<Picture 1>"]},
+                ]
+            },
+            "reference_labels repeats",
+        ),
+    ],
+)
+def test_an_inconsistent_reference_mapping_is_refused_by_the_controller(controller, changes, message):
+    prompts, assist, _ = controller
+    with pytest.raises(InvalidJob, match=message):
+        prompts.enhance({**PAYLOAD, **changes})
+    assist.execute.assert_not_called()
+
+
+def test_image_labels_must_be_non_empty_strings(controller):
+    prompts, _, _ = controller
+    payload = {
+        **PAYLOAD,
+        "images": [_picture()],
+        "reference_labels": [{"kind": "picture", "labels": ["<Picture 1>"]}],
+    }
+    for value in ("<Picture 1>", [None], [""], ["<Picture 1>"] * 17):
+        with pytest.raises(InvalidJob, match="image_labels"):
+            prompts.enhance({**payload, "image_labels": value})
+
+
+def test_generation_mode_is_refused_when_unknown(controller):
+    prompts, assist, _ = controller
+    with pytest.raises(InvalidJob, match="Unknown generation mode slideshow"):
+        prompts.enhance({**PAYLOAD, "generation_mode": "slideshow"})
+    assist.execute.assert_not_called()
+
+
+def test_the_answer_publishes_the_section_diff_and_attempt_costs(controller):
+    prompts, assist, _ = controller
+    from studio.l1_entities.prompt_assistance import LanguageAttempt, PromptSectionDiff
+
+    assist.execute.return_value = replace(
+        RESULT,
+        operation="refine",
+        changed_sections=("summary",),
+        diff=(PromptSectionDiff("summary", "summary: old", "summary: new"),),
+        attempts=(
+            LanguageAttempt(0, False, 10, 2, 3, 0.1, 0.2, 0.3, None),
+            LanguageAttempt(1, True, 20, 4, 5, 0.0, 0.5, 0.7, 3.0, truncated=False),
+        ),
+        selected_attempt=1,
+        max_peak_memory_gib=3.0,
+    )
+
+    result = prompts.refine({**PAYLOAD, "instruction": "Change the summary."})
+
+    assert result["changed_sections"] == ["summary"]
+    assert result["diff"] == [{"name": "summary", "before": "summary: old", "after": "summary: new"}]
+    assert [one["selected"] for one in result["attempts"]] == [False, True]
+    assert result["selected_attempt"] == 1
+    assert result["max_peak_memory_gib"] == 3.0
 
 
 @pytest.mark.parametrize(
