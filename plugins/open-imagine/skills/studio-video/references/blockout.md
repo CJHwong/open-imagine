@@ -89,11 +89,15 @@ python3 <skill-dir>/scripts/layout.py guide /abs/project.json --shot SH01 --out-
 
 `guide` samples one frame at `index / fps`, with an exclusive end. `guide.json` records the exact frame count, fps, size, duration and ids. `--clip` selects a `scene.sequence.clips[]` entry; its camera, world time, duration, fps and offset fill any value you do not pass. `--time-offset` overrides the clip offset. The overhead map and camera preview describe the shot; the MP4 is silent by design.
 
+The start keyframe is the shot's opening state, not the end state of an action that begins later. A requested action is not placed at frame 0 unless it is already underway. Use `contacts` to write an inspection frame at each named time; `keyframes/contact-<label>.png` is the frame nearest that time, and `guide.json` records its local `time`, `world_time` and `frame`. A contact outside the guide's `0` to `duration` window is refused, and two labels that reduce to the same file name get distinct file names.
+
+`--frames N` sets the guide to exactly N frames, so its length becomes `N / fps`. Set the shot duration to `N / fps` to match a backend frame grid. A shorter guide does not show action after its own end, so check the action time against it. The MP4 from `build --video` uses the same `index / fps` grid and clears old frames; its `--frames` must fit the shot duration.
+
 `plate` writes the empty set from one shot's camera. Generate the set image from that frame. If the session has no shell, write the scene file and the camera keys as a plan, and say you will draw the frames when the tools are available. The tool needs a shell; the method does not.
 
 `--update-manifest` writes `staging.scene`, `staging.map`, `staging.cameras`, `staging.timeline` and each shot's `staging.layout`. The layout bytes join the shot approval hash, so a redrawn layout reopens that shot.
 
-The frame count for `--video` must match the video backend's frame grid. Read the backend before you render the driving clip.
+The frame count for `--video` must match the video backend's frame grid. Read the backend before you render the driving clip. The MP4 samples one frame at `index / fps`, so a `--frames` value also sets its length in seconds.
 
 ## The scene file
 
@@ -155,7 +159,7 @@ An actor path takes the same keys, plus `facing` and `pose`. The pose switches a
  ]}
 ```
 
-The tool ships these poses: `stand`, `walk`, `sit`, `kneel`, `reach`, `point`, `hands_up`. Add or override a joint with `joints` on the actor or a named pose under `poses`. A joint is `[x, y, z]` in the character's frame, scaled by `height`, with Y up and Z forward.
+The tool ships these poses: `stand`, `walk`, `run`, `jump`, `land`, `sit`, `kneel`, `reach`, `point`. Add or override a joint with `joints` on the actor, or write a complete named pose under `poses`. A named pose needs every joint that the figure draws: head, neck, hip, both shoulders, elbows and wrists, both hips, knees and ankles. A joint is `[x, y, z]` in the character's frame, scaled by `height`, with Y up and Z forward.
 
 ## Primitives and one sequence
 
@@ -181,7 +185,17 @@ Actor moves: `walk`, `run`, `crossing`, `passing`, `drive`, `turn`, `stop`, `sit
 
 Prop moves: `move`, `scroll`, `throw`, `jump`, `turn`, `occlude`, `reveal`. A prop can also take a timed `path` with `x`, `z`, `base` and `yaw` keys; `x` and `z` are required.
 
-A held prop follows the actor's hand when the actor sets `held` to the prop id.
+A held prop follows the actor's hand when the actor sets `held` to the prop id. It keeps its own `yaw`, so set the yaw for the pose you want.
+
+### Timing and composition
+
+- A primitive changes nothing before its `start`. A walk later in the list does not put the actor into a walk pose in the opening frame, and a later `push` or `pull` does not attach its object early.
+- A primitive after its `end` keeps its end state. Add a later `stop`, `stand`, `sit` or `kneel` to return.
+- Moves apply in list order at the current time. A later move does not reset an earlier one before its own start. Two jumps, or two `rig` blends, run one after the other instead of cancelling.
+- An action that finishes early holds its end state. It does not have to reach the final frame. Use `contacts` to name the frame where the action lands.
+- A `reveal` does not hide anything before its start. Set `visible: false` on the actor or prop to start hidden; its `reveal` shows it from that move's start.
+- A released or thrown prop with no `path` and no `primitives` stays where the hand let it go. Give the prop its own `move`, `throw` or `path` to show a fall or an arc.
+- A timeline state must not repeat an actor id. Two people need two character ids, which may share one colour.
 
 ```json
 "cameras": {
@@ -193,7 +207,7 @@ A held prop follows the actor's hand when the actor sets `held` to the prop id.
 }
 ```
 
-`sequence` puts clips on one world timeline. `start` is the clip's position. `offset` delays the sampled animation inside the guide and can express overlaps. `audio_offset` is the audio origin. The helpers in `layout.py` compute overlap and the final duration.
+`sequence` puts clips on one world timeline. `start` is the clip's position. `offset` delays the sampled animation inside the guide and can express overlaps. `audio_offset` is the audio's world start. `audio_offset(clip_start, audio_start, fps)` in `layout.py` returns the audio time at the clip's first frame and its frame index, so a clip that starts later than its audio begins that far into the sound. The helpers also compute overlap and the final duration.
 
 ```json
 "sequence": {

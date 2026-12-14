@@ -168,7 +168,10 @@ def keyframe_indices(keys: list, fps: float, duration: float | None = None) -> l
 
 
 def audio_offset(clip_start: float, audio_start: float, fps: float) -> tuple[float, int]:
-    """Place audio on the clip grid: the seconds and frame of the audio origin."""
+    """The audio time at a clip's first frame, as seconds and its frame index.
+
+    A clip that starts later than its audio has already played for that long.
+    """
     if fps <= 0:
         raise SceneError("fps must be positive")
     seconds = float(clip_start) - float(audio_start)
@@ -486,9 +489,14 @@ def load_scene(path: pathlib.Path) -> Scene:
     timeline = {}
     for key, value in (raw.get("timeline") or {}).items():
         actors = value.get("actors") or []
+        actor_ids = set()
         for index, actor in enumerate(actors):
-            if actor.get("id") not in characters:
+            actor_id = actor.get("id")
+            if actor_id not in characters:
                 raise SceneError(f"scene.timeline.{key}.actors[{index}].id names no character")
+            if actor_id in actor_ids:
+                raise SceneError(f"scene.timeline.{key} repeats the actor {actor_id}")
+            actor_ids.add(actor_id)
             for step, move in enumerate(actor.get("path") or []):
                 if "x" not in move or "z" not in move:
                     raise SceneError(f"scene.timeline.{key}.actors[{index}].path[{step}] needs x and z")
@@ -970,18 +978,22 @@ def _actor_with_moves(actor: dict, seconds: float) -> dict:
             elif seconds >= start:
                 state["x"] = start_x + (to_x - start_x) * progress
                 state["z"] = start_z + (to_z - start_z) * progress
-            state["pose"] = {
-                "walk": "walk",
-                "run": "run",
-                "crossing": "walk",
-                "passing": "walk",
-                "drive": state["pose"],
-                "push": "reach",
-                "pull": "reach",
-            }[kind]
-            object_id = move.get("object")
-            if object_id and kind in {"push", "pull"}:
-                state["held"] = str(object_id)
+            # A move changes nothing before its start. Otherwise a walk later in
+            # the list would put the actor into a walk pose in the opening frame,
+            # and a later push would attach its object before the push begins.
+            if seconds >= start:
+                state["pose"] = {
+                    "walk": "walk",
+                    "run": "run",
+                    "crossing": "walk",
+                    "passing": "walk",
+                    "drive": state["pose"],
+                    "push": "reach",
+                    "pull": "reach",
+                }[kind]
+                object_id = move.get("object")
+                if object_id and kind in {"push", "pull"}:
+                    state["held"] = str(object_id)
         elif kind == "turn":
             amount = float(move.get("degrees", move.get("amount", 0.0)))
             if seconds >= end:
@@ -1012,15 +1024,16 @@ def _actor_with_moves(actor: dict, seconds: float) -> dict:
             if start <= seconds < end:
                 state["y"] = height * 4.0 * progress * (1.0 - progress)
                 state["pose"] = "jump"
-            else:
+            # Before the jump starts it must not touch y, or a later jump would
+            # cancel an earlier one that is still in the air.
+            elif seconds >= end:
                 state["y"] = 0.0
-                if seconds >= end:
-                    state["pose"] = str(move.get("pose", actor.get("pose", "stand")))
+                state["pose"] = str(move.get("pose", actor.get("pose", "stand")))
         elif kind == "land":
             if seconds >= start:
                 state["y"] = 0.0
                 state["pose"] = str(move.get("pose", "kneel"))
-        elif kind == "rig":
+        elif kind == "rig" and seconds >= start:
             state["rig"] = {
                 "from": str(move.get("from", "stand")),
                 "to": str(move.get("to", "reach")),
@@ -1030,7 +1043,10 @@ def _actor_with_moves(actor: dict, seconds: float) -> dict:
             if start <= seconds < end:
                 state["visible"] = False
         elif kind == "reveal":
-            state["visible"] = seconds >= start
+            # A reveal that has not started must not hide an actor that is
+            # visible now. Set visible: false on the actor to start hidden.
+            if seconds >= start:
+                state["visible"] = True
     return state
 
 
@@ -1040,7 +1056,17 @@ def actor_key_points(actor: dict, scene: Scene) -> list[Vec3]:
     facing = float(actor.get("facing", 0.0))
     origin = (float(actor["x"]), float(actor.get("y", 0.0)), float(actor["z"]))
     height = character.height
-    if character.proxy in {"capsule", "geometry", "box", "vehicle"}:
+    if character.proxy == "vehicle":
+        # Body and wheel corners, so a partly hidden car reports a fraction
+        # instead of hiding all at once from a point on its centre line.
+        local = [
+            (-0.24, 0.10, -0.32),
+            (0.24, 0.10, 0.32),
+            (-0.24, 0.60, -0.20),
+            (0.24, 0.60, 0.20),
+            (0.0, 0.30, 0.50),
+        ]
+    elif character.proxy in {"capsule", "geometry", "box"}:
         local = [(0.0, 0.55, 0.0), (0.0, 0.85, 0.0), (0.0, 0.95, 0.0), (0.0, 0.20, 0.0)]
     else:
         local = [point for point in resolve_pose(actor, scene).values()]
@@ -1059,6 +1085,27 @@ def hand_position(actor: dict, scene: Scene) -> Vec3:
         joints = resolve_pose(actor, scene)
         local = joints.get("wrist_right", joints.get("wrist_left", (0.14, 0.50, 0.0)))
     return add(origin, rotate_y(scale(local, height), facing))
+
+
+def released_hand_position(prop_id: str, actors: list[dict], scene: Scene, seconds: float) -> Vec3 | None:
+    """Where the last release or throw of a prop left it, or None before one.
+
+    A prop that has no move of its own stays where the hand let it go. Without
+    this, a released parcel jumps back to the box it was declared at.
+    """
+    latest: tuple[float, dict] | None = None
+    for actor in actors:
+        for index, move in enumerate(actor.get("primitives") or []):
+            kind = normalize_name(move.get("type"))
+            if kind not in {"release", "throw"} or str(move.get("object", "")) != prop_id:
+                continue
+            where = f"actor {actor.get('id')}.primitives[{index}]"
+            when = float(move.get("at", primitive_window(move, where)[0]))
+            if when <= seconds and (latest is None or when > latest[0]):
+                latest = (when, actor)
+    if latest is None:
+        return None
+    return hand_position(actor_at(latest[1], latest[0]), scene)
 
 
 def prop_at(prop: dict, seconds: float) -> dict:
@@ -1141,14 +1188,19 @@ def prop_at(prop: dict, seconds: float) -> dict:
             if start <= seconds < end:
                 state["visible"] = False
         elif kind == "reveal":
-            state["visible"] = seconds >= start
+            # A future reveal must not hide a prop that is visible now. Set
+            # visible: false on the prop to start hidden.
+            if seconds >= start:
+                state["visible"] = True
     return state
 
 
-def actor_faces(
-    actor: dict, scene: Scene
-) -> tuple[list[tuple[Polygon, tuple[int, int, int], str]], list[tuple[Polygon, tuple[int, int, int], str]]]:
-    """Return the body faces and the head marker faces. The marker shows the gaze direction."""
+def actor_faces(actor: dict, scene: Scene) -> list[tuple[Polygon, tuple[int, int, int], str]]:
+    """Return the proxy faces of one actor.
+
+    A clean guide carries no marker, label or gaze box on the actor. The
+    overhead map draws the facing tick; the guide shows only the proxy body.
+    """
     character = scene.characters[actor["id"]]
     label = actor["id"]
     height = character.height
@@ -1164,20 +1216,14 @@ def actor_faces(
         head_start = add(origin, rotate_y((0.0, 0.88 * height, 0.0), facing))
         head_end = add(origin, rotate_y((0.0, 1.02 * height, 0.0), facing))
         faces.extend(segment_faces(head_start, head_end, 0.11 * height, color, label))
-        forward = rotate_y((0.0, 0.0, 1.0), facing)
-        marker_center = add(head_start, scale(forward, 0.11 * height))
-        marker = parse_color("#1a1a1a", "head marker")
-        return faces, box_faces(marker_center, (0.04, 0.04, 0.04), facing, marker, label)
+        return faces
 
     if character.proxy in {"geometry", "box"}:
         body = add(origin, rotate_y((0.0, 0.45 * height, 0.0), facing))
         faces.extend(box_faces(body, (0.32 * height, 0.82 * height, 0.20 * height), facing, color, label))
         head = add(origin, rotate_y((0.0, 0.92 * height, 0.0), facing))
         faces.extend(box_faces(head, (0.18 * height, 0.18 * height, 0.18 * height), facing, color, label))
-        forward = rotate_y((0.0, 0.0, 1.0), facing)
-        marker_center = add(head, scale(forward, 0.10 * height))
-        marker = parse_color("#1a1a1a", "head marker")
-        return faces, box_faces(marker_center, (0.04, 0.04, 0.04), facing, marker, label)
+        return faces
 
     if character.proxy == "vehicle":
         chassis = add(origin, rotate_y((0.0, 0.30 * height, 0.0), facing))
@@ -1188,15 +1234,28 @@ def actor_faces(
             for side_z in (-0.32, 0.32):
                 wheel = add(origin, rotate_y((side_x * height, 0.10 * height, side_z * height), facing))
                 faces.extend(box_faces(wheel, (0.08 * height, 0.18 * height, 0.18 * height), facing, color, label))
-        forward = rotate_y((0.0, 0.0, 1.0), facing)
-        marker_center = add(origin, scale(forward, 0.55 * height))
-        marker = parse_color("#1a1a1a", "head marker")
-        return faces, box_faces(marker_center, (0.05, 0.05, 0.05), facing, marker, label)
+        return faces
 
     joints = {
         name: add(origin, rotate_y(scale(point, height), facing)) for name, point in resolve_pose(actor, scene).items()
     }
-    required = ("head", "neck", "hip", "shoulder_left", "shoulder_right", "elbow_left", "elbow_right")
+    required = (
+        "head",
+        "neck",
+        "hip",
+        "shoulder_left",
+        "shoulder_right",
+        "elbow_left",
+        "elbow_right",
+        "wrist_left",
+        "wrist_right",
+        "hip_left",
+        "hip_right",
+        "knee_left",
+        "knee_right",
+        "ankle_left",
+        "ankle_right",
+    )
     missing = [name for name in required if name not in joints]
     if missing:
         raise SceneError(f"actor {label} pose is missing {', '.join(missing)}")
@@ -1212,14 +1271,7 @@ def actor_faces(
         faces.extend(segment_faces(joints[f"hip_{side}"], joints[f"knee_{side}"], limb * 1.1, color, label))
         faces.extend(segment_faces(joints[f"knee_{side}"], joints[f"ankle_{side}"], limb, color, label))
     faces.extend(segment_faces(joints["neck"], joints["head"], head_radius, color, label))
-
-    # A small box in front of the head marks where the character looks.
-    local_head = resolve_pose(actor, scene)["head"]
-    forward = rotate_y((0.0, 0.0, 1.0), facing)
-    marker_center = add(add(origin, rotate_y(scale(local_head, height), facing)), scale(forward, head_radius * 0.95))
-    marker = parse_color("#1a1a1a", "head marker")
-    marker_faces = box_faces(marker_center, (0.03, 0.03, 0.03), facing, marker, label)
-    return faces, marker_faces
+    return faces
 
 
 # --- camera ------------------------------------------------------------------
@@ -1265,9 +1317,10 @@ def scene_faces(
 ) -> list[tuple[Polygon, tuple[int, int, int], str, str]]:
     """Every face at a world time, tagged with its category for masks and occlusion."""
     faces: list[tuple[Polygon, tuple[int, int, int], str, str]] = []
+    actors = scene.timeline[world_time].get("actors", [])
     all_states = {}
     if include_actors:
-        for actor in scene.timeline[world_time].get("actors", []):
+        for actor in actors:
             state = actor_at(actor, seconds)
             all_states[state["id"]] = state
     states = {actor_id: state for actor_id, state in all_states.items() if state.get("visible", True)}
@@ -1298,16 +1351,18 @@ def scene_faces(
                 hand = hand_position(holder, scene)
                 x, z = hand[0], hand[2]
                 base = hand[1] - prop_height / 2.0
+            elif include_actors and not prop.get("path") and not prop.get("primitives"):
+                dropped = released_hand_position(label, actors, scene, seconds)
+                if dropped is not None:
+                    x, z = dropped[0], dropped[2]
+                    base = dropped[1] - prop_height / 2.0
             color = parse_color(prop.get("color", "#b8b2a6"), f"scene.room.props[{index}].color")
             center = (x, base + prop_height / 2.0, z)
             for polygon, shaded, name in box_faces(center, (size_x, prop_height, size_z), state["yaw"], color, label):
                 faces.append((polygon, shaded, name, "prop"))
 
     for state in states.values():
-        body, marker = actor_faces(state, scene)
-        for polygon, color, name in body:
-            faces.append((polygon, color, name, "actor"))
-        for polygon, color, name in marker:
+        for polygon, color, name in actor_faces(state, scene):
             faces.append((polygon, color, name, "actor"))
     return faces
 
@@ -1374,6 +1429,22 @@ def point_in_polygon(point: tuple[float, float], polygon: list[tuple[float, floa
     return inside
 
 
+def face_depth_at(polygon: list[Vec3], screen: tuple[float, float], camera: Camera, width: int, height: int) -> float:
+    """The view-space depth of a planar face under a screen point.
+
+    A face's average depth can be smaller than the depth where the line of sight
+    crosses it. A long side wall then looks nearer than an actor in front of it,
+    and hides the actor in the report. This returns the depth at the crossing.
+    """
+    normal = face_normal(polygon)
+    focal = (height / 2.0) / math.tan(math.radians(camera.fov) / 2.0)
+    ray = ((screen[0] - width / 2.0) / focal, -(screen[1] - height / 2.0) / focal, 1.0)
+    denominator = dot(normal, ray)
+    if abs(denominator) < 1e-9:
+        return sum(point[2] for point in polygon) / len(polygon)
+    return dot(normal, polygon[0]) / denominator
+
+
 def occlusion_report(
     scene: Scene, camera: Camera, world_time: str, seconds: float, width: int, height: int
 ) -> dict[str, float]:
@@ -1384,9 +1455,8 @@ def occlusion_report(
         clipped = clip_near(view)
         if len(clipped) < 3:
             continue
-        depth = sum(point[2] for point in clipped) / len(clipped)
         screen = [project(point, camera, width, height) for point in clipped]
-        prepared.append((depth, screen, label, category))
+        prepared.append((clipped, screen, label, category))
 
     scores = {}
     for actor in scene.timeline[world_time].get("actors", []):
@@ -1400,12 +1470,15 @@ def occlusion_report(
             if view[2] < NEAR:
                 continue
             screen = project(view, camera, width, height)
-            for depth, polygon, label, category in prepared:
+            for clipped, polygon, label, category in prepared:
                 if category == "floor":
                     continue
                 if category == "actor" and label == actor["id"]:
                     continue
-                if depth < view[2] - 1e-6 and point_in_polygon(screen, polygon):
+                if (
+                    point_in_polygon(screen, polygon)
+                    and face_depth_at(clipped, screen, camera, width, height) < view[2] - 1e-6
+                ):
                     covered += 1
                     break
         scores[actor["id"]] = covered / max(1, len(points))
@@ -1813,38 +1886,32 @@ def _camera_path_at(camera: Camera, seconds: float) -> Camera:
     """A camera path holds timed keys. Between keys the position and aim move linearly."""
     if not camera.path:
         return camera
+    try:
+        fallback = unit(vec(camera.position, camera.aim))
+    except SceneError:
+        fallback = (0.0, 0.0, 1.0)
+
+    def path_camera(position: Vec3, aim: Vec3) -> Camera:
+        # A path can pass through its own aim. Keep a valid lens there too.
+        return Camera(clear_of_aim(position, aim, fallback), aim, camera.fov, camera.label, [])
+
     keys = sorted(camera.path, key=lambda key: float(key.get("t", 0.0)))
     if seconds <= float(keys[0].get("t", 0.0)):
         first = keys[0]
-        return Camera(
-            parse_point(first["position"], "path position"),
-            parse_point(first["aim"], "path aim"),
-            camera.fov,
-            camera.label,
-            [],
-        )
+        return path_camera(parse_point(first["position"], "path position"), parse_point(first["aim"], "path aim"))
     if seconds >= float(keys[-1].get("t", 0.0)):
         last = keys[-1]
-        return Camera(
-            parse_point(last["position"], "path position"),
-            parse_point(last["aim"], "path aim"),
-            camera.fov,
-            camera.label,
-            [],
-        )
+        return path_camera(parse_point(last["position"], "path position"), parse_point(last["aim"], "path aim"))
     for index in range(1, len(keys)):
         low, high = keys[index - 1], keys[index]
         low_t, high_t = float(low.get("t", 0.0)), float(high.get("t", 0.0))
         if low_t <= seconds <= high_t:
             blend = 0.0 if high_t == low_t else (seconds - low_t) / (high_t - low_t)
-            return Camera(
+            return path_camera(
                 lerp(
                     parse_point(low["position"], "path position"), parse_point(high["position"], "path position"), blend
                 ),
                 lerp(parse_point(low["aim"], "path aim"), parse_point(high["aim"], "path aim"), blend),
-                camera.fov,
-                camera.label,
-                [],
             )
     return camera
 
@@ -1943,7 +2010,7 @@ def render_shot(
         records["previews"] = previews
         if gif:
             fps = int((project.get("settings") or {}).get("fps", 24) or 24)
-            count = max(2, round(duration * fps))
+            count = max(2, frame_count(duration, fps))
             gif_frames = []
             for index in range(count):
                 seconds = duration * index / max(1, count - 1)
@@ -1956,11 +2023,14 @@ def render_shot(
             records["gif"] = relative(out.parent, path)
         if video:
             fps = int((project.get("settings") or {}).get("fps", 24) or 24)
-            count = frames_override or max(2, round(duration * fps))
+            # The MP4 drives the video model, so it uses the guide's exact grid:
+            # one frame at index / fps, and the exclusive end is never sampled.
+            count = guide_frame_count(duration, fps, frames_override)
             frames_dir = preview_dir / f"{shot['id']}-frames"
-            frames_dir.mkdir(exist_ok=True)
-            for index in range(count):
-                seconds = duration * index / max(1, count - 1)
+            if frames_dir.exists():
+                shutil.rmtree(frames_dir)
+            frames_dir.mkdir()
+            for index, seconds in enumerate(sample_seconds(duration_for_frames(count, fps), fps, count)):
                 frame, _ = render_frame(
                     scene, camera_at(camera, seconds, lookup), world_time, width, height, seconds=seconds
                 )
@@ -2139,6 +2209,7 @@ def render_motion_guide(
         shutil.copyfile(frames_dir / f"{index:04d}.png", keyframes_dir / f"{name}.png")
 
     contacts = []
+    used_labels = set()
     for index, contact in enumerate(shot.get("contacts") or []):
         if isinstance(contact, dict):
             contact_time = float(contact.get("time", contact.get("t", 0.0)))
@@ -2146,11 +2217,30 @@ def render_motion_guide(
         else:
             contact_time = float(contact)
             label = str(index + 1)
+        if not 0.0 <= contact_time <= actual_duration:
+            raise SceneError(
+                f"{shot['id']}: contact {label!r} at {contact_time:g} s is outside the "
+                f"guide's 0 to {actual_duration:g} s window"
+            )
         frame = frame_for_time(contact_time, fps, count)
         safe_label = re.sub(r"[^A-Za-z0-9_-]+", "-", label).strip("-") or str(index + 1)
+        base_label = safe_label
+        suffix = 2
+        while safe_label in used_labels:
+            safe_label = f"{base_label}-{suffix}"
+            suffix += 1
+        used_labels.add(safe_label)
         path = keyframes_dir / f"contact-{safe_label}.png"
         shutil.copyfile(frames_dir / f"{frame:04d}.png", path)
-        contacts.append({"label": label, "time": contact_time, "frame": frame, "file": relative(out_dir, path)})
+        contacts.append(
+            {
+                "label": label,
+                "time": contact_time,
+                "world_time": contact_time + time_offset,
+                "frame": frame,
+                "file": relative(out_dir, path),
+            }
+        )
 
     sampled, sampled_indices = occlusion_samples(world_times)
     occlusion = max_occlusion(scene, camera, world_time, sampled, width, height, sampled_indices, lookup)
@@ -2363,7 +2453,7 @@ def main(argv: list[str] | None = None) -> int:
     build_parser.add_argument("--out-dir", default="storyboard/staging")
     build_parser.add_argument("--width", type=int)
     build_parser.add_argument("--height", type=int)
-    build_parser.add_argument("--frames", type=int, help="frame count for the GIF and MP4")
+    build_parser.add_argument("--frames", type=int, help="frame count for the MP4 guide; it must fit the shot duration")
     build_parser.add_argument("--gif", action="store_true")
     build_parser.add_argument("--video", action="store_true")
     build_parser.add_argument("--update-manifest", action="store_true")
