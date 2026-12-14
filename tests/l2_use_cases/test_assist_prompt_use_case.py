@@ -354,6 +354,62 @@ def test_a_language_note_inside_the_dialogue_tag_still_keeps_the_line(assistant)
     assert result.warning == ""
 
 
+SIGN_REQUEST = replace(REQUEST, prompt='A neon sign that reads "OPEN" flickers above a door.')
+SIGN_KEPT = LanguageReply('A neon sign reading "OPEN" flickers above a door.', 34, 7, 0.25, 0.5)
+
+
+def test_visible_text_in_quotes_is_not_retried_or_warned_about(assistant):
+    assistant.text.generate.return_value = SIGN_KEPT
+
+    result = assistant.run(SIGN_REQUEST)
+
+    assert assistant.text.generate.call_count == 1
+    assert result.prompt == 'A neon sign reading "OPEN" flickers above a door.'
+    assert result.warning == ""
+
+
+CANTONESE = "A woman passes a shop. She says <d>你好，我遲到了。</d> Fixed camera."  # noqa: RUF001 - the spoken line
+NO_LINE = "A woman passes a shop. Fixed camera."
+
+
+def test_refine_protects_a_tagged_line_when_the_instruction_changes_something_else(assistant):
+    assistant.text.generate.side_effect = [
+        LanguageReply(NO_LINE, 34, 7, 0.25, 0.5),
+        LanguageReply(CANTONESE, 34, 7, 0.25, 0.5),
+    ]
+
+    result = assistant.run(
+        replace(
+            REQUEST,
+            operation="refine",
+            prompt=CANTONESE,
+            instruction="Make the camera push in slowly.",
+        )
+    )
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == CANTONESE
+    assert result.warning == ""
+
+
+def test_refine_allows_replacing_a_tagged_line_when_the_instruction_asks(assistant):
+    replaced = "A woman passes a shop. She says <d>我到了。</d> Fixed camera."
+    assistant.text.generate.return_value = LanguageReply(replaced, 34, 7, 0.25, 0.5)
+
+    result = assistant.run(
+        replace(
+            REQUEST,
+            operation="refine",
+            prompt="A woman passes a shop. She says <d>I will be late.</d> Fixed camera.",
+            instruction='Replace her line with "我到了。"',
+        )
+    )
+
+    assert assistant.text.generate.call_count == 1
+    assert result.prompt == replaced
+    assert result.warning == ""
+
+
 def test_a_prompt_takes_the_operation_slot_when_the_slot_is_free(assistant):
     operations = InMemoryOperationGateway(max_queue=8)
     run = AssistPromptUseCase(

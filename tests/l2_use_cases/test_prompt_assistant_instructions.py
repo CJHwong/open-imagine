@@ -1,10 +1,12 @@
 import pytest
 
 from studio.l2_use_cases.prompt_assistant_instructions import (
+    asks_for_replacement,
     clean_answer,
-    dialogue_warning,
-    missing_dialogue,
+    missing_text,
+    missing_text_warning,
     quoted_lines,
+    tagged_lines,
 )
 
 
@@ -41,15 +43,32 @@ def test_quoted_lines_skips_an_empty_or_whitespace_pair():
     assert quoted_lines('He said "   " aloud.') == ()
 
 
-def test_missing_dialogue_matches_inside_a_tag_with_a_language_note():
-    assert missing_dialogue("A vendor. <d>[English] Two more minutes!</d>", ("Two more minutes!",)) == ()
+def test_missing_text_matches_inside_a_tag_with_a_language_note():
+    assert missing_text("A vendor. <d>[English] Two more minutes!</d>", ("Two more minutes!",)) == ()
 
 
-def test_missing_dialogue_is_case_sensitive():
-    assert missing_dialogue("A vendor. <d>two more minutes!</d>", ("Two more minutes!",)) == ("Two more minutes!",)
+def test_missing_text_matches_visible_text_outside_a_tag():
+    # The sign is visible text, not speech. Requiring a <d> tag would make it speak.
+    assert missing_text('A sign reads "OPEN" above the door.', ("OPEN",)) == ()
 
 
-def test_dialogue_warning_names_each_missing_line():
-    assert dialogue_warning(("A", "B")) == (
-        'The model did not keep the quoted line(s) inside a <d> tag: "A"; "B". The prompt was kept as written.'
+def test_missing_text_is_case_sensitive():
+    assert missing_text("A vendor. <d>two more minutes!</d>", ("Two more minutes!",)) == ("Two more minutes!",)
+
+
+def test_tagged_lines_folds_whitespace_and_deduplicates():
+    assert tagged_lines("She says <d>你好，\n我遲到了。</d> twice: <d>你好， 我遲到了。</d>") == (  # noqa: RUF001
+        "你好， 我遲到了。",  # noqa: RUF001
+    )
+
+
+def test_asks_for_replacement_reads_english_and_Chinese_instructions():
+    assert asks_for_replacement('Replace her line with "我到了。"')
+    assert asks_for_replacement("把她的台詞改成「我到了。」")
+    assert not asks_for_replacement("Make the camera push in slowly.")
+
+
+def test_missing_text_warning_names_each_missing_line():
+    assert missing_text_warning(("A", "B")) == (
+        'The model did not keep the quoted text verbatim: "A"; "B". The prompt was kept as written.'
     )

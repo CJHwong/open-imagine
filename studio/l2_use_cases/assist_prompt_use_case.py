@@ -30,11 +30,13 @@ from studio.l2_use_cases.boundaries.model_residency_gateway import ModelResidenc
 from studio.l2_use_cases.boundaries.operation_gateway import OperationGateway
 from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
 from studio.l2_use_cases.prompt_assistant_instructions import (
+    asks_for_replacement,
     clean_answer,
-    dialogue_warning,
-    missing_dialogue,
+    missing_text,
+    missing_text_warning,
     quoted_lines,
     system_text,
+    tagged_lines,
     user_text,
 )
 
@@ -187,10 +189,12 @@ class AssistPromptUseCase:
         prompt = clean_answer(reply.text)
         if not prompt:
             raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
-        quoted = quoted_lines(request.prompt, request.instruction)
-        missing = missing_dialogue(prompt, quoted)
+        protected = list(quoted_lines(request.prompt, request.instruction))
+        if request.operation == REFINE and not asks_for_replacement(request.instruction):
+            protected += [line for line in tagged_lines(request.prompt) if line not in protected]
+        missing = missing_text(prompt, tuple(protected))
         if missing:
-            # One retry with the same request. A model that translated a quoted line may keep it
+            # One retry with the same request. A model that translated a quoted text may keep it
             # the second time, and the user does not have to read the warning. A retry that
             # fails keeps the first answer: a usable prompt beats an error from the second try.
             try:
@@ -201,7 +205,7 @@ class AssistPromptUseCase:
                 retry_prompt = clean_answer(retry.text)
                 if retry_prompt and not retry.truncated:
                     reply, prompt = retry, retry_prompt
-                    missing = missing_dialogue(prompt, quoted)
+                    missing = missing_text(prompt, tuple(protected))
         return PromptAssistResult(
             prompt=prompt,
             operation=request.operation,
@@ -221,7 +225,7 @@ class AssistPromptUseCase:
             generated_tokens=reply.generated_tokens,
             images=len(request.images),
             peak_memory_gib=reply.peak_memory_gib,
-            warning=dialogue_warning(missing) if missing else "",
+            warning=missing_text_warning(missing) if missing else "",
         )
 
     def _generate(
