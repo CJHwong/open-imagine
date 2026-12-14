@@ -182,7 +182,7 @@ def test_a_sectioned_refine_asks_for_the_changed_sections_only():
 
     whole = system_text("refine", guide)
     sectioned = system_text("refine", guide, True)
-    request = user_text("refine", SECTIONED, "Make her run.", PROFILE.modes[0], 0, 7.0, names)
+    request = user_text("refine", SECTIONED, "Make her run.", PROFILE.modes[0], 0, 7.0, sections=names)
 
     assert "TASK: REFINE\n" in whole and "Output the whole revised prompt." in whole
     assert "TASK: REFINE SECTIONS" in sectioned and "Output only the sections that change." in sectioned
