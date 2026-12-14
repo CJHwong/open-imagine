@@ -11,6 +11,19 @@ from studio.l1_entities.image_job import ReferenceImage
 
 
 @dataclass(frozen=True)
+class PromptReference:
+    """One reference of the run the prompt is for, with the label the prompt must use.
+
+    The label comes from the generation plan, so the assistant writes the same name the
+    run will read: `<Picture 2>` on MiniMax H3 MLX where a keyframe holds `<Picture 1>`,
+    or `<Audio 1>`/`<Video 1>` for a source clip that carries sound.
+    """
+
+    kind: str
+    label: str
+
+
+@dataclass(frozen=True)
 class PromptAssistRequest:
     operation: str
     prompt: str
@@ -21,6 +34,9 @@ class PromptAssistRequest:
     target_mode: str = ""
     """The target model's input mode. Empty: the profile picks one from the pictures."""
     images: tuple[ReferenceImage, ...] = ()
+    references: tuple[PromptReference, ...] = ()
+    """The run's references, with the plan's labels. Empty: the assistant numbers pictures
+    from 1, as it did before plans named them."""
     language_model: str = ""
     """The inference model. Empty: the selected one."""
     duration_seconds: float | None = None

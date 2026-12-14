@@ -8,7 +8,12 @@ import pytest
 from studio.l1_entities.errors import BackendBusy, InvalidJob, UnsupportedInput
 from studio.l1_entities.image_job import ReferenceImage
 from studio.l1_entities.language_capabilities import LanguageCapabilities
-from studio.l1_entities.prompt_assistance import LanguageReply, PromptAssistRequest, PromptAssistTimings
+from studio.l1_entities.prompt_assistance import (
+    LanguageReply,
+    PromptAssistRequest,
+    PromptAssistTimings,
+    PromptReference,
+)
 from studio.l1_entities.prompt_profile import PromptGuide
 from studio.l2_use_cases.assist_prompt_use_case import MAX_PROMPT_CHARACTERS, AssistPromptUseCase
 from studio.l2_use_cases.boundaries.language_model_gateway import LanguageModelGateway
@@ -436,6 +441,16 @@ def test_refine_allows_replacing_a_tagged_line_when_the_instruction_asks(assista
     assert assistant.text.generate.call_count == 1
     assert result.prompt == replaced
     assert result.warning == ""
+
+
+def test_plan_labels_reach_the_writer_prompt(assistant):
+    assistant.text.generate.return_value = LanguageReply("A red kite rises.", 34, 7, 0.25, 0.5)
+
+    assistant.run(replace(REQUEST, references=(PromptReference("video", "<Video 1>"),)))
+
+    _system, user, *_ = assistant.text.generate.call_args.args
+    assert "<Video 1> (video)" in user
+    assert "did not receive" in user
 
 
 def test_a_prompt_takes_the_operation_slot_when_the_slot_is_free(assistant):

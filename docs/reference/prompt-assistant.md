@@ -119,7 +119,7 @@ installed language plugin too. An installed plugin is imported only when it is v
 |---|---|---|
 | `GET /api/v1/prompts` | none | `selected`, `models[]` (id, inputs, max_images, operations, loaded, ...), `profiles[]` (id, target_models, source, modes[]) |
 | `POST /api/v1/prompts/model` | `{"model": id}` | The same document, with the new selection. The previous model is freed. |
-| `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `model`, `duration_seconds` | `prompt`, `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
+| `POST /api/v1/prompts/enhance` | `prompt`, `target_model`, optional `target_mode`, `images[]`, `reference_labels`, `model`, `duration_seconds` | `prompt`, `model`, `profile`, `target_mode`, `cold_start`, `timings`, `tokens`, `peak_memory_gib`, `warning` |
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance |
 
 `warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,
@@ -129,6 +129,15 @@ warning names the text.
 `images` is an array of base64 strings or data URLs, labelled `<Picture 1>`, `<Picture 2>` in
 order. Without `target_mode`, the profile picks `default_mode` (`t2va`), or `image_mode`
 (`ref2va`) when pictures come with the request.
+
+`reference_labels` is the generation plan's own document, copied from
+`POST /api/v1/videos/plan`: `[{"kind": "picture", "labels": ["<Picture 2>"]}, ...]`. The
+prompt then uses the labels the run will read. This matters where a keyframe holds
+`<Picture 1>` and the first picture is `<Picture 2>`, or where a source clip with sound takes
+`<Audio 1>` and `<Video 1>` before an added track's `<Audio 2>`. A label whose media is not
+attached as an image is named to the writer as unreceived: it refers to the reference by its
+label and does not describe its contents. A request with more images than picture labels is
+refused. Without `reference_labels`, the assistant numbers pictures from 1 as before.
 
 A text-only model gets no pictures, in any mode. It still reads the guide of the mode that the
 request names, so a Ref2VA prompt keeps its subject definitions. The request text tells the

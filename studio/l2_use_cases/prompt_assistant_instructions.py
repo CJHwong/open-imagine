@@ -8,6 +8,7 @@ operations of one mode.
 import re
 
 from studio.l1_entities.language_capabilities import ENHANCE
+from studio.l1_entities.prompt_assistance import PromptReference
 from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide
 
 # Quoted text in the request. It may be a spoken line or the visible words on a sign, so the
@@ -74,17 +75,27 @@ def user_text(
     mode: ProfileMode,
     images: int,
     duration_seconds: float | None,
+    references: tuple[PromptReference, ...] = (),
 ) -> str:
     lines = [f"Mode: {mode.id.upper()} ({mode.label})"]
     if duration_seconds is not None:
         lines.append(f"Duration: {duration_seconds:g} seconds")
+    picture_labels = [reference.label for reference in references if reference.kind == "picture"]
+    attached = picture_labels[:images]
+    unseen = [reference for reference in references if reference.label not in set(attached)]
     if images:
-        labels = ", ".join(f"<Picture {index}>" for index in range(1, images + 1))
-        lines.append(f"Attached pictures, in order: {labels}. In this mode a picture is {mode.images}.")
+        labels = attached or [f"<Picture {index}>" for index in range(1, images + 1)]
+        lines.append(f"Attached pictures, in order: {', '.join(labels)}. In this mode a picture is {mode.images}.")
     elif mode.takes_images:
         lines.append(
             f"No pictures are attached. In this mode a picture is {mode.images}. "
             "Keep each picture label, subject label and subject description of the prompt as it is."
+        )
+    if unseen:
+        described = ", ".join(f"{reference.label} ({reference.kind})" for reference in unseen)
+        lines.append(
+            f"This run also takes these references, whose media you did not receive: {described}. "
+            "Refer to each by its label; do not describe its contents."
         )
     if operation == ENHANCE:
         lines += ["", "Request:", prompt.strip()]

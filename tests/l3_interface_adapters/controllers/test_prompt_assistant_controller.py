@@ -8,7 +8,12 @@ from PIL import Image
 
 from studio.l1_entities.errors import InvalidJob, UnreadableImage
 from studio.l1_entities.language_capabilities import LanguageCapabilities
-from studio.l1_entities.prompt_assistance import PromptAssistRequest, PromptAssistResult, PromptAssistTimings
+from studio.l1_entities.prompt_assistance import (
+    PromptAssistRequest,
+    PromptAssistResult,
+    PromptAssistTimings,
+    PromptReference,
+)
 from studio.l2_use_cases.assist_prompt_use_case import AssistPromptUseCase
 from studio.l2_use_cases.select_language_model_use_case import (
     LanguageModelEntry,
@@ -110,6 +115,45 @@ def test_refine_decodes_data_url_and_bare_base64_pictures_to_png_in_order(contro
     assert result["peak_memory_gib"] is None
 
 
+def test_reference_labels_keep_the_plan_labels_in_order(controller):
+    prompts, assist, _ = controller
+
+    prompts.enhance(
+        {
+            **PAYLOAD,
+            "reference_labels": [
+                {"kind": "keyframe", "labels": ["<Picture 1>"]},
+                {"kind": "picture", "labels": ["<Picture 2>", "<Picture 3>"]},
+                {"kind": "audio", "labels": ["<Audio 1>"]},
+            ],
+        }
+    )
+
+    request = assist.execute.call_args.args[0]
+    assert request.references == (
+        PromptReference("keyframe", "<Picture 1>"),
+        PromptReference("picture", "<Picture 2>"),
+        PromptReference("picture", "<Picture 3>"),
+        PromptReference("audio", "<Audio 1>"),
+    )
+
+
+def test_more_images_than_picture_labels_is_refused(controller):
+    prompts, _, _ = controller
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(output, "PNG")
+    picture = base64.b64encode(output.getvalue()).decode("ascii")
+
+    with pytest.raises(InvalidJob, match=r"names 1 picture\(s\); the request carries 2 images"):
+        prompts.enhance(
+            {
+                **PAYLOAD,
+                "images": [picture, picture],
+                "reference_labels": [{"kind": "picture", "labels": ["<Picture 1>"]}],
+            }
+        )
+
+
 @pytest.mark.parametrize(
     "changes, message",
     [
@@ -124,6 +168,13 @@ def test_refine_decodes_data_url_and_bare_base64_pictures_to_png_in_order(contro
         ({"images": ["abc"] * 17}, "images holds at most 16 pictures"),
         ({"images": [None]}, "Each picture must be a base64 string"),
         ({"images": [" "]}, "Each picture must be a base64 string"),
+        ({"reference_labels": "abc"}, "reference_labels must be an array"),
+        ({"reference_labels": [None]}, r"must be an array of \{kind, labels\} objects"),
+        ({"reference_labels": [{}]}, "needs a kind"),
+        ({"reference_labels": [{"kind": " ", "labels": ["x"]}]}, "needs a kind"),
+        ({"reference_labels": [{"kind": "picture"}]}, "needs a non-empty labels array"),
+        ({"reference_labels": [{"kind": "picture", "labels": [""]}]}, "has an empty label"),
+        ({"reference_labels": [{"kind": "a", "labels": ["x"]}] * 65}, "holds at most 64 labels"),
     ],
 )
 def test_invalid_payload_is_refused_before_the_use_case(controller, changes, message):
