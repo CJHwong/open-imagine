@@ -142,6 +142,25 @@ class InMemoryModelResidencyGateway(ModelResidencyGateway):
         self._release_in_place(name, restore, active)
         return True
 
+    def release_largest(self, backend_id: str) -> bool:
+        """Free the loaded model with the largest credit that is not this request's.
+
+        Admission prefers this to the policy's own oldest-first order: one large release
+        leaves more room than several small ones, and it keeps a small writer warm beside
+        the run. The caller measures the headroom again after the release.
+        """
+        with self._lock:
+            candidates = [name for name in self._resident if name != backend_id]
+            if not candidates:
+                return False
+            name = max(candidates, key=lambda one: self._credits.get(one, 0.0))
+            active = self._active_id
+            restore = self._detach_in_place(name)
+            if active == name:
+                self._active_id = None
+        self._release_in_place(name, restore, active)
+        return True
+
     def _detach_in_place(self, name: str) -> tuple[int, str | None]:
         """Detach a resident model under the lock, and return where it was and who owned."""
         index, owned = self._resident.index(name), self._owned_id

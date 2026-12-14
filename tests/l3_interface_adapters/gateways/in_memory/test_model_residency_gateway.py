@@ -143,6 +143,24 @@ def test_a_release_for_a_request_frees_expendables_first_and_then_the_oldest_mod
     assert residency.release_evictable("next") is False
 
 
+def test_release_largest_frees_the_loaded_model_with_the_most_credit():
+    events = []
+    residency = InMemoryModelResidencyGateway(
+        {name: Runtime(name, events) for name in ("writer", "image", "next")},
+        policy="boundary",
+        boundary_gib=100.0,
+        footprints={"writer": 8.2, "image": 34.0, "next": 68.5},
+        credits={"writer": 8.2, "image": 34.0, "next": 68.5},
+    )
+    residency.claim("writer")
+    residency.claim("image")
+
+    assert residency.release_largest("next") is True
+
+    assert events == ["release image"]
+    assert residency.resident_ids() == ("writer",)
+
+
 def test_a_model_released_for_a_request_is_no_longer_counted_as_reclaimable():
     events = []
     residency = InMemoryModelResidencyGateway(
