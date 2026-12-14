@@ -453,6 +453,30 @@ def test_plan_labels_reach_the_writer_prompt(assistant):
     assert "did not receive" in user
 
 
+MALFORMED = LanguageReply("A man speaks <d>また明日。[/d]", 34, 7, 0.25, 0.5)
+FIXED = LanguageReply("A man speaks <d>また明日。</d>", 34, 7, 0.25, 0.5)
+
+
+def test_an_unclosed_dialogue_tag_is_retried_once(assistant):
+    assistant.text.generate.side_effect = [MALFORMED, FIXED]
+
+    result = assistant.run(REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == "A man speaks <d>また明日。</d>"
+    assert result.warning == ""
+
+
+def test_an_unclosed_tag_after_one_retry_is_kept_with_a_warning(assistant):
+    assistant.text.generate.side_effect = [MALFORMED, MALFORMED]
+
+    result = assistant.run(REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == "A man speaks <d>また明日。[/d]"
+    assert result.warning == "The model wrote an unclosed <d> tag. The prompt was kept as written."
+
+
 def test_a_prompt_takes_the_operation_slot_when_the_slot_is_free(assistant):
     operations = InMemoryOperationGateway(max_queue=8)
     run = AssistPromptUseCase(

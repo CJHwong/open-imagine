@@ -4,6 +4,8 @@ from studio.l1_entities.prompt_assistance import PromptReference
 from studio.l2_use_cases.prompt_assistant_instructions import (
     asks_for_replacement,
     clean_answer,
+    malformed_dialogue_tags,
+    malformed_warning,
     missing_text,
     missing_text_warning,
     quoted_lines,
@@ -101,6 +103,17 @@ def test_user_text_numbers_pictures_from_one_when_the_request_names_no_plan():
 
     assert "Attached pictures, in order: <Picture 1>, <Picture 2>." in text
     assert "did not receive" not in text
+
+
+def test_malformed_dialogue_tags_detect_an_unclosed_or_unopened_tag():
+    assert malformed_dialogue_tags("She says <d>また明日。[/d]")
+    assert malformed_dialogue_tags("She says </d>また明日。")
+    assert not malformed_dialogue_tags("She says <d>また明日。</d>")
+    assert not malformed_dialogue_tags("No tag here.")
+
+
+def test_malformed_warning_names_the_tag():
+    assert malformed_warning() == "The model wrote an unclosed <d> tag. The prompt was kept as written."
 
 
 def test_missing_text_warning_names_each_missing_line():

@@ -32,6 +32,8 @@ from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileG
 from studio.l2_use_cases.prompt_assistant_instructions import (
     asks_for_replacement,
     clean_answer,
+    malformed_dialogue_tags,
+    malformed_warning,
     missing_text,
     missing_text_warning,
     quoted_lines,
@@ -204,10 +206,11 @@ class AssistPromptUseCase:
         if request.operation == REFINE and not asks_for_replacement(request.instruction):
             protected += [line for line in tagged_lines(request.prompt) if line not in protected]
         missing = missing_text(prompt, tuple(protected))
-        if missing:
-            # One retry with the same request. A model that translated a quoted text may keep it
-            # the second time, and the user does not have to read the warning. A retry that
-            # fails keeps the first answer: a usable prompt beats an error from the second try.
+        malformed = malformed_dialogue_tags(prompt)
+        if missing or malformed:
+            # One retry with the same request. A model that translated a quoted text, or left a
+            # <d> tag unclosed, may fix it the second time. A retry that fails keeps the first
+            # answer: a usable prompt beats an error from the second try.
             try:
                 retry = self._generate(model, capabilities, system, user, request.images)
             except Exception:
@@ -219,6 +222,7 @@ class AssistPromptUseCase:
                 if retry_prompt and not retry.truncated:
                     reply, prompt = retry, retry_prompt
                     missing = missing_text(prompt, tuple(protected))
+                    malformed = malformed_dialogue_tags(prompt)
         # Release only now: a nonresident model stays claimed through the one retry, so
         # the second generate runs inside the same residency the first one took.
         if not capabilities.stays_resident:
@@ -242,7 +246,7 @@ class AssistPromptUseCase:
             generated_tokens=reply.generated_tokens,
             images=len(request.images),
             peak_memory_gib=reply.peak_memory_gib,
-            warning=missing_text_warning(missing) if missing else "",
+            warning=(missing_text_warning(missing) if missing else malformed_warning() if malformed else ""),
         )
 
     def _generate(
