@@ -174,16 +174,30 @@ class AssistPromptUseCase:
         # is already resident: that is what makes a second request a warm start.
         self._residency.claim(model_id)
         cold = not model.is_loaded()
-        reply = self._generate(model, capabilities, system, user, request.images)
-        if not capabilities.stays_resident:
-            self._residency.release_active()
+        released = False
+
+        def release() -> None:
+            """Free the claimed model once, on the first exit path that needs it."""
+            nonlocal released
+            if not released:
+                self._residency.release_active()
+                released = True
+
+        try:
+            reply = self._generate(model, capabilities, system, user, request.images)
+        except Exception:
+            # A failed inference may leave the engine in any state, so it goes.
+            release()
+            raise
         if reply.truncated:
+            release()
             raise InvalidJob(
                 f"{capabilities.name} reached its {capabilities.max_output_tokens}-token answer budget before the end "
                 "of the prompt. Raise max_tokens in its studio.toml section, or ask for a shorter clip."
             )
         prompt = clean_answer(reply.text)
         if not prompt:
+            release()
             raise InvalidJob(f"{capabilities.name} returned an empty prompt. Try again, or try another model.")
         protected = list(quoted_lines(request.prompt, request.instruction))
         if request.operation == REFINE and not asks_for_replacement(request.instruction):
@@ -196,12 +210,18 @@ class AssistPromptUseCase:
             try:
                 retry = self._generate(model, capabilities, system, user, request.images)
             except Exception:
+                # The failed retry frees the model; the first answer still returns.
+                release()
                 retry = None
             if retry is not None:
                 retry_prompt = clean_answer(retry.text)
                 if retry_prompt and not retry.truncated:
                     reply, prompt = retry, retry_prompt
                     missing = missing_text(prompt, tuple(protected))
+        # Release only now: a nonresident model stays claimed through the one retry, so
+        # the second generate runs inside the same residency the first one took.
+        if not capabilities.stays_resident:
+            release()
         return PromptAssistResult(
             prompt=prompt,
             operation=request.operation,
@@ -232,11 +252,7 @@ class AssistPromptUseCase:
         user: str,
         images: tuple[ReferenceImage, ...],
     ) -> LanguageReply:
-        try:
-            # The gateway loads inside its generate, in one call on the GPU thread, so no release
-            # for another request can land between the load and the first token.
-            return model.generate(system, user, images, capabilities.max_output_tokens, lambda: False)
-        except Exception:
-            # A failed inference may leave the engine in any state, so it goes, as a failed run's model goes.
-            self._residency.release_active()
-            raise
+        # The gateway loads inside its generate, in one call on the GPU thread, so no release
+        # for another request can land between the load and the first token. The caller
+        # frees the model on a failure, so a retry can run inside the same claim.
+        return model.generate(system, user, images, capabilities.max_output_tokens, lambda: False)

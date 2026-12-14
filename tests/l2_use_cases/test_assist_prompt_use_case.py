@@ -237,6 +237,36 @@ def test_a_nonresident_model_is_released_after_success(assistant):
     assert not assistant.lock.locked()
 
 
+def test_a_nonresident_retry_runs_inside_the_same_claim(assistant):
+    assistant.text.capabilities.return_value = replace(assistant.text.capabilities.return_value, stays_resident=False)
+    events: list[str] = []
+    assistant.residency.claim.side_effect = lambda model: events.append("claim")
+    assistant.residency.release_active.side_effect = lambda: events.append("release")
+    missing = LanguageReply("A vendor flips noodles.", 34, 7, 0.25, 0.5)
+    kept = LanguageReply("A vendor flips noodles. <d>Two more minutes!</d>", 34, 7, 0.25, 0.5)
+    assistant.text.generate.side_effect = lambda *args: (
+        events.append("generate") or (kept if events.count("generate") == 2 else missing)
+    )
+
+    result = assistant.run(replace(REQUEST, prompt='She says "Two more minutes!" to a customer.'))
+
+    assert events == ["claim", "generate", "generate", "release"]
+    assert result.prompt == "A vendor flips noodles. <d>Two more minutes!</d>"
+    assert result.warning == ""
+
+
+def test_a_failed_retry_on_a_nonresident_model_releases_once(assistant):
+    assistant.text.capabilities.return_value = replace(assistant.text.capabilities.return_value, stays_resident=False)
+    missing = LanguageReply("A vendor flips noodles.", 34, 7, 0.25, 0.5)
+    assistant.text.generate.side_effect = [missing, RuntimeError("the retry failed")]
+
+    result = assistant.run(replace(REQUEST, prompt='She says "Two more minutes!" to a customer.'))
+
+    assert assistant.text.generate.call_count == 2
+    assistant.residency.release_active.assert_called_once_with()
+    assert result.prompt == "A vendor flips noodles."
+
+
 def test_an_answer_with_only_reasoning_is_refused(assistant):
     assistant.text.generate.return_value = replace(assistant.text.generate.return_value, text="<think>Idea</think>  ")
 
