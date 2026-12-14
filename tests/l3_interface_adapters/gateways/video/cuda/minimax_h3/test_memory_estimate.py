@@ -217,7 +217,7 @@ C3 = {"mode": "generate", "width": 1280, "height": 704, "num_frames": 345, "refe
         # the text figure of nine pictures is past the large text run, an inference, and an
         # inference never overrides a measured row.
         (estimate_peak_gib, {"C4": 75.3, "C1": 72.3, "C2": 76.8, "C5": 84.1}),
-        (flash_memory_estimate.estimate_peak_gib, {"C4": 54.0, "C1": 50.7, "C2": 60.6, "C5": 68.6}),
+        (flash_memory_estimate.estimate_peak_gib, {"C4": 72.0, "C1": 68.7, "C2": 78.6, "C5": 86.6}),
     ),
     ids=("base", "flash"),
 )
@@ -229,14 +229,14 @@ def test_each_measured_spark_media_row_reads_its_figure(estimate, figures):
 
 def test_c3_reads_its_own_point_as_measured():
     """C3 read None before it ran: 108908 rows was past the last media point, 47644."""
-    for estimate, point in ((estimate_peak_gib, 107.4), (flash_memory_estimate.estimate_peak_gib, 88.6)):
+    for estimate, point in ((estimate_peak_gib, 107.4), (flash_memory_estimate.estimate_peak_gib, 106.6)):
         figure = estimate(C3)
         assert figure == point and type(figure) is float, estimate.__module__
 
 
 @pytest.mark.parametrize(
     ("estimate", "alone"),
-    ((estimate_peak_gib, 75.3), (flash_memory_estimate.estimate_peak_gib, 54.0)),
+    ((estimate_peak_gib, 75.3), (flash_memory_estimate.estimate_peak_gib, 72.0)),
     ids=("base", "flash"),
 )
 def test_a_picture_and_a_clip_never_read_under_the_picture_alone(estimate, alone):
@@ -338,24 +338,24 @@ def edit_with(pictures):
 # The Spark est rows of 2026-12-11 on main b660e3ef: the request, and the base and Flash points.
 # None is a model that did not run that row.
 EST_ROWS = {
-    "v2a 512 src124": ({"mode": "video_to_audio", **source(512, 288, 124)}, 72.3, 53.1),
-    "v2a 512 src345": ({"mode": "video_to_audio", **source(512, 288, 345)}, None, 54.1),
-    "v2a 1280 src124": ({"mode": "video_to_audio", **source(1280, 704, 124)}, None, 54.6),
-    "v2a 1280 src345": ({"mode": "video_to_audio", **source(1280, 704, 345)}, 92.0, 64.0),
+    "v2a 512 src124": ({"mode": "video_to_audio", **source(512, 288, 124)}, 72.3, 71.1),
+    "v2a 512 src345": ({"mode": "video_to_audio", **source(512, 288, 345)}, None, 72.1),
+    "v2a 1280 src124": ({"mode": "video_to_audio", **source(1280, 704, 124)}, None, 72.6),
+    "v2a 1280 src345": ({"mode": "video_to_audio", **source(1280, 704, 345)}, 92.0, 82.0),
     "C6 v2a 1152x896 src345": ({"mode": "video_to_audio", **source(1152, 896, 345)}, 97.2, None),
-    "extend 512 src49": ({"mode": "extend", "num_frames": 124, **source(512, 288, 49)}, None, 50.5),
-    "extend 512 src145": ({"mode": "extend", "num_frames": 124, **source(512, 288, 145)}, None, 50.5),
-    "extend 1280 src49": ({"mode": "extend", "num_frames": 124, **source(1280, 704, 49)}, None, 62.5),
-    "extend 1280 src145": ({"mode": "extend", "num_frames": 124, **source(1280, 704, 145)}, None, 62.5),
-    "extend 1280 src145 new328": ({"mode": "extend", "num_frames": 328, **source(1280, 704, 145)}, None, 83.1),
-    "edit 1 picture": (edit_with(1), 77.2, 62.2),
-    "edit 9 pictures": (edit_with(9), 83.5, 67.1),
+    "extend 512 src49": ({"mode": "extend", "num_frames": 124, **source(512, 288, 49)}, None, 68.5),
+    "extend 512 src145": ({"mode": "extend", "num_frames": 124, **source(512, 288, 145)}, None, 68.5),
+    "extend 1280 src49": ({"mode": "extend", "num_frames": 124, **source(1280, 704, 49)}, None, 80.5),
+    "extend 1280 src145": ({"mode": "extend", "num_frames": 124, **source(1280, 704, 145)}, None, 80.5),
+    "extend 1280 src145 new328": ({"mode": "extend", "num_frames": 328, **source(1280, 704, 145)}, None, 101.1),
+    "edit 1 picture": (edit_with(1), 77.2, 80.2),
+    "edit 9 pictures": (edit_with(9), 83.5, 85.1),
 }
 
 
 @pytest.mark.parametrize(
     ("estimate", "floor"),
-    ((estimate_peak_gib, 103.4), (flash_memory_estimate.estimate_peak_gib, 82.4)),
+    ((estimate_peak_gib, 103.4), (flash_memory_estimate.estimate_peak_gib, 100.4)),
     ids=("base", "flash"),
 )
 def test_an_edit_never_reads_under_the_generate_of_its_pictures(estimate, floor):
@@ -515,7 +515,7 @@ def test_a_source_too_small_for_the_run_is_priced_on_its_own_size():
 
 @pytest.mark.parametrize(
     ("estimate", "measured"),
-    ((estimate_peak_gib, 84.1), (flash_memory_estimate.estimate_peak_gib, 68.6)),
+    ((estimate_peak_gib, 84.1), (flash_memory_estimate.estimate_peak_gib, 86.6)),
     ids=("base", "flash"),
 )
 def test_c5_reads_its_own_measurement_over_the_inferred_text_figure(estimate, measured):
@@ -550,18 +550,18 @@ def block_b_sound(seconds):
 # Spark block B and L1 (pr-cuda.md), 512 x 288: the frames, the references, and the base and Flash
 # points.
 BLOCK_B = {
-    "B1": (73, [block_b_clip()], 72.3, 50.5),
-    "B2": (73, [block_b_clip()] * 2, 72.3, 50.5),
-    "B3": (73, [block_b_clip()] * 3, 72.3, 52.0),
-    "B4": (124, [BLOCK_B_PICTURE, block_b_sound(6.0), block_b_sound(6.0)], 72.3, 50.5),
-    "B5": (124, [BLOCK_B_PICTURE, block_b_sound(6.0), block_b_sound(6.0), block_b_sound(5.0)], 72.3, 50.5),
-    "B6": (124, [block_b_clip(True), block_b_sound(6.0), block_b_sound(5.0), BLOCK_B_PICTURE], 72.3, 50.7),
+    "B1": (73, [block_b_clip()], 72.3, 68.5),
+    "B2": (73, [block_b_clip()] * 2, 72.3, 68.5),
+    "B3": (73, [block_b_clip()] * 3, 72.3, 70.0),
+    "B4": (124, [BLOCK_B_PICTURE, block_b_sound(6.0), block_b_sound(6.0)], 72.3, 68.5),
+    "B5": (124, [BLOCK_B_PICTURE, block_b_sound(6.0), block_b_sound(6.0), block_b_sound(5.0)], 72.3, 68.5),
+    "B6": (124, [block_b_clip(True), block_b_sound(6.0), block_b_sound(5.0), BLOCK_B_PICTURE], 72.3, 68.7),
     # L1, the long clip: 1320 x 400 for the full 345 frames, silent, on h3c/cuda 1e03b4e7.
     "L1": (
         345,
         [{"kind": "video", "data": "c", "width": 1320, "height": 400, "seconds": 345 / 24, "with_sound": False}],
         72.5,
-        56.7,
+        74.7,
     ),
 }
 

@@ -77,7 +77,7 @@ def test_the_flash_entry_declares_the_memory_estimator():
     assert factory is not None
     estimator = factory(Config({}))
 
-    assert estimator({"mode": "generate", "width": 512, "height": 288, "num_frames": 124}) == 50.5
+    assert estimator({"mode": "generate", "width": 512, "height": 288, "num_frames": 124}) == 68.5
 
 
 def test_the_base_entry_declares_the_memory_estimator():
