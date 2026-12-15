@@ -211,7 +211,7 @@ def test_refine_with_only_a_change_note_has_no_prompt(assistant):
         ({"language_model": "unknown"}, "Offered: text_writer, vision_writer"),
         ({"target_model": "unknown"}, "No prompt profile covers unknown. Covered: minimax_h3, minimax_h3_flash"),
         ({"target_model": ""}, "No prompt profile covers an unnamed target model"),
-        ({"target_mode": "unknown"}, "Modes: t2va, i2va, fl2va, l2va, ref2va"),
+        ({"target_mode": "unknown"}, "Modes: t2va, i2va, fl2va, l2va, ref2va, extend"),
         ({"images": (PICTURE,) * 4, "language_model": "vision_writer"}, "Vision writer reads at most 3 pictures"),
         (
             {"images": (PICTURE,) * 2, "language_model": "vision_writer", "target_mode": "i2va"},
@@ -1170,3 +1170,57 @@ def test_a_label_of_the_generation_plan_is_kept_without_a_retry(assistant):
     assert "The request names <Audio 1>. Write no other <Audio N> or <Video N> label." in user
     assert assistant.text.generate.call_count == 1
     assert result.warning == ""
+
+
+EXTEND_REQUEST = replace(REQUEST, prompt="She smiles, then walks away.", target_mode="extend", duration_seconds=5.17)
+CONTINUED = LanguageReply("integrated_multimodal_description: [Shot 1] She smiles.", 34, 7, 0.25, 0.5)
+LABELLED = replace(CONTINUED, text="integrated_multimodal_description: [Shot 1] <Picture 1> continues <Video 1>.")
+
+
+def test_extend_tells_the_model_to_write_the_new_part_without_a_source_label(assistant):
+    assistant.text.generate.return_value = CONTINUED
+
+    result = assistant.run(EXTEND_REQUEST)
+
+    assistant.profiles.guide.assert_called_once_with(PROFILE.id, "extend")
+    _system, user, *_ = assistant.text.generate.call_args.args
+    assert user.startswith("Writing grammar: EXTEND (continue a source clip with audio)\nThis mode is Extend")
+    assert "The source has no label." in user
+    assert "Duration: 5.17 seconds" in user
+    assert "Do not write a <Audio N> or <Video N> label." in user
+    # The last frame is optional, so its absence is no fault. The rule against its label stays.
+    assert "Attached pictures" not in user and "No pictures are attached" not in user
+    assert "The target model receives no picture as a file. Write no <Picture N> label" in user
+    assert (result.target_mode, result.warning) == ("extend", "")
+    assert assistant.text.generate.call_count == 1
+
+
+def test_extend_shows_the_last_frame_to_the_writer_and_asks_for_no_picture_label(assistant):
+    assistant.vision.generate.return_value = CONTINUED
+
+    result = assistant.run(replace(EXTEND_REQUEST, images=(PICTURE,), language_model="vision_writer"))
+
+    _system, user, pictures, *_ = assistant.vision.generate.call_args.args
+    assert pictures == (PICTURE,)
+    assert "Attached pictures: 1. In this mode a picture is the last frame of the source clip" in user
+    assert "Read it to match what the prompt describes. The target model receives no picture as a file." in user
+    assert "Write no <Picture N> label" in user
+    assert "<Picture 1>" not in user
+    assert (result.images, result.warning) == (1, "")
+
+
+def test_extend_retries_a_picture_or_video_label_and_then_warns(assistant):
+    assistant.text.generate.side_effect = [LABELLED, LABELLED]
+
+    result = assistant.run(EXTEND_REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.warning == (
+        "The model wrote <Picture 1>, <Video 1>, but the request names no such file. "
+        "Remove it before you use the prompt."
+    )
+
+
+def test_extend_takes_at_most_one_picture(assistant):
+    with pytest.raises(InvalidJob, match="EXTEND takes at most 1 pictures"):
+        assistant.run(replace(EXTEND_REQUEST, images=(PICTURE, PICTURE), language_model="vision_writer"))

@@ -1277,7 +1277,9 @@ when the plan order does not fit the images. `generation_mode` states the genera
 from the profile's writing grammar. The answer carries `warning`, empty unless a quoted request line is
 missing from the answer's `<d>` tags after one retry, a tag is mismatched, a sectioned Refine
 changed a section the instruction did not name, or the answer holds an `<Audio N>` or `<Video N>`
-label, or a task type that needs one, that neither the request text nor the plan names. A sectioned Refine also answers `changed_sections`
+label, or a task type that needs one, that neither the request text nor the plan names. The H3
+profile's `extend` mode writes the new part of the studio's Extend: it takes at most one picture,
+the source's last frame, with no label. A sectioned Refine also answers `changed_sections`
 and a structural `diff`. `attempts`, `selected_attempt` and `max_peak_memory_gib` report the cost of
 a retry. The request answers 409 while a queued or running operation owns the slot, and 503 until the
 guide and the weights are on disk. `uv run studio --prepare` fetches both. The routes refuse

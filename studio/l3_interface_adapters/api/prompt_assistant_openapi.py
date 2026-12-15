@@ -39,7 +39,7 @@ _PROPERTIES: dict[str, Any] = {
     "prompt": {"type": "string", "maxLength": 20000},
     "profile": {"type": "string", "minLength": 1},
     "target_model": {"type": "string", "examples": ["minimax_h3"]},
-    "target_mode": {"type": "string", "examples": ["t2va", "i2va", "fl2va", "l2va", "ref2va"]},
+    "target_mode": {"type": "string", "examples": ["t2va", "i2va", "fl2va", "l2va", "ref2va", "extend"]},
     "model": {"type": "string", "description": "The language model. Default: the selected one."},
     "images": _PICTURES,
     "reference_labels": {

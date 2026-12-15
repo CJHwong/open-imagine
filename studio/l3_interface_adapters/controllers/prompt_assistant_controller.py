@@ -273,6 +273,7 @@ def _description(description: PromptAssistantDescription) -> dict[str, Any]:
                         "images": mode.images,
                         "min_images": mode.min_images,
                         "max_images": mode.max_images,
+                        "picture_labels": mode.picture_labels,
                     }
                     for mode in profile.modes
                 ],

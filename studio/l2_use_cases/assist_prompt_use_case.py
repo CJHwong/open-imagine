@@ -37,6 +37,7 @@ from studio.l2_use_cases.prompt_assistant_instructions import (
     GENERATION_TASKS,
     allowed_labels,
     asks_for_replacement,
+    checked_labels,
     clean_answer,
     malformed_dialogue_tags,
     malformed_warning,
@@ -288,7 +289,7 @@ class AssistPromptUseCase:
         # A file label that neither the request text nor the plan names has no file behind it: the
         # model made it up from the guide's examples. The same holds for a task type that needs
         # such a file.
-        labels = mode.unattached_labels
+        labels = checked_labels(mode)
         named = allowed_labels(
             tuple(label.name for label in labels), request.prompt, request.instruction, request.references
         )

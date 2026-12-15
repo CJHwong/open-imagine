@@ -163,6 +163,17 @@ the plan's `reference_labels`. When neither names one, the assistant tells the m
 such file is attached. An answer that still holds such a label, or a task type that needs
 the file, such as `audio reuse` or `video editing`, gets the same retry and `warning`.
 
+The H3 profile has one mode the skill does not name: `extend`, for the studio's Extend. The
+engine carries the tail of the source clip and its sound into the run as history, with no
+label, so the prompt describes only the new part, in the base structure. `duration_seconds` is
+the length of the new part. The mode takes at most one picture, the last frame of the source.
+The picture shows the inference model what the new part continues from. The target model does
+not receive it as a file, so the mode reports `picture_labels: false`, and an answer that
+holds `<Picture N>`, `<Video N>` or `<Audio N>` gets the same retry and `warning`. This is not
+Ref2VA's `video continuation`, which names the source `<Video 1>`. No request picks `extend`
+by default: name it in `target_mode`. The mode states its own task, so send it without
+`generation_mode: "extend"`, whose line asks for the whole result.
+
 **Retry cost.** `attempts` lists every inference that returned text, selected or not. Each
 entry carries its own tokens, load, prefill, generate and peak memory, and its `selected`
 flag. `selected_attempt` is the index of the reply that the returned prompt came from.

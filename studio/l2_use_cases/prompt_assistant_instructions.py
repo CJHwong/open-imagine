@@ -193,6 +193,8 @@ def user_text(
     # The profile mode is a writing grammar, not the generation workflow. An Edit that uses
     # the Ref2VA grammar says both, so the writer does not read "Ref2VA" as an instruction.
     lines = [f"Writing grammar: {mode.id.upper()} ({mode.label})"]
+    if mode.brief:
+        lines.append(mode.brief)
     if generation_mode:
         lines.append(f"Generation task: {GENERATION_TASKS[generation_mode]}")
     if duration_seconds is not None:
@@ -207,7 +209,20 @@ def user_text(
             attached = [f"<Picture {index}>" for index in range(1, images + 1)]
     received = set(attached)
     unseen = [reference for reference in references if reference.label not in received]
-    if images:
+    if not mode.picture_labels:
+        # Said with no picture too: a model that reads the guide's keyframe modes opens its answer
+        # with a sentence about <Picture 1>. Gemma 3 12B did so in two of three runs without it.
+        seen = (
+            f"Attached pictures: {images}. In this mode a picture is {mode.images}. Read it to match what "
+            "the prompt describes. "
+            if images
+            else ""
+        )
+        lines.append(
+            f"{seen}The target model receives no picture as a file. Write no <Picture N> label and no "
+            "sentence about a reference frame."
+        )
+    elif images:
         lines.append(f"Attached pictures, in order: {', '.join(attached)}. In this mode a picture is {mode.images}.")
     elif mode.takes_images:
         lines.append(
@@ -322,6 +337,15 @@ def missing_text_warning(missing: tuple[str, ...]) -> str:
     """One sentence that names every protected text the model dropped or rewrote."""
     lines = "; ".join(f'"{line}"' for line in missing)
     return f"The model did not keep the quoted text verbatim: {lines}. The prompt was kept as written."
+
+
+def checked_labels(mode: ProfileMode) -> tuple[FileLabel, ...]:
+    """The labels an answer may hold only when the request or the plan names them.
+
+    A mode whose pictures take no label adds `<Picture N>` to the labels of its unattached
+    files: the target model gets no such file, so the label would point at nothing.
+    """
+    return mode.unattached_labels if mode.picture_labels else (*mode.unattached_labels, FileLabel("Picture"))
 
 
 def _label_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
