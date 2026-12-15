@@ -12,7 +12,7 @@ reference, which is everything the skill tells an agent to read for the mode. Re
 references for every request would add about 6,000 tokens of rules for another mode.
 """
 
-from studio.l1_entities.prompt_profile import ProfileMode, PromptProfile
+from studio.l1_entities.prompt_profile import FileLabel, ProfileMode, PromptProfile
 from studio.l3_interface_adapters.gateways.prompt_profiles.pinned_skill import PinnedSkill
 
 REVISION = "199b7d0e1fd95e7b3eafa8c15eca692534142427"
@@ -52,6 +52,11 @@ PROFILE = PromptProfile(
             images="a reference picture of a subject, a place or a style",
             max_images=9,
             min_images=1,
+            # The task types of ref-en.txt, section 3, that need an audio or a video file.
+            unattached_labels=(
+                FileLabel("Audio", ("audio reuse", "audio reference")),
+                FileLabel("Video", ("video editing", "video continuation")),
+            ),
         ),
     ),
     default_mode="t2va",

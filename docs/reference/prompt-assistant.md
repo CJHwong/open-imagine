@@ -151,9 +151,17 @@ installed language plugin too. An installed plugin is imported only when it is v
 | `POST /api/v1/prompts/refine` | as Enhance, plus the required `instruction`; `prompt` is the existing prompt | as Enhance. `note` holds one sentence from the model about its change. |
 
 `warning` is empty unless a quoted text of the request, or a `<d>` line of a Refine prompt,
-is missing from the answer after one retry, the answer has a mismatched `<d>` tag, or a
-sectioned Refine changes a section the instruction did not name. The prompt is still in the
-answer, and the warning names the text, the tag or the section.
+is missing from the answer after one retry, the answer has a mismatched `<d>` tag, a
+sectioned Refine changes a section the instruction did not name, or the answer holds an
+`<Audio N>` or `<Video N>` label, or a task type that needs one, with no file behind it. The
+prompt is still in the answer, and the warning names the text, the tag, the section, the
+label or the task type.
+
+A request carries pictures only, never an audio or a video file. In a mode whose guide binds
+such files (Ref2VA), an `<Audio N>` or `<Video N>` label comes from the request text or from
+the plan's `reference_labels`. When neither names one, the assistant tells the model that no
+such file is attached. An answer that still holds such a label, or a task type that needs
+the file, such as `audio reuse` or `video editing`, gets the same retry and `warning`.
 
 **Retry cost.** `attempts` lists every inference that returned text, selected or not. Each
 entry carries its own tokens, load, prefill, generate and peak memory, and its `selected`

@@ -9,11 +9,15 @@ import re
 
 from studio.l1_entities.language_capabilities import ENHANCE
 from studio.l1_entities.prompt_assistance import PromptReference, PromptSectionDiff
-from studio.l1_entities.prompt_profile import ProfileMode, PromptGuide
+from studio.l1_entities.prompt_profile import FileLabel, ProfileMode, PromptGuide
 
 # Quoted text in the request. It may be a spoken line or the visible words on a sign, so the
 # check asks only that the words survive. It does not decide which of them are spoken.
 _QUOTED_LINE = re.compile(r'"([^"\n]+)"')
+# A bracketed prefix, such as the task types that open the guide's summary.
+_BRACKETS = re.compile(r"\[([^\]\n]*)\]")
+# The guide joins task types with " + ". A model may write another separator.
+_TASK_TYPE_SEPARATORS = re.compile(r"[+,/;|&]")
 # The guide's tag for spoken words.
 _DIALOGUE_TAG = re.compile(r"<d>(.*?)</d>", re.IGNORECASE | re.DOTALL)
 _TAG = re.compile(r"</?d>", re.IGNORECASE)
@@ -220,6 +224,9 @@ def user_text(
             lines.append("Describe only the attached pictures.")
         else:
             lines.append("You received no picture, video or audio media. Describe none of them.")
+    if mode.unattached_labels:
+        names = tuple(label.name for label in mode.unattached_labels)
+        lines.append(_unattached_note(names, allowed_labels(names, prompt, instruction, references)))
     if sections:
         lines.append(f"Sections of the existing prompt, in order: {', '.join(sections)}.")
     if operation == ENHANCE:
@@ -315,6 +322,76 @@ def missing_text_warning(missing: tuple[str, ...]) -> str:
     """One sentence that names every protected text the model dropped or rewrote."""
     lines = "; ".join(f'"{line}"' for line in missing)
     return f"The model did not keep the quoted text verbatim: {lines}. The prompt was kept as written."
+
+
+def _label_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(rf"<(?:{'|'.join(re.escape(name) for name in names)}) \d+>")
+
+
+def _unattached_note(names: tuple[str, ...], named: tuple[str, ...]) -> str:
+    """One line that says which file labels the answer may hold.
+
+    A request carries pictures only, and a plan can name a file it does not carry. Without this line a model reads the guide's audio
+    examples and writes `<Audio 1>` for plain dialogue, and the summary then claims a reuse
+    of a file that does not exist.
+    """
+    kinds = " or ".join(name.lower() for name in names)
+    forms = " or ".join(f"<{name} N>" for name in names)
+    if named:
+        return f"The request names {', '.join(named)}. Write no other {forms} label."
+    return (
+        f"No {kinds} file is attached, and the text below names none. Do not write a {forms} label. "
+        "Do not choose a task type or a relationship that needs such a file. "
+        "Describe every sound as new sound that the target model generates."
+    )
+
+
+def allowed_labels(
+    names: tuple[str, ...], prompt: str, instruction: str, references: tuple[PromptReference, ...]
+) -> tuple[str, ...]:
+    """The file labels an answer may hold: the ones the request text names and the plan's own."""
+    return named_labels(names, prompt, instruction, *(reference.label for reference in references))
+
+
+def named_labels(names: tuple[str, ...], *texts: str) -> tuple[str, ...]:
+    """The distinct labels of the given names in the texts, such as `<Audio 1>`, in order."""
+    if not names:
+        return ()
+    pattern = _label_pattern(names)
+    labels: list[str] = []
+    for text in texts:
+        for label in pattern.findall(text):
+            if label not in labels:
+                labels.append(label)
+    return tuple(labels)
+
+
+def stray_labels(answer: str, labels: tuple[FileLabel, ...], named: tuple[str, ...]) -> tuple[str, ...]:
+    """The file labels and task types in the answer that the request gives no file for.
+
+    A label is stray when the request did not name it. A task type is stray when the request
+    names no label of its kind: a model can claim `audio reuse` in the summary and write no
+    `<Audio N>` at all. Only a whole item of a bracketed prefix counts, in any letter case, so
+    prose about sound stays free, and so does a bracket such as `[Shot 1: video editing suite]`.
+    """
+    stray = [label for label in named_labels(tuple(label.name for label in labels), answer) if label not in named]
+    claimed = {
+        _fold(item).casefold() for bracket in _BRACKETS.findall(answer) for item in _TASK_TYPE_SEPARATORS.split(bracket)
+    }
+    for label in labels:
+        if any(one.startswith(f"<{label.name} ") for one in named):
+            continue
+        for task_type in label.task_types:
+            if _fold(task_type).casefold() in claimed:
+                stray.append(task_type)
+    return tuple(stray)
+
+
+def stray_label_warning(stray: tuple[str, ...]) -> str:
+    """One sentence that names each label and task type the model wrote without a file behind it."""
+    return (
+        f"The model wrote {', '.join(stray)}, but the request names no such file. Remove it before you use the prompt."
+    )
 
 
 def clean_answer(text: str) -> str:

@@ -1036,3 +1036,137 @@ def test_a_disconnect_during_generation_releases_the_operation_slot_and_the_mode
     assert not operations.busy()
     assert not assistant.lock.locked()
     assistant.residency.release_active.assert_called_once_with()
+
+
+REF_REQUEST = replace(REQUEST, prompt="She rides a bicycle and says a line in Japanese.", target_mode="ref2va")
+INVENTED_TEXT = "summary:\n[reference generation + audio reuse] The video uses <Audio 1> for her line."
+INVENTED = LanguageReply(INVENTED_TEXT, 34, 7, 0.25, 0.5, peak_memory_gib=2.5)
+GENERATED = LanguageReply("summary:\n[reference generation] She says her line.", 34, 7, 0.25, 0.5, peak_memory_gib=2.5)
+
+
+def test_a_reference_request_without_an_audio_label_tells_the_model_no_file_is_attached(assistant):
+    assistant.text.generate.return_value = GENERATED
+
+    result = assistant.run(REF_REQUEST)
+
+    _system, user, *_ = assistant.text.generate.call_args.args
+    assert "No audio or video file is attached, and the text below names none." in user
+    assert "Do not write a <Audio N> or <Video N> label." in user
+    assert user.index("No audio or video file") < user.index("Request:")
+    assert assistant.text.generate.call_count == 1
+    assert result.warning == ""
+
+
+def test_an_invented_audio_label_is_retried_once(assistant):
+    assistant.text.generate.side_effect = [INVENTED, GENERATED]
+
+    result = assistant.run(REF_REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == GENERATED.text
+    assert result.warning == ""
+
+
+def test_an_audio_label_still_invented_after_one_retry_is_kept_with_a_warning(assistant):
+    assistant.text.generate.side_effect = [INVENTED, INVENTED]
+
+    result = assistant.run(replace(REF_REQUEST, prompt='A sign reads "OPEN". She says a line.'))
+
+    assert assistant.text.generate.call_count == 2
+    assert result.prompt == INVENTED_TEXT
+    assert result.warning == (
+        'The model did not keep the quoted text verbatim: "OPEN". The prompt was kept as written. '
+        "The model wrote <Audio 1>, audio reuse, but the request names no such file. "
+        "Remove it before you use the prompt."
+    )
+
+
+def test_an_audio_label_the_request_names_is_kept_without_a_retry(assistant):
+    assistant.text.generate.return_value = INVENTED
+
+    result = assistant.run(replace(REF_REQUEST, prompt="Her voice follows <Audio 1>."))
+
+    _system, user, *_ = assistant.text.generate.call_args.args
+    assert "The request names <Audio 1>. Write no other <Audio N> or <Video N> label." in user
+    assert "No audio or video file" not in user
+    assert assistant.text.generate.call_count == 1
+    assert result.warning == ""
+
+
+def test_refine_reads_the_labels_of_the_existing_prompt_and_of_the_instruction(assistant):
+    assistant.text.generate.return_value = replace(INVENTED, text="<Audio 1> rides under <Video 1>. <Audio 2> is new.")
+
+    result = assistant.run(
+        replace(
+            REF_REQUEST,
+            operation="refine",
+            prompt="<Audio 1> is the reused track.",
+            instruction="Follow the camera path of <Video 1>.",
+        )
+    )
+
+    _system, user, *_ = assistant.text.generate.call_args.args
+    assert "The request names <Audio 1>, <Video 1>." in user
+    assert assistant.text.generate.call_count == 2
+    assert result.warning.startswith("The model wrote <Audio 2>, but the request names no such file.")
+
+
+def test_a_mode_without_file_labels_gets_no_note_and_no_label_check(assistant):
+    assistant.text.generate.return_value = INVENTED
+
+    result = assistant.run(replace(REF_REQUEST, target_mode="t2va"))
+
+    _system, user, *_ = assistant.text.generate.call_args.args
+    assert "file is attached" not in user
+    assert assistant.text.generate.call_count == 1
+    assert result.warning == ""
+
+
+@pytest.mark.parametrize(
+    "summary, stray",
+    [
+        ("[video editing + audio reuse + reference generation]", "audio reuse, video editing"),
+        ("[video editing + audio reference]", "audio reference, video editing"),
+        ("[video continuation]", "video continuation"),
+    ],
+)
+def test_a_task_type_that_needs_a_file_is_retried_and_warned_about_without_any_label(assistant, summary, stray):
+    assistant.text.generate.return_value = replace(INVENTED, text=f"summary:\n{summary} She reuses spoken words.")
+
+    result = assistant.run(REF_REQUEST)
+
+    assert assistant.text.generate.call_count == 2
+    assert result.warning == (
+        f"The model wrote {stray}, but the request names no such file. Remove it before you use the prompt."
+    )
+
+
+def test_a_task_type_is_kept_when_the_request_names_a_label_of_its_kind(assistant):
+    answer = "summary:\n[video editing + audio reuse] <Audio 1> rides under the edit."
+    assistant.text.generate.return_value = replace(INVENTED, text=answer)
+
+    result = assistant.run(replace(REF_REQUEST, prompt="Keep the sound of <Audio 1>."))
+
+    assert assistant.text.generate.call_count == 2
+    assert result.warning.startswith("The model wrote video editing, but the request names no such file.")
+
+
+def test_prose_about_sound_outside_a_bracket_is_not_a_task_type(assistant):
+    answer = "summary:\n[reference generation] No audio reuse: every sound is new.\n[Shot 1] She rides."
+    assistant.text.generate.return_value = replace(INVENTED, text=answer)
+
+    result = assistant.run(REF_REQUEST)
+
+    assert assistant.text.generate.call_count == 1
+    assert result.warning == ""
+
+
+def test_a_label_of_the_generation_plan_is_kept_without_a_retry(assistant):
+    assistant.text.generate.return_value = INVENTED
+
+    result = assistant.run(replace(REF_REQUEST, references=(PromptReference("audio", "<Audio 1>"),)))
+
+    _system, user, *_ = assistant.text.generate.call_args.args
+    assert "The request names <Audio 1>. Write no other <Audio N> or <Video N> label." in user
+    assert assistant.text.generate.call_count == 1
+    assert result.warning == ""

@@ -10,6 +10,16 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class FileLabel:
+    """A label the guide binds to a file that a request to the assistant cannot carry."""
+
+    name: str
+    """The label's name, such as "Audio" for `<Audio N>`."""
+    task_types: tuple[str, ...] = ()
+    """The guide's task types that need such a file, such as "audio reuse"."""
+
+
+@dataclass(frozen=True)
 class ProfileMode:
     id: str
     """The target model's input mode, such as "t2va" or "ref2va"."""
@@ -22,6 +32,10 @@ class ProfileMode:
     max_images: int = 0
     min_images: int = 0
     """The pictures the mode needs, such as both keyframes of FL2VA."""
+    unattached_labels: tuple[FileLabel, ...] = ()
+    """The labels of the files the guide binds but a request cannot carry, such as `<Audio N>`
+    and `<Video N>`. The assistant receives pictures only, so such a label and its task types
+    are valid only when the request's own text names the label."""
 
     @property
     def takes_images(self) -> bool:

@@ -35,6 +35,7 @@ from studio.l2_use_cases.boundaries.operation_gateway import OperationGateway
 from studio.l2_use_cases.boundaries.prompt_profile_gateway import PromptProfileGateway
 from studio.l2_use_cases.prompt_assistant_instructions import (
     GENERATION_TASKS,
+    allowed_labels,
     asks_for_replacement,
     clean_answer,
     malformed_dialogue_tags,
@@ -46,6 +47,8 @@ from studio.l2_use_cases.prompt_assistant_instructions import (
     section_diff,
     section_names,
     split_change_note,
+    stray_label_warning,
+    stray_labels,
     system_text,
     tagged_lines,
     unnamed_sections,
@@ -76,11 +79,13 @@ class _Problems:
     missing: tuple[str, ...]
     malformed: bool
     unnamed: tuple[str, ...]
+    stray: tuple[str, ...] = ()
+    """The file labels and task types the answer holds with no file behind them."""
 
     @property
     def validity(self) -> tuple[int, int]:
         """Fewer protected-text and tag problems first, then fewer unnamed changes."""
-        return (len(self.missing) + int(self.malformed), len(self.unnamed))
+        return (len(self.missing) + int(self.malformed) + len(self.stray), len(self.unnamed))
 
 
 class AssistPromptUseCase:
@@ -280,12 +285,24 @@ class AssistPromptUseCase:
         protected = list(quoted_lines(request.prompt, request.instruction))
         if request.operation == REFINE and not asks_for_replacement(request.instruction):
             protected += [line for line in tagged_lines(request.prompt) if line not in protected]
-        problems = self._problems(answer, protected, request.instruction, sections)
+        # A file label that neither the request text nor the plan names has no file behind it: the
+        # model made it up from the guide's examples. The same holds for a task type that needs
+        # such a file.
+        labels = mode.unattached_labels
+        named = allowed_labels(
+            tuple(label.name for label in labels), request.prompt, request.instruction, request.references
+        )
+
+        def check(candidate: _Answer) -> _Problems:
+            found = self._problems(candidate, protected, request.instruction, sections)
+            return replace(found, stray=stray_labels(candidate.prompt, labels, named))
+
+        problems = check(answer)
         replies = [reply]
         selected = 0
         selected_answer = answer
         # A caller that left gets no retry: a retry that it stops would free the model.
-        if (problems.missing or problems.malformed) and not should_stop():
+        if (problems.missing or problems.malformed or problems.stray) and not should_stop():
             # One retry with the same request. A model that translated a quoted text, or left a
             # <d> tag mismatched, may fix it the second time.
             try:
@@ -302,7 +319,7 @@ class AssistPromptUseCase:
                 replies.append(retry)
                 retry_answer = self._candidate(request.operation, capabilities, existing, sections, retry)
                 if retry_answer is not None:
-                    retry_problems = self._problems(retry_answer, protected, request.instruction, sections)
+                    retry_problems = check(retry_answer)
                     # A retry that is not strictly more valid does not replace a usable
                     # first answer. Equal is not better.
                     if retry_problems.validity < problems.validity:
@@ -318,6 +335,8 @@ class AssistPromptUseCase:
             warnings.append(missing_text_warning(problems.missing))
         elif problems.malformed:
             warnings.append(malformed_warning())
+        if problems.stray:
+            warnings.append(stray_label_warning(problems.stray))
         if problems.unnamed:
             warnings.append(unnamed_sections_warning(problems.unnamed))
         selected_reply = replies[selected]
