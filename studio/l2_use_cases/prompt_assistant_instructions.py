@@ -94,6 +94,13 @@ TASK: ENHANCE
 Write the best prompt for the request, in the structure the guide gives for the mode.
 - Keep every fact of the request: subjects, actions, dialogue, visible text and its language.
 - Add only concrete detail that serves the request. Do not change its subject.
+- Do not add an event, an ending or a new shot that the request does not state. If the clip
+  is longer than the action, slow the stated action or hold the shot.
+- Write speech only when the request quotes it or asks for it.
+- Keep each person and object the request names, and its count.
+- An action aimed at another person keeps that person. When someone speaks to, smiles at or
+  hands a thing to a person, write that person as the receiver, in frame or at its edge. Do
+  not aim the action at the camera or replace it with a different action.
 - If pictures are attached, read them. Refer to each by its label as the guide says.
 - Output the prompt only. No preamble, no notes, no Markdown code fences."""
 
