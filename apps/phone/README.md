@@ -73,18 +73,36 @@ With a session open, the phone checks the connection when you return to the app.
 During an outage, the page stays open while the app retries the saved connection.
 If recovery stops, select **Try again** or **Show options**.
 **Show options** leaves the page for a screen with **Try again**, **Scan a new code**
-and **Disconnect**. The stored pairing stays.
+and **Remove** for the studio that failed. The stored pairing stays.
 
 The studio page is the app's main screen, and **Back** leaves the app.
 Inside the app, **Settings → Phone** on the page shows a **This phone** row.
 The row says whether the studio answers, and its **Connection options** button opens the
 connection sheet. A browser does not show the row.
-The sheet offers **Scan a new code**, **Copy connection code** and **Disconnect**.
+The sheet offers **Scan a new code**, **Switch to** each other saved studio,
+**Copy connection code** and **Disconnect**.
 During an outage, the row and the sheet say that the phone reconnects.
 **Copy connection code** copies this phone's saved code. Another phone cannot use it
 unless its own key is allowed.
-**Disconnect** stops the transport and removes the stored pairing.
-Scan the code again to reconnect.
+**Disconnect** stops the transport and removes this studio's pairing. Other saved studios
+stay. Scan the code again to reconnect.
+
+### Several studios
+
+The phone saves each studio it pairs with, keyed by the studio's endpoint id, and opens the
+last one on launch. A new studio is saved only after it answers, so a failed scan keeps the
+studio you had. Each studio's label is its host name, from `/api/v1/health`, and the first
+eight characters of its id, for example `Office-Mac (8f7b6143)`. A studio too old to send its
+name shows `studio 8f7b6143`.
+
+If a switch fails, the failure screen offers **Return to** the studio that still works.
+**Remove** on that screen removes the studio that failed, never the working one, and the
+phone then returns to the working one. No failure deletes a saved studio by itself.
+If the studio removed this phone from its list, the phone says so instead of "could not
+reach". Scan a new code on that studio to pair again.
+
+When it pairs, the phone sends its own name from Android settings, or its model, so the
+studio's device list can tell phones apart.
 
 While the app connects, **Cancel** stops the transport and keeps the pairing.
 A cancelled attempt cannot open the studio later.
