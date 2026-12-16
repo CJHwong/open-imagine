@@ -202,6 +202,8 @@ def user_text(
     lines = [f"Writing grammar: {mode.id.upper()} ({mode.label})"]
     if mode.brief:
         lines.append(mode.brief)
+    if mode.reference_brief and not any(reference.kind == "keyframe" for reference in references):
+        lines.append(mode.reference_brief)
     if generation_mode:
         lines.append(f"Generation task: {GENERATION_TASKS[generation_mode]}")
     if duration_seconds is not None:

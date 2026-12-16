@@ -30,4 +30,15 @@ def test_extend_writes_the_new_part_and_gives_the_source_no_label():
     # The source's last frame is for the writer only, and it is optional.
     assert (extend.min_images, extend.max_images, extend.picture_labels) == (0, 1, False)
     assert [label.name for label in extend.unattached_labels] == ["Audio", "Video"]
-    assert all(mode.picture_labels and not mode.brief for mode in SKILL_PROFILE.profile.modes if mode.id != "extend")
+    assert all(mode.picture_labels for mode in SKILL_PROFILE.profile.modes if mode.id != "extend")
+
+
+def test_ref2va_says_a_picture_is_a_reference_and_not_a_frame():
+    ref2va = SKILL_PROFILE.profile.mode("ref2va")
+    assert "Each picture of this mode is a reference" in ref2va.reference_brief
+    assert "Do not choose `keyframe completion` for it." in ref2va.reference_brief
+    # A caller can still name a picture as a frame, in the request text.
+    assert "names as the first frame, the last frame or a keyframe" in ref2va.reference_brief
+    # The guide's own keyframe modes need no brief, and only Ref2VA takes reference pictures.
+    assert all(not mode.brief for mode in SKILL_PROFILE.profile.modes if mode.id != "extend")
+    assert all(not mode.reference_brief for mode in SKILL_PROFILE.profile.modes if mode.id != "ref2va")

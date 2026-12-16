@@ -39,6 +39,9 @@ class ProfileMode:
     brief: str = ""
     """What the guide does not say about this mode, for the inference model. A mode that the
     studio adds, such as Extend, has no section in the guide."""
+    reference_brief: str = ""
+    """What the model is told when the plan names no keyframe: each picture is a reference, not
+    a frame of the target video. A plan that names a keyframe speaks for itself."""
     picture_labels: bool = True
     """Whether the target model receives each picture as `<Picture N>`. False: a picture only
     shows the inference model what to write about, and the prompt names no picture label."""

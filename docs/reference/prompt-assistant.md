@@ -163,6 +163,11 @@ the plan's `reference_labels`. When neither names one, the assistant tells the m
 such file is attached. An answer that still holds such a label, or a task type that needs
 the file, such as `audio reuse` or `video editing`, gets the same retry and `warning`.
 
+The Ref2VA mode also tells the model that each picture is a reference, so it writes
+`reference generation` and not `keyframe completion`. A caller that sends a picture as a frame
+of the target video names it a keyframe in `reference_labels`, or says so in the request text, as
+a first frame, a last frame or a keyframe. With a keyframe in the plan, the rule is not said.
+
 The H3 profile has one mode the skill does not name: `extend`, for the studio's Extend. The
 engine carries the tail of the source clip and its sound into the run as history, with no
 label, so the prompt describes only the new part, in the base structure. `duration_seconds` is

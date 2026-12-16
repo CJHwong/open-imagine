@@ -586,3 +586,21 @@ def test_stray_labels_reads_a_task_type_in_any_case_spacing_and_separator(answer
 )
 def test_stray_labels_takes_a_task_type_only_as_a_whole_bracket_item(answer):
     assert stray_labels(answer, AUDIO, ()) == ()
+
+
+def test_a_reference_picture_is_said_to_be_no_frame_unless_the_plan_names_a_keyframe():
+    brief = PROFILE.mode("ref2va").reference_brief
+
+    plain = user_text("enhance", "A kite rises.", "", PROFILE.mode("ref2va"), 1, None)
+    pictured = user_text(
+        "enhance", "A kite rises.", "", PROFILE.mode("ref2va"), 1, None, (PromptReference("picture", "<Picture 1>"),)
+    )
+    keyed = user_text(
+        "enhance", "A kite rises.", "", PROFILE.mode("ref2va"), 1, None, (PromptReference("keyframe", "<Picture 1>"),)
+    )
+
+    assert brief in plain and brief in pictured
+    # The plan says the picture is a frame, so the rule against `keyframe completion` is not said.
+    assert brief not in keyed
+    # A mode whose guide makes every picture a frame has no such rule.
+    assert "keyframe completion" not in user_text("enhance", "A kite rises.", "", PROFILE.mode("i2va"), 1, None)

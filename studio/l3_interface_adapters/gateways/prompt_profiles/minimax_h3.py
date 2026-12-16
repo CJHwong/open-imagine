@@ -35,6 +35,16 @@ EXTEND_BRIEF = (
     "duration is the length of the new part. The source has no label."
 )
 
+# The guide lets a picture be a frame of the target video. The studio sends a picture of this
+# mode as a reference, and a caller that sends a keyframe says so in the plan or the request. Without this
+# brief, Gemma 4 26B wrote `keyframe completion` for one reference picture in 30 of 30 answers.
+REF_BRIEF = (
+    "Each picture of this mode is a reference, so its task type is `reference generation`. Do not "
+    "choose `keyframe completion` for it. The one exception is a picture that the text below "
+    "names as the first frame, the last frame or a keyframe of the target video. A picture is "
+    "never a source video, so it never makes a `video continuation`."
+)
+
 PROFILE = PromptProfile(
     id="minimax_h3",
     name="MiniMax H3 prompt writing",
@@ -72,6 +82,7 @@ PROFILE = PromptProfile(
                 FileLabel("Audio", ("audio reuse", "audio reference")),
                 FileLabel("Video", ("video editing", "video continuation")),
             ),
+            reference_brief=REF_BRIEF,
         ),
         ProfileMode(
             "extend",
