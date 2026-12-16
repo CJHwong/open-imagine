@@ -31,6 +31,7 @@ The rendered view loads a pinned Swagger UI asset from a CDN.
 | Action | Route |
 |---|---|
 | Read shared status and recent operations | `GET /api/v1/state` |
+| Check that the studio answers, and read its host name | `GET /api/v1/health` |
 | Start an asynchronous operation | `POST /api/v1/operations` |
 | Read one operation | `GET /api/v1/operations/{id}` |
 | Read its output | `GET /api/v1/operations/{id}/result` |

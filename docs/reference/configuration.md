@@ -41,6 +41,7 @@ Run from the checkout with `uv run studio`. The console command remains `studio`
 | `[connect].allow` | Optional device public keys enrolled by the operator. The listener accepts these keys and keys approved in Settings. |
 | `[connect].transport` | `dumbpipe`. The Tailcat adapter is not built yet. |
 | `[connect].studio_port` | `8765`. The port the phone binds on its own loopback. Keep it equal to the studio's `--port`. |
+| `[connect].phone_port` | Ten above `--port`, such as `8775`. The loopback port the phone pipe forwards to. It serves the page and the API with no `/connect` route. It must differ from `--port`. |
 | `[connect].dumbpipe_path` | Blank runs the precompiled `openimagine-pipe` build for this platform in `studio/l4_frameworks_and_drivers/bin`. Set a path to use another build. |
 | `[connect].identity_path` | `~/.config/open-imagine/dumbpipe-identity`. The stable dumbpipe identity, created with mode 0600. | The listener writes a line per phone connection event to `pipe.log` in the same folder: accepted, the path it moved to (Wi-Fi or relay), closed and why. No line carries a ticket, a key or a request. Past 1 MB the log moves to `pipe.log.1` when the listener starts. On the phone the same lines go to `adb logcat -s openimagine_pipe`.
 | Image backend `quantize` | Weight quantization; 0, full precision, is the default. The shipped `studio.toml` sets 8 for `[qwen_image_2_1_turbo]`, so a 768 generate fits on a 64 GB Mac; 0 there keeps bf16. |
@@ -234,9 +235,22 @@ Approving the first phone starts the listener.
 Pass `--connect=off` to disable phone access and pairing for the entire run.
 
 Studio stores each approved public key as an empty file in `<identity_path>.phones`.
-The directory belongs to the current user and has mode `0700`. To revoke access, stop
-phone access and remove that public key from the directory and any matching entry in
-`[connect].allow`. Restart Studio if you changed the configuration file.
+The directory belongs to the current user and has mode `0700`. The phone's name and pairing
+time are in `<identity_path>.phones.json`, mode `0600`. The key files alone decide who may
+connect, so a lost or damaged name file only loses the names.
+
+To remove a phone, open **Settings → Phone → Manage phone access** on the computer and
+select **Remove** next to it. Running phone access restarts without that key, so the phone
+is cut off at once. A key listed in `[connect].allow` is removed in `studio.toml`, followed
+by a restart.
+
+A phone reaches the studio on its own loopback listener, `[connect].phone_port`. That
+listener refuses every `/connect` route, so a paired phone cannot stop phone access, make a
+new code or read the pairing code.
+
+`pairing.log`, next to the identity, has one line for each pairing request, approval,
+denial, removal and new code. A line names the phone by its name and fingerprint only.
+It never holds a key, a ticket, a token or a pin.
 
 **New code** rotates the studio address. Each enrolled phone must scan the new code.
 The listener still checks its device public key. Studio stores its identity with mode `0600`.
