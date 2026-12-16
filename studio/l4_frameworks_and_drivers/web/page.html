@@ -5833,6 +5833,10 @@
       <p id="connect-device-summary"></p>
       <ul id="connect-device-list"></ul>
     </div>
+    <div class="connect-devices" id="connect-phones" hidden>
+      <p data-i18n="connect.phones">Paired phones</p>
+      <ul id="connect-phone-list"></ul>
+    </div>
     <p id="connect-request" hidden></p>
     <div class="connect-actions">
       <button type="button" id="connect-pair" data-i18n="connect.pair" hidden>Pair a phone</button>
@@ -5854,6 +5858,8 @@
     const devices = document.getElementById('connect-devices');
     const deviceSummary = document.getElementById('connect-device-summary');
     const deviceList = document.getElementById('connect-device-list');
+    const phones = document.getElementById('connect-phones');
+    const phoneList = document.getElementById('connect-phone-list');
     const {t} = window.studioI18n;
     const pair = document.getElementById('connect-pair');
     const approve = document.getElementById('connect-approve');
@@ -5868,12 +5874,54 @@
     let deviceTimer = null;
     let requestId = 0;
     let displayedState = '';
-    const loadDevices = async (id) => {
+    // Each paired phone, with a way to remove it. A key from studio.toml is removed there.
+    const showPhones = (list) => {
+      phones.hidden = !list.length;
+      phoneList.replaceChildren(...list.map(entry => {
+        const item = document.createElement('li');
+        const name = document.createElement('span');
+        name.textContent = (entry.label || t('connect.unnamed')) + ' (' + entry.fingerprint + ')';
+        item.append(name);
+        if (entry.source === 'config') {
+          const source = document.createElement('b');
+          source.textContent = t('connect.fromConfig');
+          item.append(source);
+          return item;
+        }
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'connect-remove';
+        remove.textContent = t('connect.remove');
+        remove.addEventListener('click', async () => {
+          if (!confirm(t('connect.removeConfirm'))) return;
+          remove.disabled = true;
+          try {
+            const answer = await fetch('/connect/devices/remove', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({key: entry.key}),
+            });
+            const data = await answer.json();
+            if (!answer.ok) throw new Error(data.error || t('connect.unavailable'));
+            showPhones(data.phones);
+            load(true);
+          } catch (error) {
+            remove.disabled = false;
+            note.textContent = error.message;
+          }
+        });
+        item.append(remove);
+        return item;
+      }));
+    };
+    const loadDevices = async (id, running) => {
       try {
         const answer = await fetch('/connect/devices?t=' + Date.now());
         if (!answer.ok) throw new Error();
         const data = await answer.json();
         if (id !== requestId) return;
+        showPhones(data.phones || []);
+        if (!running) return;
         devices.hidden = false;
         if (!data.total) {
           deviceSummary.textContent = 'No device has connected yet.';
@@ -5893,12 +5941,12 @@
           return item;
         }));
       } catch {
-        if (id === requestId) devices.hidden = true;
+        if (id === requestId) devices.hidden = phones.hidden = true;
       }
     };
     const hideControls = () => {
       for (const action of actions) action.hidden = true;
-      image.hidden = devices.hidden = phone.hidden = true;
+      image.hidden = devices.hidden = phones.hidden = phone.hidden = true;
       pendingId = '';
     };
     const showStatus = (connection, invitation, force) => {
@@ -5953,7 +6001,7 @@
         if (id !== requestId) return;
         if (!connection.running) approvedHere = false;
         showStatus(connection, invitation, force);
-        if (connection.running) await loadDevices(id);
+        if (connection.available) await loadDevices(id, connection.running);
       } catch (error) {
         if (id !== requestId) return;
         displayedState = '';

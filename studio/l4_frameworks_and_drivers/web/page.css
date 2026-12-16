@@ -2392,6 +2392,8 @@
 .connect-devices ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .connect-devices li { display: flex; justify-content: space-between; gap: 12px; color: var(--text-2); font-size: .8rem; }
 .connect-devices li b { color: var(--text); font-weight: 500; }
+.connect-devices li { align-items: center; }
+.connect-remove { min-height: 32px; padding: 2px 10px; font-size: .8rem; }
 clipboard-paste { display: block; }
 .reference-heading, .video-source-panel-head > div.reference-heading {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0;
