@@ -130,6 +130,39 @@ Future<bool> probeStudio(
   }
 }
 
+/// The host name the studio reports through the pipe, or null. An older
+/// studio has no health route or no host field, and the phone then labels it
+/// by its short id.
+Future<String?> readStudioHost(
+  int port, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+  try {
+    final request = await client
+        .getUrl(Uri.parse('http://127.0.0.1:$port/api/v1/health'))
+        .timeout(timeout);
+    request.headers.set(HttpHeaders.connectionHeader, 'close');
+    final response = await request.close().timeout(timeout);
+    if (response.statusCode != HttpStatus.ok) {
+      await response.drain<void>();
+      return null;
+    }
+    final body = await response
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .join()
+        .timeout(timeout);
+    final data = jsonDecode(body);
+    final host = data is Map ? data['host'] : null;
+    return host is String ? host : null;
+  } on Object catch (error) {
+    if (kDebugMode) debugPrint('Host read failed: $error');
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
 /// The newest operation the studio reports, for a completion notice.
 ///
 /// A finished run leaves the progress route as `running: false`, which says nothing

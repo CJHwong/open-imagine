@@ -34,6 +34,12 @@ class PendingPipe implements PipeTransport {
   Future<void> stop() async {
     stops++;
   }
+
+  @override
+  Future<String?> endpointId(String ticket) async => 'a' * 64;
+
+  @override
+  Future<String?> refusal() async => null;
 }
 
 void main() {
@@ -61,7 +67,11 @@ void main() {
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: HomePage(transport: pipe, probe: probe),
+        home: HomePage(
+          transport: pipe,
+          probe: probe,
+          readHost: (_) async => null,
+        ),
       ),
     );
     await tester.pump();
@@ -160,17 +170,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Disconnect on the error screen forgets the studio', (
-    tester,
-  ) async {
+  testWidgets('Remove on the error screen forgets the studio', (tester) async {
     await mount(tester, (_) async => false);
     pipe.starts.single.complete();
     await tester.pumpAndSettle();
     expect(find.text('Could not reach the studio.'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Disconnect'));
+    await tester.tap(find.widgetWithText(TextButton, 'Remove studio aaaaaaaa'));
     await tester.pumpAndSettle();
     expect(find.text('Connect a studio'), findsOneWidget);
     expect(await const FlutterSecureStorage().read(key: 'pairing'), isNull);
+    expect(
+      await const FlutterSecureStorage().read(key: 'studios'),
+      contains('"entries":{}'),
+    );
     expect(pipe.stops, greaterThanOrEqualTo(1));
   });
 
@@ -221,7 +233,11 @@ void main() {
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: HomePage(transport: pipe, probe: (_) async => true),
+          home: HomePage(
+            transport: pipe,
+            probe: (_) async => true,
+            readHost: (_) async => null,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -244,8 +260,9 @@ void main() {
         home: HomePage(
           transport: pipe,
           probe: (_) async => true,
+          readHost: (_) async => null,
           scanCode: (_) async => invite,
-          studioPage: (pairing, restart) => Builder(
+          studioPage: (pairing, restart, others) => Builder(
             builder: (studio) => Scaffold(
               body: TextButton(
                 onPressed: () => Navigator.of(studio).pop('scan'),

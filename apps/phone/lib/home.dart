@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'connection_sheet.dart';
 import 'l10n/app_localizations.dart';
 import 'notifications.dart';
 import 'enrollment.dart';
@@ -13,12 +13,14 @@ import 'pipe.dart';
 import 'probe.dart';
 import 'scanner.dart';
 import 'studio_page.dart';
+import 'studios.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
     this.transport,
     this.probe,
+    this.readHost,
     this.scanCode,
     this.studioPage,
   });
@@ -26,23 +28,44 @@ class HomePage extends StatefulWidget {
   final PipeTransport? transport;
   final Future<bool> Function(int)? probe;
 
+  /// Reads the host name the studio reports. Tests replace it.
+  final Future<String?> Function(int port)? readHost;
+
   /// Tests replace the camera and the WebView, which do not run under
   /// flutter test. The app leaves both null.
   final Future<String?> Function(BuildContext context)? scanCode;
-  final Widget Function(Pairing pairing, Future<void> Function() restart)?
+  final Widget Function(
+    Pairing pairing,
+    Future<void> Function() restart,
+    List<SwitchTarget> others,
+  )?
   studioPage;
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
-  static const _storage = FlutterSecureStorage();
-  static const _key = 'pairing';
+/// The studio refused this phone: it is not on the studio's list any more.
+class _Removed implements Exception {
+  const _Removed();
+}
 
+/// The link names no studio this pipe can reach.
+class _InvalidLink implements Exception {
+  const _InvalidLink();
+}
+
+class _HomePageState extends State<HomePage> {
   late final PipeTransport _pipe = widget.transport ?? FFIPipeTransport();
+  late final StudioStore _store = StudioStore(endpointOf: _pipe.endpointId);
   int _connectionVersion = 0;
-  Pairing? _pairing;
+  Studios _studios = const Studios();
+
+  /// The pairing being opened, or the last one that failed.
+  Pairing? _attempt;
+
+  /// The working studio kept after another studio failed.
+  SavedStudio? _fallback;
   bool _loading = true;
   bool _busy = false;
   bool _connected = false;
@@ -56,19 +79,24 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _load() async {
-    Pairing? pairing;
+    Studios studios;
+    var unreadable = false;
     try {
-      final raw = await _storage.read(key: _key);
-      pairing = raw == null ? null : Pairing.parse(raw);
-    } on Object {
-      pairing = null;
+      studios = await _store.load();
+    } on Object catch (error) {
+      if (kDebugMode) debugPrint('Saved studios unreadable: $error');
+      studios = const Studios();
+      unreadable = true;
     }
     if (!mounted) return;
+    final text = AppLocalizations.of(context);
     setState(() {
-      _pairing = pairing;
+      _studios = studios;
       _loading = false;
+      if (unreadable) _problem = text.ticketInvalid;
     });
-    if (pairing != null) await _connect(pairing, open: true);
+    final current = studios.current;
+    if (current != null) await _connect(current.pairing, open: true);
   }
 
   Future<bool> _reachable(Pairing pairing) =>
@@ -76,63 +104,112 @@ class _HomePageState extends State<HomePage> {
 
   bool _current(int version) => mounted && version == _connectionVersion;
 
+  String _label(SavedStudio studio, AppLocalizations text) =>
+      studio.label(text.studioUnnamed);
+
+  /// Open [pairing]. A new studio is saved, and made the active one, only
+  /// after it answers. Until then the previous studio stays saved and active.
   Future<void> _connect(Pairing pairing, {bool open = false}) async {
     final version = ++_connectionVersion;
     final text = AppLocalizations.of(context);
+    final previous = _studios.current;
     // A pairing is the first moment this app has a studio worth a notice about.
     unawaited(RunNotifications.requestPermission());
     setState(() {
+      _attempt = pairing;
       _busy = true;
       _connected = false;
       _problem = '';
       _detail = '';
     });
     try {
-      await _pipe.start(pairing.ticket, pairing.port);
+      final studio = await _establish(pairing, version);
+      if (studio == null || !_current(version)) return;
+      final saved = await _store.commit(_studios, studio);
       if (!_current(version)) return;
-      final reachable = await _reachable(pairing);
-      if (!_current(version)) return;
-      if (!reachable) {
-        throw StateError('The studio did not answer.');
-      }
-      setState(() => _connected = true);
-      if (open) await _pushStudio(pairing);
+      setState(() {
+        _studios = saved;
+        _fallback = null;
+        _connected = true;
+      });
+      if (open) await _pushStudio(studio);
     } on Object catch (error) {
       if (!_current(version)) return;
       if (kDebugMode) debugPrint('Connect failed: $error');
       await _pipe.stop();
       if (!_current(version)) return;
-      // A slow studio must not cost the pairing. Only a ticket this process
-      // cannot use at all is worth deleting.
-      final refused = error is PipeRefused && error.permanent;
-      if (refused) await _storage.delete(key: _key);
-      if (!_current(version)) return;
-      setState(() {
-        if (refused) _pairing = null;
-        _connected = false;
-        _problem = refused ? text.ticketInvalid : text.couldNotReach;
-        _detail = refused
-            ? ''
-            : error is StateError
-            ? text.pageNoAnswer
-            : text.noAnswer;
-      });
+      _showFailure(pairing, previous, error, text);
     } finally {
       if (_current(version)) setState(() => _busy = false);
     }
   }
 
-  Future<void> _pushStudio(Pairing pairing) async {
+  /// Start the pipe and wait for the studio. Returns the studio to save, or
+  /// null when a newer attempt replaced this one.
+  Future<SavedStudio?> _establish(Pairing pairing, int version) async {
+    final endpoint = await _pipe.endpointId(pairing.ticket);
+    if (endpoint == null) throw const _InvalidLink();
+    await _pipe.start(pairing.ticket, pairing.port);
+    if (!_current(version)) return null;
+    final reachable = await _reachable(pairing);
+    if (!_current(version)) return null;
+    if (!reachable) {
+      if (await _pipe.refusal() != null) throw const _Removed();
+      throw StateError('The studio did not answer.');
+    }
+    final host = await (widget.readHost ?? readStudioHost)(pairing.port);
+    if (!_current(version)) return null;
+    return SavedStudio(
+      endpoint: endpoint,
+      pairing: pairing,
+      name: hostLabel(host) ?? _studios.entries[endpoint]?.name,
+    );
+  }
+
+  /// Say why [pairing] failed. Nothing saved is deleted here: a refused or
+  /// unusable studio stays until the person removes it.
+  void _showFailure(
+    Pairing pairing,
+    SavedStudio? previous,
+    Object error,
+    AppLocalizations text,
+  ) {
+    final (problem, detail) = switch (error) {
+      _Removed() => (text.studioRemovedPhone, text.studioRemovedDetail),
+      _InvalidLink() => (text.invalidPairLink, ''),
+      PipeRefused(permanent: true) => (text.ticketInvalid, ''),
+      StateError() => (text.couldNotReach, text.pageNoAnswer),
+      _ => (text.couldNotReach, text.noAnswer),
+    };
+    final kept = previous != null && previous.pairing.ticket != pairing.ticket
+        ? previous
+        : null;
+    setState(() {
+      _connected = false;
+      _fallback = kept;
+      _problem = problem;
+      _detail = detail;
+    });
+  }
+
+  Future<void> _pushStudio(SavedStudio studio) async {
     if (!mounted) return;
+    final text = AppLocalizations.of(context);
+    final others = [
+      for (final other in _studios.others())
+        SwitchTarget(other.endpoint, _label(other, text)),
+    ];
+    final pairing = studio.pairing;
     final action = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) {
           Future<void> restart() => _pipe.start(pairing.ticket, pairing.port);
-          return widget.studioPage?.call(pairing, restart) ??
+          return widget.studioPage?.call(pairing, restart, others) ??
               StudioPage(
                 port: pairing.port,
                 restart: restart,
-                pairingUri: _pairingUri(pairing),
+                pairingUri: pairing.toUri(),
+                others: others,
               );
         },
       ),
@@ -141,10 +218,18 @@ class _HomePageState extends State<HomePage> {
     if (action == 'scan') {
       await _scan(resume: pairing);
     } else if (action == 'disconnect') {
-      await _forget();
+      await _forget(studio.endpoint);
+    } else if (action != null && action.startsWith('switch:')) {
+      await _open(action.substring('switch:'.length));
     } else if (action == 'offline' || action == null) {
       await _lost();
     }
+  }
+
+  Future<void> _open(String endpoint) async {
+    final studio = _studios.entries[endpoint];
+    if (studio == null) return;
+    await _connect(studio.pairing, open: true);
   }
 
   Future<void> _lost() async {
@@ -215,6 +300,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Returns false when the user left the enrollment page without a pairing.
+  /// Nothing is saved here: [_connect] saves the studio once it answers.
   Future<bool> _acceptCode(String raw) async {
     Pairing? pairing = Pairing.parse(raw);
     if (pairing == null) {
@@ -242,24 +328,29 @@ class _HomePageState extends State<HomePage> {
       setState(() => _connected = false);
       return false;
     }
-    await _storage.write(key: _key, value: _pairingUri(pairing));
-    if (!mounted) return true;
-    setState(() => _pairing = pairing);
     await _connect(pairing, open: true);
     return true;
   }
 
-  Future<void> _forget() async {
+  /// Forget [endpoint] only. Other saved studios stay. After a failed switch
+  /// the active studio is still the working one, so the caller names the
+  /// studio to forget, and the phone then goes back to the working one.
+  Future<void> _forget(String endpoint) async {
     _connectionVersion++;
     setState(() {
-      _pairing = null;
+      _attempt = null;
+      _fallback = null;
       _busy = false;
       _connected = false;
       _problem = '';
       _detail = '';
     });
     await _pipe.stop();
-    await _storage.delete(key: _key);
+    final next = await _store.remove(_studios, endpoint);
+    if (!mounted) return;
+    setState(() => _studios = next);
+    final working = next.current;
+    if (working != null) await _connect(working.pairing, open: true);
   }
 
   // An operator who enrolls a phone in connect.allow, instead of pairing it from
@@ -344,44 +435,54 @@ class _HomePageState extends State<HomePage> {
         children: [
           Expanded(
             child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      text.connectAStudio,
-                      style: theme.textTheme.headlineMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _problem.isNotEmpty ? _problem : text.scanHint,
-                      style: theme.textTheme.bodyLarge?.copyWith(color: _ink2),
-                      textAlign: TextAlign.center,
-                    ),
-                    if (_detail.isNotEmpty) ...[
-                      const SizedBox(height: 8),
+              // Each saved studio adds a button, so the column scrolls.
+              child: SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       Text(
-                        _detail,
-                        style: theme.textTheme.bodySmall,
+                        text.connectAStudio,
+                        style: theme.textTheme.headlineMedium,
                         textAlign: TextAlign.center,
                       ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _problem.isNotEmpty ? _problem : text.scanHint,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: _ink2,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      if (_detail.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _detail,
+                          style: theme.textTheme.bodySmall,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                      const SizedBox(height: 28),
+                      FilledButton.icon(
+                        onPressed: _busy ? null : () => _scan(),
+                        icon: const Icon(Icons.qr_code_2, size: 20),
+                        label: Text(text.scanTheCode),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton(
+                        onPressed: _busy ? null : _paste,
+                        child: Text(text.pastePairLink),
+                      ),
+                      for (final saved in _studios.entries.values)
+                        TextButton(
+                          onPressed: _busy ? null : () => _open(saved.endpoint),
+                          child: Text(text.switchTo(_label(saved, text))),
+                        ),
+                      _deviceKeyButton(text),
                     ],
-                    const SizedBox(height: 28),
-                    FilledButton.icon(
-                      onPressed: _busy ? null : () => _scan(),
-                      icon: const Icon(Icons.qr_code_2, size: 20),
-                      label: Text(text.scanTheCode),
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton(
-                      onPressed: _busy ? null : _paste,
-                      child: Text(text.pastePairLink),
-                    ),
-                    _deviceKeyButton(text),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -514,6 +615,46 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// Every way out of a failed connection, the most likely first. Remove
+  /// names the studio that failed, never the working one kept as a fallback.
+  List<Widget> _recoveryActions(AppLocalizations text) {
+    final fallback = _fallback;
+    final attempt = _attempt;
+    final failed = _studios.reachedBy(attempt);
+    final others = _studios.others().where(
+      (saved) => saved.endpoint != fallback?.endpoint,
+    );
+    return [
+      if (fallback != null)
+        FilledButton(
+          onPressed: _busy ? null : () => _open(fallback.endpoint),
+          child: Text(text.returnTo(_label(fallback, text))),
+        )
+      else
+        FilledButton(
+          onPressed: _busy || attempt == null
+              ? null
+              : () => _connect(attempt, open: true),
+          child: Text(text.retry),
+        ),
+      const SizedBox(height: 10),
+      OutlinedButton(
+        onPressed: _busy ? null : () => _scan(),
+        child: Text(text.scanNewCode),
+      ),
+      for (final saved in others)
+        TextButton(
+          onPressed: _busy ? null : () => _open(saved.endpoint),
+          child: Text(text.switchTo(_label(saved, text))),
+        ),
+      if (failed != null)
+        TextButton(
+          onPressed: _busy ? null : () => _forget(failed.endpoint),
+          child: Text(text.removeStudio(_label(failed, text))),
+        ),
+    ];
+  }
+
   Widget _errorView(ThemeData theme, AppLocalizations text) {
     return _scaffold(
       theme,
@@ -554,21 +695,7 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    FilledButton(
-                      onPressed: _busy || _pairing == null
-                          ? null
-                          : () => _connect(_pairing!, open: true),
-                      child: Text(text.retry),
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton(
-                      onPressed: _busy ? null : () => _scan(),
-                      child: Text(text.scanNewCode),
-                    ),
-                    TextButton(
-                      onPressed: _busy ? null : _forget,
-                      child: Text(text.disconnect),
-                    ),
+                    ..._recoveryActions(text),
                     _deviceKeyButton(text),
                   ],
                 ),
@@ -599,13 +726,12 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
-    if (_pairing == null) return _onboarding(theme, text);
+    if (_studios.current == null && _attempt == null) {
+      return _onboarding(theme, text);
+    }
     if (_busy || _connected) return _connecting(theme, text);
     return _errorView(theme, text);
   }
-
-  String _pairingUri(Pairing pairing) =>
-      'openimagine://pair?v=1&ticket=${pairing.ticket}&port=${pairing.port}';
 }
 
 const _ink2 = Color(0xFF4D4D4D);
