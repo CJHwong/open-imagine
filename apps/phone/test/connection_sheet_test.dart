@@ -16,6 +16,7 @@ void main() {
   Future<void> mount(
     WidgetTester tester, {
     StudioReach state = StudioReach.reachable,
+    List<SwitchTarget> others = const [],
   }) async {
     actions = [];
     await tester.pumpWidget(
@@ -26,6 +27,8 @@ void main() {
             onScan: () => actions.add('scan'),
             onCopy: () => actions.add('copy'),
             onDisconnect: () => actions.add('disconnect'),
+            others: others,
+            onSwitch: (endpoint) => actions.add('switch:$endpoint'),
           ),
         ),
       ),
@@ -46,6 +49,24 @@ void main() {
     await tester.tap(find.text('Copy connection code'));
     await tester.tap(find.text('Disconnect'));
     expect(actions, ['scan', 'copy', 'disconnect']);
+  });
+
+  testWidgets('each other saved studio has its own switch row', (tester) async {
+    await mount(
+      tester,
+      others: const [
+        SwitchTarget('b', 'Office-Mac (bbbbbbbb)'),
+        SwitchTarget('c', 'studio cccccccc'),
+      ],
+    );
+    await tester.tap(find.text('Switch to studio cccccccc'));
+    await tester.tap(find.text('Switch to Office-Mac (bbbbbbbb)'));
+    expect(actions, ['switch:c', 'switch:b']);
+  });
+
+  testWidgets('one studio shows no switch row', (tester) async {
+    await mount(tester);
+    expect(find.textContaining('Switch to'), findsNothing);
   });
 
   testWidgets('the sheet says Reconnecting while the studio does not answer', (
@@ -84,6 +105,9 @@ void main() {
                             studio,
                             state: ValueNotifier(StudioReach.reachable),
                             copy: () async {},
+                            others: const [
+                              SwitchTarget('b', 'spark (bbbbbbbb)'),
+                            ],
                           ),
                           child: const Text('bridge'),
                         ),
@@ -119,6 +143,18 @@ void main() {
       await tester.tap(find.text('Scan a new code'));
       await tester.pumpAndSettle();
       expect(left, 'scan');
+      expect(find.text('open studio'), findsOneWidget);
+    });
+
+    testWidgets('a switch leaves the studio page with the target', (
+      tester,
+    ) async {
+      await openStudio(tester);
+      await tester.tap(find.text('bridge'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Switch to spark (bbbbbbbb)'));
+      await tester.pumpAndSettle();
+      expect(left, 'switch:b');
       expect(find.text('open studio'), findsOneWidget);
     });
 

@@ -64,5 +64,39 @@
   "showOptions": "Show options",
   "connection": "Connection",
   "copyConnectionCode": "Copy connection code",
-  "connectionCodeCopied": "Connection code copied."
+  "connectionCodeCopied": "Connection code copied.",
+  "studioUnnamed": "studio {shortId}",
+  "@studioUnnamed": {
+    "placeholders": {
+      "shortId": {
+        "type": "String"
+      }
+    }
+  },
+  "returnTo": "Return to {studio}",
+  "@returnTo": {
+    "placeholders": {
+      "studio": {
+        "type": "String"
+      }
+    }
+  },
+  "switchTo": "Switch to {studio}",
+  "@switchTo": {
+    "placeholders": {
+      "studio": {
+        "type": "String"
+      }
+    }
+  },
+  "removeStudio": "Remove {studio}",
+  "@removeStudio": {
+    "placeholders": {
+      "studio": {
+        "type": "String"
+      }
+    }
+  },
+  "studioRemovedPhone": "This studio removed this phone.",
+  "studioRemovedDetail": "Scan a new code on the studio to pair again."
 }

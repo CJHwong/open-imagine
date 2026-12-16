@@ -161,11 +161,15 @@ class StudioPage extends StatefulWidget {
     required this.port,
     required this.restart,
     required this.pairingUri,
+    this.others = const [],
   });
 
   final int port;
   final Future<void> Function() restart;
   final String pairingUri;
+
+  /// The other saved studios the connection sheet offers.
+  final List<SwitchTarget> others;
 
   @override
   State<StudioPage> createState() => _StudioPageState();
@@ -414,6 +418,7 @@ class _StudioPageState extends State<StudioPage> {
           await Clipboard.setData(ClipboardData(text: widget.pairingUri));
           _notify(text.connectionCodeCopied);
         },
+        others: widget.others,
       ),
     );
   }

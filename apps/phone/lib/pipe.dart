@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
@@ -16,6 +17,13 @@ abstract class PipeTransport {
   Future<void> stop();
   bool get running;
   String? get error;
+
+  /// The endpoint id a ticket names, as 64 hexadecimal characters, or null
+  /// when the ticket does not parse. Saved studios are keyed by it.
+  Future<String?> endpointId(String ticket);
+
+  /// The studio's last refusal of this phone, or null when there is none.
+  Future<String?> refusal();
 }
 
 /// The ticket itself is unusable locally, so the saved pairing is worthless.
@@ -39,6 +47,10 @@ typedef _StopNative = Void Function();
 typedef _Stop = void Function();
 typedef _DeviceKeyNative = Int32 Function(Pointer<Utf8>, Pointer<Uint8>);
 typedef _DeviceKey = int Function(Pointer<Utf8>, Pointer<Uint8>);
+typedef _RefusalNative = Int32 Function(Pointer<Uint8>, IntPtr);
+typedef _Refusal = int Function(Pointer<Uint8>, int);
+typedef _EndpointNative = Int32 Function(Pointer<Utf8>, Pointer<Uint8>, IntPtr);
+typedef _Endpoint = int Function(Pointer<Utf8>, Pointer<Uint8>, int);
 
 class FFIPipeTransport implements PipeTransport {
   static const MethodChannel _channel = MethodChannel('open_imagine/native');
@@ -48,6 +60,8 @@ class FFIPipeTransport implements PipeTransport {
   _Start? _start;
   _Stop? _stop;
   _DeviceKey? _deviceKey;
+  _Endpoint? _endpoint;
+  _Refusal? _refusal;
   Future<String>? _identityInProgress;
   bool _running = false;
   int _generation = 0;
@@ -91,6 +105,56 @@ class FFIPipeTransport implements PipeTransport {
     _deviceKey = library.lookupFunction<_DeviceKeyNative, _DeviceKey>(
       'oi_pipe_device_key',
     );
+    // A library older than the app lacks these. endpointId reports it, and a
+    // refusal reads as none, which shows the plain offline state as before.
+    try {
+      _endpoint = library.lookupFunction<_EndpointNative, _Endpoint>(
+        'oi_ticket_endpoint',
+      );
+    } on ArgumentError {
+      _endpoint = null;
+    }
+    try {
+      _refusal = library.lookupFunction<_RefusalNative, _Refusal>(
+        'oi_pipe_refusal',
+      );
+    } on ArgumentError {
+      _refusal = null;
+    }
+  }
+
+  @override
+  Future<String?> endpointId(String ticket) async {
+    await _load();
+    final read = _endpoint;
+    if (read == null) {
+      throw StateError('The pipe library is too old to read a ticket.');
+    }
+    final text = ticket.toNativeUtf8();
+    final output = malloc<Uint8>(64);
+    try {
+      if (read(text, output, 64) != 0) return null;
+      return String.fromCharCodes(output.asTypedList(64));
+    } finally {
+      malloc.free(output);
+      malloc.free(text);
+    }
+  }
+
+  @override
+  Future<String?> refusal() async {
+    await _load();
+    final read = _refusal;
+    if (read == null) return null;
+    const length = 512;
+    final output = malloc<Uint8>(length);
+    try {
+      final count = read(output, length);
+      if (count <= 0) return null;
+      return utf8.decode(output.asTypedList(count), allowMalformed: true);
+    } finally {
+      malloc.free(output);
+    }
   }
 
   @override

@@ -4,6 +4,14 @@ import 'package:flutter/material.dart';
 import 'connection_recovery.dart';
 import 'l10n/app_localizations.dart';
 
+/// Another saved studio the sheet can switch to, with its label already worded.
+class SwitchTarget {
+  const SwitchTarget(this.endpoint, this.label);
+
+  final String endpoint;
+  final String label;
+}
+
 /// The sheet that Settings > Phone > Connection options opens: the connection's
 /// state and what to do with it.
 class ConnectionSheet extends StatelessWidget {
@@ -13,11 +21,17 @@ class ConnectionSheet extends StatelessWidget {
     required this.onScan,
     required this.onCopy,
     required this.onDisconnect,
+    this.others = const [],
+    this.onSwitch,
   });
 
   /// The same state the recovery banner shows.
   final StudioReach state;
   final VoidCallback onScan, onCopy, onDisconnect;
+
+  /// The other saved studios, and what a tap on one of them does.
+  final List<SwitchTarget> others;
+  final void Function(String endpoint)? onSwitch;
 
   static const _line = Color(0xFFC7C1B8);
   static const _ink = Color(0xFF111111);
@@ -55,8 +69,9 @@ class ConnectionSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = AppLocalizations.of(context);
+    // Each saved studio adds a row, so the sheet scrolls instead of overflowing.
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -95,6 +110,11 @@ class ConnectionSheet extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             _row(label: text.scanNewCode, onTap: onScan),
+            for (final other in others)
+              _row(
+                label: text.switchTo(other.label),
+                onTap: () => onSwitch?.call(other.endpoint),
+              ),
             _row(label: text.copyConnectionCode, onTap: onCopy),
             _row(
               label: text.disconnect,
@@ -120,6 +140,7 @@ class ConnectionSheetDoor {
     BuildContext page, {
     required ValueListenable<StudioReach> state,
     required Future<void> Function() copy,
+    List<SwitchTarget> others = const [],
   }) async {
     if (_open || !page.mounted) return;
     _open = true;
@@ -128,11 +149,13 @@ class ConnectionSheetDoor {
         context: page,
         backgroundColor: Theme.of(page).colorScheme.surface,
         showDragHandle: true,
+        isScrollControlled: true,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
         ),
         builder: (sheet) {
-          // The home screen acts on the studio page's result: scan or disconnect.
+          // The home screen acts on the studio page's result: scan, switch or
+          // disconnect.
           void closeAnd(String action) {
             Navigator.of(sheet).pop();
             if (page.mounted) Navigator.of(page).pop(action);
@@ -148,6 +171,8 @@ class ConnectionSheetDoor {
                 if (sheet.mounted) Navigator.of(sheet).pop();
               },
               onDisconnect: () => closeAnd('disconnect'),
+              others: others,
+              onSwitch: (endpoint) => closeAnd('switch:$endpoint'),
             ),
           );
         },

@@ -50,5 +50,11 @@
   "showOptions": "顯示選項",
   "connection": "連線",
   "copyConnectionCode": "複製連線代碼",
-  "connectionCodeCopied": "已複製連線代碼。"
+  "connectionCodeCopied": "已複製連線代碼。",
+  "studioUnnamed": "工作室 {shortId}",
+  "returnTo": "回到 {studio}",
+  "switchTo": "切換到 {studio}",
+  "removeStudio": "移除 {studio}",
+  "studioRemovedPhone": "這個工作室已移除這支手機。",
+  "studioRemovedDetail": "在工作室掃描新的 QR code，重新配對。"
 }

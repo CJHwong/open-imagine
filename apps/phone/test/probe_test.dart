@@ -76,4 +76,33 @@ void outcomeTests() {
 
     expect(await readOutcome(server.port), isNull);
   });
+
+  test(
+    'the studio host comes from health, and an old studio has none',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var body = '{"ok":true,"host":"Office-Mac.local"}';
+      var status = 200;
+      final paths = <String>[];
+      server.listen((request) async {
+        paths.add(request.uri.path);
+        request.response.statusCode = status;
+        request.response.write(body);
+        await request.response.close();
+      });
+      expect(await readStudioHost(server.port), 'Office-Mac.local');
+      body = '{"ok":true}';
+      expect(await readStudioHost(server.port), isNull);
+      body = 'not json';
+      expect(await readStudioHost(server.port), isNull);
+      status = 404;
+      body = '{"host":"ignored"}';
+      expect(await readStudioHost(server.port), isNull);
+      expect(paths.toSet(), {'/api/v1/health'});
+      final port = server.port;
+      await server.close(force: true);
+      expect(await readStudioHost(port), isNull);
+    },
+  );
 }
