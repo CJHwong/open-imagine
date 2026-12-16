@@ -42,6 +42,13 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "nativeLibraryDir") {
                     result.success(applicationInfo.nativeLibraryDir)
+                } else if (call.method == "deviceName") {
+                    // The name the person gave the phone, shown on the studio's device list.
+                    val named = android.provider.Settings.Global.getString(
+                        contentResolver,
+                        android.provider.Settings.Global.DEVICE_NAME,
+                    )
+                    result.success(named ?: android.os.Build.MODEL)
                 } else {
                     result.notImplemented()
                 }

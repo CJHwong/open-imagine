@@ -9,9 +9,13 @@ class EnrollmentPage extends StatefulWidget {
     super.key,
     required this.invite,
     required this.deviceKey,
+    this.deviceName,
   });
   final EnrollmentInvitation invite;
   final Future<String> Function() deviceKey;
+
+  /// The name the studio shows for this phone. Tests replace it.
+  final Future<String> Function()? deviceName;
 
   @override
   State<EnrollmentPage> createState() => _EnrollmentPageState();
@@ -31,10 +35,11 @@ class _EnrollmentPageState extends State<EnrollmentPage> {
   Future<void> _enroll() async {
     try {
       final key = await widget.deviceKey();
+      final label = await (widget.deviceName ?? readDeviceName)();
       if (!mounted) return;
       final pairing = await _client.enroll(key, (value) {
         if (mounted) setState(() => _fingerprint = value);
-      });
+      }, label: label);
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.of(context).pop<Pairing>(pairing);
       }
