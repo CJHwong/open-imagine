@@ -2,7 +2,10 @@
 
 # `prek install` installs only the pre-commit hook type by default, which would
 # leave the commit-msg guard below installed but never run.
-default_install_hook_types: [pre-commit, commit-msg]
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# A hook with no `stages` runs at commit only. Without this line, every hook
+# would run again at pre-push, beside the macOS gate that already covers them.
+default_stages: [pre-commit]
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -75,3 +78,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^plugins/open-imagine/skills/studio-video/scripts/.*\.py$
+      # Hosted macOS runners are often unavailable, so branch protection requires
+      # macos-local, which this hook posts after the `lint and tests` steps pass here.
+      - id: macos-local
+        name: macOS gate (posts macos-local)
+        entry: bash scripts/local-check.sh macos-local bash scripts/macos-gate.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
