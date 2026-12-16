@@ -66,6 +66,9 @@ transport = "dumbpipe"
 allow = []
 # The port the phone must reach. Keep it equal to the studio's --port.
 studio_port = 8765
+# The loopback port the phone pipe forwards to. It has no /connect route.
+# Unset means ten above --port.
+# phone_port = 8775
 # Blank runs the precompiled binary in studio/l4_frameworks_and_drivers/bin.
 dumbpipe_path = ""
 identity_path = "~/.config/open-imagine/dumbpipe-identity"
