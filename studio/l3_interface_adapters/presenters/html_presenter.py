@@ -63,8 +63,11 @@ class HtmlPresenter:
         view: StudioView,
         workspaces: Mapping[str, bool] | None = None,
         locale: str = DEFAULT_LOCALE,
+        phone_view: bool = False,
     ) -> str:
-        """`workspaces` says which optional workspaces this studio offers, so the
+        """`phone_view` marks the page the phone pipe reaches, which hides phone pairing.
+
+        `workspaces` says which optional workspaces this studio offers, so the
         page can draw all four tabs on the first paint. A studio that passes
         nothing offers neither, and the tabs stay out of the nav.
 
@@ -124,6 +127,8 @@ class HtmlPresenter:
         tag = f'<html lang="{html.escape(locale)}" data-locale="{html.escape(locale)}"'
         if locale != DEFAULT_LOCALE:
             tag += ' class="locale-pending"'
+        if phone_view:
+            tag += " data-phone-view"
         return (
             self._page.replace('<html lang="en">', tag + ">")
             .replace("__NAME__", html.escape(active.name))

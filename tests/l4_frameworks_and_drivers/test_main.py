@@ -1483,3 +1483,17 @@ def test_a_host_without_mlx_keeps_a_language_plugin_with_its_own_engine(monkeypa
         create.assert_called_once()
     finally:
         studio.shutdown()
+
+
+def test_the_phone_transport_forwards_to_the_phone_listener(tmp_path, monkeypatch):
+    """The pipe reaches the listener without /connect routes. The link keeps the studio port."""
+    from studio.l4_frameworks_and_drivers import main
+
+    assembly = Mock()
+    monkeypatch.setattr(main, "assemble_studio", assembly)
+    monkeypatch.setattr(main, "available_engines", lambda: frozenset({"mlx"}))
+    config = replace(pack_settings(tmp_path), connect_identity_path=tmp_path / "identity")
+    main.create_studio(config, stub=True, plugins=install(monkeypatch, pack_entries()), port=8766)
+    connect = assembly.call_args.kwargs["connect"]
+    assert connect._phone_port == 8776
+    assert connect.status().port == 8766

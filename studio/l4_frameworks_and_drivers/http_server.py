@@ -219,6 +219,9 @@ def unexpected_answer(path: str) -> dict[str, str]:
 class StudioHTTPServer(ThreadingHTTPServer):
     expire: Callable[[], None]
     _next_expiry_check = 0.0
+    # Set on the listener the phone pipe forwards to: the studio port the phone binds on its
+    # own side, which its Host header names. That listener serves no /connect route.
+    phone_host_port: int | None = None
 
     def server_bind(self) -> None:
         """Bind without asking a resolver to name this address.
@@ -279,6 +282,9 @@ def make_handler(
                 self._send("forbidden", status=403, content_type="text/plain")
                 return
             path = urlsplit(self.path).path
+            if path.startswith("/connect/") and self._phone_view():
+                self._send("forbidden", status=403, content_type="text/plain")
+                return
             if path == "/connect/status":
                 if not self._refused_private_key():
                     self._connect_status()
@@ -311,6 +317,7 @@ def make_handler(
                             cookie=self.headers.get("Cookie"),
                             accept_language=self.headers.get("Accept-Language"),
                         ),
+                        phone_view=self._phone_view(),
                     )
                 )
             elif path == "/api/docs":
@@ -365,6 +372,9 @@ def make_handler(
                 self._send("forbidden", status=403, content_type="text/plain")
                 return
             path = urlsplit(self.path).path
+            if path.startswith("/connect/") and self._phone_view():
+                self._send("forbidden", status=403, content_type="text/plain")
+                return
             if path.startswith("/api/v1/"):
                 self._api_post(path)
                 return
@@ -375,6 +385,9 @@ def make_handler(
                 return
             if path in ("/connect/start", "/connect/stop", "/connect/refresh"):
                 self._change_connect(path)
+                return
+            if path == "/connect/devices/remove":
+                self._remove_device()
                 return
             if path == "/image/normalize":
                 self._normalize_image()
@@ -468,6 +481,10 @@ def make_handler(
             except StudioError as error:
                 self._send_json({"error": str(error), **refusal_fields(error)}, status=503)
 
+        def _phone_view(self) -> bool:
+            """True on the listener the phone pipe forwards to."""
+            return getattr(self.server, "phone_host_port", None) is not None
+
         def _local_operator(self) -> bool:
             host = self.headers.get("Host", "")
             port = self.connection.getsockname()[1]
@@ -522,8 +539,28 @@ def make_handler(
                     "devices": devices,
                     "active": sum(1 for device in devices if device.get("active")),
                     "total": len(devices),
+                    "phones": [] if connect is None else connect.paired_devices(),
                 }
             )
+
+        def _remove_device(self) -> None:
+            """Forget one paired phone. Only someone at this computer may do it."""
+            if connect is None:
+                self._send("The phone connection is off.", status=404, content_type="text/plain")
+                return
+            if not self._local_operator():
+                self._send_json({"error": "Remove a phone on this computer."}, status=403)
+                return
+            try:
+                key = self._read_json(include_identity=False).get("key")
+                if not isinstance(key, str) or not key:
+                    raise InvalidJob("A phone key is required.")
+                connect.remove_device(key)
+                self._send_json({"phones": connect.paired_devices()})
+            except InvalidJob as error:
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=400)
+            except StudioError as error:
+                self._send_json({"error": str(error), **refusal_fields(error)}, status=409)
 
         def _change_connect(self, path: str) -> None:
             if connect is None:
@@ -581,6 +618,7 @@ def make_handler(
                 return
             readers = {
                 "/api/v1/openapi.json": api.openapi,
+                "/api/v1/health": lambda: {"ok": True, "host": socket.gethostname()},
                 "/api/v1/studio": api.studio,
                 "/api/v1/settings": api.settings,
                 "/api/v1/model-storage": api.model_storage,
@@ -1028,6 +1066,8 @@ def make_handler(
             if len(hosts) != 1 or not isinstance(self.server.server_address, tuple):
                 return False
             bound, port = self.server.server_address[:2]
+            # The phone names the port it bound on its own side, not this listener's port.
+            port = getattr(self.server, "phone_host_port", None) or port
             if bound in ("0.0.0.0", "::"):
                 bound = self.connection.getsockname()[0]
             trusted = {f"{bound}:{port}", f"[{bound}]:{port}", f"localhost:{port}"}

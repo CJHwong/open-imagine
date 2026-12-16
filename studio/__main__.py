@@ -18,6 +18,7 @@ import argparse
 import os
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,7 +28,7 @@ from studio.l3_interface_adapters.gateways.model_catalog.registry import builtin
 from studio.l3_interface_adapters.gateways.model_catalog.rewriter_cache_status import (
     rewriter_cache_line as rewriter_cache_line,
 )
-from studio.l4_frameworks_and_drivers.config import ConfigError, load_config
+from studio.l4_frameworks_and_drivers.config import ConfigError, load_config, phone_listener_port
 from studio.l4_frameworks_and_drivers.connect import pair_url, qr_terminal
 from studio.l4_frameworks_and_drivers.engines import EngineUnavailable
 from studio.l4_frameworks_and_drivers.http_server import StudioHTTPServer
@@ -272,6 +273,7 @@ def main():
     # interrupt Ctrl-C does, and the one finally below closes both, whether the start
     # failed at the port, at the phone listener or after serving for hours.
     server = None
+    phone = None
     previous = [(number, signal.signal(number, stop_on_signal)) for number in STOP_SIGNALS]
     try:
         # Bind before loading. The weights take a minute, and a busy port found
@@ -281,6 +283,7 @@ def main():
             server = StudioHTTPServer((args.host, args.port), studio.handler)
         except OSError as error:
             sys.exit(f"Cannot bind {args.host}:{args.port} ({error}). Pass --port for a free one.")
+        phone = serve_phone(studio, phone_listener_port(config, args.port), args.port)
         rewriters = rewriter_cache_line(config)
         if rewriters:
             print(rewriters, flush=True)
@@ -316,11 +319,34 @@ def main():
         ignore_repeats()
         try:
             studio.shutdown()
+            if phone is not None:
+                phone.shutdown()
+                phone.server_close()
             if server is not None:
                 server.server_close()
         finally:
             for number, handler in previous:
                 signal.signal(number, handler)
+
+
+def serve_phone(studio, phone_port: int, studio_port: int) -> StudioHTTPServer | None:
+    """Open the loopback listener the phone pipe forwards to, when phone access exists.
+
+    It serves the same page and API with no /connect route, so a paired phone cannot stop
+    phone access, rotate its code or read the pairing QR. It is bound at start even with
+    phone access off, because approving a phone on the page starts the pipe.
+    """
+    if getattr(studio, "connect", None) is None:
+        return None
+    try:
+        phone = StudioHTTPServer(("127.0.0.1", phone_port), studio.handler)
+    except OSError as error:
+        sys.exit(f"Cannot bind 127.0.0.1:{phone_port} for the phone ({error}). Set connect.phone_port in studio.toml.")
+    phone.phone_host_port = studio_port
+    # The owner listener already expires old operations once a minute.
+    phone.expire = lambda: None
+    threading.Thread(target=phone.serve_forever, daemon=True).start()
+    return phone
 
 
 if __name__ == "__main__":

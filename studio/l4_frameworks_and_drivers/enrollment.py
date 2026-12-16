@@ -111,10 +111,13 @@ class Enrollment:
         self._result = ""
         self._uri = ""
         self._thread: threading.Thread | None = None
+        self._on_request: Callable[[str, str], None] | None = None
 
     @classmethod
-    def start(cls, scheme: str) -> Enrollment:
+    def start(cls, scheme: str, on_request: Callable[[str, str], None] | None = None) -> Enrollment:
+        """`on_request` hears the label and fingerprint of the phone that claims the invitation."""
         invite = cls()
+        invite._on_request = on_request
         try:
             host = _lan_ipv4()
             tls, pin = _tls()
@@ -178,6 +181,8 @@ class Enrollment:
             self._fingerprint = hashlib.sha256(bytes.fromhex(key)).hexdigest()[:12]
             self._request_id = secrets.token_urlsafe(16)
             self._receipt = secrets.token_urlsafe(32)
+            if self._on_request is not None:
+                self._on_request(self._label, self._fingerprint)
             return {
                 "state": "pending",
                 "requestId": self._request_id,

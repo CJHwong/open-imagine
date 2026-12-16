@@ -562,3 +562,46 @@ def test_default_language_model_must_be_a_nonblank_id(tmp_path, value):
 
     with pytest.raises(ConfigError, match=r"default_language_model in studio\.toml must be a model id"):
         load_config(path)
+
+
+def test_the_phone_listener_port_defaults_to_ten_above_the_studio_port(tmp_path):
+    from studio.l4_frameworks_and_drivers.config import phone_listener_port
+
+    config = load_config(write(tmp_path, SETTINGS))
+
+    assert config.connect_phone_port is None
+    assert phone_listener_port(config, 8765) == 8775
+    assert phone_listener_port(config, 8766) == 8776
+
+
+def test_a_configured_phone_listener_port_is_used(tmp_path):
+    from studio.l4_frameworks_and_drivers.config import phone_listener_port
+
+    config = load_config(write(tmp_path, SETTINGS + "\n[connect]\nphone_port = 9100\n"))
+
+    assert config.connect_phone_port == 9100
+    assert phone_listener_port(config, 8765) == 9100
+
+
+@pytest.mark.parametrize("value", ["0", "70000", '"8775"', "true"])
+def test_a_phone_listener_port_outside_the_port_range_is_refused(tmp_path, value):
+    with pytest.raises(ConfigError, match=r"connect\.phone_port"):
+        load_config(write(tmp_path, SETTINGS + f"\n[connect]\nphone_port = {value}\n"))
+
+
+def test_the_phone_listener_cannot_share_the_studio_port(tmp_path):
+    from studio.l4_frameworks_and_drivers.config import phone_listener_port
+
+    config = load_config(write(tmp_path, SETTINGS + "\n[connect]\nphone_port = 8765\n"))
+
+    with pytest.raises(ConfigError, match=r"connect\.phone_port"):
+        phone_listener_port(config, 8765)
+    assert phone_listener_port(config, 9000) == 8765
+
+
+def test_a_studio_port_near_the_top_wraps_its_phone_listener_below_it(tmp_path):
+    from studio.l4_frameworks_and_drivers.config import phone_listener_port
+
+    config = load_config(write(tmp_path, SETTINGS))
+
+    assert phone_listener_port(config, 65530) == 65520

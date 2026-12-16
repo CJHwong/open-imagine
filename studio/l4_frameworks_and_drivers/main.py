@@ -100,7 +100,7 @@ from studio.l3_interface_adapters.gateways.thread_confined_prompt_rewriter impor
 from studio.l3_interface_adapters.presenters.html_presenter import HtmlPresenter
 from studio.l3_interface_adapters.presenters.locale import LocaleCatalog
 from studio.l4_frameworks_and_drivers.build_identity import build_identity
-from studio.l4_frameworks_and_drivers.config import Config, ConfigError
+from studio.l4_frameworks_and_drivers.config import Config, ConfigError, phone_listener_port
 from studio.l4_frameworks_and_drivers.connect import DumbpipeTransport
 from studio.l4_frameworks_and_drivers.engines import EngineUnavailable, available_engines, require_engines
 from studio.l4_frameworks_and_drivers.http_server import UploadBudget, make_handler
@@ -465,10 +465,12 @@ def create_studio(
         total_memory_gib = STUB_MEMORY_GIB if stub else memory_headroom()[0] / GIB
     connect = None
     if config.connect_identity_path is not None:
+        studio_port = port or config.connect_studio_port
         connect = DumbpipeTransport(
             config.connect_dumbpipe_path or None,
             config.connect_identity_path,
-            port or config.connect_studio_port,
+            studio_port,
+            phone_port=phone_listener_port(config, studio_port),
             allow=config.connect_allow,
         )
     return assemble_studio(

@@ -218,6 +218,11 @@ GUIDANCE = {
         "The response is WAV bytes at the original rate/channels/bit depth; X-Studio-Duration reports actual length. "
         "No model is loaded. Frame cuts use round(seconds*sample_rate) and must retain at least one frame."
     ),
+    "readHealth": (
+        "Use this cheap read to check that the studio answers, for example after a phone reconnects. host is "
+        "this computer's host name, so a client that saves several studios can label each one. It loads no "
+        "model and reports no work; use readState for operations."
+    ),
     "readProgress": (
         "Use this legacy aggregate progress view only when you need the currently active sampler. "
         "Prefer readState/readOperation to track ownership, errors, cancellation, and completion for image, video, "

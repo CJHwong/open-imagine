@@ -2253,6 +2253,9 @@ def test_the_page_connect_routes_reach_the_transport():
         def devices(self):
             return [{"id": "nodeabc", "active": True, "seen": 1}]
 
+        def paired_devices(self):
+            return []
+
         def refresh(self):
             self.refreshed += 1
             return running
@@ -2316,6 +2319,9 @@ def test_the_page_device_route_lists_the_listener_devices():
         def devices(self):
             return [{"id": "nodeabc", "active": True, "seen": 2}]
 
+        def paired_devices(self):
+            return []
+
     stub = _connect_stub(Fake())
     stub._connect_devices()
     body, status, _ = stub.sent[0]
@@ -2324,11 +2330,12 @@ def test_the_page_device_route_lists_the_listener_devices():
         "devices": [{"id": "nodeabc", "active": True, "seen": 2}],
         "active": 1,
         "total": 1,
+        "phones": [],
     }
 
     stub = _connect_stub(None)
     stub._connect_devices()
-    assert json.loads(stub.sent[0][0]) == {"devices": [], "active": 0, "total": 0}
+    assert json.loads(stub.sent[0][0]) == {"devices": [], "active": 0, "total": 0, "phones": []}
 
 
 @pytest.mark.parametrize("path", ["/api/v1/state", "/connect/qr.svg", "/progress", "/"])
@@ -2553,7 +2560,7 @@ def test_a_slow_download_can_outlive_the_request_read_deadline(monkeypatch):
     import time
 
     payload = "x" * (2 * 1024 * 1024)
-    presenter = SimpleNamespace(page=lambda *args: payload, locale_for=lambda **kwargs: None)
+    presenter = SimpleNamespace(page=lambda *args, **kwargs: payload, locale_for=lambda **kwargs: None)
     controller = SimpleNamespace(page=lambda: None)
     handler = cast(Any, http_server.make_handler(cast(Any, controller), cast(Any, presenter)))
     monkeypatch.setattr(http_server, "REQUEST_READ_TIMEOUT_SECONDS", 0.02)
@@ -3294,3 +3301,109 @@ def test_a_socket_that_cannot_be_polled_reads_as_a_disconnected_caller(prompt_st
     handler.connection = connection
 
     assert handler._prompt_disconnected() is True
+
+
+def phone_server(handler, studio_port: int) -> http_server.StudioHTTPServer:
+    """The listener the pipe forwards to. The phone names the studio port in its Host header,
+    because it binds that port on its own side."""
+    server = http_server.StudioHTTPServer(("127.0.0.1", 0), handler)
+    server.phone_host_port = studio_port
+    server.expire = lambda: None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_the_phone_listener_serves_the_page_with_its_flag_and_no_connect_route(served):
+    studio, owner = served[0], served[1]
+    studio_port = owner.server_address[1]
+    phone = phone_server(studio.handler, studio_port)
+    try:
+        host = {"Host": f"127.0.0.1:{studio_port}"}
+        code, _, page = call(phone, "/", **host)
+        assert code == 200 and "data-phone-view" in page
+        assert "data-phone-view" not in call(owner, "/")[2]
+        assert call(phone, "/api/v1/studio", **host)[0] == 200
+        assert call(phone, "/page/page.css", **host)[0] == 200
+        assert call(phone, "/", Host=f"127.0.0.1:{phone.server_address[1]}")[0] == 403
+        for path in ("/connect/status", "/connect/devices", "/connect/qr.svg", "/connect/pair/status"):
+            assert call(phone, path, **host)[0] == 403, path
+        for path in ("/connect/start", "/connect/stop", "/connect/refresh", "/connect/pair/start"):
+            assert call(phone, path, b"", **host)[0] == 403, path
+        assert call(phone, "/connect/devices/remove", b"{}", **host, **{"Content-Type": "application/json"})[0] == 403
+    finally:
+        phone.shutdown()
+        phone.server_close()
+
+
+def test_the_phone_listener_refuses_every_connect_route_even_with_a_transport():
+    connect = Mock()
+    connect.status.return_value.running = True
+    connect.has_devices.return_value = True
+    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=connect)
+    phone = phone_server(handler, 8765)
+    try:
+        host = {"Host": "127.0.0.1:8765"}
+        assert call(phone, "/connect/status", **host)[0] == 403
+        assert call(phone, "/connect/stop", b"", **host)[0] == 403
+        assert call(phone, "/connect/refresh", b"", **host)[0] == 403
+        connect.stop.assert_not_called()
+        connect.refresh.assert_not_called()
+    finally:
+        phone.shutdown()
+        phone.server_close()
+
+
+def test_health_names_this_host(served):
+    code, _, body = call(served[1], "/api/v1/health")
+    assert code == 200
+    assert json.loads(body) == {"ok": True, "host": socket.gethostname()}
+
+
+def test_the_device_route_lists_paired_phones():
+    phones = [{"key": "a" * 64, "label": "Pixel 9", "fingerprint": "abc", "source": "paired"}]
+
+    class Fake:
+        def devices(self):
+            return []
+
+        def paired_devices(self):
+            return phones
+
+    stub = _connect_stub(Fake())
+    stub._connect_devices()
+    assert json.loads(stub.sent[0][0])["phones"] == phones
+    stub = _connect_stub(None)
+    stub._connect_devices()
+    assert json.loads(stub.sent[0][0])["phones"] == []
+
+
+def test_removing_a_phone_is_a_local_operator_action():
+    connect = Mock()
+    connect.paired_devices.return_value = []
+    handler = http_server.make_handler(cast(Any, None), cast(Any, None), connect=connect)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            route = "/connect/devices/remove"
+            json_type = {"Content-Type": "application/json"}
+            body = json.dumps({"key": "a" * 64}).encode()
+            code, _, answer = call(server, route, body, **json_type)
+            assert code == 200 and json.loads(answer) == {"phones": []}
+            connect.remove_device.assert_called_once_with("a" * 64)
+            for bad in (b"[]", b"{}", b'{"key": 3}'):
+                assert call(server, route, bad, **json_type)[0] == 400
+            for headers in ({"X-Forwarded-For": "10.0.0.1"}, {"Sec-Fetch-Site": "cross-site"}):
+                assert call(server, route, body, **json_type, **headers)[0] == 403
+            connect.remove_device.side_effect = StudioError("This phone is not paired.")
+            code, _, answer = call(server, route, body, **json_type)
+            assert code == 409 and "not paired" in answer
+            assert call(server, route, body, **json_type, **{"X-Studio-Private-Key": "k" * 32})[0] == 400
+        finally:
+            server.shutdown()
+    disabled = http_server.make_handler(cast(Any, None), cast(Any, None))
+    with ThreadingHTTPServer(("127.0.0.1", 0), disabled) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            assert call(server, "/connect/devices/remove", b"{}", **{"Content-Type": "application/json"})[0] == 404
+        finally:
+            server.shutdown()
