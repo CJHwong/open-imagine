@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:open_imagine_phone/scanner.dart';
 import 'package:open_imagine_phone/l10n/app_localizations.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_imagine_phone/enrollment.dart';
 import 'package:open_imagine_phone/pairing.dart';
@@ -76,4 +77,29 @@ void main() {
       expect(scanned, invite());
     },
   );
+
+  test('the phone sends its own name, within the studio limits', () {
+    expect(phoneLabel('Hoss Z Fold6'), 'Hoss Z Fold6');
+    expect(phoneLabel('  SM-F9560  '), 'SM-F9560');
+    expect(phoneLabel(null), 'Android phone');
+    expect(phoneLabel(''), 'Android phone');
+    expect(phoneLabel('tab\tname'), 'Android phone');
+    expect(phoneLabel('x' * 81), 'Android phone');
+    expect(phoneLabel('x' * 80), 'x' * 80);
+  });
+
+  test('the device name comes from the native channel, or a default', () async {
+    const channel = MethodChannel('open_imagine/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      return call.method == 'deviceName' ? 'Galaxy Z Fold6' : null;
+    });
+    expect(await readDeviceName(), 'Galaxy Z Fold6');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'missing');
+    });
+    expect(await readDeviceName(), 'Android phone');
+  });
 }

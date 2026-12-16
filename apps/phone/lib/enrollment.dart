@@ -3,8 +3,35 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 
 import 'pairing.dart';
+
+/// The label a studio shows for a phone that names nothing usable.
+const _defaultLabel = 'Android phone';
+
+/// The phone's name as the studio accepts it: trimmed, printable, 1 to 80
+/// characters. Anything else falls back to a plain default.
+String phoneLabel(String? raw) {
+  final name = raw?.trim() ?? '';
+  if (name.isEmpty || name.length > 80) return _defaultLabel;
+  if (name.contains(RegExp(r'[\x00-\x1f\x7f]'))) return _defaultLabel;
+  return name;
+}
+
+/// The name the person gave this phone in Android settings, or its model.
+Future<String> readDeviceName() async {
+  try {
+    final name = await const MethodChannel(
+      'open_imagine/native',
+    ).invokeMethod<String>('deviceName');
+    return phoneLabel(name);
+  } on PlatformException {
+    return _defaultLabel;
+  } on MissingPluginException {
+    return _defaultLabel;
+  }
+}
 
 class EnrollmentInvitation {
   const EnrollmentInvitation._(this.host, this.port, this._token, this._pin);
@@ -135,8 +162,9 @@ class EnrollmentClient {
 
   Future<Pairing> enroll(
     String publicKey,
-    void Function(String) waiting,
-  ) async {
+    void Function(String) waiting, {
+    String label = _defaultLabel,
+  }) async {
     final hex = publicKey;
     if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hex)) {
       throw const FormatException();
@@ -152,7 +180,7 @@ class EnrollmentClient {
     final pending = await _post('/pair/request', {
       'token': invitation._token,
       'publicKey': hex.toLowerCase(),
-      'label': 'Android phone',
+      'label': phoneLabel(label),
     });
     final id = pending['requestId'],
         receipt = pending['receipt'],
