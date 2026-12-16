@@ -36,6 +36,84 @@ struct Pipe {
 static PIPE: Mutex<Option<Pipe>> = Mutex::new(None);
 static INIT: Once = Once::new();
 
+/// The studio's last refusal of this phone, such as "device not enrolled". The
+/// app reads it when the studio stops answering, so a removed phone is not shown
+/// as merely offline. Stopping the pipe clears it.
+static REFUSAL: Mutex<Option<String>> = Mutex::new(None);
+
+/// The close code the studio listener uses for a phone that is not on its list.
+const REFUSED: u32 = 1;
+
+fn record_refusal(reason: String) {
+    *REFUSAL.lock().unwrap_or_else(|p| p.into_inner()) = Some(reason);
+}
+
+/// The reason of a close that refuses this phone, or None for any other end.
+fn refusal_of(error: &iroh::endpoint::ConnectionError) -> Option<String> {
+    match error {
+        iroh::endpoint::ConnectionError::ApplicationClosed(close)
+            if close.error_code == REFUSED.into() =>
+        {
+            Some(String::from_utf8_lossy(&close.reason).into_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Copy the last refusal text into `output`. Returns its byte length, 0 when
+/// there is none, and -1 on bad arguments. A longer text is cut at `length`.
+///
+/// # Safety
+/// `output` must be valid for `length` bytes when non-null.
+#[no_mangle]
+pub unsafe extern "C" fn oi_pipe_refusal(output: *mut u8, length: usize) -> c_int {
+    if output.is_null() || length == 0 {
+        return -1;
+    }
+    let refusal = REFUSAL.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let Some(text) = refusal else {
+        return 0;
+    };
+    let count = text.len().min(length).min(c_int::MAX as usize);
+    // SAFETY: the caller guarantees `length` writable bytes and count <= length.
+    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), output, count) };
+    count as c_int
+}
+
+/// Copy the endpoint id of `ticket` into `output` as 64 hexadecimal bytes.
+/// Returns 0 on success, -1 on bad arguments, -2 for text that is not UTF-8,
+/// and -3 for text that is not an endpoint ticket. The phone keys a saved
+/// studio by this id, because the ticket text changes with relays and
+/// addresses while the studio stays the same.
+///
+/// # Safety
+/// `ticket` must be null-terminated, and `output` must be valid for `length` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn oi_ticket_endpoint(
+    ticket: *const c_char,
+    output: *mut u8,
+    length: usize,
+) -> c_int {
+    if ticket.is_null() || output.is_null() || length < 64 {
+        return -1;
+    }
+    let Ok(text) = (unsafe { CStr::from_ptr(ticket) }).to_str() else {
+        return -2;
+    };
+    let Some(id) = ticket_endpoint(text) else {
+        return -3;
+    };
+    // SAFETY: the caller guarantees `length` >= 64 writable bytes and the id is 64 bytes.
+    unsafe { std::ptr::copy_nonoverlapping(id.as_ptr(), output, 64) };
+    0
+}
+
+fn ticket_endpoint(text: &str) -> Option<String> {
+    let ticket = text.parse::<EndpointTicket>().ok()?;
+    let id = ticket.endpoint_addr().id.to_string();
+    (id.len() == 64).then_some(id)
+}
+
 /// Return the device public key as 64 hexadecimal bytes.
 ///
 /// # Safety
@@ -163,6 +241,7 @@ pub extern "C" fn oi_pipe_stop() {
         pipe.runtime
             .shutdown_timeout(std::time::Duration::from_secs(1));
     }
+    *REFUSAL.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 async fn run(
@@ -340,6 +419,15 @@ impl Studio {
             connection.clone(),
             "connection".to_string(),
         ));
+        // The studio accepts the handshake, then closes a phone that is not on its
+        // list. Keep that reason for the app.
+        let watched = connection.clone();
+        tokio::spawn(async move {
+            if let Some(reason) = refusal_of(&watched.closed().await) {
+                log::line(&format!("the studio refused this phone: {reason}"));
+                record_refusal(reason);
+            }
+        });
         let pair = connection.open_bi().await?;
         *slot = Some(connection);
         Ok(pair)
@@ -357,6 +445,85 @@ async fn forward(tcp: tokio::net::TcpStream, studio: &Studio) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{asker_left, Awake, PAUSED_AFTER_MS};
+
+    /// Two tickets for one studio with different addresses share one id, so a
+    /// saved studio keyed by that id survives a relay or address change.
+    #[test]
+    fn a_ticket_endpoint_ignores_addresses() {
+        use iroh::{EndpointAddr, SecretKey, TransportAddr};
+        use iroh_tickets::endpoint::EndpointTicket;
+        use std::str::FromStr;
+
+        let key = SecretKey::from_str(&"07".repeat(32)).expect("a valid test key");
+        let bare = EndpointTicket::new(EndpointAddr::new(key.public())).to_string();
+        let addressed = EndpointTicket::new(EndpointAddr::from_parts(
+            key.public(),
+            [TransportAddr::Ip(
+                "192.0.2.1:4433".parse().expect("an address"),
+            )],
+        ))
+        .to_string();
+        assert_ne!(bare, addressed);
+        let id = super::ticket_endpoint(&bare).expect("the bare ticket parses");
+        assert_eq!(id, key.public().to_string());
+        assert_eq!(super::ticket_endpoint(&addressed), Some(id.clone()));
+        assert_eq!(super::ticket_endpoint("endpointnot-a-ticket"), None);
+
+        let text = std::ffi::CString::new(bare).expect("no interior null");
+        let mut output = [0u8; 64];
+        // SAFETY: the ticket is null-terminated and the output holds 64 bytes.
+        let result =
+            unsafe { super::oi_ticket_endpoint(text.as_ptr(), output.as_mut_ptr(), output.len()) };
+        assert_eq!(result, 0);
+        assert_eq!(std::str::from_utf8(&output).expect("hex"), id);
+        // SAFETY: a short output is refused before anything is written.
+        let short = unsafe { super::oi_ticket_endpoint(text.as_ptr(), output.as_mut_ptr(), 63) };
+        assert_eq!(short, -1);
+        let bad = std::ffi::CString::new("endpointnot-a-ticket").expect("no interior null");
+        // SAFETY: as above.
+        let refused = unsafe { super::oi_ticket_endpoint(bad.as_ptr(), output.as_mut_ptr(), 64) };
+        assert_eq!(refused, -3);
+    }
+
+    /// The studio closes an unknown phone's connection with code 1 and a reason.
+    /// Only that close is a refusal; a pause or a lost network is not.
+    #[test]
+    fn only_the_studio_refusal_is_kept() {
+        use iroh::endpoint::{ApplicationClose, ConnectionError};
+        let close = |code: u32, reason: &str| {
+            ConnectionError::ApplicationClosed(ApplicationClose {
+                error_code: code.into(),
+                reason: reason.as_bytes().to_vec().into(),
+            })
+        };
+        assert_eq!(
+            super::refusal_of(&close(1, "device not enrolled")),
+            Some("device not enrolled".to_string())
+        );
+        assert_eq!(super::refusal_of(&close(0, "paused")), None);
+        assert_eq!(super::refusal_of(&ConnectionError::TimedOut), None);
+    }
+
+    #[test]
+    fn a_refusal_is_read_back_and_cleared_on_stop() {
+        let read = |length: usize| {
+            let mut output = vec![0u8; length];
+            // SAFETY: the output holds `length` bytes.
+            let count = unsafe { super::oi_pipe_refusal(output.as_mut_ptr(), length) };
+            output.truncate(count.max(0) as usize);
+            (count, String::from_utf8(output).expect("utf-8"))
+        };
+        super::record_refusal("device not enrolled".into());
+        assert_eq!(read(256), (19, "device not enrolled".into()));
+        assert_eq!(read(6), (6, "device".into()));
+        super::oi_pipe_stop();
+        assert_eq!(read(256), (0, String::new()));
+        // SAFETY: a null output is refused.
+        assert_eq!(
+            unsafe { super::oi_pipe_refusal(std::ptr::null_mut(), 8) },
+            -1
+        );
+    }
 
     #[test]
     fn a_gap_between_ticks_marks_one_pause() {
