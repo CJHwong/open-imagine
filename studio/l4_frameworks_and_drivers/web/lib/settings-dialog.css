@@ -542,8 +542,14 @@
    read, so the pairing card stays on a computer: hidden in the Android app at any width, and on
    a touch screen at phone width. A narrow or zoomed window on the host keeps it, since only the
    host can pair. A phone browser says where pairing happens instead. */
-:root[data-phone-app] #settings-phone-pair {
+:root[data-phone-app] #settings-phone-pair,
+:root[data-phone-view] #settings-phone-pair {
   display: none;
+}
+/* The server marks the page the phone pipe reaches. That listener refuses every pairing route,
+   so the page says where pairing happens instead of showing a button that cannot work. */
+:root[data-phone-view] #settings-phone-local {
+  display: block;
 }
 #settings-phone-local {
   display: none;
