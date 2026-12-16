@@ -5,6 +5,7 @@ enrolled device keys. The host identity file is owner-only and its key is never 
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -69,6 +70,8 @@ class ConnectTransport(Protocol):
     def pairing_approve(self, request_id: str) -> None: ...
     def pairing_cancel(self) -> None: ...
     def devices(self) -> list[dict[str, object]]: ...
+    def paired_devices(self) -> list[dict[str, object]]: ...
+    def remove_device(self, key: str) -> None: ...
     def preflight(self) -> None: ...
     def start(self) -> ConnectStatus: ...
     def refresh(self) -> ConnectStatus: ...
@@ -87,6 +90,7 @@ class DumbpipeTransport:
         identity_path: Path,
         studio_port: int,
         *,
+        phone_port: int | None = None,
         allow: tuple[str, ...] = (),
         settle: float = 0.3,
         wait: float = 5.0,
@@ -94,8 +98,15 @@ class DumbpipeTransport:
         self._binary = str(binary or bundled_binary())
         self._identity_path = identity_path
         self._studio_port = studio_port
+        # The listener forwards here. The phone still binds `studio_port` on its own side,
+        # because the pairing link names it, so a saved pairing keeps working.
+        self._phone_port = phone_port or studio_port
         self._allow = allow
         self._device_dir = identity_path.with_name(identity_path.name + ".phones")
+        # Names and pairing times, beside the key files. The key files alone decide who
+        # may connect, so a lost or broken record only loses the names.
+        self._record_path = identity_path.with_name(identity_path.name + ".phones.json")
+        self._log_path = identity_path.parent / "pairing.log"
         self._enrollment: Enrollment | None = None
         self._settle = settle
         self._wait = wait
@@ -148,7 +159,9 @@ class DumbpipeTransport:
                 return
             self.pairing_cancel()
             try:
-                self._enrollment = Enrollment.start(PAIR_SCHEME)
+                self._enrollment = Enrollment.start(
+                    PAIR_SCHEME, on_request=lambda label, print_: self._log("requested", label, print_)
+                )
             except EnrollmentError as error:
                 raise StudioError(str(error)) from error
 
@@ -164,15 +177,28 @@ class DumbpipeTransport:
     def pairing_cancel(self) -> None:
         with self._lock:
             if self._enrollment is not None:
+                waiting = self._enrollment.dashboard()
                 self._enrollment.close()
                 self._enrollment = None
+                # Closing a request the owner did not approve is the page's denial.
+                if waiting["state"] == "pending":
+                    self._log("denied", waiting["label"], waiting["fingerprint"])
 
     def pairing_approve(self, request_id: str) -> None:
         with self._lock:
             if self._enrollment is None or self._running():
                 raise StudioError("No phone is waiting for approval.")
+            pending = self._enrollment.dashboard()
+            label = str(pending.get("label", ""))
+
+            def grant(key: str) -> str:
+                url = self._grant_device(key)
+                self._remember(key, label)
+                self._log("approved", label, _fingerprint(key))
+                return url
+
             try:
-                self._enrollment.approve(request_id, self._grant_device)
+                self._enrollment.approve(request_id, grant)
             except EnrollmentError as error:
                 raise StudioError(str(error)) from error
 
@@ -216,7 +242,7 @@ class DumbpipeTransport:
                     self._binary,
                     "listen",
                     "--port",
-                    str(self._studio_port),
+                    str(self._phone_port),
                     "--identity",
                     str(self._identity_path),
                     "--allow",
@@ -259,6 +285,99 @@ class DumbpipeTransport:
                 )
             found.sort(key=lambda one: cast(float, one["seen"]))
             return found
+
+    def paired_devices(self) -> list[dict[str, object]]:
+        """Every phone that may connect: the paired ones and the keys in studio.toml."""
+        with self._lock:
+            records = self._records()
+            now = time.time()
+            found = []
+            for key in dict.fromkeys(self._known_keys()):
+                record = records.get(key, {})
+                state = self._devices.get(key)
+                found.append(
+                    {
+                        "key": key,
+                        "label": record.get("label", ""),
+                        "fingerprint": _fingerprint(key),
+                        "pairedAt": record.get("pairedAt"),
+                        "source": "config" if key in self._allow else "paired",
+                        "active": bool(state and (state["active"] or now - state["at"] < 30)),
+                        "seen": round(max(0.0, now - state["at"])) if state else None,
+                    }
+                )
+            return found
+
+    def remove_device(self, key: str) -> None:
+        """Forget one paired phone. A running listener restarts without its key, so the
+        phone is cut off at once instead of at the next start."""
+        with self._lock:
+            if key in self._allow:
+                raise StudioError("This phone is listed in connect.allow in studio.toml. Remove it there.")
+            if key not in self._known_keys():
+                raise StudioError("This phone is not paired.")
+            label = str(self._records().get(key, {}).get("label", ""))
+            try:
+                with self._device_directory() as fd:
+                    os.unlink(key, dir_fd=fd)
+            except OSError as error:
+                raise StudioError("Studio could not remove the phone key.") from error
+            self._forget(key)
+            self._log("removed", label, _fingerprint(key))
+            if not self._running():
+                return
+            self._stop_listener()
+            if self._known_keys():
+                self._start_listener(())
+
+    def _records(self) -> dict[str, dict]:
+        """The names and times of paired phones. Anything unreadable reads as no names."""
+        try:
+            loaded = json.loads(self._record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(loaded, dict):
+            return {}
+        return {
+            key: value
+            for key, value in loaded.items()
+            if isinstance(value, dict)
+            and isinstance(value.get("label"), str)
+            and isinstance(value.get("pairedAt"), int)
+        }
+
+    def _write_records(self, records: dict[str, dict]) -> None:
+        """Replace the record in one step. A failed write keeps the old names, never the keys' fate."""
+        temporary = self._record_path.with_name(self._record_path.name + f".{secrets.token_hex(4)}.tmp")
+        try:
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                json.dump(records, file)
+            os.replace(temporary, self._record_path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+
+    def _remember(self, key: str, label: str) -> None:
+        records = self._records()
+        records[key] = {"label": label, "pairedAt": int(time.time())}
+        self._write_records(records)
+
+    def _forget(self, key: str) -> None:
+        records = self._records()
+        if records.pop(key, None) is not None:
+            self._write_records(records)
+
+    def _log(self, event: str, label: str | None = None, fingerprint: str | None = None) -> None:
+        """One line per pairing decision. It names a phone by label and fingerprint only:
+        never a key, ticket, token or pin. A log that cannot be written never stops pairing."""
+        line: dict[str, object] = {"at": int(time.time()), "event": event}
+        if label is not None:
+            line.update(label=label, fingerprint=fingerprint)
+        with contextlib.suppress(OSError):
+            descriptor = os.open(self._log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(descriptor, "a", encoding="utf-8") as file:
+                file.write(json.dumps(line) + "\n")
 
     def _pipe_log(self) -> Path:
         """The listener's connection log, beside its identity. It holds no ticket, key or request."""
@@ -325,6 +444,7 @@ class DumbpipeTransport:
             except OSError as error:
                 self._error = f"Studio could not rotate the dumbpipe identity: {error}."
                 return self.status()
+            self._log("refreshed")
             return self.start()
 
     def stop(self) -> None:
@@ -390,6 +510,11 @@ class DumbpipeTransport:
         if ticket is None:
             raise StudioError("dumbpipe printed no ticket.")
         return ticket
+
+
+def _fingerprint(key: str) -> str:
+    """The short digest the pairing page and the phone both show for a key."""
+    return hashlib.sha256(bytes.fromhex(key)).hexdigest()[:12]
 
 
 def _find_ticket(output: str) -> str | None:

@@ -31,7 +31,9 @@ HOST_TABLES = {
     "memory": frozenset({"policy", "boundary_percent"}),
     "queue": frozenset({"max_size", "max_megabytes", "max_in_flight_megabytes"}),
     "private": frozenset({"max_megabytes"}),
-    "connect": frozenset({"enabled", "transport", "studio_port", "dumbpipe_path", "identity_path", "allow"}),
+    "connect": frozenset(
+        {"enabled", "transport", "studio_port", "phone_port", "dumbpipe_path", "identity_path", "allow"}
+    ),
 }
 """The tables this module owns, and the keys it reads from each."""
 
@@ -74,6 +76,8 @@ class Config:
     connect_enabled: bool = False
     connect_transport: str = "dumbpipe"
     connect_studio_port: int = 8765
+    # The loopback port the phone listener forwards to. None means ten above the studio port.
+    connect_phone_port: int | None = None
     connect_dumbpipe_path: str = ""
     connect_identity_path: Path | None = None
     connect_allow: tuple[str, ...] = ()
@@ -193,6 +197,9 @@ def load_config(
     connect_port = connect.get("studio_port", 8765)
     if type(connect_port) is not int or not 1 <= connect_port <= 65535:
         raise ConfigError("connect.studio_port in studio.toml must be a port number")
+    phone_port = connect.get("phone_port")
+    if phone_port is not None and (type(phone_port) is not int or not 1 <= phone_port <= 65535):
+        raise ConfigError("connect.phone_port in studio.toml must be a port number")
     dumbpipe_path = connect.get("dumbpipe_path", "")
     if not isinstance(dumbpipe_path, str):
         raise ConfigError("connect.dumbpipe_path in studio.toml must be a path or blank")
@@ -225,6 +232,7 @@ def load_config(
         connect_enabled=enabled_in_file,
         connect_transport=transport,
         connect_studio_port=connect_port,
+        connect_phone_port=phone_port,
         connect_dumbpipe_path=dumbpipe_path,
         connect_identity_path=None if connect_enabled is False else identity_path,
         connect_allow=tuple(allow),
@@ -311,3 +319,16 @@ def _lora_entry(entry, base: Path):
         # extension, and MLX reads the format from the extension of the name it is given.
         return {**entry, "path": os.path.abspath(base / Path(entry["path"]).expanduser())}
     return entry
+
+
+def phone_listener_port(config: Config, studio_port: int) -> int:
+    """The loopback port that serves the phone: the page and the API without /connect.
+
+    The default sits ten above the studio port, or ten below it near the top of the range.
+    """
+    port = config.connect_phone_port
+    if port is None:
+        port = studio_port + 10 if studio_port + 10 <= 65535 else studio_port - 10
+    if port == studio_port:
+        raise ConfigError("connect.phone_port in studio.toml must differ from the studio port")
+    return port

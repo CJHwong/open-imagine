@@ -612,3 +612,283 @@ def test_an_unreadable_identity_file_stops_the_listener(tmp_path):
     transport._identity_path.mkdir()
     status = transport.start()
     assert not status.running and "could not read or create its dumbpipe identity" in status.error
+
+
+OTHER_KEY = "b" * 64
+
+
+def recording(tmp_path, *, allow=(), phone_port=None) -> tuple[DumbpipeTransport, Any]:
+    """A transport whose listener writes its arguments down, so a test reads the allowlist."""
+    recorded = tmp_path / "arguments"
+    binary = fake_binary(
+        tmp_path,
+        f'case "$1" in\n'
+        f'  generate-ticket) echo "{TICKET}";;\n'
+        f'  listen) printf "%s\\n" "$@" > "{recorded}"; exec sleep 30;;\n'
+        f"esac\n",
+    )
+    transport = DumbpipeTransport(
+        str(binary), tmp_path / "identity", 8765, phone_port=phone_port, allow=allow, settle=0.05, wait=1.0
+    )
+    return transport, recorded
+
+
+def approve(transport: DumbpipeTransport, key: str, label: str = "Pixel 9") -> None:
+    transport.pairing_start()
+    invite = transport._enrollment
+    assert invite is not None
+    request = invite._request({"token": invite._token, "publicKey": key, "label": label})
+    transport.pairing_approve(request["requestId"])
+    transport.pairing_cancel()
+
+
+def fingerprint(key: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(bytes.fromhex(key)).hexdigest()[:12]
+
+
+def log_lines(tmp_path) -> list[dict]:
+    import json
+
+    path = tmp_path / "pairing.log"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_the_listener_forwards_to_the_phone_port_and_the_link_keeps_the_studio_port(tmp_path):
+    """The phone binds the link's port on its own side. The listener forwards to the
+    phone listener, which serves no /connect route."""
+    transport, recorded = recording(tmp_path, allow=(DEVICE_KEY,), phone_port=8775)
+
+    status = transport.start()
+
+    assert recorded.read_text().splitlines()[1:3] == ["--port", "8775"]
+    assert status.port == 8765
+    assert "port=8765" in pair_url(status)
+    transport.stop()
+
+
+def test_an_approved_phone_is_listed_with_its_name_fingerprint_and_time(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    monkeypatch.setattr(connect.time, "time", lambda: 1_800_000_000.0)
+    transport, _ = recording(tmp_path, allow=(OTHER_KEY,))
+    try:
+        approve(transport, DEVICE_KEY)
+        phones = {phone["key"]: phone for phone in transport.paired_devices()}
+    finally:
+        transport.stop()
+
+    assert phones[DEVICE_KEY] == {
+        "key": DEVICE_KEY,
+        "label": "Pixel 9",
+        "fingerprint": fingerprint(DEVICE_KEY),
+        "pairedAt": 1_800_000_000,
+        "source": "paired",
+        "active": False,
+        "seen": None,
+    }
+    assert phones[OTHER_KEY]["source"] == "config" and phones[OTHER_KEY]["label"] == ""
+    record = tmp_path / "identity.phones.json"
+    assert stat.S_IMODE(record.stat().st_mode) == 0o600
+    restored = DumbpipeTransport(str(tmp_path / "dumbpipe"), tmp_path / "identity", 8765)
+    assert [phone["label"] for phone in restored.paired_devices()] == ["Pixel 9"]
+
+
+def test_a_listed_phone_reports_when_the_listener_last_saw_it(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, _ = recording(tmp_path)
+    try:
+        approve(transport, DEVICE_KEY)
+        transport._devices[DEVICE_KEY] = {"active": False, "at": connect.time.time() - 90}
+        (phone,) = transport.paired_devices()
+    finally:
+        transport.stop()
+    assert not phone["active"] and 89 <= cast(int, phone["seen"]) <= 91
+
+
+def test_bad_device_records_never_add_or_drop_a_phone(tmp_path, monkeypatch):
+    """The key files decide who may connect. The record only names them."""
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, _ = recording(tmp_path)
+    try:
+        approve(transport, DEVICE_KEY)
+        record = tmp_path / "identity.phones.json"
+        broken_records = ("{not json", "[]", f'{{"{DEVICE_KEY}": "a name"}}', f'{{"{OTHER_KEY}": {{"label": 3}}}}')
+        for broken in broken_records:
+            record.write_text(broken)
+            assert [phone["key"] for phone in transport.paired_devices()] == [DEVICE_KEY]
+            assert transport.has_devices()
+        record.write_text(f'{{"{OTHER_KEY}": {{"label": "Ghost", "pairedAt": 1}}}}')
+        assert [phone["key"] for phone in transport.paired_devices()] == [DEVICE_KEY]
+        transport.stop()
+        approve(transport, OTHER_KEY, "Fold")
+    finally:
+        transport.stop()
+    labels = {phone["key"]: phone["label"] for phone in transport.paired_devices()}
+    assert labels == {DEVICE_KEY: "", OTHER_KEY: "Fold"}
+
+
+def test_removing_a_phone_restarts_the_listener_without_its_key(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, recorded = recording(tmp_path, allow=(OTHER_KEY,))
+    try:
+        approve(transport, DEVICE_KEY)
+        first = transport._listener
+        assert DEVICE_KEY in recorded.read_text()
+
+        transport.remove_device(DEVICE_KEY)
+
+        assert transport.status().running and transport._listener is not first
+        assert DEVICE_KEY not in recorded.read_text() and OTHER_KEY in recorded.read_text()
+        assert not (tmp_path / "identity.phones" / DEVICE_KEY).exists()
+        assert DEVICE_KEY not in (tmp_path / "identity.phones.json").read_text()
+        with pytest.raises(StudioError, match=r"studio\.toml"):
+            transport.remove_device(OTHER_KEY)
+        with pytest.raises(StudioError, match="not paired"):
+            transport.remove_device(DEVICE_KEY)
+        with pytest.raises(StudioError, match="not paired"):
+            transport.remove_device("../identity")
+    finally:
+        transport.stop()
+
+
+def test_removing_the_last_phone_turns_phone_access_off_without_an_error(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, _ = recording(tmp_path)
+    try:
+        approve(transport, DEVICE_KEY)
+        transport.remove_device(DEVICE_KEY)
+        status = transport.status()
+    finally:
+        transport.stop()
+    assert not status.running and status.error == ""
+    assert not transport.has_devices()
+
+
+def test_removing_a_phone_while_access_is_off_keeps_it_off(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, _ = recording(tmp_path)
+    approve(transport, DEVICE_KEY)
+    approve_other = OTHER_KEY
+    transport.stop()
+    transport.pairing_start()
+    invite = transport._enrollment
+    assert invite is not None
+    request = invite._request({"token": invite._token, "publicKey": approve_other, "label": "Fold"})
+    transport.pairing_approve(request["requestId"])
+    transport.stop()
+
+    transport.remove_device(DEVICE_KEY)
+
+    assert not transport.status().running
+    assert [phone["key"] for phone in transport.paired_devices()] == [OTHER_KEY]
+
+
+def test_a_phone_key_that_cannot_be_deleted_is_reported(tmp_path, monkeypatch):
+    from studio.l1_entities.errors import StudioError
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, _ = recording(tmp_path)
+    approve(transport, DEVICE_KEY)
+    transport.stop()
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(connect.os, "unlink", refuse)
+    with pytest.raises(StudioError, match="could not remove"):
+        transport.remove_device(DEVICE_KEY)
+    assert transport.has_devices()
+
+
+def test_the_pairing_log_records_each_decision_without_a_key_or_ticket(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, _ = recording(tmp_path)
+    try:
+        approve(transport, DEVICE_KEY)
+        transport.stop()
+        transport.pairing_start()
+        invite = transport._enrollment
+        assert invite is not None
+        invite._request({"token": invite._token, "publicKey": OTHER_KEY, "label": "Stranger"})
+        transport.pairing_cancel()
+        transport.start()
+        transport.refresh()
+        transport.remove_device(DEVICE_KEY)
+    finally:
+        transport.stop()
+
+    events = [(line["event"], line.get("label"), line.get("fingerprint")) for line in log_lines(tmp_path)]
+    assert events == [
+        ("requested", "Pixel 9", fingerprint(DEVICE_KEY)),
+        ("approved", "Pixel 9", fingerprint(DEVICE_KEY)),
+        ("requested", "Stranger", fingerprint(OTHER_KEY)),
+        ("denied", "Stranger", fingerprint(OTHER_KEY)),
+        ("refreshed", None, None),
+        ("removed", "Pixel 9", fingerprint(DEVICE_KEY)),
+    ]
+    assert all(isinstance(line["at"], int) for line in log_lines(tmp_path))
+    text = (tmp_path / "pairing.log").read_text()
+    for secret in (DEVICE_KEY, OTHER_KEY, TICKET, (tmp_path / "identity").read_text().strip()):
+        assert secret not in text
+    assert stat.S_IMODE((tmp_path / "pairing.log").stat().st_mode) == 0o600
+
+
+def test_a_pairing_log_that_cannot_be_written_never_blocks_pairing(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    (tmp_path / "pairing.log").mkdir()
+    transport, _ = recording(tmp_path)
+    try:
+        approve(transport, DEVICE_KEY)
+        assert transport.status().running
+    finally:
+        transport.stop()
+
+
+def test_a_device_record_that_cannot_be_written_never_blocks_pairing(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    (tmp_path / "identity.phones.json").mkdir()
+    transport, _ = recording(tmp_path)
+    try:
+        approve(transport, DEVICE_KEY)
+        assert transport.status().running
+        assert [phone["label"] for phone in transport.paired_devices()] == [""]
+    finally:
+        transport.stop()
+
+
+def test_a_phone_with_no_saved_name_can_still_be_removed(tmp_path, monkeypatch):
+    from studio.l4_frameworks_and_drivers import enrollment
+
+    monkeypatch.setattr(enrollment, "_lan_ipv4", lambda: "127.0.0.1")
+    transport, _ = recording(tmp_path)
+    approve(transport, DEVICE_KEY)
+    transport.stop()
+    record = tmp_path / "identity.phones.json"
+    record.unlink()
+
+    transport.remove_device(DEVICE_KEY)
+
+    assert not transport.has_devices()
+    assert not record.exists()
+    assert log_lines(tmp_path)[-1]["event"] == "removed"

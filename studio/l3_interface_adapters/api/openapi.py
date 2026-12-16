@@ -155,6 +155,28 @@ def openapi_document() -> dict[str, Any]:
                     },
                 }
             },
+            "/api/v1/health": {
+                "get": {
+                    "tags": ["studio"],
+                    "operationId": "readHealth",
+                    "summary": "Whether the studio answers, and this computer's host name",
+                    "responses": {
+                        "200": {
+                            "description": "The studio answers. `host` is this computer's host name, which a phone shows "
+                            "to tell saved studios apart.",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "required": ["ok", "host"],
+                                        "properties": {"ok": {"type": "boolean"}, "host": {"type": "string"}},
+                                    }
+                                }
+                            },
+                        }
+                    },
+                }
+            },
             "/api/v1/progress": {
                 "get": {
                     "tags": ["studio"],

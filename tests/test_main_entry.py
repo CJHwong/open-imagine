@@ -691,7 +691,8 @@ def test_default_start_waits_for_the_phone_button(tmp_path, monkeypatch):
     server = Mock()
     server.serve_forever.side_effect = KeyboardInterrupt
     monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
-    monkeypatch.setattr(entry, "StudioHTTPServer", Mock(return_value=server))
+    # The second listener is the phone's. It serves in its own thread.
+    monkeypatch.setattr(entry, "StudioHTTPServer", Mock(side_effect=[server, Mock()]))
     argv(monkeypatch, "--config", str(settings_file(tmp_path)))
     entry.main()
     studio.start_connect.assert_not_called()
@@ -842,3 +843,58 @@ def test_termination_signals_are_handled_before_the_phone_listener_starts(tmp_pa
     assert seen[0] == (signal.SIGTERM, entry.stop_on_signal)
     studio.shutdown.assert_called_once_with()
     server.server_close.assert_called_once_with()
+
+
+def test_the_phone_listener_serves_the_studio_on_its_own_port(tmp_path, monkeypatch):
+    """The pipe forwards here. It names the studio port the phone binds, and it has no
+    /connect route."""
+    studio = SimpleNamespace(
+        handler=Mock(), shutdown=Mock(), expire=Mock(), start_connect=Mock(return_value=None), connect=Mock()
+    )
+    owner, phone = Mock(), Mock()
+    owner.serve_forever.side_effect = KeyboardInterrupt
+    server_class = Mock(side_effect=[owner, phone])
+    monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
+    monkeypatch.setattr(entry, "StudioHTTPServer", server_class)
+    argv(monkeypatch, "--connect=off", "--config", str(settings_file(tmp_path)), "--port", "8935")
+
+    entry.main()
+
+    assert server_class.call_args_list[1].args == (("127.0.0.1", 8945), studio.handler)
+    assert phone.phone_host_port == 8935
+    phone.expire()
+    studio.expire.assert_not_called()
+    phone.shutdown.assert_called_once_with()
+    phone.server_close.assert_called_once_with()
+
+
+def test_a_studio_without_phone_access_opens_no_phone_listener(tmp_path, monkeypatch):
+    studio = SimpleNamespace(
+        handler=Mock(), shutdown=Mock(), expire=Mock(), start_connect=Mock(return_value=None), connect=None
+    )
+    owner = Mock()
+    owner.serve_forever.side_effect = KeyboardInterrupt
+    server_class = Mock(return_value=owner)
+    monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
+    monkeypatch.setattr(entry, "StudioHTTPServer", server_class)
+    argv(monkeypatch, "--connect=off", "--config", str(settings_file(tmp_path)), "--port", "8936")
+
+    entry.main()
+
+    assert server_class.call_count == 1
+
+
+def test_a_busy_phone_port_exits_with_the_setting_that_moves_it(tmp_path, monkeypatch):
+    studio = SimpleNamespace(
+        handler=Mock(), shutdown=Mock(), expire=Mock(), start_connect=Mock(return_value=None), connect=Mock()
+    )
+    owner = Mock()
+    server_class = Mock(side_effect=[owner, OSError(48, "Address already in use")])
+    monkeypatch.setattr(entry, "create_studio", Mock(return_value=studio))
+    monkeypatch.setattr(entry, "StudioHTTPServer", server_class)
+    argv(monkeypatch, "--connect=off", "--config", str(settings_file(tmp_path)), "--port", "8937")
+
+    with pytest.raises(SystemExit, match=r"127\.0\.0\.1:8947.*connect\.phone_port"):
+        entry.main()
+    studio.shutdown.assert_called_once_with()
+    owner.server_close.assert_called_once_with()
